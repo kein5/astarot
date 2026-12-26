@@ -39,11 +39,13 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, endpoint};
+use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::recognition_language;
 use crate::setting_rows::{
-    Destination, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, found_choice_row, example_placeholder, key_row, said_under, slider_row, switch_row, text_field, working_choice_row,
+    ChoiceRow, Destination, KeyRow, RemoteSecret, RemoteSecretRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes,
+    choice_row, example_placeholder, found_choice_row, key_row, land, remote_secret_row, said_under,
+    show_plaintext_lan_warning, show_remote_command_hint, slider_row, switch_row, text_field, working_choice_row,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -52,6 +54,8 @@ pub mod rows {
     pub const ENGINE: &str = "transcription.engine";
     pub const CAPTION_ADDRESS: &str = "transcription.caption_address";
     pub const CAPTION_MODEL: &str = "transcription.caption_model";
+    pub const ASR_AUTH_KEY: &str = "transcription.realtime_asr_auth_key";
+    pub const ASR_CHECK: &str = "transcription.realtime_asr_check";
     pub const SERVER: &str = "transcription.server";
     pub const MIC_MODEL: &str = "transcription.mic_model";
     pub const MIC_LANGUAGE: &str = "transcription.mic_language";
@@ -293,6 +297,11 @@ pub fn timeouts_hold(record: i64, phrase: i64) -> bool {
 /// The page over a [`CoreLink`].
 pub struct TranscriptionPage {
     destination: Destination,
+    asr_destination: Destination,
+    asr_secret: RemoteSecret,
+    asr_check: RequestSlot,
+    asr_check_models: Option<Vec<String>>,
+    asr_check_error: Option<String>,
     /// Whether the page was shown since it was last left: shown again, it reads its downloads
     /// again, as one may have been downloaded from another page meanwhile.
     shown: bool,
@@ -326,6 +335,11 @@ impl Default for TranscriptionPage {
     fn default() -> Self {
         Self {
             destination: Destination::default(),
+            asr_destination: Destination::default(),
+            asr_secret: RemoteSecret::default(),
+            asr_check: RequestSlot::default(),
+            asr_check_models: None,
+            asr_check_error: None,
             shown: false,
             writes: Writes::default(),
             texts: Texts::default(),
@@ -389,11 +403,49 @@ impl TranscriptionPage {
             return None;
         }
         self.writes.poll(link);
+        self.asr_secret.poll(link);
+        if let Some(reply) = self.asr_check.poll(link) {
+            match reply.outcome {
+                Ok(value) => {
+                    if let Some(code) = value["error_code"].as_str() {
+                        self.asr_check_models = None;
+                        self.asr_check_error = Some(code.to_owned());
+                    } else {
+                        let models = value["models"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                            .collect();
+                        self.asr_check_models = Some(models);
+                        self.asr_check_error = None;
+                    }
+                }
+                Err(error) => {
+                    self.asr_check_models = None;
+                    self.asr_check_error = Some(crate::setting_rows::refusal_words(&error, &reply.endpoint));
+                }
+            }
+        }
         if !self.shown {
             self.shown = true;
             self.downloads.read_state_again();
+            self.asr_secret.read(link, "realtime_asr_auth_key");
         }
         self.destination.poll(&mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
+        if self.writes.take_ended(rows::CAPTION_ADDRESS) {
+            let sent = self.asr_destination.sent.take();
+            self.asr_destination.candidate = sent.filter(|_| {
+                self.writes.refusal_code(rows::CAPTION_ADDRESS) == Some(crate::setting_rows::CREDENTIAL_REENTRY_REQUIRED)
+            });
+        }
+        if self.writes.take_ended(rows::ASR_AUTH_KEY) {
+            let pair = self.asr_destination.paired.take();
+            if self.writes.refusal(rows::ASR_AUTH_KEY).is_none() && self.asr_destination.candidate == pair {
+                self.asr_destination.candidate = None;
+            }
+            self.asr_secret.read(link, "realtime_asr_auth_key");
+        }
         // The core answers a choice with the engine it kept: one that cannot be used now is not
         // chosen, and the engine from before stays.
         if self.writes.take_ended(rows::ENGINE)
@@ -402,7 +454,9 @@ impl TranscriptionPage {
             self.engine_not_chosen = self.writes.refusal(rows::ENGINE).is_none() && config.transcription().engine.as_deref() != Some(asked.as_str());
         }
         let wait = self.downloads.poll_with(link, Some(config), now);
-        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER].iter().any(|row| self.writes.is_pending(row));
+        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER, rows::ASR_AUTH_KEY, rows::CAPTION_ADDRESS].iter().any(|row| self.writes.is_pending(row))
+            || self.asr_check.is_pending()
+            || self.asr_secret.is_pending();
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
             (None, true) => Some(Duration::from_millis(100)),
@@ -415,6 +469,7 @@ impl TranscriptionPage {
     /// only typed. Its host calls this for every frame that draws another page.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
         self.destination = Destination::default();
+        self.asr_destination = Destination::default();
         for (id, typed) in self.texts.take_left() {
             if id != rows::MIC_WORD_FILTER {
                 self.save_text(id, &typed, config, link);
@@ -434,9 +489,26 @@ impl TranscriptionPage {
     /// Sends what was typed into a key's field or into the address of one's own server.
     fn save_text(&mut self, id: &'static str, typed: &str, config: &Config, link: Option<&CoreLink>) {
         let Some(link) = link else { return };
-        if matches!(id, rows::CAPTION_ADDRESS | rows::CAPTION_MODEL) {
-            let key = if id == rows::CAPTION_ADDRESS { "base_url" } else { "model" };
-            if self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({(key): typed.trim()}))) {
+        if id == rows::CAPTION_ADDRESS {
+            let typed = typed.trim();
+            let saved = config.get("REALTIME_ASR_SETTINGS")["base_url"].as_str().unwrap_or_default().trim().to_owned();
+            if typed == saved && !self.writes.is_pending(id) {
+                self.asr_destination.candidate = None;
+                self.texts.sent(id);
+                return;
+            }
+            self.texts.forget(rows::ASR_AUTH_KEY);
+            self.asr_destination.candidate = None;
+            self.asr_destination.sent = Some(typed.to_owned());
+            self.asr_check_models = None;
+            self.asr_check_error = None;
+            if self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "base_url": typed }))) {
+                self.texts.sent(id);
+            }
+            return;
+        }
+        if id == rows::CAPTION_MODEL {
+            if self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "model": typed.trim() }))) {
                 self.texts.sent(id);
             }
             return;
@@ -606,24 +678,115 @@ impl TranscriptionPage {
         let show_revoke = grant.selected || grant.needs_repair;
         let mut pending = self.writes.is_pending(rows::SERVER);
         if config.get("REALTIME_ASR_SETTINGS")["server"] == "external" {
-            for (id, label, saved, placeholder) in [
-                (rows::CAPTION_ADDRESS, own_text::CAPTION_ADDRESS, grant.address.as_str(), example_placeholder("http://127.0.0.1:8080")),
-                // No model is the default, and recognition cannot start without one.
-                (rows::CAPTION_MODEL, own_text::CAPTION_MODEL, grant.model.as_str(), placeholder_text::CAPTION_MODEL.to_string()),
-            ] {
-                let name = label.to_string();
+            let display_address = self.asr_destination.candidate.clone().unwrap_or_else(|| grant.address.clone());
+            // External ASR server URL (this PC or LAN)
+            {
+                let name = own_text::CAPTION_ADDRESS.to_string();
+                let placeholder = example_placeholder("http://192.168.1.10:8080");
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &name, None, |ui| {
-                    let spec = TextSpec { blocked: None, range: None, id, name: &name, description: None, saved, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(id) };
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_ADDRESS, name: &name, description: None, saved: &display_address, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_ADDRESS) };
+                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                        said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_ADDRESS));
+                    });
+                    focused
+                });
+                self.asr_destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CAPTION_ADDRESS, rows::ASR_AUTH_KEY);
+                if submitted && self.texts.text(rows::CAPTION_ADDRESS).unwrap_or(&display_address).trim() == grant.address.trim() {
+                    self.asr_destination.candidate = None;
+                }
+                if let Some(typed) = self.texts.settle(rows::CAPTION_ADDRESS, &display_address, focused, submitted) {
+                    self.save_text(rows::CAPTION_ADDRESS, &typed, config, Some(link));
+                }
+                show_plaintext_lan_warning(ui, theme, &display_address);
+                pending |= self.writes.is_pending(rows::CAPTION_ADDRESS) || self.texts.is_changed(rows::CAPTION_ADDRESS);
+            }
+            // Optional Bearer API key for the external ASR server (ADR-013, ADR-030)
+            {
+                let pair = self.asr_destination.candidate.clone();
+                let url_saving = self.writes.is_pending(rows::CAPTION_ADDRESS);
+                let key_waited = self.writes.is_pending(rows::ASR_AUTH_KEY);
+                let sent_with = remote_secret_row(
+                    ui,
+                    theme,
+                    page,
+                    &mut self.texts,
+                    &mut self.writes,
+                    &self.asr_secret,
+                    Some(link),
+                    !url_saving,
+                    RemoteSecretRow { id: rows::ASR_AUTH_KEY, name: "realtime_asr_auth_key", label: own_text::EXTERNAL_ASR_AUTH_KEY, pair_url: pair.as_deref() },
+                );
+                self.asr_destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CAPTION_ADDRESS, rows::ASR_AUTH_KEY);
+                if !key_waited && self.writes.is_pending(rows::ASR_AUTH_KEY) {
+                    self.asr_destination.paired = sent_with;
+                }
+            }
+            // Explicit connection check and model discovery (never queried on page open)
+            {
+                let check_label = own_text::EXTERNAL_ASR_CHECK.to_string();
+                let checking = self.asr_check.is_pending();
+                let off = checking || self.writes.is_pending(rows::CAPTION_ADDRESS) || self.writes.is_pending(rows::ASR_AUTH_KEY);
+                let mut check_clicked = false;
+                setting_row_with_focus(ui, theme, &check_label, None, |ui| {
+                    let mut focused = false;
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        let button = ui.button(&check_label).small().outline().disabled(off).aria_label(&check_label).response();
+                        land(ui, page, rows::ASR_CHECK, &button, off);
+                        check_clicked = button.clicked() && !off;
+                        focused = button.focused();
+                        if checking {
+                            status_readout(ui, theme, ReadoutTone::Info, &common_text::connection_check::CHECKING.to_string());
+                        } else if let Some(models) = &self.asr_check_models {
+                            let words = tr!(own_text::EXTERNAL_ASR_CONNECTED, count = models.len()).to_string();
+                            status_readout(ui, theme, ReadoutTone::Active, &words);
+                        } else if let Some(err) = &self.asr_check_error {
+                            status_readout(ui, theme, ReadoutTone::Warning, err);
+                        }
+                    });
+                    focused
+                });
+                if check_clicked {
+                    self.asr_check.send(link, &endpoint::get_data("realtime_asr_models"), Some(&json!({ "source": "mic" })));
+                    ui.request_repaint();
+                }
+            }
+            // Discovered models selector (when connection check returned models)
+            if let Some(models) = self.asr_check_models.clone().filter(|m| !m.is_empty()) {
+                let options: Vec<(String, String)> = models.into_iter().map(|id| (id.clone(), id)).collect();
+                let row = ChoiceRow {
+                    blocked: None,
+                    id: rows::CAPTION_MODEL,
+                    label: own_text::EXTERNAL_ASR_MODELS_FOUND,
+                    description: None,
+                    value: grant.model.as_str(),
+                    options: &options,
+                    disabled: self.writes.is_pending(rows::CAPTION_MODEL),
+                    refusal: None,
+                };
+                if let Some(chosen) = choice_row(ui, theme, page, row) {
+                    self.writes.send(link, rows::CAPTION_MODEL, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "model": chosen })));
+                    ui.request_repaint();
+                }
+            }
+            // ASR model ID (manual entry)
+            {
+                let name = own_text::CAPTION_MODEL.to_string();
+                let placeholder = placeholder_text::CAPTION_MODEL.to_string();
+                let (mut focused, mut submitted) = (false, false);
+                setting_row_with_focus(ui, theme, &name, None, |ui| {
+                    let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_MODEL, name: &name, description: None, saved: grant.model.as_str(), placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_MODEL) };
                     (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused
                 });
-                said_under(ui, theme, None, self.writes.refusal(id));
-                if let Some(typed) = self.texts.settle(id, saved, focused, submitted) {
-                    self.save_text(id, &typed, config, Some(link));
+                said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_MODEL));
+                if let Some(typed) = self.texts.settle(rows::CAPTION_MODEL, grant.model.as_str(), focused, submitted) {
+                    self.save_text(rows::CAPTION_MODEL, &typed, config, Some(link));
                 }
-                pending |= self.writes.is_pending(id) || self.texts.is_changed(id);
+                pending |= self.writes.is_pending(rows::CAPTION_MODEL) || self.texts.is_changed(rows::CAPTION_MODEL);
             }
+            show_remote_command_hint(ui, theme, "speech serve --host 0.0.0.0 --port 8080 --model <asr.gguf> --vad-model <silero-vad.gguf>");
         } else if !show_revoke {
             return;
         }
@@ -940,6 +1103,7 @@ impl TranscriptionPage {
             });
             focused
         });
+        show_plaintext_lan_warning(ui, theme, &saved);
         self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CUSTOM_URL, rows::CUSTOM_KEY);
         // Enter on the saved address gives up an address that waits for a key, also when
         // nothing was typed (the field shows the saved one).

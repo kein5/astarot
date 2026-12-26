@@ -33,7 +33,8 @@ echo "Install Cocogitto 7 (docs/development.md), or remove .git/hooks/commit-msg
 exit 1
 """
 
-# Each type's title is the heading tools/changelog.py sorts it under; keep the titles distinct.
+# tools/changelog.py maps each changelog_title back to its commit type (the CHANGELOG headings are
+# defined in tools/changelog.py and CONTRIBUTING.md), so keep the titles distinct.
 [commit_types]
 feat = { changelog_title = "Features", order = 1 }
 fix = { changelog_title = "Bug Fixes", order = 2 }

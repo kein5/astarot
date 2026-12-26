@@ -18,11 +18,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::time::Duration;
 
-use astarot_core::config::{Config, EngineVoice, EngineVoices, TABS, keys};
+use astarot_core::config::{Config, EngineVoice, EngineVoices, TABS, keys, schema};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved, voices_of};
 use astarot_i18n::keys::config_page::device as device_text;
+use astarot_i18n::keys::config_page::translation::llm_translation_instructions as instructions_text;
 use astarot_i18n::keys::cpui::settings::{translation as feedback, tts as tts_text};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::voice_ui::voicevox as voicevox_text;
@@ -57,6 +58,8 @@ pub enum SettingId {
     SpeakerDevice,
     Translate,
     LanguagePreset,
+    /// Per-node custom translation instructions (overrides `LLM_TRANSLATION_INSTRUCTIONS`).
+    TranslationInstructions,
     RvcPitch,
     RvcBlend,
     Voice,
@@ -73,7 +76,7 @@ impl SettingId {
 
     /// Whether the card has its field too. The others are in the detail panel alone.
     fn on_card(self) -> bool {
-        self != Self::EngineVoice
+        !matches!(self, Self::EngineVoice | Self::TranslationInstructions)
     }
 
     /// The space its field takes on a card.
@@ -81,7 +84,7 @@ impl SettingId {
         match self {
             Self::MicAuto | Self::SpeakerAuto | Self::Translate => CardField::Switch,
             Self::RvcPitch | Self::RvcBlend => CardField::Number,
-            Self::MicDevice | Self::SpeakerDevice | Self::LanguagePreset | Self::Voice | Self::EngineVoice | Self::OutputDevice => CardField::Words,
+            Self::MicDevice | Self::SpeakerDevice | Self::LanguagePreset | Self::TranslationInstructions | Self::Voice | Self::EngineVoice | Self::OutputDevice => CardField::Words,
         }
     }
 }
@@ -153,6 +156,8 @@ pub struct CommonValues {
     pub outputs_failed: bool,
     /// The direct voice's settings (`DIRECT_VOICE_SETTINGS`) with RVC's defaults.
     pub direct: Value,
+    /// The common custom translation instructions (`LLM_TRANSLATION_INSTRUCTIONS`).
+    pub llm_instructions: String,
 }
 
 /// A change of a node for the workflow it was made in. `value` is what the node holds from now on;
@@ -433,6 +438,9 @@ impl NodeSettings {
             return;
         };
         let value = match draft.value {
+            SettingValue::Text(typed) if draft.place.id == SettingId::TranslationInstructions => {
+                schema::llm_instructions_valid(&typed).then_some(SettingValue::Text(typed))
+            }
             SettingValue::Text(typed) => tts_page::voice_to_save(&typed).map(SettingValue::Text),
             value => Some(value),
         };
@@ -539,6 +547,7 @@ impl NodeSettings {
             outputs: (!outputs.loading()).then(|| outputs.listed.clone()),
             outputs_failed: outputs.failed,
             direct: rvc_page::with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS)),
+            llm_instructions: config.translation().llm_instructions,
         };
     }
 
@@ -559,6 +568,7 @@ impl NodeSettings {
                 NodeValue::Capture(Saved { host: common.saved.host.clone(), name, id, auto: false })
             }
             (SettingId::LanguagePreset, SettingValue::Choice(tab)) => NodeValue::Languages(tab),
+            (SettingId::TranslationInstructions, SettingValue::Text(text)) => NodeValue::TranslationInstructions(text),
             (SettingId::Voice, SettingValue::Text(name)) => NodeValue::Voice(name),
             (SettingId::EngineVoice, SettingValue::Choice(id)) => {
                 let listed = engine_voices::voices(self.voices.last());
@@ -622,8 +632,8 @@ impl NodeSettings {
             "core.mic" => &[SettingId::MicAuto, SettingId::MicDevice],
             "core.speaker" => &[SettingId::SpeakerAuto, SettingId::SpeakerDevice],
             // The panel has the route's settings only for a node of one of the routes.
-            "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset],
-            "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset],
+            "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset, SettingId::TranslationInstructions],
+            "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset, SettingId::TranslationInstructions],
             "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend],
             "core.tts.speechcpp" => &[SettingId::Voice],
             kind if voices_of(kind).is_some() => &[SettingId::EngineVoice],
@@ -711,6 +721,20 @@ impl NodeSettings {
                 NodeSetting {
                     hint: Some(tr!(ng::settings::TRANSLATOR, name = engine_label(project.engine_of(tab))).to_string()),
                     ..row(ng::LANGUAGE_TAB.to_string(), own.is_some(), SettingInput::Choice { value: tab.to_owned(), options })
+                }
+            }
+            SettingId::TranslationInstructions => {
+                let own = node.and_then(GraphNode::own_translation_instructions);
+                let value = own.unwrap_or(&values.llm_instructions).to_owned();
+                let input = SettingInput::Text { value, placeholder: ng::settings::TRANSLATION_INSTRUCTIONS_PLACEHOLDER.to_string() };
+                let hint = if own.is_some() {
+                    ng::settings::TRANSLATION_INSTRUCTIONS_OWN_HINT.to_string()
+                } else {
+                    ng::settings::TRANSLATION_INSTRUCTIONS_INHERIT_HINT.to_string()
+                };
+                NodeSetting {
+                    hint: Some(hint),
+                    ..row(instructions_text::LABEL.to_string(), own.is_some(), input)
                 }
             }
             SettingId::RvcPitch => {
@@ -917,8 +941,8 @@ impl NodeSettings {
                         ui.focus(&switch);
                         ui.request_repaint();
                     }
-                } else if row.id == SettingId::EngineVoice {
-                    // The style ends the name of a voice, and only the whole width has room for it.
+                } else if matches!(row.id, SettingId::EngineVoice | SettingId::TranslationInstructions) {
+                    // The style ends the name of a voice, and custom instructions need the full width.
                     layout.stacked_row(ui, &row.label, below.as_deref(), |ui| {
                         ui.column().w_fill().children(show);
                     });
@@ -1189,12 +1213,26 @@ impl NodeSettings {
                 if composing || !(left || response.submitted()) || draft.problem.is_some() {
                     return;
                 }
-                match tts_page::voice_to_save(&typed) {
-                    None => draft.problem = Some(tts_text::VOICE_INVALID.to_string()),
-                    Some(name) => {
+                if row.id == SettingId::TranslationInstructions {
+                    let count = typed.chars().count();
+                    if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
+                        draft.problem = Some(tr!(instructions_text::errors::INVALID, count = count).to_string());
+                    } else if typed.chars().any(char::is_control) {
+                        draft.problem = Some(feedback::INSTRUCTIONS_CONTROL_CHARACTERS.to_string());
+                    } else {
                         self.draft = None;
-                        if !matches!(&row.input, SettingInput::Text { value, .. } if *value == tts_page::voice_shown(&name)) {
-                            self.give(ui, meta, row.id, SettingValue::Text(name), actions);
+                        if !matches!(&row.input, SettingInput::Text { value, .. } if *value == typed) {
+                            self.give(ui, meta, row.id, SettingValue::Text(typed), actions);
+                        }
+                    }
+                } else {
+                    match tts_page::voice_to_save(&typed) {
+                        None => draft.problem = Some(tts_text::VOICE_INVALID.to_string()),
+                        Some(name) => {
+                            self.draft = None;
+                            if !matches!(&row.input, SettingInput::Text { value, .. } if *value == tts_page::voice_shown(&name)) {
+                                self.give(ui, meta, row.id, SettingValue::Text(name), actions);
+                            }
                         }
                     }
                 }
@@ -1312,7 +1350,8 @@ mod tests {
         let ids = |shown: &Shown, kind: &str| shown.settings.ids(&shown.meta(kind)).to_vec();
         assert_eq!(ids(&shown, "core.mic"), [MicAuto, MicDevice]);
         assert_eq!(ids(&shown, "core.speaker"), [SpeakerAuto, SpeakerDevice]);
-        assert_eq!(ids(&shown, "core.translate"), [LanguagePreset]);
+        assert_eq!(ids(&shown, "core.translate"), [LanguagePreset, TranslationInstructions]);
+        assert!(!TranslationInstructions.on_card(), "custom instructions live in the detail panel");
         assert_eq!(ids(&shown, "core.rvc"), [RvcPitch, RvcBlend]);
         assert_eq!(ids(&shown, "core.output"), [OutputDevice]);
         // Whatever engine the common settings use.
@@ -1328,7 +1367,7 @@ mod tests {
         // A legacy single-route translation still carries its route's Translate switch.
         let mut single_route = shown.meta("core.translate");
         single_route.route_id = Some("mic_chatbox");
-        assert_eq!(shown.settings.ids(&single_route), [Translate, LanguagePreset]);
+        assert_eq!(shown.settings.ids(&single_route), [Translate, LanguagePreset, TranslationInstructions]);
     }
 
     #[test]
@@ -1643,5 +1682,20 @@ mod tests {
         settings.toggle_open("a");
         settings.toggle_open("b");
         assert_eq!(["a", "b", "closed"].map(|node| settings.drawn_last(node)), [1, 2, 0]);
+    }
+
+    #[test]
+    fn translation_instructions_row_inherits_common_setting_and_shows_override() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut shown = Shown::new();
+        shown.settings.values.llm_instructions = "Common casual style".into();
+        let inherited = shown.row("core.translate", SettingId::TranslationInstructions, true, true);
+        assert!(!inherited.own);
+        assert!(matches!(inherited.input, SettingInput::Text { ref value, .. } if value == "Common casual style"));
+
+        shown.own("tx.send", NodeValue::TranslationInstructions("Formal polite style".into()));
+        let overridden = shown.row("core.translate", SettingId::TranslationInstructions, true, true);
+        assert!(overridden.own);
+        assert!(matches!(overridden.input, SettingInput::Text { ref value, .. } if value == "Formal polite style"));
     }
 }

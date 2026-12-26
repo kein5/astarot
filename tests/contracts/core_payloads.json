@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-12-23.1",
+      "catalog_version": "2026-12-26.1",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -5891,6 +5891,47 @@
           "restrictions": []
         },
         {
+          "id": "irodori-fast-24k",
+          "target": "codec_decoder",
+          "name": "Semantic-DACVAE-Japanese-32dim Fast Decoder · fast-24k",
+          "provider": "Aratako",
+          "repo": "Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder",
+          "revision": "07a777cadedefe89c69a542abf3299b9f90e98c0",
+          "license": "MIT",
+          "licenses": [
+            "https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/blob/07a777cadedefe89c69a542abf3299b9f90e98c0/README.md"
+          ],
+          "notice": "irodori_fast_24k",
+          "artifacts": [
+            {
+              "filename": "weights.pth",
+              "size": 146453769,
+              "sha256": "32a47bc08975f17a62d1b706f55b1d1971d0cd8df23670a16d12c76c07bce032",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 146453769,
+          "destination": "<state>/downloaded_models/irodori-fast-24k/07a777cadedefe89c69a542abf3299b9f90e98c0",
+          "source": "https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/tree/07a777cadedefe89c69a542abf3299b9f90e98c0",
+          "guidance": {
+            "tier": "compact",
+            "reference_memory_bytes": 36973632,
+            "validation": {
+              "state": "passed",
+              "scope": "tts_irodori_cpu_021_linux",
+              "device": "AMD Ryzen 9 9950X3D",
+              "sampled_peak_bytes": 877342720
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "sources": [
+            "https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/tree/07a777cadedefe89c69a542abf3299b9f90e98c0"
+          ],
+          "restrictions": []
+        },
+        {
           "id": "qwen3-17b-q8",
           "target": "multilingual",
           "name": "Qwen3-TTS 12Hz 1.7B CustomVoice · Q8_0",
@@ -8900,6 +8941,12 @@
           "pathless": true
         },
         {
+          "id": "codec_decoder",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        },
+        {
           "id": "translation",
           "speech": false,
           "user_files": [],
@@ -9043,6 +9090,13 @@
           "id": "OpenAI_API",
           "origin": "builtin",
           "name": "OpenAI_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "ChatGPT_Plan",
+          "origin": "builtin",
+          "name": "ChatGPT_Plan",
           "kind": "cloud",
           "available": false
         },

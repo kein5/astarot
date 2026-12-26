@@ -496,10 +496,11 @@ struct Live {
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
     // A removed session is not proof that an HTTP request has returned.
-    requests: std::sync::RwLock<()>,
-    stop_generation: std::sync::atomic::AtomicU64,
-    transport: Transport,
+    pub(crate) requests: std::sync::RwLock<()>,
+    pub(crate) stop_generation: std::sync::atomic::AtomicU64,
+    pub(crate) transport: Transport,
     endpoints: Endpoints,
+    pub(crate) siwc: super::translation_siwc::SiwcState,
     clients: Mutex<HashMap<Provider, Live>>,
     /// How many times each provider's session was put in or dropped ([`Translators::commit`],
     /// [`Translators::forget`]). A check that read the saved address before it asked keeps what
@@ -545,6 +546,7 @@ impl Translators {
             stop_generation: Default::default(),
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
+            siwc: super::translation_siwc::SiwcState::new(ports),
             clients: Mutex::new(HashMap::new()),
             changes: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
@@ -771,7 +773,7 @@ impl Core {
     }
 
     /// Stores a model list and its selection, and tells the UI.
-    fn publish_models(&self, list: Setting<Vec<Value>>, selected: Setting<Option<String>>, models: &[String], choice: Option<&str>) {
+    pub(crate) fn publish_models(&self, list: Setting<Vec<Value>>, selected: Setting<Option<String>>, models: &[String], choice: Option<&str>) {
         self.config().store_json(list, json!(models));
         self.config().store_json(selected, choice.map_or(Value::Null, |c| json!(c)));
         self.notify(&list.name().to_lowercase(), self.config().read_json(list));
@@ -1003,6 +1005,100 @@ impl Core {
         }
         self.publish_compatible(&connected);
         ok(json!(key))
+    }
+
+    /// Connects the OpenAI-compatible endpoint at the saved URL, using the saved key when present
+    /// or keyless when the URL points to this PC or the LAN (ADR-030). Public HTTPS URLs still
+    /// require an API key.
+    fn check_compatible_server(&self) -> Reply {
+        let engine = "OpenAI_Compatible";
+        let snapshot = || {
+            (
+                self.config().read(keys::OPENAI_COMPATIBLE_URL),
+                self.config().read(keys::AUTH_KEYS).get(engine).filter(|k| !k.is_empty()).map(str::to_owned),
+                self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
+            )
+        };
+        let previous = {
+            let _guard = self.credential_lock.lock().unwrap();
+            snapshot()
+        };
+        let (url, key, selected) = &previous;
+        if validate_api_url(url, false).is_err() {
+            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, json!(false));
+        }
+        if key.is_none() && !providers::openai_compatible::is_local(url) {
+            return error(UiErrorCode::AuthOpenaiCompatibleInvalid, json!(false));
+        }
+        let connected = match self.connect(Provider::OpenAiCompatible, url, key.as_deref(), selected.as_str()) {
+            Ok(connected) => connected,
+            Err(failure) => {
+                self.step("OpenAI-compatible endpoint: connection check failed");
+                self.log().diagnostic(UiErrorCode::AuthOpenaiCompatibleFailed, &provider_cause(failure));
+                let _guard = self.credential_lock.lock().unwrap();
+                if snapshot() == previous {
+                    self.translation.forget(Provider::OpenAiCompatible);
+                    self.local_server_failed(Provider::OpenAiCompatible);
+                }
+                return error(UiErrorCode::AuthOpenaiCompatibleFailed, json!(false));
+            }
+        };
+        let _guard = self.credential_lock.lock().unwrap();
+        if snapshot() != previous {
+            return error(UiErrorCode::AuthOpenaiCompatibleFailed, json!(false));
+        }
+        self.translation.commit(Provider::OpenAiCompatible, &connected, self.config().history_generation());
+        self.publish_compatible(&connected);
+        ok(json!(true))
+    }
+
+    /// Switches the OpenAI-compatible endpoint to a keyless local/LAN URL (for translation catalog
+    /// API entries with no key, ADR-030). Checks the server before saving the URL and clearing any
+    /// previous key.
+    pub(super) fn set_compatible_url_keyless(&self, raw_url: &str) -> Reply {
+        let engine = "OpenAI_Compatible";
+        let url = raw_url.trim().to_string();
+        if validate_api_url(&url, false).is_err() || !providers::openai_compatible::is_local(&url) {
+            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL));
+        }
+        let snapshot = || {
+            (
+                self.config().read_json(keys::OPENAI_COMPATIBLE_URL),
+                self.config().read(keys::AUTH_KEYS).get(engine).map(str::to_owned),
+                self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
+            )
+        };
+        let previous = {
+            let _guard = self.credential_lock.lock().unwrap();
+            snapshot()
+        };
+        let connected = match self.connect(Provider::OpenAiCompatible, &url, None, previous.2.as_str()) {
+            Ok(connected) => connected,
+            Err(failure) => {
+                self.step("OpenAI-compatible endpoint: keyless LAN connection failed");
+                self.log().diagnostic(UiErrorCode::AuthOpenaiCompatibleFailed, &provider_cause(failure));
+                return error(UiErrorCode::AuthOpenaiCompatibleFailed, Value::Null);
+            }
+        };
+        let _guard = self.credential_lock.lock().unwrap();
+        if snapshot() != previous {
+            return error(UiErrorCode::AuthOpenaiCompatibleFailed, Value::Null);
+        }
+        let save = || {
+            if self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_err() {
+                return false;
+            }
+            if self.config().update_key(keys::AUTH_KEYS, engine, None).is_ok() {
+                return true;
+            }
+            let _ = self.config().write_json(keys::OPENAI_COMPATIBLE_URL, previous.0.clone());
+            false
+        };
+        if !self.swap_then_save(Provider::OpenAiCompatible, &connected, save) {
+            return Reply::status(500, "Internal error");
+        }
+        self.publish_compatible(&connected);
+        ok(json!({ "url": url, "auth_key": Value::Null }))
     }
 
     /// The rest of `_commitOpenAICompatibleCandidate` once the key's session is in and the key
@@ -1287,7 +1383,7 @@ impl Core {
         // ensure_translator on a later explicit start.
         let _guard = self.credential_lock.lock().unwrap();
         if !current() { return false; }
-        self.translation.stop_generation.fetch_add(1, Ordering::AcqRel);
+        self.translation.siwc.stop_with(&self.translation.stop_generation);
         for provider in Provider::ALL {
             self.translation.forget(provider);
         }
@@ -1568,6 +1664,7 @@ impl Core {
         &self,
         engine: &str,
         weight: &str,
+        source_kind: super::messages::plan::node_values::TextSource,
         source: Option<&str>,
         target: &str,
         country: &str,
@@ -1575,6 +1672,7 @@ impl Core {
         history: &[HistoryItem],
         generation: u64,
         speakers: &[String],
+        custom_instructions: Option<&str>,
     ) -> Attempt {
         #[cfg(test)]
         self.received_by(if engine == LOCAL_ENGINE { "local" } else { "external" });
@@ -1586,6 +1684,22 @@ impl Core {
         let Some((source, target)) = self.language_codes(engine, weight, country, source, target) else {
             return Attempt::Unsupported;
         };
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            let common_instructions = self.config().read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+            let instructions = custom_instructions
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&common_instructions);
+            return self.attempt_chatgpt_plan(
+                source_kind,
+                &source,
+                &target,
+                text,
+                history,
+                generation,
+                instructions,
+                stop_generation,
+            );
+        }
         if engine == LOCAL_ENGINE {
             // A translation that panicked must not keep the next ones from running.
             let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1626,7 +1740,10 @@ impl Core {
         // What the user asks the AI providers for besides the text (#392); the others ignore it.
         let config = self.config();
         let temperature = config.read(keys::LLM_TRANSLATION_TEMPERATURE).parse::<f64>().ok();
-        let instructions = config.read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+        let common_instructions = config.read(keys::LLM_TRANSLATION_INSTRUCTIONS);
+        let instructions = custom_instructions
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&common_instructions);
         let request = providers::Translation {
             text,
             source: &source,
@@ -1635,7 +1752,7 @@ impl Core {
             history,
             glossary: &glossary,
             temperature,
-            instructions: &instructions,
+            instructions,
             speakers,
         };
         if self.translation.stop_generation.load(Ordering::Acquire) != stop_generation {
@@ -1742,7 +1859,18 @@ impl Core {
         country: &str,
         text: &str,
     ) -> Result<Translated, String> {
-        self.translate(engine, weight, source, target, country, text, None, 0)
+        self.translate(
+            engine,
+            weight,
+            super::messages::plan::node_values::TextSource::Chat,
+            source,
+            target,
+            country,
+            text,
+            None,
+            0,
+            None,
+        )
     }
 
     /// `getTranslate`: the selected engine, then the local translation when it failed or
@@ -1753,12 +1881,14 @@ impl Core {
         &self,
         engine: &str,
         weight: &str,
+        source_kind: super::messages::plan::node_values::TextSource,
         source: Option<&str>,
         target: &str,
         country: &str,
         text: &str,
         voices: Option<&super::messages::Voices>,
         generation: u64,
+        custom_instructions: Option<&str>,
     ) -> Result<Translated, String> {
         let voices = voices.filter(|v| !v.speakers.is_empty());
         let history = self.history_for(engine, generation, voices.map(|v| v.session.as_str()));
@@ -1767,18 +1897,35 @@ impl Core {
             Attempt::Text(t) if t.trim().is_empty() && !text.trim().is_empty() => Attempt::Failed,
             other => other,
         };
-        let first = empty(self.attempt(engine, weight, source, target, country, text, &history, generation, speakers));
+        let first = empty(self.attempt(
+            engine,
+            weight,
+            source_kind,
+            source,
+            target,
+            country,
+            text,
+            &history,
+            generation,
+            speakers,
+            custom_instructions,
+        ));
         let primary_failed = match first {
             Attempt::Text(t) => return Ok(Translated { text: t, success: true, provenance: "translated" }),
             Attempt::OutOfMemory(message) => return Err(message),
+            // Own-speech-only providers (ChatGPT Plan, External CLI) intentionally refuse Speaker/OCR
+            // without falling back or marking the engine failed for Mic/Chat.
+            Attempt::OwnSpeechOnly => {
+                return Ok(Translated { text: text.to_string(), success: true, provenance: "unsupported" });
+            }
             Attempt::Failed => true,
             Attempt::Unsupported => false,
         };
         let mut fallback = Attempt::Failed;
         for _ in 0..20 {
-            fallback = self.attempt(LOCAL_ENGINE, weight, source, target, country, text, &[], generation, &[]);
+            fallback = self.attempt(LOCAL_ENGINE, weight, source_kind, source, target, country, text, &[], generation, &[], None);
             match fallback {
-                Attempt::Text(_) | Attempt::Unsupported | Attempt::OutOfMemory(_) => break,
+                Attempt::Text(_) | Attempt::Unsupported | Attempt::OwnSpeechOnly | Attempt::OutOfMemory(_) => break,
                 Attempt::Failed if self.translation.local.loaded().is_none() => break,
                 Attempt::Failed => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -1786,6 +1933,9 @@ impl Core {
         match empty(fallback) {
             Attempt::Text(t) => Ok(Translated { text: t, success: true, provenance: "translated" }),
             Attempt::OutOfMemory(message) => Err(message),
+            Attempt::OwnSpeechOnly => {
+                Ok(Translated { text: text.to_string(), success: true, provenance: "unsupported" })
+            }
             Attempt::Unsupported if !primary_failed => {
                 Ok(Translated { text: text.to_string(), success: true, provenance: "unsupported" })
             }
@@ -1805,9 +1955,10 @@ impl Core {
     }
 }
 
-enum Attempt {
+pub(crate) enum Attempt {
     Text(String),
     Unsupported,
+    OwnSpeechOnly,
     Failed,
     OutOfMemory(String),
 }
@@ -1931,6 +2082,9 @@ impl Core {
     /// Whether checking an engine sends anything off the user's machine: every cloud API, and
     /// LM Studio, Ollama or the OpenAI-compatible endpoint at an address that is not loopback.
     fn reaches_outside(&self, engine: &str) -> bool {
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return true;
+        }
         let Some(provider) = Provider::from_engine(engine) else { return false };
         match url_key(provider) {
             Some(key) => !crate::net_policy::is_loopback_url(&self.config().read(key)),
@@ -1941,6 +2095,9 @@ impl Core {
     /// An engine left unchecked at start-up: selectable when its credentials are saved. LM
     /// Studio and Ollama have none and need their models, so they wait for a check.
     fn deferred_engine(&self, engine: &str, keys: &AuthKeys) -> Checked {
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return Checked { available: self.chatgpt_plan_configured(), deferred: true, ..Checked::NONE };
+        }
         let Some(provider) = Provider::from_engine(engine) else { return Checked::NONE };
         let config = self.config();
         let key = keys.has(engine);
@@ -1959,6 +2116,9 @@ impl Core {
     pub(crate) fn ensure_translator(&self, engine: &str) -> bool {
         if engine == LOCAL_ENGINE {
             return true;
+        }
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return self.ensure_chatgpt_plan();
         }
         let Some(provider) = Provider::from_engine(engine) else { return false };
         if self.translation.session(provider).is_some() {
@@ -2060,6 +2220,9 @@ impl Core {
         if engine == LOCAL_ENGINE {
             return Checked { available: local_available, ..none };
         }
+        if engine == super::translation_siwc::CHATGPT_PLAN_ENGINE {
+            return Checked { available: self.ensure_chatgpt_plan(), ..none };
+        }
         // An engine without a client. The web translators Python let through (every request
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
         let Some(provider) = Provider::from_engine(engine) else { return none };
@@ -2078,19 +2241,24 @@ impl Core {
         self.check_keyed(provider, &self.keyed_basis(engine, provider, keys))
     }
 
-    /// Connects an engine with a key with the settings in `basis`, apart from any live session.
+    /// Connects an engine with a key (or a keyless local/LAN OpenAI-compatible server, ADR-030)
+    /// with the settings in `basis`, apart from any live session.
     fn check_keyed(&self, provider: Provider, basis: &KeyedBasis) -> Checked {
         let none = Checked::NONE;
-        let Some(key) = basis.key.as_deref() else { return none };
         let selected = basis.selected.as_str();
         let connected = match provider {
             Provider::OpenAiCompatible => {
                 if basis.url.is_empty() {
                     return none;
                 }
-                self.connect(provider, &basis.url, Some(key), selected)
+                let key = basis.key.as_deref();
+                if key.is_none() && !providers::openai_compatible::is_local(&basis.url) {
+                    return none;
+                }
+                self.connect(provider, &basis.url, key, selected)
             }
             Provider::Papago => {
+                let Some(key) = basis.key.as_deref() else { return none };
                 if basis.client_id.is_empty() {
                     return none;
                 }
@@ -2098,6 +2266,7 @@ impl Core {
                 self.translation.connect(provider, &base, Some(key), Some(&basis.client_id), None)
             }
             _ => {
+                let Some(key) = basis.key.as_deref() else { return none };
                 let base = fixed_url(&self.translation.endpoints, provider, key);
                 self.connect(provider, &base, Some(key), selected)
             }
@@ -2162,6 +2331,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     b.command("/set/data/openai_compatible_auth_key", WAIT, |core, key| core.set_compatible_key(key));
     b.with("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, data| core.set_compatible_key_and_url(data));
+    b.with("/run/openai_compatible_connection", WAIT, |core, _| core.check_compatible_server());
     b.command("/set/data/selected_openai_compatible_model", WAIT, |core, model| core.set_model(Provider::OpenAiCompatible, model));
 
     b.with("/get/data/connected_ollama", OPEN, |core, _| {
@@ -2177,6 +2347,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());
+    super::translation_siwc::add_siwc_routes(b);
 }
 
 /// What the Python tests of the translation checked against the Python tables and the UI, held
@@ -2787,7 +2958,19 @@ mod tests {
 
     /// One try of a message admitted under `generation`, with the history it read.
     fn attempt_with(core: &Core, engine: &str, history: &[HistoryItem], generation: u64) -> bool {
-        let attempt = core.attempt(engine, "", Some("Japanese"), "English", "United States", "now", history, generation, &[]);
+        let attempt = core.attempt(
+            engine,
+            "",
+            crate::controller::messages::plan::node_values::TextSource::Chat,
+            Some("Japanese"),
+            "English",
+            "United States",
+            "now",
+            history,
+            generation,
+            &[],
+            None,
+        );
         matches!(attempt, Attempt::Text(_))
     }
 

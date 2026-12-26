@@ -1,5 +1,5 @@
 /* A running head for feature pages: the signal route this page sets up, with this page's step
-   lit in Lilac, the colour of what is chosen, as in the app. The lanes are not coloured by
+   lit in the accent colour, the colour of what is chosen, as in the app. The lanes are not coloured by
    direction; the lane's name says which way it goes (docs/design/site-redesign, S-04). */
 .routeStrip {
   display: grid;

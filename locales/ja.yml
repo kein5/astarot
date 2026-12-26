@@ -2127,6 +2127,7 @@ model_downloads:
     notice_irodori_v5: "speech.cpp 0.15.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v4.1 MFより読み誤りが少ない一方で（speech.cppによる測定ではCER 2.2%と6.1%）、声が出るまでに時間がかかり、読み上げ中はGPUメモリを4 GiB近く使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
     notice_irodori_v5_mf: "speech.cpp 0.16.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v5 Smallを4ステップで読めるようにしたモデルで、v4.1 MFと同じくらい早く声が出て、タグも読めますが、声の説明は受け付けません。v5 Smallより少し読み誤りが多く（speech.cppによる測定ではCER 2.9〜3.7%と2.2%）、読み上げ中はGPUメモリを3 GiBほど使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
     notice_irodori_v5_pdd: "モデル、codec、蒸留デコーダー2種類のライセンスはMIT、codecの基盤はApache-2.0です。本人の同意なく声をまねたり、合成音声で人を欺いたりしないでください。作った声が実在の人に似る場合があります。取得前にモデルカードを確認してください。"
+    notice_irodori_fast_24k: "Linux版irodori-cpuでIrodori-TTS v5と組み合わせて使う軽量な24 kHzデコーダーです。MITライセンスです。CPUでのデコード時間とメモリ消費を抑えますが、出力は24 kHz（12 kHz以上を含まない音）になります。取得前にモデルカードを確認してください。"
     notice_qwen: "speech.cpp 0.9.0用、9種類の話者を持つ多言語TTSです。Apache-2.0です。モデルと生成音声を適切に利用し、第三者の権利を尊重してください。"
     notice_rvc: "モデルカードでは作者本人の声で学習したRVC v2音声変換モデルと説明されています。CC BY 4.0の帰属表示が必要です：Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. 公開コンテンツやプロジェクトの説明にクレジットとライセンスへのリンクを記載し、変更した場合は明示してください。この実行環境での変換品質はまだ検証していません。"
     notice_ppocr: "チャット読み取り用の文字検出・認識モデルです。PaddleOCR（PaddlePaddle）提供、Apache-2.0です。お使いのPCのCPUで動き、画面の内容を送信することはありません。"
@@ -2292,6 +2293,7 @@ model_catalog:
         translation: "翻訳"
         engines: "外部の音声合成エンジン"
         voicevox: "VOICEVOXの声のパック"
+        codec_decoder: "読み上げのデコーダー（任意）"
     group_help:
         japanese: "日本語の文を読み上げるモデルです。取得したモデルは同梱のspeech.cppサーバーで動きます。"
         multilingual: "英語や中国語など日本語以外の文と、翻訳した文を読み上げるモデルです。"
@@ -2302,6 +2304,7 @@ model_catalog:
         translation: "文を翻訳するモデルです。取得したモデルは手元で動きます。"
         engines: "自分のPCに入れて起動しておく読み上げソフトです。このアプリはダウンロードもインストールもしません。公式サイトから入手して起動し、上の「日本語を読み上げるエンジン」で選んでください。"
         voicevox: "アプリ内のVOICEVOXの声のモデルです。1つのパックに何人かの人物が入っています。使いたい声のパックを取得してください。"
+        codec_decoder: "Linux版irodori-cpuでIrodori-TTS v5に使える軽量デコーダーです。"
     languages: "対応言語"
     size: "ダウンロードサイズ"
     hardware: "ハードウェアの目安"
@@ -3834,7 +3837,15 @@ cpui:
             compatible_title: "OpenAI 互換のサーバー"
             compatible_url: "サーバーの URL"
             compatible_key: "サーバーの API キー"
+            compatible_key_optional_desc: "お使いのPCやLAN内のサーバーでは省略できます。外部のHTTPSサーバーでは必要です。"
+            compatible_connection: "接続の確認"
             compatible_model: "サーバーのモデル"
+            plaintext_lan_warning: "このURLは、暗号化せずにLAN内の別のPCへ音声やテキストを送ります。信頼できるLAN内でのみ使うか、HTTPSを使ってください。"
+            remote_key_not_set: "未設定（任意）"
+            remote_key_stored: "安全な保存先に保存済み"
+            remote_key_memory: "アプリ終了までメモリに保持"
+            remote_key_placeholder: "任意のBearer APIキー"
+            remote_command_hint: "リモートPCで起動する最小コマンド："
         transcription:
             # An engine the user cannot choose yet, and why. The shipping screen greys the option
             # out with its hint; this screen lists it under the choice.
@@ -3848,8 +3859,12 @@ cpui:
             local_desc: "音声はお使いのPCの外に出ません。下で音声認識モデルとSilero VADを取得し、使うモデルを選びます。"
             # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
             server: "音声認識サーバー"
-            caption_address: "ローカルの音声認識サーバーのURL"
+            caption_address: "外部の音声認識サーバーのURL"
             caption_model: "音声認識モデルのID"
+            external_asr_auth_key: "サーバーのAPIキー（任意）"
+            external_asr_check: "接続を確認"
+            external_asr_connected: "接続済み（モデル {{count}} 件）"
+            external_asr_models_found: "サーバー上のモデル"
             caption_scope: "マイクの字幕用に音声をASTAROTの別プロセスに渡します。接続先は{{address}}、モデルは{{model}}です。許可するとマイク入力が止まります。再開すると字幕だけを表示し、メッセージは送りません。アプリの更新や接続先、モデルの変更後は再び許可が必要です。"
             caption_allow: "字幕のみに許可"
             caption_revoke: "許可を取り消して直接接続に戻す"
@@ -3901,6 +3916,10 @@ cpui:
             monitor_choose_other: "モニターは、読み上げの出力先と同じ装置では鳴らせません。別の装置を選びます。"
             # A voice name the core would refuse is not sent.
             voice_invalid: "声の名前は128文字までで、改行やタブなどの制御文字は使えません。それを取り除いて入れ直します。"
+            external_tts_auth_key: "サーバーのAPIキー（任意）"
+            external_tts_check: "接続を確認"
+            external_tts_connected: "接続済み（{{model}}）"
+            external_tts_failed: "サーバーに接続できませんでした。URL・APIキー・サーバーの起動状態を確認してください。"
         # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
         # the latest words the running workflow leads to its captions; it does not move with Ctrl
         # or show the message log.
@@ -4793,6 +4812,9 @@ node_graph:
         blend: "検索結果の混合率"
         blend_hint: "0〜1。0より大きい値には検索インデックスが必要です。"
         translator: "翻訳エンジン：{{name}}"
+        translation_instructions_placeholder: "空欄にすると共通の追加の指示を引き継ぎます"
+        translation_instructions_inherit_hint: "設定の「追加の指示」を引き継ぎます。安全の囲いは固定で外せません。"
+        translation_instructions_own_hint: "このノード専用の指示で上書きします。空欄にすると共通設定へ戻ります。安全の囲いは固定で外せません。"
         voice: "日本語の声"
         credit_hint: "クレジットの書き方"
         voicevox_runtime_missing: "VOICEVOXの実行環境が準備されていません。"

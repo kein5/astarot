@@ -42,7 +42,11 @@ use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::engine_voices::{self, TermsButton, VoiceCheck, code_words};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::runtime_setup::RuntimeSetup;
-use crate::setting_rows::{Again, ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, again_button, choice_row, example_placeholder, listed_choice_row, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field, working_choice_row};
+use crate::setting_rows::{
+    Again, ChoiceRow, Destination, RemoteSecret, RemoteSecretRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes,
+    again_button, choice_row, example_placeholder, land, listed_choice_row, page_pointer, refusal_words, remote_secret_row,
+    said_under, show_plaintext_lan_warning, show_remote_command_hint, slider_row, switch_row, text_field, working_choice_row,
+};
 use crate::settings_frame::{PageId, PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -65,6 +69,10 @@ pub mod rows {
     pub const ENGINE_VOICE: &str = "tts.engine_voice";
     pub const JAPANESE_URL: &str = "tts.japanese_url";
     pub const MULTILINGUAL_URL: &str = "tts.multilingual_url";
+    pub const JAPANESE_AUTH_KEY: &str = "tts.japanese_auth_key";
+    pub const MULTILINGUAL_AUTH_KEY: &str = "tts.multilingual_auth_key";
+    pub const JAPANESE_CHECK: &str = "tts.japanese_check";
+    pub const MULTILINGUAL_CHECK: &str = "tts.multilingual_check";
     pub const SERVERS: &str = "tts.servers";
     pub const START_AT_LAUNCH: &str = "tts.start_at_launch";
     pub const DOWNLOADS: &str = "tts.downloads";
@@ -266,6 +274,11 @@ pub struct TtsPage {
     model_options: [RequestSlot; 2],
     model_options_data: [Option<Value>; 2],
     model_options_asked: [Option<(u64, String)>; 2],
+    /// External speech.cpp URL/key re-entry tracking, optional Bearer keys, and explicit checks.
+    external_destinations: [Destination; 2],
+    external_secrets: [RemoteSecret; 2],
+    external_check: [RequestSlot; 2],
+    external_check_result: [Option<Result<String, String>>; 2],
     /// The last check of an installed engine or in-app VOICEVOX, and its answer.
     engine_check: VoiceCheck,
     /// Last observed `(runtime_installed, downloaded_vvm_ids)` for in-app VOICEVOX auto-recheck.
@@ -309,6 +322,10 @@ impl Default for TtsPage {
             model_options: [RequestSlot::default(), RequestSlot::default()],
             model_options_data: [None, None],
             model_options_asked: [None, None],
+            external_destinations: [Destination::default(), Destination::default()],
+            external_secrets: [RemoteSecret::default(), RemoteSecret::default()],
+            external_check: [RequestSlot::default(), RequestSlot::default()],
+            external_check_result: [None, None],
             engine_check: VoiceCheck::default(),
             voicevox_inventory: None,
             check_after_save: None,
@@ -425,6 +442,9 @@ impl TtsPage {
             self.asked = true;
             self.read_devices(link);
             self.read_servers(link);
+            for role in [Role::Japanese, Role::Multilingual] {
+                self.external_secrets[role.index()].read(link, role.auth_key_endpoint());
+            }
             // Shown again: a model or runtime may have been installed from another page meanwhile.
             self.downloads.read_state_again();
             self.runtimes.read_state_again();
@@ -432,6 +452,36 @@ impl TtsPage {
             self.model_options_asked = [None, None];
         }
         self.writes.poll(link);
+        for role in [Role::Japanese, Role::Multilingual] {
+            let idx = role.index();
+            self.external_secrets[idx].poll(link);
+            if self.writes.take_ended(role.url_row()) {
+                let sent = self.external_destinations[idx].sent.take();
+                self.external_destinations[idx].candidate = sent.filter(|_| {
+                    self.writes.refusal_code(role.url_row()) == Some(crate::setting_rows::CREDENTIAL_REENTRY_REQUIRED)
+                });
+            }
+            if self.writes.take_ended(role.auth_key_row()) {
+                let pair = self.external_destinations[idx].paired.take();
+                if self.writes.refusal(role.auth_key_row()).is_none() && self.external_destinations[idx].candidate == pair {
+                    self.external_destinations[idx].candidate = None;
+                }
+                self.external_secrets[idx].read(link, role.auth_key_endpoint());
+            }
+            if let Some(reply) = self.external_check[idx].poll(link) {
+                self.external_check_result[idx] = Some(match reply.outcome {
+                    Ok(value) => {
+                        if value["error_code"].is_null() {
+                            let model = value["options"]["model"].as_str().unwrap_or("speech.cpp").to_owned();
+                            Ok(model)
+                        } else {
+                            Err(own_text::EXTERNAL_TTS_FAILED.to_string())
+                        }
+                    }
+                    Err(error) => Err(refusal_words(&error, &reply.endpoint)),
+                });
+            }
+        }
         if self.writes.take_ended("tts.voice") || self.writes.refusal("tts.voice").is_some() {
             self.voice_refusal = voice_refusal(&self.writes);
         }
@@ -526,10 +576,16 @@ impl TtsPage {
         }
         let wait = min_wait(dl_wait, rt_wait);
         let waiting = self.writes.is_pending("tts.voice")
+            || self.writes.is_pending(rows::JAPANESE_URL)
+            || self.writes.is_pending(rows::MULTILINGUAL_URL)
+            || self.writes.is_pending(rows::JAPANESE_AUTH_KEY)
+            || self.writes.is_pending(rows::MULTILINGUAL_AUTH_KEY)
             || self.devices.is_pending()
             || self.servers.is_pending()
             || self.engine_check.is_pending()
-            || self.model_options.iter().any(RequestSlot::is_pending);
+            || self.model_options.iter().any(RequestSlot::is_pending)
+            || self.external_check.iter().any(RequestSlot::is_pending)
+            || self.external_secrets.iter().any(RemoteSecret::is_pending);
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
             (None, true) => Some(Duration::from_millis(100)),
@@ -544,6 +600,7 @@ impl TtsPage {
         let mut voice = config.get("VOICE_SETTINGS");
         self.writes.apply_patch("tts.voice", &mut voice);
         let mut fields = Map::new();
+        self.external_destinations = [Destination::default(), Destination::default()];
         for (id, typed) in self.texts.take_left() {
             if let Some((field, value)) = text_change(id, &typed, &voice) {
                 fields.insert(field.into(), json!(value));
@@ -884,9 +941,12 @@ impl TtsPage {
                         open = open.or(link_asked);
                     }
                     for (role, shown) in [(Role::Japanese, japanese_external), (Role::Multilingual, multilingual_external)] {
-                        if shown && let Some(fields) = self.show_url(ui, theme, page, &voice, off, role.url_row(), role.url_field(), role.url_label(), role.url_example()) {
-                            change = Some(fields);
+                        if shown {
+                            self.show_external_speechcpp_role(ui, theme, page, &voice, link, off, role);
                         }
+                    }
+                    if japanese_external || multilingual_external {
+                        show_remote_command_hint(ui, theme, "speech serve --host 0.0.0.0 --port 8080 --model <tts.gguf>");
                     }
                 });
             });
@@ -1064,6 +1124,8 @@ impl TtsPage {
             }
         });
         let mut change = self.show_url(ui, theme, page, voice, off, rows::ENGINE_URL, engine.url_field, voice_ui::engine::URL, engine.example);
+        let saved_engine_url = voice.get(engine.url_field).and_then(Value::as_str).unwrap_or(engine.example);
+        show_plaintext_lan_warning(ui, theme, saved_engine_url);
 
         // The check: at the saved address, only when it is asked for.
         let checking = self.engine_check.is_pending();
@@ -1288,6 +1350,124 @@ impl TtsPage {
                 Some((name.to_owned(), label))
             })
             .collect()
+    }
+
+    /// External speech.cpp role (Japanese or Multilingual): URL with plaintext LAN warning,
+    /// optional Bearer API key (with `CREDENTIAL_REENTRY_REQUIRED` paired flow), and explicit
+    /// connection check button (never queried automatically on page open).
+    #[allow(clippy::too_many_arguments)]
+    fn show_external_speechcpp_role(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        voice: &Value,
+        link: Option<&CoreLink>,
+        off: bool,
+        role: Role,
+    ) {
+        let idx = role.index();
+        let url_row = role.url_row();
+        let key_row = role.auth_key_row();
+        let check_row = role.check_row();
+        let saved_url = voice.get(role.url_field()).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let display_url = self.external_destinations[idx].candidate.clone().unwrap_or_else(|| saved_url.clone());
+        let description = example_placeholder(role.url_example());
+        let placeholder = (url_row != rows::JAPANESE_URL).then(|| example_placeholder(role.url_example()));
+        let name = role.url_label().to_string();
+        let (mut focused, mut submitted) = (false, false);
+        let url_pending = self.writes.is_pending(url_row);
+        setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let spec = TextSpec {
+                    blocked: None,
+                    range: None,
+                    id: url_row,
+                    name: &name,
+                    description: Some(&description),
+                    saved: &display_url,
+                    placeholder: placeholder.as_deref(),
+                    width: None,
+                    disabled: off,
+                    pending: url_pending,
+                };
+                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                said_under(ui, theme, None, self.texts.problem(url_row).or_else(|| self.writes.refusal(url_row)));
+            });
+            focused
+        });
+        self.external_destinations[idx].cancel_escape(&mut self.texts, &mut self.writes, url_row, key_row);
+        if submitted && self.texts.text(url_row).unwrap_or(&display_url).trim() == saved_url.trim() {
+            self.external_destinations[idx].candidate = None;
+        }
+        if let Some(typed) = self.texts.settle(url_row, &display_url, focused, submitted)
+            && let Some(link) = link
+        {
+            let typed = typed.trim().to_owned();
+            if typed == saved_url && !url_pending {
+                self.external_destinations[idx].candidate = None;
+                self.texts.sent(url_row);
+            } else {
+                self.texts.forget(key_row);
+                self.external_destinations[idx].candidate = None;
+                self.external_destinations[idx].sent = Some(typed.clone());
+                self.external_check_result[idx] = None;
+                if self.writes.send(link, url_row, &endpoint::set_data("voice_settings"), Some(&json!({ role.url_field(): typed }))) {
+                    self.texts.sent(url_row);
+                }
+            }
+        }
+        show_plaintext_lan_warning(ui, theme, &display_url);
+
+        // Optional Bearer API key
+        let pair = self.external_destinations[idx].candidate.clone();
+        let key_waited = self.writes.is_pending(key_row);
+        let sent_with = remote_secret_row(
+            ui,
+            theme,
+            page,
+            &mut self.texts,
+            &mut self.writes,
+            &self.external_secrets[idx],
+            link,
+            !off && !url_pending,
+            RemoteSecretRow { id: key_row, name: role.auth_key_endpoint(), label: own_text::EXTERNAL_TTS_AUTH_KEY, pair_url: pair.as_deref() },
+        );
+        self.external_destinations[idx].cancel_escape(&mut self.texts, &mut self.writes, url_row, key_row);
+        if !key_waited && self.writes.is_pending(key_row) {
+            self.external_destinations[idx].paired = sent_with;
+        }
+
+        // Explicit connection check button (queries /get/data/tts_model_options only on click)
+        let check_label = own_text::EXTERNAL_TTS_CHECK.to_string();
+        let checking = self.external_check[idx].is_pending();
+        let disabled = off || checking || url_pending || self.writes.is_pending(key_row) || saved_url.is_empty();
+        let mut clicked = false;
+        setting_row_with_focus(ui, theme, &check_label, None, |ui| {
+            let mut focused = false;
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let button = ui.button(&check_label).small().outline().disabled(disabled).aria_label(&check_label).response();
+                land(ui, page, check_row, &button, disabled);
+                clicked = button.clicked() && !disabled;
+                focused = button.focused();
+                if checking {
+                    status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::config_page::common::connection_check::CHECKING.to_string());
+                } else if let Some(result) = &self.external_check_result[idx] {
+                    match result {
+                        Ok(model) => {
+                            let words = tr!(own_text::EXTERNAL_TTS_CONNECTED, model = model).to_string();
+                            status_readout(ui, theme, ReadoutTone::Active, &words);
+                        }
+                        Err(err) => status_readout(ui, theme, ReadoutTone::Warning, err),
+                    }
+                }
+            });
+            focused
+        });
+        if clicked && let Some(link) = link {
+            self.external_check[idx].send(link, &endpoint::get_data("tts_model_options"), Some(&json!({ "role": role.profile() })));
+            ui.request_repaint();
+        }
     }
 
     /// An address of a server or an engine, saved on Enter and when the keyboard leaves it.
@@ -1520,13 +1700,29 @@ impl Role {
             Role::Multilingual => rows::MULTILINGUAL_URL,
         }
     }
-    /// The address the row gives as its example. The two roles name different ports: the core
-    /// stops a multilingual server at the Japanese address, so one example for both would
-    /// walk the user into that refusal.
+    fn auth_key_row(self) -> &'static str {
+        match self {
+            Role::Japanese => rows::JAPANESE_AUTH_KEY,
+            Role::Multilingual => rows::MULTILINGUAL_AUTH_KEY,
+        }
+    }
+    fn auth_key_endpoint(self) -> &'static str {
+        match self {
+            Role::Japanese => "tts_japanese_auth_key",
+            Role::Multilingual => "tts_multilingual_auth_key",
+        }
+    }
+    fn check_row(self) -> &'static str {
+        match self {
+            Role::Japanese => rows::JAPANESE_CHECK,
+            Role::Multilingual => rows::MULTILINGUAL_CHECK,
+        }
+    }
+    /// The address the row gives as its example.
     fn url_example(self) -> &'static str {
         match self {
-            Role::Japanese => "http://127.0.0.1:8080",
-            Role::Multilingual => "http://127.0.0.1:8081",
+            Role::Japanese => "http://192.168.1.10:8080",
+            Role::Multilingual => "http://192.168.1.10:8081",
         }
     }
     fn url_label(self) -> Key {
