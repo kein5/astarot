@@ -2391,9 +2391,9 @@ fn handle_backend_line(
                         }
                         stream_changed = true;
                     }
-                } else if guard.accepting_speech && !stale_core_gen
-                    && guard.caption_order.accept(result, caption_state)
-                {
+                } else if guard.accepting_speech && !stale_core_gen {
+                    let had_preview = guard.caption_order.preview();
+                    if guard.caption_order.accept(result, caption_state) {
                     if let Some(incoming) = event_core_gen {
                         guard.stream_order.observe(incoming, result);
                         guard.core_mic_generation = Some(
@@ -2452,6 +2452,8 @@ fn handle_backend_line(
                                 _ => false,
                             };
                             if !stale_item {
+                                let same_preview = had_preview
+                                    && (item_id.is_none() || guard.latest_caption_item_id == item_id);
                                 if item_id.is_some() {
                                     guard.latest_caption_item_id = item_id;
                                 }
@@ -2460,7 +2462,11 @@ fn handle_backend_line(
                                 }
                                 guard.snapshot.latest_translation = trans_joined.clone();
                                 guard.snapshot.phase = RealtimePhase::Translated;
-                                if result["desktop_caption"] != false {
+                                if result["desktop_caption"] == false {
+                                    if same_preview {
+                                        guard.clear_preview(caption_overlay);
+                                    }
+                                } else {
                                     let cap_orig = result
                                         .get("caption_text")
                                         .and_then(Value::as_str)
@@ -2489,6 +2495,7 @@ fn handle_backend_line(
                             }
                         }
                         _ => {}
+                    }
                     }
                 }
             }

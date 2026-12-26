@@ -129,6 +129,19 @@ impl SharedState {
     /// has.
     pub(super) fn hear(&mut self, endpoint: &str, result: &Value, overlay: &CaptionOverlayHandle, display: Duration, now: Instant) -> Option<Push> {
         if result["desktop_caption"] == false {
+            // If a realtime utterance already showed a partial preview and its caption plugin
+            // later suppressed the final, take down that preview instead of leaving stale text on
+            // the desktop caption window.
+            if endpoint == "/run/realtime_caption"
+                && let (Some(ns), Some(item)) = (result["namespace"].as_str(), result["item_id"].as_str())
+            {
+                let key = format!("{ns}:{item}");
+                if self.other.as_ref().is_some_and(|other| {
+                    other.origin == Origin::Listening && other.key == key && other.preview
+                }) {
+                    self.take_down_others(overlay, |_| true);
+                }
+            }
             return None;
         }
         let whole = |origin, key: Option<&str>, original: &str| {
@@ -527,5 +540,34 @@ mod tests {
         }));
         desk.settled();
         assert_eq!(desk.shown.lock().unwrap().len(), 2);
+
+        // 4. Realtime speaker partial preview is taken down when caption plugin suppresses the final.
+        let speaker_desk = Desk::new();
+        speaker_desk.step("speaker", 2, "partial", "live preview", "");
+        assert_eq!(speaker_desk.after(1), ["live preview"]);
+        speaker_desk.line("/run/realtime_caption", json!({
+            "source": "speaker", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 2, "item_id": "2", "revision": 4, "state": "translated",
+            "text": "live preview full", "original": { "message": "live preview full" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        speaker_desk.closed();
+        assert_eq!(speaker_desk.shown.lock().unwrap().len(), 1);
+
+        // 5. Realtime mic partial preview is cleared when caption plugin suppresses the final.
+        let mic_desk = Desk::new();
+        mic_desk.speak();
+        mic_desk.step("mic", 3, "partial", "mic preview", "");
+        assert_eq!(mic_desk.after(1), ["mic preview"]);
+        mic_desk.line("/run/realtime_caption", json!({
+            "source": "mic", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 3, "item_id": "3", "revision": 4, "state": "translated",
+            "text": "mic preview full", "original": { "message": "mic preview full" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        mic_desk.closed();
+        assert_eq!(mic_desk.shown.lock().unwrap().len(), 1);
     }
 }

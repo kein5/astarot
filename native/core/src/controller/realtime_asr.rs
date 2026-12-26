@@ -2314,24 +2314,38 @@ impl Core {
         // final here must leave its translation eligible if the route comes back on.
         let route = spec(source).caption_route();
         let state = payload["state"].as_str().unwrap_or("").to_string();
-        let caption_suppressed = payload.get("desktop_caption") == Some(&json!(false));
+        let connection = payload["namespace"].as_str().unwrap_or("").to_string();
+        let item = payload["item_id"].as_str().unwrap_or("").to_string();
+        let mut caption_suppressed = payload.get("desktop_caption") == Some(&json!(false));
         let plugin_transformed = payload.get("caption_text").is_some()
             || payload.get("caption_original").is_some()
             || payload.get("caption_translated_text").is_some()
             || payload.get("caption_translations").is_some();
         let guard_branch = (state == "translated" && plugin_transformed)
-            .then(|| {
-                self.active_project()
-                    .and_then(|p| self.plugin_caption_branch(&p, source.as_str()))
-                    .map(|cap| Arc::new(cap.branch))
-            })
+            .then(|| self.take_realtime_caption_branch(&format!("{connection}:{item}")))
             .flatten();
+        if state == "translated"
+            && plugin_transformed
+            && !caption_suppressed
+            && guard_branch.as_ref().and_then(|b| b.delivery_guard()).is_none()
+        {
+            caption_suppressed = true;
+            if let Some(obj) = shown_payload.as_object_mut() {
+                for key in [
+                    "caption_text",
+                    "caption_original",
+                    "caption_translated_text",
+                    "caption_translations",
+                ] {
+                    obj.remove(key);
+                }
+            }
+            shown_payload["desktop_caption"] = json!(false);
+        }
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
         if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
-            let connection = payload["namespace"].as_str().unwrap_or("").to_string();
             let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
-            let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
             let snapshot = snapshot.clone();
@@ -2339,14 +2353,16 @@ impl Core {
             let (weak, session) = (Arc::downgrade(self), session.clone());
             let (current, admitted) = (current.clone(), admitted.clone());
             let caption = caption.clone();
+            let draw_guard_branch = guard_branch.clone();
+            let draw_state = state.clone();
             self.queue_overlay_caption(super::overlay::CaptionJob {
                 partial_of,
                 draw: Box::new(move || {
                     let Some(core) = weak.upgrade() else { return };
-                    let effective_state = if caption_suppressed && state == "translated" {
+                    let effective_state = if caption_suppressed && draw_state == "translated" {
                         "discarded"
                     } else {
-                        state.as_str()
+                        draw_state.as_str()
                     };
                     let live = core.output_route(route);
                     // Check the plan ticket before drawing a queued partial.
@@ -2356,13 +2372,18 @@ impl Core {
                     if effective_state != "discarded" && !live.on {
                         return;
                     }
-                    // Hold the plugin delivery guard across overlay drawing when this caption came
-                    // through a caption plugin, so a rewire or disable stops stale queued draws.
-                    let _plugin_guard = if let Some(branch) = &guard_branch {
-                        let Some(guard) = branch.delivery_guard() else {
-                            return;
-                        };
-                        Some(guard)
+                    // Hold the original plugin delivery guard across overlay drawing when this
+                    // caption came through a caption plugin, so a rewire or disable stops stale
+                    // queued draws.
+                    let _plugin_guard = if let Some(branch) = &draw_guard_branch {
+                        if effective_state == "discarded" {
+                            None
+                        } else {
+                            let Some(guard) = branch.delivery_guard() else {
+                                return;
+                            };
+                            Some(guard)
+                        }
                     } else if plugin_transformed && effective_state != "discarded" {
                         return;
                     } else {
@@ -2398,6 +2419,29 @@ impl Core {
         if !valid() {
             return false;
         }
+        // Hold the original caption plugin delivery guard across the UI notification so a rewire
+        // or disable between `settle` and `/run/realtime_caption` cannot deliver stale plugin text.
+        let _notify_guard = if state == "translated" && plugin_transformed && !caption_suppressed {
+            match guard_branch.as_ref().and_then(|b| b.delivery_guard()) {
+                Some(guard) => Some(guard),
+                None => {
+                    if let Some(obj) = shown_payload.as_object_mut() {
+                        for key in [
+                            "caption_text",
+                            "caption_original",
+                            "caption_translated_text",
+                            "caption_translations",
+                        ] {
+                            obj.remove(key);
+                        }
+                    }
+                    shown_payload["desktop_caption"] = json!(false);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         // The window says which lines there are, and the workflow which of them are captions.
         if shown_payload.get("desktop_caption") != Some(&json!(false)) {
             shown_payload["desktop_caption"] = json!(self.captions_take(spec(source).source()));

@@ -646,6 +646,10 @@ pub(crate) struct Messages {
     previous_received: Mutex<Option<String>>,
     readings: OnceLock<Arc<dyn Tokenizer>>,
     no_readings_noted: AtomicBool,
+    /// Original caption plugin branches for realtime finals awaiting `publish_caption`, keyed by
+    /// `"{namespace}:{item_id}"`, so `publish_caption` serializes both VR draw and UI notification
+    /// against rewire/disable of the exact branch that produced the transformed caption.
+    realtime_caption_branches: Mutex<std::collections::HashMap<String, Arc<Branch>>>,
 }
 
 /// The settings a message keeps from its admission to its last output (`MessageSnapshot`):
@@ -836,6 +840,22 @@ impl Core {
 
     fn messages(&self) -> &Messages {
         &self.messages
+    }
+
+    pub(super) fn store_realtime_caption_branch(&self, id: &str, branch: Arc<Branch>) {
+        let mut map = self.messages().realtime_caption_branches.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 64 {
+            map.clear();
+        }
+        map.insert(id.to_owned(), branch);
+    }
+
+    pub(super) fn take_realtime_caption_branch(&self, id: &str) -> Option<Arc<Branch>> {
+        self.messages()
+            .realtime_caption_branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
     }
 
     /// Sets the hooks of the VR overlay and of speech (each area sets its own; `None` keeps
@@ -1770,6 +1790,11 @@ impl Core {
                     self.output_failed("caption", spec, id.as_ref(), &current, &mut failures);
                 }
             }
+        }
+        if spec.realtime
+            && let (Some(id), Some(branch)) = (&id, &caption_guard_branch)
+        {
+            self.store_realtime_caption_branch(id, Arc::clone(branch));
         }
         if deferred_push {
             let _notify_guard = match &caption_guard_branch {
