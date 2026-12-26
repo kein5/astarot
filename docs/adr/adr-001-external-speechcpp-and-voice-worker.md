@@ -3,12 +3,13 @@ date: 2026-10-27
 status: accepted
 era: python-sidecar
 validity: implementation_changed
-validity_note: 外部の speech.cpp に推論を任せ、アプリに推論のライブラリと重みを足さない原則は、ADR-012 が音声 AI 全体に広げて引き継いだ。HTTP のストリームを Python の標準ライブラリで扱う実装は、0.5.0 から Rust の native/tts に替わった。
+validity_note: 外部の speech.cpp に推論を任せ、アプリに推論のライブラリと重みを足さない原則は、ADR-012 が音声 AI 全体に広げて引き継いだ。HTTP のストリームを Python の標準ライブラリで扱う実装は、0.5.0 から Rust の native/tts に替わった。ローカル HTTP のみの制約は ADR-030 で LAN および HTTPS 対応へ改訂した。
 implementation_status: implemented
 implementation_checked: 2026-11-18
 implementation_note: native/tts の client.rs が audio/pcm と X-Sample-Rate を確かめ、受け取った PCM をサンプルの境界で渡す。リダイレクトは追わない。
 evidence:
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
+  - docs/adr/adr-030-lan-remote-speech-and-translation.md
   - docs/records/core-integration.md
   - native/tts/README.md
   - native/tts/src/client.rs
@@ -16,6 +17,8 @@ evidence:
 # ADR 001: External speech.cpp and an independent voice worker
 
 [日本語版](#adr-001-外部speechcppと独立した音声worker日本語版)
+
+> **Status note** (added 2026-12-26): The "local HTTP only" restriction in this ADR was revised by [ADR-030](adr-030-lan-remote-speech-and-translation.md) to allow external `speech.cpp` servers on the LAN over plain HTTP (with a UI warning) and over HTTPS elsewhere, with optional API key authentication. The other decisions here (PCM format validation, streaming playback, no automatic resend, and no extra inference library/weights beyond ADR-012) still hold. The body below has not been rewritten.
 
 > **Migration note** (2026-11-18, Issue #587): This document is the "ADR 001" section of the former `docs/voice-stack/decisions.md`, split out into a file of its own. The original was written on 2026-10-27 (commit `ad977081`) and did not change until the split. The body is the original text; the only thing added in the split is this note. The front matter at the top holds machine-readable fields that were added after that.
 
@@ -32,6 +35,8 @@ Requests are not resent automatically, because a resend causes double speech fro
 ---
 
 # ADR 001: 外部speech.cppと独立した音声worker（日本語版）
+
+> **状態の注記**（2026-12-26追加）：このADRの「ローカルHTTPのみ」の制約は、[ADR-030](adr-030-lan-remote-speech-and-translation.md)で改訂し、外部の`speech.cpp`サーバーについてLAN内の平文HTTP（UI警告付き）およびそれ以外のHTTPSと任意のAPIキー認証を許可した。PCM形式の検証、逐次再生、自動再送の禁止、ADR-012の範囲外で推論ライブラリや重みを増やさない決定はそのまま有効である。下の本文は書き換えていない。
 
 > **移行の注記**（2026-11-18、Issue #587）：この文書は、旧 `docs/voice-stack/decisions.md` の「ADR 001」の節を、1件ずつのファイルに分けたものである。原文は 2026-10-27 に書かれ（コミット `ad977081`）、分けるまで変わっていない。本文は原文のままで、分けるときに足したのはこの注記だけである。冒頭の front matter は、その後に足した機械可読の項目である。
 

@@ -157,6 +157,7 @@ impl GraphNode {
     pub(super) fn shares(&self, key: &str) -> bool {
         match key {
             LANGUAGES => self.own_languages().is_some(),
+            TRANSLATION_INSTRUCTIONS => self.own_translation_instructions().is_some(),
             ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
             PITCH => self.own_pitch().is_some(),
             INDEX_RATE => self.own_index_rate().is_some(),
@@ -857,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn translation_instructions_inherit_override_validate_and_stay_out_of_shared_files() {
+    fn translation_instructions_inherit_override_validate_and_carry_in_shared_files() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut plan = core.default_project().duplicate("Custom prompt".into());
@@ -880,15 +881,17 @@ mod tests {
         assert_eq!(plan.translation_instructions_of(TextSource::Chat), Some("Use casual tone"));
         assert_eq!(plan.translation_instructions_of(TextSource::Speaker), None);
 
-        // Shared workflow files exclude personal node translation instructions.
+        // Shared workflow files carry valid per-node translation instructions as non-secret strings.
         let shared = plan.share().to_string();
-        assert!(!shared.contains("translationInstructions"));
-        assert!(!shared.contains("Use casual tone"));
+        assert!(shared.contains("translationInstructions"));
+        assert!(shared.contains("Use casual tone"));
 
-        // Clearing with empty/whitespace removes the override so the node inherits common settings.
+        // Clearing with empty/whitespace removes the override so the node inherits common settings
+        // and no longer writes translationInstructions to shared files.
         assert!(node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions("   ".into())));
         assert!(!node(&mut plan.graph, "tx.send").has_own());
         assert_eq!(plan.translation_instructions_of(TextSource::Mic), None);
+        assert!(!plan.share().to_string().contains("translationInstructions"));
         assert!(!node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions(String::new())));
     }
 }
