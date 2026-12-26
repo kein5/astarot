@@ -16,7 +16,7 @@ evidence:
 
 Decision owners: the repository maintainers
 Related: [ADR-024](adr-024-offline-graph-cli.md) (replaced offline developer tool), [ADR-022](adr-022-route-graph-main-window.md) (the route graph), [ADR-023](adr-023-final-text-plugins.md) (final-text plugins), [ADR-028](adr-028-node-kinds-by-runtime.md) (node kinds by runtime), [CLI protocol](../spec/cli-protocol.md), [Workflows](../spec/workflows.md), Issue #1930 (letting agents work the app), PR #2257 (first offline tool)
-Status: Accepted on 2026-12-26. This ADR replaces [ADR-024](adr-024-offline-graph-cli.md). Open points are in section 7.
+Status: Accepted on 2026-12-26. This ADR replaces [ADR-024](adr-024-offline-graph-cli.md). All previously open points in section 7 were finalized on 2026-12-26.
 
 This ADR applies to the command-line tool `astarot-cli` (`native/graph-cli`) and the live control boundary in `native/core` and the CPUI desktop app. The premises are the Rust core, CPUI desktop app, and Schema 3 workflow files targeting 0.11.0.
 
@@ -85,10 +85,10 @@ Connecting an external process to a running voice app carries safety risks: inte
 
 ## 7. Open questions
 
-These points use provisional choices in the 0.11.0 implementation and are tracked under "Decisions needed" in the corresponding pull requests for maintainer confirmation:
+None. The two points previously listed as provisional were confirmed on 2026-12-26:
 
-- **Audit record retention period (D18)**: provisionally aligned with existing diagnostic log retention, with the requirement that mandatory unmute audit records persist even when normal diagnostic logging is disabled (to be confirmed in the contract, core, and app pull requests).
-- **Legacy `astarot-graph` command name during transition (D19)**: provisionally ship `astarot-cli` only without a legacy binary alias, because `astarot-graph` was never shipped in release packages and the old projection is removed (to be confirmed in the contract, rename, and packaging pull requests).
+- **Audit record retention period (D18)**: confirmed to align with existing diagnostic log retention, while still persisting mandatory output-unmute audit records even when normal diagnostic logging is disabled.
+- **Legacy `astarot-graph` command name during transition (D19)**: confirmed to ship `astarot-cli` only without bundling an `astarot-graph` compatibility shim, because `astarot-graph` was never shipped in release packages and the old projection is removed.
 
 ---
 
@@ -96,7 +96,7 @@ These points use provisional choices in the 0.11.0 implementation and are tracke
 
 Decision owners: リポジトリの保守担当者
 Related: [ADR-024](adr-024-offline-graph-cli.md)（置き換えるオフライン開発ツール）、[ADR-022](adr-022-route-graph-main-window.md)（経路グラフ）、[ADR-023](adr-023-final-text-plugins.md)（確定文プラグイン）、[ADR-028](adr-028-node-kinds-by-runtime.md)（ランタイムごとのノード種類）、[CLIプロトコル](../spec/cli-protocol.md#cliプロトコルastarot-cli-1日本語版)、[ワークフロー](../spec/workflows.md#ワークフロー経路グラフの画面と操作日本語版)、Issue #1930（エージェントからのアプリ操作）、PR #2257（初版オフラインツール）
-Status: 2026-12-26に採用。このADRは[ADR-024](adr-024-offline-graph-cli.md)を置き換える。未決の点は7にある。
+Status: 2026-12-26に採用。このADRは[ADR-024](adr-024-offline-graph-cli.md)を置き換える。7に挙げていた未決の点は2026-12-26にすべて確定した。
 
 このADRはコマンドラインツール`astarot-cli`（`native/graph-cli`）と、`native/core`およびCPUIデスクトップアプリのライブ操作境界に当てはまる。前提は0.11.0を対象とするRust中核、CPUIデスクトップアプリ、Schema 3ワークフローファイルである。
 
@@ -165,7 +165,7 @@ ADR-024では、固定4経路の射影（スキーマ1・2）を通じて保存�
 
 ## 7. 未決のこと
 
-次の2点は0.11.0の実装で暫定案を採り、対応するPRの「判断が要ること」で保守担当者の確認を受ける。
+なし。以前暫定として挙げていた次の2点は、2026-12-26に確定した。
 
-- **解除の監査記録の保存期間（D18）**: 通常の診断ログを無効にしても必須記録を残す条件で、既存の診断ログと同じ保存期間に合わせる案を暫定採用する（契約・中核・アプリのPRで確認）。
-- **移行期間中の旧名`astarot-graph`の扱い（D19）**: 旧版は配布物に同梱しておらず旧射影も廃止するため、新名`astarot-cli`のみを提供する案を暫定採用する（契約・改名・同梱のPRで確認）。
+- **出力ミュート解除の監査記録の保存期間（D18）**: 通常の診断ログを無効にしても必須の解除監査記録を残す前提で、既存の診断ログと同じ保存期間に合わせることを確定した。
+- **移行期間中の旧名`astarot-graph`の扱い（D19）**: 旧開発名`astarot-graph`は配布物に同梱しておらず旧射影も廃止するため、移行シムは同梱せず新名`astarot-cli`のみを提供することを確定した。
