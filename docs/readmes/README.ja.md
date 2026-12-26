@@ -30,7 +30,7 @@
   <a href="#できること">できること</a> &nbsp; · &nbsp; <a href="#配布状況">配布状況</a> &nbsp; · &nbsp; <a href="#パフォーマンス">パフォーマンス</a> &nbsp; · &nbsp; <a href="#プライバシーとモデル">プライバシーとモデル</a> &nbsp; · &nbsp; <a href="#開発">開発</a>
 </p>
 
-ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ（TTS）、ボイスチェンジ（RVC）、チャット読み取り（OCR）をノードグラフで組み立てるデスクトップアプリで、プラグインで広げられます。主な用途はVRChatでのボイスチャットで、モデルはWindowsとLinuxのローカルで動きます。
+ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ（TTS）、ボイスチェンジ（RVC）、チャット読み取り（OCR）をノードグラフで組み立てるデスクトップアプリで、プラグインで広げられます。主な用途はVRChatでのボイスチャットで、モデルは基本的にWindowsとLinuxのローカルで動きます。
 
 [VRCT](https://github.com/misyaguziya/VRCT)をもとに[kein5](https://github.com/kein5)が開発しています。**VRCTの公式版ではなく、VRCTの開発者やVRChatが承認したものでもありません。**
 
