@@ -27,7 +27,7 @@ pub mod plan;
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
 use crate::errors::{ErrorReply, UiErrorCode};
-use crate::plugin::{Branch, Fault};
+use crate::plugin::{Branch, Fault, StageCache};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -528,22 +528,44 @@ impl Transform {
 
 /// An output-only sink plugin chain running asynchronously beside the other outputs.
 struct SinkTask {
-    answer: std::io::Result<std::thread::JoinHandle<Result<(), Fault>>>,
+    cancelled: Arc<AtomicBool>,
+    answer: Option<std::io::Result<std::thread::JoinHandle<Result<(), Fault>>>>,
 }
 
 impl SinkTask {
-    fn start(branch: Branch, text: String) -> Self {
+    fn start(
+        branch: Branch,
+        text: String,
+        alive: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let branch = branch.with_cancel(Arc::new(move || !flag.load(Ordering::Acquire) && alive()));
         Self {
-            answer: std::thread::Builder::new()
-                .name("sink-plugin".into())
-                .spawn(move || branch.run_sink(&text)),
+            cancelled,
+            answer: Some(
+                std::thread::Builder::new()
+                    .name("sink-plugin".into())
+                    .spawn(move || branch.run_sink(&text)),
+            ),
         }
     }
 
-    fn finish(self) -> Result<(), Fault> {
+    fn finish(mut self) -> Result<(), Fault> {
         self.answer
+            .take()
+            .unwrap_or(Err(std::io::Error::other("sink task already finished")))
             .map_err(|_| Fault::Exit)
             .and_then(|worker| worker.join().unwrap_or(Err(Fault::Exit)))
+    }
+}
+
+impl Drop for SinkTask {
+    fn drop(&mut self) {
+        if let Some(Ok(worker)) = self.answer.take() {
+            self.cancelled.store(true, Ordering::Release);
+            let _ = worker.join();
+        }
     }
 }
 
@@ -1073,8 +1095,10 @@ impl Core {
             && feature_enabled && config.read(keys::SEND_MESSAGE_TO_VRC)
             && self.output_route(spec.chatbox_route()).on)
             .then(|| ManualChat::enter(&self.messages().manual_chat));
+        let stage_cache = Arc::new(StageCache::default());
+        let sink_alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(session_current.clone());
         let file_run = if feature_enabled && current() {
-            self.file_text(spec.kind, admitted_at, interval, Some(message), false)
+            self.file_text_with_cache(spec.kind, admitted_at, interval, Some(message), false, Some(&stage_cache))
         } else {
             None
         };
@@ -1083,10 +1107,15 @@ impl Core {
         let mut post_sinks: Vec<Branch> = Vec::new();
         if let Some(project) = active_project.as_ref().filter(|_| current()) {
             for sink in self.plugin_sinks(project, spec.kind) {
+                let branch = sink.branch.with_cache(Arc::clone(&stage_cache));
                 if sink.after_translate {
-                    post_sinks.push(sink.branch);
+                    post_sinks.push(branch);
                 } else {
-                    pre_sink_tasks.push(SinkTask::start(sink.branch, message.to_owned()));
+                    pre_sink_tasks.push(SinkTask::start(
+                        branch,
+                        message.to_owned(),
+                        Arc::clone(&sink_alive),
+                    ));
                 }
             }
         }
@@ -1184,7 +1213,7 @@ impl Core {
 
         if feature_enabled {
             let first = outcomes.first().filter(|o| o.success && o.provenance == "translated").map(|o| o.text.as_str());
-            self.file_text(spec.kind, admitted_at, interval, first, true);
+            self.file_text_with_cache(spec.kind, admitted_at, interval, first, true, Some(&stage_cache));
         }
         let mut post_sink_tasks: Vec<SinkTask> = Vec::new();
         if feature_enabled && current() && !post_sinks.is_empty() {
@@ -1206,7 +1235,11 @@ impl Core {
             };
             if let Some(text) = sink_text {
                 for branch in post_sinks {
-                    post_sink_tasks.push(SinkTask::start(branch, text.clone()));
+                    post_sink_tasks.push(SinkTask::start(
+                        branch,
+                        text.clone(),
+                        Arc::clone(&sink_alive),
+                    ));
                 }
             }
         }
@@ -1378,6 +1411,7 @@ impl Core {
                 } else if current() {
                     let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
                     if let Some(branch) = plugin {
+                        let branch = branch.with_cache(Arc::clone(&stage_cache));
                         // Only the final text for this sink goes to the child. Run
                         // outside the order and OSC locks, then recheck live gates.
                         let translated = snapshot.translation_enabled && route.translate;

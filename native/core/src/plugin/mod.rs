@@ -12,7 +12,7 @@ pub use registry::{
 pub(crate) use route::Route;
 use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 pub use text_runner::Fault;
-pub(crate) use text_runner::{Branch, Host};
+pub(crate) use text_runner::{Branch, Host, StageCache};
 
 /// Maximum number of plugins allowed in series along any single source-to-sink path (ADR-032).
 pub const MAX_SERIAL_STAGES: usize = 4;

@@ -101,10 +101,12 @@ impl Route {
         self.destinations.iter().any(|d| d.reaches_public)
     }
     pub(crate) fn recording_nodes_for(&self, target: &str) -> Option<BTreeSet<String>> {
-        let dest = self.destinations.iter().find(|d| d.target == target)?;
+        let dest = self
+            .destinations
+            .iter()
+            .find(|d| d.target == target && d.downstream_plugins.is_empty())?;
         let mut nodes: BTreeSet<String> = self.upstream_path.iter().cloned().collect();
         nodes.insert(self.node.clone());
-        nodes.extend(dest.downstream_plugins.iter().cloned());
         nodes.insert(dest.target.clone());
         Some(nodes)
     }
@@ -148,9 +150,12 @@ impl Route {
         if edges.is_empty() {
             return Err(Refusal::NoOutput);
         }
+        let before = out.len();
+        let mut saw_off = false;
         for edge in edges {
             if !edge.is_enabled() {
-                return Err(Refusal::Off);
+                saw_off = true;
+                continue;
             }
             let target = node(&edge.to[0]).ok_or(Refusal::NoOutput)?;
             if !visiting.insert(target.id.clone()) {
@@ -222,7 +227,14 @@ impl Route {
                 _ => Err(Refusal::Output),
             };
             visiting.remove(&target.id);
-            res?;
+            match res {
+                Ok(()) => {}
+                Err(Refusal::Off) => saw_off = true,
+                Err(err) => return Err(err),
+            }
+        }
+        if out.len() == before && saw_off {
+            return Err(Refusal::Off);
         }
         Ok(())
     }
@@ -560,7 +572,7 @@ impl FreeGraph {
             })
             .collect()
     }
-    fn assemble_chain(&self, leaf: Route) -> Option<Vec<Route>> {
+    pub(crate) fn assemble_chain(&self, leaf: Route) -> Option<Vec<Route>> {
         let mut chain = Vec::with_capacity(leaf.upstream_plugins.len() + 1);
         for up_id in &leaf.upstream_plugins {
             let up_route = self.plugin_route(up_id)?.ok()?;

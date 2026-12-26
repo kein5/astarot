@@ -1569,3 +1569,150 @@ fn output_only_sink_plugin_runs_and_enforces_safety_boundaries() {
     assert_eq!(c.enable_plugin(&mut unconfirmed, &u1), Err(Refusal::Chatbox));
     assert_eq!(c.enable_plugin(&mut unconfirmed, &u2), Err(Refusal::Chatbox));
 }
+
+#[cfg(unix)]
+#[test]
+fn disabled_sibling_branch_incomplete_recording_chain_and_midchain_rewire_are_safe() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let sink_log = dir.path().join("sink-out.txt");
+    let manifest = json!({
+        "id": "org.example.reviewfixes",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "review_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "step", "name": "Step", "category": "transform", "kind": "text.final"},
+            {"id": "sink", "name": "Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+    fs::write(
+        src.path().join("review_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"sink\"'; then\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nprintf '{{\"text\":\"[R]%s\"}}\\n' \"$text\"\n",
+            sink_log.display()
+        ),
+    )
+    .unwrap();
+    let entry = c.install_plugin(&Candidate::read(src.path()).unwrap(), None).unwrap().entry;
+
+    // 1. Disabling one outgoing sibling edge (P -> S2) must keep P -> S1 live;
+    //    disabling all outgoing edges still refuses P with Refusal::Off.
+    let mut p = c.default_project().duplicate("sibling-off".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let xform = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let s1 = p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let s2 = p.graph.add_node("core.plugin", [400, 150]).unwrap();
+    entry.bind_node(&mut p, &xform, Some("step")).unwrap();
+    entry.bind_node(&mut p, &s1, Some("sink")).unwrap();
+    entry.bind_node(&mut p, &s2, Some("sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &xform, "text").unwrap();
+    p.graph.connect_ports(&xform, "text", &s1, "text").unwrap();
+    p.graph.connect_ports(&xform, "text", &s2, "text").unwrap();
+    c.enable_plugin(&mut p, &xform).unwrap();
+    c.enable_plugin(&mut p, &s1).unwrap();
+    c.enable_plugin(&mut p, &s2).unwrap();
+    // Turn off edge xform -> s2 only.
+    for e in &mut p.graph.edges {
+        if e.from[0] == xform && e.to[0] == s2 {
+            e.enabled = Some(false);
+        }
+    }
+    p.sync_runtime_from_graph();
+    assert_eq!(p.plugin_refusal(&xform), None);
+    let live_sinks = c.plugin_sinks(&p, "chat");
+    assert_eq!(live_sinks.len(), 1);
+    live_sinks[0].branch.run_sink("ok").unwrap();
+    assert!(fs::read_to_string(&sink_log).unwrap().contains("[R]ok"));
+    let _ = fs::remove_file(&sink_log);
+    // Turning off the remaining edge xform -> s1 refuses xform with Refusal::Off.
+    for e in &mut p.graph.edges {
+        if e.from[0] == xform && e.to[0] == s1 {
+            e.enabled = Some(false);
+        }
+    }
+    assert_eq!(p.plugin_refusal(&xform), Some(Refusal::Off));
+
+    // 2. Incomplete serial recording chain (disabled upstream OR disabled downstream plugin)
+    //    must NOT turn on the non-canonical TXT recording bit.
+    let mut rec = c.default_project().duplicate("incomplete-rec".into());
+    rec.graph.nodes.clear();
+    rec.graph.edges.clear();
+    let r_chat = rec.graph.add_node("core.chat", [0, 0]).unwrap();
+    let r_p = rec.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let r_q = rec.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let r_txt = rec.graph.add_node("core.file.txt", [600, 0]).unwrap();
+    entry.bind_node(&mut rec, &r_p, Some("step")).unwrap();
+    entry.bind_node(&mut rec, &r_q, Some("step")).unwrap();
+    rec.graph.connect_ports(&r_chat, "text", &r_p, "text").unwrap();
+    rec.graph.connect_ports(&r_p, "text", &r_q, "text").unwrap();
+    rec.graph.connect_ports(&r_q, "text", &r_txt, "text").unwrap();
+    // Only Q enabled (P disabled): TXT bit must stay 0.
+    c.enable_plugin(&mut rec, &r_q).unwrap();
+    assert_eq!(rec.files[1] & super::files::TXT, 0, "disabled upstream P must not enable TXT bit");
+    // Now enable P and disable Q: TXT bit must stay 0.
+    c.enable_plugin(&mut rec, &r_p).unwrap();
+    rec.graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == r_q)
+        .unwrap()
+        .settings
+        .insert("enabled".into(), json!(false));
+    rec.sync_runtime_from_graph();
+    assert_eq!(rec.files[1] & super::files::TXT, 0, "disabled downstream Q must not enable TXT bit");
+    // Both P and Q enabled: TXT bit turns on and plugin_branch resolves both stages.
+    c.enable_plugin(&mut rec, &r_q).unwrap();
+    assert_ne!(rec.files[1] & super::files::TXT, 0, "full enabled chain enables TXT bit");
+    assert!(c.plugin_branch(&rec, "chat", "core.file.txt").is_some());
+
+    // 3. Rewiring/disabling upstream P after P finishes must prevent downstream sink S from spawning.
+    let mut mw = c.default_project().duplicate("midchain-rewire".into());
+    mw.graph.nodes.clear();
+    mw.graph.edges.clear();
+    let m_chat = mw.graph.add_node("core.chat", [0, 0]).unwrap();
+    let m_p = mw.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let m_s = mw.graph.add_node("core.plugin", [400, 0]).unwrap();
+    entry.bind_node(&mut mw, &m_p, Some("step")).unwrap();
+    entry.bind_node(&mut mw, &m_s, Some("sink")).unwrap();
+    mw.graph.connect_ports(&m_chat, "text", &m_p, "text").unwrap();
+    mw.graph.connect_ports(&m_p, "text", &m_s, "text").unwrap();
+    c.enable_plugin(&mut mw, &m_p).unwrap();
+    c.enable_plugin(&mut mw, &m_s).unwrap();
+    let mw = c.save_project(mw).unwrap();
+    assert!(c.select_project(mw.clone(), c.delivery_epoch()));
+    let mut sink_branch = c.plugin_sinks(&mw, "chat").pop().unwrap().branch;
+    let c_hook = c.clone();
+    let mw_hook = mw.clone();
+    let m_p_hook = m_p.clone();
+    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fired_hook = std::sync::Arc::clone(&fired);
+    sink_branch.after_exchange = Some(Box::new(move || {
+        if !fired_hook.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            let mut draft = mw_hook.clone();
+            draft
+                .graph
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == m_p_hook)
+                .unwrap()
+                .settings
+                .insert("enabled".into(), json!(false));
+            draft.sync_runtime_from_graph();
+            c_hook.save_project(draft).unwrap();
+        }
+    }));
+    assert_eq!(sink_branch.run_sink("secret"), Err(Fault::Rewired));
+    assert!(
+        !sink_log.exists(),
+        "downstream sink must never spawn after upstream stage was rewired"
+    );
+}
