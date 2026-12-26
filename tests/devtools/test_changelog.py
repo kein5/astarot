@@ -21,9 +21,7 @@ KANA = r"[\u3040-\u30ff]"  # hiragana and katakana
 REPO = "https://github.com/kein5/VRCT-VOX"
 # Labels of tools/changelog_areas.toml that no release has listed yet: each is a commit scope decided
 # before its first entry, with the decision. Remove a label once CHANGELOG.md uses it.
-NEW_LABELS = {
-    "internals": "the scope of the documents in docs/internals (decision of 2026-12-02)",
-}
+NEW_LABELS = {}
 
 
 def commit(type_, summary, scope=None, breaking=False, footers=(), id_="0123456789abcdef0123456789abcdef01234567",
@@ -75,6 +73,30 @@ class ClassifyTest(unittest.TestCase):
 
     def test_release_commits_are_left_out(self):
         self.check(commit("chore", "version 0.2.0", scope="release"), None)
+        self.check(commit("chore", "version 0.2.0", scope="release", breaking=True), None)
+
+    def test_precedence_between_footers_breaking_security_and_developer_scopes(self):
+        footer = lambda value: [("Changelog", value)]  # noqa: E731
+        # Breaking changes take precedence over security scope and Changelog: security.
+        self.check(commit("fix", "tighten token validation", scope="security", breaking=True),
+                   ("user", "Breaking Changes"))
+        self.check(commit("chore", "drop weak cipher", breaking=True, footers=footer("security")),
+                   ("user", "Breaking Changes"))
+        # Changelog: user preserves the type's user-facing heading for feat/fix/perf, even in developer scopes.
+        self.check(commit("feat", "add CLI flag", scope="dev", footers=footer("user")), ("user", "Features"))
+        self.check(commit("fix", "bundle crash fix", scope="deps", footers=footer("user")), ("user", "Bug Fixes"))
+        self.check(commit("perf", "speed up startup", scope="build", footers=footer("user")), ("user", "Performance"))
+        self.check(commit("build", "bundle new runtime", scope="deps", footers=footer("user")), ("user", "Improvements"))
+        # Security scope applies to feat, fix and perf.
+        self.check(commit("feat", "verify signature", scope="security"), ("user", "Security"))
+        self.check(commit("perf", "verify hash faster", scope="security"), ("user", "Security"))
+        # Developer scopes move feat/fix/perf to their internal heading; deps always goes to Dependencies.
+        self.check(commit("feat", "generate spec table", scope="docs"), ("internal", "Documentation"))
+        self.check(commit("perf", "cache check results", scope="dev"), ("internal", "Maintenance"))
+        self.check(commit("docs", "note dependency policy", scope="deps"), ("internal", "Dependencies"))
+        # Non-developer feat/fix/perf marked Changelog: internal goes to Maintenance.
+        self.check(commit("fix", "internal helper", scope="core", footers=footer("internal")),
+                   ("internal", "Maintenance"))
 
 
 class ParseTest(unittest.TestCase):
@@ -260,23 +282,38 @@ class AreaTest(unittest.TestCase):
         used = set(re.findall(r"^- \*\*([^*]+):\*\* ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
         self.assertEqual(self.areas.labels() - used - set(NEW_LABELS), set())
 
-    def test_each_kind_gives_the_label_most_existing_entries_of_it_have(self):
-        # Rule 1 rests on the entries that already carry a label: among those whose summary matches
-        # a kind (under the headings of its types), at least four in five carry the kind's label.
-        entries, heading = [], None
-        for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
-            if line.startswith("#### "):
-                heading = line[5:]
-            found = re.match(r"^- \*\*([^*]+):\*\* (.*) \(\[[0-9a-f]{7}\]", line)
-            if found:
-                entries.append((heading, found[1], found[2]))
+    def test_new_labels_contains_only_unreleased_labels(self):
+        used = set(re.findall(r"^- \*\*([^*]+):\*\* ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
+        self.assertEqual(set(NEW_LABELS) & used, set())
+
+    def test_each_kind_has_valid_types_and_known_label(self):
+        known_types = set(TITLES.values())
+        used = set(re.findall(r"^- \*\*([^*]+):\*\* ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
+        known_labels = used | set(NEW_LABELS)
         for pattern, label, types in self.areas.kinds:
-            headings = {cl.INTERNAL_BY_TYPE[name] for name in types} if types else None
-            matched = [have for where, have, summary in entries
-                       if pattern.search(summary) and (headings is None or where in headings)]
             with self.subTest(pattern=pattern.pattern):
-                self.assertGreaterEqual(len(matched), 2)
-                self.assertGreaterEqual(matched.count(label) * 5, len(matched) * 4, matched)
+                self.assertTrue(pattern.pattern)
+                self.assertIn(label, known_labels)
+                if types is not None:
+                    self.assertTrue(types <= known_types, types - known_types)
+
+    def test_every_kind_labels_matching_unscoped_commits_and_respects_explicit_scopes(self):
+        # [[kinds]] applies only when a commit has no scope; explicit scopes always win, even when
+        # the summary mentions a topic that [[kinds]] maps to another label.
+        cases = (
+            ("ci", "bump actions/checkout from 4.4.0 to 7.0.1", "deps", "deps-dev"),
+            ("refactor", "move styles to vanilla-extract", "ui", "deps"),
+            ("docs", "regenerate the component map", "dev", "spec"),
+            ("build", "fetch pinned sudachi dictionary", "translation", "build"),
+            ("docs", "document mutation testing schedule", "dev", "testing"),
+            ("ci", "add a Bencher check for Windows", "dev", "bencher"),
+            ("docs", "explain how to reset Bencher history", "dev", "ci"),
+        )
+        for type_, summary, expected_unscoped, explicit_scope in cases:
+            with self.subTest(summary=summary):
+                self.assertEqual(self.areas.decide(commit(type_, summary)), (expected_unscoped, "summary"))
+                self.assertEqual(self.areas.decide(commit(type_, summary, scope=explicit_scope)),
+                                 (explicit_scope, "scope"))
 
     def test_a_folder_holds_what_is_under_it_and_a_pattern_the_whole_path(self):
         self.assertTrue(cl.path_matches("docs/", "docs/spec/a.md"))

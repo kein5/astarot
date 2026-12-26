@@ -43,7 +43,7 @@ git worktree add ../<repository-name>-release-<X.Y> -b <work-branch> origin/rele
 After that, changes reach `release/X.Y` only through pull requests into it. The sections named below are in `release-candidates.md`.
 
 1. **Bring in `main`** before the version bump of every beta and of `X.Y.0`, by "Bring main into the release branch". It has the checks before and after the merge, and the two exceptions. A patch takes only its fix instead, by "Urgent fixes to a published version". A fix lands on `main` first, except by the first exception.
-2. **Bump the version** by step 1 of "Build the candidates". A stable release or a patch also gets its `CHANGELOG.md` section there: read it, and fix lines that are hard to understand in the file. A beta goes neither in `CHANGELOG.md` nor in `docs/release-notes/`.
+2. **Bump the version** by step 1 of "Build the candidates". A stable release or a patch also gets its `CHANGELOG.md` section there: read the new section and stderr's list of rule-assigned labels for unscoped commits, fix unclear summaries or ill-fitting auto-assigned labels in the file, keep valid explicit commit scopes as written, and leave already-published sections untouched ("What goes where" in `CONTRIBUTING.md`). A beta goes neither in `CHANGELOG.md` nor in `docs/release-notes/`.
 3. **Write the notes** of a stable release or a patch with the release-notes skill, and commit them as `docs(release): add the X.Y.Z release notes`.
 4. **Open the pull request** into `release/X.Y`, with the changes it includes, what you checked and what needs a decision. Merge it with a merge commit after the maintainer has reviewed it. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 

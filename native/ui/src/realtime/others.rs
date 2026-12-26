@@ -129,14 +129,38 @@ impl SharedState {
     /// has.
     pub(super) fn hear(&mut self, endpoint: &str, result: &Value, overlay: &CaptionOverlayHandle, display: Duration, now: Instant) -> Option<Push> {
         if result["desktop_caption"] == false {
+            // If a realtime utterance already showed a partial preview and its caption plugin
+            // later suppressed the final, take down that preview instead of leaving stale text on
+            // the desktop caption window.
+            if endpoint == "/run/realtime_caption"
+                && let (Some(ns), Some(item)) = (result["namespace"].as_str(), result["item_id"].as_str())
+            {
+                let key = format!("{ns}:{item}");
+                if self.other.as_ref().is_some_and(|other| {
+                    other.origin == Origin::Listening && other.key == key && other.preview
+                }) {
+                    self.take_down_others(overlay, |_| true);
+                }
+            }
             return None;
         }
-        let whole = |origin, key: Option<&str>, original: &str| Line {
-            origin,
-            key: key.unwrap_or_default().to_owned(),
-            original: original.to_owned(),
-            translation: extract_translations(result).join(" / "),
-            preview: false,
+        let whole = |origin, key: Option<&str>, original: &str| {
+            let caption_original = result
+                .get("caption_text")
+                .and_then(Value::as_str)
+                .unwrap_or(original);
+            let caption_translation = result
+                .get("caption_translated_text")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| extract_translations(result).join(" / "));
+            Line {
+                origin,
+                key: key.unwrap_or_default().to_owned(),
+                original: caption_original.to_owned(),
+                translation: caption_translation,
+                preview: false,
+            }
         };
         let line = match endpoint {
             "/run/realtime_caption" => self.step(result, overlay, now)?,
@@ -183,11 +207,20 @@ impl SharedState {
             }
             "partial" | "final" => Some(Line { origin: Origin::Listening, key, original: said(result).to_owned(), translation: String::new(), preview }),
             "translated" => {
-                let original = match said(result) {
+                let original = match result
+                    .get("caption_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| said(result))
+                {
                     "" => same.map(|line| line.original.clone()).unwrap_or_default(),
                     said => said.to_owned(),
                 };
-                Some(Line { origin: Origin::Listening, key, original, translation: extract_translations(result).join(" / "), preview })
+                let translation = result
+                    .get("caption_translated_text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| extract_translations(result).join(" / "));
+                Some(Line { origin: Origin::Listening, key, original, translation, preview })
             }
             _ => None,
         }
@@ -457,5 +490,84 @@ mod tests {
         assert_eq!(state.caption_now(now + DISPLAY).map(|push| (push.side, push.text)), Some((Side::Microphone, "わたし".into())));
         state.mic_to_captions = false;
         assert_eq!(state.caption_now(now + DISPLAY), None);
+    }
+
+    #[test]
+    fn caption_plugin_fields_apply_to_realtime_speaker_and_mic_messages() {
+        let desk = Desk::new();
+        // 1. Realtime speaker translated caption prefers caption_text / caption_translated_text.
+        desk.line("/run/realtime_caption", json!({
+            "source": "speaker", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 1, "item_id": "s1", "revision": 3, "state": "translated",
+            "text": "raw", "original": { "message": "raw" },
+            "translations": [{ "message": "raw-ja" }],
+            "caption_text": "[CAP] raw",
+            "caption_translated_text": "[CAP] raw-ja",
+            "desktop_caption": true,
+        }));
+        assert_eq!(desk.after(1), ["[CAP] raw-ja ([CAP] raw)"]);
+
+        // 2. Recorder mic notification prefers caption fields while keeping original snapshot fields.
+        desk.speak();
+        desk.line("/run/transcription_send_mic_message", json!({
+            "id": "m1",
+            "original": { "message": "orig mic" },
+            "translations": [{ "message": "orig tr" }],
+            "caption_text": "[CAP] orig mic",
+            "caption_translated_text": "[CAP] orig tr",
+            "desktop_caption": true,
+        }));
+        assert_eq!(desk.after(2)[1], "[CAP] orig tr ([CAP] orig mic)");
+        {
+            let state = desk.state.lock().unwrap();
+            assert_eq!(state.snapshot.latest_original, "orig mic");
+            assert_eq!(state.snapshot.latest_translation, "orig tr");
+        }
+
+        // 3. Suppressed desktop_caption: false on mic notifications pushes no desktop caption.
+        desk.line("/run/transcription_send_mic_message", json!({
+            "id": "m2",
+            "original": { "message": "secret" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        desk.line("/run/realtime_caption", json!({
+            "source": "mic", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 2, "item_id": "m3", "revision": 3, "state": "translated",
+            "text": "secret2", "original": { "message": "secret2" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        desk.settled();
+        assert_eq!(desk.shown.lock().unwrap().len(), 2);
+
+        // 4. Realtime speaker partial preview is taken down when caption plugin suppresses the final.
+        let speaker_desk = Desk::new();
+        speaker_desk.step("speaker", 2, "partial", "live preview", "");
+        assert_eq!(speaker_desk.after(1), ["live preview"]);
+        speaker_desk.line("/run/realtime_caption", json!({
+            "source": "speaker", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 2, "item_id": "2", "revision": 4, "state": "translated",
+            "text": "live preview full", "original": { "message": "live preview full" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        speaker_desk.closed();
+        assert_eq!(speaker_desk.shown.lock().unwrap().len(), 1);
+
+        // 5. Realtime mic partial preview is cleared when caption plugin suppresses the final.
+        let mic_desk = Desk::new();
+        mic_desk.speak();
+        mic_desk.step("mic", 3, "partial", "mic preview", "");
+        assert_eq!(mic_desk.after(1), ["mic preview"]);
+        mic_desk.line("/run/realtime_caption", json!({
+            "source": "mic", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 3, "item_id": "3", "revision": 4, "state": "translated",
+            "text": "mic preview full", "original": { "message": "mic preview full" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        mic_desk.closed();
+        assert_eq!(mic_desk.shown.lock().unwrap().len(), 1);
     }
 }

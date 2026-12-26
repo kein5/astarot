@@ -142,6 +142,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
         Refusal::Chatbox => t::PLUGIN_CHATBOX_FIRST,
         Refusal::Received => t::PLUGIN_RECEIVED,
         Refusal::Off => t::PLUGIN_PATH_OFF,
+        Refusal::ChainLimit => t::PLUGIN_CHAIN_LIMIT,
     }
 }
 impl Panel {

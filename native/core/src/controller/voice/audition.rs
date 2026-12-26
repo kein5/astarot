@@ -85,9 +85,18 @@ pub(super) struct Target {
     pub factory: MonitorFactory,
 }
 
-/// One audition's synthesis: the server, the voice and its options, and what it reads.
+/// Where one TTS audition's audio comes from: a speech.cpp server or in-app `irodori-cpu`.
+pub(super) enum SpeechSource {
+    SpeechCpp(SpeechCppTts),
+    IrodoriCpu {
+        worker: astarot_tts::irodori_cpu::IrodoriCpu,
+        ask: astarot_tts::settings::IrodoriCpuAsk,
+    },
+}
+
+/// One audition's synthesis: the server or worker, the voice and its options, and what it reads.
 pub(super) struct Speech {
-    pub client: SpeechCppTts,
+    pub source: SpeechSource,
     pub voice: String,
     pub options: SynthesisOptions,
     pub language: &'static str,
@@ -318,11 +327,28 @@ fn speech_code(error: &SpeechError) -> String {
     if error.code().is_empty() { UiErrorCode::VoiceAuditionFailed.as_str().into() } else { error.code().to_owned() }
 }
 
-/// The sentence as the server reads it, from the voice on: speech.cpp's models put near-silence
-/// before the voice (#556), and an audition starts at the voice.
-fn sentence_frames(speech: &Speech, token: &CancelToken) -> Frames {
-    let frames: Frames = Box::new(speech.client.synthesize_stream(speech.text, &speech.voice, speech.language, token, &speech.options));
-    astarot_tts::onset::skip_leading_silence(frames)
+/// The sentence as the server or worker reads it, from the voice on: speech.cpp and `irodori-cpu`
+/// models put near-silence before the voice (#556), and an audition starts at the voice.
+fn sentence_frames(speech: &Speech, token: &CancelToken) -> Result<Frames, String> {
+    let frames: Frames = match &speech.source {
+        SpeechSource::SpeechCpp(client) => Box::new(client.synthesize_stream(speech.text, &speech.voice, speech.language, token, &speech.options)),
+        SpeechSource::IrodoriCpu { worker, ask } => {
+            let request = astarot_tts::settings::SpeechRequest {
+                url: String::new(),
+                voice: speech.voice.clone(),
+                language: speech.language,
+                text: speech.text.to_owned(),
+                engine: astarot_tts::settings::IRODORI_CPU,
+                engine_voice: None,
+                coeiroink: None,
+                audio_query: None,
+                voicevox_device: None,
+                irodori_cpu: Some(*ask),
+            };
+            worker.synthesize(&request, token, &speech.options).map_err(|error| speech_code(&error))?
+        }
+    };
+    Ok(astarot_tts::onset::skip_leading_silence(frames))
 }
 
 /// The monitor, opened for the first audio and written in blocks of at most 10 ms.
@@ -369,7 +395,7 @@ impl<'a> Monitor<'a> {
 fn play_tts(speech: &Speech, target: &Target, token: &CancelToken, stage: &Stage) -> Result<(), String> {
     let mut monitor = Monitor::new(target, token, stage);
     let result = (|| -> Result<(), String> {
-        for frame in sentence_frames(speech, token) {
+        for frame in sentence_frames(speech, token)? {
             let frame = frame.map_err(|error| speech_code(&error))?;
             token.check().map_err(|error| speech_code(&error))?;
             monitor.write(frame.pcm(), (frame.sample_rate(), frame.channels()))?;

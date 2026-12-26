@@ -26,6 +26,10 @@ def _build(base, platform):
     (build / "licenses/rust").mkdir(parents=True)
     (build / "licenses/rust/crates.json").write_text("[]")
     if platform == "linux":
+        (build / app_resources.IRODORI_CPU_BUNDLE / "notices").mkdir(parents=True)
+        (build / app_resources.IRODORI_CPU_BUNDLE / "irodori-cpu").write_bytes(b"engine")
+        (build / app_resources.IRODORI_CPU_BUNDLE / "bundle.json").write_text("{}")
+        (build / app_resources.IRODORI_CPU_BUNDLE / "notices/LICENSE.txt").write_text("notice")
         for name in app_resources.LINUX_HELPERS:
             (build / name).write_bytes(b"helper")
     for name in app_resources.runtime_libraries(platform):
@@ -65,14 +69,20 @@ class AppResourcesTests(unittest.TestCase):
         for bundle in ("speechcpp", "speechcpp-cpu"):
             self.assertTrue((self.output / "build" / bundle / "notices/LICENSE.txt").is_file(), bundle)
         self.assertIn("build/speechcpp-cpu/speech", app_resources.required("linux"))
+        self.assertIn("build/irodori-cpu/irodori-cpu", app_resources.required("linux"))
+        self.assertTrue((self.output / "build/irodori-cpu/notices/LICENSE.txt").is_file())
         self.assertFalse([name for name in app_resources.required("windows") if "speechcpp-cpu" in name])
-        # A CPU build left in a Windows build folder is not shipped.
+        self.assertFalse([name for name in app_resources.required("windows") if "irodori-cpu" in name])
+        # A CPU build or Linux-only irodori-cpu bundle left in a Windows build folder is not shipped.
         build = _build(self.base / "windows", "windows")
         (build / "speechcpp-cpu").mkdir()
         (build / "speechcpp-cpu/speech.exe").write_bytes(b"engine")
+        (build / "irodori-cpu").mkdir()
+        (build / "irodori-cpu/irodori-cpu").write_bytes(b"engine")
         output = self.base / "windows_internal"
         app_resources.stage(output, "windows", build, ROOT)
         self.assertFalse((output / "build/speechcpp-cpu").exists())
+        self.assertFalse((output / "build/irodori-cpu").exists())
 
     def test_a_linux_package_without_the_cpu_build_is_incomplete(self):
         build = _build(self.base, "linux")

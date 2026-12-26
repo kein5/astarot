@@ -21,9 +21,11 @@ pub use entries::{AFTER_RECOGNIZERS, BEFORE_RECOGNIZERS};
 
 /// The targets of the entries the catalog offers (`catalog.py`'s list), the local translation
 /// models apart ([`TRANSLATION_TARGET`]).
-pub const TARGETS: [&str; 7] = ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", OCR_TARGET];
+pub const TARGETS: [&str; 8] = ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", OCR_TARGET, CODEC_DECODER_TARGET];
 /// The target of chat reading's entries.
 pub const OCR_TARGET: &str = "ocr";
+/// The target of optional TTS codec decoders (such as `fast-24k` for `irodori-cpu`, ADR-031).
+pub const CODEC_DECODER_TARGET: &str = "codec_decoder";
 /// The target of the local translation models. Their entries are the reviewed data of
 /// `native/ops/data/translation_models.json`, not of this table.
 pub const TRANSLATION_TARGET: &str = "translation";
@@ -52,7 +54,7 @@ const GGUF: &[(&str, &str)] = &[("model", ".gguf")];
 
 /// The kinds, in the order the catalog's targets are listed: [`TARGETS`], then
 /// [`TRANSLATION_TARGET`].
-pub const KINDS: [Kind; 9] = [
+pub const KINDS: [Kind; 10] = [
     Kind { id: "japanese", speech: true, user_files: GGUF, pathless: false },
     Kind { id: "multilingual", speech: true, user_files: GGUF, pathless: false },
     Kind { id: "asr", speech: false, user_files: GGUF, pathless: false },
@@ -60,6 +62,7 @@ pub const KINDS: [Kind; 9] = [
     Kind { id: "diarization", speech: false, user_files: GGUF, pathless: false },
     Kind { id: "rvc", speech: false, user_files: &[("model", ".pth"), ("index", ".index")], pathless: false },
     Kind { id: OCR_TARGET, speech: false, user_files: &[], pathless: true },
+    Kind { id: CODEC_DECODER_TARGET, speech: false, user_files: &[], pathless: true },
     Kind { id: TRANSLATION_TARGET, speech: false, user_files: &[], pathless: true },
     Kind { id: VOICEVOX_TARGET, speech: false, user_files: &[], pathless: true },
 ];
@@ -166,3 +169,26 @@ pub const DETECTOR_REPO: &str = "kein5/vrct-vox-chatbox-detector";
 pub const DETECTOR_REVISION: &str = "3febea9f3ad213738730177c7907cc434dca2267";
 pub const DETECTOR_SIZE: u64 = 20184371;
 pub const DETECTOR_SHA256: &str = "160c4a505bee87d101564c569dff7f0bacd416b9006ec5aa70f8c9d221470ffd";
+
+/// The four Irodori-TTS v5 GGUF models supported by `irodori-cpu` (ADR-031).
+pub const IRODORI_V5_MODEL_IDS: [&str; 4] = [
+    "irodori-v5-q8",
+    "irodori-v5-mf-q8",
+    "irodori-v5-pdd4-q8",
+    "irodori-v5-pdd2-q8",
+];
+
+/// Whether `id` is one of the Irodori-TTS v5 models supported by `irodori-cpu`.
+pub fn is_irodori_v5_model(id: &str) -> bool {
+    IRODORI_V5_MODEL_IDS.contains(&id)
+}
+
+// Semantic-DACVAE-Japanese-32dim Fast Decoder (`fast-24k`, MIT), used by `irodori-cpu` (ADR-031).
+// ASTAROT downloads the pinned checkpoint after consent and extracts the verified `fast-24k.gguf`
+// locally so `irodori-cpu` never auto-downloads weights at run time.
+pub const IRODORI_FAST_24K_ID: &str = "irodori-fast-24k";
+pub const IRODORI_FAST_24K_REPO: &str = "Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder";
+pub const IRODORI_FAST_24K_REV: &str = "07a777cadedefe89c69a542abf3299b9f90e98c0";
+pub const IRODORI_FAST_24K_FILE: &str = "weights.pth";
+pub const IRODORI_FAST_24K_SIZE: u64 = 146_453_769;
+pub const IRODORI_FAST_24K_SHA256: &str = "32a47bc08975f17a62d1b706f55b1d1971d0cd8df23670a16d12c76c07bce032";

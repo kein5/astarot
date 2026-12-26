@@ -24,6 +24,7 @@ RUNTIME = ('astarot',
            '_internal/build/astarot-voicevox-worker',
            '_internal/build/speechcpp/speech', '_internal/build/speechcpp/bundle.json',
            '_internal/build/speechcpp-cpu/speech', '_internal/build/speechcpp-cpu/bundle.json',
+           '_internal/build/irodori-cpu/irodori-cpu', '_internal/build/irodori-cpu/bundle.json',
            '_internal/licenses/VRCT/LICENSE', '_internal/licenses/VRCT/NOTICE.md',
            '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md')
 
@@ -113,7 +114,7 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False, incl
             path = root / name
             if not path.is_file():
                 raise ValueError(f'Missing runtime component: {name}')
-            if name == 'astarot' or name.startswith('_internal/build/vrct-') or name.endswith('/speech'):
+            if name == 'astarot' or name.startswith('_internal/build/vrct-') or name.endswith(('/speech', '/irodori-cpu')):
                 with path.open('rb') as src:
                     header = src.read(20)
                 if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00' or not os.access(path, os.X_OK):

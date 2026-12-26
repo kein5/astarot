@@ -259,6 +259,26 @@ pub struct PcmStream {
     state: State,
 }
 
+/// Validates text and generation options shared by local TTS backends.
+pub(crate) fn validate_speech_options(text: &str, options: &SynthesisOptions) -> Result<(), SpeechError> {
+    if is_blank(text) || text.chars().count() > 4000 {
+        return Err(SpeechError::new(Code::InvalidText));
+    }
+    if options.seed.is_some_and(|seed| seed > SAFE_SEED_MAX) {
+        return Err(SpeechError::new(Code::InvalidSeed));
+    }
+    if options.instructions.chars().count() > 4000 || has_unsafe_control(&options.instructions) {
+        return Err(SpeechError::new(Code::InvalidInstructions));
+    }
+    if !valid_voice_caption(&options.voice_caption) {
+        return Err(SpeechError::new(Code::InvalidVoiceCaption));
+    }
+    if !valid_style_tag(&options.style_tag) {
+        return Err(SpeechError::new(Code::InvalidStyleTag));
+    }
+    Ok(())
+}
+
 impl PcmStream {
     /// Close the connection and stop watching the server. Idempotent.
     pub fn close(&mut self) {
@@ -272,21 +292,7 @@ impl PcmStream {
         let Pending { text, voice, language, options } = pending;
         let token = &self.token;
         let client = &self.client;
-        if is_blank(&text) || text.chars().count() > 4000 {
-            return Err(SpeechError::new(Code::InvalidText));
-        }
-        if options.seed.is_some_and(|seed| seed > SAFE_SEED_MAX) {
-            return Err(SpeechError::new(Code::InvalidSeed));
-        }
-        if options.instructions.chars().count() > 4000 || has_unsafe_control(&options.instructions) {
-            return Err(SpeechError::new(Code::InvalidInstructions));
-        }
-        if !valid_voice_caption(&options.voice_caption) {
-            return Err(SpeechError::new(Code::InvalidVoiceCaption));
-        }
-        if !valid_style_tag(&options.style_tag) {
-            return Err(SpeechError::new(Code::InvalidStyleTag));
-        }
+        validate_speech_options(&text, &options)?;
         let mut seed = options.seed;
         let mut instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
         let mut codec_decoder = options.codec_decoder.as_deref();

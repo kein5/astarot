@@ -13,6 +13,7 @@
 
 mod audition;
 mod flow;
+mod irodori_cpu;
 pub mod platform;
 mod recording;
 mod voicevox;
@@ -52,6 +53,7 @@ use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
 use astarot_tts::in_app_voicevox::{InAppVoicevox, Placement, Released};
+use astarot_tts::irodori_cpu::{IrodoriCpu, Released as IrodoriReleased};
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
 use astarot_tts::playback::{AudioRouter, FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
@@ -237,6 +239,10 @@ pub struct Voice {
     voicevox: InAppVoicevox,
     /// Where in-app VOICEVOX finds its worker, runtime and voice models.
     voicevox_places: VoicevoxPlaces,
+    /// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
+    irodori_cpu: IrodoriCpu,
+    /// Where in-app `irodori-cpu` finds its shipped binary, downloads and isolated cache.
+    irodori_cpu_places: IrodoriCpuPlaces,
     /// The saved phrases being sent whose audio plays in place of reading them aloud (#1746): the
     /// slot by the message's id, from the send's admission to its answer.
     saved_phrases: Mutex<HashMap<String, &'static str>>,
@@ -272,6 +278,27 @@ struct VoicevoxPlaces {
     runtimes_root: PathBuf,
     models_root: PathBuf,
     target: Option<astarot_voice_conversion::runtime::Target>,
+}
+
+/// The places in-app `irodori-cpu` looks in at each start.
+#[derive(Clone)]
+struct IrodoriCpuPlaces {
+    linux: bool,
+    worker: Option<PathBuf>,
+    models_root: PathBuf,
+    cache_dir: PathBuf,
+}
+
+/// Workers detached by [`Voice::stop_with_tts`]: both end when dropped, outside `owner`'s lock.
+#[must_use = "detached workers end as this ends"]
+#[derive(Default)]
+struct ReleasedWorkers(Released, IrodoriReleased);
+
+impl ReleasedWorkers {
+    fn end(self) {
+        self.0.end();
+        self.1.end();
+    }
 }
 
 // ---------------------------------------------------------------- devices
@@ -536,12 +563,44 @@ impl Voice {
         // switches' answer follows as one joins the list and as one ends, with no line of its own.
         let readiness = Arc::clone(core.readiness_watch());
         voicevox.on_left_change(Arc::new(move || readiness.poke()));
-        // Japanese from an installed engine (ADR-008), or from in-app VOICEVOX (ADR-019).
+        let irodori_cpu_places = IrodoriCpuPlaces {
+            linux,
+            worker: platform.irodori_cpu_worker(&app_dir),
+            models_root: env.state_dir.join("downloaded_models"),
+            cache_dir: env.state_dir.join("irodori_cpu_cache"),
+        };
+        let irodori_cpu = {
+            let places = irodori_cpu_places.clone();
+            let config = Arc::clone(core.config());
+            IrodoriCpu::new(
+                platform.irodori_cpu_launcher(),
+                Arc::new(move || {
+                    let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
+                    let japanese = speech_servers.profile(Profile::Japanese);
+                    irodori_cpu::files(
+                        places.linux,
+                        places.worker.as_deref(),
+                        &japanese.model,
+                        &japanese.voice_file,
+                        &places.models_root,
+                        &places.cache_dir,
+                    )
+                }),
+            )
+        };
+        let readiness = Arc::clone(core.readiness_watch());
+        irodori_cpu.on_left_change(Arc::new(move || readiness.poke()));
+        // Japanese from an installed engine (ADR-008), in-app VOICEVOX (ADR-019), or Linux
+        // in-app `irodori-cpu` (ADR-031).
         let installed = astarot_tts::engines::engine_factory();
         let in_app = voicevox.clone();
+        let in_app_irodori = irodori_cpu.clone();
         options.engine_factory = Some(Arc::new(move |engine: &str, url: &str| -> Result<Box<dyn Synthesizer>, TtsError> {
             if engine == tts_settings::VOICEVOX_CORE {
                 return Ok(Box::new(in_app.clone()));
+            }
+            if engine == tts_settings::IRODORI_CPU {
+                return Ok(Box::new(in_app_irodori.clone()));
             }
             installed(engine, url)
         }));
@@ -667,6 +726,8 @@ impl Voice {
             audition,
             voicevox,
             voicevox_places,
+            irodori_cpu,
+            irodori_cpu_places,
             saved_phrases: Mutex::new(HashMap::new()),
             recorder: recording::Recorder::new(),
             microphone_tap,
@@ -713,15 +774,39 @@ impl Voice {
     }
 
     /// Reads aloud with `settings` from now on. When another engine reads Japanese then, in-app
-    /// VOICEVOX's worker ends. Another voice or device of it starts a measured worker again at its
-    /// next message.
+    /// VOICEVOX or `irodori-cpu`'s worker ends. Another voice or setting restarts it at the next
+    /// message.
     fn configure_speech(&self, settings: VoiceSettings) {
         let in_app = |settings: &VoiceSettings| settings.japanese_engine == tts_settings::VOICEVOX_CORE;
+        let is_irodori = |settings: &VoiceSettings| settings.japanese_engine == tts_settings::IRODORI_CPU;
         let leaves_voicevox = in_app(&self.bus.settings()) && !in_app(&settings);
+        let leaves_irodori = is_irodori(&self.bus.settings()) && !is_irodori(&settings);
         self.bus.configure(settings);
         if leaves_voicevox {
             self.voicevox.stop();
         }
+        if leaves_irodori {
+            self.irodori_cpu.stop();
+        }
+    }
+
+    /// Whether in-app `irodori-cpu` has its Linux worker, a valid Japanese model file, and (when
+    /// `require_fast_24k` is true) a downloaded `irodori-fast-24k` archive.
+    pub(crate) fn irodori_cpu_ready(&self, japanese_model: &str, require_fast_24k: bool) -> bool {
+        let places = &self.irodori_cpu_places;
+        let Ok(files) = irodori_cpu::files(
+            places.linux,
+            places.worker.as_deref(),
+            japanese_model,
+            "",
+            &places.models_root,
+            &places.cache_dir,
+        ) else {
+            return false;
+        };
+        !require_fast_24k
+            || files.fast_24k_source.is_some()
+            || astarot_tts::irodori_cpu::fast_24k_gguf_path(&places.cache_dir).is_file()
     }
 
     /// `common` with the values of the running workflow's nodes over them, where this platform
@@ -942,7 +1027,7 @@ impl Voice {
             // the last ON to end stops it if that ON fails too.
             let released = {
                 let owner = self.owner.lock().unwrap();
-                if owner.attempts.is_empty() { self.stop_with_tts(&owner) } else { Released::default() }
+                if owner.attempts.is_empty() { self.stop_with_tts(&owner) } else { ReleasedWorkers::default() }
             };
             released.end();
             // OFF during ON is the user's choice, not an error to report.
@@ -979,10 +1064,33 @@ impl Voice {
             let style: u32 = voice.parse().map_err(|_| TtsCode::TtsEngineVoiceMissing.as_str())?;
             self.voicevox.prepare(device, style, &|| attempt.load(Ordering::SeqCst)).map_err(|error| if error.code() == "cancelled" { UiErrorCode::TtsEnableCancelled.as_str() } else { voicevox::static_code(error.code()) })?;
         }
+        // In-app `irodori-cpu` (ADR-031): pre-start the Linux CPU worker without holding the
+        // settings lock so the first message does not wait for model loading.
+        let irodori_ask = {
+            let _settings = self.settings_lock.lock().unwrap();
+            let roles = self.tts_roles(core, generation, false)?;
+            let settings = self.bus.settings();
+            (roles.contains(&"japanese") && settings.japanese_engine == tts_settings::IRODORI_CPU)
+                .then(|| (settings.irodori_cpu_ask(), settings.japanese_codec_decoder == "fast-24k"))
+        };
+        if let Some((ask, require_fast_24k)) = irodori_ask {
+            self.irodori_cpu
+                .prepare(ask, require_fast_24k, &|| attempt.load(Ordering::SeqCst))
+                .map_err(|error| {
+                    if error.code() == "cancelled" {
+                        UiErrorCode::TtsEnableCancelled.as_str()
+                    } else {
+                        irodori_cpu::static_code(error.code())
+                    }
+                })?;
+        }
         let _settings = self.settings_lock.lock().unwrap();
         let roles = self.tts_roles(core, generation, false)?;
         let settings = self.bus.settings();
-        if !roles.iter().all(|role| settings.uses_speechcpp(role)) && settings.japanese_engine != tts_settings::VOICEVOX_CORE {
+        if !roles.iter().all(|role| settings.uses_speechcpp(role))
+            && settings.japanese_engine != tts_settings::VOICEVOX_CORE
+            && settings.japanese_engine != tts_settings::IRODORI_CPU
+        {
             // Japanese is read by an engine the user installed and runs (ADR-008): it must
             // answer and have a voice chosen. The app never starts it.
             if settings.engine_voice_id.is_empty() {
@@ -1214,12 +1322,12 @@ impl Voice {
     /// that lock, and a recording starts under it only while it is on, so what this stops is never
     /// what reads after another ON has turned it on again. The worker's process ends as the
     /// returned [`Released`] ends, once the lock is free: the end may wait a moment for it.
-    fn stop_with_tts(&self, _owner: &TtsOwner) -> Released {
+    fn stop_with_tts(&self, _owner: &TtsOwner) -> ReleasedWorkers {
         if self.bus.status().tts_enabled {
-            return Released::default();
+            return ReleasedWorkers::default();
         }
         self.recorder.stop();
-        self.voicevox.release()
+        ReleasedWorkers(self.voicevox.release(), self.irodori_cpu.release())
     }
 
     /// The TTS epoch that uses this exact bundled run (`_speechTtsDependency`).
@@ -1721,22 +1829,43 @@ impl Voice {
         };
         let started = match request {
             VoiceAudition::Tts(role) => {
-                let server = match self.audition_server(core, role.name()) {
-                    Ok(server) => server,
-                    Err(code) => return refused(409, code),
-                };
-                let wait = (!server.ready).then_some(TTS_SERVER_WAIT);
-                // The sentence of `role`, with that profile's saved voice (#415).
-                let (voice, options) = audition::speech_options(&settings, role.name());
-                let (language, text) = audition::sentence_of(role);
-                let core = self.core.clone();
-                let prepare: audition::Prepare = Box::new(move |token| {
-                    let url = server.ready_url(&core, token)?;
-                    let client = SpeechCppTts::new(&url).map_err(|_| UiErrorCode::VoiceAuditionServerNotReady.as_str().to_owned())?;
-                    let _hold = server.lease.map(|lease| Box::new(lease) as Box<dyn Send>);
-                    Ok(audition::Speech { client, voice, options, language, text, _hold })
-                });
-                self.audition.start_tts(role.name(), prepare, wait, target)
+                if role == crate::protocol::input::TtsRole::Japanese && settings.japanese_engine == tts_settings::IRODORI_CPU {
+                    let (voice, options) = audition::speech_options(&settings, role.name());
+                    let (language, text) = audition::sentence_of(role);
+                    let worker = self.irodori_cpu.clone();
+                    let ask = settings.irodori_cpu_ask();
+                    let require_fast_24k = settings.japanese_codec_decoder == "fast-24k";
+                    let prepare: audition::Prepare = Box::new(move |token| {
+                        let checking = token.clone();
+                        worker.prepare(ask, require_fast_24k, &move || checking.is_set()).map_err(|error| irodori_cpu::static_code(error.code()).to_owned())?;
+                        Ok(audition::Speech {
+                            source: audition::SpeechSource::IrodoriCpu { worker, ask },
+                            voice,
+                            options,
+                            language,
+                            text,
+                            _hold: None,
+                        })
+                    });
+                    self.audition.start_tts(role.name(), prepare, Some(TTS_SERVER_WAIT), target)
+                } else {
+                    let server = match self.audition_server(core, role.name()) {
+                        Ok(server) => server,
+                        Err(code) => return refused(409, code),
+                    };
+                    let wait = (!server.ready).then_some(TTS_SERVER_WAIT);
+                    // The sentence of `role`, with that profile's saved voice (#415).
+                    let (voice, options) = audition::speech_options(&settings, role.name());
+                    let (language, text) = audition::sentence_of(role);
+                    let core = self.core.clone();
+                    let prepare: audition::Prepare = Box::new(move |token| {
+                        let url = server.ready_url(&core, token)?;
+                        let client = SpeechCppTts::new(&url).map_err(|_| UiErrorCode::VoiceAuditionServerNotReady.as_str().to_owned())?;
+                        let _hold = server.lease.map(|lease| Box::new(lease) as Box<dyn Send>);
+                        Ok(audition::Speech { source: audition::SpeechSource::SpeechCpp(client), voice, options, language, text, _hold })
+                    });
+                    self.audition.start_tts(role.name(), prepare, wait, target)
+                }
             }
             VoiceAudition::Rvc(request) => {
                 let prepared = match self.rvc_audition_worker(core, &request) {
@@ -2391,6 +2520,8 @@ impl Core {
             // Chat queued in Japanese stays when the tab changes, with the device and the voice it
             // was accepted with: the settings' change that would change them empties the queue.
             voicevox_asked,
+            irodori_cpu_running: voice.irodori_cpu.placement().is_some(),
+            irodori_cpu_left: voice.irodori_cpu.left_running(),
             rvc_on: conversion.is_some(),
             conversion,
         }
@@ -2748,6 +2879,7 @@ impl Core {
             self.step("shutdown: TTS did not stop within 5s");
         }
         voice.voicevox.stop();
+        voice.irodori_cpu.stop();
     }
 }
 
@@ -3322,6 +3454,10 @@ pub(crate) struct VoiceBudget {
     /// What in-app VOICEVOX is asked for by speech accepted and not ended
     /// ([`astarot_tts::VoiceEventBus::voicevox_asks`]).
     pub voicevox_asked: Vec<resource_budget::VoicevoxRead>,
+    /// In-app `irodori-cpu`'s worker, starting or ready (ADR-031).
+    pub irodori_cpu_running: bool,
+    /// Processes of in-app `irodori-cpu` whose exit a stop could not yet confirm.
+    pub irodori_cpu_left: usize,
     pub rvc_on: bool,
     /// The conversion asked for, by the options its start took.
     pub conversion: Option<resource_budget::Conversion>,

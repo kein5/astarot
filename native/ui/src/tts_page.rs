@@ -86,6 +86,8 @@ pub mod rows {
 
 /// The engine that reads with speech.cpp, the engine the choice falls back to.
 pub const SPEECHCPP: &str = "speechcpp";
+/// In-app irodori-cpu worker (Linux only, ADR-031).
+pub const IRODORI_CPU: &str = "irodori_cpu";
 /// In-app VOICEVOX (ADR-019): offered when the package ships its worker (`vc_runtime_catalog`
 /// includes `"voicevox"`), or while it is the saved choice.
 pub const VOICEVOX_CORE: &str = "voicevox_core";

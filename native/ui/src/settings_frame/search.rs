@@ -87,6 +87,8 @@ pub mod sections {
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// Safe mode, and what its limit leaves of each memory (#1971).
     pub const ADVANCED_SAFE_MODE: &str = "advanced_safe_mode";
+    /// Opt-in live CLI control and per-stage capability switches (ADR-029).
+    pub const ADVANCED_LIVE_CLI: &str = "advanced_live_cli";
     /// Resources page: safe mode controls and budget reserve.
     pub const RESOURCES_SAFE_MODE: &str = "resources_safe_mode";
     /// Resources page: features currently held off by safe mode and session hold history.
@@ -1553,6 +1555,73 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
     ),
     entry(
+        "advanced.live_cli_enabled",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_enabled::LABEL,
+        Some(config_page::advanced_settings::live_cli_enabled::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_workflow_write",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_workflow_write::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_workflow_write::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_workflow_switch",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_workflow_switch::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_workflow_switch::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_start_passive",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_start_passive::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_start_passive::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_start_mic",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_start_mic::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_start_mic::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_start_voice_out",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_start_voice_out::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_start_voice_out::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_voice_mute",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_voice_mute::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_voice_mute::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LIVE_CLI],
+    ),
+    entry(
+        "advanced.live_cli_allow_voice_unmute",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LIVE_CLI,
+        config_page::advanced_settings::live_cli_allow_voice_unmute::LABEL,
+        Some(config_page::advanced_settings::live_cli_allow_voice_unmute::DESC),
+        &[
+            config_page::advanced_settings::SECTION_LABEL_LIVE_CLI,
+            config_page::advanced_settings::live_cli_allow_voice_unmute::WARNING,
+        ],
+    ),
+    entry(
         "resources.graph",
         PageId::Resources,
         sections::RESOURCES_USAGE,
@@ -1965,6 +2034,8 @@ mod tests {
                 "experimental_features.external_cli_translation",
                 "rvc.source",
                 "advanced.rvc_block_ms",
+                "advanced.live_cli_allow_start_mic",
+                "advanced.live_cli_allow_start_voice_out",
                 "ocr.status"
             ]
         );

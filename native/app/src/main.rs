@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use astarot_app::cli::{Launch, steamvr_unregister};
+use astarot_app::cli::{Launch, enable_live_cli_from_env, steamvr_unregister};
 use astarot_app::folders::settle_folders;
 use astarot_app::hotkeys::{bind_saved_hotkeys, install_hotkeys};
 use astarot_app::restart::{self, Relaunch};
@@ -17,6 +17,7 @@ use astarot_app::single_instance::{
 use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::update::{AppUpdater, Finish, StartedFrom};
 use astarot_core::controller::Services;
+use astarot_core::controller::live::{LiveUiSink, transport::LiveIpcHost};
 use astarot_core::controller::updates::SoftwareUpdates;
 use astarot_app::vr_ui::VrUiThread;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
@@ -31,6 +32,7 @@ use astarot_platform::{
     AppCommand, AppCommands, HotkeyError, Platform, QueuedDialogs, TrayHandler, TrayOutcome,
 };
 use astarot_ui::SettingsApp;
+use astarot_ui::live_cli::LiveUiBridge;
 
 mod avatar;
 
@@ -56,6 +58,7 @@ fn main() -> Result<(), cpui::Error> {
     if Launch::from_env() == Launch::SteamVrUnregister {
         std::process::exit(steamvr_unregister());
     }
+    let enable_live_cli = enable_live_cli_from_env();
 
     let executable = started_from.executable().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // What a restart starts, and the folder it starts in, as read at the start: an update of the
@@ -165,6 +168,19 @@ fn main() -> Result<(), cpui::Error> {
         default_overlay_backend(),
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
+    let core = Arc::clone(realtime.backend().core());
+    core.live().require_editor_sync();
+    if enable_live_cli {
+        core.live().enable_for_launch(core.config());
+        startup_log::line("Live CLI acceptance enabled for this launch via --enable-live-cli");
+    }
+    let live_ui = Arc::new(LiveUiBridge::new(Arc::clone(&commands)));
+    core.live()
+        .set_ui_sink(Arc::clone(&live_ui) as Arc<dyn LiveUiSink>);
+    let live_host = Arc::new(LiveIpcHost::new(Arc::clone(&core), version));
+    if let Err(err) = live_host.sync() {
+        startup_log::line(&format!("Live CLI IPC server did not start: {err}"));
+    }
     let config = realtime.config();
     install_ui_language(&config);
     let mut platform = Platform::detect(version);
@@ -233,6 +249,7 @@ fn main() -> Result<(), cpui::Error> {
         .with_graph_workspace(true)
         .with_avatar_renderer(std::env::current_exe().unwrap_or_default())
         .with_realtime(Arc::clone(&realtime))
+        .with_live_cli(Arc::clone(&live_host), Arc::clone(&live_ui))
         .with_developer_tools(developer_tools)
         .with_unbound_hotkeys(unbound_hotkeys)
         // To open the window again where closing to the tray closes it.
@@ -245,6 +262,8 @@ fn main() -> Result<(), cpui::Error> {
     }
     startup_log::line("Main window is ready");
     let run_result = cpui::run(options, app);
+    live_ui.set_accepting(false);
+    live_host.stop();
     vr_ui.stop();
     realtime.shutdown();
     if run_result.is_err() {
