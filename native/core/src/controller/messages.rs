@@ -1321,12 +1321,23 @@ impl Core {
                             rejected.set(true);
                             return None;
                         }
+                        let translated = snapshot.translation_enabled && live.translate;
+                        let formatted = if translated {
+                            let original = if snapshot.send_only_translated { "" } else { message };
+                            format_message(&snapshot.format_parts, std::slice::from_ref(text), original)
+                        } else {
+                            format_message(&snapshot.format_parts, &[], text)
+                        };
+                        if !branch.accepts_output(&formatted) {
+                            rejected.set(true);
+                            return None;
+                        }
                         let Some(guard) = branch.delivery_guard() else {
                             rejected.set(true);
                             return None;
                         };
                         delivery.set(Some(guard));
-                        return Some(text.clone());
+                        return Some(formatted);
                     }
                     let translated = snapshot.translation_enabled && live.translate;
                     let original = if snapshot.send_only_translated && translated { "" } else { message };
@@ -1412,14 +1423,23 @@ impl Core {
                     let plugin = self.active_project().and_then(|p| self.plugin_branch(&p, spec.kind, "core.chatbox"));
                     if let Some(branch) = plugin {
                         let branch = branch.with_cache(Arc::clone(&stage_cache));
-                        // Only the final text for this sink goes to the child. Run
-                        // outside the order and OSC locks, then recheck live gates.
+                        // Feed the unformatted branch text so shared upstream plugin stages
+                        // deduplicate across chatbox, sinks and recordings, then apply chatbox
+                        // formatting at the sink boundary after rechecking live gates.
                         let translated = snapshot.translation_enabled && route.translate;
-                        let original = if snapshot.send_only_translated && translated { "" } else { message };
-                        let sent: &[String] = if translated { &translations } else { &[] };
+                        let input = if translated {
+                            outcomes
+                                .iter()
+                                .filter(|o| o.success && !o.text.trim().is_empty())
+                                .map(|o| o.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        } else {
+                            message.to_owned()
+                        };
                         #[cfg(test)]
                         self.received_by("plugin");
-                        let running = Transform::start(branch, format_message(&snapshot.format_parts, sent, original));
+                        let running = Transform::start(branch, input);
                         transforming = Some((gate, sequence, route, running));
                     } else {
                         send_chatbox(gate, sequence, route, None, &mut payload, &mut failures);

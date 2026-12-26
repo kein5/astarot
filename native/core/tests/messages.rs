@@ -2078,6 +2078,28 @@ fn shared_upstream_plugin_deduplicates_across_fanout_and_cancels_sink_on_ocr_gua
     assert_eq!(calls.lines().count(), 1, "shared upstream plugin must execute once per message: {calls}");
     assert_eq!(core.plugin_fault(p.id, &shared), None);
 
+    // 1b. With a custom chatbox message prefix, chatbox formatting applies at the sink boundary
+    // so shared upstream P still executes ONCE for the message instead of running twice.
+    let mut format_parts = core.config().read_json(astarot_core::config::keys::SEND_MESSAGE_FORMAT_PARTS);
+    format_parts["message"]["prefix"] = json!(">");
+    core.config().set("SEND_MESSAGE_FORMAT_PARTS", format_parts).unwrap();
+    let _ = std::fs::remove_file(&xform_calls);
+    let _ = std::fs::remove_file(&sink1_log);
+    let _ = std::fs::remove_file(&sink2_log);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "fan2", "message": "prefixed"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some(">SHARED(prefixed)"));
+    assert_eq!(std::fs::read_to_string(&sink1_log).unwrap().trim(), "SHARED(prefixed)");
+    assert_eq!(std::fs::read_to_string(&sink2_log).unwrap().trim(), "SHARED(prefixed)");
+    let calls = std::fs::read_to_string(&xform_calls).unwrap();
+    assert_eq!(
+        calls.lines().count(),
+        1,
+        "shared upstream plugin must still execute once when chatbox prefix is configured: {calls}"
+    );
+    assert_eq!(core.plugin_fault(p.id, &shared), None);
+
     // 2. Cancelling an OCR message mid-flight aborts the sink chain without running ocr_sink or faulting.
     core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
     let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
