@@ -34,9 +34,11 @@ def installation(tmp_path):
     manifest = json.loads((root / 'build-manifest.json').read_text(encoding='utf-8'))
     check_tree(root, require_runtime=True, include_cpui_fonts=manifest.get('include_cpui_fonts', False))
     from tools.speechcpp_bundle import verify_bundle
-    # Both engine builds: the Vulkan build and the CPU build, each pinned.
+    from tools.irodori_cpu_bundle import verify_bundle as verify_irodori_cpu_bundle
+    # Both engine builds: the Vulkan build and the CPU build, each pinned, plus irodori-cpu.
     assert verify_bundle(root / '_internal/build/speechcpp')['variant'] == 'linux-x64-vulkan'
     assert verify_bundle(root / '_internal/build/speechcpp-cpu')['variant'] == 'linux-x64-cpu'
+    assert verify_irodori_cpu_bundle(root / '_internal/build/irodori-cpu')['variant'] == 'linux-x64'
     paths = [root, *root.rglob('*')]
     for path in paths:
         if not path.is_symlink():
@@ -61,6 +63,9 @@ def test_no_python_backend_and_the_bundled_engines_start(installation, tmp_path)
         result = subprocess.run([str(installation / '_internal/build' / folder / 'speech'), '--help'],
                                 capture_output=True, timeout=10, cwd=tmp_path)
         assert result.returncode == 0, (folder, result.stderr)
+    irodori = subprocess.run([str(installation / '_internal/build/irodori-cpu/irodori-cpu'), '--version'],
+                             capture_output=True, timeout=10, cwd=tmp_path)
+    assert irodori.returncode == 0, ('irodori-cpu', irodori.stderr)
 
 
 @pytest.mark.skipif(os.environ.get('ASTAROT_TEST_CPUI_GUI') != '1', reason='requires an X display, xdotool and ImageMagick')
