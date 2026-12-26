@@ -147,33 +147,45 @@ Running `write` again gives the same file. It stops if the tag `vX.Y.Z` already 
 
 ### What goes where
 
-Each section, and each release's notes, lists "User-facing Changes" first and "Internal Changes" after. Headings without entries are left out.
+This section is the authoritative reference for how `tools/changelog.py` classifies commits into `CHANGELOG.md` and release notes. Each section, and each release's notes, lists "User-facing Changes" first and "Internal Changes" after. Headings without entries are left out.
+
+`tools/changelog.py` classifies each commit by checking these rules in order and stopping at the first match (`classify` in `tools/changelog.py`):
+
+1. `Changelog: skip`, or `chore(release): ...`, is omitted, even if `!` or `BREAKING CHANGE:` is present.
+2. `Changelog: internal` goes to "Internal Changes", even if `!`, `BREAKING CHANGE:`, `feat`, `fix`, `perf` or the `security` scope is present.
+3. `!` or `BREAKING CHANGE:` goes to "User-facing Changes" under "Breaking Changes", even for a developer scope or `Changelog: security`.
+4. `Changelog: security`, or `feat`, `fix` or `perf` with the `security` scope, goes to "User-facing Changes" under "Security".
+5. `Changelog: user` goes to "User-facing Changes": `feat` goes to "Features", `fix` to "Bug Fixes", `perf` to "Performance" and any other type to "Improvements". This holds for developer scopes too.
+6. `feat`, `fix` or `perf` whose scope is not a developer scope (`dev`, `tooling`, `ci`, `build`, `test`, `tests`, `deps` or `docs`) goes to "User-facing Changes" ("Features", "Bug Fixes" or "Performance").
+7. Every remaining commit goes to "Internal Changes": any commit with the `deps` scope goes to "Dependencies"; `feat`, `fix` or `perf` with another developer scope goes to that scope's internal heading; other types follow their type (`refactor`, `build`, `ci`, `test`, `docs`, `chore`, `style`, `revert`); and `feat`, `fix` or `perf` marked `Changelog: internal` with a non-developer scope goes to "Maintenance".
 
 | Group | Heading | Commits |
 |---|---|---|
-| User-facing | Breaking Changes | Any commit with `!` or `BREAKING CHANGE:` |
-| User-facing | Features | `feat` |
-| User-facing | Improvements | Other types marked `Changelog: user` |
-| User-facing | Bug Fixes | `fix` |
-| User-facing | Performance | `perf` |
+| User-facing | Breaking Changes | Any commit with `!` or `BREAKING CHANGE:` (unless marked `Changelog: internal` or `Changelog: skip`, or `chore(release)`) |
+| User-facing | Features | `feat` (outside developer scopes, or marked `Changelog: user`) |
+| User-facing | Improvements | Types other than `feat`, `fix` and `perf` marked `Changelog: user` |
+| User-facing | Bug Fixes | `fix` (outside developer scopes, or marked `Changelog: user`) |
+| User-facing | Performance | `perf` (outside developer scopes, or marked `Changelog: user`) |
 | User-facing | Security | `feat`, `fix` and `perf` with the `security` scope, or any commit marked `Changelog: security` |
 | Internal | Refactoring | `refactor` |
-| Internal | Dependencies | any type with the `deps` scope |
+| Internal | Dependencies | Internal commits of any type with the `deps` scope |
 | Internal | Build & CI | `build`, `ci`, and `feat`/`fix`/`perf` with the `ci` or `build` scope |
 | Internal | Tests | `test`, and `feat`/`fix`/`perf` with the `test` or `tests` scope |
 | Internal | Documentation | `docs`, and `feat`/`fix`/`perf` with the `docs` scope |
-| Internal | Maintenance | `chore`, `style`, `revert`, and `feat`/`fix`/`perf` with the `dev` or `tooling` scope |
+| Internal | Maintenance | `chore`, `style`, `revert`, `feat`/`fix`/`perf` with the `dev` or `tooling` scope, and `feat`/`fix`/`perf` with a non-developer scope marked `Changelog: internal` |
 
-Start from the type, then check what the change does for users. Add a `Changelog:` footer when the type alone would put a commit in the wrong place:
+Start from the type, then check what the change does for users. Add a `Changelog:` footer when the type and scope alone would put a commit in the wrong place:
 
 - `Changelog: user` lists it under User-facing (for example a dependency update that fixes a crash users see).
 - `Changelog: security` lists it under Security.
-- `Changelog: internal` keeps a `feat` or `fix` that only developers notice out of the user-facing headings.
+- `Changelog: internal` keeps a `feat`, `fix`, `perf` or breaking change that only developers notice out of the user-facing headings.
 - `Changelog: skip` leaves it out (noise such as a typo in a test name).
 
-Release commits (`chore(release): ...`) and merge commits are left out. The same summary twice becomes one line with both commits linked.
+Release commits (`chore(release): ...`), merge commits and commits that already shipped in the previous release via `git cherry-pick` (matched by patch-id or a `git cherry-pick -x` origin SHA) are left out. Entries under the same heading with the same scope, summary (ignoring case) and breaking-change note become one line with every commit linked.
 
-Each line starts with its area in bold, such as `**ui:**`. It is the commit's scope. A commit without a scope gets a label that [tools/changelog_areas.toml](tools/changelog_areas.toml) gives it: first from a pattern in its summary, then from the area most of its files are in, then from its type. The label only names the area; it never moves a line to another heading. `write` and `print` list the lines labelled this way on stderr, with the rule that gave each label, so check those first when you read the section. When a label does not fit, give the commit a scope, or change the line in `CHANGELOG.md`.
+Each line starts with its area in bold, such as `**ui:**`. When a commit has a scope, that scope stays as its label. A commit without a scope gets a label from [tools/changelog_areas.toml](tools/changelog_areas.toml) in this order: a summary pattern in `[[kinds]]`, the area of most of its counted files in `[paths]`, a file group in `[[groups]]`, the commit type's default in `[defaults]`, the most frequent file area (first file on a tie) and `fallback`. The label only names the area; it never moves a line to another heading.
+
+`write` and `print` list the lines labelled by `tools/changelog_areas.toml` on stderr with the rule that gave each label. Check those lines first when you review a new section. Edit only unclear summaries or ill-fitting auto-assigned labels in the new section. Keep valid explicit commit scopes as written instead of rewriting them to match a `[[kinds]]` fallback pattern, and leave already-published release sections as they are.
 
 ### GitHub Releases
 
@@ -351,33 +363,45 @@ CI はすべての PR（`release/*` 宛てを含む）のコミットと、`main
 
 ### どの見出しに載るか
 
-各節と各リリースのノートは「User-facing Changes」を先に、「Internal Changes」をあとに並べます。項目のない見出しは省きます。
+この節が `tools/changelog.py` による `CHANGELOG.md` とリリースノートへの分類規則の正本です。各節と各リリースのノートは「User-facing Changes」を先に、「Internal Changes」をあとに並べます。項目のない見出しは省きます。
+
+`tools/changelog.py` は各コミットを次の順に判定し、最初に当てはまった規則で分類します（`tools/changelog.py` の `classify`）。
+
+1. `Changelog: skip` または `chore(release): ...` は `!` や `BREAKING CHANGE:` が付いていても載せません。
+2. `Changelog: internal` は `!`、`BREAKING CHANGE:`、`feat`、`fix`、`perf`、`security` スコープの有無にかかわらず「Internal Changes」に入れます。
+3. `!` または `BREAKING CHANGE:` は開発者向けスコープや `Changelog: security` が付いていても「User-facing Changes」の「Breaking Changes」に入れます。
+4. `Changelog: security`、またはスコープが `security` の `feat`・`fix`・`perf` は「User-facing Changes」の「Security」に入れます。
+5. `Changelog: user` は「User-facing Changes」に入れます。`feat` は「Features」、`fix` は「Bug Fixes」、`perf` は「Performance」、それ以外の種別は「Improvements」に入ります。開発者向けスコープが付いている場合も同じです。
+6. 開発者向けスコープ（`dev`、`tooling`、`ci`、`build`、`test`、`tests`、`deps`、`docs`）以外の `feat`・`fix`・`perf` は「User-facing Changes」（「Features」「Bug Fixes」「Performance」）に入れます。
+7. 残りのコミットは「Internal Changes」に入れます。スコープが `deps` のコミットは種別を問わず「Dependencies」に入り、ほかの開発者向けスコープの `feat`・`fix`・`perf` はそのスコープに対応する見出しに入ります。それ以外の種別は種別ごとの見出し（`refactor`、`build`、`ci`、`test`、`docs`、`chore`、`style`、`revert`）に入り、開発者向け以外のスコープで `Changelog: internal` を付けた `feat`・`fix`・`perf` は「Maintenance」に入ります。
 
 | 区分 | 見出し | コミット |
 |---|---|---|
-| 利用者向け | Breaking Changes | `!` か `BREAKING CHANGE:` が付いたすべてのコミット |
-| 利用者向け | Features | `feat` |
-| 利用者向け | Improvements | `Changelog: user` を付けたほかの種別 |
-| 利用者向け | Bug Fixes | `fix` |
-| 利用者向け | Performance | `perf` |
-| 利用者向け | Security | スコープが `security` の `feat`、`fix`、`perf`、または種別を問わず `Changelog: security` を付けたコミット |
+| 利用者向け | Breaking Changes | `!` または `BREAKING CHANGE:` が付いたコミット（`Changelog: internal`、`Changelog: skip`、`chore(release)` を除く） |
+| 利用者向け | Features | `feat`（開発者向けスコープ以外、または `Changelog: user` を付けたもの） |
+| 利用者向け | Improvements | `feat`・`fix`・`perf` 以外の種別で `Changelog: user` を付けたもの |
+| 利用者向け | Bug Fixes | `fix`（開発者向けスコープ以外、または `Changelog: user` を付けたもの） |
+| 利用者向け | Performance | `perf`（開発者向けスコープ以外、または `Changelog: user` を付けたもの） |
+| 利用者向け | Security | スコープが `security` の `feat`・`fix`・`perf`、または種別を問わず `Changelog: security` を付けたコミット |
 | 内部 | Refactoring | `refactor` |
-| 内部 | Dependencies | スコープが `deps` のすべての種別 |
-| 内部 | Build & CI | `build`、`ci`、スコープが `ci` か `build` の `feat`、`fix`、`perf` |
-| 内部 | Tests | `test`、スコープが `test` か `tests` の `feat`、`fix`、`perf` |
-| 内部 | Documentation | `docs`、スコープが `docs` の `feat`、`fix`、`perf` |
-| 内部 | Maintenance | `chore`、`style`、`revert`、スコープが `dev` か `tooling` の `feat`、`fix`、`perf` |
+| 内部 | Dependencies | 内部向けとなるコミットのうちスコープが `deps` のすべての種別 |
+| 内部 | Build & CI | `build`、`ci`、スコープが `ci` か `build` の `feat`・`fix`・`perf` |
+| 内部 | Tests | `test`、スコープが `test` か `tests` の `feat`・`fix`・`perf` |
+| 内部 | Documentation | `docs`、スコープが `docs` の `feat`・`fix`・`perf` |
+| 内部 | Maintenance | `chore`、`style`、`revert`、スコープが `dev` か `tooling` の `feat`・`fix`・`perf`、および開発者向け以外のスコープで `Changelog: internal` を付けた `feat`・`fix`・`perf` |
 
-まず種別から考え、次にその変更が利用者に何をするかを確かめます。種別だけではコミットが違う場所に入るときは、`Changelog:` のフッターを付けます。
+まず種別から考え、次にその変更が利用者に何をするかを確かめます。種別とスコープだけではコミットが違う場所に入るときは、`Changelog:` のフッターを付けます。
 
 - `Changelog: user` は利用者向けの区分に載せます（たとえば、利用者が目にする異常終了を直す依存の更新）。
 - `Changelog: security` は Security に載せます。
-- `Changelog: internal` は開発者だけが気づく `feat` や `fix` を利用者向けの見出しから外します。
+- `Changelog: internal` は開発者だけが気づく `feat`、`fix`、`perf` や互換性の変更を利用者向けの見出しから外します。
 - `Changelog: skip` は載せません（テストの名前の誤字のような、雑音になる変更）。
 
-リリースのコミット（`chore(release): ...`）とマージコミットは載せません。同じ要約が 2 回あると、両方のコミットへのリンクを付けた 1 行になります。
+リリースのコミット（`chore(release): ...`）、マージコミット、前のリリースへ `git cherry-pick` で取り込み済みのコミット（patch-id または `git cherry-pick -x` の元の SHA で一致するもの）は載せません。同じ見出しの中でスコープ、要約（大文字小文字を区別しない）、互換性の注記が同じ項目は、該当するコミットへのリンクをすべて並べた 1 行にまとまります。
 
-各行の先頭には、`**ui:**` のように領域を太字で書きます。これはコミットのスコープです。スコープのないコミットには、[tools/changelog_areas.toml](tools/changelog_areas.toml) が決めるラベルを付けます。まず要約の中の決まった語から、次にファイルの多くがある領域から、最後にコミットの種別から決めます。ラベルは領域を示すだけで、行を別の見出しへ移すことはありません。`write` と `print` は、こうしてラベルを付けた行を、ラベルを決めた規則と一緒に標準エラーへ並べます。節を読むときは、その行から確かめます。ラベルが合わないときは、コミットにスコープを付けるか、`CHANGELOG.md` の行を直します。
+各行の先頭には、`**ui:**` のように領域を太字で書きます。コミットにスコープがあれば、そのスコープをそのままラベルにします。スコープのないコミットには、[tools/changelog_areas.toml](tools/changelog_areas.toml) が次の順でラベルを付けます。要約のパターン（`[[kinds]]`）、対象ファイルの過半数を占める領域（`[paths]`）、ファイル群の過半数を占めるグループ（`[[groups]]`）、コミット種別の既定値（`[defaults]`）、最多のファイル領域（同数なら先頭のファイル）、`fallback` の順です。ラベルは領域を示すだけで、行を別の見出しへ移すことはありません。
+
+`write` と `print` は `tools/changelog_areas.toml` でラベルを付けた行を適用した規則と一緒に標準エラーへ並べます。新しい節を読むときはその一覧から確かめます。手直しするのは新しい節の分かりにくい要約と自動付与された合わないラベルだけにとどめます。妥当な明示スコープを `[[kinds]]` の代替パターンに合わせて書き換えず、公開済みの版の節は後から変えません。
 
 ### GitHub のリリース
 
