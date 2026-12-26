@@ -23,6 +23,7 @@ struct MockSiwcServer {
     issuer: String,
     grant_direct_scope: AtomicBool,
     refresh_status: Mutex<u16>,
+    refresh_gate: Mutex<Option<(Arc<std::sync::Barrier>, Arc<std::sync::Barrier>)>>,
     responses_status: Mutex<u16>,
     responses_calls: AtomicUsize,
     responses_gate: Mutex<Option<Arc<std::sync::Barrier>>>,
@@ -42,6 +43,7 @@ impl MockSiwcServer {
             issuer: base.to_string(),
             grant_direct_scope: AtomicBool::new(true),
             refresh_status: Mutex::new(200),
+            refresh_gate: Mutex::new(None),
             responses_status: Mutex::new(200),
             responses_calls: AtomicUsize::new(0),
             responses_gate: Mutex::new(None),
@@ -85,6 +87,10 @@ impl MockSiwcServer {
                         }
                     }
                     if grant_type == "refresh_token" {
+                        if let Some((entered, release)) = server.refresh_gate.lock().unwrap().take() {
+                            entered.wait();
+                            release.wait();
+                        }
                         let status = *server.refresh_status.lock().unwrap();
                         if status != 200 {
                             return Ok(Response::new(status, b"{}".to_vec()));
@@ -472,6 +478,66 @@ fn chatgpt_plan_refresh_preserves_history_and_429_refresh_halts_further_calls() 
     assert!(
         core.config().history_generation() > gen_before_refresh,
         "sign-out must invalidate translation history generation"
+    );
+    ui.stop();
+}
+
+#[test]
+fn consent_revocation_during_401_refresh_blocks_token_save_and_resend() {
+    let base = "http://127.0.0.1:19995";
+    let mock = MockSiwcServer::new(base);
+    let vault = MemoryStore::new();
+    let ui = Ui::with(Setup {
+        services: Setup::default().services.with(|s| {
+            s.adapters.osc = common::fake_osc::factory(false).0;
+            s.translation.transport = mock.transport();
+            s.translation.siwc_endpoints = SiwcEndpoints::all_at(base);
+            s.translation.open_browser = mock.browser_hook();
+            s.secret_store = vault.system_source();
+        }),
+        ..Setup::default()
+    });
+    ui.ready();
+    ui.ok("/set/data/chatgpt_plan_consent", Some(json!(true)));
+    let status = ui.ok("/run/chatgpt_plan_sign_in", None);
+    assert_eq!(status["signed_in"], true);
+    ui.ok(
+        "/set/data/selected_translation_engines",
+        Some(json!({ "1": "ChatGPT_Plan", "2": "ChatGPT_Plan", "3": "ChatGPT_Plan" })),
+    );
+    ui.ok("/set/enable/translation", None);
+
+    // Trigger 401 -> token refresh, pause inside the token refresh, and revoke consent before
+    // the refresh returns a rotated token.
+    *mock.responses_status.lock().unwrap() = 401;
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    *mock.refresh_gate.lock().unwrap() = Some((Arc::clone(&entered), Arc::clone(&release)));
+    let core = ui.backend.core();
+    let core_bg = Arc::clone(&core);
+    let handle = std::thread::spawn(move || {
+        core_bg.translate_text(
+            "ChatGPT_Plan",
+            "",
+            Some("Japanese"),
+            "English",
+            "United States",
+            "同意撤回テスト",
+        )
+    });
+    entered.wait();
+    assert_eq!(ui.ok("/set/data/chatgpt_plan_consent", Some(json!(false))), false);
+    release.wait();
+    let outcome = handle.join().unwrap().unwrap();
+    assert!(!outcome.success, "revoked consent must not return a translation");
+    assert_eq!(
+        mock.responses_calls.load(Ordering::SeqCst),
+        1,
+        "401 refresh must not resend Responses request after consent revocation"
+    );
+    assert!(
+        !vault.snapshot().values().any(|v| v.contains("refreshed-access-tok")),
+        "rotated token from a pre-revocation refresh must not be persisted after consent revocation"
     );
     ui.stop();
 }

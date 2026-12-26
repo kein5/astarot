@@ -118,9 +118,11 @@ impl SiwcState {
         session.cancel = Cancel::new();
     }
 
-    /// Invalidates the current auth/consent session and cancels all in-flight operations.
-    fn invalidate_auth(&self) {
+    /// Invalidates the current auth/consent session, advances `stop_generation`, and cancels all
+    /// in-flight SIWC operations atomically under the session lock.
+    fn invalidate_auth_with_stop(&self, stop_generation: &AtomicU64) {
         let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        stop_generation.fetch_add(1, Ordering::AcqRel);
         session.auth_generation = session.auth_generation.wrapping_add(1);
         session.cancel.cancel();
         session.cancel = Cancel::new();
@@ -533,11 +535,14 @@ impl Core {
         let Some(accepted) = data.as_bool() else {
             return error(UiErrorCode::ValidationConfigValueInvalid, self.config().read_json(keys::CHATGPT_PLAN_CONSENT));
         };
+        // Synchronize consent changes with credential commits (`credential_lock`) so a concurrent
+        // token refresh or sign-in can never persist credentials after consent is revoked.
+        let _guard = self.credential_lock.lock().unwrap();
         if self.config().write(keys::CHATGPT_PLAN_CONSENT, accepted).is_err() {
             return Reply::status(500, "Internal error");
         }
         if !accepted {
-            self.translation.siwc.invalidate_auth();
+            self.translation.siwc.invalidate_auth_with_stop(&self.translation.stop_generation);
             self.set_engine_status(CHATGPT_PLAN_ENGINE, false);
             self.update_translation_engine_and_list();
         } else if self.chatgpt_plan_configured() {
