@@ -49,7 +49,7 @@ use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
 use cpui::{Align, Font, FontWeight, IconName, Key, Place, Rect, Side, Sizing, Ui};
 use segal_cpui::{
-    ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, text_link, text_link_if, tool_island,
+    ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, text_link_if, tool_island,
 };
 
 use crate::areas::Area;
@@ -1061,14 +1061,15 @@ impl NodeGraphViewState {
         let mut template_dialog_action = None;
         let mut consent_action = None;
 
+        let blocked = modal_open || discard_open;
         let full = cx;
         let workspace = NodeGraphContext { height: (cx.height - sidebar::bar_height(theme)).max(1.), ..*cx };
         let cx = &workspace;
         ui.column().fill().bg(theme.palette.rail).children(|ui| {
         ui.stack().fill().max_h(cx.height).children(|ui| {
             ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-                self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
-                if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
+                self.render_sidebar(ui, cx, compact, blocked, &mut actions);
+                if self.sidebar_page(ui, cx, compact, blocked, &mut actions) {
                     return;
                 }
                 // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
@@ -1101,12 +1102,12 @@ impl NodeGraphViewState {
                         let mut controls = |ui: &mut Ui<'_>| {
                             ui.flow().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                                 let fit = Self::tools_fit(ui, theme, beside - 2. * inset, workflow_preset::NUMBER_WIDTH * scale);
-                                workflow_menu = self.workflow_island(ui, cx, fit.name, modal_open || discard_open, &mut actions);
-                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, fit.add_labelled);
+                                workflow_menu = self.workflow_island(ui, cx, fit.name, blocked, &mut actions);
+                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, blocked, fit.add_labelled);
                                 preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing));
                             });
                             if shallow && self.shows_stopped(cx) {
-                                self.stopped_line(ui, cx, &mut actions);
+                                self.stopped_line(ui, cx, blocked, &mut actions);
                             }
                         };
                         if shallow {
@@ -1116,7 +1117,7 @@ impl NodeGraphViewState {
                             controls(ui);
                         }
                         if !floats {
-                            self.selection_tools(ui, theme, cx.projects);
+                            self.selection_tools(ui, theme, cx.projects, blocked);
                         }
                         });
                     }
@@ -1124,7 +1125,7 @@ impl NodeGraphViewState {
                     let stopped = !shallow && !focus_drawer && self.shows_stopped(cx);
                     self.canvas.begin_lower(if stopped { STOPPED_LINE * scale } else { 0. });
                     if stopped {
-                        self.stopped_line(ui, cx, &mut actions);
+                        self.stopped_line(ui, cx, blocked, &mut actions);
                     }
 
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
@@ -1171,8 +1172,9 @@ impl NodeGraphViewState {
                                     .button(tr!(ng::PRESET_DEFAULT))
                                     .small()
                                     .primary()
+                                    .disabled(blocked)
                                     .response();
-                                if back_btn.clicked() {
+                                if back_btn.clicked() && !blocked {
                                     return_to_default = true;
                                 }
                             }));
@@ -1197,8 +1199,8 @@ impl NodeGraphViewState {
                                     !displayed_is_active,
                                     CardSettings {
                                         state: &mut view.settings,
-                                        can_edit: is_editable_copy && unlocked,
-                                        unlocked,
+                                        can_edit: is_editable_copy && unlocked && !blocked,
+                                        unlocked: unlocked && !blocked,
                                     },
                                 ));
                             });
@@ -1230,7 +1232,7 @@ impl NodeGraphViewState {
                             if self.canvas.multi_selected.len() >= 2 {
                                 let (_, tools) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
                                     .w((free.w - 2. * inset).max(120.))
-                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects));
+                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects, blocked));
                                 self.floating[0] = Some(tools.rect());
                             }
                             if let Some(guide) = self.guide(&project_snapshot, &catalog) {
@@ -1500,7 +1502,7 @@ impl NodeGraphViewState {
 
     /// Says in one line that a stop holds, and leads back to what ran before it. Where that way is
     /// gone, the line says why and leads to the switches.
-    fn stopped_line(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+    fn stopped_line(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let t = cx.theme;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let live = cx.audience.any_live();
@@ -1525,17 +1527,18 @@ impl NodeGraphViewState {
                     let cut = shown.len() < all.len() || room > 0. && ui.font_system().measure(Font::ui(size), shown) > room;
                     let text = ui.text(shown).text_size(size).truncate()
                         .text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
-                    let text = if cut { text.tooltip(&all) } else { text };
+                    let text = if cut && !blocked { text.tooltip(&all) } else { text };
                     if failed || changed {
                         text.aria_role(cpui::accesskit::Role::Status).aria_label(&all);
                     }
                 });
                 if changed {
-                    if text_link(ui, t, &tr!(astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL).to_string(), Some(&all)).clicked() {
+                    if text_link_if(ui, t, &tr!(astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL).to_string(), Some(&all), !blocked).clicked() && !blocked {
                         actions.push(NodeGraphAction::OpenControlPanel);
                     }
                 } else if self.recovery.available
-                    && text_link_if(ui, t, &tr!(ng::RESTORE_PREVIOUS).to_string(), None, !cx.projects.busy).clicked()
+                    && text_link_if(ui, t, &tr!(ng::RESTORE_PREVIOUS).to_string(), None, !cx.projects.busy && !blocked).clicked()
+                    && !blocked
                 {
                     actions.push(NodeGraphAction::RestorePrevious);
                 }
@@ -1544,29 +1547,32 @@ impl NodeGraphViewState {
 
     /// The tools beside the open workflow: adding a node stands alone, and what goes with the edits
     /// made so far shares one island. `labelled` is whether the first has room for its words.
-    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool, labelled: bool) {
+    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool, blocked: bool, labelled: bool) {
         let can_undo = self.session.as_ref().is_some_and(EditSession::can_undo);
         let can_redo = self.session.as_ref().is_some_and(EditSession::can_redo);
         let can_add = unlocked && project.unresolved.is_empty();
         ui.row().items_center().gap(theme.spacing.small).children(|ui| {
             let locked = ng::EDIT_LOCKED.to_string();
-            let add = island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!can_add).then_some(locked.as_str()));
-            if add.clicked() && can_add {
+            let add = ui.row().disabled(blocked).children(|ui| {
+                island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!blocked && !can_add).then_some(locked.as_str()))
+            });
+            if add.clicked() && can_add && !blocked {
                 self.add_dialog.open(AddDialogMode::Palette);
             }
             tool_island(ui, theme, |ui, tools| {
-                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
+                tools.lock(blocked);
+                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo && !blocked {
                     self.undo_current();
                 }
-                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
+                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo && !blocked {
                     self.redo_current();
                 }
                 let mut search_open = matches!(self.drawer, DetailDrawer::Search);
                 let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
-                if std::mem::take(&mut self.return_to_search) {
+                if !blocked && std::mem::take(&mut self.return_to_search) {
                     ui.focus(&search_btn);
                 }
-                if search_btn.changed() {
+                if search_btn.changed() && !blocked {
                     if search_open {
                         self.open_search();
                     } else {
@@ -1661,7 +1667,7 @@ impl NodeGraphViewState {
     }
 
     /// The commands for several selected nodes at once.
-    fn selection_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, projects: &Projects) {
+    fn selection_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, projects: &Projects, blocked: bool) {
         if self.canvas.multi_selected.len() >= 2 {
             let count = self.canvas.multi_selected.len();
             let mut align_left = false;
@@ -1677,22 +1683,24 @@ impl NodeGraphViewState {
                 .py(4.0)
                 .gap(theme.spacing.small)
                 .items_center()
+                .disabled(blocked)
                 .children(|ui| {
                     ui.text(tr!(ng::stage2::SELECTION_COUNT, count = count))
                         .text_size(theme.typography.description)
                         .font_weight(FontWeight::SEMIBOLD);
-                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_LEFT)).small().outline().clicked() {
+                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_LEFT)).small().outline().clicked() && !blocked {
                         align_left = true;
                     }
-                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_TOP)).small().outline().clicked() {
+                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_TOP)).small().outline().clicked() && !blocked {
                         align_top = true;
                     }
-                    if ui.button(tr!(ng::stage2::SELECTION_DUPLICATE)).small().outline().clicked() {
+                    if ui.button(tr!(ng::stage2::SELECTION_DUPLICATE)).small().outline().clicked() && !blocked {
                         dup_multi = true;
                     }
                     if ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
                         ui.button(tr!(ng::stage2::SELECTION_DELETE)).small().outline().clicked()
-                    }) {
+                    }) && !blocked
+                    {
                         del_multi = true;
                     }
                 });

@@ -5631,6 +5631,127 @@ fn bottom_bar_and_view_tools_are_disabled_under_a_dialog_while_stop_stays_enable
 }
 
 #[test]
+fn controls_behind_a_dialog_are_disabled_and_return_when_it_closes() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.projects.saved.truncate(2);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+
+    let collapse = ng::sidebar::COLLAPSE.to_string();
+    let find = ng::sidebar::FIND.to_string();
+    let fold_list = ng::sidebar::FOLD_LIST.to_string();
+    let new_wf = ng::stage2::NEW_WORKFLOW.to_string();
+    let log_page = ng::sidebar::LOG.to_string();
+    let resources_page = ng::sidebar::RESOURCES.to_string();
+    let settings_page = ng::sidebar::SETTINGS.to_string();
+    let edit_copy = ng::bar::EDIT_COPY.to_string();
+    let add_node = ng::stage2::ADD_NODE.to_string();
+    let search_nodes = ng::SEARCH_LIST.to_string();
+    let stop_all = flow_text::STOP_ALL.to_string();
+
+    let button_disabled = |ctx: &Context, exact_or_prefix: &str, exact: bool| -> bool {
+        ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            let label = n.label()?;
+            let matches = if exact { label == exact_or_prefix } else { label.starts_with(exact_or_prefix) };
+            (n.role() == Role::Button && matches).then(|| n.is_disabled())
+        }).unwrap_or_else(|| panic!("expected button matching {exact_or_prefix:?}"))
+    };
+
+    // Before opening a dialog: sidebar, workflow rows, workflow island, and canvas toolbar are enabled.
+    for (label, exact) in [
+        (&collapse, true),
+        (&find, true),
+        (&fold_list, true),
+        (&new_wf, true),
+        (&log_page, true),
+        (&resources_page, true),
+        (&settings_page, true),
+        (&edit_copy, true),
+        (&add_node, true),
+        (&search_nodes, true),
+        (&stop_all, true),
+    ] {
+        assert!(!button_disabled(&ctx, label, exact), "{label} should be enabled before dialog");
+    }
+    assert!(!button_disabled(&ctx, "1 / 3  ", false), "first workflow row should be enabled before dialog");
+
+    // Open the template dialog.
+    let plus = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some(&new_wf)).then(|| n.bounds()).flatten()
+    }).expect("the list offers a new workflow");
+    click_graph_control(&mut ctx, &mut target, &mut host, plus);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(host.view.template_dialog.open);
+    save_offscreen_png(&target, "2529-expanded-under-dialog.png");
+
+    // Under the dialog: Stop stays enabled, while every control behind the dialog is disabled.
+    assert!(!button_disabled(&ctx, &stop_all, true), "Stop must remain enabled under a dialog");
+    for (label, exact) in [
+        (&collapse, true),
+        (&find, true),
+        (&fold_list, true),
+        (&new_wf, true),
+        (&log_page, true),
+        (&resources_page, true),
+        (&settings_page, true),
+        (&edit_copy, true),
+        (&add_node, true),
+        (&search_nodes, true),
+    ] {
+        assert!(button_disabled(&ctx, label, exact), "{label} must be disabled behind a dialog");
+    }
+    for prefix in ["1 / 3  ", "2 / 3  ", "3 / 3  "] {
+        assert!(button_disabled(&ctx, prefix, false), "workflow row {prefix:?} must be disabled behind a dialog");
+    }
+
+    // Close the dialog with Escape: everything returns to enabled.
+    ctx.input.push_key(Key::Escape);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(!host.view.template_dialog.open);
+    for (label, exact) in [
+        (&collapse, true),
+        (&find, true),
+        (&fold_list, true),
+        (&new_wf, true),
+        (&log_page, true),
+        (&resources_page, true),
+        (&settings_page, true),
+        (&edit_copy, true),
+        (&add_node, true),
+        (&search_nodes, true),
+        (&stop_all, true),
+    ] {
+        assert!(!button_disabled(&ctx, label, exact), "{label} should be enabled again after dialog closes");
+    }
+    assert!(!button_disabled(&ctx, "1 / 3  ", false), "first workflow row should be enabled again after dialog closes");
+
+    // Also verify compact rail mode behind a dialog using the real app (which handles Collapse).
+    let mut app = run.build_app();
+    let mut app_ctx = Context::new(app.theme().to_cpui_theme());
+    app_ctx.set_window_focused(true);
+    let mut app_target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
+    step_frames(&mut app_ctx, &mut app_target, &mut app, 4);
+    click_access_node(&mut app_ctx, &mut app_target, &mut app, &collapse);
+    step_frames(&mut app_ctx, &mut app_target, &mut app, 4);
+    app.node_graph_mut().template_dialog.open_dialog();
+    step_frames(&mut app_ctx, &mut app_target, &mut app, 4);
+    assert!(app.node_graph().template_dialog.open);
+    save_offscreen_png(&app_target, "2529-compact-under-dialog.png");
+
+    let expand = ng::sidebar::EXPAND.to_string();
+    let workflows = ng::sidebar::WORKFLOWS.to_string();
+    assert!(!button_disabled(&app_ctx, &stop_all, true), "Stop must remain enabled in compact mode");
+    for label in [&expand, &workflows, &log_page, &resources_page, &settings_page] {
+        assert!(button_disabled(&app_ctx, label, true), "compact rail {label} must be disabled behind a dialog");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn the_details_of_a_recognition_list_its_models_and_a_download_asks_first() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();

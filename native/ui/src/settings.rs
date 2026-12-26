@@ -2063,10 +2063,13 @@ impl App for SettingsApp {
             }
             return;
         }
+        let settings_sidebar_blocked = self.node_graph.workflow_dialog_open()
+            || self.has_page_dialog_open(ui)
+            || self.has_global_dialog_open(ui);
         ui.column().fill().bg(backdrop).children(|ui| {
         ui.stack().fill().children(|ui| {
         ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-        self.node_graph.settings_sidebar(ui, &workspace_cx, &mut graph_actions);
+        self.node_graph.settings_sidebar(ui, &workspace_cx, settings_sidebar_blocked, &mut graph_actions);
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.first_run.return_button(ui);

@@ -129,12 +129,13 @@ impl NodeGraphViewState {
         let hint = format!("{name}\n{}", ng::ROW_ACTIONS);
         let ((add, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
             let line = ui.row().w_fill().h(side + 2. * over).my(-over).pl(column.words(t)).pr(TOOLS_INSET - LIST_GUTTER).gap(TOOLS_GAP);
-            let line = line.items_center().rounded(t.radii.control).hover(|style| style.bg(t.palette.surface));
+            let line = line.items_center().rounded(t.radii.control).when(!blocked, |line| line.hover(|style| style.bg(t.palette.surface)));
             line.children_with_response(|ui| {
                 // As large as the names under it: its weight makes it a heading.
                 let size = super::rail::NAME_SIZE * (t.ui_scaling_percent as f32 / 100.).max(1.);
+                let heading_color = if blocked { t.palette.text.alpha(ui.theme().disabled_opacity) } else { t.palette.text };
                 ui.row().w_fill().pr(HEADING_OVER_NAMES - TOOLS_GAP).children(|ui| {
-                    ui.text(words::WORKFLOWS.to_string()).font_semibold().text_size(size).text_color(t.palette.text).truncate()
+                    ui.text(words::WORKFLOWS.to_string()).font_semibold().text_size(size).text_color(heading_color).truncate()
                         .aria_role(cpui::accesskit::Role::Heading);
                 });
                 let add = self.plus(ui, cx, column, shown, blocked);
@@ -142,18 +143,22 @@ impl NodeGraphViewState {
                     // The key keeps the keyboard on the button when its name changes.
                     ui.key("fold-workflows", |ui| {
                         let icon = if folded { IconName::ChevronDown } else { IconName::ChevronUp };
-                        ui.button("").icon(icon).icon_only().ghost().aria_label(&name).tooltip(&hint).response()
+                        ui.button("").icon(icon).icon_only().ghost().disabled(blocked).aria_label(&name).tooltip(&hint).response()
                     })
                 });
                 (add, arrow)
             })
         });
-        self.sidebar.heading.note(ui, &row, [&add, &arrow]);
+        if blocked {
+            self.sidebar.heading.wanted = false;
+        } else {
+            self.sidebar.heading.note(ui, &row, [&add, &arrow]);
+        }
         self.sidebar.note(&arrow);
         if self.sidebar.page_shows_workflows() {
             self.sidebar.enter_at(arrow);
         }
-        if !add.hovered() && !arrow.hovered() {
+        if !blocked && !add.hovered() && !arrow.hovered() {
             ui.tooltip(&row, &hint);
         }
         // A press on the "+" that waits is none on the row.
