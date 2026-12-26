@@ -33,6 +33,12 @@ pub(crate) struct CaptionBranch {
     pub(crate) after_translate: bool,
 }
 
+/// An enabled plugin chain feeding `core.tts.*` resolved from the workflow graph.
+pub(crate) struct TtsBranch {
+    pub(crate) branch: Branch,
+    pub(crate) after_translate: bool,
+}
+
 /// Why a plugin node cannot run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
@@ -162,5 +168,12 @@ impl Core {
     pub(crate) fn plugin_pre_translate_branch(&self, p: &Project, source: &str) -> Option<Branch> {
         let chain = p.graph.plugin_pre_translate_chain(source)?;
         Some(self.make_branch(p, chain))
+    }
+    pub(crate) fn plugin_tts_branch(&self, p: &Project, source: &str) -> Option<TtsBranch> {
+        let (chain, after_translate) = p.graph.plugin_tts_chain(source)?;
+        Some(TtsBranch {
+            branch: self.make_branch(p, chain),
+            after_translate,
+        })
     }
 }
