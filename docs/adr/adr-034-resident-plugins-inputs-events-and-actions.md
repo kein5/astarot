@@ -69,7 +69,7 @@ Audio stream processing, screen images and OS-level sandboxing belong to later s
 
 4. **Enforce capability-based registration consent in both the UI and the core.**
    - Preserve the registration-time once permission model (ADR-023, Decision note of 2026-12-24) and desktop-only registration: registering a program still does not run it, and workflow files still cannot carry permission.
-   - Require plugins using Stage 4 features to explicitly declare their capabilities (resident execution, active input generation, event emission/subscription, UI actions and network access) in their manifest. Undeclared capabilities are rejected at validation and at runtime.
+   - Require plugins using Stage 4 features to explicitly declare their capabilities (resident execution, active input generation, event emission/subscription, UI actions and network access) in their manifest. Undeclared protocol-level capabilities (`resident`, `input`, `event` and `actions`) are rejected at validation and at runtime; `network` is treated as a manifest self-declaration and registration-time consent disclosure because Stage 4 keeps plugins unsandboxed at the OS network layer.
    - Present capability-specific confirmation items in the registration consent modal alongside the base disclosures, scaling the checklist to match the plugin's declared capabilities and listing declared nodes, actions and bundled files.
    - Enforce capability acknowledgment in the core permission boundary: the core refuses to record permission unless every declared capability has been explicitly acknowledged, and binds the declared capabilities, actions, nodes, bundled files and executable digest into the local permission record so any tamper or addition invalidates permission until re-registered.
 
@@ -107,7 +107,7 @@ Audio stream processing, screen images and OS-level sandboxing belong to later s
 | Aspect | What to check | How |
 |---|---|---|
 | Backward compatibility | Protocol v1 and v2 plugins, existing workflows and Stage 1–3 tests continue to work unchanged | Core plugin, graph and UI regression test suites |
-| Capability consent | Declared capabilities add matching confirmation items in the registration modal; the core refuses permission without explicit capability acknowledgment and invalidates permission on manifest or capability tamper | Core registry/permission tests and CPUI headless consent modal tests |
+| Capability consent | Declared capabilities add matching confirmation items in the registration modal; the core refuses permission without explicit capability acknowledgment, invalidates permission on manifest or capability tamper, and rejects undeclared protocol-level capabilities (`resident`, `input`, `event`, `actions`) at validation and runtime while disclosing `network` via manifest self-declaration | Core registry/permission tests, resident runner capability tests and CPUI headless consent modal tests |
 | Input contamination prevention | Plugin input nodes cannot reach chatbox, speech synthesis or virtual mic across any graph path; control characters, oversized payloads, bursts and post-stop inputs are sanitized, rate-limited or dropped; word filter applies | Core graph reachability, plugin route and message pipeline tests |
 | Event isolation | `Event` ports wire between event nodes without breaking existing text/audio ports; plugin events cannot spoof core events or bypass safety guards | Core graph validation and event bus tests |
 | Resident stop & crash guarantees | Stop All, workflow switch, rewire save, removal, shutdown and abnormal exit leave no surviving child or grandchild processes, deliver no delayed frames and never auto-restart | Core resident runner and CT-35 termination tests on Linux and Windows |
@@ -172,7 +172,7 @@ Status: 採用。Issue #2793（VR オーバーレイメニュー項目）を含�
 
 4. **能力別の登録時同意を UI と中核の両方で強制する。**
    - 登録時 1 回許可の枠組み（ADR-023 の 2026-12-24 決定の注記）とデスクトップ専用の登録原則を維持する。登録しただけでは実行せず、ワークフローファイルで許可を持ち運ぶことも引き続き禁じる。
-   - 段階 4 の機能を使うプラグインには、使用する能力（常駐実行、能動的入力生成、イベント送受信、画面アクション、ネットワーク通信）をマニフェストへ明示宣言させる。未宣言の能力は検証時と実行時の両方で拒否する。
+   - 段階 4 の機能を使うプラグインには、使用する能力（常駐実行、能動的入力生成、イベント送受信、画面アクション、ネットワーク通信）をマニフェストへ明示宣言させる。未宣言のプロトコル上の能力（`resident`・`input`・`event`・`actions`）は検証時と実行時の両方で拒否する。一方 `network` は段階 4 で OS レベルの通信隔離を導入しないため、マニフェストによる自己申告と登録時同意での明示対象として扱う。
    - 登録同意モーダルでは、基本の確認項目に加えて、宣言された能力に応じた確認チェック項目を増やして提示し、宣言ノード、アクション、付属ファイルの一覧を表示する。
    - 能力の確認を中核の許可境界でも強制する。宣言されたすべての能力が明示確認されていない限り中核は許可を記録せず、宣言能力・アクション・ノード・付属ファイル・実行ファイルのハッシュをローカルの許可記録へ結び付ける。改ざんや追加があれば再登録するまで許可を無効化する。
 
@@ -210,7 +210,7 @@ Status: 採用。Issue #2793（VR オーバーレイメニュー項目）を含�
 | 観点 | 確かめること | 方法 |
 |---|---|---|
 | 後方互換性 | プロトコル v1・v2 のプラグイン、既存ワークフロー、段階 1〜3 の試験がそのまま通る | 中核のプラグイン・グラフ・UI 回帰試験 |
-| 能力別の同意 | 宣言能力に応じて登録モーダルの確認項目が増え、中核が能力確認なしの許可を拒否し、マニフェストや能力の改ざんで許可を無効化する | 中核の登録・許可試験および CPUI ヘッドレス同意モーダル試験 |
+| 能力別の同意 | 宣言能力に応じて登録モーダルの確認項目が増え、中核が能力確認なしの許可を拒否し、マニフェストや能力の改ざんで許可を無効化する。また未宣言のプロトコル能力（`resident`・`input`・`event`・`actions`）を検証時と実行時に拒否し、`network` は自己申告と同意表示で扱う | 中核の登録・許可試験、常駐ランナー能力試験および CPUI ヘッドレス同意モーダル試験 |
 | 入力汚染の防止 | 入力プラグインノードがどの経路でもチャット欄・読み上げ・仮想マイクへ届かず、制御文字・超過データ・バースト・停止後入力が無害化・制限・破棄され、ワードフィルターが効く | 中核のグラフ到達性・プラグイン経路・メッセージ経路試験 |
 | イベントの隔離 | `Event` ポートが既存のテキスト・音声ポートを壊さず接続でき、プラグインイベントが中核イベントになりすましたり安全ガードを迂回したりしない | 中核のグラフ検証・イベントバス試験 |
 | 常駐プロセスの停止と異常終了保証 | 「すべて停止」、ワークフロー切り替え、配線保存、削除、終了、異常終了のすべてで子プロセスや孫プロセスが残らず、遅延フレームが流れず、自動再起動しない | Linux・Windows の中核常駐ランナー試験および CT-35 停止試験 |

@@ -2148,15 +2148,17 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
     )
     .unwrap();
     let exe_name = if cfg!(windows) { "resident.exe" } else { "resident" };
+    let built_exe = build_dir.path().join(exe_name);
     assert!(
         std::process::Command::new("rustc")
             .current_dir(build_dir.path())
-            .args(["--edition=2024", "-C", "strip=symbols", "resident.rs", "-o"])
-            .arg(pkg_dir.path().join(exe_name))
+            .args(["--edition=2024", "-C", "debuginfo=0", "-C", "strip=symbols", "resident.rs", "-o"])
+            .arg(&built_exe)
             .status()
             .unwrap()
             .success()
     );
+    std::fs::copy(&built_exe, pkg_dir.path().join(exe_name)).unwrap();
     let manifest = json!({
         "id": "org.example.resident",
         "version": "1",
@@ -2451,15 +2453,17 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
     )
     .unwrap();
     let exe_name = if cfg!(windows) { "io_events.exe" } else { "io_events" };
+    let built_exe = build_dir.path().join(exe_name);
     assert!(
         std::process::Command::new("rustc")
             .current_dir(build_dir.path())
-            .args(["--edition=2024", "-C", "strip=symbols", "io_events.rs", "-o"])
-            .arg(pkg_dir.path().join(exe_name))
+            .args(["--edition=2024", "-C", "debuginfo=0", "-C", "strip=symbols", "io_events.rs", "-o"])
+            .arg(&built_exe)
             .status()
             .unwrap()
             .success()
     );
+    std::fs::copy(&built_exe, pkg_dir.path().join(exe_name)).unwrap();
     let manifest = json!({
         "id": "org.example.ioevents",
         "version": "1",
