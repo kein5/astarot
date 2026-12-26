@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <strong>Read captions in VRChat and let ASTAROT speak your translations aloud.</strong>
+  <strong>Compose speech recognition, translation, captions and read-aloud as a node graph — and extend it with plugins.</strong>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
   <a href="#features">Features</a> &nbsp; · &nbsp; <a href="#status-and-downloads">Status and downloads</a> &nbsp; · &nbsp; <a href="#performance">Performance</a> &nbsp; · &nbsp; <a href="#privacy-and-models">Privacy and models</a> &nbsp; · &nbsp; <a href="#development">Development</a>
 </p>
 
-ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat. It combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation.
+ASTAROT (formerly VRCT-VOX) is a desktop app that composes speech recognition (ASR), translation, text to speech (TTS), voice conversion (RVC) and chat reading (OCR) as a node graph you can extend with plugins. Its main use today is voice chat in VRChat, with local on-device models on Windows and Linux.
 
 ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
 
