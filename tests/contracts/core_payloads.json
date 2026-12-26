@@ -9208,7 +9208,10 @@
       "voicevox_core_speed": "1.0",
       "voicevox_core_volume": "1.0",
       "voicevox_core_pitch": "0.0",
-      "voicevox_core_intonation": "1.0"
+      "voicevox_core_intonation": "1.0",
+      "irodori_cpu_precision": "int8",
+      "irodori_cpu_threads": "auto",
+      "irodori_cpu_low_memory": "off"
     },
     "/get/data/voice_status": {
       "accepted": 0,
