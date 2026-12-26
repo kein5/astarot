@@ -1717,3 +1717,31 @@ fn disabled_sibling_branch_incomplete_recording_chain_and_midchain_rewire_are_sa
         "downstream sink must never spawn after upstream stage was rewired"
     );
 }
+
+#[test]
+fn disabled_direct_caption_edge_does_not_block_caption_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = c.install_plugin(&Candidate::example(), None).unwrap().entry;
+    let mut p = c.default_project().duplicate("disabled-direct-caption".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let plugin = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let caption = p.graph.add_node("core.caption", [400, 0]).unwrap();
+    entry.bind(&mut p, &plugin).unwrap();
+    p.graph.connect_ports(&chat, "text", &caption, "text").unwrap();
+    p.graph.connect_ports(&chat, "text", &plugin, "text").unwrap();
+    p.graph.connect_ports(&plugin, "text", &caption, "text").unwrap();
+    // Enabled direct edge conflicts with the plugin branch from the same source.
+    assert_eq!(c.enable_plugin(&mut p, &plugin), Err(Refusal::SharedOutput));
+    // Disabling the direct edge lets the caption plugin enable cleanly.
+    p.graph
+        .edges
+        .iter_mut()
+        .find(|e| e.from[0] == chat && e.to[0] == caption)
+        .unwrap()
+        .enabled = Some(false);
+    c.enable_plugin(&mut p, &plugin).unwrap();
+    assert!(c.plugin_caption_branch(&p, "chat").is_some());
+}

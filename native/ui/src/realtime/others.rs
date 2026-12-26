@@ -194,11 +194,20 @@ impl SharedState {
             }
             "partial" | "final" => Some(Line { origin: Origin::Listening, key, original: said(result).to_owned(), translation: String::new(), preview }),
             "translated" => {
-                let original = match said(result) {
+                let original = match result
+                    .get("caption_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| said(result))
+                {
                     "" => same.map(|line| line.original.clone()).unwrap_or_default(),
                     said => said.to_owned(),
                 };
-                Some(Line { origin: Origin::Listening, key, original, translation: extract_translations(result).join(" / "), preview })
+                let translation = result
+                    .get("caption_translated_text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| extract_translations(result).join(" / "));
+                Some(Line { origin: Origin::Listening, key, original, translation, preview })
             }
             _ => None,
         }
@@ -468,5 +477,55 @@ mod tests {
         assert_eq!(state.caption_now(now + DISPLAY).map(|push| (push.side, push.text)), Some((Side::Microphone, "わたし".into())));
         state.mic_to_captions = false;
         assert_eq!(state.caption_now(now + DISPLAY), None);
+    }
+
+    #[test]
+    fn caption_plugin_fields_apply_to_realtime_speaker_and_mic_messages() {
+        let desk = Desk::new();
+        // 1. Realtime speaker translated caption prefers caption_text / caption_translated_text.
+        desk.line("/run/realtime_caption", json!({
+            "source": "speaker", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 1, "item_id": "s1", "revision": 3, "state": "translated",
+            "text": "raw", "original": { "message": "raw" },
+            "translations": [{ "message": "raw-ja" }],
+            "caption_text": "[CAP] raw",
+            "caption_translated_text": "[CAP] raw-ja",
+            "desktop_caption": true,
+        }));
+        assert_eq!(desk.after(1), ["[CAP] raw-ja ([CAP] raw)"]);
+
+        // 2. Recorder mic notification prefers caption fields while keeping original snapshot fields.
+        desk.speak();
+        desk.line("/run/transcription_send_mic_message", json!({
+            "id": "m1",
+            "original": { "message": "orig mic" },
+            "translations": [{ "message": "orig tr" }],
+            "caption_text": "[CAP] orig mic",
+            "caption_translated_text": "[CAP] orig tr",
+            "desktop_caption": true,
+        }));
+        assert_eq!(desk.after(2)[1], "[CAP] orig tr ([CAP] orig mic)");
+        {
+            let state = desk.state.lock().unwrap();
+            assert_eq!(state.snapshot.latest_original, "orig mic");
+            assert_eq!(state.snapshot.latest_translation, "orig tr");
+        }
+
+        // 3. Suppressed desktop_caption: false on mic notifications pushes no desktop caption.
+        desk.line("/run/transcription_send_mic_message", json!({
+            "id": "m2",
+            "original": { "message": "secret" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        desk.line("/run/realtime_caption", json!({
+            "source": "mic", "generation": 1, "namespace": "n", "connection_revision": 0,
+            "start_order": 2, "item_id": "m3", "revision": 3, "state": "translated",
+            "text": "secret2", "original": { "message": "secret2" },
+            "translations": [],
+            "desktop_caption": false,
+        }));
+        desk.settled();
+        assert_eq!(desk.shown.lock().unwrap().len(), 2);
     }
 }

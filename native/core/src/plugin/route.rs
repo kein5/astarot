@@ -379,10 +379,11 @@ impl Route {
                 .last()
                 .map(String::as_str)
                 .unwrap_or(id);
-            let other_inputs = g
-                .edges
-                .iter()
-                .filter(|e| e.to[0] == dest.target && e.from[0] != last_hop);
+            let other_inputs = g.edges.iter().filter(|e| {
+                e.to[0] == dest.target
+                    && e.from[0] != last_hop
+                    && (dest.sink != "core.caption" || e.is_enabled())
+            });
             if matches!(dest.sink.as_str(), "core.chatbox" | "core.caption") {
                 let same_source_competes = other_inputs.into_iter().any(|e| {
                     g.nodes

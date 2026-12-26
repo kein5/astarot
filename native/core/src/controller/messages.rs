@@ -530,23 +530,41 @@ impl Transform {
 struct CaptionTask {
     branch: Arc<Branch>,
     transforms_translation: bool,
-    answer: std::io::Result<std::thread::JoinHandle<Result<String, Fault>>>,
+    answer: std::io::Result<std::thread::JoinHandle<Result<Vec<String>, Fault>>>,
 }
 
 impl CaptionTask {
-    fn start(branch: Branch, text: String, transforms_translation: bool) -> Self {
-        let branch = Arc::new(branch);
+    fn start(
+        branch: Branch,
+        inputs: Vec<String>,
+        transforms_translation: bool,
+        alive: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        let branch = Arc::new(branch.with_cancel(alive));
         let worker = Arc::clone(&branch);
         Self {
             branch,
             transforms_translation,
             answer: std::thread::Builder::new()
                 .name("caption-plugin".into())
-                .spawn(move || worker.run(&text)),
+                .spawn(move || {
+                    let mut remaining = crate::plugin::MAX_CHAIN_TIMEOUT;
+                    let mut outputs = Vec::with_capacity(inputs.len());
+                    for input in inputs {
+                        if input.trim().is_empty() {
+                            outputs.push(String::new());
+                            continue;
+                        }
+                        let (out, left) = worker.run_with_budget(&input, remaining)?;
+                        remaining = left;
+                        outputs.push(out);
+                    }
+                    Ok(outputs)
+                }),
         }
     }
 
-    fn finish(self) -> (Arc<Branch>, bool, Result<String, Fault>) {
+    fn finish(self) -> (Arc<Branch>, bool, Result<Vec<String>, Fault>) {
         let answer = self
             .answer
             .map_err(|_| Fault::Exit)
@@ -1486,15 +1504,16 @@ impl Core {
                 .map(|cap| {
                     let transforms_translation =
                         cap.after_translate && snapshot.translation_enabled && !translations.is_empty();
-                    let input_text = if transforms_translation {
-                        translations.join(" / ")
+                    let inputs = if transforms_translation {
+                        translations.clone()
                     } else {
-                        message.to_owned()
+                        vec![message.to_owned()]
                     };
                     CaptionTask::start(
                         cap.branch.with_cache(Arc::clone(&stage_cache)),
-                        input_text,
+                        inputs,
                         transforms_translation,
+                        Arc::clone(&sink_alive),
                     )
                 })
         } else {
@@ -1535,7 +1554,12 @@ impl Core {
                 self.notify(name, Value::Object(row));
             }
         };
-        let draw_overlays = |cap_message: &str, cap_translations: &[String], failures: &mut Vec<Value>| {
+        let draw_overlays = |cap_message: &str,
+                             cap_translations: &[String],
+                             cap_readings_message: &Value,
+                             cap_readings_translations: &[Value],
+                             guard_branch: Option<Arc<Branch>>,
+                             failures: &mut Vec<Value>| {
             // The VR overlay area shows it unless a hook replaces it.
             let custom = self.messages().hooks.read().unwrap().overlay.clone();
             let route = spec.caption_route();
@@ -1556,16 +1580,28 @@ impl Core {
                     source_language: snapshot.source_language.clone(),
                     translations: cap_translations.to_vec(),
                     languages: language_payload(snapshot.destinations()),
-                    transliteration_message: readings_message.clone(),
-                    transliteration_translations: Value::Array(readings_translations.clone()),
+                    transliteration_message: cap_readings_message.clone(),
+                    transliteration_translations: Value::Array(cap_readings_translations.to_vec()),
                     only_translated: snapshot.overlay_only_translated,
                     speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                     session: voices.map(|v| v.session.clone()),
                 };
                 let current = session_current.clone();
+                let guard_branch = guard_branch.clone();
                 let (custom, spec, id) = (custom.clone(), *spec, id.clone());
                 let draw = move |core: &Core, failures: &mut Vec<Value>| {
                     let Some(event) = event.for_route(core.output_route(route), translation_enabled) else { return };
+                    // Hold the plugin delivery guard across overlay drawing so a rewire or disable
+                    // serializes against drawing even for queued realtime captions.
+                    let _plugin_guard = match &guard_branch {
+                        Some(branch) => {
+                            let Some(guard) = branch.delivery_guard() else {
+                                return;
+                            };
+                            Some(guard)
+                        }
+                        None => None,
+                    };
                     // RO-17 selects text once per picture. Only cancellation or
                     // disabling the log or route can revoke it during drawing.
                     let still = || current() && core.config().read(switch) && core.output_route(route).on;
@@ -1596,7 +1632,7 @@ impl Core {
         if feature_enabled {
             // The VR overlay (runs synchronously when no caption plugin is attached)
             if caption_task.is_none() {
-                draw_overlays(message, &translations, &mut failures);
+                draw_overlays(message, &translations, &readings_message, &readings_translations, None, &mut failures);
             }
 
             // The clipboard (the microphone only)
@@ -1649,19 +1685,84 @@ impl Core {
         if let Some((gate, sequence, route, running)) = transforming {
             send_chatbox(gate, sequence, route, Some(running.finish()), &mut payload, &mut failures);
         }
+        let mut caption_guard_branch: Option<Arc<Branch>> = None;
         if let Some(task) = caption_task {
             let (branch, transforms_translation, result) = task.finish();
-            let accepted = result
-                .ok()
-                .filter(|text| current() && branch.accepts_output(text) && branch.delivery_guard().is_some());
-            if let Some(text) = accepted {
+            let accepted = result.ok().filter(|outputs| {
+                if !current() || outputs.is_empty() {
+                    return false;
+                }
                 if transforms_translation {
-                    let cap_translations = vec![text.clone()];
-                    payload.insert("caption_translated_text".into(), json!(text));
-                    draw_overlays(message, &cap_translations, &mut failures);
+                    outputs.iter().zip(&translations).all(|(out, orig)| {
+                        orig.trim().is_empty() || branch.accepts_output(out)
+                    }) && outputs.iter().any(|out| !out.trim().is_empty())
                 } else {
+                    branch.accepts_output(&outputs[0])
+                }
+            });
+            let committed = accepted.filter(|_| branch.delivery_guard().is_some());
+            if let Some(outputs) = committed {
+                caption_guard_branch = Some(Arc::clone(&branch));
+                if transforms_translation {
+                    let mut cap_readings_translations = Vec::with_capacity(outputs.len());
+                    for (slot, text) in slots.iter().zip(&outputs) {
+                        if readings
+                            && !text.trim().is_empty()
+                            && snapshot
+                                .destinations()
+                                .get(slot)
+                                .is_some_and(|target| target.language == "Japanese")
+                        {
+                            cap_readings_translations.push(self.readings(text, &snapshot));
+                        } else {
+                            cap_readings_translations.push(Value::Array(Vec::new()));
+                        }
+                    }
+                    let joined: Vec<&str> = outputs
+                        .iter()
+                        .filter(|t| !t.trim().is_empty())
+                        .map(String::as_str)
+                        .collect();
+                    payload.insert("caption_translated_text".into(), json!(joined.join(" / ")));
+                    let rows: Vec<Value> = outputs
+                        .iter()
+                        .zip(&cap_readings_translations)
+                        .map(|(text, r)| json!({ "message": text, "transliteration": r }))
+                        .collect();
+                    payload.insert("caption_translations".into(), Value::Array(rows));
+                    draw_overlays(
+                        message,
+                        &outputs,
+                        &readings_message,
+                        &cap_readings_translations,
+                        Some(Arc::clone(&branch)),
+                        &mut failures,
+                    );
+                } else {
+                    let text = &outputs[0];
+                    let own = if spec.readings_by_own_language {
+                        snapshot.your.first().map(|own| own.language.clone())
+                    } else {
+                        snapshot.source_language.clone()
+                    };
+                    let cap_readings_message = if readings && own.as_deref() == Some("Japanese") {
+                        self.readings(text, &snapshot)
+                    } else {
+                        Value::Array(Vec::new())
+                    };
                     payload.insert("caption_text".into(), json!(text));
-                    draw_overlays(&text, &translations, &mut failures);
+                    payload.insert(
+                        "caption_original".into(),
+                        json!({ "message": text, "transliteration": cap_readings_message }),
+                    );
+                    draw_overlays(
+                        text,
+                        &translations,
+                        &cap_readings_message,
+                        &readings_translations,
+                        Some(Arc::clone(&branch)),
+                        &mut failures,
+                    );
                 }
             } else {
                 payload.insert("desktop_caption".into(), json!(false));
@@ -1671,6 +1772,27 @@ impl Core {
             }
         }
         if deferred_push {
+            let _notify_guard = match &caption_guard_branch {
+                Some(branch) => match branch.delivery_guard() {
+                    Some(guard) => Some(guard),
+                    None => {
+                        for key in [
+                            "caption_text",
+                            "caption_original",
+                            "caption_translated_text",
+                            "caption_translations",
+                        ] {
+                            payload.remove(key);
+                        }
+                        payload.insert("desktop_caption".into(), json!(false));
+                        if current() {
+                            self.output_failed("caption", spec, id.as_ref(), &current, &mut failures);
+                        }
+                        None
+                    }
+                },
+                None => None,
+            };
             push_row(&payload);
         }
         for task in pre_sink_tasks.into_iter().chain(post_sink_tasks) {

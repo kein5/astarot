@@ -2327,6 +2327,15 @@ fn handle_backend_line(
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     let trans_joined = extract_translations(result).join(" / ");
+                    let cap_orig = result
+                        .get("caption_text")
+                        .and_then(Value::as_str)
+                        .unwrap_or(orig);
+                    let cap_trans_joined = result
+                        .get("caption_translated_text")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| trans_joined.clone());
                     guard.caption_order.retire();
                     guard.latest_caption_item_id = None;
                     guard.snapshot.latest_original = orig.to_string();
@@ -2337,12 +2346,12 @@ fn handle_backend_line(
                     } else {
                         RealtimePhase::Listening
                     };
-                    let caption = format_caption_line(orig, &trans_joined);
-                    if !caption.is_empty() {
+                    let caption = format_caption_line(cap_orig, &cap_trans_joined);
+                    if guard.mic_to_captions && !caption.is_empty() {
                         guard.snapshot.latest_caption = caption;
                         guard.latest_caption_epoch = Some(guard.session_epoch);
                         guard.latest_caption_seq += 1;
-                        let shown = overlay_caption(orig, &trans_joined, guard.caption_translation_only);
+                        let shown = overlay_caption(cap_orig, &cap_trans_joined, guard.caption_translation_only);
                         caption_to_push =
                             Some((shown, guard.session_epoch, guard.latest_caption_seq));
                     }
@@ -2451,24 +2460,31 @@ fn handle_backend_line(
                                 }
                                 guard.snapshot.latest_translation = trans_joined.clone();
                                 guard.snapshot.phase = RealtimePhase::Translated;
-                                let caption = format_caption_line(
-                                    &guard.snapshot.latest_original,
-                                    &guard.snapshot.latest_translation,
-                                );
-                                if !caption.is_empty() {
-                                    guard.snapshot.latest_caption = caption;
-                                    guard.latest_caption_epoch = Some(guard.session_epoch);
-                                    guard.latest_caption_seq += 1;
-                                    let shown = overlay_caption(
-                                        &guard.snapshot.latest_original,
-                                        &guard.snapshot.latest_translation,
-                                        guard.caption_translation_only,
-                                    );
-                                    caption_to_push = Some((
-                                        shown,
-                                        guard.session_epoch,
-                                        guard.latest_caption_seq,
-                                    ));
+                                if result["desktop_caption"] != false {
+                                    let cap_orig = result
+                                        .get("caption_text")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(&guard.snapshot.latest_original);
+                                    let cap_trans = result
+                                        .get("caption_translated_text")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(&guard.snapshot.latest_translation);
+                                    let caption = format_caption_line(cap_orig, cap_trans);
+                                    if !caption.is_empty() {
+                                        let shown = overlay_caption(
+                                            cap_orig,
+                                            cap_trans,
+                                            guard.caption_translation_only,
+                                        );
+                                        guard.snapshot.latest_caption = caption;
+                                        guard.latest_caption_epoch = Some(guard.session_epoch);
+                                        guard.latest_caption_seq += 1;
+                                        caption_to_push = Some((
+                                            shown,
+                                            guard.session_epoch,
+                                            guard.latest_caption_seq,
+                                        ));
+                                    }
                                 }
                             }
                         }
