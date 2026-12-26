@@ -16,9 +16,10 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use astarot_audio_routing::Group;
@@ -34,7 +35,7 @@ use astarot_audio_routing::windows_route::{Capture, CaptureCallbacks, RouteDevic
 use crate::code::Code;
 use crate::error::{self, Error};
 use crate::protocol as p;
-use crate::worker::{arguments, rate_text, runtime_complete, RvcOptions, WorkerPipe, AUTO_BLOCK_MS, BLOCK_CACHE_FILE, DEFAULT_BLOCK_MS, DEVICES, MAX_THREADS};
+use crate::worker::{arguments, rate_text, runtime_complete, RvcOptions, WorkerPipe, AUTO_BLOCK_MS, BLOCK_CACHE_FILE, DEFAULT_BLOCK_MS, DEVICES, END_CHECK_EVERY, END_CHECK_LIMIT, MAX_THREADS};
 
 /// Device route: a block older than this is dropped instead of sent. More than half of the
 /// blocks of the last six seconds late means the PC cannot keep up, and the voice stops.
@@ -268,6 +269,12 @@ struct Shared {
     tap: Mutex<Option<MicrophoneTap>>,
     /// The converted voice's volume ([`VcProcess::set_output_volume`]).
     volume: Mutex<Option<VolumeLevel>>,
+    /// How long after worker cleanup begins a slow-exiting worker may take to go before
+    /// `vc_cleanup_failed` (#1949).
+    end_check_limit: Duration,
+    /// For tests: while true, the worker is reported as still alive after [`WorkerPipe::end`],
+    /// simulating slow Windows DirectML teardown (#1949). None in the app.
+    slow_end: Option<Arc<AtomicBool>>,
 }
 
 impl Shared {
@@ -417,6 +424,15 @@ impl VcProcess {
         Ok(Self::with(worker, args, session, route, monitor, block))
     }
 
+    /// Configures a shorter end-check limit and an optional slow-exit hold for tests (#1949).
+    /// Must be called before [`Self::start`].
+    pub fn with_end_check_for_test(mut self, limit: Duration, slow_end: Option<Arc<AtomicBool>>) -> Self {
+        let shared = Arc::get_mut(&mut self.shared).expect("configured before start");
+        shared.end_check_limit = limit;
+        shared.slow_end = slow_end;
+        self
+    }
+
     /// `block`: `None` when the worker chooses it and says so in `ready`.
     fn with(worker: PathBuf, args: Vec<String>, session: String, route: Arc<dyn VcRoute>, monitor_choice: Option<MonitorSpec>, block: Option<p::Block>) -> Self {
         Self {
@@ -462,6 +478,8 @@ impl VcProcess {
                 block: block.map(OnceLock::from).unwrap_or_default(),
                 tap: Mutex::new(None),
                 volume: Mutex::new(None),
+                end_check_limit: END_CHECK_LIMIT,
+                slow_end: None,
             }),
         }
     }
@@ -968,7 +986,22 @@ fn run(shared: &Arc<Shared>, source: &Endpoint) {
         }
     }
     if let Some(mut worker) = worker {
-        cleanup_ok = worker.end();
+        let deadline = Instant::now() + shared.end_check_limit;
+        let held = || shared.slow_end.as_ref().is_some_and(|flag| flag.load(Ordering::SeqCst));
+        cleanup_ok = worker.end() && !held();
+        if !cleanup_ok {
+            // A worker tearing down GPU/DirectML resources on Windows can take longer than the
+            // initial kill wait (#1949). Keep this thread in `stopping` while polling `try_wait`
+            // up to `end_check_limit` so `stop()` stays non-blocking and `close(timeout)` stays
+            // bounded by the caller's timeout.
+            cleanup_ok = wait_worker_gone(&mut worker, deadline, &held);
+        }
+        if !cleanup_ok {
+            error::log_cause(&Error::caused(
+                Code::VcCleanupFailed,
+                DiagnosticCause::new("voice_conversion.cleanup", "worker_not_gone_by_limit"),
+            ));
+        }
     }
     let mut state = lock(&shared.state);
     if !cleanup_ok {
@@ -980,6 +1013,19 @@ fn run(shared: &Arc<Shared>, source: &Endpoint) {
     state.queue.clear();
     state.finished = true;
     shared.changed.notify_all();
+}
+
+fn wait_worker_gone(worker: &mut WorkerPipe, deadline: Instant, held: &dyn Fn() -> bool) -> bool {
+    loop {
+        if worker.exited() && !held() {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        thread::sleep(END_CHECK_EVERY.min(left));
+    }
 }
 
 fn cancelled(shared: &Shared) -> error::Result<()> {
