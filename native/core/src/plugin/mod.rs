@@ -27,6 +27,12 @@ pub(crate) struct SinkBranch {
     pub(crate) after_translate: bool,
 }
 
+/// An enabled plugin chain feeding `core.caption` resolved from the workflow graph.
+pub(crate) struct CaptionBranch {
+    pub(crate) branch: Branch,
+    pub(crate) after_translate: bool,
+}
+
 /// Why a plugin node cannot run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
@@ -145,5 +151,18 @@ impl Core {
                 after_translate,
             })
             .collect()
+    }
+    pub(crate) fn plugin_caption_branch(&self, p: &Project, source: &str) -> Option<CaptionBranch> {
+        let (chain, after_translate) = p.graph.plugin_caption_chain(source)?;
+        Some(CaptionBranch {
+            branch: self.plugins.branch(
+                self.plugin_root(),
+                p.id,
+                chain,
+                self.log().clone(),
+                self.config().clone(),
+            ),
+            after_translate,
+        })
     }
 }
