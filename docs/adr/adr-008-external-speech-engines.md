@@ -3,11 +3,12 @@ date: 2026-11-15
 status: accepted
 era: python-sidecar
 validity: implementation_changed
-validity_note: 利用者が入れたエンジンにループバックの HTTP で接続し、同梱も取得もしない決定は変わらない。4 章の Python のモジュール構成は、Rust の native/tts の src/engines.rs に替わった。
+validity_note: 利用者が入れたエンジンに接続し同梱も取得もしない決定とクレジット責任の分界は変わらない。4 章の Python のモジュール構成は Rust の native/tts の src/engines.rs に替わり、ループバック限定の制約は ADR-030 で LAN および HTTPS 対応へ改訂した。
 implementation_status: implemented
 implementation_checked: 2026-11-18
 implementation_note: 0.3.0 で実装し（#272、#313）、Rust の native/tts が引き継いだ。
 evidence:
+  - docs/adr/adr-030-lan-remote-speech-and-translation.md
   - native/tts/README.md
   - native/tts/src/engines.rs
 ---
@@ -18,6 +19,8 @@ evidence:
 Status: Accepted (2026-11-15). Implemented in 0.3.0 (#272, #313).
 Date: 2026-11-15
 Related: [ADR-007](adr-007-translated-speech-through-voice-conversion.md)
+
+> **Status note** (added 2026-12-26): The loopback-only restriction in this ADR was revised by [ADR-030](adr-030-lan-remote-speech-and-translation.md) to allow connecting to user-run external synthesis engines on the LAN over plain HTTP (with a UI warning) and over HTTPS elsewhere. The decisions not to bundle or redistribute engines or voice models and to keep credit and license compliance on the user still hold. The body below has not been rewritten.
 
 > **Term note** (2026-12-03): Three sentences said "the user" for the maintainer: who wrote the design memo (below), who decides the open items, and whose consent is needed before installing the engines on the test PC (both in section 12). They now say "the maintainer". The rest of the body was not changed.
 
@@ -211,6 +214,8 @@ In VOICEVOX 0.26.1, the `type` of the reading styles was `streaming_talk`. Both 
 Status: 採用（2026-11-15）。0.3.0で実装済み（#272、#313）。
 Date: 2026-11-15
 Related: [ADR-007](adr-007-translated-speech-through-voice-conversion.md)
+
+> **状態の注記**（2026-12-26追加）：このADRのループバック限定の制約は、[ADR-030](adr-030-lan-remote-speech-and-translation.md)で改訂し、利用者がLAN上で動かしている外部合成音声エンジンへの平文HTTP接続（UI警告付き）およびそれ以外のHTTPS接続を許可した。エンジンと音声モデルの非同梱・非再配布と、クレジットや規約遵守の責任分界はそのまま有効である。下の本文は書き換えていない。
 
 > **呼び名の注記**（2026-12-03）：3つの文が保守担当者を「利用者」と書いていた。設計メモを書いた人（下の文）、未決事項を決める人、試験用のPCにエンジンを入れる前に同意する人（後の2つは12章）である。この3つの主語を「保守担当者」に直した。ほかの本文は変えていない。
 

@@ -3,65 +3,59 @@
 //   node tools/site_tokens.mjs          write site/theme/tokens.css
 //   node tools/site_tokens.mjs --check  exit 1 if the file is stale or a colour breaks a rule
 //
-// The dark values are DESIGN.md's colours, read from its front matter: the brand's palette, which
-// is also the app's theme Lilac. The guide follows it when it changes (docs/design/site-redesign,
-// S-02). The light values are the guide's own, made by DESIGN.md's rule for deriving colours: a
-// brand colour where one fits the role, else Dark Plum or Lilac with only the lightness changed
-// (OKLCH hue within 3°, chroma no higher than the source's). The check holds that rule and the
-// contrast each role needs, against the canvas, the rail and the surface of its scheme.
+// The dark roles are the resolved colours of Segal's Graphite preset. The guide also has
+// a light scheme, with darker accents for readable links and control boundaries.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const OUT = join(root, "site/theme/tokens.css");
 
-const BRAND = { darkPlum: "#261633", lilac: "#a47af5", offWhite: "#fafafc", white: "#ffffff" };
+// SegalPalette::from_colors for Graphite (base #1f1f22, accent #9aa8f0). Keep these
+// resolved roles here so building the guide doesn't require a Rust toolchain.
+const DARK = {
+    canvas: "#1e1e20",
+    rail: "#161618",
+    surface: "#2b2b2d",
+    border: "#454547",
+    "field-border": "#808083",
+    text: "#fafafa",
+    "secondary-text": "#c8c8ca",
+    "description-text": "#a5a5a7",
+    primary: "#8491d6",
+    "on-primary": "#1e1e20",
+    "primary-hover": "#9ca8e1",
+    "state-active": "#9ca8e1",
+    focus: "#cad1ef",
+    "state-warning": "#d4a162",
+    "state-failed": "#e4938e",
+    "readout-rule": "#8491d6",
+};
+const ROLES = Object.keys(DARK);
 
-// Role → DESIGN.md colour. `on-primary` is not in DESIGN.md: it is the text on a Lilac fill,
-// which DESIGN.md's primary button writes in the canvas colour (Dark Plum).
-const ROLES = [
-    "canvas",
-    "rail",
-    "surface",
-    "border",
-    "field-border",
-    "text",
-    "secondary-text",
-    "description-text",
-    "primary",
-    "on-primary",
-    "primary-hover",
-    "state-active",
-    "focus",
-    "state-warning",
-    "state-failed",
-    "readout-rule",
-];
-
-// The light scheme (docs/design/site-redesign/README.md, 3.2) and what each value comes from.
+// Each derived light colour keeps the hue of its Graphite source within 3° in OKLCH.
 const LIGHT = {
-    canvas: ["#fafafc", "Off-White"],
-    rail: ["#f6f1fa", BRAND.darkPlum],
+    canvas: [DARK.text, "Off-White"],
+    rail: ["#f2f2f4", DARK.canvas],
     surface: ["#ffffff", "White"],
-    border: ["#dfd7e8", BRAND.darkPlum],
-    "field-border": ["#887995", BRAND.darkPlum],
-    text: ["#261633", "Dark Plum"],
-    "secondary-text": ["#544760", BRAND.darkPlum],
-    "description-text": ["#6a5d75", BRAND.darkPlum],
-    primary: ["#a47af5", "Lilac"],
-    "on-primary": ["#261633", "Dark Plum"],
-    // #9c72ed in the proposal; one step less chroma keeps it within Lilac's.
-    "primary-hover": ["#9c72ec", BRAND.lilac],
-    "state-active": ["#7046b6", BRAND.lilac],
-    focus: ["#7e55c7", BRAND.lilac],
+    border: ["#dcdcde", DARK.canvas],
+    "field-border": ["#828284", DARK.canvas],
+    text: [DARK.canvas, "Graphite"],
+    "secondary-text": ["#49494b", DARK.canvas],
+    "description-text": ["#626264", DARK.canvas],
+    primary: ["#7d8acb", DARK.primary],
+    "on-primary": [DARK.canvas, "Graphite"],
+    "primary-hover": ["#7582c0", DARK.primary],
+    "state-active": ["#485291", DARK.primary],
+    focus: ["#5c68a7", DARK.primary],
     "state-warning": ["#865813", "state-warning"],
     "state-failed": ["#944a47", "state-failed"],
-    "readout-rule": ["#a47af5", "Lilac"],
+    "readout-rule": ["#7d8acb", DARK.primary],
 };
 
 // What each role must reach against the grounds it sits on: 4.5:1 for text, 3:1 for the edge of
-// a control and a focus ring. The Lilac fill (a button) sits on the canvas and on surfaces, never
-// on the rail; Lilac as text is `state-active`.
+// a control and a focus ring. The primary fill (a button) sits on the canvas and on surfaces, never
+// on the rail; the accent as text is `state-active`.
 const ALL = ["canvas", "rail", "surface"];
 const CONTRAST = {
     text: [4.5, ALL],
@@ -77,31 +71,11 @@ const CONTRAST = {
 // The light warning and failure colours keep the hue of the dark ones at a low chroma (3.2).
 const STATE_CHROMA = 0.1005;
 
-function designColors() {
-    const design = readFileSync(join(root, "DESIGN.md"), "utf8");
-    const front = design.slice(design.indexOf("colors:"), design.indexOf("typography:"));
-    const colors = {};
-    for (const [, name, value] of front.matchAll(/\n\s+([\w-]+):\s*"(#[0-9a-fA-F]{6})"/g))
-        colors[name] = value.toLowerCase();
-    return colors;
-}
+const light = Object.fromEntries(ROLES.map((role) => [role, LIGHT[role][0]]));
 
-function schemes() {
-    const design = designColors();
-    const dark = {};
-    for (const role of ROLES) {
-        const value = role === "on-primary" ? design.canvas : design[role];
-        if (!value) throw new Error(`DESIGN.md has no colour ${role}`);
-        dark[role] = value;
-    }
-    const light = Object.fromEntries(ROLES.map((role) => [role, LIGHT[role][0]]));
-    return { dark, light, design };
-}
-
-// Shadows and the backdrop behind a dialog: Dark Plum's own darkness, not neutral black.
 const SHADES = {
-    light: { shadow: "rgba(38, 22, 51, 0.16)", backdrop: "rgba(38, 22, 51, 0.6)" },
-    dark: { shadow: "rgba(12, 5, 18, 0.5)", backdrop: "rgba(12, 5, 18, 0.82)" },
+    light: { shadow: "rgba(30, 30, 32, 0.16)", backdrop: "rgba(30, 30, 32, 0.6)" },
+    dark: { shadow: "rgba(13, 13, 15, 0.5)", backdrop: "rgba(13, 13, 15, 0.82)" },
 };
 
 const block = (selector, scheme, values, indent = "") =>
@@ -115,9 +89,8 @@ const block = (selector, scheme, values, indent = "") =>
     ].join("\n");
 
 function render() {
-    const { dark, light } = schemes();
-    return `/* Generated by tools/site_tokens.mjs. Do not edit: change DESIGN.md (the dark values) or the
-   light table in that script, then run \`node tools/site_tokens.mjs\`.
+    return `/* Generated by tools/site_tokens.mjs. Do not edit: change the Graphite tables in
+   that script, then run \`node tools/site_tokens.mjs\`.
 
    The guide's role tokens (docs/design/site-redesign, 3.1). Parts use only these; theme/custom.css
    gives Rspress's own variables their values. Light is the default; Rspress puts .rp-dark on <html>
@@ -125,10 +98,10 @@ function render() {
    OS setting picks the scheme (the media query matches only before Rspress has run). */
 ${block(":root", "light", light)}
 
-${block("html.rp-dark", "dark", dark)}
+${block("html.rp-dark", "dark", DARK)}
 
 @media (prefers-color-scheme: dark) {
-${block("html:not(.rp-dark):not([style*='color-scheme'])", "dark", dark, "  ")}
+${block("html:not(.rp-dark):not([style*='color-scheme'])", "dark", DARK, "  ")}
 }
 
 /* The same in both schemes: DESIGN.md's radii, spacing and motion. */
@@ -192,14 +165,8 @@ const hueApart = (x, y) => {
 };
 
 function problems() {
-    const { dark, light, design } = schemes();
     const found = [];
-    const brandNames = {
-        "Off-White": BRAND.offWhite,
-        White: BRAND.white,
-        "Dark Plum": BRAND.darkPlum,
-        Lilac: BRAND.lilac,
-    };
+    const brandNames = { "Off-White": DARK.text, White: "#ffffff", Graphite: DARK.canvas };
     for (const [role, [value, source]] of Object.entries(LIGHT)) {
         if (brandNames[source]) {
             if (value !== brandNames[source])
@@ -207,7 +174,7 @@ function problems() {
             continue;
         }
         // A state colour keeps the hue of the dark one, at the lightness of the light link.
-        const from = source.startsWith("#") ? source : design[source];
+        const from = source.startsWith("#") ? source : DARK[source];
         const [made, base] = [oklch(value), oklch(from)];
         const limit = source.startsWith("#") ? base.chroma : STATE_CHROMA;
         if (hueApart(made.hue, base.hue) > 3)
@@ -219,7 +186,7 @@ function problems() {
     }
     for (const [name, values] of [
         ["light", light],
-        ["dark", dark],
+        ["dark", DARK],
     ]) {
         for (const [role, [need, grounds]] of Object.entries(CONTRAST)) {
             for (const ground of grounds) {

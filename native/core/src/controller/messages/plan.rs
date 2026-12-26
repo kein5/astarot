@@ -1156,6 +1156,8 @@ pub(crate) struct DeliveryInputs {
 #[derive(Default)]
 pub(crate) struct Delivery {
     files: files::Recorder,
+    /// Serializes workflow save, apply, and delete so active/revision checks stay atomic across disk I/O.
+    workflow_op: Mutex<()>,
     selected: RwLock<Option<Project>>,
     deleted: Mutex<Option<(u64, Value)>>,
     epoch: AtomicU64,
@@ -1220,6 +1222,7 @@ impl Core {
 
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
         self.translation.siwc.cancel_all();
@@ -1231,6 +1234,7 @@ impl Core {
     pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
         let next = epoch.wrapping_add(1);
         self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
         self.translation.siwc.cancel_all();
@@ -1241,18 +1245,18 @@ impl Core {
         self.delivery.epoch.load(Ordering::Acquire)
     }
 
-    fn project_path(&self, id: u64) -> std::path::PathBuf {
+    pub(crate) fn project_path(&self, id: u64) -> std::path::PathBuf {
         self.config().path().with_file_name(format!("{id}.astarot-graph.json"))
     }
 
-    fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
+    pub(crate) fn read_project_raw(&self, id: u64) -> Option<(Project, Value)> {
         let data = crate::config::project_file::read(&self.project_path(id)).ok()?;
         let mut item = Project::decode_local(&data, Some(&self.plugin_root())).filter(|item| item.id == id && id != 0 && item.revision > 0)?;
         item.follow_settings(self.config());
         Some((item, data))
     }
 
-    fn read_project(&self, id: u64) -> Option<Project> {
+    pub(crate) fn read_project(&self, id: u64) -> Option<Project> {
         self.read_project_raw(id).map(|(item, _)| item)
     }
 
@@ -1299,8 +1303,16 @@ impl Core {
         self.workflow_library().0
     }
 
+    pub(crate) fn lock_workflow_op(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.delivery
+            .workflow_op
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn save_project(&self, mut draft: Project) -> std::io::Result<Project> {
         use std::io::ErrorKind;
+        let _workflow_op = self.lock_workflow_op();
         draft.name = draft.name.trim().to_owned();
         if !draft.valid_files() || !draft.valid_name() || !draft.unresolved.is_empty() || !TABS.contains(&draft.tab.as_str()) {
             return Err(ErrorKind::InvalidInput.into());
@@ -1382,6 +1394,7 @@ impl Core {
     /// Makes `candidate` the running workflow. Answers what its nodes change, or `None` when it was
     /// refused.
     fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<Changed> {
+        let _workflow_op = self.lock_workflow_op();
         let generation = {
             let state = self.delivery.lifecycle.lock().unwrap();
             if state.starting != 0 {
@@ -1437,6 +1450,195 @@ impl Core {
             None => commit(),
         };
         changed.filter(|_| done)
+    }
+
+    /// Collects all active busy reasons that prevent a live standby workflow switch (D4).
+    ///
+    /// Note that `lifecycle.running == true` (applied standby) is NOT a busy reason when every
+    /// feature, RVC, Talk AI, file saving/finalizing/stopping, phrase recording, and pending start
+    /// are off.
+    pub fn live_busy_reasons(&self) -> Vec<String> {
+        let mut reasons = Vec::new();
+        const NAMES: [&str; 6] = [
+            "translation",
+            "mic_input",
+            "listening",
+            "ocr",
+            "tts",
+            "rvc",
+        ];
+        for (active, name) in self.active_features().into_iter().zip(NAMES) {
+            if active {
+                reasons.push(name.to_owned());
+            }
+        }
+        if !self.voice_target_idle("rvc") && !reasons.iter().any(|r| r == "rvc") {
+            reasons.push("rvc".to_owned());
+        }
+        if self.talk_ai_active() {
+            reasons.push("talk_ai".to_owned());
+        }
+        let file_status = self.file_status();
+        if self.saving_files() {
+            reasons.push("saving_files".to_owned());
+        }
+        if !file_status.finalizing.is_empty() {
+            reasons.push("finalizing_files".to_owned());
+        }
+        if file_status.stopping {
+            reasons.push("stopping_files".to_owned());
+        }
+        if self.recording_phrase() {
+            reasons.push("recording_phrase".to_owned());
+        }
+        if self.delivery.lifecycle.lock().unwrap().starting != 0 {
+            reasons.push("feature_starting".to_owned());
+        }
+        reasons
+    }
+
+    /// Switches the applied workflow in standby ONLY when every feature, RVC, Talk AI, file
+    /// saving/finalizing/stopping, phrase recording, and start transition are completely idle.
+    ///
+    /// Never calls `stop_files()` or stops any running feature (D4). Rejects with `WorkflowBusy`
+    /// (exit 5) when busy, and `EditorDirty` (exit 4) when the target workflow is being edited
+    /// with unsaved changes in the UI (D5).
+    pub fn activate_workflow_if_idle(
+        &self,
+        id: u64,
+        expected_rev: Option<u64>,
+    ) -> Result<Project, graph::PlanError> {
+        use graph::PlanError::*;
+        if self.shutdown_requested() {
+            return Err(LiveUnavailable);
+        }
+        let _workflow_op = self.lock_workflow_op();
+        let reasons = self.live_busy_reasons();
+        if !reasons.is_empty() {
+            return Err(WorkflowBusy(reasons));
+        }
+        if self.live.editor_snapshot().is_dirty_or_unsynced_for(id) {
+            return Err(EditorDirty);
+        }
+
+        let mut candidate = if id == 0 {
+            if expected_rev.is_some_and(|r| r != 0) {
+                return Err(RevisionConflict);
+            }
+            self.default_project()
+        } else {
+            let Some(project) = self.read_project(id) else {
+                return Err(NotFound);
+            };
+            if !project.unresolved.is_empty() {
+                return Err(UnresolvedNodes);
+            }
+            if expected_rev.is_some_and(|r| r != project.revision) {
+                return Err(RevisionConflict);
+            }
+            project
+        };
+
+        let default = self.default_project();
+        if !candidate.provider_matches(&default) {
+            return Err(ValidationFailed(vec![
+                "translation engine on the workflow's selected tab does not match the app".into(),
+            ]));
+        }
+
+        let epoch = self.delivery_epoch();
+        let generation = {
+            let state = self.delivery.lifecycle.lock().unwrap();
+            if state.starting != 0 {
+                return Err(WorkflowBusy(vec!["feature_starting".into()]));
+            }
+            state.generation
+        };
+        // Check Talk AI after capturing `generation` and before acquiring `language_lock`
+        // (lock_order.rs forbids taking TalkSession while Language is held): any Talk AI
+        // start that begins after `generation` was captured increments `state.generation`
+        // via `begin_start`, causing the commit guard below to reject cleanly.
+        if self.talk_ai_active() {
+            return Err(WorkflowBusy(vec!["talk_ai".into()]));
+        }
+
+        let _languages = self.language_lock.lock().unwrap();
+        let mut selected = self.delivery.selected.write().unwrap();
+        // Hold the editor read guard across commit so UI edits cannot mark the target dirty mid-switch.
+        let editor_guard = self.live.editor_read_guard();
+        if editor_guard.is_dirty_or_unsynced_for(id) {
+            return Err(EditorDirty);
+        }
+        if !self.delivery.current(epoch) || !self.can_select_project(&candidate) {
+            return Err(RevisionConflict);
+        }
+        let send = candidate.id != 0
+            && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
+            && ["mic_chatbox", "chat_chatbox"]
+                .iter()
+                .any(|rid| candidate.routes.get(rid).on);
+        if candidate.id == 0 {
+            candidate.enforce_consent(false);
+        }
+
+        let mut changed = None;
+        let committed_project = candidate.clone();
+        let commit = || {
+            let mut state = self.delivery.lifecycle.lock().unwrap();
+            if state.generation != generation
+                || state.starting != 0
+                || self.saving_files()
+                || !self.file_status().finalizing.is_empty()
+                || self.file_status().stopping
+                || self.active_features_without_selected().contains(&true)
+                || !self.voice_target_idle("rvc")
+                || self.recording_phrase()
+                || self
+                    .delivery
+                    .epoch
+                    .compare_exchange(epoch, epoch.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+            {
+                return false;
+            }
+            if !self
+                .plugins
+                .reset_if(false, || self.delivery.current(epoch.wrapping_add(1)))
+            {
+                return false;
+            }
+            let values = candidate.node_values();
+            let devices = self
+                .audio_devices()
+                .set_node_choices([values.mic.clone(), values.speaker.clone()]);
+            let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
+            let _ = self.transcription().set_node_engines(values.recognition);
+            *selected = Some(candidate);
+            state.running = true;
+            changed = Some(Changed { devices, voice });
+            true
+        };
+        let done = match self.adapters().filter(|_| send) {
+            Some(adapters) => adapters.with_workflow_osc(commit),
+            None => commit(),
+        };
+        drop(editor_guard);
+        drop(selected);
+        drop(_languages);
+        drop(_workflow_op);
+        let Some(Changed { devices, voice }) = changed.filter(|_| done) else {
+            let reasons = self.live_busy_reasons();
+            if !reasons.is_empty() {
+                return Err(WorkflowBusy(reasons));
+            }
+            return Err(RevisionConflict);
+        };
+        self.audio_devices().follow_node_choices(&devices);
+        if voice && let Some(voice) = self.voice() {
+            voice.apply_nodes();
+        }
+        self.readiness_watch().poke();
+        Ok(committed_project)
     }
 
     pub fn talk_ai_active(&self) -> bool {
@@ -2173,15 +2375,15 @@ mod tests {
         let saved = core.save_project(plan).unwrap();
         let before = std::fs::read(core.project_path(saved.id)).unwrap();
         for op in [
-            graph::Edit::Remove { id: "out.file.mic.srt".into() },
-            graph::Edit::Connect { from: "mic:text".into(), to: "file.srt:text".into(), on: false },
+            graph::GraphOp::RemoveNode { id: "out.file.mic.srt".into(), splice: false },
+            graph::GraphOp::Disconnect { from: "in.mic:text".into(), to: "out.file.mic.srt:text".into() },
         ] {
             let result = graph::Library { directory: dir.path() }.execute(
                 graph::Request::MutateGraph { id: saved.id, ops: vec![op] },
                 Some(saved.revision),
                 false,
             );
-            assert!(matches!(result, Err(graph::PlanError::UnsupportedInSchema)));
+            assert!(matches!(result, Err(graph::PlanError::GraphEditError(_))), "{result:?}");
             assert_eq!(std::fs::read(core.project_path(saved.id)).unwrap(), before);
         }
     }
@@ -2320,18 +2522,15 @@ mod tests {
         let before = std::fs::read(core.project_path(saved.id)).unwrap();
         let store = graph::Library { directory: dir.path() };
         for op in [
-            graph::Edit::Connect { from: "chat:text".into(), to: "chatbox:text".into(), on: true },
-            graph::Edit::Set { key: "route.chat_chatbox.on".into(), value: "true".into() },
+            graph::GraphOp::SetNodeEnabled { id: "out.chatbox".into(), enabled: true },
+            graph::GraphOp::SetNodeSetting { id: "out.chatbox".into(), key: "consentConfirmed".into(), value: "true".into() },
         ] {
             let result = store.execute(
                 graph::Request::MutateGraph { id: saved.id, ops: vec![op] },
                 Some(saved.revision),
                 false,
             );
-            assert!(matches!(
-                result,
-                Err(graph::PlanError::ValidationFailed(ref issues)) if issues.iter().any(|s| s.contains("Chatbox"))
-            ));
+            assert!(matches!(result, Err(graph::PlanError::ConsentRequired(_))), "{result:?}");
             assert_eq!(std::fs::read(core.project_path(saved.id)).unwrap(), before);
         }
     }
@@ -2812,7 +3011,7 @@ mod tests {
         let tab_edit = store.execute(
             graph::Request::MutateGraph {
                 id: saved_listen.id,
-                ops: vec![graph::Edit::Set { key: "translate.tab".into(), value: "2".into() }],
+                ops: vec![graph::GraphOp::SetPlanField { key: "translate.tab".into(), value: "2".into() }],
             },
             Some(saved_listen.revision),
             false,
@@ -2835,7 +3034,7 @@ mod tests {
         let bad_cli = store.execute(
             graph::Request::MutateGraph {
                 id: saved_listen.id,
-                ops: vec![graph::Edit::Set { key: "route.mic_chatbox.on".into(), value: "true".into() }],
+                ops: vec![graph::GraphOp::SetPlanField { key: "route.mic_chatbox.on".into(), value: "true".into() }],
             },
             Some(reloaded_listen.revision),
             false,
@@ -3113,13 +3312,10 @@ mod tests {
         plan.sync_runtime_from_graph();
         assert_eq!(plan.files[0] & files::SRT, 0);
 
-        // CLI disables mic translation (splitting the shared `tx.send` lane): the disabled file card
+        // Disabling mic translation (splitting the shared `tx.send` lane): the disabled file card
         // must keep its incoming wire updated to `asr.mic`, stay OFF, and resume cleanly later.
-        plan.edit(graph::Edit::Set {
-            key: "route.mic_chatbox.translate".into(),
-            value: "false".into(),
-        })
-        .unwrap();
+        plan.routes.get_mut("mic_chatbox").unwrap().translate = false;
+        plan.sync_graph();
         assert_eq!(plan.files[0] & files::SRT, 0, "disabled file card must not turn on by itself");
         assert!(
             plan.graph
@@ -3153,15 +3349,21 @@ mod tests {
         plan.sync_runtime_from_graph();
         assert!(plan.graph.validate().is_ok());
 
-        // Splitting `mic_chatbox.translate = false` via CLI cannot bypass `tx.send` without
-        // bypassing the required guard, so it must be refused and leave the guarded graph intact.
+        // Disconnecting the required guard and wiring directly to chatbox in a Schema 3 batch
+        // must be refused and leave the guarded graph intact.
         let before = plan.clone();
         assert!(matches!(
-            plan.edit(graph::Edit::Set {
-                key: "route.mic_chatbox.translate".into(),
-                value: "false".into(),
-            }),
-            Err(graph::PlanError::UnsupportedInSchema)
+            plan.apply_ops(&[
+                graph::GraphOp::Disconnect {
+                    from: format!("{guard}:text"),
+                    to: "out.chatbox:text".into(),
+                },
+                graph::GraphOp::Connect {
+                    from: "tx.send:text".into(),
+                    to: "out.chatbox:text".into(),
+                },
+            ]),
+            Err(graph::PlanError::GraphEditError(_))
         ));
         assert_eq!(plan, before);
         assert!(!plan.graph.edges.iter().any(|e| e.from[0] == "asr.mic" && e.to[0] == "out.chatbox"));

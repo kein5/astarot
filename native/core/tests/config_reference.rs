@@ -134,7 +134,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // too: the Python backend had no launcher in VR to ask it. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
-const CORE_ONLY_KEYS: [&str; 57] = [
+// LIVE_CLI_* (ADR-029) too: the Python backend had no live CLI control.
+const CORE_ONLY_KEYS: [&str; 65] = [
     "CHATGPT_PLAN_HOST_ID",
     "CHATGPT_PLAN_CONSENT",
     "SELECTED_CHATGPT_PLAN_MODEL",
@@ -192,6 +193,14 @@ const CORE_ONLY_KEYS: [&str; 57] = [
     "MIC_CONFIRM_BEFORE_SEND",
     "ROUTE_SWITCHES",
     "TTS_ENGINE_VOICES",
+    "LIVE_CLI_ENABLED",
+    "LIVE_CLI_ALLOW_WORKFLOW_WRITE",
+    "LIVE_CLI_ALLOW_WORKFLOW_SWITCH",
+    "LIVE_CLI_ALLOW_START_PASSIVE",
+    "LIVE_CLI_ALLOW_START_MIC",
+    "LIVE_CLI_ALLOW_START_VOICE_OUT",
+    "LIVE_CLI_ALLOW_VOICE_MUTE",
+    "LIVE_CLI_ALLOW_VOICE_UNMUTE",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds beyond Python's list (the official APIs #277 and ChatGPT Plan).
