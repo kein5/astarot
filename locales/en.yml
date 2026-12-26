@@ -1436,6 +1436,34 @@ config_page:
             label: "Memory to leave for VRChat and the rest of the PC"
             desc: "ASTAROT subtracts this amount from both VRAM and RAM. Leave less to raise the limits or more to lower them. The default is 4 GiB."
             option: "{{gib}} GiB"
+        # ADR-029: opt-in live CLI control.
+        section_label_live_cli: "Live CLI control"
+        live_cli_enabled:
+            label: "Allow live CLI connections"
+            desc: "Opens a local OS-native IPC endpoint for astarot-cli while this app runs. Off by default. Read-only inspection works when enabled; editing, switching, starting features, and mute control stay off until allowed separately."
+            launch_override_notice: "Active for this launch only via --enable-live-cli. Turning this switch off ends acceptance immediately."
+        live_cli_allow_workflow_write:
+            label: "Allow workflow editing and deletion"
+            desc: "Allows astarot-cli to create, edit, save, reorder, and delete saved workflows."
+        live_cli_allow_workflow_switch:
+            label: "Allow idle workflow switching"
+            desc: "Allows astarot-cli to switch the applied workflow only while every feature is stopped and the editor has no unsaved changes."
+        live_cli_allow_start_passive:
+            label: "Allow starting translation, listening, and chat reading"
+            desc: "Allows astarot-cli to start translation, listening, or chat reading. External tools can never stop running features."
+        live_cli_allow_start_mic:
+            label: "Allow starting microphone input"
+            desc: "Allows astarot-cli to start microphone input when the applied workflow uses it."
+        live_cli_allow_start_voice_out:
+            label: "Allow starting text to speech and voice conversion"
+            desc: "Allows astarot-cli to start text to speech or voice conversion. Microphone-driven voice conversion also requires allowing microphone start."
+        live_cli_allow_voice_mute:
+            label: "Allow muting voice output"
+            desc: "Allows astarot-cli to mute voice output without stopping running inputs or auditions."
+        live_cli_allow_voice_unmute:
+            label: "Allow unmuting voice output"
+            desc: "Allows astarot-cli to unmute voice output, including mute that you turned on yourself."
+            warning: "Even after you mute output yourself, an external tool can unmute it and let others hear your voice."
 
     notifications:
         opened_folder: "Opened the folder."
@@ -3608,6 +3636,11 @@ cpui:
         advanced:
             memory_limits: "Memory limits  ·  VRAM {{vram}}  ·  RAM {{ram}}"
             rvc_block_remeasure: "Time GPU again"
+            live_cli_feature_started: "Started {{feature}} from astarot-cli."
+            live_cli_voice_unmuted: "Voice output was unmuted by astarot-cli."
+            live_cli_voice_unmuted_user_mute: "Voice output was unmuted by astarot-cli (you had muted it yourself)."
+            live_cli_remute: "Mute output again"
+            live_cli_dismiss: "Dismiss"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "Japanese"

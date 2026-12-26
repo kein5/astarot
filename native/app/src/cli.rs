@@ -12,6 +12,11 @@ use std::ffi::OsStr;
 /// [`astarot_core::controller::steamvr::Unregistered`] as its exit code.
 pub const STEAMVR_UNREGISTER: &str = "--steamvr-unregister";
 
+/// Enables live CLI acceptance for this launch only without writing back to `config.json`
+/// (ADR-029). Capabilities stay capped by pre-approved settings at launch, and single-instance
+/// forwarding never re-enables acceptance in an existing process.
+pub const ENABLE_LIVE_CLI: &str = "--enable-live-cli";
+
 /// What this run does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launch {
@@ -46,6 +51,27 @@ pub fn steamvr_unregister() -> i32 {
     astarot_core::controller::steamvr::unregister_this_install() as i32
 }
 
+/// Returns whether the launch arguments include [`ENABLE_LIVE_CLI`] (and not [`STEAMVR_UNREGISTER`]).
+pub fn enable_live_cli_from_args<I, S>(arguments: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let args: Vec<std::ffi::OsString> = arguments
+        .into_iter()
+        .map(|a| a.as_ref().to_os_string())
+        .collect();
+    if args.first().map(|a| a.as_os_str()) == Some(OsStr::new(STEAMVR_UNREGISTER)) {
+        return false;
+    }
+    args.iter().any(|a| a.as_os_str() == OsStr::new(ENABLE_LIVE_CLI))
+}
+
+/// Reads whether this process was launched with [`ENABLE_LIVE_CLI`].
+pub fn enable_live_cli_from_env() -> bool {
+    enable_live_cli_from_args(std::env::args_os().skip(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +95,15 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../distribution/nsis/template.nsi");
         let template = std::fs::read_to_string(path).expect("the installer's template");
         assert!(template.contains(&format!(".exe\" {STEAMVR_UNREGISTER}'")));
+    }
+
+    #[test]
+    fn enable_live_cli_flag_matches_exact_argument_and_never_overrides_uninstall() {
+        assert!(!enable_live_cli_from_args(Vec::<&str>::new()));
+        assert!(enable_live_cli_from_args(["--enable-live-cli"]));
+        assert!(enable_live_cli_from_args(["--other", "--enable-live-cli"]));
+        assert!(!enable_live_cli_from_args(["--enable-live-cli=1"]));
+        assert!(!enable_live_cli_from_args(["--ENABLE-LIVE-CLI"]));
+        assert!(!enable_live_cli_from_args(["--steamvr-unregister", "--enable-live-cli"]));
     }
 }
