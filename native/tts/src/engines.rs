@@ -255,14 +255,14 @@ fn coeiroink_voice(id: &str) -> Option<(&str, u64)> {
 #[derive(Debug, Clone)]
 pub struct EngineClient {
     api: EngineApi,
-    host: String,
-    port: u16,
+    base_url: String,
     timeout: Duration,
     synthesis_timeout: Duration,
 }
 
 impl EngineClient {
-    /// A client for `engine` (`voicevox`, `sharevox`, `aivis`, `coeiroink`) at a local URL.
+    /// A client for `engine` (`voicevox`, `sharevox`, `aivis`, `coeiroink`) at a local, LAN, or
+    /// HTTPS URL (ADR-030).
     pub fn new(engine: &str, base_url: &str) -> Result<Self, SettingsError> {
         Self::with_timeouts(engine, base_url, Duration::from_secs(2), Duration::from_secs(30))
     }
@@ -270,9 +270,7 @@ impl EngineClient {
     pub fn with_timeouts(engine: &str, base_url: &str, timeout: Duration, synthesis_timeout: Duration) -> Result<Self, SettingsError> {
         let api = EngineApi::of(engine).ok_or(SettingsError("Unknown speech engine"))?;
         let base_url = local_url(base_url)?;
-        let authority = base_url.trim_start_matches("http://");
-        let (host, port) = authority.rsplit_once(':').expect("local_url always has a port");
-        Ok(Self { api, host: host.trim_start_matches('[').trim_end_matches(']').to_owned(), port: port.parse().expect("local_url ports are valid"), timeout, synthesis_timeout })
+        Ok(Self { api, base_url, timeout, synthesis_timeout })
     }
 
     pub fn api(&self) -> EngineApi {
@@ -299,11 +297,13 @@ impl EngineClient {
             }
         };
         token.check()?;
-        let mut connection = http::connect(&self.host, self.port, self.timeout).map_err(|e| fail(token, e))?;
-        let interrupter = connection.interrupter();
+        let interrupter = http::Interrupter::new();
+        let cancel = interrupter.cancel();
         token.register(move || interrupter.interrupt());
         token.check()?;
-        connection.send(method, path, body.map(|body| ("application/json", body))).map_err(|e| fail(token, e))?;
+        let mut connection = http::connect(&self.base_url, self.timeout, cancel).map_err(|e| fail(token, e))?;
+        token.check()?;
+        connection.send(method, path, &[], body.map(|body| ("application/json", body))).map_err(|e| fail(token, e))?;
         connection.set_timeout(Some(timeout.unwrap_or(self.timeout)));
         let mut response = connection.response().map_err(|e| fail(token, e))?;
         let data = response.read_body(limit).map_err(|e| fail(token, e))?;

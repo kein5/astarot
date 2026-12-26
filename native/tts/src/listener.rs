@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::cancel::CancelToken;
 use crate::code::Code;
+use crate::settings::is_loopback_host;
 use crate::sync::{lock, Event};
 
 /// A host (`127.0.0.1`, `::1` or `localhost`) and port.
@@ -340,7 +341,12 @@ pub fn listener_missing(address: &Address, stopped: &Event) -> bool {
 }
 
 /// [`listener_missing`] with an explicit listener table (Windows' or a test's).
+/// Non-loopback (LAN/remote) addresses never consult the local OS listener table or send TCP
+/// probes: HTTP stream deadlines govern remote disconnects (ADR-030).
 pub fn listener_missing_with(address: &Address, stopped: &Event, table: Option<&ListenerTableProbe>) -> bool {
+    if !is_loopback_host(&address.0) {
+        return false;
+    }
     if let Some(table) = table {
         if let Some(missing) = table_listener_missing(address, stopped, table) {
             return missing && !stopped.is_set();
@@ -376,15 +382,40 @@ pub fn table_listener_missing(address: &Address, stopped: &Event, table: &Listen
 /// confirmation of an absence together.
 const TABLE_BUDGET: f64 = 0.05;
 
+/// Whether a listener table row at `row_ip` accepts loopback connections targeting `host`.
+/// Compares canonical [`std::net::IpAddr`] values so expanded IPv6 forms (e.g. `0:0:0:0:0:0:0:1`)
+/// and non-`.1` loopback IPv4 addresses (e.g. `127.0.0.2`) match their exact or wildcard entries.
+fn listener_matches(host: &str, row_ip: &str) -> bool {
+    let Ok(row) = row_ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let clean = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(target) = clean.parse::<std::net::IpAddr>() {
+        return match (target, row) {
+            (std::net::IpAddr::V6(t), std::net::IpAddr::V6(r)) => r == t || r.is_unspecified(),
+            (std::net::IpAddr::V4(t), std::net::IpAddr::V4(r)) => r == t || r.is_unspecified(),
+            // Dual-stack wildcard `::` also accepts IPv4 loopback connections.
+            (std::net::IpAddr::V4(_), std::net::IpAddr::V6(r)) => r.is_unspecified(),
+            _ => false,
+        };
+    }
+    if clean.trim_end_matches('.').eq_ignore_ascii_case("localhost") {
+        return match row {
+            std::net::IpAddr::V4(r) => r == std::net::Ipv4Addr::LOCALHOST || r.is_unspecified(),
+            std::net::IpAddr::V6(r) => r == std::net::Ipv6Addr::LOCALHOST || r.is_unspecified(),
+        };
+    }
+    false
+}
+
 /// [`table_listener_missing`] with its time budget in seconds (tests that check the
 /// matching, not the budget, give the table worker time to be scheduled).
 fn table_listener_missing_within(address: &Address, stopped: &Event, table: &ListenerTableProbe, budget: f64) -> Option<bool> {
-    let (host, port) = (address.0.as_str(), address.1);
-    let mut addresses: Vec<&str> = if host == "::1" { vec!["::1", "::"] } else { vec!["127.0.0.1", "0.0.0.0", "::"] };
-    if host == "localhost" {
-        addresses.push("::1");
+    if !is_loopback_host(&address.0) {
+        return None;
     }
-    let listening = |rows: &ListenerRows| rows.iter().any(|(ip, local)| *local == port && addresses.contains(&ip.as_str()));
+    let (host, port) = (address.0.as_str(), address.1);
+    let listening = |rows: &ListenerRows| rows.iter().any(|(ip, local)| *local == port && listener_matches(host, ip));
     let started = table.now();
     let mut rows = table.read(stopped, budget, None)?;
     if !listening(&rows) {
@@ -836,7 +867,20 @@ mod tests {
 
     #[test]
     fn listener_table_requires_exact_address_and_port() {
-        for (host, listener_ip) in [("127.0.0.1", "127.0.0.1"), ("127.0.0.1", "0.0.0.0"), ("127.0.0.1", "::"), ("::1", "::1"), ("::1", "::"), ("localhost", "127.0.0.1"), ("localhost", "::1")] {
+        for (host, listener_ip) in [
+            ("127.0.0.1", "127.0.0.1"),
+            ("127.0.0.1", "0.0.0.0"),
+            ("127.0.0.1", "::"),
+            ("127.0.0.2", "127.0.0.2"),
+            ("127.0.0.2", "0.0.0.0"),
+            ("127.0.0.2", "::"),
+            ("::1", "::1"),
+            ("::1", "::"),
+            ("0:0:0:0:0:0:0:1", "::1"),
+            ("0:0:0:0:0:0:0:1", "::"),
+            ("localhost", "127.0.0.1"),
+            ("localhost", "::1"),
+        ] {
             let table = Arc::new(Mutex::new(rows(&[(listener_ip, 1234)])));
             let reader = table.clone();
             let probe = ListenerTableProbe::new(move || Some(lock(&reader).clone()), 0.0);
@@ -846,6 +890,10 @@ mod tests {
             assert_eq!(missing(&(host.into(), 1234), &probe), Some(true));
             assert!(probe.close(Duration::from_millis(500)));
         }
+        // 127.0.0.2 must not match a listener bound only to 127.0.0.1.
+        let probe = ListenerTableProbe::new(|| Some(rows(&[("127.0.0.1", 1234)])), 0.0);
+        assert_eq!(missing(&("127.0.0.2".into(), 1234), &probe), Some(true));
+        assert!(probe.close(Duration::from_millis(500)));
     }
 
     #[test]
@@ -896,6 +944,26 @@ mod tests {
         let stopped = Event::new();
         stopped.set();
         assert!(!listener_missing_with(&address, &stopped, Some(&probe)));
+        assert!(probe.close(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn non_loopback_addresses_never_query_the_local_listener_table() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let probe = ListenerTableProbe::new(
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Some(HashSet::new())
+            },
+            0.02,
+        );
+        for host in ["192.168.1.20", "10.0.0.5", "studio.local", "fd00::1", "tts.example.com"] {
+            let address: Address = (host.into(), 8080);
+            assert_eq!(table_listener_missing(&address, &Event::new(), &probe), None, "{host}");
+            assert!(!listener_missing_with(&address, &Event::new(), Some(&probe)), "{host}");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "local TCP listener table must never run for remote hosts");
         assert!(probe.close(Duration::from_millis(500)));
     }
 }

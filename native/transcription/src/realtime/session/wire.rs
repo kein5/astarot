@@ -81,7 +81,7 @@ pub fn child() -> Result<()> {
     }
     let mut ws =
         open_socket(url, Some(cfg[2].as_str().ok_or_else(bad)?), Duration::from_secs(2), None).ok_or_else(bad)?;
-    ws.get_mut().set_read_wait(Some(Duration::from_millis(10)));
+    ws.get_mut().socket_mut().set_read_wait(Some(Duration::from_millis(10)));
     write(&mut out, hello().to_string().as_bytes())?;
     let mut seq = 0;
     let mut configured = false;
@@ -288,8 +288,8 @@ impl Link {
     }
     pub fn streaming(&mut self) {
         if let Self::Direct(s) = self {
-            s.get_mut().set_cancel(Cancel::new());
-            s.get_mut().set_read_wait(Some(Duration::from_millis(10)))
+            s.get_mut().socket_mut().set_cancel(Cancel::new());
+            s.get_mut().socket_mut().set_read_wait(Some(Duration::from_millis(10)))
         }
     }
     pub fn close(&mut self) {
