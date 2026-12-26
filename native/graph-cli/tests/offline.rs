@@ -7,8 +7,10 @@ use std::{
 };
 
 fn command(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_astarot-graph"));
-    cmd.env("ASTAROT_CONFIG_DIR", dir.join("unused")).arg("--config-dir").arg(dir);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_astarot-cli"));
+    cmd.env("ASTAROT_CONFIG_DIR", dir.join("unused"))
+        .arg("--config-dir")
+        .arg(dir);
     cmd
 }
 
@@ -17,9 +19,31 @@ fn run(dir: &Path, args: &[&str], code: i32) -> Value {
     assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["ok"], code == 0);
+    assert_eq!(result["schema"], "astarot-cli-1");
     assert!(!dir.join("unused").exists());
     if code == 0 {
-        assert_eq!(result["schema"], "graph-cli-exp-1");
+        result["data"].clone()
+    } else {
+        result["error"].clone()
+    }
+}
+
+fn run_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], code: i32) -> Value {
+    let mut child = command(dir)
+        .arg("--json")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin_bytes).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["ok"], code == 0);
+    assert_eq!(result["schema"], "astarot-cli-1");
+    if code == 0 {
         result["data"].clone()
     } else {
         result["error"].clone()
@@ -40,7 +64,7 @@ fn validate(dir: &Path, bytes: &[u8], code: i32) {
 }
 
 #[test]
-fn round_trip_preserves_disconnected_routes_and_portable_fields() {
+fn round_trip_preserves_schema3_graph_edits_and_portable_fields() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let config = br#"{"SELECTED_TAB_NO":"3","AUTH_KEYS":{"key":"never-copy"}}"#;
@@ -51,6 +75,7 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
     assert_eq!(p["schema"], 3);
     assert!(p["nodes"].as_array().is_some_and(|n| !n.is_empty()));
     assert!(p["edges"].as_array().is_some_and(|e| !e.is_empty()));
+
     run(
         d,
         &[
@@ -59,35 +84,53 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
             "会話",
             "translate.tab=2",
             "translate.tab2.engine=DeepL",
-            "route.chat_chatbox.translate=false",
         ],
         0,
     );
-    run(d, &["graph", "disconnect", "1", "chat:text", "chatbox:text"], 0);
-    run(
+
+    // Add a Schema 3 file node, wire it, and verify generated nodeId & connectOutcome.
+    let added = run(
         d,
         &[
             "graph",
             "add",
             "1",
-            "file.wav",
-            "--id",
-            "out.file.chat.wav",
-            "--set",
-            "source=chat",
+            "core.file.srt",
+            "--xy",
+            "820,260",
+            "--name",
+            "Chat Subtitles",
         ],
         0,
     );
-    let raw = run(d, &["graph", "connect", "1", "mic:text", "file.txt:text"], 0);
-    assert_eq!(raw["files"], json!([1, 4, 0, 0]));
-    assert_eq!(raw["engines"]["2"], "DeepL_API");
-    assert_eq!(raw["schema"], 3);
-    assert_eq!(raw, run(d, &["graph", "json", "1", "--raw"], 0));
+    let srt_id = added["nodeId"].as_str().unwrap().to_owned();
+    let connected = run(
+        d,
+        &["graph", "connect", "1", "in.chat:text", &format!("{srt_id}:text")],
+        0,
+    );
+    assert_eq!(connected["connectOutcome"], "added");
+    assert_eq!(connected["engines"]["2"], "DeepL_API");
+    assert_eq!(connected["schema"], 3);
+
+    // Schema 3 graph json (plain and --with-ports) validates directly via stdin.
     let graph = command(d).args(["graph", "json", "1"]).output().unwrap().stdout;
     validate(d, &graph, 0);
+    let graph_ports = command(d)
+        .args(["graph", "json", "1", "--with-ports"])
+        .output()
+        .unwrap()
+        .stdout;
+    let ports_val: Value = serde_json::from_slice(&graph_ports).unwrap();
+    assert!(ports_val["nodes"][0]["ports"]["outputs"].is_array());
+    validate(d, &graph_ports, 0);
+
+    // Tampered edge fails Schema 3 validation.
     let mut bad: Value = serde_json::from_slice(&graph).unwrap();
-    bad["edges"][0]["to"] = json!("in.mic:text");
+    bad["edges"][0]["to"] = json!(["in.mic", "text"]);
     validate(d, bad.to_string().as_bytes(), 3);
+
+    // Export and import preset.
     let preset = d.join("preset.json");
     let path = preset.to_str().unwrap();
     let shared = run(d, &["plan", "save", "1", "--preset", path], 0);
@@ -97,13 +140,216 @@ fn round_trip_preserves_disconnected_routes_and_portable_fields() {
     run(d, &["plan", "validate", path], 0);
     let copy = run(d, &["plan", "apply", "--preset", path, "--name", "copy"], 0);
     assert_eq!(copy["projectId"], 2);
-    assert_eq!(copy["routes"]["chat_chatbox"], json!({"on":false,"translate":false}));
-    assert_eq!(copy["files"], raw["files"]);
-    run(d, &["graph", "rm", "2", "out.file.chat.wav"], 0);
-    let plain = run(d, &["graph", "disconnect", "2", "in.mic:text", "out.file.mic.txt:text"], 0);
-    assert_eq!(plain["schema"], 3);
+    assert!(
+        copy["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == srt_id && n["settings"]["name"] == "Chat Subtitles")
+    );
+    run(d, &["graph", "rm", "2", &srt_id], 0);
     assert_eq!(fs::read(d.join("config.json")).unwrap(), config);
     assert!(!d.join("secrets.json").exists());
+}
+
+#[test]
+fn multi_input_single_edge_removal_preserves_siblings_coords_and_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "Multi"], 0);
+
+    // Move and configure a translation node, then wire two sources into a multi-input caption port.
+    let gl = run(
+        d,
+        &["graph", "add", "1", "core.glossary", "--xy", "610,220", "--name", "Terms"],
+        0,
+    );
+    let gl_id = gl["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", "tx.send", "languagePreset=2"], 0);
+    run(d, &["graph", "node", "mv", "1", "tx.send", "715", "-40"], 0);
+    let c1 = run(d, &["graph", "connect", "1", "asr.mic:text", &format!("{gl_id}:text")], 0);
+    assert_eq!(c1["connectOutcome"], "added");
+    let c2 = run(d, &["graph", "connect", "1", &format!("{gl_id}:text"), "out.caption:text"], 0);
+    assert_eq!(c2["connectOutcome"], "added");
+
+    // Caption's `text` port now has both the existing edge(s) and our new glossary edge.
+    let before = run(d, &["graph", "json", "1"], 0);
+    let before_edges = before["edges"].as_array().unwrap().len();
+    assert!(before_edges >= 2);
+
+    // Disconnect only the glossary -> caption edge; sibling edges, coordinates, and settings stay intact.
+    run(
+        d,
+        &[
+            "graph",
+            "disconnect",
+            "1",
+            &format!("{gl_id}:text"),
+            "out.caption:text",
+        ],
+        0,
+    );
+    let after = run(d, &["graph", "json", "1"], 0);
+    assert_eq!(after["edges"].as_array().unwrap().len(), before_edges - 1);
+    let tx = after["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "tx.send")
+        .unwrap();
+    assert_eq!(tx["xy"], json!([715, -40]));
+    assert_eq!(tx["settings"]["languagePreset"], "2");
+    assert!(
+        after["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["from"] == json!(["asr.mic", "text"]) && e["to"] == json!([gl_id, "text"]))
+    );
+}
+
+#[test]
+fn legacy_four_translation_schema3_workflow_is_preserved_across_cli_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "Seed"], 0);
+    let path = d.join("1.astarot-graph.json");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // Build a minimal valid legacy 4-translation Schema 3 file on disk.
+    let tx_ids = [
+        ("tx.mic", "mic_chatbox"),
+        ("tx.chat", "chat_chatbox"),
+        ("tx.speaker", "speaker_caption"),
+        ("tx.ocr", "ocr_caption"),
+    ];
+    let mut nodes: Vec<Value> = doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| !matches!(n["id"].as_str(), Some("tx.send" | "tx.receive")))
+        .cloned()
+        .collect();
+    for (i, (id, route)) in tx_ids.iter().enumerate() {
+        nodes.push(json!({
+            "id": id,
+            "kind": "core.translate",
+            "version": 1,
+            "xy": [640, 40 + (i as i32) * 120],
+            "settings": {"route": route, "tab": "1", "translate": true, "languagePreset": "2"}
+        }));
+    }
+    doc["nodes"] = json!(nodes);
+    doc["edges"] = json!([
+        {"from": ["in.mic", "audio"], "to": ["asr.mic", "audio"], "enabled": false},
+        {"from": ["asr.mic", "text"], "to": ["tx.mic", "text"], "enabled": false},
+        {"from": ["tx.mic", "text"], "to": ["out.chatbox", "text"], "enabled": false},
+        {"from": ["in.chat", "text"], "to": ["tx.chat", "text"], "enabled": false},
+        {"from": ["tx.chat", "text"], "to": ["out.chatbox", "text"], "enabled": false},
+        {"from": ["tx.mic", "text"], "to": ["tts.self", "text"], "enabled": false},
+        {"from": ["tx.chat", "text"], "to": ["tts.self", "text"], "enabled": false},
+        {"from": ["tts.self", "audio"], "to": ["rvc.self", "audio"]},
+        {"from": ["rvc.self", "audio"], "to": ["out.audio", "audio"]},
+        {"from": ["in.speaker", "audio"], "to": ["asr.speaker", "audio"]},
+        {"from": ["asr.speaker", "text"], "to": ["tx.speaker", "text"]},
+        {"from": ["tx.speaker", "text"], "to": ["out.caption", "text"]},
+        {"from": ["in.ocr", "text"], "to": ["tx.ocr", "text"]},
+        {"from": ["tx.ocr", "text"], "to": ["out.caption", "translated"]}
+    ]);
+    fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+
+    // Editing a node coordinate or setting keeps all 4 legacy translation nodes without rewriting to tx.send/tx.receive.
+    run(d, &["graph", "node", "mv", "1", "tx.mic", "700", "55"], 0);
+    let updated = run(d, &["graph", "json", "1"], 0);
+    let node_ids: Vec<&str> = updated["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    for (id, _) in tx_ids {
+        assert!(node_ids.contains(&id), "missing legacy node {id}");
+    }
+    assert!(!node_ids.contains(&"tx.send"));
+    assert!(!node_ids.contains(&"tx.receive"));
+}
+
+#[test]
+fn consent_cannot_be_forged_and_batch_failure_preserves_original_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "Safe"], 0);
+    let path = d.join("1.astarot-graph.json");
+    let before = fs::read(&path).unwrap();
+
+    // Enabling unconfirmed chatbox or setting consent/guard flags must fail with exit 3.
+    let err = run(d, &["graph", "node", "enable", "1", "out.chatbox"], 3);
+    assert_eq!(err["code"], "ConsentRequired");
+    let err = run(
+        d,
+        &["graph", "node", "set", "1", "out.chatbox", "consentConfirmed=true"],
+        3,
+    );
+    assert_eq!(err["code"], "ConsentRequired");
+    let err = run(
+        d,
+        &["graph", "node", "set", "1", "out.chatbox", "bypassGuard=true"],
+        3,
+    );
+    assert_eq!(err["code"], "PolicyDenied");
+
+    // Batch with a valid add + connect followed by a forbidden consent enable must roll back completely.
+    let batch = json!([
+        {"op": "addNode", "kind": "core.plugin", "xy": [300, 300]},
+        {"op": "connect", "from": "asr.mic:text", "to": "$new0:text"},
+        {"op": "setNodeEnabled", "id": "$new0", "enabled": true}
+    ]);
+    let err = run_stdin(d, &["graph", "batch", "1", "-"], batch.to_string().as_bytes(), 3);
+    assert_eq!(err["code"], "ConsentRequired");
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    // Valid batch adds a plugin disabled, renames it, duplicates a node, and commits in one revision.
+    let ok_batch = json!([
+        {"op": "addNode", "kind": "core.plugin", "xy": [300, 300], "name": "My Plugin"},
+        {"op": "duplicateNode", "id": "$new0", "offset": [20, 20]}
+    ]);
+    let saved = run_stdin(d, &["graph", "batch", "1", "-"], ok_batch.to_string().as_bytes(), 0);
+    assert_eq!(saved["revision"], 2);
+    let plugins: Vec<&Value> = saved["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "core.plugin")
+        .collect();
+    assert_eq!(plugins.len(), 2);
+    assert!(plugins.iter().all(|n| n["settings"]["enabled"] == false));
+}
+
+#[test]
+fn legacy_projection_json_and_invalid_splice_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "Splice"], 0);
+
+    // Legacy projection JSON on stdin is rejected with ValidationFailed (3).
+    let legacy = json!({
+        "schema": 1,
+        "projectId": 1,
+        "revision": 1,
+        "name": "Legacy",
+        "nodes": [{"id": "tx.translate", "tab": "1"}],
+        "edges": [{"from": "in.mic:text", "to": "out.chatbox:text", "translate": true}]
+    });
+    let err = run_stdin(
+        d,
+        &["graph", "validate", "-"],
+        legacy.to_string().as_bytes(),
+        3,
+    );
+    assert_eq!(err["code"], "ValidationFailed");
+
+    // Splicing an intermediate node feeding a public sink (tx.send -> out.chatbox) is refused.
+    let err = run(d, &["graph", "rm", "1", "tx.send", "--splice"], 3);
+    assert_eq!(err["code"], "GraphEditError");
 }
 
 #[test]
@@ -118,9 +364,7 @@ fn rejected_edits_and_previews_do_not_write() {
     let original = fs::read(&path).unwrap();
     let preview = run(d, &["graph", "set", "1", "plan.name=next", "--dry-run"], 0);
     assert_eq!(preview["after"]["revision"], 2);
-    run(d, &["graph", "connect", "1", "speaker:text", "file.wav:text"], 3);
-    run(d, &["graph", "connect", "1", "ocr:speech_audio", "file.wav:speech_audio"], 3);
-    run(d, &["graph", "add", "1", "plugin"], 3);
+    run(d, &["graph", "add", "1", "unknown.kind"], 3);
     run(
         d,
         &["graph", "set", "1", "plan.name=next", "translate.tab1.engine=unknown"],
@@ -153,7 +397,7 @@ fn broken_and_future_files_are_read_only() {
         br#"{"schema":3,"projectId":1,"revision":4,"name":"future","nodes":[{"kind":"external","secret":"never-print"}]}"#;
     fs::write(&path, future).unwrap();
     assert_eq!(run(d, &["plan", "show", "1"], 0)["unresolved"], true);
-    run(d, &["graph", "json", "1", "--raw"], 3);
+    run(d, &["graph", "json", "1"], 3);
     run(d, &["graph", "validate", "1"], 3);
     run(d, &["graph", "set", "1", "plan.name=new"], 3);
     assert_eq!(fs::read(path).unwrap(), future);
@@ -262,7 +506,7 @@ fn validate_prefers_a_saved_name_and_allows_an_explicit_file() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     run(d, &["plan", "save", "default", "--name", "demo.json"], 0);
-    let validate = |s: &str| {
+    let validate_plan = |s: &str| {
         command(d)
             .current_dir(d)
             .args(["plan", "validate", s])
@@ -271,12 +515,12 @@ fn validate_prefers_a_saved_name_and_allows_an_explicit_file() {
             .status
             .code()
     };
-    assert_eq!(validate("demo.json"), Some(0));
+    assert_eq!(validate_plan("demo.json"), Some(0));
     fs::write(d.join("demo.json"), b"{").unwrap();
-    assert_eq!(validate("demo.json"), Some(0));
-    assert_eq!(validate("file:demo.json"), Some(3));
-    assert_eq!(validate("./demo.json"), Some(3));
-    assert_eq!(validate("1.astarot-graph.json"), Some(0));
+    assert_eq!(validate_plan("demo.json"), Some(0));
+    assert_eq!(validate_plan("file:demo.json"), Some(3));
+    assert_eq!(validate_plan("./demo.json"), Some(3));
+    assert_eq!(validate_plan("1.astarot-graph.json"), Some(0));
 }
 
 #[test]
@@ -437,8 +681,13 @@ fn unknown_engine_only_resets_its_own_tab() {
 #[test]
 fn saves_without_an_instance_lock_give_conditional_advice() {
     let tmp = tempfile::tempdir().unwrap();
-    let save =
-        |extra: &[&str]| command(tmp.path()).args(["--json", "plan", "save", "default", "--name", "copy"]).args(extra).output().unwrap();
+    let save = |extra: &[&str]| {
+        command(tmp.path())
+            .args(["--json", "plan", "save", "default", "--name", "copy"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
     assert!(save(&["--dry-run"]).stderr.is_empty());
     let out = save(&[]);
     assert!(serde_json::from_slice::<Value>(&out.stdout).unwrap()["ok"] == true);
@@ -449,5 +698,8 @@ fn saves_without_an_instance_lock_give_conditional_advice() {
 #[test]
 fn repeated_modes_are_usage_errors() {
     let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(run(tmp.path(), &["--mode", "file", "--mode", "file", "plan", "list"], 2)["code"], "Usage");
+    assert_eq!(
+        run(tmp.path(), &["--mode", "file", "--mode", "file", "plan", "list"], 2)["code"],
+        "Usage"
+    );
 }

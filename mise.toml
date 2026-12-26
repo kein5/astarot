@@ -201,4 +201,4 @@ run = "python tools/changelog.py scaffold-notes"
 
 [tasks."plugin:validate"]
 description = "Validate a local plugin package folder (manifest, parameter schema, bundled file SHA-256 and size limit)"
-run = "cargo run -p astarot-graph -- plugin validate"
+run = "cargo run -p astarot-cli -- plugin validate"

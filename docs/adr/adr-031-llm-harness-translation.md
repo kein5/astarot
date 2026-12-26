@@ -6,7 +6,7 @@ validity: current
 implementation_status: implemented
 implementation_checked: 2026-12-26
 evidence:
-  - docs/adr/adr-029-llm-harness-translation.md
+  - docs/adr/adr-031-llm-harness-translation.md
   - native/translation/src/prompt.rs
   - native/translation/src/siwc.rs
   - native/translation/src/cli.rs
@@ -14,9 +14,9 @@ evidence:
   - native/core/src/controller/translation_cli.rs
   - native/ui/src/translation_page.rs
 ---
-# ADR-029: Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider
+# ADR-031: Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider
 
-[日本語版](#adr-029-サブスクリプション翻訳にsign-in-with-chatgpt直接接続を採用し外部cli翻訳を実験的機能として隔離する日本語版)
+[日本語版](#adr-031-サブスクリプション翻訳にsign-in-with-chatgpt直接接続を採用し外部cli翻訳を実験的機能として隔離する日本語版)
 
 Decision owners: the repository maintainers
 Related: [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [ADR-023](adr-023-final-text-plugins.md), [External interfaces](../spec/external-interfaces.md)
@@ -41,7 +41,7 @@ We adopt five boundaries for LLM subscription and harness translation:
 2. **Exclude `agy` (Antigravity CLI) from official presets:**
    - Official presets are limited to `codex` (Codex CLI), `claude` (Claude Code, never passing `--bare`), and generic `custom`. Configuration validation rejects `agy`.
 3. **Two-layer custom prompt inheritance with a fixed safety wrapper:**
-   - Common instructions live in `LLM_TRANSLATION_INSTRUCTIONS` (single line, up to 500 characters) and individual `core.translate` workflow nodes may override them via `translationInstructions`.
+   - Common instructions live in `LLM_TRANSLATION_INSTRUCTIONS` (single line, up to 500 characters) and individual `core.translate` workflow nodes may override them via `translationInstructions`. Shared workflow exports (`share.rs`) carry non-secret per-node `translationInstructions` and validate them strictly on import.
    - `prompt::harness_prompt` enforces an immutable safety wrapper (no tool calls, no shell or file access, translation-only output, non-colliding `<source_text>` delimiters) that user instructions cannot remove or weaken.
 4. **Own speech only (`Mic` and `Chat`):**
    - Both `ChatGPT_Plan` and `External_CLI` strictly translate only `TextSource::Mic` and `TextSource::Chat`. `Speaker` and `Ocr` are blocked before any network request or child process spawn.
@@ -78,15 +78,14 @@ We adopt five boundaries for LLM subscription and harness translation:
 
 - OpenAI changes Sign in with ChatGPT endpoints, scopes, or Responses API requirements.
 - Real-world usage of `External_CLI` shows strong demand for lower latency that justifies adding a persistent server protocol with equivalent isolation.
-- A workflow sharing review decides whether per-node `translationInstructions` should be included in exported workflow files (`share.rs`).
 
 ## 7. Open questions
 
-- Whether `share.rs` should remain excluding per-node `translationInstructions` by default or offer an explicit opt-in export toggle.
+- None.
 
 ---
 
-# ADR-029: サブスクリプション翻訳にSign in with ChatGPT直接接続を採用し外部CLI翻訳を実験的機能として隔離する（日本語版）
+# ADR-031: サブスクリプション翻訳にSign in with ChatGPT直接接続を採用し外部CLI翻訳を実験的機能として隔離する（日本語版）
 
 Decision owners: リポジトリの保守担当者
 Related: [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [ADR-023](adr-023-final-text-plugins.md), [外部インターフェース](../spec/external-interfaces.md)
@@ -111,7 +110,7 @@ LLM サブスクリプションおよびハーネス翻訳について、次の 
 2. **公式プリセットから `agy`（Antigravity CLI）を除外:**
    - 公式プリセットは `codex`（Codex CLI）、`claude`（Claude Code、`--bare` は送らない）、汎用 `custom` の 3 種のみとし、`agy` は設定検証で拒否します。
 3. **2 層継承カスタムプロンプトと固定安全ラッパー:**
-   - 共通の追加指示を `LLM_TRANSLATION_INSTRUCTIONS`（1 行・最大 500 文字）に置き、個別の `core.translate` ノードの `translationInstructions` で上書きできます。
+   - 共通の追加指示を `LLM_TRANSLATION_INSTRUCTIONS`（1 行・最大 500 文字）に置き、個別の `core.translate` ノードの `translationInstructions` で上書きできます。ワークフロー共有（`share.rs`）ではノード個別の `translationInstructions` を非秘密文字列として書き出し、読み込み時に厳格に検証します。
    - `prompt::harness_prompt` が固定の安全ラッパー（ツール実行禁止、シェルやファイル操作禁止、訳文のみ出力、衝突回避付き `<source_text>` 区切り）を強制し、利用者の指示で外したり弱めたりできないようにします。
 4. **自分の発言のみ対象（`Mic` と `Chat` のみ）:**
    - `ChatGPT_Plan` と `External_CLI` の両方で、翻訳対象を `TextSource::Mic` と `TextSource::Chat` に限定します。`Speaker` と `Ocr` はネットワーク通信や子プロセス起動の前に遮断します。
@@ -148,8 +147,7 @@ LLM サブスクリプションおよびハーネス翻訳について、次の 
 
 - OpenAI が Sign in with ChatGPT のエンドポイント、スコープ、または Responses API の要件を変更したとき。
 - `External_CLI` の実利用で低遅延化の需要が高く、同等の隔離を保った常駐サーバー方式の追加が正当化されたとき。
-- ワークフロー共有（`share.rs`）でノード個別の `translationInstructions` を含めるかどうかの判断を更新するとき。
 
 ## 7. 未決のこと
 
-- ワークフロー共有（`share.rs`）でノード個別の `translationInstructions` を既定で除外したままにするか、明示的なオプトインを含めるか。
+- なし。

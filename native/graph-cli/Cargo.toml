@@ -1,10 +1,10 @@
 [package]
-name = "astarot-graph"
+name = "astarot-cli"
 version = "0.0.0"
 edition = "2024"
 license.workspace = true
 publish = false
-description = "Experimental offline delivery plan editor for ASTAROT developers"
+description = "Command-line workflow editor and live controller for ASTAROT"
 
 [dependencies]
 astarot-core = { path = "../core" }
