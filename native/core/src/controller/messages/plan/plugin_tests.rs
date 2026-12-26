@@ -2376,3 +2376,188 @@ fn resident_stop_and_capability_violation_kill_process_group_and_grandchild() {
     assert_eq!(c.plugin_fault(p.id, &n), Some(Fault::Size));
     assert!(c.plugins.resident_pids().is_empty());
 }
+
+#[test]
+fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
+    use crate::dispatch::Output;
+    use crate::plugin::PluginCapability;
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct CaptureOutput(Mutex<Vec<(Option<String>, serde_json::Value)>>);
+    impl Output for CaptureOutput {
+        fn answer(&self, _: u16, endpoint: Option<&str>, result: &serde_json::Value) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((endpoint.map(str::to_owned), result.clone()));
+        }
+        fn received(&self, _: &str, _: &serde_json::Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let build_dir = tempfile::tempdir().unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+    let capture = Arc::new(CaptureOutput::default());
+    let c = crate::controller::test_support::core_telling(
+        dir.path(),
+        Services::default(),
+        crate::config::secrets::MemoryStore::new(),
+        Arc::clone(&capture) as Arc<dyn Output>,
+    );
+    // Add a blocked word to verify word-filter enforcement on plugin inputs.
+    c.config()
+        .write_json(crate::config::keys::MIC_WORD_FILTER, json!(["blockedword"]))
+        .unwrap();
+
+    fs::write(
+        build_dir.path().join("io_events.rs"),
+        r##"
+        use std::io::{self, BufRead, Write};
+        fn main() {
+            let stdin = io::stdin();
+            let mut stdout = io::stdout();
+            let mut lines = stdin.lock().lines();
+            let init = match lines.next() {
+                Some(Ok(l)) => l,
+                _ => return,
+            };
+            let is_input = init.contains("\"node\":\"feed\"");
+            let is_ev_src = init.contains("\"node\":\"ev_src\"");
+            let is_ev_sink = init.contains("\"node\":\"ev_sink\"");
+            writeln!(stdout, "{{\"type\":\"ready\"}}").unwrap();
+            stdout.flush().unwrap();
+            if is_input {
+                writeln!(stdout, "{{\"type\":\"notify\",\"level\":\"info\",\"message\":\"Feed connected\"}}").unwrap();
+                writeln!(stdout, "{{\"type\":\"input\",\"text\":\"contains blockedword here\"}}").unwrap();
+                writeln!(stdout, "{{\"type\":\"input\",\"text\":\"clean stream line\"}}").unwrap();
+                stdout.flush().unwrap();
+            }
+            if is_ev_src {
+                writeln!(stdout, "{{\"type\":\"event\",\"event\":\"stream.raid\",\"payload\":{{\"viewers\":42}}}}").unwrap();
+                stdout.flush().unwrap();
+            }
+            for line in lines.map_while(Result::ok) {
+                if is_ev_sink && line.contains("\"type\":\"event\"") {
+                    use std::fs::OpenOptions;
+                    let mut f = OpenOptions::new().create(true).append(true).open("events.ndjson").unwrap();
+                    writeln!(f, "{line}").unwrap();
+                }
+            }
+        }
+        "##,
+    )
+    .unwrap();
+    let exe_name = if cfg!(windows) { "io_events.exe" } else { "io_events" };
+    assert!(
+        std::process::Command::new("rustc")
+            .current_dir(build_dir.path())
+            .args(["--edition=2024", "-C", "strip=symbols", "io_events.rs", "-o"])
+            .arg(pkg_dir.path().join(exe_name))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let manifest = json!({
+        "id": "org.example.ioevents",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": exe_name,
+        "protocol": 3,
+        "kind": "resident",
+        "capabilities": ["resident", "input", "event"],
+        "nodes": [
+            { "id": "feed", "name": "Feed", "category": "input", "kind": "text.input" },
+            { "id": "ev_src", "name": "EvSrc", "kind": "event.source" },
+            { "id": "ev_sink", "name": "EvSink", "kind": "event.sink", "events": ["workflow.applied"] }
+        ]
+    });
+    fs::write(pkg_dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let cand = Candidate::validate_folder(pkg_dir.path()).unwrap();
+    let caps: BTreeSet<PluginCapability> = cand.manifest.required_capabilities();
+    let entry = c.install_plugin_with_consent(&cand, None, &caps).unwrap().entry;
+
+    let mut p = c.default_project().duplicate("Stage4Bus".into());
+    let n_feed = p.graph.add_node("core.plugin", [100, 200]).unwrap();
+    let n_cap = p.graph.add_node("core.caption", [400, 200]).unwrap();
+    let n_ev_src = p.graph.add_node("core.plugin", [100, 360]).unwrap();
+    let n_ev_sink = p.graph.add_node("core.plugin", [400, 360]).unwrap();
+    entry.bind_node(&mut p, &n_feed, Some("feed")).unwrap();
+    entry.bind_node(&mut p, &n_ev_src, Some("ev_src")).unwrap();
+    entry.bind_node(&mut p, &n_ev_sink, Some("ev_sink")).unwrap();
+    p.graph.connect_ports(&n_feed, "text", &n_cap, "text").unwrap();
+    p.graph.connect_ports(&n_ev_src, "event", &n_ev_sink, "event").unwrap();
+    c.enable_plugin(&mut p, &n_feed).unwrap();
+    c.enable_plugin(&mut p, &n_ev_src).unwrap();
+    c.enable_plugin(&mut p, &n_ev_sink).unwrap();
+    let p = c.save_project(p).unwrap();
+
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+
+    // Resource forecast reports active resident plugin count.
+    let forecast = c.resource_forecast();
+    assert_eq!(forecast["plugins"]["resident"], json!(3));
+
+    // Wait for clean plugin input, filtered word notice, plugin_notice, and both core + plugin events.
+    let ev_log = work(&c, &p, &n_ev_sink).join("events.ndjson");
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        let msgs = capture.0.lock().unwrap().clone();
+        let has_input = msgs.iter().any(|(ep, res)| {
+            ep.as_deref() == Some("/run/transcription_plugin_message")
+                && res["original"]["message"] == "clean stream line"
+        });
+        let has_notice = msgs.iter().any(|(ep, res)| {
+            ep.as_deref() == Some("/run/plugin_notice")
+                && res["message"] == "Feed connected"
+        });
+        let ev_text = fs::read_to_string(&ev_log).unwrap_or_default();
+        if has_input
+            && has_notice
+            && ev_text.contains("\"workflow.applied\"")
+            && ev_text.contains("\"stream.raid\"")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let msgs = capture.0.lock().unwrap().clone();
+    assert!(msgs.iter().any(|(ep, res)| {
+        ep.as_deref() == Some("/run/transcription_plugin_message")
+            && res["original"]["message"] == "clean stream line"
+            && res["source"] == "plugin_input"
+    }));
+    // Word-filtered plugin input must never be published as a plugin message.
+    assert!(!msgs.iter().any(|(ep, res)| {
+        ep.as_deref() == Some("/run/transcription_plugin_message")
+            && res["original"]["message"]
+                .as_str()
+                .is_some_and(|s| s.contains("blockedword"))
+    }));
+    assert!(msgs.iter().any(|(ep, res)| {
+        ep.as_deref() == Some("/run/word_filter")
+            && res["source"] == "plugin_input"
+    }));
+    assert!(msgs.iter().any(|(ep, res)| {
+        ep.as_deref() == Some("/run/plugin_notice")
+            && res["message"] == "Feed connected"
+    }));
+
+    let ev_text = fs::read_to_string(&ev_log).unwrap();
+    assert!(
+        ev_text.contains("\"event\":\"workflow.applied\"") && ev_text.contains("\"source\":\"core\""),
+        "{ev_text}"
+    );
+    assert!(
+        ev_text.contains("\"event\":\"stream.raid\"") && ev_text.contains("\"source\":\"plugin\""),
+        "{ev_text}"
+    );
+
+    c.stop_plugins();
+    assert!(c.plugins.resident_pids().is_empty());
+}

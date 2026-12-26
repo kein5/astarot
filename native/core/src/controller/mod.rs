@@ -94,6 +94,9 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("transcription_mic", "/run/transcription_send_mic_message"),
     ("transcription_speaker", "/run/transcription_receive_speaker_message"),
     ("transcription_ocr", "/run/transcription_ocr_message"),
+    ("transcription_plugin", "/run/transcription_plugin_message"),
+    ("plugin_notice", "/run/plugin_notice"),
+    ("plugin_fault", "/run/plugin_fault"),
     ("enable_ocr_capture", "/run/enable_ocr_capture"),
     ("check_mic_volume", "/run/check_mic_volume"),
     ("check_speaker_volume", "/run/check_speaker_volume"),
@@ -277,7 +280,7 @@ impl Core {
         // a start that stops in one of them leaves the sink where it was.
         astarot_error_codes::set_cause_sink(Arc::clone(&log) as Arc<dyn astarot_error_codes::CauseSink>);
         let audio = audio_devices::AudioDevices::new(Arc::clone(&config), Arc::clone(&output), Arc::clone(&log), Arc::clone(&services.audio));
-        Arc::new(Self {
+        let core = Arc::new(Self {
             plugins: Default::default(),
             delivery: Default::default(),
             config,
@@ -319,7 +322,9 @@ impl Core {
             safe_mode_holds: resource_budget::SafeModeHoldLog::default(),
             terms: terms::TermCache::default(),
             live: live::LiveState::new(),
-        })
+        });
+        core.install_resident_signal_router();
+        core
     }
 
     pub fn live(&self) -> &live::LiveState {

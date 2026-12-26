@@ -149,6 +149,7 @@ pub struct BusOptions {
     pub on_failure: Option<Notice>,
     pub converted_router: Option<Arc<dyn ConvertedRouter>>,
     pub on_first_audio: Option<FirstAudioHook>,
+    pub on_speech_end: Option<Arc<dyn Fn(&SpeechMessageEvent) + Send + Sync>>,
 }
 
 impl BusOptions {
@@ -172,6 +173,7 @@ impl BusOptions {
             on_failure: None,
             converted_router: None,
             on_first_audio: None,
+            on_speech_end: None,
         }
     }
 }
@@ -301,6 +303,7 @@ struct Inner {
     changed: Condvar,
     converted_router: Option<Arc<dyn ConvertedRouter>>,
     on_first_audio: Option<FirstAudioHook>,
+    on_speech_end: Option<Arc<dyn Fn(&SpeechMessageEvent) + Send + Sync>>,
     monitor_factory: Option<MonitorFactory>,
     provider_factory: ProviderFactory,
     warm_up: WarmUp,
@@ -383,6 +386,7 @@ impl VoiceEventBus {
                 changed: Condvar::new(),
                 converted_router: options.converted_router,
                 on_first_audio: options.on_first_audio,
+                on_speech_end: options.on_speech_end,
                 monitor_factory: options.monitor_factory,
                 provider_factory: options.provider_factory,
                 warm_up: options.warm_up,
@@ -1111,9 +1115,9 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
         Ok(())
     };
     let device = settings.playback_device();
-    if let Some(router) = converted_router {
+    let res = if let Some(router) = converted_router {
         // Through the conversion, its own monitor plays the converted voice.
-        router.play(frames, device, token, &mut first_audio, None)?;
+        router.play(frames, device, token, &mut first_audio, None)
     } else {
         let monitor = open_monitor(inner, settings, job.epoch);
         if let Some(monitor) = &monitor {
@@ -1128,8 +1132,14 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
             }
         }
         *monitor_slot = monitor.clone();
-        inner.router.play(frames, device, token, &mut first_audio, monitor)?;
+        inner.router.play(frames, device, token, &mut first_audio, monitor)
+    };
+    if first_write.is_some()
+        && let Some(hook) = &inner.on_speech_end
+    {
+        let _ = catch_unwind(AssertUnwindSafe(|| hook(event)));
     }
+    res?;
     token.check()?;
     Ok(())
 }

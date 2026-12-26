@@ -1391,6 +1391,10 @@ impl Core {
         }
         if let Some(active) = self.active_project() {
             self.start_resident_plugins(&active);
+            self.emit_core_plugin_event(
+                "workflow.applied",
+                json!({ "plan": active.id, "name": active.name }),
+            );
         }
         self.readiness_watch().poke();
         true

@@ -909,9 +909,10 @@ impl FreeGraph {
     /// (`core.chatbox` or `core.file.*`) directly (not through `core.translate`) from `source`.
     /// Every plugin stage on the chain and the destination node itself must be enabled.
     pub(crate) fn plugin_chain_for_sink(&self, source: &str, sink: &str) -> Option<Vec<Route>> {
-        // Find the terminal plugin directly feeding the enabled sink node (post-translate or direct).
+        // Find the terminal transform plugin directly feeding the enabled sink node.
         let leaf = self.plugin_routes().find(|r| {
-            r.source == source
+            r.role == PluginNodeRole::Transform
+                && r.source == source
                 && r.destinations.iter().any(|d| {
                     d.sink == sink
                         && !d.via_translate
@@ -926,7 +927,8 @@ impl FreeGraph {
     /// `core.translate`.
     pub(crate) fn plugin_caption_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
         let leaf = self.plugin_routes().find(|r| {
-            r.source == source
+            r.role == PluginNodeRole::Transform
+                && r.source == source
                 && r.destinations.iter().any(|d| {
                     d.sink == "core.caption"
                         && !d.via_translate
@@ -943,7 +945,8 @@ impl FreeGraph {
     /// `core.translate`.
     pub(crate) fn plugin_tts_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
         let leaf = self.plugin_routes().find(|r| {
-            r.source == source
+            r.role == PluginNodeRole::Transform
+                && r.source == source
                 && r.destinations.iter().any(|d| {
                     runtimes::is_speech(&d.sink)
                         && !d.via_translate
@@ -958,9 +961,12 @@ impl FreeGraph {
     /// Resolves the ordered chain of enabled plugin [`Route`]s sitting immediately before
     /// `core.translate` for `source`.
     pub(crate) fn plugin_pre_translate_chain(&self, source: &str) -> Option<Vec<Route>> {
-        let leaf = self
-            .plugin_routes()
-            .find(|r| r.source == source && r.feeds_translate && !r.after_translate)?;
+        let leaf = self.plugin_routes().find(|r| {
+            r.role == PluginNodeRole::Transform
+                && r.source == source
+                && r.feeds_translate
+                && !r.after_translate
+        })?;
         self.assemble_stage_chain(leaf)
     }
     /// Resolves all enabled output-only sink plugin chains reachable from `source`,

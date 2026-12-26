@@ -282,7 +282,6 @@ impl ResidentClient {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn send_event(
         &self,
         event: &str,
@@ -329,7 +328,6 @@ struct HostActionFrame<'a> {
     action: &'a str,
 }
 
-#[allow(dead_code)]
 #[derive(Serialize)]
 struct HostEventFrame<'a> {
     #[serde(rename = "type")]
@@ -450,7 +448,6 @@ fn read_bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, Fault
 impl Host {
     /// Registers the signal sink invoked when resident plugins emit inputs, events, notices,
     /// or asynchronous faults.
-    #[allow(dead_code)]
     pub(crate) fn set_resident_callback(&self, cb: Option<SignalCallback>) {
         self.set_resident_callback_inner(cb);
     }
@@ -645,7 +642,6 @@ impl Host {
     }
 
     /// Sends a workflow or core event to a running `event.sink` resident plugin node.
-    #[allow(dead_code)]
     pub(crate) fn send_resident_event(
         &self,
         plan: u64,

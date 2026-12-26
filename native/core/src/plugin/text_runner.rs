@@ -273,7 +273,6 @@ impl Host {
         self.state.lock().unwrap()
     }
 
-    #[allow(dead_code)]
     pub(super) fn set_resident_callback_inner(&self, cb: Option<SignalCallback>) {
         *self.resident_cb.lock().unwrap() = cb;
     }

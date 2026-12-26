@@ -30,6 +30,7 @@ pub fn forecast(outlook: Option<&Outlook>) -> Value {
 pub fn forecast_with_plugins(outlook: Option<&Outlook>, plugins: PluginResourceSummary) -> Value {
     let plugins_json = json!({
         "active": plugins.active_nodes,
+        "resident": plugins.resident_nodes,
         "total": plugins.total_nodes,
         "measured": plugins.measured,
         "max_serial_depth": plugins.max_serial_depth,
@@ -167,6 +168,7 @@ mod tests {
                 "features": null,
                 "plugins": {
                     "active": 0,
+                    "resident": 0,
                     "total": 0,
                     "measured": false,
                     "max_serial_depth": 0,
@@ -196,6 +198,7 @@ mod tests {
             answer["plugins"],
             json!({
                 "active": 2,
+                "resident": 0,
                 "total": 3,
                 "measured": false,
                 "max_serial_depth": 2,

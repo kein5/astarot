@@ -12,13 +12,13 @@ pub use registry::{
     NodeCategoryTag, PackageError, PluginCapability,
 };
 pub use resident::{NotifyLevel, PluginActionError, PluginActionInfo};
-#[allow(unused_imports)]
-pub(crate) use resident::{ResidentSignal, SignalCallback};
+pub(crate) use resident::ResidentSignal;
 pub(crate) use route::Route;
 use std::{
     collections::{BTreeSet, HashMap},
     io,
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 pub use text_runner::Fault;
@@ -268,6 +268,125 @@ impl Core {
             routes,
             self.log().clone(),
         );
+    }
+    /// Wires asynchronous signals from resident plugin processes (`input`, `event`, `notify`,
+    /// `fault`) into the core message pipeline, event bus, and notification channel (ADR-034).
+    pub(crate) fn install_resident_signal_router(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        self.plugins.set_resident_callback(Some(Arc::new(move |signal| {
+            let Some(core) = weak.upgrade() else { return };
+            match signal {
+                ResidentSignal::Input { plan, node, text } => {
+                    // Dispatch off the resident reader thread so slow translation/sinks never
+                    // block heartbeats, actions, or stop handling.
+                    let _ = std::thread::Builder::new()
+                        .name(format!("plugin-input-{node}"))
+                        .spawn(move || {
+                            core.deliver_plugin_input(plan, &node, &text);
+                        });
+                }
+                ResidentSignal::Event {
+                    plan,
+                    node,
+                    event,
+                    payload,
+                } => {
+                    core.route_plugin_event(plan, &node, &event, payload);
+                }
+                ResidentSignal::Notify {
+                    plan,
+                    node,
+                    plugin_id,
+                    level,
+                    message,
+                } => {
+                    core.notify(
+                        "plugin_notice",
+                        serde_json::json!({
+                            "plan": plan,
+                            "node": node,
+                            "plugin_id": plugin_id,
+                            "level": level,
+                            "message": message,
+                        }),
+                    );
+                }
+                ResidentSignal::Fault {
+                    plan,
+                    node,
+                    plugin_id,
+                    fault,
+                } => {
+                    core.notify(
+                        "plugin_fault",
+                        serde_json::json!({
+                            "plan": plan,
+                            "node": node,
+                            "plugin_id": plugin_id,
+                            "reason": format!("{fault:?}"),
+                        }),
+                    );
+                }
+            }
+        })));
+    }
+    /// Emits a core lifecycle event (`CORE_EVENT_TOPICS`) to every subscribed `event.sink` resident
+    /// plugin node in the active workflow.
+    pub(crate) fn emit_core_plugin_event(&self, topic: &str, payload: serde_json::Value) {
+        let Some(project) = self.active_project() else {
+            return;
+        };
+        for route in project.graph.resident_plugin_routes() {
+            if route.is_event_sink() && route.subscribed_events().iter().any(|t| t == topic) {
+                let _ = self.plugins.send_resident_event(
+                    project.id,
+                    route.node(),
+                    topic,
+                    "core",
+                    None,
+                    &payload,
+                );
+            }
+        }
+    }
+    /// Routes a plugin-originated event from an enabled `event.source` node along its wired
+    /// `PortKind::Event` edges to enabled `event.sink` nodes. Always tags `source = "plugin"` so
+    /// plugin events can never spoof core lifecycle events.
+    pub(crate) fn route_plugin_event(
+        &self,
+        plan: u64,
+        from_node: &str,
+        event: &str,
+        payload: serde_json::Value,
+    ) {
+        let Some(project) = self.active_project() else {
+            return;
+        };
+        if project.id != plan {
+            return;
+        }
+        let Some(Ok(route)) = project.graph.plugin_route(from_node) else {
+            return;
+        };
+        if !route.is_event_source() {
+            return;
+        }
+        for target_id in route.event_targets() {
+            if project
+                .graph
+                .plugin_route(&target_id)
+                .is_some_and(|res| res.is_ok_and(|r| r.is_event_sink()))
+            {
+                let _ = self.plugins.send_resident_event(
+                    plan,
+                    &target_id,
+                    event,
+                    "plugin",
+                    Some(from_node),
+                    &payload,
+                );
+            }
+        }
     }
     /// Summarizes active plugins and serial execution limits for the active workflow.
     pub fn plugin_resource_summary(&self) -> PluginResourceSummary {

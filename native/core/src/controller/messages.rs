@@ -180,6 +180,22 @@ pub const OCR: Spec = Spec {
     ..SPEAKER
 };
 
+/// Active text emitted by a resident `text.input` plugin node (ADR-034, Decision 9).
+/// Strictly receiver-side: word-filtered, never routed to Chatbox or speech synthesis.
+pub const PLUGIN_INPUT: Spec = Spec {
+    kind: "plugin_input",
+    word_filter: true,
+    repeat_of_sent: None,
+    feature: None,
+    chatbox: None,
+    small_log: false,
+    large_log: true,
+    log_prefix: "[PLUGIN]",
+    push: Some("transcription_plugin"),
+    payload_source: Some("plugin_input"),
+    ..SPEAKER
+};
+
 pub const CHAT: Spec = Spec {
     kind: "chat",
     word_filter: false,
@@ -211,7 +227,7 @@ impl Spec {
         match self.kind {
             "mic" => TextSource::Mic,
             "speaker" => TextSource::Speaker,
-            "ocr" => TextSource::Ocr,
+            "ocr" | "plugin_input" => TextSource::Ocr,
             _ => TextSource::Chat,
         }
     }
@@ -1004,6 +1020,48 @@ impl Core {
             "word_filter",
             json!({ "message": format!("Detected by word filter: {message}"), "source": source, "id": id, "text": message }),
         );
+    }
+
+    /// Delivers sanitized receiver-side text emitted by an active `text.input` resident plugin
+    /// node (ADR-034, Decision 9). Never routes to VRChat Chatbox or speech synthesis, and stops
+    /// immediately if the workflow switches, stops, or the node faults.
+    pub fn deliver_plugin_input(self: &Arc<Self>, plan: u64, node_id: &str, text: &str) -> bool {
+        if self.shutdown_requested() || text.trim().is_empty() {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        if project.id != plan {
+            return false;
+        }
+        let Some(Ok(route)) = project.graph.plugin_route(node_id) else {
+            return false;
+        };
+        if !route.is_input() || self.plugin_fault(plan, node_id).is_some() {
+            return false;
+        }
+        let epoch = self.delivery_epoch();
+        let owner = Arc::clone(self);
+        let node = node_id.to_owned();
+        let guard: Guard = Arc::new(move || {
+            !owner.shutdown_requested()
+                && owner.delivery.current(epoch)
+                && owner.active_project().is_some_and(|p| p.id == plan)
+                && owner.plugin_fault(plan, &node).is_none()
+        });
+        if !guard() {
+            return false;
+        }
+        self.process_message(
+            &PLUGIN_INPUT,
+            text,
+            None,
+            Some(format!("plugin-input-{node_id}")),
+            None,
+            Some(Arc::clone(&guard)),
+        );
+        guard()
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
