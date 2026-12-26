@@ -533,7 +533,7 @@ A node's card can open its main settings. Which cards are open stays in memory f
 | `device` | `core.mic`, `core.speaker` | `{"auto": true}` for the default device of the OS, or `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
 | `device` | `core.output` | `{"id": "...", "name": "..."}` |
 | `languagePreset` | `core.translate` | `"1"`, `"2"` or `"3"`: a language preset of the workflow, with its languages and its translator |
-| `voice` | `core.tts.speechcpp`, and the text to speech nodes of earlier files | A name of up to 128 characters. `none` reads without a reference recording |
+| `voice` | `core.tts.speechcpp`, `core.tts.irodori_cpu`, and the text to speech nodes of earlier files | A name of up to 128 characters. `none` reads without a reference recording |
 | `engineVoice` | The text to speech nodes of the other engines | `{"engine": "...", "id": "...", "speaker": "...", "style": "..."}`: a voice of that engine. It counts only while `engine` is the engine of the node |
 | `pitch` | `core.rvc` | A whole number of semitones from -24 to 24 |
 | `indexRate` | `core.rvc` | A number from 0 to 1 |
@@ -1226,7 +1226,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `device` | `core.mic`、`core.speaker` | OSの既定のデバイスなら `{"auto": true}`、選んだデバイスなら `{"auto": false, "id": "...", "name": "...", "host": "..."}` |
 | `device` | `core.output` | `{"id": "...", "name": "..."}` |
 | `languagePreset` | `core.translate` | `"1"`、`"2"`、`"3"`。ワークフローの言語プリセットの番号で、言語と翻訳エンジンが決まる |
-| `voice` | `core.tts.speechcpp` と、以前のファイルの読み上げのノード | 128文字までの名前。`none` は参照音声なし |
+| `voice` | `core.tts.speechcpp`、`core.tts.irodori_cpu` と、以前のファイルの読み上げのノード | 128文字までの名前。`none` は参照音声なし |
 | `engineVoice` | ほかのエンジンの読み上げのノード | `{"engine": "...", "id": "...", "speaker": "...", "style": "..."}`。そのエンジンの声。`engine` がノードのエンジンと同じ間だけ使う |
 | `pitch` | `core.rvc` | 半音単位の整数、-24〜24 |
 | `indexRate` | `core.rvc` | 0〜1の数 |

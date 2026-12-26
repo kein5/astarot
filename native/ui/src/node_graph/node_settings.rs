@@ -635,7 +635,7 @@ impl NodeSettings {
             "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset, SettingId::TranslationInstructions],
             "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset, SettingId::TranslationInstructions],
             "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend],
-            "core.tts.speechcpp" => &[SettingId::Voice],
+            "core.tts.speechcpp" | "core.tts.irodori_cpu" => &[SettingId::Voice],
             kind if voices_of(kind).is_some() => &[SettingId::EngineVoice],
             "core.output" => &[SettingId::OutputDevice],
             _ => &[],
