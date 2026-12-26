@@ -97,7 +97,8 @@ fn an_api_entry_keeps_its_key_in_the_store_and_switches_the_compatible_engine() 
 
     let request = |name: &str, url: &str, key: Value| json!({ "group": "api", "name": name, "protocol": "openai_compatible", "url": url, "model": "qwen", "auth_key": key });
     let register = "/run/register_translation_catalog_entry";
-    assert_eq!(refused(&ui, register, request("LAN", &url, Value::Null)), (400, "translation_catalog_key_required".into()));
+    // Public HTTPS API entries still require a key; local/LAN entries may omit one (ADR-030).
+    assert_eq!(refused(&ui, register, request("Cloud", "https://api.example.com/v1", Value::Null)), (400, "translation_catalog_key_required".into()));
     // Plain HTTP only to this PC and the LAN, as for the OpenAI-compatible engine.
     assert_eq!(refused(&ui, register, request("LAN", "http://example.com/v1", json!("lan-key"))), (400, "translation_catalog_url_invalid".into()));
     assert_eq!(refused(&ui, register, json!({ "group": "api", "name": "x" })), (400, "translation_catalog_invalid".into()));
@@ -470,5 +471,68 @@ fn an_engine_entry_is_found_again_at_start_and_reported_when_its_folder_breaks()
     assert_eq!(refused(&ui, "/run/use_translation_catalog_entry", json!({ "id": id })), (409, "translation_catalog_unusable".into()));
     let log = process_log(&ui);
     assert!(log.contains(&format!("Translation model folder refused: {id} (translation_file_missing)")), "{log}");
+    ui.stop();
+}
+
+#[test]
+fn translation_catalog_allows_keyless_lan_api_entry_and_requires_key_for_public_https() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf).unwrap();
+        let body = r#"{"data":[{"id":"lan-model"}]}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+    });
+
+    let temp = tempfile::tempdir().unwrap();
+    let services = Setup::default()
+        .services
+        .with(|s| {
+            s.ops.telemetry_forced_off = Arc::new(|| true);
+            s.translation.transport = astarot_translation::http::loopback_only();
+        });
+    let ui = start_in(temp.path(), services);
+
+    // Public HTTPS entry without key is still refused.
+    let public = json!({
+        "group": "api",
+        "name": "Cloud",
+        "protocol": "openai_compatible",
+        "url": "https://api.example.com/v1",
+        "model": "",
+        "auth_key": ""
+    });
+    assert_eq!(
+        refused(&ui, "/run/register_translation_catalog_entry", public),
+        (400, "translation_catalog_key_required".into())
+    );
+
+    // Local/LAN entry without key registers and activates cleanly.
+    let base = format!("http://127.0.0.1:{port}/v1");
+    let lan = json!({
+        "group": "api",
+        "name": "LAN Server",
+        "protocol": "openai_compatible",
+        "url": base,
+        "model": "lan-model",
+        "auth_key": ""
+    });
+    let added = ui.ok("/run/register_translation_catalog_entry", Some(lan));
+    let id = user_entries(&added, "api")[0]["id"].as_str().unwrap().to_string();
+    let used = ui.ok("/run/use_translation_catalog_entry", Some(json!({ "id": id })));
+    let entry = user_entries(&used, "api")[0].clone();
+    assert_eq!(entry["in_use"], json!(true), "{entry}");
+    assert_eq!(ui.ok("/get/data/selected_openai_compatible_model", None), json!("lan-model"));
+
+    server.join().unwrap();
     ui.stop();
 }

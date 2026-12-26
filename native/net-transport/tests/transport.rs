@@ -472,3 +472,66 @@ fn a_certificate_the_mozilla_roots_do_not_accept_fails_the_connection() {
     let result = open("localhost", port, Duration::from_secs(5), Some(astarot_net_transport::client_config()), Cancel::new());
     assert!(result.is_err(), "a self-signed certificate was accepted");
 }
+
+#[test]
+fn open_url_by_enforces_overall_deadline_during_slow_drip_tls_handshake() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        // Drip 1 byte of a fake TLS record header every 30 ms — faster than `timeouts.read`,
+        // so only the overall deadline can bound the handshake.
+        let drip = [0x16u8, 0x03, 0x03, 0x04, 0x00];
+        let mut i = 0usize;
+        while stop_rx.try_recv().is_err() {
+            let byte = if i < drip.len() { drip[i] } else { 0x00 };
+            i += 1;
+            if stream.write_all(&[byte]).is_err() {
+                break;
+            }
+            let _ = stream.flush();
+            thread::sleep(Duration::from_millis(30));
+        }
+    });
+    let url = astarot_net_transport::Url::parse(&format!("https://127.0.0.1:{port}")).unwrap();
+    let timeouts = astarot_net_transport::Timeouts {
+        connect: Duration::from_secs(2),
+        read: Duration::from_secs(2),
+        write: Duration::from_secs(2),
+    };
+    let deadline = Instant::now() + Duration::from_millis(220);
+    let started = Instant::now();
+    let error = astarot_net_transport::open_url_by(&url, timeouts, Some(deadline), None, None).err().expect("slow-drip TLS must time out");
+    let elapsed = started.elapsed();
+    let _ = stop_tx.send(());
+    let _ = server.join();
+    match error {
+        astarot_net_transport::OpenError::Io(io_err) => {
+            assert_eq!(io_err.kind(), io::ErrorKind::TimedOut, "expected TimedOut, got {io_err:?}");
+        }
+        other => panic!("expected OpenError::Io(TimedOut), got {other:?}"),
+    }
+    assert!(elapsed < Duration::from_millis(1200), "TLS handshake exceeded overall deadline: {elapsed:?}");
+}
+
+#[test]
+fn open_url_by_reports_timeout_when_deadline_expires_and_unreachable_when_refused() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let url = astarot_net_transport::Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    let timeouts = astarot_net_transport::Timeouts::all(2.0);
+    let refused = astarot_net_transport::open_url_by(&url, timeouts, Some(Instant::now() + Duration::from_secs(2)), None, None)
+        .err()
+        .expect("closed port must fail");
+    assert!(matches!(refused, astarot_net_transport::OpenError::Unreachable), "expected Unreachable, got {refused:?}");
+
+    let expired = astarot_net_transport::open_url_by(&url, timeouts, Some(Instant::now()), None, None)
+        .err()
+        .expect("expired deadline must fail");
+    assert!(
+        matches!(expired, astarot_net_transport::OpenError::Io(ref e) if e.kind() == io::ErrorKind::TimedOut),
+        "expected Io(TimedOut), got {expired:?}"
+    );
+}

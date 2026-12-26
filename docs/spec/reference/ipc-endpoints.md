@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (573: get 254, set 146, delete 13, enable 50, disable 53, run 57)
+## Requests (583: get 257, set 149, delete 16, enable 50, disable 53, run 58)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -488,6 +488,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/lmstudio_url` | set | waits |  |
 | `/set/data/openai_compatible_auth_key` | set | waits | masked in the log |
 | `/set/data/openai_compatible_auth_key_and_url` | set | waits | masked in the log |
+| `/run/openai_compatible_connection` | run | waits |  |
 | `/set/data/selected_openai_compatible_model` | set | waits |  |
 | `/get/data/connected_ollama` | get | accepted |  |
 | `/run/ollama_connection` | run | waits |  |
@@ -556,6 +557,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/deepgram_auth_key` | set | waits | masked in the log |
 | `/get/data/realtime_asr_settings` | get | accepted |  |
 | `/set/data/realtime_asr_settings` | set | accepted |  |
+| `/get/data/realtime_asr_auth_key` | get | accepted | masked in the log |
+| `/set/data/realtime_asr_auth_key` | set | accepted | masked in the log |
+| `/delete/data/realtime_asr_auth_key` | delete | accepted | masked in the log |
 | `/get/data/realtime_asr_endpoints` | get | accepted |  |
 | `/get/data/realtime_asr_models` | get | accepted |  |
 | `/get/data/builtin_vocabulary` | get | accepted | masked in the log |
@@ -563,6 +567,12 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/start_realtime_asr` | run | accepted |  |
 | `/run/stop_realtime_asr` | run | accepted | immediate (skips the queue) |
 | `/set/data/voice_settings` | set | accepted | masked in the log |
+| `/get/data/tts_japanese_auth_key` | get | accepted | masked in the log |
+| `/set/data/tts_japanese_auth_key` | set | accepted | masked in the log |
+| `/delete/data/tts_japanese_auth_key` | delete | accepted | masked in the log |
+| `/get/data/tts_multilingual_auth_key` | get | accepted | masked in the log |
+| `/set/data/tts_multilingual_auth_key` | set | accepted | masked in the log |
+| `/delete/data/tts_multilingual_auth_key` | delete | accepted | masked in the log |
 | `/get/data/voice_status` | get | accepted |  |
 | `/get/data/tts_model_options` | get | accepted |  |
 | `/get/data/tts_engine_voices` | get | accepted |  |
@@ -592,7 +602,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_forecast` | get | accepted |  |
 | `/get/data/feature_readiness` | get | accepted |  |
 
-## Requests that no CPUI screen sends (83)
+## Requests that no CPUI screen sends (82)
 
 The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
 
@@ -612,7 +622,7 @@ The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
 | `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls | judged from the code |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | The route switches, the route display over the desktop and the place a dragged caption window was left at. In the CPUI app a plan holds the routes, and the captions stand at the top or the bottom | judged from the code |
 
-### CPUI screens are to send these (23)
+### CPUI screens are to send these (22)
 
 The core's side of features that the CPUI app does not show.
 
@@ -625,7 +635,7 @@ The core's side of features that the CPUI app does not show.
 | `/run/start_voice_audition`<br>`/run/stop_voice_audition` | Samples of the text-to-speech and voice changer voices (UC-19 and UC-20, #415). Stop speech ends one already | judged from the code |
 | `/run/verify_model_download` | "Verify files" on the card of a downloaded model (#517) | judged from the code |
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volume of the converted voice (#1837). It plays at the saved value, which no screen changes. The panel inside VR changes the volume of speech | judged from the code |
-| `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | Starting and stopping one bundled server, the devices it can run on and the models an external recognition server offers. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
+| `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | Starting and stopping one bundled server and the devices it can run on. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
 ## Notifications (core to UI, 92)
 
@@ -738,7 +748,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（573件: 取得 254、設定 146、削除 13、有効化 50、無効化 53、実行 57）
+## 要求（583件: 取得 257、設定 149、削除 16、有効化 50、無効化 53、実行 58）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1214,6 +1224,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/lmstudio_url` | 設定 | 待つ |  |
 | `/set/data/openai_compatible_auth_key` | 設定 | 待つ | ログで伏せる |
 | `/set/data/openai_compatible_auth_key_and_url` | 設定 | 待つ | ログで伏せる |
+| `/run/openai_compatible_connection` | 実行 | 待つ |  |
 | `/set/data/selected_openai_compatible_model` | 設定 | 待つ |  |
 | `/get/data/connected_ollama` | 取得 | 可 |  |
 | `/run/ollama_connection` | 実行 | 待つ |  |
@@ -1282,6 +1293,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/deepgram_auth_key` | 設定 | 待つ | ログで伏せる |
 | `/get/data/realtime_asr_settings` | 取得 | 可 |  |
 | `/set/data/realtime_asr_settings` | 設定 | 可 |  |
+| `/get/data/realtime_asr_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/realtime_asr_auth_key` | 設定 | 可 | ログで伏せる |
+| `/delete/data/realtime_asr_auth_key` | 削除 | 可 | ログで伏せる |
 | `/get/data/realtime_asr_endpoints` | 取得 | 可 |  |
 | `/get/data/realtime_asr_models` | 取得 | 可 |  |
 | `/get/data/builtin_vocabulary` | 取得 | 可 | ログで伏せる |
@@ -1289,6 +1303,12 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/start_realtime_asr` | 実行 | 可 |  |
 | `/run/stop_realtime_asr` | 実行 | 可 | 即時（キューを通らない） |
 | `/set/data/voice_settings` | 設定 | 可 | ログで伏せる |
+| `/get/data/tts_japanese_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/tts_japanese_auth_key` | 設定 | 可 | ログで伏せる |
+| `/delete/data/tts_japanese_auth_key` | 削除 | 可 | ログで伏せる |
+| `/get/data/tts_multilingual_auth_key` | 取得 | 可 | ログで伏せる |
+| `/set/data/tts_multilingual_auth_key` | 設定 | 可 | ログで伏せる |
+| `/delete/data/tts_multilingual_auth_key` | 削除 | 可 | ログで伏せる |
 | `/get/data/voice_status` | 取得 | 可 |  |
 | `/get/data/tts_model_options` | 取得 | 可 |  |
 | `/get/data/tts_engine_voices` | 取得 | 可 |  |
@@ -1318,7 +1338,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_forecast` | 取得 | 可 |  |
 | `/get/data/feature_readiness` | 取得 | 可 |  |
 
-## CPUIの画面が送らない要求（83件）
+## CPUIの画面が送らない要求（82件）
 
 中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
 
@@ -1338,7 +1358,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない | コードからの判断 |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | 経路のスイッチ、デスクトップに重ねる経路の表示、ドラッグした字幕のウィンドウの位置。CPUIでは経路を計画が持ち、字幕は画面の上か下に出る | コードからの判断 |
 
-### CPUIの画面がこれから送るもの（23件）
+### CPUIの画面がこれから送るもの（22件）
 
 CPUIの画面に出ていない機能の、中核の側。
 
@@ -1351,7 +1371,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/run/start_voice_audition`<br>`/run/stop_voice_audition` | 読み上げとボイスチェンジャーの声の試聴（UC-19とUC-20、#415）。読み上げの停止は、いまも試聴を止める | コードからの判断 |
 | `/run/verify_model_download` | 取得済みのモデルのカードの「ファイルを確かめる」（#517） | コードからの判断 |
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない。読み上げの音量はVRの中のパネルで変える | コードからの判断 |
-| `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices`<br>`/get/data/realtime_asr_models` | 同梱サーバーを1つずつ起動し停止する操作、動かせる装置、外部の認識サーバーが持つモデル。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
+| `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | 同梱サーバーを1つずつ起動し停止する操作と、動かせる装置。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
 ## 通知（中核からUIへ、92件）
 

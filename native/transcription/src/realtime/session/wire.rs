@@ -1,6 +1,6 @@
 //! Private app-to-child protocol. Only the child talks WebSocket. One pipe
 //! per connection makes the process lifetime the mute and session boundary.
-use super::{Cancel, Duration, Instant, Message, Socket, Value, base64, json, open_socket};
+use super::{Cancel, Duration, Instant, Message, Socket, Value, base64, json, open_socket, open_socket_with_auth};
 use astarot_ops::process::OwnedChild;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::{
@@ -81,7 +81,7 @@ pub fn child() -> Result<()> {
     }
     let mut ws =
         open_socket(url, Some(cfg[2].as_str().ok_or_else(bad)?), Duration::from_secs(2), None).ok_or_else(bad)?;
-    ws.get_mut().set_read_wait(Some(Duration::from_millis(10)));
+    ws.get_mut().socket_mut().set_read_wait(Some(Duration::from_millis(10)));
     write(&mut out, hello().to_string().as_bytes())?;
     let mut seq = 0;
     let mut configured = false;
@@ -195,13 +195,14 @@ impl Link {
         worker: Option<super::CaptionWorker>,
         url: &str,
         id: &str,
+        auth_key: Option<&str>,
         wait: Duration,
         cancel: &Cancel,
         owner: &Worker,
     ) -> Option<(Self, Instant)> {
         let Some(executable) = worker else {
             let deadline = Instant::now() + wait;
-            return open_socket(url, Some(id), wait, Some(cancel)).map(|s| (Self::Direct(Box::new(s)), deadline));
+            return open_socket_with_auth(url, Some(id), auth_key, wait, Some(cancel)).map(|s| (Self::Direct(Box::new(s)), deadline));
         };
         if !caption_address(url) {
             return None;
@@ -288,8 +289,8 @@ impl Link {
     }
     pub fn streaming(&mut self) {
         if let Self::Direct(s) = self {
-            s.get_mut().set_cancel(Cancel::new());
-            s.get_mut().set_read_wait(Some(Duration::from_millis(10)))
+            s.get_mut().socket_mut().set_cancel(Cancel::new());
+            s.get_mut().socket_mut().set_read_wait(Some(Duration::from_millis(10)))
         }
     }
     pub fn close(&mut self) {

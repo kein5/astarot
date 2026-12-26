@@ -69,9 +69,11 @@ pub trait ChatCompletions: Api {
     /// translation.
     const INCOMPLETE_DETAILS: bool = false;
 
-    /// The `Authorization` header for a key.
-    fn authorization(key: &str) -> String {
-        format!("Bearer {key}")
+    /// The `Authorization` header for a key. Returns `None` when empty so keyless LAN servers
+    /// receive no `Authorization` header.
+    fn authorization(key: &str) -> Option<String> {
+        let key = key.trim();
+        (!key.is_empty()).then(|| format!("Bearer {key}"))
     }
 
     /// The id of a listed model to keep, or `None`.
@@ -79,10 +81,13 @@ pub trait ChatCompletions: Api {
         model["id"].as_str().map(str::to_string)
     }
 
-    /// `GET {base}/models` with the key; the answer also checks the key.
+    /// `GET {base}/models` with the optional key; the answer also checks the key.
     fn list_models(transport: &Transport, access: &Access<'_>) -> Result<Vec<String>, Error> {
         let url = join(access.base, "/models");
-        let request = Request::get(&url).header("Authorization", Self::authorization(access.key));
+        let mut request = Request::get(&url);
+        if let Some(auth) = Self::authorization(access.key) {
+            request = request.header("Authorization", auth);
+        }
         let body = json_of(&checked(transport(&request, DISCOVERY)?)?)?;
         let mut models: Vec<String> =
             body["data"].as_array().ok_or(Error::Answer)?.iter().filter_map(Self::keep).collect();
@@ -121,7 +126,10 @@ pub trait ChatCompletions: Api {
     fn complete(transport: &Transport, access: &Access<'_>, body: &Value) -> Result<String, Error> {
         let url = join(access.base, "/chat/completions");
         Self::attempt(transport, access.base, |send, wait| {
-            let request = Request::post_json(&url, body).header("Authorization", Self::authorization(access.key));
+            let mut request = Request::post_json(&url, body);
+            if let Some(auth) = Self::authorization(access.key) {
+                request = request.header("Authorization", auth);
+            }
             let answer = json_of(&checked(send(&request, wait)?)?)?;
             let choice = &answer["choices"][0];
             if choice["finish_reason"] == "length" {
@@ -153,7 +161,10 @@ pub trait ChatCompletions: Api {
             ],
         });
         Self::attempt(transport, access.base, |send, wait| {
-            let request = Request::post_json(&url, &body).header("Authorization", Self::authorization(access.key));
+            let mut request = Request::post_json(&url, &body);
+            if let Some(auth) = Self::authorization(access.key) {
+                request = request.header("Authorization", auth);
+            }
             let answer = json_of(&checked(send(&request, wait)?)?)?;
             if Self::INCOMPLETE_DETAILS && answer["incomplete_details"]["reason"] == "max_output_tokens" {
                 return Ok(String::new());
@@ -192,5 +203,29 @@ mod tests {
         ] });
         assert_eq!(output_text(&answer), "Hello, world");
         assert_eq!(output_text(&json!({})), "");
+    }
+
+    #[test]
+    fn empty_key_omits_authorization_header_for_openai_compatible() {
+        use std::sync::{Arc, Mutex};
+        let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let recorded = Arc::clone(&seen);
+        let transport: Transport = Arc::new(move |request, _| {
+            let auth = request
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .map(|(_, v)| v.clone());
+            recorded.lock().unwrap().push(auth);
+            Ok(crate::http::Response::new(200, br#"{"data":[{"id":"qwen-local"}]}"#.to_vec()))
+        });
+        let models = super::super::OpenAiCompatible::list_models(&transport, &Access::at("http://192.168.1.10:8000/v1")).unwrap();
+        assert_eq!(models, ["qwen-local"]);
+        super::super::OpenAiCompatible::list_models(
+            &transport,
+            &Access::at("http://192.168.1.10:8000/v1").key("lan-key"),
+        )
+        .unwrap();
+        assert_eq!(*seen.lock().unwrap(), [None, Some("Bearer lan-key".into())]);
     }
 }
