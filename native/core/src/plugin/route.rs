@@ -993,7 +993,17 @@ impl FreeGraph {
             .plugin_routes()
             .filter(|r| r.is_resident())
             .collect();
-        routes.sort_by(|a, b| a.node.cmp(&b.node));
+        // Start downstream consumers (`event.sink`, `text.sink`, `text.final`) before active
+        // producers (`text.input`, `event.source`) so immediate startup events or inputs from a
+        // producer are never dropped while its wired sink is still handshaking.
+        let startup_rank = |r: &Route| match r.role() {
+            PluginNodeRole::EventSink => 0u8,
+            PluginNodeRole::Sink => 1,
+            PluginNodeRole::Transform => 2,
+            PluginNodeRole::Input => 3,
+            PluginNodeRole::EventSource => 4,
+        };
+        routes.sort_by(|a, b| startup_rank(a).cmp(&startup_rank(b)).then_with(|| a.node.cmp(&b.node)));
         routes
     }
     pub(crate) fn assemble_stage_chain(&self, leaf: Route) -> Option<Vec<Route>> {
