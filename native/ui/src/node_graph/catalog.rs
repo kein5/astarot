@@ -650,6 +650,7 @@ pub fn plugin_node_category(manifest: &Manifest, declared_node: Option<&str>) ->
         .map(|node| node.category)
     {
         Some(NodeCategoryTag::Transform) => NodeCategory::RecognizeTransform,
+        Some(NodeCategoryTag::Sink) => NodeCategory::Output,
         Some(NodeCategoryTag::Extension) | None => NodeCategory::Extension,
     }
 }

@@ -9094,6 +9094,13 @@
           "available": false
         },
         {
+          "id": "ChatGPT_Plan",
+          "origin": "builtin",
+          "name": "ChatGPT_Plan",
+          "kind": "cloud",
+          "available": false
+        },
+        {
           "id": "LMStudio",
           "origin": "builtin",
           "name": "LMStudio",

@@ -1225,6 +1225,7 @@ impl Core {
         self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
+        self.translation.siwc.stop_with(&self.translation.stop_generation);
         epoch
     }
 
@@ -1236,6 +1237,7 @@ impl Core {
         self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
+        self.translation.siwc.stop_with(&self.translation.stop_generation);
         Some(next)
     }
 

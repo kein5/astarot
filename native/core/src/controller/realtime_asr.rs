@@ -2250,7 +2250,16 @@ impl Core {
                 core.realtime_ended(source, generation);
             })
         };
-        let delivery = Delivery::new(session.clone(), display, admit, on_error, on_stopped);
+        let delivery = Delivery::new(session.clone(), display, admit, on_error, on_stopped)
+            .with_defer_final_publish({
+                let weak = weak.clone();
+                move |_| {
+                    weak.upgrade().is_some_and(|core| {
+                        core.active_project()
+                            .is_some_and(|p| core.plugin_caption_branch(&p, source.as_str()).is_some())
+                    })
+                }
+            });
         let Some(plan) = plan else { return delivery };
         delivery.with_hidden_held(move |update| {
             let Some(core) = weak.upgrade() else { return };
@@ -2305,12 +2314,38 @@ impl Core {
         // final here must leave its translation eligible if the route comes back on.
         let route = spec(source).caption_route();
         let state = payload["state"].as_str().unwrap_or("").to_string();
+        let connection = payload["namespace"].as_str().unwrap_or("").to_string();
+        let item = payload["item_id"].as_str().unwrap_or("").to_string();
+        let mut caption_suppressed = payload.get("desktop_caption") == Some(&json!(false));
+        let plugin_transformed = payload.get("caption_text").is_some()
+            || payload.get("caption_original").is_some()
+            || payload.get("caption_translated_text").is_some()
+            || payload.get("caption_translations").is_some();
+        let guard_branch = (state == "translated" && plugin_transformed)
+            .then(|| self.take_realtime_caption_branch(&format!("{connection}:{item}")))
+            .flatten();
+        if state == "translated"
+            && plugin_transformed
+            && !caption_suppressed
+            && guard_branch.as_ref().and_then(|b| b.delivery_guard()).is_none()
+        {
+            caption_suppressed = true;
+            if let Some(obj) = shown_payload.as_object_mut() {
+                for key in [
+                    "caption_text",
+                    "caption_original",
+                    "caption_translated_text",
+                    "caption_translations",
+                ] {
+                    obj.remove(key);
+                }
+            }
+            shown_payload["desktop_caption"] = json!(false);
+        }
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
         if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
-            let connection = payload["namespace"].as_str().unwrap_or("").to_string();
             let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
-            let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
             let snapshot = snapshot.clone();
@@ -2318,29 +2353,60 @@ impl Core {
             let (weak, session) = (Arc::downgrade(self), session.clone());
             let (current, admitted) = (current.clone(), admitted.clone());
             let caption = caption.clone();
+            let draw_guard_branch = guard_branch.clone();
+            let draw_state = state.clone();
             self.queue_overlay_caption(super::overlay::CaptionJob {
                 partial_of,
                 draw: Box::new(move || {
                     let Some(core) = weak.upgrade() else { return };
-                    let state = state.as_str();
+                    let effective_state = if caption_suppressed && draw_state == "translated" {
+                        "discarded"
+                    } else {
+                        draw_state.as_str()
+                    };
                     let live = core.output_route(route);
                     // Check the plan ticket before drawing a queued partial.
-                    if state == "partial" && caption.as_ref().is_some_and(|ticket| ticket.strong_count() == 0) {
+                    if effective_state == "partial" && caption.as_ref().is_some_and(|ticket| ticket.strong_count() == 0) {
                         return;
                     }
-                    if state != "discarded" && !live.on {
+                    if effective_state != "discarded" && !live.on {
                         return;
                     }
+                    // Hold the original plugin delivery guard across overlay drawing when this
+                    // caption came through a caption plugin, so a rewire or disable stops stale
+                    // queued draws.
+                    let _plugin_guard = if let Some(branch) = &draw_guard_branch {
+                        if effective_state == "discarded" {
+                            None
+                        } else {
+                            let Some(guard) = branch.delivery_guard() else {
+                                return;
+                            };
+                            Some(guard)
+                        }
+                    } else if plugin_transformed && effective_state != "discarded" {
+                        return;
+                    } else {
+                        None
+                    };
                     let still = || {
                         core.config().read(keys::OVERLAY_LARGE_LOG)
-                            && (state == "discarded" || (epoch == core.delivery_epoch()
-                                && (state != "partial" || snapshot.partial_log_epoch == Some(core.partial_log_epoch()))
+                            && (effective_state == "discarded" || (epoch == core.delivery_epoch()
+                                && (effective_state != "partial" || snapshot.partial_log_epoch == Some(core.partial_log_epoch()))
                                 && core.output_route(route).on
                                 && current() && admitted() && session.is_current(&connection)
                                 && astarot_transcription::realtime::delivery::monotonic_ns(Instant::now()) < expires))
                     };
                     let message = caption_message(source, &payload, &snapshot, live.translate);
-                    let shown = core.show_overlay_caption(source.as_str(), &namespace, &item, state, revision, &message, &still);
+                    let shown = core.show_overlay_caption(
+                        source.as_str(),
+                        &namespace,
+                        &item,
+                        effective_state,
+                        revision,
+                        &message,
+                        &still,
+                    );
                     // A failed caption is told like a failed output of a message (`_runMessageSink`
                     // "overlay_large"); the caption still reaches the UI and the final goes on.
                     if shown.is_err() && payload["streaming"] != true {
@@ -2353,8 +2419,33 @@ impl Core {
         if !valid() {
             return false;
         }
+        // Hold the original caption plugin delivery guard across the UI notification so a rewire
+        // or disable between `settle` and `/run/realtime_caption` cannot deliver stale plugin text.
+        let _notify_guard = if state == "translated" && plugin_transformed && !caption_suppressed {
+            match guard_branch.as_ref().and_then(|b| b.delivery_guard()) {
+                Some(guard) => Some(guard),
+                None => {
+                    if let Some(obj) = shown_payload.as_object_mut() {
+                        for key in [
+                            "caption_text",
+                            "caption_original",
+                            "caption_translated_text",
+                            "caption_translations",
+                        ] {
+                            obj.remove(key);
+                        }
+                    }
+                    shown_payload["desktop_caption"] = json!(false);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         // The window says which lines there are, and the workflow which of them are captions.
-        shown_payload["desktop_caption"] = json!(self.captions_take(spec(source).source()));
+        if shown_payload.get("desktop_caption") != Some(&json!(false)) {
+            shown_payload["desktop_caption"] = json!(self.captions_take(spec(source).source()));
+        }
         self.run(200, "/run/realtime_caption", shown_payload);
         true
     }
@@ -2600,8 +2691,27 @@ impl CaptionView {
 fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, translate: bool) -> super::overlay::OverlayMessage {
     // The other party's subtitles without their route's translation show the original alone (#1077).
     let translated = !snapshot.translation_enabled || translate;
-    let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
-    let original = payload.get("original").cloned().unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
+    let rows = if translated {
+        payload
+            .get("caption_translations")
+            .and_then(Value::as_array)
+            .or_else(|| payload["translations"].as_array())
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let original = payload
+        .get("caption_original")
+        .cloned()
+        .or_else(|| {
+            payload
+                .get("caption_text")
+                .and_then(Value::as_str)
+                .map(|text| json!({ "message": text, "transliteration": [] }))
+        })
+        .or_else(|| payload.get("original").cloned())
+        .unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
     let redraw_until = (payload["state"] == "partial").then(|| {
         // Preserve the original deadline, including time spent in the queue.
         let now = Instant::now();
