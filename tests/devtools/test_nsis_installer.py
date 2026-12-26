@@ -211,6 +211,8 @@ class WindowsPackageTest(unittest.TestCase):
             executable = Path(tmp, 'release/astarot-app.exe')
             executable.parent.mkdir()
             executable.write_bytes(b'MZ cpui')
+            cli_executable = Path(tmp, 'release/astarot-cli.exe')
+            cli_executable.write_bytes(b'MZ cli')
             internal = Path(tmp, '_internal')
             (internal / 'fonts').mkdir(parents=True)
             (internal / 'fonts/NotoSansJP[wght].ttf').write_bytes(b'font')
@@ -220,12 +222,18 @@ class WindowsPackageTest(unittest.TestCase):
             tqdm_stub.tqdm = lambda iterable, **_: iterable
             with patch.dict(sys.modules, {'tqdm': sys.modules.get('tqdm', tqdm_stub)}), \
                     patch.object(build_windows, 'PACKAGE_DIR', Path(tmp, 'package')):
-                staged = build_windows.package(executable, output, internal=internal)
+                staged = build_windows.package(
+                    executable, output, internal=internal, cli_executable=cli_executable
+                )
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
                 self.assertEqual(archive.read('astarot.exe'), b'MZ cpui')
+                self.assertEqual(archive.read('astarot-cli.exe'), b'MZ cli')
         self.assertEqual(staged.name, 'astarot.exe')
-        self.assertEqual(names, {'astarot.exe', 'astarot.vrmanifest', '_internal/fonts/NotoSansJP[wght].ttf'})
+        self.assertEqual(
+            names,
+            {'astarot.exe', 'astarot-cli.exe', 'astarot.vrmanifest', '_internal/fonts/NotoSansJP[wght].ttf'},
+        )
 
 
 if __name__ == '__main__':

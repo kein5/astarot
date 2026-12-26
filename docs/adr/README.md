@@ -219,7 +219,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [028](adr-028-node-kinds-by-runtime.md) | Give speech recognition and text to speech one kind of node for each runtime | 2026-12-24 | 採用 | 実装済み | 有効 | Rust の中核 |
-| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 一部 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
