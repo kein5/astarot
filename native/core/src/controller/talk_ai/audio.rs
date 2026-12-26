@@ -443,6 +443,7 @@ fn hears_the_answer(microphone: &Target, destination: &Destination) -> bool {
     let (name, node) = match microphone {
         Target::Device(device) => (device.name.as_str(), device.node_name.as_deref()),
         Target::Endpoint(endpoint) => (endpoint.name.as_str(), Some(endpoint.name.as_str())),
+        Target::App(app) => (app.executable.as_str(), None),
     };
     node.is_some_and(astarot_audio_routing::graph::is_own_name) || astarot_audio_routing::naming::carries_own_voice(name, output)
 }

@@ -239,6 +239,7 @@ impl CapturePlatform for FakeCapture {
                 .clone()
                 .unwrap_or_else(|| device.name.clone()),
             CaptureTarget::Endpoint(ep) => ep.name.clone(),
+            CaptureTarget::App(app) => format!("app:{}", app.executable),
         };
         self.opened.lock().unwrap().push((source, id));
         if self.refuse_open {

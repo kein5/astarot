@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (587: get 259, set 150, delete 16, enable 50, disable 53, run 59)
+## Requests (588: get 260, set 150, delete 16, enable 50, disable 53, run 59)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -565,6 +565,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/realtime_asr_auth_key` | set | accepted | masked in the log |
 | `/delete/data/realtime_asr_auth_key` | delete | accepted | masked in the log |
 | `/get/data/realtime_asr_endpoints` | get | accepted |  |
+| `/get/data/selectable_speaker_app_options` | get | accepted |  |
 | `/get/data/realtime_asr_models` | get | accepted |  |
 | `/get/data/builtin_vocabulary` | get | accepted | masked in the log |
 | `/get/data/realtime_asr_state` | get | accepted |  |
@@ -752,7 +753,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（587件: 取得 259、設定 150、削除 16、有効化 50、無効化 53、実行 59）
+## 要求（588件: 取得 260、設定 150、削除 16、有効化 50、無効化 53、実行 59）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1305,6 +1306,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/realtime_asr_auth_key` | 設定 | 可 | ログで伏せる |
 | `/delete/data/realtime_asr_auth_key` | 削除 | 可 | ログで伏せる |
 | `/get/data/realtime_asr_endpoints` | 取得 | 可 |  |
+| `/get/data/selectable_speaker_app_options` | 取得 | 可 |  |
 | `/get/data/realtime_asr_models` | 取得 | 可 |  |
 | `/get/data/builtin_vocabulary` | 取得 | 可 | ログで伏せる |
 | `/get/data/realtime_asr_state` | 取得 | 可 |  |

@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use astarot_audio_routing::app_capture::SpeakerApp;
 use astarot_audio_routing::graph::{Endpoint, SourceId};
 use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::selection::{self, Saved};
@@ -93,8 +94,19 @@ struct Owner {
     device: String,
     /// Include the server and node incarnation when following a speaker change.
     endpoint: Endpoint,
+    /// Target application when capturing a single app instead of a speaker device.
+    app: Option<SpeakerApp>,
     /// What the session listens for, while it follows its language preset.
     preset: Option<FollowedPreset>,
+}
+
+fn app_endpoint(app: &SpeakerApp) -> Endpoint {
+    Endpoint {
+        cookie: 0,
+        serial: 0,
+        name: format!("app:{}", app.executable),
+        media_class: "App/Audio".into(),
+    }
 }
 
 /// The language a session listens for while its input follows its language preset, and what is
@@ -699,6 +711,10 @@ impl Core {
                 Some(owner) => {
                     let mut health = owner.session.health();
                     health["device"] = json!(owner.device);
+                    if let Some(app) = &owner.app {
+                        health["target_app"] = json!(app.display_label());
+                        health["waiting_for_app"] = json!(owner.session.waiting_for_app());
+                    }
                     health
                 }
                 None => json!({ "source": source.as_str(), "state": "idle", "namespace": null, "error_code": null, "device": null }),
@@ -814,6 +830,39 @@ impl Core {
             self.publish_realtime_toggle(source, None);
         }
         self.get_realtime_settings()
+    }
+
+    /// Whether a speaker capture (realtime or recorder) is currently in per-application mode
+    /// and waiting for its target application to launch or restart.
+    pub fn speaker_app_waiting(&self) -> Option<SpeakerApp> {
+        {
+            let state = self.realtime().state();
+            if Self::realtime_active(&state, Source::Speaker)
+                && let Some(owner) = &state.owners[index(Source::Speaker)]
+                && let Some(app) = &owner.app
+                && owner.session.waiting_for_app()
+            {
+                return Some(app.clone());
+            }
+        }
+        self.transcription().speaker_app_waiting()
+    }
+
+    /// Running applications currently producing audio, for per-app `core.speaker` selection.
+    fn selectable_speaker_app_options(&self) -> Reply {
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        match platform.audio_apps() {
+            Ok(apps) => ok(json!(
+                apps.into_iter()
+                    .map(|app| json!({
+                        "executable": app.executable,
+                        "label": app.label,
+                        "active_streams": app.active_streams,
+                    }))
+                    .collect::<Vec<_>>()
+            )),
+            Err(error) => refused(503, error.code()),
+        }
     }
 
     /// `getRealtimeASREndpoints`.
@@ -1267,7 +1316,9 @@ impl Core {
 
     /// Whether a source captures the choice of the Device page or of the running workflow's node.
     fn follows_devices(&self, input: &RealtimeInput, source: Source) -> bool {
-        input.follow_devices || self.audio_devices().node_choice(source).is_some()
+        input.follow_devices
+            || self.audio_devices().node_choice(source).is_some()
+            || (source == Source::Speaker && self.audio_devices().speaker_app().is_some())
     }
 
     /// What a chosen device that is not among the inputs is told as: a choice of the running
@@ -1285,6 +1336,11 @@ impl Core {
     ) -> Result<Endpoint, String> {
         let reason = |error: CaptureError| error.code().to_owned();
         let missing = || self.device_missing(source).to_string();
+        if source == Source::Speaker
+            && let Some(app) = self.audio_devices().speaker_app()
+        {
+            return Ok(app_endpoint(&app));
+        }
         if let Some(saved) = choice {
             if saved.auto {
                 return platform.default_endpoint(source).map_err(reason);
@@ -1357,7 +1413,7 @@ impl Core {
                 break found?;
             }
         };
-        if self.carries_own_voice(&endpoint.name) {
+        if endpoint.media_class != "App/Audio" && self.carries_own_voice(&endpoint.name) {
             return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
         }
         let wanted = settings.model.as_str();
@@ -1859,7 +1915,11 @@ impl Core {
             input(&state.settings, source).clone()
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
-        let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
+        let speaker_app = (source == Source::Speaker).then(|| self.audio_devices().speaker_app()).flatten();
+        let looked_up = match &speaker_app {
+            Some(app) => app_endpoint(app),
+            None => self.capture_endpoint(&settings, source, platform.as_ref())?,
+        };
         if recorded.is_some_and(|recorded| recorded.name == looked_up.name && recorded != looked_up) {
             return Err(self.device_missing(source).to_string());
         }
@@ -1876,7 +1936,7 @@ impl Core {
             if resume.as_ref().is_some_and(|r| r.endpoint != endpoint.name || r.bundled != bundled) {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
-            if self.carries_own_voice(&endpoint.name) {
+            if endpoint.media_class != "App/Audio" && self.carries_own_voice(&endpoint.name) {
                 return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
             }
             let mut options = prepared;
@@ -1942,9 +2002,12 @@ impl Core {
         }
         // Read once, at the start and outside the state's lock: the list names the device the way
         // the settings show it.
-        let device = platform.endpoints(source).ok()
-            .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
-            .unwrap_or_else(|| endpoint.name.clone());
+        let device = match &speaker_app {
+            Some(app) => app.display_label().to_owned(),
+            None => platform.endpoints(source).ok()
+                .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
+                .unwrap_or_else(|| endpoint.name.clone()),
+        };
         let registration = match self.begin_realtime_handoff(source, generation, bundled.as_ref()) {
             Ok(guard) => guard,
             Err(code) if code == UiErrorCode::RealtimeStaleStart.as_str() => return Err(code),
@@ -1982,6 +2045,10 @@ impl Core {
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
         };
         let session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        let session = match &speaker_app {
+            Some(app) => session.with_speaker_app(app.clone()),
+            None => session,
+        };
         let session = if external {
             session.with_caption_child(self.services().transcription.caption_worker)
         } else if let Some(returning) = &resume {
@@ -2022,7 +2089,7 @@ impl Core {
             session
         };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
-        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded, preset });
+        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded, app: speaker_app, preset });
         state.awaiting[i] = None;
         drop(state);
         drop(registration);
@@ -2630,6 +2697,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/realtime_asr_auth_key", OPEN, |core, data| core.set_realtime_auth_key(data));
     b.with("/delete/data/realtime_asr_auth_key", OPEN, |core, _| core.delete_realtime_auth_key());
     b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
+    b.with("/get/data/selectable_speaker_app_options", OPEN, |core, _| core.selectable_speaker_app_options());
     b.command("/get/data/realtime_asr_models", OPEN, |core, source| core.realtime_models(source));
     // The built-in VRChat terms as the app ships them (#792): the settings page lists them to be
     // changed or taken out. They are no secret, but the name holds "vocabulary" and is masked in
@@ -3717,7 +3785,7 @@ mod tests {
         let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
         let session = Session::new(source, options, endpoint.clone(), platform);
         let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new(), plan.clone());
-        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, preset: None };
+        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, app: None, preset: None };
         state.owners[i] = Some(owner);
         session
     }

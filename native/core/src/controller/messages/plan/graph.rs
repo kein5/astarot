@@ -6,7 +6,7 @@ use super::{
         GraphRequires, GraphValidationError, PortSpec, is_known_kind, is_public_sink_kind,
         ports_for_kind, requires_consent_kind,
     },
-    node_values::{NodeValue, Saved},
+    node_values::{NodeValue, Saved, SpeakerApp},
     share,
 };
 use crate::config::project_file;
@@ -373,6 +373,31 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
                 Err(invalid(format!("node kind `{kind}` does not accept `device`")))
             }
         }
+        "app" => {
+            if kind != "core.speaker" {
+                return Err(invalid(format!("node kind `{kind}` does not accept `app`")));
+            }
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+                return Ok(NodeValue::SpeakerApp(None));
+            }
+            if trimmed.starts_with('{') {
+                let parsed: Value = serde_json::from_str(trimmed)
+                    .map_err(|_| invalid("app for core.speaker must be a JSON object with `executable` or an executable name"))?;
+                let executable = parsed
+                    .get("executable")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("app object requires string `executable`"))?;
+                let label = parsed.get("label").and_then(Value::as_str).unwrap_or_default();
+                let app = SpeakerApp::new(executable, label)
+                    .ok_or_else(|| invalid("app executable or label is invalid"))?;
+                Ok(NodeValue::SpeakerApp(Some(app)))
+            } else {
+                let app = SpeakerApp::new(trimmed, "")
+                    .ok_or_else(|| invalid("app executable is invalid"))?;
+                Ok(NodeValue::SpeakerApp(Some(app)))
+            }
+        }
         "languagePreset" => {
             if !TABS.contains(&value) {
                 return Err(invalid("languagePreset must be one of 1, 2, 3"));
@@ -439,6 +464,7 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
 fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
     match value {
         NodeValue::Capture(saved) => node.capture_choice().as_ref() == Some(saved),
+        NodeValue::SpeakerApp(app) => node.kind == "core.speaker" && node.speaker_app() == *app,
         NodeValue::Output { id, name } => node.output_choice() == Some((id.as_str(), name.as_str())),
         NodeValue::Languages(tab) => node.own_languages() == Some(tab.as_str()),
         NodeValue::TranslationInstructions(text) => {

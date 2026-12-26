@@ -120,6 +120,8 @@ struct Legacy {
     energy: bool,
     /// The device the running capture has open.
     active: Option<Device>,
+    /// The target application when running per-application speaker capture.
+    active_app: Option<astarot_audio_routing::app_capture::SpeakerApp>,
     /// Stopped recorders whose engine request ran past the stop's wait (`_cleanup_workers`):
     /// a handoff waits for them.
     lingering: Vec<Recorder>,
@@ -210,6 +212,16 @@ impl Transcription {
     }
 
     /// How many times mute sync has been lost ([`Core::lose_mute_sync`]).
+    pub(crate) fn speaker_app_waiting(&self) -> Option<astarot_audio_routing::app_capture::SpeakerApp> {
+        let legacy = self.legacy(Source::Speaker);
+        let app = legacy.active_app.as_ref()?;
+        legacy
+            .recorder
+            .as_ref()
+            .is_some_and(|recorder| recorder.running() && recorder.waiting_for_app())
+            .then(|| app.clone())
+    }
+
     pub(crate) fn mute_sync_losses(&self) -> u64 {
         self.mute_sync_losses.load(Ordering::SeqCst)
     }
@@ -641,21 +653,30 @@ impl Core {
         let mut legacy = area.legacy(source);
         let new_transcript = transcript.unwrap_or(legacy.transcript);
         let new_energy = energy.unwrap_or(legacy.energy);
-        let resolved = match device {
-            Some(device) => device.filter(|d| !d.is_no_device()),
-            None if source == Source::Speaker && !new_transcript => self.audio_devices().selected(source).filter(|d| !d.is_no_device()),
-            None => self.audio_devices().selected(source).filter(|d| !d.is_no_device() && d.node_name.is_none()),
+        let target_app = (source == Source::Speaker).then(|| self.audio_devices().speaker_app()).flatten();
+        let resolved = if target_app.is_some() {
+            None
+        } else {
+            match device {
+                Some(device) => device.filter(|d| !d.is_no_device()),
+                None if source == Source::Speaker && !new_transcript => self.audio_devices().selected(source).filter(|d| !d.is_no_device()),
+                None => self.audio_devices().selected(source).filter(|d| !d.is_no_device() && d.node_name.is_none()),
+            }
         };
         let wanted = new_transcript || new_energy;
         let running = legacy.recorder.as_ref().is_some_and(Recorder::running);
+        let same_target = match &target_app {
+            Some(app) => legacy.active_app.as_ref() == Some(app),
+            None => legacy.active_app.is_none() && capture_key(resolved.as_ref()) == capture_key(legacy.active.as_ref()),
+        };
         if (new_transcript, new_energy) == (legacy.transcript, legacy.energy)
-            && capture_key(resolved.as_ref()) == capture_key(legacy.active.as_ref())
+            && same_target
             && (!wanted || running)
         {
             return Ok(Reconfigured::Unchanged);
         }
         let shown_previous = legacy.active.clone().or(previous);
-        if wanted && resolved.is_none() {
+        if wanted && target_app.is_none() && resolved.is_none() {
             drop(legacy);
             self.disable_after_pipeline_error(source);
             legacy = area.legacy(source);
@@ -663,6 +684,7 @@ impl Core {
         area.revisions[index(source)].fetch_add(1, Ordering::SeqCst);
         area.stop_recorder(source, &mut legacy);
         legacy.active = None;
+        legacy.active_app = None;
         legacy.transcript = new_transcript;
         legacy.energy = new_energy;
         if !wanted || self.shutdown_requested() {
@@ -670,7 +692,7 @@ impl Core {
             legacy.energy = false;
             return Ok(Reconfigured::Off);
         }
-        let Some(requested) = resolved else {
+        if target_app.is_none() && resolved.is_none() {
             // `_start(device=None)`: no device to listen to. Decision 15 (2): as in Python, the
             // microphone's recognition alone tells nothing here (its message came after its
             // delivery was revoked); the speaker and the volume meters say which device is missing.
@@ -681,7 +703,7 @@ impl Core {
                 self.notify_device_error(source);
             }
             return Err(StartError::Device);
-        };
+        }
         let recognize = if new_transcript {
             match self.recognizer(source) {
                 Ok(recognizer) => {
@@ -747,22 +769,37 @@ impl Core {
             paused: if source == Source::Mic { Arc::clone(&area.mic_paused) } else { Arc::default() },
             epoch: Arc::clone(&area.epochs[index(source)]),
         };
-        let started = Recorder::start(
-            (self.services().transcription.capture)(self.config().environment()).as_ref(),
-            source,
-            &self.candidate_devices(source, &requested),
-            self.recorder_settings(source, new_transcript),
-            recognize,
-            new_energy,
-            Some(hold),
-            on_event,
-        );
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        let started = if let Some(app) = &target_app {
+            Recorder::start_app(
+                platform.as_ref(),
+                app,
+                self.recorder_settings(source, new_transcript),
+                recognize,
+                new_energy,
+                Some(hold),
+                on_event,
+            )
+        } else {
+            let requested = resolved.as_ref().expect("checked above");
+            Recorder::start(
+                platform.as_ref(),
+                source,
+                &self.candidate_devices(source, requested),
+                self.recorder_settings(source, new_transcript),
+                recognize,
+                new_energy,
+                Some(hold),
+                on_event,
+            )
+        };
         match started {
             Ok(recorder) => {
                 let device = recorder.device.clone();
                 legacy.active = Some(device.clone());
+                legacy.active_app = target_app;
                 legacy.recorder = Some(recorder);
-                Ok(Reconfigured::Running { device, previous: shown_previous.or(Some(requested)) })
+                Ok(Reconfigured::Running { device, previous: shown_previous.or(resolved) })
             }
             Err(open_err) => {
                 legacy.transcript = false;
@@ -858,6 +895,16 @@ impl Core {
     fn reconcile_locked(self: &Arc<Self>, guard: &SourceGuard<'_>, source: Source, previous: Option<Device>) {
         let (transcript_key, energy_key) = flags(source);
         let (transcript, energy) = (self.config().read(transcript_key), self.config().read(energy_key));
+        if source == Source::Speaker && self.audio_devices().speaker_app().is_some() {
+            if !transcript && !energy {
+                return;
+            }
+            match self.reconfigure(source, Some(transcript), Some(energy), None, previous) {
+                Ok(Reconfigured::Running { .. }) | Ok(Reconfigured::Unchanged) => {}
+                Ok(Reconfigured::Off) | Err(_) => self.terminal_failure(source),
+            }
+            return;
+        }
         let target = self.audio_devices().target(source, true).filter(|d| !d.is_no_device());
         if !transcript && !energy {
             guard.publish(target.as_ref(), None);

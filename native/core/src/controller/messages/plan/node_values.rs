@@ -23,12 +23,14 @@ use super::free_graph::{FreeGraph, GraphNode, ports_for_kind};
 use super::runtimes::{RECOGNITION_KINDS, SPEECH, SPEECH_KINDS, SettingsEngines, feature_of, is_recognition, runtime_of};
 use crate::config::{EngineVoices, TABS};
 use crate::voice_settings::DirectSettings;
+pub use astarot_audio_routing::app_capture::SpeakerApp;
 pub use astarot_audio_routing::selection::Saved;
 use astarot_tts::settings::{EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
 use serde_json::{Number, Value, json};
 
 const TRANSLATION_KINDS: &[&str] = &["core.translate"];
 const DEVICE: &str = "device";
+const SPEAKER_APP: &str = "app";
 const LANGUAGES: &str = "languagePreset";
 const TRANSLATION_INSTRUCTIONS: &str = "translationInstructions";
 const VOICE: &str = "voice";
@@ -74,6 +76,9 @@ impl TextSource {
 pub enum NodeValue {
     /// The device of a microphone or speaker node, or the system's default device.
     Capture(Saved),
+    /// Per-application speaker capture target for a `core.speaker` node (`None` returns to
+    /// whole-device capture).
+    SpeakerApp(Option<SpeakerApp>),
     /// The device others hear, by its id and its name.
     Output { id: String, name: String },
     /// The language preset of a translation, one of [`TABS`].
@@ -96,6 +101,7 @@ pub enum NodeValue {
 pub struct NodeValues {
     pub mic: Option<Saved>,
     pub speaker: Option<Saved>,
+    pub speaker_app: Option<SpeakerApp>,
     pub output: Option<String>,
     pub voice: Option<String>,
     /// The voice of an engine, with the engine it is of.
@@ -127,7 +133,8 @@ fn one_of(kind: &str) -> &'static [&'static str] {
 
 fn keys(kind: &str) -> &'static [&'static str] {
     match kind {
-        "core.mic" | "core.speaker" | "core.output" => &[DEVICE],
+        "core.mic" | "core.output" => &[DEVICE],
+        "core.speaker" => &[DEVICE, SPEAKER_APP],
         SPEECH | "core.tts.irodori" => &[VOICE],
         kind if runtime_of(kind).is_some_and(|runtime| matches!(runtime.engine, SPEECHCPP | IRODORI_CPU)) => &[VOICE],
         kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
@@ -185,6 +192,14 @@ impl GraphNode {
         Some(Saved { host: text("host").unwrap_or_default(), name: text("name")?, id: text("id")?, auto })
     }
 
+    /// The target application a `core.speaker` node captures, if switched to per-app mode.
+    pub fn speaker_app(&self) -> Option<SpeakerApp> {
+        let app = self.own(SPEAKER_APP).filter(|_| self.kind == "core.speaker")?;
+        let executable = app.get("executable")?.as_str()?;
+        let label = app.get("label").and_then(Value::as_str).unwrap_or_default();
+        SpeakerApp::new(executable, label)
+    }
+
     /// The device of a virtual microphone node: its id and its name.
     pub fn output_choice(&self) -> Option<(&str, &str)> {
         let device = self.own(DEVICE).filter(|_| self.kind == "core.output")?;
@@ -237,9 +252,17 @@ impl GraphNode {
             }
             return self.settings.remove(TRANSLATION_INSTRUCTIONS).is_some();
         }
+        if let NodeValue::SpeakerApp(None) = value {
+            if !keys(&self.kind).contains(&SPEAKER_APP) {
+                return false;
+            }
+            return self.settings.remove(SPEAKER_APP).is_some();
+        }
         let (key, stored) = match value {
             NodeValue::Capture(Saved { auto: true, .. }) => (DEVICE, json!({ "auto": true })),
             NodeValue::Capture(saved) => (DEVICE, json!({ "auto": false, "id": saved.id, "name": saved.name, "host": saved.host })),
+            NodeValue::SpeakerApp(Some(app)) => (SPEAKER_APP, json!({ "executable": app.executable, "label": app.label })),
+            NodeValue::SpeakerApp(None) => unreachable!(),
             NodeValue::Output { id, name } => (DEVICE, json!({ "id": id, "name": name })),
             NodeValue::Languages(tab) => (LANGUAGES, json!(tab)),
             NodeValue::TranslationInstructions(text) => (TRANSLATION_INSTRUCTIONS, json!(text)),
@@ -255,6 +278,8 @@ impl GraphNode {
         next.settings.insert(key.into(), stored);
         let holds = match value {
             NodeValue::Capture(_) => matches!(self.kind.as_str(), "core.mic" | "core.speaker") && next.capture_choice().is_some(),
+            NodeValue::SpeakerApp(Some(app)) => self.kind == "core.speaker" && app.is_valid() && next.speaker_app().as_ref() == Some(app),
+            NodeValue::SpeakerApp(None) => unreachable!(),
             NodeValue::Output { .. } => next.output_choice().is_some(),
             NodeValue::Languages(_) => next.own_languages().is_some(),
             NodeValue::TranslationInstructions(_) => next.own_translation_instructions().is_some(),
@@ -272,6 +297,7 @@ impl GraphNode {
     /// Whether the node holds a setting of its own.
     pub fn has_own(&self) -> bool {
         self.capture_choice().is_some()
+            || self.speaker_app().is_some()
             || self.output_choice().is_some()
             || self.own_languages().is_some()
             || self.own_translation_instructions().is_some()
@@ -291,7 +317,7 @@ impl GraphNode {
     }
 
     fn same_own(&self, other: &Self) -> bool {
-        self.own_engine() == other.own_engine() && self.capture_choice() == other.capture_choice() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
+        self.own_engine() == other.own_engine() && self.capture_choice() == other.capture_choice() && self.speaker_app() == other.speaker_app() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
             && self.own_engine_voice() == other.own_engine_voice()
             && self.own_pitch() == other.own_pitch() && self.own_index_rate() == other.own_index_rate()
     }
@@ -446,6 +472,7 @@ impl Project {
         NodeValues {
             mic: of("core.mic").and_then(GraphNode::capture_choice),
             speaker: of("core.speaker").and_then(GraphNode::capture_choice),
+            speaker_app: of("core.speaker").and_then(GraphNode::speaker_app),
             output: of("core.output").and_then(GraphNode::output_choice).map(|(id, _)| id.to_owned()),
             voice: speech.and_then(GraphNode::own_voice).map(str::to_owned),
             engine_voice: speech.and_then(GraphNode::own_engine_voice),
@@ -721,6 +748,7 @@ mod tests {
         assert_eq!(read.node_values(), NodeValues {
             mic: Some(fixed("desk")),
             speaker: Some(Saved { auto: true, ..Saved::default() }),
+            speaker_app: None,
             output: Some("headphones".into()),
             voice: Some("aoi".into()),
             engine_voice: None,
@@ -895,5 +923,48 @@ mod tests {
         assert_eq!(plan.translation_instructions_of(TextSource::Mic), None);
         assert!(!plan.share().to_string().contains("translationInstructions"));
         assert!(!node(&mut plan.graph, "tx.send").set_own(&NodeValue::TranslationInstructions(String::new())));
+    }
+
+    #[test]
+    fn speaker_app_persists_validates_stays_local_and_warns_across_duplicate_nodes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Per-app speaker".into());
+        let vrchat = SpeakerApp::new("VRChat.exe", "VRChat").unwrap();
+        let firefox = SpeakerApp::new("firefox", "Firefox").unwrap();
+
+        // Only core.speaker accepts SpeakerApp.
+        assert!(!node(&mut plan.graph, "in.mic").set_own(&NodeValue::SpeakerApp(Some(vrchat.clone()))));
+        assert!(!node(&mut plan.graph, "in.mic").set_own(&NodeValue::SpeakerApp(None)));
+        // Invalid app names are rejected.
+        let bad = SpeakerApp { executable: "bad\napp.exe".into(), label: "Bad".into() };
+        assert!(!node(&mut plan.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(Some(bad))));
+        assert_eq!(plan.node_values().speaker_app, None);
+
+        // Setting SpeakerApp on core.speaker persists in schema 3 and does not leak into shared files.
+        assert!(node(&mut plan.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(Some(vrchat.clone()))));
+        assert!(!node(&mut plan.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(Some(vrchat.clone()))));
+        assert!(node(&mut plan.graph, "in.speaker").has_own());
+        assert_eq!(plan.node_values().speaker_app.as_ref(), Some(&vrchat));
+
+        let saved = core.save_project(plan.clone()).unwrap();
+        let read = core.read_project(saved.id).unwrap();
+        assert_eq!(read.node_values().speaker_app.as_ref(), Some(&vrchat));
+        let shared = read.share().to_string();
+        assert!(!shared.contains("VRChat.exe"), "local executable must stay out of shared workflows");
+
+        // Two enabled core.speaker nodes targeting different apps trigger used_instead warning.
+        let mut multi = read;
+        let second = multi.graph.duplicate_node("in.speaker", [40, 40]).unwrap();
+        multi.graph.set_node_enabled(&second, true).unwrap();
+        assert!(node(&mut multi.graph, &second).set_own(&NodeValue::SpeakerApp(Some(firefox))));
+        assert_eq!(multi.used_instead(&second).map(|n| n.id.as_str()), Some("in.speaker"));
+
+        // Clearing SpeakerApp returns the node to device mode without removing device choice.
+        assert!(node(&mut multi.graph, "in.speaker").set_own(&NodeValue::Capture(fixed("headphones"))));
+        assert!(node(&mut multi.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(None)));
+        assert_eq!(multi.node_values().speaker_app, None);
+        assert_eq!(multi.node_values().speaker, Some(fixed("headphones")));
+        assert!(!node(&mut multi.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(None)));
     }
 }
