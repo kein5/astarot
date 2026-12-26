@@ -285,6 +285,7 @@ codes! {
     RealtimeAsrTimeout = "realtime_asr_timeout" => failure(Realtime),
     AsrCaptureStartTimeout = "asr_capture_start_timeout" => failure(Realtime),
     AsrCaptureStreamCreateFailed = "asr_capture_stream_create_failed" => failure(Realtime),
+    AsrCaptureAppLoopbackUnsupported = "asr_capture_app_loopback_unsupported" => failure(Realtime),
     RealtimeFailedOther = "realtime_failed_other" => failure(Realtime),
 
     // Text to speech ([`Area::Tts`]). It has no code for other failures: they are not reported.

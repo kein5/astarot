@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use astarot_audio_routing::app_capture::RunningAudioApp;
 use astarot_audio_routing::graph::Endpoint;
 use astarot_transcription::capture::{Capture, CaptureError, CapturePlatform, Code, OnAudio, OnError, Source, Target};
 
@@ -82,6 +83,8 @@ struct Inner {
     /// Why listing a source's endpoints fails, when it does.
     unlisted: Mutex<[Option<CaptureError>; 2]>,
     default: Mutex<[Option<String>; 2]>,
+    audio_apps: Mutex<Vec<RunningAudioApp>>,
+    app_waiting: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -218,12 +221,23 @@ impl FakeCapture {
     pub fn fail_listing(&self, source: Source, error: Option<CaptureError>) {
         self.0.unlisted.lock().unwrap()[index(source)] = error;
     }
+
+    /// Sets the running audio applications reported by [`CapturePlatform::audio_apps`].
+    pub fn set_audio_apps(&self, apps: Vec<RunningAudioApp>) {
+        *self.0.audio_apps.lock().unwrap() = apps;
+    }
+
+    /// Controls whether opened per-app captures report `waiting_for_app() == true`.
+    pub fn set_app_waiting(&self, waiting: bool) {
+        self.0.app_waiting.store(waiting, Ordering::SeqCst);
+    }
 }
 
 struct Running {
     stop: Arc<AtomicBool>,
     stop_fails: Arc<Inner>,
     source: Source,
+    is_app: bool,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -240,6 +254,10 @@ impl Capture for Running {
         self.stop_fails.stop_gate.wait();
         !self.stop_fails.stop_fails[index(self.source)].load(Ordering::SeqCst)
     }
+
+    fn waiting_for_app(&self) -> bool {
+        self.is_app && self.stop_fails.app_waiting.load(Ordering::SeqCst)
+    }
 }
 
 impl Drop for Running {
@@ -250,9 +268,11 @@ impl Drop for Running {
 
 impl CapturePlatform for FakeCapture {
     fn open(&self, source: Source, target: &Target, _: Duration, mut on_audio: OnAudio, mut on_error: OnError) -> Result<Box<dyn Capture>, CaptureError> {
+        let is_app = matches!(target, Target::App(_));
         let name = match target {
             Target::Device(device) => device.endpoint_id.clone().unwrap_or_else(|| device.name.clone()),
             Target::Endpoint(endpoint) => endpoint.name.clone(),
+            Target::App(app) => format!("app:{}", app.executable),
         };
         if self.0.held.lock().unwrap().contains(&name) {
             self.0.waiting.lock().unwrap().push(name.clone());
@@ -323,7 +343,11 @@ impl CapturePlatform for FakeCapture {
             }
             inner.running[index(source)].fetch_sub(1, Ordering::SeqCst);
         });
-        Ok(Box::new(Running { stop, stop_fails: Arc::clone(&self.0), source, thread: Some(thread) }))
+        Ok(Box::new(Running { stop, stop_fails: Arc::clone(&self.0), source, is_app, thread: Some(thread) }))
+    }
+
+    fn audio_apps(&self) -> Result<Vec<RunningAudioApp>, CaptureError> {
+        Ok(self.0.audio_apps.lock().unwrap().clone())
     }
 
     fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {

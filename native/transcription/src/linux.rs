@@ -8,7 +8,7 @@
 //!
 //! [`capture_pipewire.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/capture_pipewire.py
 
-use crate::capture::{Capture, CaptureError, Code, OnAudio, OnError, Source, media_class};
+use crate::capture::{Capture, CaptureError, Code, OnAudio, OnError, RunningAudioApp, Source, SpeakerApp, media_class};
 use crate::endpoint_choice;
 use astarot_audio_routing::graph::Endpoint;
 
@@ -68,6 +68,68 @@ pub fn open(endpoint: &Endpoint, source: Source, on_audio: OnAudio, on_error: On
             on_error,
             crate::capture::FIRST_AUDIO_WAIT,
         )
+    }
+    #[cfg(not(feature = "pipewire"))]
+    {
+        let _ = (on_audio, on_error);
+        Err(Code::AsrCaptureStreamCreateFailed.into())
+    }
+}
+
+/// Lists applications currently playing audio through PipeWire (`Stream/Output/Audio`).
+pub fn audio_apps() -> Result<Vec<RunningAudioApp>, CaptureError> {
+    #[cfg(feature = "pipewire")]
+    {
+        Ok(astarot_audio_routing::pipewire::app_capture::list_audio_apps()?)
+    }
+    #[cfg(not(feature = "pipewire"))]
+    {
+        Err(Code::RealtimeGraphUnavailable.into())
+    }
+}
+
+#[cfg(feature = "pipewire")]
+struct AppStarted {
+    inner: astarot_audio_routing::pipewire::app_capture::PipeWireAppCapture,
+    status: astarot_audio_routing::app_capture::AppCaptureStatus,
+}
+
+#[cfg(feature = "pipewire")]
+impl Capture for AppStarted {
+    fn request_stop(&self) {
+        use astarot_audio_routing::windows_route::Capture as _;
+        self.inner.request_stop();
+    }
+
+    fn stop(&mut self) -> bool {
+        use astarot_audio_routing::windows_route::Capture as _;
+        self.inner.stop();
+        self.inner.released()
+    }
+
+    fn waiting_for_app(&self) -> bool {
+        self.status.waiting_for_app()
+    }
+}
+
+/// Opens per-application PipeWire playback stream capture for `app`.
+pub fn open_app(app: &SpeakerApp, on_audio: OnAudio, on_error: OnError) -> Result<Box<dyn Capture>, CaptureError> {
+    if !app.is_valid() {
+        return Err(Code::AsrCaptureEndpointInvalid.into());
+    }
+    #[cfg(feature = "pipewire")]
+    {
+        use astarot_audio_routing::windows_route::{Capture as _, CaptureCallbacks};
+        let (mut on_audio, mut on_error) = (on_audio, on_error);
+        let name = astarot_audio_routing::graph::asr_capture_stream(Source::Speaker.as_str());
+        let callbacks = CaptureCallbacks {
+            on_audio: Box::new(move |bytes: &[u8]| on_audio(&crate::pcm::samples(bytes), crate::capture::FRAME_RATE, 1, None)),
+            on_error: Box::new(move |code: &str| on_error(&CaptureError::told(code))),
+        };
+        let mut capture = astarot_audio_routing::pipewire::app_capture::PipeWireAppCapture::new(app.clone(), &name, true, callbacks);
+        let status = capture.status();
+        capture.start()?;
+        Ok(Box::new(AppStarted { inner: capture, status }))
     }
     #[cfg(not(feature = "pipewire"))]
     {

@@ -25,6 +25,7 @@ astarot_error_codes::code_table! {
         // The open: a stream that could not be made, a capture that gave no audio in time, and a
         // receiver that refused the audio.
         AsrCaptureStreamCreateFailed = "asr_capture_stream_create_failed";
+        AsrCaptureAppLoopbackUnsupported = "asr_capture_app_loopback_unsupported";
         AsrCaptureStartTimeout = "asr_capture_start_timeout";
         AsrCaptureConsumerClosed = "asr_capture_consumer_closed";
 
@@ -69,6 +70,7 @@ mod tests {
                 "asr_capture_endpoint_changed",
                 "asr_capture_endpoint_missing",
                 "asr_capture_stream_create_failed",
+                "asr_capture_app_loopback_unsupported",
                 "asr_capture_start_timeout",
                 "asr_capture_consumer_closed",
                 "realtime_default_endpoint_missing",

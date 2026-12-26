@@ -550,3 +550,116 @@ fn microphone_default_ignores_metadata_for_individual_nodes() {
         assert_eq!(default.unwrap().node_name.as_deref(), Some("usb.mic"), "{key}");
     }
 }
+
+#[test]
+fn app_streams_excludes_own_nodes_and_prefers_running_stream() {
+    let graph = vec![
+        json!({ "type": CORE, "info": { "cookie": 77 } }),
+        json!({ "id": 1, "type": CLIENT, "info": { "props": { "pipewire.sec.pid": 4242 } } }),
+        // Own stream by PID
+        json!({
+            "id": 10,
+            "type": NODE,
+            "info": {
+                "state": "running",
+                "props": {
+                    "node.name": "astarot-tts",
+                    "media.class": "Stream/Output/Audio",
+                    "object.serial": 100,
+                    "client.id": 1,
+                    "application.name": "ASTAROT",
+                    "application.process.binary": "astarot"
+                }
+            }
+        }),
+        // Own stream by route marker
+        json!({
+            "id": 11,
+            "type": NODE,
+            "info": {
+                "state": "running",
+                "props": {
+                    "node.name": "astarot.managed.tts.output",
+                    "media.class": "Stream/Output/Audio",
+                    "object.serial": 101,
+                    "application.process.binary": "pw-loopback"
+                }
+            }
+        }),
+        // Firefox idle stream (lower serial)
+        json!({
+            "id": 20,
+            "type": NODE,
+            "info": {
+                "state": "idle",
+                "props": {
+                    "node.name": "Firefox",
+                    "media.class": "Stream/Output/Audio",
+                    "object.serial": 200,
+                    "application.name": "Firefox",
+                    "application.process.binary": "firefox",
+                    "application.process.id": 9001
+                }
+            }
+        }),
+        // Firefox running stream (higher serial)
+        json!({
+            "id": 21,
+            "type": NODE,
+            "info": {
+                "state": "running",
+                "props": {
+                    "node.name": "Firefox",
+                    "media.class": "Stream/Output/Audio",
+                    "object.serial": 205,
+                    "application.name": "Firefox",
+                    "application.process.binary": "firefox",
+                    "application.process.id": 9001
+                }
+            }
+        }),
+        // VRChat under Wine/Proton
+        json!({
+            "id": 22,
+            "type": NODE,
+            "info": {
+                "state": "running",
+                "props": {
+                    "node.name": "VRChat",
+                    "media.class": "Stream/Output/Audio",
+                    "object.serial": 300,
+                    "application.name": "VRChat",
+                    "application.process.binary": "VRChat.exe",
+                    "application.process.id": 9002
+                }
+            }
+        }),
+        // Non-playback node ignored
+        json!({
+            "id": 23,
+            "type": NODE,
+            "info": {
+                "state": "running",
+                "props": {
+                    "node.name": "alsa_output.headphones",
+                    "media.class": "Audio/Sink",
+                    "object.serial": 400
+                }
+            }
+        }),
+    ];
+
+    let apps = running_audio_apps(&graph, 4242);
+    assert_eq!(
+        apps,
+        vec![
+            crate::app_capture::RunningAudioApp { executable: "firefox".into(), label: "Firefox".into(), active_streams: 2 },
+            crate::app_capture::RunningAudioApp { executable: "VRChat.exe".into(), label: "VRChat".into(), active_streams: 1 },
+        ]
+    );
+
+    let chosen = select_app_stream(&graph, "firefox", 4242).expect("selects running Firefox stream");
+    assert_eq!(chosen.endpoint.serial, 205);
+    assert!(chosen.running);
+    assert_eq!(select_app_stream(&graph, "discord", 4242), None);
+}
