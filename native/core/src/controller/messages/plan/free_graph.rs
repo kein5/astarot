@@ -1731,10 +1731,15 @@ impl FreeGraph {
 
     // Only the authorized path to this particular file can use the recording
     // exception. Disabled edges elsewhere, including Chatbox, stay disabled.
+    // Every plugin stage along the chain must be enabled and executable so the
+    // file worker never falls back to recording untransformed text.
     fn plugin_recording_nodes(&self, target: &str, slot: usize) -> Option<BTreeSet<String>> {
-        self.plugin_routes()
-            .find(|r| r.destination() == target && files::SOURCES.get(slot) == Some(&r.source()))
-            .map(|r| r.recording_nodes())
+        let leaf = self.plugin_routes().find(|r| {
+            files::SOURCES.get(slot) == Some(&r.source())
+                && r.recording_nodes_for(target).is_some()
+        })?;
+        self.assemble_chain(leaf.clone())?;
+        leaf.recording_nodes_for(target)
     }
 
     fn visit_recordings(&self, mut visit: impl FnMut(usize, u8, BTreeSet<String>)) {

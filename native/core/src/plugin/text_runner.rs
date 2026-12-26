@@ -1,11 +1,11 @@
-use super::{Route, registry};
+use super::{MAX_CHAIN_TIMEOUT, Route, STAGE_TIMEOUT, registry};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, Mutex, RwLock, mpsc},
+    sync::{Arc, Condvar, Mutex, RwLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -16,7 +16,6 @@ use astarot_ops::process::OwnedChild as Child;
 use std::process::Child;
 
 const LIMIT: usize = 65536;
-const TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Permission,
@@ -42,6 +41,13 @@ struct RequestFrame<'a> {
 struct ResponseFrame {
     text: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SinkResponseFrame {
+    #[serde(default)]
+    #[allow(dead_code)]
+    text: Option<String>,
+}
 
 #[derive(Default)]
 struct State {
@@ -49,10 +55,57 @@ struct State {
     stopped: bool,
     closing: bool,
     retired: BTreeSet<String>,
-    /// Each running program, by workflow and node.
-    children: BTreeMap<(u64, String), (Route, Child)>,
-    busy: BTreeSet<String>,
+    /// Each running program, by workflow and node, tagged with its owning generation.
+    children: BTreeMap<(u64, String), (u64, Route, Child)>,
+    /// Nodes currently executing a stage, mapped to the generation that claimed the slot.
+    busy: BTreeMap<String, u64>,
     failures: BTreeMap<(u64, String), Fault>,
+}
+
+/// Per-message coordination cache for shared upstream plugin stages across sibling output branches.
+///
+/// Deduplicates identical `(node_id, input_text)` invocations and serializes differing inputs to
+/// the same node within one message so fan-out branches never race each other into [`Fault::Busy`].
+#[derive(Default)]
+pub(crate) struct StageCache {
+    nodes: Mutex<BTreeMap<String, Arc<NodeStageCache>>>,
+}
+
+#[derive(Default)]
+struct NodeStageCache {
+    state: Mutex<NodeCacheState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct NodeCacheState {
+    in_flight: bool,
+    results: BTreeMap<String, Result<String, Fault>>,
+}
+
+struct InFlightGuard<'a> {
+    cache: &'a NodeStageCache,
+    completed: bool,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            let mut s = self.cache.state.lock().unwrap();
+            s.in_flight = false;
+            self.cache.ready.notify_all();
+        }
+    }
+}
+
+impl StageCache {
+    fn node_cache(&self, node_id: &str) -> Arc<NodeStageCache> {
+        let mut nodes = self.nodes.lock().unwrap();
+        nodes
+            .entry(node_id.to_owned())
+            .or_insert_with(|| Arc::new(NodeStageCache::default()))
+            .clone()
+    }
 }
 // Keep the approved program and its helpers in the group owned by this
 // invocation. This is a lifetime rule for native helpers, not a sandbox.
@@ -128,7 +181,7 @@ fn terminate(child: &mut Child) {
 }
 impl Drop for State {
     fn drop(&mut self) {
-        for (_, child) in self.children.values_mut() {
+        for (_, _, child) in self.children.values_mut() {
             terminate(child)
         }
     }
@@ -169,7 +222,7 @@ impl Host {
         for route in &rewired {
             let key = (previous.id, route.node().into());
             // A copy of this workflow has the same routes. It keeps running.
-            if let Some((_, mut child)) = state.children.remove(&key) {
+            if let Some((_, _, mut child)) = state.children.remove(&key) {
                 terminate(&mut child);
             }
             // A child can already have exited while its result is still waiting for OSC.
@@ -181,8 +234,8 @@ impl Host {
     pub(crate) fn begin_shutdown(&self) {
         let mut state = self.state.lock().unwrap();
         state.closing = true;
-        state.children.retain(|_, (route, child)| {
-            if route.sink() != "core.chatbox" {
+        state.children.retain(|_, (_, route, child)| {
+            if route.is_recording_only() {
                 return true;
             }
             terminate(child);
@@ -198,7 +251,7 @@ impl Host {
         }
         s.generation = s.generation.wrapping_add(1);
         s.stopped = stopped;
-        for (_, child) in s.children.values_mut() {
+        for (_, _, child) in s.children.values_mut() {
             terminate(child)
         }
         s.children.clear();
@@ -219,7 +272,7 @@ impl Host {
         let _recording = self.recording.write().unwrap();
         let mut s = self.state.lock().unwrap();
         s.retired.insert(installation.into());
-        s.children.retain(|_, (owner, child)| {
+        s.children.retain(|_, (_, owner, child)| {
             if owner.entry().installation != installation {
                 return true;
             }
@@ -239,17 +292,20 @@ impl Host {
         &self,
         root: PathBuf,
         plan: u64,
-        route: Route,
+        routes: Vec<Route>,
         log: Arc<crate::log::Log>,
         config: Arc<crate::config::Config>,
     ) -> Branch {
+        debug_assert!(!routes.is_empty());
         Branch {
             root,
             plan,
-            route,
+            routes,
             log,
             config,
             host: self.clone(),
+            cache: None,
+            cancel: None,
             #[cfg(test)]
             before_spawn: None,
             #[cfg(test)]
@@ -279,19 +335,49 @@ pub(crate) struct Branch {
     config: Arc<crate::config::Config>,
     root: PathBuf,
     plan: u64,
-    route: Route,
+    routes: Vec<Route>,
     host: Host,
+    cache: Option<Arc<StageCache>>,
+    cancel: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     generation: u64,
 }
 impl Branch {
-    fn key(&self) -> (u64, String) {
-        (self.plan, self.route.node().into())
+    /// Attaches a per-message [`StageCache`] so sibling output branches share upstream stage results.
+    pub(crate) fn with_cache(mut self, cache: Arc<StageCache>) -> Self {
+        self.cache = Some(cache);
+        self
     }
-    fn stopped(&self, state: &State) -> bool {
+    /// Attaches a message-level liveness predicate (returns `true` while still valid).
+    pub(crate) fn with_cancel(mut self, alive: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.cancel = Some(alive);
+        self
+    }
+    fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|alive| !alive())
+    }
+    fn key_of(&self, route: &Route) -> (u64, String) {
+        (self.plan, route.node().into())
+    }
+    fn stopped_route(&self, route: &Route, state: &State) -> bool {
         state.generation != self.generation
             || state.stopped
-            || state.retired.contains(&self.route.entry().installation)
-            || (state.closing && self.route.sink() == "core.chatbox")
+            || state.retired.contains(&route.entry().installation)
+            || (state.closing && !route.is_recording_only())
+    }
+    fn stopped(&self, state: &State) -> bool {
+        self.routes.iter().any(|r| self.stopped_route(r, state))
+    }
+    /// Checks authorization and faults across the entire route prefix carrying text into `stage_idx`.
+    fn prefix_fault(&self, stage_idx: usize, state: &State) -> Option<Fault> {
+        for r in &self.routes[..=stage_idx] {
+            if self.stopped_route(r, state) {
+                return Some(Fault::Stopped);
+            }
+            if let Some(&fault) = state.failures.get(&self.key_of(r)) {
+                return Some(fault);
+            }
+        }
+        None
     }
     pub(crate) fn accepts_output(&self, text: &str) -> bool {
         !text.trim().is_empty()
@@ -304,7 +390,12 @@ impl Branch {
     // Keep the guard through dispatch so saving a disconnect cannot overtake it.
     pub(crate) fn delivery_guard(&self) -> Option<impl Drop + '_> {
         let state = self.host.state.lock().unwrap();
-        if self.stopped(&state) || state.failures.contains_key(&self.key()) {
+        if self.stopped(&state)
+            || self
+                .routes
+                .iter()
+                .any(|r| state.failures.contains_key(&self.key_of(r)))
+        {
             return None;
         }
         Some(state)
@@ -316,9 +407,16 @@ impl Branch {
         self.check_publication()?;
         let rewired = {
             let state = self.host.state.lock().unwrap();
-            state.failures.get(&self.key()) == Some(&Fault::Rewired)
+            self.routes
+                .iter()
+                .any(|r| state.failures.get(&self.key_of(r)) == Some(&Fault::Rewired))
         };
-        if rewired || self.route.entry().permitted(&self.root).is_err() {
+        if rewired
+            || self
+                .routes
+                .iter()
+                .any(|r| r.entry().permitted(&self.root).is_err())
+        {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         Ok(recording)
@@ -337,39 +435,178 @@ impl Branch {
         drop(self.delivery_guard()?);
         Some(recording)
     }
+    /// Runs every plugin stage in this branch in serial order under [`MAX_CHAIN_TIMEOUT`].
+    #[allow(dead_code)]
     pub(crate) fn run(&self, text: &str) -> Result<String, Fault> {
-        let key = self.key();
+        self.run_with_budget_and_cache(text, MAX_CHAIN_TIMEOUT, self.cache.as_ref())
+            .map(|(out, _)| out)
+    }
+    /// Runs every plugin stage in this branch using an explicit per-message [`StageCache`].
+    pub(crate) fn run_with_cache(
+        &self,
+        text: &str,
+        cache: Option<&Arc<StageCache>>,
+    ) -> Result<String, Fault> {
+        self.run_with_budget_and_cache(text, MAX_CHAIN_TIMEOUT, cache.or(self.cache.as_ref()))
+            .map(|(out, _)| out)
+    }
+    /// Runs every plugin stage in this branch in serial order within `budget` (capped at
+    /// [`MAX_CHAIN_TIMEOUT`]), returning `(output_text, remaining_budget)`.
+    #[allow(dead_code)]
+    pub(crate) fn run_with_budget(
+        &self,
+        text: &str,
+        budget: Duration,
+    ) -> Result<(String, Duration), Fault> {
+        self.run_with_budget_and_cache(text, budget, self.cache.as_ref())
+    }
+    fn run_with_budget_and_cache(
+        &self,
+        text: &str,
+        budget: Duration,
+        cache: Option<&Arc<StageCache>>,
+    ) -> Result<(String, Duration), Fault> {
+        let chain_deadline = Instant::now() + budget.min(MAX_CHAIN_TIMEOUT);
+        let mut current = text.to_owned();
+        for idx in 0..self.routes.len() {
+            current = self.run_stage(idx, &current, chain_deadline, cache)?;
+        }
+        Ok((
+            current,
+            chain_deadline.saturating_duration_since(Instant::now()),
+        ))
+    }
+    /// Runs a branch ending in an output-only `text.sink` stage, discarding any output text.
+    pub(crate) fn run_sink(&self, text: &str) -> Result<(), Fault> {
+        let chain_deadline = Instant::now() + MAX_CHAIN_TIMEOUT;
+        let mut current = text.to_owned();
+        let last_idx = self.routes.len().saturating_sub(1);
+        for idx in 0..self.routes.len() {
+            current = self.run_stage(idx, &current, chain_deadline, self.cache.as_ref())?;
+            if idx < last_idx && !self.accepts_output(&current) {
+                return Err(Fault::Output);
+            }
+        }
+        Ok(())
+    }
+    fn run_stage(
+        &self,
+        stage_idx: usize,
+        text: &str,
+        chain_deadline: Instant,
+        cache: Option<&Arc<StageCache>>,
+    ) -> Result<String, Fault> {
+        let route = &self.routes[stage_idx];
+        if self.is_cancelled() {
+            return Err(Fault::Stopped);
+        }
+        if let Some(cache) = cache
+            && !route.is_sink()
+        {
+            let node_cache = cache.node_cache(route.node());
+            let mut cs = node_cache.state.lock().unwrap();
+            loop {
+                if self.is_cancelled() {
+                    return Err(Fault::Stopped);
+                }
+                if let Some(cached) = cs.results.get(text) {
+                    let result = cached.clone();
+                    drop(cs);
+                    // Re-verify this branch's full prefix authorization before accepting a cached result.
+                    let host_state = self.host.state.lock().unwrap();
+                    if let Some(fault) = self.prefix_fault(stage_idx, &host_state) {
+                        return Err(fault);
+                    }
+                    drop(host_state);
+                    for r in &self.routes[..=stage_idx] {
+                        r.entry()
+                            .permitted(&self.root)
+                            .map_err(|_| Fault::Permission)?;
+                    }
+                    return result;
+                }
+                if !cs.in_flight {
+                    cs.in_flight = true;
+                    break;
+                }
+                let host_state = self.host.state.lock().unwrap();
+                if let Some(fault) = self.prefix_fault(stage_idx, &host_state) {
+                    return Err(fault);
+                }
+                drop(host_state);
+                let remaining = chain_deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(Fault::Timeout);
+                }
+                let wait = remaining.min(Duration::from_millis(5));
+                cs = node_cache.ready.wait_timeout(cs, wait).unwrap().0;
+            }
+            drop(cs);
+            let mut guard = InFlightGuard {
+                cache: &node_cache,
+                completed: false,
+            };
+            let result = self.execute_stage(stage_idx, text, chain_deadline);
+            let mut cs = node_cache.state.lock().unwrap();
+            if !(matches!(result, Err(Fault::Stopped)) && self.is_cancelled()) {
+                cs.results.insert(text.to_owned(), result.clone());
+            }
+            cs.in_flight = false;
+            guard.completed = true;
+            node_cache.ready.notify_all();
+            return result;
+        }
+        self.execute_stage(stage_idx, text, chain_deadline)
+    }
+    fn execute_stage(
+        &self,
+        stage_idx: usize,
+        text: &str,
+        chain_deadline: Instant,
+    ) -> Result<String, Fault> {
+        let route = &self.routes[stage_idx];
+        let key = self.key_of(route);
+        if self.is_cancelled() {
+            return Err(Fault::Stopped);
+        }
         {
             let mut state = self.host.state.lock().unwrap();
-            if self.stopped(&state) {
-                return Err(Fault::Stopped);
+            if let Some(fault) = self.prefix_fault(stage_idx, &state) {
+                return Err(fault);
             }
-            if let Some(fault) = state.failures.get(&key) {
-                return Err(*fault);
+            if Instant::now() >= chain_deadline {
+                state.failures.insert(key, Fault::Timeout);
+                return Err(Fault::Timeout);
             }
-            if !state.busy.insert(key.1.clone()) {
+            if state.busy.contains_key(&key.1) {
                 state.failures.insert(key, Fault::Busy);
                 return Err(Fault::Busy);
             }
+            state.busy.insert(key.1.clone(), self.generation);
         }
-        let result = self.exchange(text);
+        let result = self.exchange(stage_idx, text, chain_deadline);
         #[cfg(test)]
         if let Some(hook) = &self.after_exchange {
             hook();
         }
         let mut state = self.host.state.lock().unwrap();
-        if self.stopped(&state) {
+        if state.busy.get(&key.1) == Some(&self.generation) {
+            state.busy.remove(&key.1);
+        }
+        if self.is_cancelled() {
             return Err(Fault::Stopped);
         }
-        state.busy.remove(&key.1);
+        if let Some(fault) = self.prefix_fault(stage_idx, &state) {
+            return Err(fault);
+        }
         if let Err(fault) = result {
             self.log.step(
                 "Final text plugin stopped",
                 Some(&serde_json::json!({
                     "plan": key.0,
                     "node": key.1,
-                    "plugin": self.route.entry().manifest.id,
-                    "declared_node": self.route.declared_node(),
+                    "plugin": route.entry().manifest.id,
+                    "declared_node": route.declared_node(),
                     "reason": format!("{fault:?}"),
                 })),
             );
@@ -380,22 +617,28 @@ impl Branch {
         }
         result
     }
-    fn exchange(&self, text: &str) -> Result<String, Fault> {
+    fn exchange(
+        &self,
+        stage_idx: usize,
+        text: &str,
+        chain_deadline: Instant,
+    ) -> Result<String, Fault> {
+        let route = &self.routes[stage_idx];
         if text.len() > LIMIT {
             return Err(Fault::Size);
         }
         let mut input = serde_json::to_vec(&RequestFrame {
             text,
-            node: self.route.declared_node(),
-            params: self.route.params(),
+            node: route.declared_node(),
+            params: route.params(),
         })
         .map_err(|_| Fault::Output)?;
         input.push(b'\n');
         if input.len() > LIMIT {
             return Err(Fault::Size);
         }
-        let work = self.route.work(&self.root, self.plan);
-        let entry = self.route.entry();
+        let work = route.work(&self.root, self.plan);
+        let entry = route.entry();
         let exe = entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
         let files_dir = entry
             .files_dir(&self.root)
@@ -436,18 +679,24 @@ impl Branch {
         if let Some(hook) = &self.before_spawn {
             hook();
         }
-        let key = self.key();
-        let deadline = Instant::now() + TIMEOUT;
+        let key = self.key_of(route);
+        let deadline = (Instant::now() + STAGE_TIMEOUT).min(chain_deadline);
         let (mut stdin, stdout) = {
             let mut s = self.host.state.lock().unwrap();
-            if self.stopped(&s) {
+            if self.is_cancelled() {
                 return Err(Fault::Stopped);
             }
-            if let Some(f) = s.failures.get(&key) {
-                return Err(*f);
+            if let Some(f) = self.prefix_fault(stage_idx, &s) {
+                return Err(f);
             }
-            // Serialize final admission with revocation. Never hold this lock over pipe I/O.
-            entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
+            if Instant::now() >= deadline {
+                return Err(Fault::Timeout);
+            }
+            // Serialize final admission for the entire chain prefix with revocation.
+            // Never hold this lock over pipe I/O.
+            for r in &self.routes[..=stage_idx] {
+                r.entry().permitted(&self.root).map_err(|_| Fault::Permission)?;
+            }
             if !exe.is_file() {
                 return Err(Fault::Permission);
             }
@@ -464,7 +713,8 @@ impl Branch {
                 let pipes = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 (child, pipes)
             };
-            s.children.insert(key.clone(), (self.route.clone(), child));
+            s.children
+                .insert(key.clone(), (self.generation, route.clone(), child));
             pipes
         };
         // Neither a blocked write nor a child holding stdout open can prevent stop.
@@ -503,11 +753,17 @@ impl Branch {
                     receive(message)?;
                     pending -= 1;
                 }
+                if self.is_cancelled() {
+                    return Err(Fault::Stopped);
+                }
                 let mut s = self.host.state.lock().unwrap();
                 if s.generation != self.generation {
                     return Err(Fault::Stopped);
                 }
-                let (_, child) = s.children.get_mut(&key).ok_or(Fault::Stopped)?;
+                let (owner_gen, _, child) = s.children.get_mut(&key).ok_or(Fault::Stopped)?;
+                if *owner_gen != self.generation {
+                    return Err(Fault::Stopped);
+                }
                 if let Some(status) = child.try_wait().map_err(|_| Fault::Exit)? {
                     // try_wait reaped the leader. Helpers may still own files in the group.
                     #[cfg(unix)]
@@ -537,13 +793,24 @@ impl Branch {
             if output.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
                 return Err(Fault::Output);
             }
-            let frame: ResponseFrame = serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+            let text_out = if route.is_sink() {
+                let _frame: SinkResponseFrame =
+                    serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+                String::new()
+            } else {
+                let frame: ResponseFrame =
+                    serde_json::from_slice(&output).map_err(|_| Fault::Output)?;
+                frame.text
+            };
             entry.permitted(&self.root).map_err(|_| Fault::Permission)?;
-            Ok(frame.text)
+            Ok(text_out)
         })();
         let mut s = self.host.state.lock().unwrap();
         if s.generation == self.generation
-            && let Some((_, mut child)) = s.children.remove(&key)
+            && s.children
+                .get(&key)
+                .is_some_and(|(owner_gen, _, _)| *owner_gen == self.generation)
+            && let Some((_, _, mut child)) = s.children.remove(&key)
         {
             terminate(&mut child)
         }

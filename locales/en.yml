@@ -5049,6 +5049,7 @@ node_graph:
         plugin_chatbox_first: "Turn on the VRChat chat node and confirm sending first."
         plugin_received: "Speech from others and text read from the screen can't go to VRChat."
         plugin_path_off: "Turn on the nodes and wires connected to the plugin."
+        plugin_chain_limit: "At most 4 plugins can be chained in series along one route. Remove an extra plugin from the chain."
         plugin_restart: "To run it again, select \"{{apply}}\"."
         plugin_crossing: "This workflow uses one plugin both where it receives speech from others or text from the screen and where it sends to VRChat. The working folders are separate, but ASTAROT can't stop a malicious plugin."
         plugin_crossing_card: "Used for receiving and VRChat"

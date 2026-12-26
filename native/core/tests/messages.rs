@@ -1913,3 +1913,216 @@ fn activating_workflow_with_different_tts_language_preset_pushes_feature_readine
     assert_eq!(restored["tts"], json!({ "ready": true }), "{restored}");
     ui.stop();
 }
+
+#[cfg(unix)]
+#[test]
+fn plugin_sink_runs_without_delaying_chatbox_and_serial_chatbox_chain_transforms_in_order() {
+    let run = start(json!({ "SEND_MESSAGE_TO_VRC": true }), None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let sink_out = dir.path().join("sink.log");
+    let sink_gate = dir.path().join("sink.go");
+    let manifest = json!({
+        "id": "org.example.stage3sink",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "stage3_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "step_a", "name": "Step A", "category": "transform", "kind": "text.final"},
+            {"id": "step_b", "name": "Step B", "category": "transform", "kind": "text.final"},
+            {"id": "slow_sink", "name": "Slow Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("stage3_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow_sink\"'; then\n  while [ ! -f '{}' ]; do /bin/sleep 0.02; done\n  printf '%s\\n' \"$line\" >> '{}'\n  printf '{{}}\\n'\n  exit 0\nfi\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"step_a\"'; then\n  printf '{{\"text\":\"A(%s)\"}}\\n' \"$text\"\nelse\n  printf '{{\"text\":\"B(%s)\"}}\\n' \"$text\"\nfi\n",
+            sink_gate.display(),
+            sink_out.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = core.default_project().duplicate("stage3-sink-and-serial".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let step_a = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let step_b = p.graph.add_node("core.plugin", [400, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [600, 0]).unwrap();
+    let sink = p.graph.add_node("core.plugin", [200, 180]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    entry.bind_node(&mut p, &step_a, Some("step_a")).unwrap();
+    entry.bind_node(&mut p, &step_b, Some("step_b")).unwrap();
+    entry.bind_node(&mut p, &sink, Some("slow_sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &step_a, "text").unwrap();
+    p.graph.connect_ports(&step_a, "text", &step_b, "text").unwrap();
+    p.graph.connect_ports(&step_b, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&chat, "text", &sink, "text").unwrap();
+    core.enable_plugin(&mut p, &step_a).unwrap();
+    core.enable_plugin(&mut p, &step_b).unwrap();
+    core.enable_plugin(&mut p, &sink).unwrap();
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "s3", "message": "hello"})));
+    // Chatbox receives the 2-stage serial output while the slow sink is still blocked on sink_gate.
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("B(A(hello))"));
+    assert!(!sink_out.exists(), "slow sink is still waiting while chatbox already sent");
+    std::fs::write(&sink_gate, "go").unwrap();
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    let logged = std::fs::read_to_string(&sink_out).unwrap();
+    assert!(logged.contains("\"hello\""), "sink received original final text: {logged}");
+    run.ui.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_upstream_plugin_deduplicates_across_fanout_and_cancels_sink_on_ocr_guard() {
+    let run = start(json!({ "SEND_MESSAGE_TO_VRC": true }), None);
+    let core = run.ui.backend.core().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let xform_calls = dir.path().join("xform-calls.log");
+    let sink1_log = dir.path().join("sink1.log");
+    let sink2_log = dir.path().join("sink2.log");
+    let ocr_sink_log = dir.path().join("ocr-sink.log");
+    let ocr_started = dir.path().join("ocr-started.flag");
+    let manifest = json!({
+        "id": "org.example.fanoutcancel",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "fanout_plugin",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+            {"id": "shared", "name": "Shared", "category": "transform", "kind": "text.final"},
+            {"id": "slow_ocr", "name": "Slow OCR", "category": "transform", "kind": "text.final"},
+            {"id": "sink1", "name": "Sink 1", "category": "sink", "kind": "text.sink"},
+            {"id": "sink2", "name": "Sink 2", "category": "sink", "kind": "text.sink"},
+            {"id": "ocr_sink", "name": "OCR Sink", "category": "sink", "kind": "text.sink"}
+        ]
+    });
+    std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("fanout_plugin"),
+        format!(
+            "#!/bin/sh\nline=$(/bin/cat)\ntext=$(printf '%s' \"$line\" | /bin/sed -n 's/.*\"text\":\"\\([^\"]*\\)\".*/\\1/p')\nif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"shared\"'; then\n  /bin/sleep 0.08\n  printf 'call\\n' >> '{}'\n  printf '{{\"text\":\"SHARED(%s)\"}}\\n' \"$text\"\nelif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"slow_ocr\"'; then\n  printf 'started\\n' > '{}'\n  /bin/sleep 0.4\n  printf '{{\"text\":\"OCR(%s)\"}}\\n' \"$text\"\nelif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"sink1\"'; then\n  printf '%s\\n' \"$text\" >> '{}'\n  printf '{{}}\\n'\nelif printf '%s' \"$line\" | /bin/grep -q '\"node\":\"sink2\"'; then\n  printf '%s\\n' \"$text\" >> '{}'\n  printf '{{}}\\n'\nelse\n  printf '%s\\n' \"$text\" >> '{}'\n  printf '{{}}\\n'\nfi\n",
+            xform_calls.display(),
+            ocr_started.display(),
+            sink1_log.display(),
+            sink2_log.display(),
+            ocr_sink_log.display(),
+        ),
+    )
+    .unwrap();
+    let entry = core
+        .install_plugin(&astarot_core::plugin::Candidate::read(dir.path()).unwrap(), None)
+        .unwrap()
+        .entry;
+
+    let mut p = core.default_project().duplicate("fanout-and-ocr-cancel".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let chat = p.graph.add_node("core.chat", [0, 0]).unwrap();
+    let shared = p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let cb = p.graph.add_node("core.chatbox", [450, 0]).unwrap();
+    let s1 = p.graph.add_node("core.plugin", [450, 120]).unwrap();
+    let s2 = p.graph.add_node("core.plugin", [450, 240]).unwrap();
+    let ocr = p.graph.add_node("core.ocr", [0, 360]).unwrap();
+    let slow_ocr = p.graph.add_node("core.plugin", [200, 360]).unwrap();
+    let ocr_sink = p.graph.add_node("core.plugin", [450, 360]).unwrap();
+    let cb_node = p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    cb_node.settings.insert("enabled".into(), json!(true));
+    entry.bind_node(&mut p, &shared, Some("shared")).unwrap();
+    entry.bind_node(&mut p, &s1, Some("sink1")).unwrap();
+    entry.bind_node(&mut p, &s2, Some("sink2")).unwrap();
+    entry.bind_node(&mut p, &slow_ocr, Some("slow_ocr")).unwrap();
+    entry.bind_node(&mut p, &ocr_sink, Some("ocr_sink")).unwrap();
+    p.graph.connect_ports(&chat, "text", &shared, "text").unwrap();
+    p.graph.connect_ports(&shared, "text", &cb, "text").unwrap();
+    p.graph.connect_ports(&shared, "text", &s1, "text").unwrap();
+    p.graph.connect_ports(&shared, "text", &s2, "text").unwrap();
+    p.graph.connect_ports(&ocr, "text", &slow_ocr, "text").unwrap();
+    p.graph.connect_ports(&slow_ocr, "text", &ocr_sink, "text").unwrap();
+    for nid in [&shared, &s1, &s2, &slow_ocr, &ocr_sink] {
+        core.enable_plugin(&mut p, nid).unwrap();
+    }
+    let p = core.save_project(p).unwrap();
+    assert!(core.select_project(p.clone(), core.delivery_epoch()));
+
+    // 1. Shared upstream P fans out to chatbox + sink1 + sink2: P runs ONCE with zero Fault::Busy.
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "fan1", "message": "hi"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("SHARED(hi)"));
+    assert_eq!(std::fs::read_to_string(&sink1_log).unwrap().trim(), "SHARED(hi)");
+    assert_eq!(std::fs::read_to_string(&sink2_log).unwrap().trim(), "SHARED(hi)");
+    let calls = std::fs::read_to_string(&xform_calls).unwrap();
+    assert_eq!(calls.lines().count(), 1, "shared upstream plugin must execute once per message: {calls}");
+    assert_eq!(core.plugin_fault(p.id, &shared), None);
+
+    // 1b. With a custom chatbox message prefix, chatbox formatting applies at the sink boundary
+    // so shared upstream P still executes ONCE for the message instead of running twice.
+    let mut format_parts = core.config().read_json(astarot_core::config::keys::SEND_MESSAGE_FORMAT_PARTS);
+    format_parts["message"]["prefix"] = json!(">");
+    core.config().set("SEND_MESSAGE_FORMAT_PARTS", format_parts).unwrap();
+    let _ = std::fs::remove_file(&xform_calls);
+    let _ = std::fs::remove_file(&sink1_log);
+    let _ = std::fs::remove_file(&sink2_log);
+    let mark = run.ui.send("/run/send_message_box", Some(json!({"id": "fan2", "message": "prefixed"})));
+    let reply = run.ui.wait_endpoint(mark, "/run/send_message_box");
+    assert_eq!(reply["result"]["output_failures"], Value::Null, "{reply}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some(">SHARED(prefixed)"));
+    assert_eq!(std::fs::read_to_string(&sink1_log).unwrap().trim(), "SHARED(prefixed)");
+    assert_eq!(std::fs::read_to_string(&sink2_log).unwrap().trim(), "SHARED(prefixed)");
+    let calls = std::fs::read_to_string(&xform_calls).unwrap();
+    assert_eq!(
+        calls.lines().count(),
+        1,
+        "shared upstream plugin must still execute once when chatbox prefix is configured: {calls}"
+    );
+    assert_eq!(core.plugin_fault(p.id, &shared), None);
+
+    // 2. Cancelling an OCR message mid-flight aborts the sink chain without running ocr_sink or faulting.
+    core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
+    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let alive_guard = std::sync::Arc::clone(&alive);
+    let ocr_core = core.clone();
+    let deliver = std::thread::spawn(move || {
+        ocr_core.deliver_transcription(
+            Source::Ocr,
+            heard("screen text", "English"),
+            Some(std::sync::Arc::new(move || {
+                alive_guard.load(std::sync::atomic::Ordering::Acquire)
+            })),
+        );
+    });
+    let wait_deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !ocr_started.exists() && std::time::Instant::now() < wait_deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ocr_started.exists(), "slow_ocr started");
+    alive.store(false, std::sync::atomic::Ordering::Release);
+    deliver.join().unwrap();
+    assert!(!ocr_sink_log.exists(), "cancelled OCR message must not invoke downstream sink");
+    assert_eq!(core.plugin_fault(p.id, &slow_ocr), None);
+    assert_eq!(core.plugin_fault(p.id, &ocr_sink), None);
+    run.ui.stop();
+}
