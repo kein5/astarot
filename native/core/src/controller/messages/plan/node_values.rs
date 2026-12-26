@@ -19,7 +19,7 @@
 //!   ([`FreeGraph::translation_of`]). Each source can go through another one.
 
 use super::Project;
-use super::free_graph::{FreeGraph, GraphNode, ports_for_kind};
+use super::free_graph::{FreeGraph, GraphNode, ports_for_node};
 use super::runtimes::{RECOGNITION_KINDS, SPEECH, SPEECH_KINDS, SettingsEngines, feature_of, is_recognition, runtime_of};
 use crate::config::{EngineVoices, TABS};
 use crate::voice_settings::DirectSettings;
@@ -326,7 +326,7 @@ impl GraphNode {
 impl FreeGraph {
     /// Whether every side of the node with ports has an enabled wire to an enabled node.
     fn wired(&self, node: &GraphNode) -> bool {
-        let (inputs, outputs) = ports_for_kind(&node.kind);
+        let (inputs, outputs) = ports_for_node(node);
         let joined = |own: usize, other: usize| {
             self.edges.iter().any(|edge| {
                 let ends = [&edge.from[0], &edge.to[0]];
