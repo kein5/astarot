@@ -17,23 +17,79 @@ use std::{
 pub const MAX_PROGRAM_BYTES: u64 = 8 << 20;
 pub const MAX_PACKAGE_BYTES: u64 = 32 << 20;
 pub const MAX_BUNDLED_FILES: usize = 64;
+pub const MAX_ACTIONS: usize = 16;
 const MAX: u64 = MAX_PROGRAM_BYTES;
 const MAX_NODES: usize = 32;
 const MAX_NODE_NAME_CHARS: usize = 64;
 const MAX_NODE_DESC_CHARS: usize = 200;
+const MAX_ACTION_LABEL_CHARS: usize = 48;
+const MAX_ACTION_DESC_CHARS: usize = 160;
 const MAX_FILE_PATH_CHARS: usize = 256;
 const EXAMPLE: &str = "org.astarot.prefix";
-/// In a copy's folder, the SHA-256 of the program (and, for protocol 2, its declared nodes and
-/// bundled files manifest) that the user allowed.
+/// Core lifecycle event topics an `event.sink` plugin node may subscribe to (ADR-034).
+pub const CORE_EVENT_TOPICS: &[&str] = &[
+    "speech.start",
+    "speech.end",
+    "vrchat.mute_change",
+    "vrchat.avatar_change",
+    "workflow.applied",
+];
+/// In a copy's folder, the SHA-256 of the program (and, for protocol 2/3, its declared nodes,
+/// bundled files, capabilities and actions manifests) that the user allowed.
 const ALLOWED: &str = "allowed";
-/// In a protocol 2 copy's folder, the declared nodes list stored apart from `registry.json`
+/// In a protocol 2/3 copy's folder, the declared nodes list stored apart from `registry.json`
 /// so older versions can still read `registry.json` without failing on unknown fields.
 const NODES_FILE: &str = "nodes.json";
-/// In a protocol 2 copy's folder with bundled data files, the declared files manifest stored apart
+/// In a protocol 2/3 copy's folder with bundled data files, the declared files manifest stored apart
 /// from `registry.json`.
 const FILES_MANIFEST: &str = "files.json";
+/// In a protocol 3 copy's folder, the declared capability list stored apart from `registry.json`.
+const CAPABILITIES_FILE: &str = "capabilities.json";
+/// In a protocol 3 copy's folder, the declared safe UI actions stored apart from `registry.json`.
+const ACTIONS_FILE: &str = "actions.json";
 /// Subdirectory inside a copy's folder holding installed bundled data files.
 pub(crate) const FILES_DIR: &str = "files";
+
+/// Explicit capability declared by a `protocol: 3` plugin manifest (ADR-034).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginCapability {
+    /// Long-lived stdio NDJSON process kept running while the workflow is applied.
+    Resident,
+    /// Actively generates receiver-side text entering the workflow graph (`text.input`).
+    Input,
+    /// Emits or subscribes to workflow and lifecycle events (`event.source` / `event.sink`).
+    Event,
+    /// Declares bounded, parameterless safe actions callable from desktop and VR UI.
+    Actions,
+    /// Declares outbound or local network communication beyond local file processing.
+    Network,
+}
+
+impl PluginCapability {
+    /// Canonical wire name used in `plugin.json` and permission digests.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Resident => "resident",
+            Self::Input => "input",
+            Self::Event => "event",
+            Self::Actions => "actions",
+            Self::Network => "network",
+        }
+    }
+}
+
+/// One bounded, parameterless safe action declared by a `protocol: 3` resident plugin (ADR-034, Issue #2793).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredAction {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub vr_menu: bool,
+}
 
 /// One bundled data file declared by a `protocol: 2` plugin manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,13 +174,14 @@ impl From<PackageError> for io::Error {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeCategoryTag {
+    Input,
     Transform,
     Sink,
     #[default]
     Extension,
 }
 
-/// One node declared by a `protocol: 2` plugin manifest.
+/// One node declared by a `protocol: 2` or `protocol: 3` plugin manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredNode {
@@ -137,12 +194,37 @@ pub struct DeclaredNode {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<ParamSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
 }
 
 impl DeclaredNode {
     /// Whether this declared node is an output-only sink (`kind: "text.sink"`).
     pub fn is_sink(&self) -> bool {
         self.kind == "text.sink"
+    }
+    /// Whether this declared node is an active receiver-side text input (`kind: "text.input"`).
+    pub fn is_input(&self) -> bool {
+        self.kind == "text.input"
+    }
+    /// Whether this declared node emits `PortKind::Event` frames (`kind: "event.source"`).
+    pub fn is_event_source(&self) -> bool {
+        self.kind == "event.source"
+    }
+    /// Whether this declared node consumes `PortKind::Event` frames (`kind: "event.sink"`).
+    pub fn is_event_sink(&self) -> bool {
+        self.kind == "event.sink"
+    }
+    /// The `settings.pluginRole` value written onto a bound `core.plugin` graph node (`None` for
+    /// standard `text.final` transform nodes to preserve 0.10.0 compatibility).
+    pub fn plugin_role(&self) -> Option<&'static str> {
+        match self.kind.as_str() {
+            "text.sink" => Some("sink"),
+            "text.input" => Some("input"),
+            "event.source" => Some("event_source"),
+            "event.sink" => Some("event_sink"),
+            _ => None,
+        }
     }
 }
 
@@ -163,6 +245,10 @@ pub struct Manifest {
     pub nodes: Vec<DeclaredNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<DeclaredFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<PluginCapability>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<DeclaredAction>,
 }
 
 /// The 0.10.0-compatible `registry.json` manifest shape (no `nodes` field).
@@ -195,7 +281,13 @@ impl From<&Manifest> for StoredManifest {
 }
 
 impl StoredManifest {
-    fn into_manifest(self, nodes: Vec<DeclaredNode>, files: Vec<DeclaredFile>) -> Manifest {
+    fn into_manifest(
+        self,
+        nodes: Vec<DeclaredNode>,
+        files: Vec<DeclaredFile>,
+        capabilities: Vec<PluginCapability>,
+        actions: Vec<DeclaredAction>,
+    ) -> Manifest {
         Manifest {
             id: self.id,
             version: self.version,
@@ -208,6 +300,8 @@ impl StoredManifest {
             program_sha256: None,
             nodes,
             files,
+            capabilities,
+            actions,
         }
     }
 }
@@ -328,7 +422,7 @@ impl Candidate {
             }
         }
         let mut files = BTreeMap::new();
-        if m.protocol == 2 {
+        if matches!(m.protocol, 2 | 3) {
             let mut allowed_files = BTreeSet::new();
             allowed_files.insert("plugin.json".to_owned());
             allowed_files.insert(m.program.clone());
@@ -456,8 +550,11 @@ impl Candidate {
                         },
                     },
                 ],
+                events: Vec::new(),
             }],
             files: Vec::new(),
+            capabilities: Vec::new(),
+            actions: Vec::new(),
         };
         let program = include_bytes!(concat!(env!("OUT_DIR"), "/sample.bin"));
         Self::new(manifest, program.to_vec(), BTreeMap::new())
@@ -537,6 +634,8 @@ fn valid_bundled_path(path: &str, program: &str) -> bool {
         || lower == "plugin.exe"
         || lower == NODES_FILE
         || lower == FILES_MANIFEST
+        || lower == CAPABILITIES_FILE
+        || lower == ACTIONS_FILE
         || lower == ALLOWED
         || lower == "work"
         || lower.starts_with("work/")
@@ -699,17 +798,29 @@ fn read_bundled_file(
 }
 
 impl Manifest {
-    /// Checks the 8 base fields shared by protocol 1 and protocol 2.
+    /// Checks the 8 base fields shared by protocol 1, 2 and 3.
     fn check_base(&self) -> io::Result<()> {
-        let valid_kind = self.kind == "text.final"
-            || (self.protocol == 2 && self.kind == "text.sink");
+        let valid_kind = match self.protocol {
+            1 => self.kind == "text.final",
+            2 => matches!(self.kind.as_str(), "text.final" | "text.sink"),
+            3 => matches!(
+                self.kind.as_str(),
+                "text.final"
+                    | "text.sink"
+                    | "text.input"
+                    | "event.source"
+                    | "event.sink"
+                    | "resident"
+            ),
+            _ => false,
+        };
         if ![&self.id, &self.version, &self.program, &self.license]
             .into_iter()
             .all(|s| token(s))
             || self.os != std::env::consts::OS
             || self.arch != std::env::consts::ARCH
             || !valid_kind
-            || !matches!(self.protocol, 1 | 2)
+            || !matches!(self.protocol, 1 | 2 | 3)
             || (cfg!(windows) && !self.program.to_ascii_lowercase().ends_with(".exe"))
         {
             return Err(InvalidData.into());
@@ -740,8 +851,18 @@ impl Manifest {
                         "protocol 1 manifests must not declare bundled files".into(),
                     ));
                 }
+                if !self.capabilities.is_empty() || !self.actions.is_empty() {
+                    return Err(PackageError::InvalidManifest(
+                        "protocol 1 manifests must not declare capabilities or actions".into(),
+                    ));
+                }
             }
-            2 => {
+            2 | 3 => {
+                if self.protocol == 2 && (!self.capabilities.is_empty() || !self.actions.is_empty()) {
+                    return Err(PackageError::InvalidManifest(
+                        "protocol 2 manifests must not declare capabilities or actions".into(),
+                    ));
+                }
                 if let Some(expected) = &self.program_sha256
                     && !is_lower_hex_sha256(expected)
                 {
@@ -751,19 +872,87 @@ impl Manifest {
                 }
                 if !(1..=MAX_NODES).contains(&self.nodes.len()) {
                     return Err(PackageError::InvalidManifest(format!(
-                        "protocol 2 manifests must declare between 1 and {MAX_NODES} nodes"
+                        "protocol {} manifests must declare between 1 and {MAX_NODES} nodes",
+                        self.protocol
                     )));
                 }
+                let mut seen_caps = BTreeSet::new();
+                for &cap in &self.capabilities {
+                    if !seen_caps.insert(cap) {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "duplicate capability '{}'",
+                            cap.as_str()
+                        )));
+                    }
+                }
+                let has_resident = seen_caps.contains(&PluginCapability::Resident);
+                let has_input = seen_caps.contains(&PluginCapability::Input);
+                let has_event = seen_caps.contains(&PluginCapability::Event);
+                let has_actions = seen_caps.contains(&PluginCapability::Actions);
+
+                if self.protocol == 3 && self.kind == "resident" && !has_resident {
+                    return Err(PackageError::InvalidManifest(
+                        "manifest kind 'resident' requires the 'resident' capability".into(),
+                    ));
+                }
+
                 let mut seen = BTreeSet::new();
                 for node in &self.nodes {
+                    let valid_node_kind = if self.protocol == 2 {
+                        matches!(node.kind.as_str(), "text.final" | "text.sink")
+                    } else {
+                        matches!(
+                            node.kind.as_str(),
+                            "text.final" | "text.sink" | "text.input" | "event.source" | "event.sink"
+                        )
+                    };
                     if !token(&node.id)
                         || !seen.insert(node.id.as_str())
                         || !plain_text(&node.name, MAX_NODE_NAME_CHARS, false)
                         || !plain_text(&node.description, MAX_NODE_DESC_CHARS, true)
-                        || !matches!(node.kind.as_str(), "text.final" | "text.sink")
+                        || !valid_node_kind
                     {
                         return Err(PackageError::InvalidManifest(format!(
                             "invalid declared node '{}'",
+                            node.id
+                        )));
+                    }
+                    if self.protocol == 2 && node.category == NodeCategoryTag::Input {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "protocol 2 node '{}' cannot use input category",
+                            node.id
+                        )));
+                    }
+                    if !node.events.is_empty() {
+                        if self.protocol != 3 || !node.is_event_sink() {
+                            return Err(PackageError::InvalidManifest(format!(
+                                "node '{}' cannot declare event subscriptions",
+                                node.id
+                            )));
+                        }
+                        let mut seen_topics = BTreeSet::new();
+                        for topic in &node.events {
+                            if !CORE_EVENT_TOPICS.contains(&topic.as_str())
+                                || !seen_topics.insert(topic.as_str())
+                            {
+                                return Err(PackageError::InvalidManifest(format!(
+                                    "invalid or duplicate event subscription '{}' on node '{}'",
+                                    topic, node.id
+                                )));
+                            }
+                        }
+                    }
+                    if node.is_input() && (!has_resident || !has_input) {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "input node '{}' requires 'resident' and 'input' capabilities",
+                            node.id
+                        )));
+                    }
+                    if (node.is_event_source() || node.is_event_sink())
+                        && (!has_resident || !has_event)
+                    {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "event node '{}' requires 'resident' and 'event' capabilities",
                             node.id
                         )));
                     }
@@ -773,6 +962,32 @@ impl Manifest {
                             node.id
                         ))
                     })?;
+                }
+                if !self.actions.is_empty() {
+                    if !has_resident || !has_actions {
+                        return Err(PackageError::InvalidManifest(
+                            "declaring actions requires 'resident' and 'actions' capabilities"
+                                .into(),
+                        ));
+                    }
+                    if self.actions.len() > MAX_ACTIONS {
+                        return Err(PackageError::InvalidManifest(format!(
+                            "at most {MAX_ACTIONS} actions may be declared"
+                        )));
+                    }
+                    let mut seen_actions = BTreeSet::new();
+                    for action in &self.actions {
+                        if !token(&action.id)
+                            || !seen_actions.insert(action.id.as_str())
+                            || !plain_text(&action.label, MAX_ACTION_LABEL_CHARS, false)
+                            || !plain_text(&action.description, MAX_ACTION_DESC_CHARS, true)
+                        {
+                            return Err(PackageError::InvalidManifest(format!(
+                                "invalid declared action '{}'",
+                                action.id
+                            )));
+                        }
+                    }
                 }
                 if self.files.len() > MAX_BUNDLED_FILES {
                     return Err(PackageError::InvalidManifest(format!(
@@ -829,10 +1044,32 @@ impl Manifest {
         self.check_detailed().map_err(io::Error::from)
     }
 
+    /// Whether this manifest declares resident stdio execution (`protocol: 3` + `resident`).
+    pub fn is_resident(&self) -> bool {
+        self.protocol == 3 && self.capabilities.contains(&PluginCapability::Resident)
+    }
+
+    /// Whether this manifest declares `cap`.
+    pub fn has_capability(&self, cap: PluginCapability) -> bool {
+        self.capabilities.contains(&cap)
+    }
+
+    /// The set of Stage 4 capabilities that must be explicitly acknowledged at registration.
+    pub fn required_capabilities(&self) -> BTreeSet<PluginCapability> {
+        self.capabilities.iter().copied().collect()
+    }
+
     /// Finds a declared node by its ID (always `None` for protocol 1).
     pub fn declared_node(&self, id: &str) -> Option<&DeclaredNode> {
-        (self.protocol == 2)
+        matches!(self.protocol, 2 | 3)
             .then(|| self.nodes.iter().find(|n| n.id == id))
+            .flatten()
+    }
+
+    /// Finds a declared safe action by its ID (always `None` before protocol 3).
+    pub fn declared_action(&self, id: &str) -> Option<&DeclaredAction> {
+        (self.protocol == 3)
+            .then(|| self.actions.iter().find(|a| a.id == id))
             .flatten()
     }
 }
@@ -919,21 +1156,53 @@ fn read_files_manifest(dir: &Path) -> io::Result<(Vec<u8>, Vec<DeclaredFile>)> {
     Ok((bytes, files))
 }
 
+fn read_capabilities_file(dir: &Path) -> io::Result<(Vec<u8>, Vec<PluginCapability>)> {
+    let bytes = read(&dir.join(CAPABILITIES_FILE))?;
+    if bytes.len() as u64 > project_file::LIMIT {
+        return Err(InvalidData.into());
+    }
+    let caps: Vec<PluginCapability> =
+        serde_json::from_slice(&bytes).map_err(|e| io::Error::new(InvalidData, e))?;
+    Ok((bytes, caps))
+}
+
+fn read_actions_file(dir: &Path) -> io::Result<(Vec<u8>, Vec<DeclaredAction>)> {
+    let bytes = read(&dir.join(ACTIONS_FILE))?;
+    if bytes.len() as u64 > project_file::LIMIT {
+        return Err(InvalidData.into());
+    }
+    let actions: Vec<DeclaredAction> =
+        serde_json::from_slice(&bytes).map_err(|e| io::Error::new(InvalidData, e))?;
+    Ok((bytes, actions))
+}
+
 fn hydrate(root: &Path, stored: StoredEntry) -> Entry {
-    let (nodes, files) = if stored.manifest.protocol == 2 {
+    let (nodes, files, capabilities, actions) = if matches!(stored.manifest.protocol, 2 | 3) {
         match installation_dir(root, &stored.installation) {
             Ok(dir) => {
                 let nodes = read_nodes_file(&dir).map(|(_, n)| n).unwrap_or_default();
                 let files = read_files_manifest(&dir).map(|(_, f)| f).unwrap_or_default();
-                (nodes, files)
+                let (capabilities, actions) = if stored.manifest.protocol == 3 {
+                    (
+                        read_capabilities_file(&dir)
+                            .map(|(_, c)| c)
+                            .unwrap_or_default(),
+                        read_actions_file(&dir).map(|(_, a)| a).unwrap_or_default(),
+                    )
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                (nodes, files, capabilities, actions)
             }
-            Err(_) => (Vec::new(), Vec::new()),
+            Err(_) => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
         }
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
     Entry {
-        manifest: stored.manifest.into_manifest(nodes, files),
+        manifest: stored
+            .manifest
+            .into_manifest(nodes, files, capabilities, actions),
         sha256: stored.sha256,
         installation: stored.installation,
     }
@@ -951,27 +1220,77 @@ impl Entry {
         Ok(Some(self.dir(root)?.join(FILES_DIR)))
     }
     fn allowed_token(&self, dir: &Path) -> io::Result<String> {
-        if self.manifest.protocol == 2 {
-            let (nodes_bytes, nodes) = read_nodes_file(dir)?;
-            if nodes != self.manifest.nodes {
-                return Err(InvalidData.into());
-            }
-            if !self.manifest.files.is_empty() {
-                let (files_bytes, files) = read_files_manifest(dir)?;
-                if files != self.manifest.files {
+        match self.manifest.protocol {
+            3 => {
+                let (nodes_bytes, nodes) = read_nodes_file(dir)?;
+                if nodes != self.manifest.nodes {
                     return Err(InvalidData.into());
                 }
+                let files_digest = if !self.manifest.files.is_empty() {
+                    let (files_bytes, files) = read_files_manifest(dir)?;
+                    if files != self.manifest.files {
+                        return Err(InvalidData.into());
+                    }
+                    digest(&files_bytes)
+                } else {
+                    "-".to_owned()
+                };
+                let caps_digest = if !self.manifest.capabilities.is_empty() {
+                    let (caps_bytes, caps) = read_capabilities_file(dir)?;
+                    if caps != self.manifest.capabilities {
+                        return Err(InvalidData.into());
+                    }
+                    digest(&caps_bytes)
+                } else {
+                    "-".to_owned()
+                };
+                let actions_digest = if !self.manifest.actions.is_empty() {
+                    let (actions_bytes, actions) = read_actions_file(dir)?;
+                    if actions != self.manifest.actions {
+                        return Err(InvalidData.into());
+                    }
+                    digest(&actions_bytes)
+                } else {
+                    "-".to_owned()
+                };
+                let caps_names = self
+                    .manifest
+                    .required_capabilities()
+                    .into_iter()
+                    .map(PluginCapability::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",");
                 Ok(format!(
-                    "{}\n{}\n{}",
+                    "v3\n{}\n{}\n{}\n{}\n{}\n{}",
                     self.sha256,
                     digest(&nodes_bytes),
-                    digest(&files_bytes)
+                    files_digest,
+                    caps_digest,
+                    actions_digest,
+                    caps_names
                 ))
-            } else {
-                Ok(format!("{}\n{}", self.sha256, digest(&nodes_bytes)))
             }
-        } else {
-            Ok(self.sha256.clone())
+            2 => {
+                let (nodes_bytes, nodes) = read_nodes_file(dir)?;
+                if nodes != self.manifest.nodes {
+                    return Err(InvalidData.into());
+                }
+                if !self.manifest.files.is_empty() {
+                    let (files_bytes, files) = read_files_manifest(dir)?;
+                    if files != self.manifest.files {
+                        return Err(InvalidData.into());
+                    }
+                    Ok(format!(
+                        "{}\n{}\n{}",
+                        self.sha256,
+                        digest(&nodes_bytes),
+                        digest(&files_bytes)
+                    ))
+                } else {
+                    Ok(format!("{}\n{}", self.sha256, digest(&nodes_bytes)))
+                }
+            }
+            _ => Ok(self.sha256.clone()),
         }
     }
     pub(super) fn verify(&self, root: &Path) -> io::Result<PathBuf> {
@@ -983,7 +1302,7 @@ impl Entry {
         if digest(&exe_bytes) != self.sha256 {
             return Err(InvalidData.into());
         }
-        if self.manifest.protocol == 2 {
+        if matches!(self.manifest.protocol, 2 | 3) {
             let (_, nodes) = read_nodes_file(&dir)?;
             if nodes != self.manifest.nodes {
                 return Err(InvalidData.into());
@@ -1021,6 +1340,34 @@ impl Entry {
                     }
                 }
             }
+            let caps_path = dir.join(CAPABILITIES_FILE);
+            let actions_path = dir.join(ACTIONS_FILE);
+            if self.manifest.protocol == 3 {
+                if self.manifest.capabilities.is_empty() {
+                    if caps_path.symlink_metadata().is_ok() {
+                        return Err(InvalidData.into());
+                    }
+                } else {
+                    let (_, caps) = read_capabilities_file(&dir)?;
+                    if caps != self.manifest.capabilities {
+                        return Err(InvalidData.into());
+                    }
+                }
+                if self.manifest.actions.is_empty() {
+                    if actions_path.symlink_metadata().is_ok() {
+                        return Err(InvalidData.into());
+                    }
+                } else {
+                    let (_, actions) = read_actions_file(&dir)?;
+                    if actions != self.manifest.actions {
+                        return Err(InvalidData.into());
+                    }
+                }
+            } else if caps_path.symlink_metadata().is_ok()
+                || actions_path.symlink_metadata().is_ok()
+            {
+                return Err(InvalidData.into());
+            }
         }
         Ok(exe)
     }
@@ -1048,8 +1395,16 @@ impl Entry {
             Err(PermissionDenied.into())
         }
     }
-    /// Records that the user allowed this copy.
-    pub(super) fn allow(&self, root: &Path) -> io::Result<()> {
+    /// Records that the user allowed this copy after acknowledging every declared capability
+    /// (ADR-034, Decision 4).
+    pub(super) fn allow_with_consent(
+        &self,
+        root: &Path,
+        acknowledged: &BTreeSet<PluginCapability>,
+    ) -> io::Result<()> {
+        if !self.manifest.required_capabilities().is_subset(acknowledged) {
+            return Err(PermissionDenied.into());
+        }
         self.verify(root)?;
         let dir = self.dir(root)?;
         let token = self.allowed_token(&dir)?;
@@ -1069,7 +1424,7 @@ fn active(mut index: Index) -> Index {
             && entry
                 .manifest
                 .clone()
-                .into_manifest(Vec::new(), Vec::new())
+                .into_manifest(Vec::new(), Vec::new(), Vec::new(), Vec::new())
                 .check_base()
                 .is_ok()
     });
@@ -1111,23 +1466,37 @@ pub struct Installation {
     pub entry: Entry,
     pub cleanup_error: Option<io::ErrorKind>,
 }
+#[cfg(test)]
 pub(super) fn install(
     root: &Path,
     program: &Candidate,
     replace: Option<&Entry>,
     host: &super::Host,
 ) -> io::Result<Installation> {
-    install_with_cleanup(root, program, replace, host, remove_copy)
+    install_with_consent(root, program, replace, &BTreeSet::new(), host)
+}
+pub(super) fn install_with_consent(
+    root: &Path,
+    program: &Candidate,
+    replace: Option<&Entry>,
+    acknowledged: &BTreeSet<PluginCapability>,
+    host: &super::Host,
+) -> io::Result<Installation> {
+    install_with_cleanup(root, program, replace, acknowledged, host, remove_copy)
 }
 fn install_with_cleanup(
     root: &Path,
     program: &Candidate,
     replace: Option<&Entry>,
+    acknowledged: &BTreeSet<PluginCapability>,
     host: &super::Host,
     cleanup: impl FnOnce(&Path, &Entry) -> io::Result<()>,
 ) -> io::Result<Installation> {
     let mut manifest = program.manifest.clone();
     manifest.check()?;
+    if !manifest.required_capabilities().is_subset(acknowledged) {
+        return Err(PermissionDenied.into());
+    }
     // `Entry.sha256` records the canonical executable digest; clear the optional manifest input
     // field so `Installation.entry` matches `hydrate()` when `entries()` reloads `registry.json`.
     manifest.program_sha256 = None;
@@ -1171,7 +1540,7 @@ fn install_with_cleanup(
         file.write_all(&program.program)?;
         file.sync_all()?;
         drop(file);
-        if entry.manifest.protocol == 2 {
+        if matches!(entry.manifest.protocol, 2 | 3) {
             let nodes_bytes = serde_json::to_vec(&entry.manifest.nodes)?;
             if nodes_bytes.len() as u64 > project_file::LIMIT {
                 return Err(InvalidData.into());
@@ -1215,8 +1584,28 @@ fn install_with_cleanup(
                     f.sync_all()?;
                 }
             }
+            if entry.manifest.protocol == 3 {
+                if !entry.manifest.capabilities.is_empty() {
+                    let caps_bytes = serde_json::to_vec(&entry.manifest.capabilities)?;
+                    if caps_bytes.len() as u64 > project_file::LIMIT {
+                        return Err(InvalidData.into());
+                    }
+                    let mut caps_file = fs::File::create(dir.join(CAPABILITIES_FILE))?;
+                    caps_file.write_all(&caps_bytes)?;
+                    caps_file.sync_all()?;
+                }
+                if !entry.manifest.actions.is_empty() {
+                    let actions_bytes = serde_json::to_vec(&entry.manifest.actions)?;
+                    if actions_bytes.len() as u64 > project_file::LIMIT {
+                        return Err(InvalidData.into());
+                    }
+                    let mut actions_file = fs::File::create(dir.join(ACTIONS_FILE))?;
+                    actions_file.write_all(&actions_bytes)?;
+                    actions_file.sync_all()?;
+                }
+            }
         }
-        entry.allow(root)?;
+        entry.allow_with_consent(root, acknowledged)?;
         index.insert(entry.manifest.id.clone(), StoredEntry::from(&entry));
         save(&path, old.as_ref(), &index)
     })();
@@ -1289,7 +1678,7 @@ mod tests {
         let host = Host::default();
         let root = dir.path();
         let old = install(root, &Candidate::example(), None, &host).unwrap().entry;
-        let installed = install_with_cleanup(root, &Candidate::example(), Some(&old), &host, |_, _| {
+        let installed = install_with_cleanup(root, &Candidate::example(), Some(&old), &BTreeSet::new(), &host, |_, _| {
             Err(io::ErrorKind::PermissionDenied.into())
         })
         .unwrap();
@@ -1309,7 +1698,7 @@ mod tests {
         let old = install(&root, &Candidate::example(), None, &host).unwrap().entry;
         let path = old.dir(&root).unwrap();
         fs::create_dir(path.join("work")).unwrap();
-        let result = install_with_cleanup(&root, &Candidate::example(), Some(&old), &host, |_, _| {
+        let result = install_with_cleanup(&root, &Candidate::example(), Some(&old), &BTreeSet::new(), &host, |_, _| {
             fs::remove_file(path.join("plugin.exe"))?;
             Err(io::ErrorKind::PermissionDenied.into())
         });
@@ -1337,7 +1726,7 @@ mod tests {
         fs::create_dir(path.join("work")).unwrap();
         fs::write(path.join("work/old"), "fixture").unwrap();
         let mut interrupted = None;
-        let new = install_with_cleanup(&root, &Candidate::example(), Some(&old), &host, |root, _| {
+        let new = install_with_cleanup(&root, &Candidate::example(), Some(&old), &BTreeSet::new(), &host, |root, _| {
             interrupted = Some(fs::read(root.join("registry.json"))?);
             Ok(())
         })
@@ -1654,5 +2043,160 @@ mod tests {
         fs::remove_dir_all(install_dir.join(FILES_DIR)).unwrap();
         let reloaded = list(&root).unwrap().remove(0);
         assert_eq!(reloaded.permitted(&root).unwrap_err().kind(), PermissionDenied);
+    }
+
+    #[test]
+    fn v3_manifest_capabilities_actions_consent_and_tamper_detection() {
+        let src = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let root = store.path().join("plugins");
+        let host = Host::default();
+        let prog = if cfg!(windows) { "resident.exe" } else { "resident" };
+        fs::write(src.path().join(prog), b"#!/bin/sh\nexit 0\n").unwrap();
+        let manifest = serde_json::json!({
+            "id": "org.example.stage4",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 3,
+            "kind": "resident",
+            "capabilities": ["resident", "input", "event", "actions", "network"],
+            "nodes": [
+                {
+                    "id": "stream_in",
+                    "name": "Stream Chat",
+                    "description": "Emits stream messages as receiver-side text.",
+                    "category": "input",
+                    "kind": "text.input"
+                },
+                {
+                    "id": "ev_src",
+                    "name": "Timer Events",
+                    "kind": "event.source"
+                },
+                {
+                    "id": "ev_sink",
+                    "name": "Overlay Notifier",
+                    "kind": "event.sink",
+                    "events": ["speech.start", "vrchat.mute_change"]
+                }
+            ],
+            "actions": [
+                {
+                    "id": "reload",
+                    "label": "Reload rules",
+                    "description": "Reloads filter rules.",
+                    "vr_menu": true
+                }
+            ]
+        });
+        fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+
+        let candidate = Candidate::validate_folder(src.path()).unwrap();
+        assert!(candidate.manifest.is_resident());
+        assert_eq!(candidate.manifest.capabilities.len(), 5);
+        assert_eq!(candidate.manifest.actions.len(), 1);
+        assert!(candidate.manifest.actions[0].vr_menu);
+
+        // Installing without acknowledging declared capabilities is refused.
+        assert_eq!(
+            install(&root, &candidate, None, &host).unwrap_err().kind(),
+            PermissionDenied
+        );
+        let partial = BTreeSet::from([PluginCapability::Resident, PluginCapability::Input]);
+        assert_eq!(
+            install_with_consent(&root, &candidate, None, &partial, &host)
+                .unwrap_err()
+                .kind(),
+            PermissionDenied
+        );
+
+        // Acknowledging every declared capability succeeds.
+        let all_caps = candidate.manifest.required_capabilities();
+        let entry = install_with_consent(&root, &candidate, None, &all_caps, &host)
+            .unwrap()
+            .entry;
+        assert!(entry.permitted(&root).is_ok());
+
+        // registry.json keeps the 0.10.0-compatible StoredManifest shape.
+        let reg_raw = fs::read_to_string(root.join("registry.json")).unwrap();
+        assert!(!reg_raw.contains("capabilities"));
+        assert!(!reg_raw.contains("vr_menu"));
+
+        // Hydrating from disk restores capabilities, nodes, and actions.
+        let listed = list(&root).unwrap();
+        assert_eq!(listed, [entry.clone()]);
+
+        // Tampering with capabilities.json or actions.json invalidates permission.
+        let dir = entry.dir(&root).unwrap();
+        let orig_caps = fs::read(dir.join(CAPABILITIES_FILE)).unwrap();
+        fs::write(dir.join(CAPABILITIES_FILE), b"[\"resident\"]").unwrap();
+        assert_eq!(entry.permitted(&root).unwrap_err().kind(), NotFound);
+        let reloaded = list(&root).unwrap().remove(0);
+        assert_eq!(reloaded.permitted(&root).unwrap_err().kind(), InvalidData);
+        fs::write(dir.join(CAPABILITIES_FILE), &orig_caps).unwrap();
+        assert!(entry.permitted(&root).is_ok());
+
+        let orig_actions = fs::read(dir.join(ACTIONS_FILE)).unwrap();
+        fs::write(
+            dir.join(ACTIONS_FILE),
+            b"[{\"id\":\"reload\",\"label\":\"Tampered\",\"vr_menu\":true}]",
+        )
+        .unwrap();
+        assert_eq!(entry.permitted(&root).unwrap_err().kind(), NotFound);
+        let reloaded = list(&root).unwrap().remove(0);
+        assert_eq!(reloaded.permitted(&root).unwrap_err().kind(), PermissionDenied);
+        fs::write(dir.join(ACTIONS_FILE), &orig_actions).unwrap();
+        assert!(entry.permitted(&root).is_ok());
+    }
+
+    #[test]
+    fn v3_manifest_rejects_undeclared_capabilities_and_v2_rejects_stage4_fields() {
+        let prog = if cfg!(windows) { "p.exe" } else { "p" };
+        let make = |val: serde_json::Value| -> Result<Candidate, PackageError> {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("plugin.json"), val.to_string()).unwrap();
+            fs::write(dir.path().join(prog), b"#!/bin/sh\nexit 0\n").unwrap();
+            Candidate::validate_folder(dir.path())
+        };
+
+        // text.input without input capability is refused.
+        assert!(make(serde_json::json!({
+            "id": "org.example.bad1", "version": "1", "license": "MIT",
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+            "program": prog, "protocol": 3, "kind": "resident",
+            "capabilities": ["resident"],
+            "nodes": [{"id": "in", "name": "In", "kind": "text.input"}]
+        })).is_err());
+
+        // event.sink with unknown core event topic is refused.
+        assert!(make(serde_json::json!({
+            "id": "org.example.bad2", "version": "1", "license": "MIT",
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+            "program": prog, "protocol": 3, "kind": "resident",
+            "capabilities": ["resident", "event"],
+            "nodes": [{"id": "ev", "name": "Ev", "kind": "event.sink", "events": ["unknown.topic"]}]
+        })).is_err());
+
+        // actions without actions capability is refused.
+        assert!(make(serde_json::json!({
+            "id": "org.example.bad3", "version": "1", "license": "MIT",
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+            "program": prog, "protocol": 3, "kind": "resident",
+            "capabilities": ["resident"],
+            "nodes": [{"id": "t", "name": "T", "kind": "text.final"}],
+            "actions": [{"id": "a", "label": "Run"}]
+        })).is_err());
+
+        // protocol 2 rejects Stage 4 capabilities and node kinds.
+        assert!(make(serde_json::json!({
+            "id": "org.example.bad4", "version": "1", "license": "MIT",
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+            "program": prog, "protocol": 2, "kind": "text.final",
+            "capabilities": ["resident"],
+            "nodes": [{"id": "t", "name": "T", "kind": "text.final"}]
+        })).is_err());
     }
 }

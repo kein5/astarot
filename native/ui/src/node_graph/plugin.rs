@@ -143,6 +143,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
         Refusal::Received => t::PLUGIN_RECEIVED,
         Refusal::Off => t::PLUGIN_PATH_OFF,
         Refusal::ChainLimit => t::PLUGIN_CHAIN_LIMIT,
+        Refusal::Capability => t::PLUGIN_CHANGED,
     }
 }
 impl Panel {

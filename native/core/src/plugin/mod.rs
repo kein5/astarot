@@ -11,11 +11,17 @@ pub use archive::{
 };
 pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
 pub use registry::{
-    Candidate, DeclaredFile, DeclaredNode, Entry, Installation, MAX_BUNDLED_FILES,
-    MAX_PACKAGE_BYTES, MAX_PROGRAM_BYTES, Manifest, NodeCategoryTag, PackageError,
+    CORE_EVENT_TOPICS, Candidate, DeclaredAction, DeclaredFile, DeclaredNode, Entry, Installation,
+    MAX_ACTIONS, MAX_BUNDLED_FILES, MAX_PACKAGE_BYTES, MAX_PROGRAM_BYTES, Manifest,
+    NodeCategoryTag, PackageError, PluginCapability,
 };
 pub(crate) use route::Route;
-use std::{collections::HashMap, io, path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    io,
+    path::PathBuf,
+    time::Duration,
+};
 pub use text_runner::Fault;
 pub(crate) use text_runner::{Branch, Host, StageCache};
 
@@ -33,6 +39,8 @@ pub struct PluginResourceSummary {
     pub total_nodes: usize,
     /// Enabled `core.plugin` nodes with a valid route in the workflow.
     pub active_nodes: usize,
+    /// Enabled resident `protocol: 3` plugin nodes in the workflow (ADR-034).
+    pub resident_nodes: usize,
     /// Longest serial plugin chain depth in the workflow.
     pub max_serial_depth: usize,
     /// Hard upper bound on serial plugin stages along one route ([`MAX_SERIAL_STAGES`]).
@@ -50,6 +58,7 @@ impl Default for PluginResourceSummary {
         Self {
             total_nodes: 0,
             active_nodes: 0,
+            resident_nodes: 0,
             max_serial_depth: 0,
             serial_stage_limit: MAX_SERIAL_STAGES,
             stage_timeout_ms: STAGE_TIMEOUT.as_millis() as u64,
@@ -69,10 +78,16 @@ impl Project {
             .filter(|n| n.kind == "core.plugin")
             .count();
         let active_nodes = self.graph.plugin_routes().count();
+        let resident_nodes = self
+            .graph
+            .plugin_routes()
+            .filter(|r| r.is_resident())
+            .count();
         let max_serial_depth = self.graph.max_plugin_chain_depth();
         PluginResourceSummary {
             total_nodes,
             active_nodes,
+            resident_nodes,
             max_serial_depth,
             ..PluginResourceSummary::default()
         }
@@ -129,6 +144,8 @@ pub enum Refusal {
     Off,
     /// More than [`MAX_SERIAL_STAGES`] plugins are chained in series along one route (ADR-032).
     ChainLimit,
+    /// The node requires a Stage 4 capability not declared by its manifest (ADR-034).
+    Capability,
 }
 
 impl Core {
@@ -139,20 +156,44 @@ impl Core {
         let _edit = self.plugins.registry.lock().unwrap();
         registry::list(&self.plugin_root())
     }
-    /// Registers a program that the user was shown and allowed. The permission is for this copy
-    /// of it, at every node and with every destination (ADR-023).
+    /// Registers a program that the user was shown and allowed. Refuses `protocol: 3` plugins that
+    /// declare Stage 4 capabilities unless acknowledged via [`Self::install_plugin_with_consent`].
     pub fn install_plugin(
         &self,
         program: &Candidate,
         replace: Option<&Entry>,
     ) -> io::Result<Installation> {
+        self.install_plugin_with_consent(program, replace, &BTreeSet::new())
+    }
+    /// Registers a program after the user explicitly acknowledged every declared Stage 4 capability
+    /// (ADR-034, Decision 4). Refuses with `PermissionDenied` if any required capability is missing.
+    pub fn install_plugin_with_consent(
+        &self,
+        program: &Candidate,
+        replace: Option<&Entry>,
+        acknowledged: &BTreeSet<PluginCapability>,
+    ) -> io::Result<Installation> {
         let _edit = self.plugins.registry.lock().unwrap();
-        registry::install(&self.plugin_root(), program, replace, &self.plugins)
+        registry::install_with_consent(
+            &self.plugin_root(),
+            program,
+            replace,
+            acknowledged,
+            &self.plugins,
+        )
     }
     /// The user's permission for a program registered before registering asked for it.
     pub fn allow_plugin(&self, entry: &Entry) -> io::Result<()> {
+        self.allow_plugin_with_consent(entry, &BTreeSet::new())
+    }
+    /// Records permission for an existing copy after acknowledging every declared Stage 4 capability.
+    pub fn allow_plugin_with_consent(
+        &self,
+        entry: &Entry,
+        acknowledged: &BTreeSet<PluginCapability>,
+    ) -> io::Result<()> {
         let _edit = self.plugins.registry.lock().unwrap();
-        entry.allow(&self.plugin_root())
+        entry.allow_with_consent(&self.plugin_root(), acknowledged)
     }
     /// Whether a registered program can run on this device.
     pub fn check_plugin(&self, entry: &Entry) -> Result<(), Refusal> {
