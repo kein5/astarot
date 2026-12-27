@@ -2,13 +2,7 @@
   <img src="docs/brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: node-based speech and translation">
 </p>
 
-<h1 align="center">
-  <a name="astarot"></a>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/astarot/logo-horizontal-dark.png">
-    <img src="docs/brand/astarot/logo-horizontal-light.png" width="600" alt="ASTAROT: Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit">
-  </picture>
-</h1>
+<h1 align="center"><a name="astarot"></a>ASTAROT</h1>
 
 <p align="center">
   <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
