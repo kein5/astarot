@@ -4,7 +4,7 @@
 
 ASTAROT puts captions, text to speech and chat reading into one app, so that people who find hearing, speaking or reading hard can still hold a conversation in VRChat. This page lists the help the app gives, how the app itself tries to be easy to use, and what it cannot do yet.
 
-This page describes 0.9.0, the current stable version. What is marked "(beta)" is only in the 0.10.0 beta.
+This page describes 0.11.0, the current stable version.
 
 If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://github.com/kein5/astarot/blob/v0.8.0/ACCESSIBILITY.md). It describes 0.7.0 and marks what was planned for 0.8.0. The main window and some features of 0.8.0 are different from those of 0.9.0.
 
@@ -14,22 +14,22 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 - **Captions in VR.** Captions appear inside SteamVR. "Show captions (single line)" shows what other people say, from the game's audio. "Show captions (multiple lines)" also shows your own words and the text that chat reading found. You can change where the captions appear (the headset or either hand), their size, how long they stay and how see-through they are.
 - **Captions on a stream.** The OBS browser source shows the same lines in OBS. Turn it on under Settings → Advanced.
-- **Captions on the desktop.** "Show captions on the desktop" shows what your microphone heard, with its translation, above other windows, including VRChat played without a headset. Clicks pass through to the window below. Other people's words do not appear there (see [Known limitations](#known-limitations)).
+- **Captions on the desktop.** "Show captions on the desktop" shows the words that the active workflow connects to its captions, with their translation, above other windows, including VRChat played without a headset. While no workflow is on, it shows what Listening hears and Chat reading reads. Clicks pass through to the window below.
 - **Telling speakers apart.** With a diarization model, the captions from the game's audio carry a letter for each voice (A, B, …).
-- **Not implemented: notes for sounds.** Notes such as [applause] for sounds that are not speech ([#386](https://github.com/kein5/astarot/issues/386)). No version of the app has this yet.
+- **Notes for sounds (experimental).** Turn on sound events under Settings → Experimental to add notes such as [Applause], knocks and chimes for sounds that are not speech while Listening is on ([#386](https://github.com/kein5/astarot/issues/386)).
 
 ### Speaking
 
 - **Text to speech (TTS).** The app reads aloud the text you type and the translation of what you said into the microphone. To let people in VRChat hear it, the voice goes through a virtual microphone (a virtual audio cable). On Windows the app cannot create one, so it has to be installed separately.
 - **Typing a message.** Type in the control panel, which opens from the tray icon, or in Quick Chat, a small window that a hotkey opens over the game. On Windows and on Linux with X11 the hotkey is Ctrl+Shift+Q, unless you had set another one.
 - **Voice changer (RVC).** Your voice is changed into the voice of the model you choose. It has its own switch, separate from text to speech.
-- **Stop and mute.** Speech can be stopped, and the app's voice muted, from the control panel, from Settings or with a hotkey.
-- **Saved phrases (experimental).** Turn on "Saved phrases" under Settings → Experimental, then save up to 8 phrases and send and read aloud each one with its own hotkey. A phrase can play a sound file you prepared (WAV) instead of being read aloud.
-- **Checking recognized lines before they are sent (beta).** With "Check recognized lines before sending" under Settings → Speech recognition (ASR), what the microphone recognizes waits in the message box of the control panel, so that you can correct a misheard line or leave it out.
+- **Stop and mute.** You can mute the app's voice or stop all running activity from the control panel, and stop speech or mute from Settings, the tray menu or a hotkey.
+- **Saved phrases (experimental).** Turn on "Saved phrases" under Settings → Experimental, then save up to 8 phrases and send and read aloud each one with its own hotkey. A phrase can play a sound file you prepared (WAV) or a recording of the phrase instead of being read aloud.
+- **Checking recognized lines before they are sent.** With "Check recognized lines before sending" under Settings → Speech recognition (ASR), what the microphone recognizes waits in the message box of the control panel, so that you can correct a misheard line or leave it out.
 
 ### Seeing
 
-- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, translates it, and shows it in the captions in VR (multiple lines) and in the OBS browser source, at the size you choose. It does not read this text aloud.
+- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, translates it, and shows it in the captions in VR (multiple lines), in desktop captions and in the OBS browser source, at the size you choose. It does not read this text aloud.
 - **Text size and font.**
   - The app's windows: the UI size (40% to 200%) and the font, under Settings → Appearance.
   - Captions on the desktop: the text size and how dark the background is.
@@ -49,10 +49,10 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
   - Move with Tab. The focused control gets a ring in the color of the theme.
   - Sliders move with the arrow keys, Home and End. Page Up and Page Down do nothing.
   - On a closed option list, Up and Down change the setting at once. Press Enter or Space to see the choices first, and Esc to close them.
-  - In the beta, the main window opens on the graph of your workflows. You can connect, resize, duplicate and delete nodes with the keyboard as well as with the mouse. Renaming a node needs the mouse, and so does placing a new node unless the window is 620 px wide or narrower.
-- **Hotkeys.** Under Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, stop speech, mute, and turn translation, voice recognition, TTS and the voice changer on or off. Only Quick Chat has a key at first.
-  - Hotkeys pause while the Hotkeys or Saved phrases page is open. In the beta they pause only while the window with that page has the focus.
-  - On Linux with Wayland, hotkeys work only in the beta, and only if your desktop supports them.
+  - The main window opens on the graph of your workflows. You can connect, resize, duplicate and delete nodes with the keyboard as well as with the mouse. Renaming a node needs the mouse, and so does placing a new node unless the window is 620 px wide or narrower.
+- **Hotkeys.** Under Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, stop speech, stop mic input, listening, translation and speech together, stop all, mute, switch translation languages or presets, control Talk AI, and turn translation, voice recognition, TTS and the voice changer on or off. Only Quick Chat has a key at first.
+  - Hotkeys pause while the window showing the Hotkeys or Saved phrases page has focus.
+  - On Linux with Wayland, hotkeys work if your desktop supports the GlobalShortcuts portal.
 - **Screen readers.** The app tells the operating system the names and states of its controls, and announces its status messages. Using the app from start to finish with a screen reader has not been checked.
 - **Contrast.** Light text on a dark background. Tests check that the text colors of every theme reach a contrast of at least 4.5:1, the WCAG AA level for normal text. They do not check every screen.
 - **Reduced motion.** When the operating system asks for less motion (on Windows, "Animation effects" turned off), the app stops its animations.
@@ -60,11 +60,8 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 ## Known limitations
 
-- **Other people's words are not in the captions on the desktop.** Those captions show only what your own microphone heard, in 0.9.0 and in the beta. What other people say appears in the captions in VR and in the OBS browser source.
-- There is no list of earlier messages on the desktop. A line is gone when its caption disappears.
 - Screen readers cannot read what the app shows in VR (the captions and the VR UI). It is sent to SteamVR as images.
-- The VR UI of 0.9.0 shows the latest caption of your own voice and has no switches. In the beta after 0.10.0-beta.2, you can turn workflows on and off in VR instead. Opening its panel takes a controller in each hand. You cannot type in VR.
-- In 0.9.0, leave "Check recognized lines before sending" off. A line it holds back does not appear in the message box, so you cannot send it.
+- In VR, the left-wrist launcher and panel let you turn workflows on and off, view the log, resources and notices, trigger plugin actions and press Stop all. Opening the panel takes a controller in each hand, and you cannot type in VR.
 - How accurate the captions and chat reading are depends on the microphone, the noise around you, how you speak, the language, and the engine and model you choose. Mistakes happen. Check anything important with the other person.
 - There is no light or high-contrast theme, and the app does not follow the operating system's high-contrast (forced colors) mode.
 - There is no switch in the app to reduce motion. The app follows the operating system's setting.
@@ -82,7 +79,7 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめたアプリです。聞くことや話すこと、文字を読むことに困りごとがある人もVRChatで会話できるようにします。この文書には、アプリが提供する支援と、アプリ自体の使いやすさへの配慮と、まだできないことを書きます。
 
-この文書は今の正式版の0.9.0について書いています。「（ベータ）」と付けたものは0.10.0のベータ版だけにあります。
+この文書は今の正式版の0.11.0について書いています。
 
 0.8.0を使っている場合は、[0.8.0を公開したときのこの文書](https://github.com/kein5/astarot/blob/v0.8.0/ACCESSIBILITY.md#アクセシビリティ日本語)を見てください。0.7.0について書いたもので、0.8.0の機能は予定として載っています。0.8.0は、メイン画面と一部の機能が0.9.0と違います。
 
@@ -92,22 +89,22 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 - VRの字幕：SteamVRの中に字幕を出します。「字幕（一行）を表示する」ではゲームの音声から認識した相手の発言が出ます。「字幕（複数行）を表示する」では自分の発言とチャット読み取りで読んだ文も出ます。出す位置（ヘッドセットか左右の手）、大きさ、表示時間、透明度を変えられます。
 - 配信の字幕：OBSブラウザソースで、同じ文をOBSに出せます。「設定」→「高度な設定」でオンにします。
-- デスクトップの字幕：「デスクトップに字幕を表示する」をオンにすると、マイクで認識した文とその訳文を、ほかのウィンドウの上に重ねて出します。ヘッドセットを使わないVRChatの画面にも出ます。クリックは字幕を通り抜けて下のウィンドウに届きます。この字幕に相手の発言は出ません（[既知の制限](#既知の制限)）。
+- デスクトップの字幕：「デスクトップに字幕を表示する」をオンにすると、実行中のワークフローが字幕につないでいる文とその訳文を、ほかのウィンドウの上に重ねて出します。ワークフローがオフの間は、聞き取りとチャット読み取りの文を出します。ヘッドセットを使わないVRChatの画面にも出ます。クリックは字幕を通り抜けて下のウィンドウに届きます。
 - 声の区別：話者分離のモデルを使うと、ゲームの音声の字幕に声ごとの印（A、B…）が付きます。
-- 音の注記（未実施）：話し声でない音に、[拍手]のような注記を字幕で付ける機能です（[#386](https://github.com/kein5/astarot/issues/386)）。どの版にもまだありません。
+- 音の注記（実験的機能）：「設定」→「実験的機能」でオンにすると、聞き取りがオンの間に話し声でない音に[拍手]やノック、チャイムなどの注記を字幕で付けられます（[#386](https://github.com/kein5/astarot/issues/386)）。
 
 #### 話すことの支援
 
 - テキスト読み上げ（TTS）：入力した文と、マイクで話した内容の訳文を読み上げます。VRChatの相手に届けるには、声を仮想マイク（仮想ケーブル）に通します。Windowsではアプリが仮想マイクを作れないので、別に入れる必要があります。
 - 文の入力：トレイのアイコンから開くコントロールパネルか、入力の小窓（Quick Chat）で文を送ります。小窓はゲームの上にホットキーで開く小さなウィンドウです。キーはWindowsとX11のLinuxではCtrl+Shift+Qです。前から別のキーを設定していたときは、そのキーのままです。
 - ボイスチェンジャー（RVC）：自分の声を選んだモデルの声に変えて届けます。読み上げとは別のスイッチでオンとオフを切り替えます。
-- 停止とミュート：読み上げの停止とアプリの音声のミュートは、コントロールパネル、設定画面、ホットキーのどれからでもできます。
-- 定型文（実験的機能）：「設定」→「実験的機能」で「定型文」をオンにすると、登録しておいた8つまでの文を、それぞれのホットキーで送って読み上げます。読み上げの代わりに、用意した音声ファイル（WAV）を流すこともできます。
-- 認識した文を送る前に確かめる（ベータ）：「設定」→「音声認識（ASR）」の「認識した文を送る前に確かめる」をオンにすると、マイクで認識した文は送られずに、コントロールパネルの入力欄に入ります。聞き違えた文は送る前に直すか、送らずにおけます。
+- 停止とミュート：コントロールパネルからすべて停止とアプリの音声のミュートができ、設定画面、トレイメニュー、ホットキーから読み上げの停止とミュートができます。
+- 定型文（実験的機能）：「設定」→「実験的機能」で「定型文」をオンにすると、登録しておいた8つまでの文を、それぞれのホットキーで送って読み上げます。読み上げの代わりに、用意した音声ファイル（WAV）や録音した声を流すこともできます。
+- 認識した文を送る前に確かめる：「設定」→「音声認識（ASR）」の「認識した文を送る前に確かめる」をオンにすると、マイクで認識した文は送られずに、コントロールパネルの入力欄に入ります。聞き違えた文は送る前に直すか、送らずにおけます。
 
 #### 見えの支援
 
-- チャット読み取り（OCR）：VRChatのチャットの吹き出しの文字を読み取り、翻訳して、VRの字幕（複数行）とOBSブラウザソースに出します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げはできません。
+- チャット読み取り（OCR）：VRChatのチャットの吹き出しの文字を読み取り、翻訳して、VRの字幕（複数行）、デスクトップの字幕、OBSブラウザソースに出します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げはできません。
 - 文字の大きさと書体
   - アプリのウィンドウ：「設定」→「デザイン」で、UIサイズ（40〜200%）と使用フォントを選べます。
   - デスクトップの字幕：文字の大きさと、背景の濃さを変えられます。
@@ -127,10 +124,10 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
   - Tabで移動します。フォーカスのある部品には、テーマの色の枠が付きます。
   - スライダーは矢印キーとHome、Endで動きます。Page UpとPage Downでは動きません。
   - 閉じた選択欄で上下の矢印キーを押すと、すぐに設定が変わります。先に候補を見るにはEnterかスペースで開きます。Escで閉じます。
-  - ベータ版のメイン画面には、ワークフローのグラフが出ます。ノードの接続、大きさの変更、複製、削除は、マウスでもキーボードでもできます。名前の変更にはマウスが要ります。新しいノードを置くときも、ウィンドウの幅が620pxより広ければマウスが要ります。
-- ホットキー：キーは「設定」→「ホットキー」で割り当てます。割り当てられるのは、ウィンドウの表示と非表示、小窓、読み上げの停止、ミュートと、翻訳・音声認識・TTS・ボイスチェンジャーのオンとオフです。最初からキーがあるのは小窓だけです。
-  - 「ホットキー」か「定型文」のページを開いている間は、ホットキーは一時停止します。ベータ版で一時停止するのは、そのページのウィンドウにフォーカスがある間だけです。
-  - WaylandのLinuxでホットキーを使えるのはベータ版だけです。デスクトップがホットキーの登録に対応している必要があります。
+  - メイン画面には、ワークフローのグラフが出ます。ノードの接続、大きさの変更、複製、削除は、マウスでもキーボードでもできます。名前の変更にはマウスが要ります。新しいノードを置くときも、ウィンドウの幅が620pxより広ければマウスが要ります。
+- ホットキー：キーは「設定」→「ホットキー」で割り当てます。割り当てられるのは、ウィンドウの表示と非表示、小窓、読み上げの停止、マイク入力・聞き取り・翻訳・読み上げの一括停止、すべて停止、ミュート、翻訳言語やプリセットの切り替え、おしゃべりAIの操作と、翻訳・音声認識・TTS・ボイスチェンジャーのオンとオフです。最初からキーがあるのは小窓だけです。
+  - 「ホットキー」か「定型文」のページを表示しているウィンドウにフォーカスがある間、ホットキーは一時停止します。
+  - WaylandのLinuxでは、デスクトップがGlobalShortcutsポータルに対応していればホットキーを使えます。
 - スクリーンリーダー：部品の名前と状態をOSに伝え、状態の知らせを読み上げの対象にしています。スクリーンリーダーで最初から最後まで操作できるかは、まだ確かめていません。
 - コントラスト：暗い背景に明るい文字の配色です。どのテーマでも、文字の色のコントラスト比が4.5:1以上（WCAGのAAの基準）あることを、テストで確かめています。すべての画面を確かめたわけではありません。
 - 動きを減らす：OSで動きを減らす設定にすると（Windowsでは「アニメーション効果」をオフ）、アプリのアニメーションが止まります。
@@ -138,11 +135,8 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 ### 既知の制限
 
-- デスクトップの字幕に相手の発言は出ません。0.9.0でもベータ版でも、出るのは自分のマイクで認識した文だけです。相手の発言はVRの字幕とOBSブラウザソースに出ます。
-- デスクトップで過去の発言の一覧は見られません。字幕が消えた文は読み返せません。
 - VRの中の表示（字幕とVR UI）は、スクリーンリーダーでは読めません。SteamVRに画像として渡しているためです。
-- 0.9.0のVR UIに出るのは自分の声の最新の字幕で、スイッチはありません。0.10.0-beta.2の次のベータ版では、代わりにVRの中でワークフローをオンやオフにできます。パネルを開くには、両手にコントローラーが要ります。VRの中で文は入力できません。
-- 0.9.0では、「認識した文を送る前に確かめる」をオフのままにしてください。オンにすると、止めた文が入力欄に入らないので、送れません。
+- VRでは左手首のランチャーとパネルから、ワークフローのオンとオフ、ログ・リソース・通知の確認、プラグインのアクション、すべて停止を使えます。パネルを開くには両手にコントローラーが要ります。VRの中で文は入力できません。
 - 字幕とチャット読み取りの精度は、マイク、周りの音、話し方、言語、選んだエンジンとモデルで変わります。誤りが出ることがあります。大事な内容は相手に確かめてください。
 - 明るいテーマとハイコントラストのテーマはありません。OSのハイコントラスト（強制カラー）の表示にも対応していません。
 - 動きを減らすスイッチはアプリの中にはありません。OSの設定に従います。
