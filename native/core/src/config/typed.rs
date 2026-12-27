@@ -588,7 +588,7 @@ groups! {
         /// `x`, `y`, `width` and `height` as parts of the window.
         capture_region: CaptureRegion = OCR_CAPTURE_REGION,
         /// The same in the headset's view.
-        vr_capture_region: Value = OCR_VR_CAPTURE_REGION,
+        vr_capture_region: CaptureRegion = OCR_VR_CAPTURE_REGION,
         chatbox_filter: bool = OCR_CHATBOX_FILTER,
         use_chatbox_detector: bool = OCR_USE_CHATBOX_DETECTOR,
         /// The screen cast portal's token for the window chosen last (Linux).
@@ -1165,20 +1165,21 @@ mod tests {
     fn typed_capture_region_writes_keep_the_same_config_file_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());
-        let key = keys::OCR_CAPTURE_REGION;
-        for region in [
-            config.read_json(key),
-            json!({"x": 0, "y": -0.0, "width": 1, "height": 0.1256789}),
-            json!({"x": 0.98, "y": 0.25, "width": 0.0199995, "height": 0.7500005}),
-        ] {
-            config.write_json(key, region.clone()).unwrap();
-            config.save_now();
-            let before = std::fs::read(config.path()).unwrap();
-            let typed = config.read(key);
-            assert_eq!(typed.to_stored().to_string(), region.to_string());
-            config.write(key, typed).unwrap();
-            config.save_now();
-            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        for key in [keys::OCR_CAPTURE_REGION, keys::OCR_VR_CAPTURE_REGION] {
+            for region in [
+                config.read_json(key),
+                json!({"x": 0, "y": -0.0, "width": 1, "height": 0.1256789}),
+                json!({"x": 0.98, "y": 0.25, "width": 0.0199995, "height": 0.7500005}),
+            ] {
+                config.write_json(key, region.clone()).unwrap();
+                config.save_now();
+                let before = std::fs::read(config.path()).unwrap();
+                let typed = config.read(key);
+                assert_eq!(typed.to_stored().to_string(), region.to_string());
+                config.write(key, typed).unwrap();
+                config.save_now();
+                assert_eq!(std::fs::read(config.path()).unwrap(), before);
+            }
         }
         config.close();
     }
