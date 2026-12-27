@@ -120,6 +120,7 @@ impl std::fmt::Debug for PluginsPage {
 impl Default for PluginsPage {
     fn default() -> Self {
         Self {
+            media: HashMap::new(),
             state: ListState::default(),
             generation: 0,
             loading: None,
