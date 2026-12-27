@@ -3842,6 +3842,11 @@ fn drag_saved_workflow_keeps_default_pinned_and_does_not_apply() {
     assert!(core.running_workflow().is_none());
     run.shutdown();
 }
+
+// Expected layout at 100% in logical pixels. The icon column stays centered when the list opens.
+const WINDOW_MARGIN: f64 = 12.;
+const RAIL_WIDTH: f64 = 54.;
+
 /// What stands in the sidebar: the role, the name and the place of every part of it.
 fn sidebar_parts(ctx: &Context, right: f64) -> Vec<(Role, String, [i64; 4])> {
     let place = |r: cpui::accesskit::Rect| [r.x0, r.y0, r.x1, r.y1].map(|v| (v * 10.).round() as i64);
@@ -3875,8 +3880,8 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
         core.save_project(core.default_project().duplicate(name.into())).unwrap();
     }
     let (resources, settings) = (ng::sidebar::RESOURCES, ng::sidebar::SETTINGS);
-    // The widths of the sidebar: 274, 246 and the rail of icons.
-    for (width, height, right) in [(1280., 720., 286.), (870., 654., 258.), (640., 480., 83.)] {
+    for (width, height, sidebar_width) in [(1280., 720., 262.), (870., 654., 234.), (640., 480., RAIL_WIDTH)] {
+        let right = WINDOW_MARGIN + sidebar_width;
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
@@ -3949,7 +3954,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
         let bounds = tree.nodes.iter().find_map(|(_, n)| (n.role() == Role::Button && n.label() == Some(name)).then(|| n.bounds()).flatten());
         let r = bounds.unwrap_or_else(|| panic!("{at}: no {name}"));
         // The icon of a button with its name stands in the middle of the rail.
-        let x = if r.width() > 200. { 47. } else { (r.x0 + r.x1) / 2. };
+        let x = if r.width() > 200. { WINDOW_MARGIN + RAIL_WIDTH / 2. } else { (r.x0 + r.x1) / 2. };
         let y = (r.y0 + r.y1) / 2.;
         // The arrow of the heading stands in the rounded end of the ground under the pointer.
         let end = name == ng::sidebar::FOLD_LIST.to_string();
@@ -5219,7 +5224,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
             // The 12 px window margin is separate from the inset over the button, and its middle is
             // that of the rail, also with the list open.
             let (inset, side) = if scale == 200 { (16., 40.) } else { (12., 36.) };
-            assert_eq!((fold.x0, fold.y0), (12. + (70. - side) / 2., 12. + inset));
+            assert_eq!((fold.x0, fold.y0), (WINDOW_MARGIN + (RAIL_WIDTH - side) / 2., WINDOW_MARGIN + inset));
             assert_eq!((fold.width(), fold.height()), (side, side));
             pointer.get_or_insert(((fold.x0 + 12.) as f32, (fold.y0 + 12.) as f32));
             // Folding takes the names of the pages away and leaves their icons in place.
