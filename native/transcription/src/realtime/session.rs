@@ -359,6 +359,7 @@ impl std::fmt::Debug for AuthKey {
 /// A single-use session. Clone it to share.
 #[derive(Clone)]
 pub struct Session {
+    sounds: Option<crate::sound_events::Observer>,
     preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
     auth_key: Option<AuthKey>,
@@ -493,6 +494,7 @@ impl Session {
     /// Odd values send silence. A new capture also starts with an empty frame builder.
     pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
+            sounds: None,
             preview: None,
             caption_worker: None,
             auth_key: None,
@@ -533,6 +535,14 @@ impl Session {
     /// Optional `Authorization: Bearer` key sent when opening `/v1/realtime` on an external server.
     pub fn with_auth_key(mut self, auth_key: Option<AuthKey>) -> Self {
         self.auth_key = auth_key.filter(|key| !key.as_str().trim().is_empty());
+        self
+    }
+
+    /// Observe game audio on the stream worker before speech gating.
+    pub fn with_sound_events(mut self, observer: crate::sound_events::Observer) -> Self {
+        if self.source() == Source::Speaker {
+            self.sounds = Some(observer);
+        }
         self
     }
 
@@ -1055,6 +1065,7 @@ impl Session {
             // After unmute discard the tail of an utterance that is still audible.
             // Wait for a quiet block before letting a fresh utterance through.
             let mut awaiting_silence = self.inner.boundary.awaiting_silence(boundary);
+            let mut sounds = crate::sound_events::Detector::default();
             let mut resampler = Resampler::new(48000, RATE);
             let mut pending_since: HashMap<String, Instant> = HashMap::new();
             let mut sent = Sent::default();
@@ -1096,6 +1107,9 @@ impl Session {
                 for (frame, heard) in frames {
                     if heard.elapsed() > self.inner.options.limits.audio_age {
                         return Err(Failure::late("stale_capture"));
+                    }
+                    if let Some(observer) = &self.sounds {
+                        sounds.feed(observer, &frame, 48000, 1);
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {

@@ -4766,7 +4766,8 @@
         "talk_ai_conversation": false,
         "talk_ai_proxy": false,
         "avatar_parameters": false,
-        "external_cli_translation": false
+        "external_cli_translation": false,
+        "sound_events": false
       }
     },
     {

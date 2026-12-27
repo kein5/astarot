@@ -2155,7 +2155,16 @@ impl Core {
             // Announce the replacement before reading any events from that connection.
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
         };
-        let session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        if source == Source::Speaker {
+            let weak = Arc::downgrade(self);
+            session = session.with_sound_events(self.sound_observer(Arc::new(move || {
+                weak.upgrade().is_some_and(|core| {
+                    let state = core.realtime().state();
+                    !state.closed && state.requested[i] && state.generation[i] == generation
+                })
+            })));
+        }
         let session = match &speaker_app {
             Some(app) => session.with_speaker_app(app.clone()),
             None => session,
@@ -2459,6 +2468,50 @@ impl Core {
     fn caption_allowed(&self, source: Source, state: &str, snapshot: &CaptionView) -> bool {
         state != "partial" || (snapshot.partial_log_epoch == Some(self.partial_log_epoch())
             && self.output_route(spec(source).caption_route()).on)
+    }
+
+    pub(super) fn sound_observer(self: &Arc<Self>, current: super::messages::Guard) -> astarot_transcription::sound_events::Observer {
+        use astarot_i18n::keys::config_page::experimental_features::items::sound_events as labels;
+        use astarot_transcription::sound_events::{Observer, Sound};
+
+        let weak = Arc::downgrade(self);
+        let enabled = weak.clone();
+        Observer {
+            enabled: Arc::new(move || enabled.upgrade().is_some_and(|core| core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events"))),
+            show: Arc::new(move |sound| {
+                let Some(core) = weak.upgrade() else { return };
+                if !core.captions_take(spec(Source::Speaker).source()) {
+                    return;
+                }
+                let epoch = core.transcription().publication_guard(Source::Speaker);
+                let delivery = core.delivery_epoch();
+                let (weak, current) = (weak.clone(), current.clone());
+                core.draw_after_captions(Box::new(move || {
+                    let Some(core) = weak.upgrade() else { return };
+                    let valid = || !core.shutdown_requested() && epoch() && current() && core.delivery_epoch() == delivery
+                        && core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events")
+                        && core.captions_take(spec(Source::Speaker).source());
+                    if !valid() {
+                        return;
+                    }
+                    let key = match sound {
+                        Sound::Applause => labels::APPLAUSE,
+                        Sound::Knock => labels::KNOCK,
+                        Sound::Chime => labels::CHIME,
+                    };
+                    let text = key.text_for(&core.config().read(keys::UI_LANGUAGE));
+                    // A cue is never an utterance. Keep it out of translation, chat, TTS and the conversation log.
+                    core.run(200, "/run/sound_event", json!({ "text": text }));
+                    if core.config().read(keys::OVERLAY_LARGE_LOG) {
+                        let message = super::overlay::OverlayMessage {
+                            message: text.to_owned(), received: true, transliteration_message: json!([]),
+                            transliteration_translation: json!([]), ..Default::default()
+                        };
+                        let _ = core.show_overlay_log(false, &message, &|| valid() && core.config().read(keys::OVERLAY_LARGE_LOG));
+                    }
+                }));
+            }),
+        }
     }
 
     /// `publish` of `_startRealtime`: a caption row to the UI and the VR large log, drawn with
@@ -2959,6 +3012,39 @@ mod receivers;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_events_follow_the_switch_caption_route_and_current_capture() {
+        use crate::common::{Ui, net::eventually};
+        use astarot_transcription::sound_events::Sound;
+        let ui = Ui::start();
+        ui.ready();
+        let core = ui.backend.core();
+        let observer = core.sound_observer(Arc::new(|| true));
+        let send = |observer: &astarot_transcription::sound_events::Observer| {
+            (observer.show)(Sound::Knock);
+            let queued = core.overlay_captions_queued();
+            eventually("sound cue processed", || core.overlay_captions_drawn(queued));
+        };
+        let cues = || ui.on(0, "/run/sound_event");
+        assert!(!(observer.enabled)());
+        send(&observer);
+        ui.ok("/set/data/experimental_features", Some(json!({"sound_events": true})));
+        assert!((observer.enabled)());
+        ui.ok("/set/data/route_switches", Some(json!({"speaker_caption":{"on":false}})));
+        send(&observer);
+        ui.ok("/set/data/route_switches", Some(json!({"speaker_caption":{"on":true}})));
+        send(&core.sound_observer(Arc::new(|| false)));
+        assert!(cues().is_empty());
+        core.config().set("UI_LANGUAGE", json!("ja")).unwrap();
+        send(&observer);
+        assert_eq!(ui.wait_endpoint(0, "/run/sound_event")["result"]["text"], "[ノック]");
+        ui.ok("/set/data/experimental_features", Some(json!({"sound_events": false})));
+        send(&observer);
+        assert_eq!(cues().len(), 1);
+        assert!(ui.on(0, "/run/transcription_receive_speaker_message").is_empty());
+        ui.stop();
+    }
 
     #[test]
     fn a_stale_on_cannot_allow_settings_to_resume_the_mic_after_a_permission_change() {
