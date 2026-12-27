@@ -87,7 +87,7 @@ Versions count from 0.1.0, separately from upstream VRCT (3.x). Identifiers such
 
 Build candidates are kept as GitHub Actions artifacts. These workflows do not publish to GitHub Releases or Hugging Face automatically. Pushing a tag does not start any publishing. The Windows and Linux candidate jobs have `contents: read` plus `id-token: write` and `attestations: write` for build provenance. They do not use the original project's keys for publishing or telemetry.
 
-Releases are published at [kein5/astarot Releases](https://github.com/kein5/astarot/releases). The first published version is `v0.1.0-beta.1` (a pre-release, made from develop). The NSIS installer for Windows downloads `ASTAROT.zip` from this repository's releases. When `/VERSION` names a version up to 0.6.x, it downloads that version's `VRCT-VOX.zip` (releases up to 0.5 also have `VRCT-VOX_cuda.zip`). Building a candidate does not by itself put a file at that URL.
+Releases are published at [kein5/astarot Releases](https://github.com/kein5/astarot/releases). The first published version is `v0.1.0-beta.1` (a pre-release, made from develop). The Windows file names above are build outputs. In [0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0) the published installer is `ASTAROT-0.11.0-windows-x64-setup.exe`. It downloads `ASTAROT-0.11.0-windows-x64.zip`. Versions 0.7 through 0.10 used `ASTAROT.zip`. When `/VERSION` names a version up to 0.6.x, it downloads that version's `VRCT-VOX.zip` (releases up to 0.5 also have `VRCT-VOX_cuda.zip`). Building a candidate does not by itself put a file at that URL.
 
 In 0.8.x Tauri, the Tauri updater reads `latest.json`. The CPUI app uses `AppUpdater` in `native/app`. The stable channel follows `releases/latest` through the project's Worker (`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`). On publication, `update-channels.yml` writes only `beta/latest.json`, served by the same Worker. It selects the newest published stable or beta release with `latest.json`. A CPUI beta published without that file is skipped.
 
@@ -196,7 +196,7 @@ python tools/update_version.py
 
 ビルド候補はGitHub Actionsの成果物として保存します。これらのワークフローはGitHub ReleasesやHugging Faceへ自動公開しません。タグをpushしても公開処理は始まりません。WindowsとLinuxの候補のジョブには`contents: read`に加えて来歴証明用の`id-token: write`と`attestations: write`があります。本家の公開用キーやテレメトリー用キーは使いません。
 
-配布先は[kein5/astarot Releases](https://github.com/kein5/astarot/releases)です。最初の公開版は`v0.1.0-beta.1`（プレリリース、developから作成）です。WindowsのNSISインストーラーは、このリポジトリのリリースから`ASTAROT.zip`を取得します。`/VERSION`で0.6.xまでの版を指したときは、その版の`VRCT-VOX.zip`を取ります（0.5までのリリースには`VRCT-VOX_cuda.zip`もあります）。候補をビルドしただけでは、そのURLにファイルは存在しません。
+配布先は[kein5/astarot Releases](https://github.com/kein5/astarot/releases)です。最初の公開版は`v0.1.0-beta.1`（プレリリース、developから作成）です。上のWindowsのファイル名はビルド時のものです。[0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0)で公開したインストーラーは`ASTAROT-0.11.0-windows-x64-setup.exe`です。取得するファイルは`ASTAROT-0.11.0-windows-x64.zip`で、0.7から0.10までは`ASTAROT.zip`でした。`/VERSION`で0.6.xまでの版を指したときは、その版の`VRCT-VOX.zip`を取ります（0.5までのリリースには`VRCT-VOX_cuda.zip`もあります）。候補をビルドしただけでは、そのURLにファイルは存在しません。
 
 0.8.xのTauri版はTauriのupdaterで、CPUI版は`native/app`の`AppUpdater`で`latest.json`を読む仕組みです。安定版はプロジェクトのWorker（`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`）を通して`releases/latest`を参照します。公開時に`update-channels.yml`が書き換えるのは同じWorkerが配信する`beta/latest.json`だけです。安定版とベータ版のうち`latest.json`がある最新の公開版を選びます。このファイルを外して公開したCPUIのベータ版は対象外です。
 
