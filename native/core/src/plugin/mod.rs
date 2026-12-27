@@ -393,6 +393,22 @@ impl Core {
             project.id,
             node_id,
             action_id,
+            None,
+            self.log(),
+        )
+    }
+    /// Runs a VR menu entry only while the workflow that supplied it is still active.
+    pub fn trigger_vr_plugin_action(
+        &self,
+        action: &PluginActionInfo,
+    ) -> Result<Option<String>, PluginActionError> {
+        let project = self.active_project().ok_or(PluginActionError::NotActive)?;
+        self.plugins.trigger_action(
+            &self.plugin_root(),
+            project.id,
+            &action.node_id,
+            &action.action_id,
+            Some(action.generation),
             self.log(),
         )
     }

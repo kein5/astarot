@@ -788,12 +788,13 @@ impl VrUi {
                     self.panel.ask.switch = !self.panel.flow.switching();
                 }
             }
-            Press::PluginAction { node_id, action_id, label } => {
+            Press::PluginAction(action) => {
                 self.disarm_stop();
                 let core = Arc::clone(self.controller.backend().core());
                 let inbox = Arc::clone(&self.plugin_action_notices);
                 let _ = std::thread::Builder::new().spawn(move || {
-                    let notice = match core.trigger_plugin_action(&node_id, &action_id) {
+                    let PluginActionInfo { node_id, action_id, label, .. } = &action;
+                    let notice = match core.trigger_vr_plugin_action(&action) {
                         Ok(Some(message)) => Notice {
                             tone: NoticeTone::Info,
                             text: message,
