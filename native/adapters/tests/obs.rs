@@ -8,6 +8,8 @@
 
 mod common;
 
+use common::obs::{closed, stalled};
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
@@ -301,24 +303,6 @@ fn requests_log_nothing() {
     assert!(lines.lock().unwrap().iter().all(|line| !line.contains("secret-token")));
 }
 
-fn stalled(port: u16, prefix: &str) -> TcpStream {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    stream.write_all(prefix.as_bytes()).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    stream
-}
-
-fn closed(stream: &mut TcpStream) -> bool {
-    let mut buf = [0u8; 1024];
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) => return true,
-            Ok(_) => continue,
-            Err(e) => return e.kind() == std::io::ErrorKind::ConnectionReset,
-        }
-    }
-}
-
 /// A process that waits about 10 seconds, started the way the app starts its helpers. A child
 /// process on Windows takes every handle of ours that can be inherited.
 fn waiting_child() -> std::process::Child {
@@ -347,21 +331,6 @@ fn stop_retires_incomplete_request_lines_and_headers() {
         assert!(closed(&mut request));
         assert!(server.is_stopped());
     }
-}
-
-#[test]
-fn handler_admission_is_bounded_and_stop_rejects_new_clients() {
-    let (server, port) = server_with(TOKEN);
-    let mut requests: Vec<_> = (0..16).map(|_| stalled(port, "GET /obs")).collect();
-    std::thread::sleep(Duration::from_millis(400));
-    let mut extra = stalled(port, "GET /obs");
-    assert!(closed(&mut extra), "the 17th request is refused");
-    // A slot frees when a request completes.
-    server.stop();
-    for request in &mut requests {
-        assert!(closed(request));
-    }
-    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
 #[test]
