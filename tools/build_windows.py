@@ -32,6 +32,7 @@ STEAMVR_MANIFEST = ROOT / 'distribution/steamvr/astarot.vrmanifest'
 # The executable as the package carries it: the installer, the shortcuts, the SteamVR manifest
 # and the in-app update all name astarot.exe (ADR-014, 2.5).
 EXECUTABLE = 'astarot.exe'
+CLI_EXECUTABLE = 'astarot-cli.exe'
 PACKAGE_DIR = ROOT / 'build/windows/package'
 
 
@@ -52,21 +53,30 @@ def build_app(profile):
                '-p', 'astarot-app', '--bin', 'astarot-app', '--message-format', 'json-render-diagnostics']
     print('+ ' + ' '.join(command), flush=True)
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8')
-    return executable_from(result.stdout)
+    return executable_from(result.stdout, target_name='astarot-app')
 
 
-def executable_from(messages):
-    """The astarot-app executable that Cargo's JSON messages name."""
+def build_cli(profile):
+    """Builds `astarot-cli.exe` (ADR-029) and returns its executable path."""
+    command = ['cargo', 'build', '--locked', '--profile', 'release' if profile == 'release' else 'dev',
+               '-p', 'astarot-cli', '--bin', 'astarot-cli', '--message-format', 'json-render-diagnostics']
+    print('+ ' + ' '.join(command), flush=True)
+    result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8')
+    return executable_from(result.stdout, target_name='astarot-cli')
+
+
+def executable_from(messages, target_name='astarot-app'):
+    """The binary executable that Cargo's JSON messages name for `target_name`."""
     found = [message['executable'] for message in map(json.loads, filter(None, messages.splitlines()))
              if message.get('reason') == 'compiler-artifact' and message.get('executable')
-             and message['target']['name'] == 'astarot-app']
+             and message['target']['name'] == target_name]
     if len(found) != 1:
-        raise ValueError(f'expected one astarot-app executable from cargo, got {len(found)}')
+        raise ValueError(f'expected one {target_name} executable from cargo, got {len(found)}')
     return Path(found[0])
 
 
-def package(executable, output, *, internal=INTERNAL):
-    """Writes `output` from the executable, the SteamVR manifest and `internal`."""
+def package(executable, output, *, internal=INTERNAL, cli_executable=None):
+    """Writes `output` from the app executable, optional CLI executable, SteamVR manifest, and `internal`."""
     # tools/zip.py needs tqdm, which the build environment has (pyproject.toml) and the
     # developer CLI tests do not: they import this module without it.
     try:
@@ -80,6 +90,10 @@ def package(executable, output, *, internal=INTERNAL):
     # the executable (tools/zip.py): Windows loads them from there.
     beside = [path for path in (Path(executable).parent / name for name in ONNX_RUNTIME_LIBRARIES) if path.is_file()]
     files = [staged, STEAMVR_MANIFEST]
+    if cli_executable is not None:
+        staged_cli = PACKAGE_DIR / CLI_EXECUTABLE
+        shutil.copy2(cli_executable, staged_cli)
+        files.append(staged_cli)
     for library in beside:
         files.append(shutil.copy2(library, PACKAGE_DIR / library.name))
     zip_files_and_directory(str(output), [str(path) for path in files], [str(internal)])
@@ -98,7 +112,8 @@ def main(argv=None):
     if not args.skip_resources:
         stage_resources()
     executable = build_app(args.profile)
-    staged = package(executable, args.package)
+    cli_executable = build_cli(args.profile)
+    staged = package(executable, args.package, cli_executable=cli_executable)
     print(f'Executable for the installer: {staged}')
 
 
