@@ -121,6 +121,7 @@ impl std::fmt::Debug for PluginsPage {
 impl Default for PluginsPage {
     fn default() -> Self {
         Self {
+            region: String::new(),
             media: HashMap::new(),
             state: ListState::default(),
             generation: 0,
