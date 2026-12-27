@@ -321,6 +321,28 @@ fn a_toggle_of_the_avatar_sets_its_switch_to_its_value() {
 }
 
 #[test]
+fn avatar_link_requires_consent_again_for_menu_phrases() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let core = run.ui.backend.core();
+    let mut draft = core.default_project().duplicate("Old consent".into());
+    let id = draft.graph.add_node("core.avatar_link", [40, 50]).unwrap();
+    let node = draft.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+    node.settings.insert("consentConfirmed".into(), json!(true));
+    node.settings.insert("consentVersion".into(), json!(1));
+    node.settings.insert("enabled".into(), json!(true));
+    assert!(!node.consent_confirmed());
+    let mut saved = core.save_project(draft).unwrap();
+    assert!(!saved.graph.node_is_enabled_in_graph(&id));
+    assert!(saved.graph.set_node_enabled(&id, true).is_err());
+    let node = saved.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+    node.confirm_consent();
+    assert_eq!(node.settings["consentVersion"], 2);
+    saved.graph.set_node_enabled(&id, true).unwrap();
+    assert!(core.save_project(saved).unwrap().graph.node_is_enabled_in_graph(&id));
+    run.ui.stop();
+}
+
+#[test]
 fn an_applied_avatar_node_limits_both_directions_and_resumes_after_stop() {
     let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
     let ui = &run.ui;
@@ -331,7 +353,11 @@ fn an_applied_avatar_node_limits_both_directions_and_resumes_after_stop() {
     assert!(draft.graph.set_node_enabled(&id, true).is_err());
     draft.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().confirm_consent();
     draft.graph.set_node_enabled(&id, true).unwrap();
+    draft.graph.set_avatar_phrase(32, "test phrase".into());
+    draft.graph.set_avatar_phrase(33, "invalid".into());
+    assert_eq!(draft.graph.avatar_phrases().len(), 32);
     let on = core.save_project(draft).unwrap();
+    assert!(!core.shared_plan(&on).unwrap().contains("test phrase"));
     let off = core.save_project(on.duplicate("Unlinked".into())).unwrap();
     assert!(!off.graph.node_is_enabled_in_graph(&id));
     assert!(!core.shared_plan(&on).unwrap().contains("consentConfirmed"));
@@ -351,14 +377,32 @@ fn an_applied_avatar_node_limits_both_directions_and_resumes_after_stop() {
     assert!(ui.on(mark, "/run/avatar_parameter_control").is_empty());
 
     core.activate_workflow_if_idle(on.id, Some(on.revision)).unwrap();
-    assert_eq!(receive(), initial);
+    let mut linked = initial.clone();
+    linked.push(("ASTAROT/Alive".into(), OscArg::Int(1)));
+    linked.push(bool_of("ASTAROT/TTS", false));
+    assert_eq!(receive(), linked);
     toggle();
     eventually("the node accepts controls", || !ui.on(mark, "/run/avatar_parameter_control").is_empty());
+    let epoch = core.delivery_epoch();
+    let mark = ui.send("/get/data/avatar_parameters", None);
+    for slot in [32, 32, 0, 32, 33, -1] {
+        run.opened.last().vrchat_sends("/avatar/parameters/ASTAROT/Phrase", vec![OscArg::Int(slot)]);
+    }
+    let controls = || ui.on(mark, "/run/avatar_parameter_control").into_iter().map(|line| line["result"].clone()).collect::<Vec<_>>();
+    eventually("both selections arrive", || controls().len() >= 2);
+    assert_eq!(controls(), vec![json!({"action":"phrase", "slot":32, "epoch":epoch}); 2]);
+    let send = |slot| ui.ok("/run/send_message_box", Some(json!({"id":"avatar-test", "avatar_phrase":slot, "epoch":epoch})));
+    assert_eq!(send(32)["original"]["message"], "test phrase");
+    assert_eq!(send(1), Value::Null);
     core.stop_workflow_resources();
-    assert_eq!(receive().len(), 4);
+    assert_eq!(send(32), Value::Null);
+    let resets = receive();
+    assert_eq!(resets.len(), 5);
+    assert!(resets.iter().all(|(_, v)| *v == OscArg::Bool(false)));
     assert!(run.opened.last().stopped.load(Ordering::SeqCst));
     assert!(core.activate_workflow(on, core.delivery_epoch()));
-    assert_eq!(receive(), initial);
+    assert_eq!(send(32), Value::Null);
+    assert_eq!(receive(), linked);
     assert!(!run.opened.last().stopped.load(Ordering::SeqCst));
     run.ui.stop();
 }

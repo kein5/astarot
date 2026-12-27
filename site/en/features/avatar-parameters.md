@@ -27,6 +27,12 @@ ASTAROT can send your own avatar in VRChat whether speech is being read aloud, w
 
 A switch follows its toggle: when the toggle turns on, the switch turns on, and when it turns off, the switch turns off. When your avatar loads, its toggles set the switches as they are on the avatar. An int counts as on when it is not 0, and a float when it is 0.5 or more.
 
+## Choose a phrase from the avatar menu
+
+In the Avatar Link node, enter up to 32 phrases under “Workflow phrases”. Enable the node, confirm the link and apply the workflow. With avatar controls on, choosing a number in the Expression Menu sends the matching phrase through the workflow as typed text. Leave unused slots blank. The avatar must return `ASTAROT/Phrase` (Int) to 0 between selections of the same number.
+
+While the node runs, `ASTAROT/Alive` (Int) changes about every two seconds. With state updates on, `ASTAROT/TTS` (Bool) turns on during synthesized speech and off when playback ends.
+
 ## Check that it works
 
 With the link on, read a short text aloud and look at your avatar's parameters in VRChat's OSC debug view. Then turn one of the avatar's toggles on and off, and check that the switch follows on the control panel.

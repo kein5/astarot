@@ -327,7 +327,7 @@ mod tests {
             kept.lock().unwrap().push(playing);
         }));
         let trace = traces.begin("a", "voice", "hello", "final", 0);
-        let start = SpeechStart { queued_ns: 1_000_000, synthesis_ns: 2_000_000, written_ns: 5_000_000, converted: false };
+        let start = SpeechStart { queued_ns: 1_000_000, synthesis_ns: 2_000_000, written_ns: 5_000_000, synthesized: true, converted: false };
         std::thread::scope(|scope| {
             let traces = &traces;
             scope.spawn(move || {
