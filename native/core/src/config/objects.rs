@@ -83,7 +83,7 @@ impl SettingValue for Theme {
     }
 }
 
-/// The checked desktop capture area. Keep integers and decimals distinct in config.json.
+/// A checked OCR capture area (desktop or VR). Keep integers and decimals distinct in config.json.
 /// An unreadable area selects the whole view, as it did before typed reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptureRegion(Option<[Number; 4]>);
