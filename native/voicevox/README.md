@@ -39,6 +39,8 @@ On Windows the worker limits where the C API's own library loads look: the runti
 
 ## Contract
 
+Request and event writers check the same fields as readers before writing any bytes. IDs must be below 2^53. Each time in `measured` must be below 2^40 ms and `first_part_ms` must not exceed `elapsed_ms`. An overflowing JSON number such as `1e999` invalidates the entire packet even in an unused field.
+
 A packet is `b"VVX1"`, the length of a JSON header as a little-endian u32, the header (at most 64 KiB), then `pcm_bytes` of 24 kHz mono s16le audio (at most 2 s per packet).
 
 - `speak` has an id larger than the one before, a style id, the text (at most 4,000 characters) and the four Scale values of the AudioQuery (speed, volume, pitch, intonation, in the ranges of VOICEVOX's sliders). The worker answers with `audio` packets and one `end`, or with one `error` (`voicevox_style_missing`, `voicevox_text_invalid`, `voicevox_synthesis_failed`).
@@ -108,6 +110,8 @@ astarot-voicevox-worker --check --runtime <dir> --device cpu|gpu [--threads N]
 Windowsでは、C API自身がライブラリを読み込む場所を、実行環境の`lib/`とSystem32に限ります。これで、DirectML版のONNX RuntimeはOSの`DirectML.dll`を使い、アプリの隣にあるライブラリが代わりに読み込まれることはありません。
 
 ## 契約
+
+要求と通知の送信側は書き込み前に受信側と同じ項目を検査します。要求IDは2の53乗未満です。`measured` の各時間は2の40乗ミリ秒未満で、`first_part_ms` は `elapsed_ms` 以下です。未使用の項目でも `1e999` などの範囲外の数値があるとパケット全体を拒否します。
 
 パケットは、`b"VVX1"`、JSONのヘッダーの長さ（リトルエンディアンのu32）、ヘッダー（最大64 KiB）、`pcm_bytes`バイトの24 kHzモノラルのs16leの音声（1パケット最大2秒）の順です。
 
