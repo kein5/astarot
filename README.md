@@ -1,12 +1,8 @@
 <p align="center">
-  <img src="docs/brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: node-based speech and translation">
+  <img src="docs/brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: node-based speech and translation">
 </p>
 
-<h1 align="center"><a name="astarot"></a>ASTAROT</h1>
-
-<p align="center">
-  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
-</p>
+<a name="astarot"></a>
 
 <p align="center">
   <strong>Compose speech recognition, translation, captions and read-aloud as a node graph — and extend it with plugins.</strong>
@@ -31,6 +27,10 @@
 ASTAROT (formerly VRCT-VOX) is a desktop app that composes speech recognition (ASR), translation, text to speech (TTS), voice conversion (RVC) and chat reading (OCR) as a node graph you can extend with plugins. Its main use today is voice chat in VRChat, with local on-device models on Windows and Linux.
 
 ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
+
+<p align="center">
+  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
+</p>
 
 ## Getting started
 
