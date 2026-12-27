@@ -27,7 +27,7 @@ use crate::dispatch::Output;
 use serde_json::Value;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg, OscError, OscHandler, Target};
 use crate::config::keys;
@@ -166,10 +166,6 @@ impl MicMuteHooks {
     }
 }
 
-/// What hears VRChat's avatar parameters and avatar changes for the avatar link (#382): the
-/// address and its arguments, on OSC's receive thread. It must not block.
-pub(crate) type AvatarHook = Arc<dyn Fn(&str, &[OscArg]) + Send + Sync>;
-
 /// The default OSC destination (`OSC_IP_ADDRESS`): VRChat on this PC.
 const DEFAULT_OSC_IP: &str = "127.0.0.1";
 
@@ -201,12 +197,11 @@ pub(crate) struct Adapters {
     /// comes first and is stopped (#2056).
     servers_closed: AtomicBool,
     startup: Mutex<StartupNotices>,
-    /// The avatar link's ear (#382), set once the core has made it.
-    avatar: RwLock<Option<AvatarHook>>,
+    pub(super) avatar: super::avatar::AvatarLink,
 }
 
 impl Adapters {
-    fn new(core: &Core, open_osc: OpenOsc, mic_mute: MicMuteHooks) -> Arc<Self> {
+    fn new(core: &Arc<Core>, open_osc: OpenOsc, mic_mute: MicMuteHooks) -> Arc<Self> {
         let config = Arc::clone(core.config());
         let ip = config.read(keys::OSC_IP_ADDRESS);
         let port = config.read_json(keys::OSC_PORT).as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(9000);
@@ -248,7 +243,7 @@ impl Adapters {
             obs: Mutex::new(None),
             servers_closed: AtomicBool::new(false),
             startup: Mutex::new(StartupNotices::default()),
-            avatar: RwLock::new(None),
+            avatar: super::avatar::AvatarLink::new(core),
         })
     }
 
@@ -263,18 +258,6 @@ impl Adapters {
 
     fn osc(&self) -> Option<Arc<dyn Osc>> {
         self.osc.lock().unwrap().clone()
-    }
-
-    /// Lets the avatar link hear VRChat's avatar parameters and avatar changes (#382).
-    pub(crate) fn set_avatar_hook(&self, hook: AvatarHook) {
-        *self.avatar.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
-    }
-
-    fn hear_avatar(&self, address: &str, args: &[OscArg]) {
-        let hook = self.avatar.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        if let Some(hook) = hook {
-            hook(address, args);
-        }
     }
 
     /// Sends one avatar parameter, `name` below `/avatar/parameters/` (#382). False when there is
@@ -346,6 +329,7 @@ impl Core {
     /// and OBS servers start from the saved settings, before the settings snapshot.
     pub(crate) fn start_adapters(&self) {
         let Some(adapters) = self.adapters() else { return };
+        adapters.avatar.start();
         self.step("Init OSC Receive (Background)");
         let background = Arc::clone(adapters);
         let spawned = std::thread::Builder::new().name("osc_init_receive".into()).spawn(move || background.init_osc_receive());
@@ -372,6 +356,7 @@ impl Core {
 
     pub(crate) fn disconnect_workflow_clients(&self, current: &impl Fn() -> bool) -> bool {
         let Some(adapters) = self.adapters() else { return true };
+        adapters.avatar.pause(self, current);
         let osc = adapters.stop_workflow_osc(current);
         if !current() { return false; }
         adapters.stop_websocket_if(current);
@@ -386,6 +371,7 @@ impl Core {
     pub(crate) fn stop_adapters(&self) {
         let Some(adapters) = self.adapters() else { return };
         adapters.servers_closed.store(true, Ordering::SeqCst);
+        adapters.avatar.stop(self);
         adapters.request_osc_stop();
         let osc = Arc::clone(adapters);
         stop_within(adapters, "OSC receive server", move || osc.stop_osc());

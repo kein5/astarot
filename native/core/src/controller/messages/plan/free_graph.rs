@@ -58,6 +58,7 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.file.srt",
     "core.file.translated_srt",
     "core.file.wav",
+    "core.avatar_link",
     "core.plugin",
 ];
 
@@ -94,6 +95,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.speaker_output",
     "core.file.srt",
     // Extension
+    "core.avatar_link",
     "core.plugin",
 ];
 
@@ -225,6 +227,7 @@ pub struct NodeConfigSummary {
     pub caption_multiline: bool,
     pub osc_port: i64,
     pub osc_query: bool,
+    pub avatar_link: bool,
     pub chatbox_confirm: bool,
     pub chatbox_filter_words: usize,
     pub virtual_mic_device: String,
@@ -331,6 +334,7 @@ impl NodeConfigSummary {
             caption_multiline: overlay.large_log,
             osc_port: adapters.osc_port,
             osc_query: adapters.osc_query,
+            avatar_link: config.experimental().features.is_on(crate::controller::avatar::FEATURE_ID),
             chatbox_confirm: transcription.mic_confirm_before_send,
             chatbox_filter_words: transcription.mic_word_filter.len(),
             virtual_mic_device: voice.speech.output_device,
@@ -409,7 +413,7 @@ impl GraphNode {
 
     /// Only the confirmation dialog issues this record. A switch is not consent.
     pub fn confirm_consent(&mut self) {
-        if matches!(self.kind.as_str(), "core.chatbox" | "core.talk_ai") {
+        if matches!(self.kind.as_str(), "core.chatbox" | "core.talk_ai" | "core.avatar_link") {
             self.settings.insert("consentVersion".into(), json!(1));
             self.settings.insert("consentConfirmed".into(), json!(true));
         }
@@ -574,7 +578,7 @@ pub fn is_server_kind(kind: &str) -> bool {
 
 /// Kinds that start disabled when placed and require explicit user confirmation before enabling.
 pub fn requires_consent_kind(kind: &str) -> bool {
-    matches!(kind, "core.talk_ai" | "core.chatbox" | "core.plugin")
+    matches!(kind, "core.talk_ai" | "core.chatbox" | "core.avatar_link" | "core.plugin")
 }
 
 /// Input and output port specifications for a `core.plugin` node given its `settings.pluginRole`.
@@ -871,6 +875,19 @@ fn finish_canonical(
 }
 
 impl FreeGraph {
+    /// Older workflows follow the experimental switch alone. Copies of a node share
+    /// the same OSC destination, so one confirmed, enabled node suffices.
+    pub(crate) fn allows_avatar_link(&self) -> bool {
+        let mut present = false;
+        for node in self.nodes.iter().filter(|node| node.kind == "core.avatar_link") {
+            present = true;
+            if node.consent_confirmed() && node.explicit_enabled() == Some(true) {
+                return true;
+            }
+        }
+        !present
+    }
+
     /// Builds the canonical free-placement graph for a plan's routes, active language tab,
     /// and file outputs, preserving any previously saved `[x, y]` coordinates by node ID.
     ///
@@ -1026,7 +1043,7 @@ impl FreeGraph {
 
     /// Adds a new node of `kind` at `xy` and returns its generated unique ID.
     ///
-    /// Consent-requiring kinds (`core.talk_ai`, `core.chatbox`, `core.plugin`) always start OFF.
+    /// Consent-requiring kinds always start OFF.
     /// `core.chatbox` is always initialized with the immutable `confirm_and_filter` core guard.
     pub fn add_node(&mut self, kind: &str, xy: [i32; 2]) -> Result<String, GraphEditError> {
         if !is_known_kind(kind) {
@@ -1116,6 +1133,9 @@ impl FreeGraph {
             .ok_or_else(|| GraphEditError::MissingNode(id.to_owned()))?;
         if enabled && node.kind == "core.plugin" {
             return Err(GraphEditError::SafetyGuardBypass("plugin_consent_required".into()));
+        }
+        if enabled && node.kind == "core.avatar_link" && !node.consent_confirmed() {
+            return Err(GraphEditError::SafetyGuardBypass("avatar_link_consent_required".into()));
         }
         if enabled && node.kind == "core.talk_ai" && !node.consent_confirmed() {
             return Err(GraphEditError::SafetyGuardBypass("talk_ai_consent_required".into()));

@@ -16,6 +16,7 @@ pub enum CardIconGlyph {
     TalkAi,
     Speech,
     Caption,
+    AvatarLink,
     Chatbox,
     Trimasel,
     VirtualMic,
@@ -230,6 +231,14 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .line_to(cx + 2.0, cy + 0.5)
                 .move_to(cx - 5.0, cy + 3.2)
                 .line_to(cx + 5.0, cy + 3.2);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::AvatarLink => {
+            path.move_to(cx - 3.5, cy - 4.0)
+                .cubic_to(cx - 3.5, cy - 9.0, cx + 3.5, cy - 9.0, cx + 3.5, cy - 4.0)
+                .cubic_to(cx + 3.5, cy + 1.0, cx - 3.5, cy + 1.0, cx - 3.5, cy - 4.0)
+                .move_to(cx - 7.0, cy + 7.0)
+                .cubic_to(cx - 7.0, cy, cx + 7.0, cy, cx + 7.0, cy + 7.0);
             p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::Trimasel => {
