@@ -585,12 +585,14 @@ pub fn ports_for_plugin_role(role: Option<&str>) -> (&'static [PortSpec], &'stat
     const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
     const EVENT_OUT: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
 
+    const AUDIO_OUT: &[PortSpec] = &[PortSpec::multi("audio", PortKind::Audio)];
     match role {
         None | Some("transform") => (TEXT_IN_SINGLE, TEXT_OUT),
         Some("sink") => (TEXT_IN_SINGLE, EMPTY),
         Some("input") => (EMPTY, TEXT_OUT),
         Some("event_source") => (EMPTY, EVENT_OUT),
         Some("event_sink") => (EVENT_IN_MULTI, EMPTY),
+        Some("audio.tts") => (TEXT_IN_SINGLE, AUDIO_OUT),
         Some(_) => (EMPTY, EMPTY),
     }
 }
@@ -1528,6 +1530,12 @@ impl FreeGraph {
             return node.explicit_enabled() == Some(true);
         }
         if node.kind == "core.plugin" {
+            if let Some(entry) = self.programs.get(node_id)
+                && entry.manifest.kind == "media"
+            {
+                return node.explicit_enabled() == Some(true)
+                    && crate::plugin::stream::route(self, node_id, entry).is_ok();
+            }
             return self.plugin_route(node_id).is_some_and(|route| route.is_ok());
         }
         if let Some(explicit) = node.explicit_enabled() {

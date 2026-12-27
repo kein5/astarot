@@ -777,7 +777,7 @@ impl Project {
             self.graph.programs.clear();
         } else {
             // Turned on, but with connections it cannot run with: it is off in the file.
-            let running: Vec<_> = self.graph.plugin_routes().map(|route| route.node().to_owned()).collect();
+            let running: Vec<_> = self.graph.programs.keys().filter(|id| self.graph.node_is_enabled_in_graph(id)).cloned().collect();
             self.graph.programs.retain(|id, _| running.contains(id));
         }
         for node in &mut self.graph.nodes {

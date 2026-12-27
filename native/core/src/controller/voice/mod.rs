@@ -1293,6 +1293,7 @@ impl Voice {
     }
 
     fn disable_tts(&self, core: &Core) -> Reply {
+        core.stop_speech_plugins();
         {
             // OFF cancels the ONs under way as it turns speech off, under the lock an ON
             // registers under (#1971): an ON that comes after reads the generation this moves on,
@@ -1651,6 +1652,7 @@ impl Voice {
     }
 
     fn stop_voice(&self, core: &Core) -> Reply {
+        core.stop_speech_plugins();
         self.bus.cancel();
         self.audition.stop();
         core.audio_devices().stop_virtual_mic_check();
@@ -1733,6 +1735,7 @@ impl Voice {
     }
 
     fn mute(&self, core: &Core) -> Reply {
+        core.stop_audio_plugins();
         // Before the route: a mute that fails to reach the OS still silences the audition.
         self.skip_audition_stop.store(false, Ordering::Release);
         self.audition.stop();
@@ -2406,6 +2409,11 @@ impl Voice {
         }
         let _settings = self.settings_lock.lock().unwrap();
         let generation = event.voice_generation.unwrap_or_else(|| self.bus.generation());
+        if let Some(core) = self.core.upgrade()
+            && let Some(result) = core.synthesize_chat(&event.message, generation, settings.mode == "original")
+        {
+            return result;
+        }
         let targets = targets_of(&event.destinations);
         let translations: Vec<Option<String>> = event.translations.iter().map(|t| Some(t.clone())).collect();
         let provenance: Vec<String> = event.provenance.iter().map(|p| (*p).to_owned()).collect();

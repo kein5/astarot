@@ -91,6 +91,7 @@ enum ListState {
 
 /// State of the Plugins management page in Settings.
 pub struct PluginsPage {
+    media: HashMap<String, astarot_core::plugin::stream::DisplaySession>,
     state: ListState,
     generation: u64,
     loading: Option<(u64, std::thread::JoinHandle<LoadOutput>)>,
@@ -129,6 +130,7 @@ impl std::fmt::Debug for PluginsPage {
 impl Default for PluginsPage {
     fn default() -> Self {
         Self {
+            media: HashMap::new(),
             state: ListState::default(),
             generation: 0,
             loading: None,
@@ -224,6 +226,7 @@ impl PluginsPage {
     /// Resets transient confirmation state when leaving the page and marks the list to reload
     /// once when the user revisits (so pending old-copy cleanup in `registry::list` resumes).
     pub fn left(&mut self) {
+        self.media.clear();
         self.deleting = None;
         if std::mem::take(&mut self.in_page) {
             self.needs_revisit_reload = true;
@@ -556,6 +559,32 @@ impl PluginsPage {
                 status_readout(ui, theme, *tone, message);
             }
 
+            if let Some(core) = core {
+                self.media.retain(|_, session| session.visible());
+                for choice in core.media_choices() {
+                    ui.key(("media", &choice.id), |ui| {
+                        let running = self.media.contains_key(&choice.id);
+                        let label = if running { t::PLUGIN_MEDIA_STOP } else { t::PLUGIN_MEDIA_START };
+                        let access = if choice.network || choice.gpu { t::PLUGIN_MEDIA_OPEN } else { t::PLUGIN_MEDIA_OFFLINE };
+                        let route = if choice.virtual_mic { t::PLUGIN_MEDIA_VIRTUAL } else { t::PLUGIN_MEDIA_LOCAL };
+                        let summary = format!("{} · {} · {} · {}", choice.name, choice.kind, access, route);
+                        status_readout(ui, theme, ReadoutTone::Warning, &summary);
+                        let button = ui.button(label.to_string()).small().outline().response();
+                        page.tab_stop(&button);
+                        if button.clicked() {
+                            if running {
+                                self.media.remove(&choice.id);
+                            } else {
+                                match core.start_display_session(&choice) {
+                                    Ok(session) => { self.media.insert(choice.id.clone(), session); }
+                                    Err(_) => self.notice = Some((ReadoutTone::Warning, t::PLUGIN_MEDIA_REFUSED.to_string())),
+                                }
+                            }
+                        }
+                    });
+                }
+                if !self.media.is_empty() { ui.request_repaint_after(Duration::from_millis(200)); }
+            }
             if downloading {
                 ui.row()
                     .w_fill()
@@ -1558,10 +1587,14 @@ impl PluginsPage {
     }
 
     fn commit_consent(&mut self, core: &Arc<Core>, asked: PluginConsent) {
+        let grants = asked.program()
+            .filter(|(manifest, _)| manifest.kind == "media")
+            .map(|(manifest, _)| manifest.required_capabilities())
+            .unwrap_or_default();
         match asked {
             PluginConsent::Register { program, replace } => {
                 let is_update = replace.is_some();
-                match core.install_plugin(&program, replace.as_ref()) {
+                match core.install_plugin_with_consent(&program, replace.as_ref(), &grants) {
                     Ok(installed) => {
                         self.upsert_cached_entry(installed.entry.clone());
                         self.start_load(core);
@@ -1584,7 +1617,7 @@ impl PluginsPage {
                     }
                 }
             }
-            PluginConsent::Allow { entry, .. } => match core.allow_plugin(&entry) {
+            PluginConsent::Allow { entry, .. } => match core.allow_plugin_with_consent(&entry, &grants) {
                 Ok(()) => {
                     self.notice = None;
                     self.upsert_cached_entry(entry.clone());

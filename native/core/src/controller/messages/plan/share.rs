@@ -44,7 +44,8 @@ fn carried(node: &GraphNode) -> BTreeMap<String, Value> {
         "deviceRole" => one_of(value, &["mic", "speaker", "voice_output"]),
         "pluginRole" => {
             node.kind == "core.plugin"
-                && one_of(value, &["sink", "input", "event_source", "event_sink"])
+                && (one_of(value, &["sink", "input", "event_source", "event_sink"])
+                    || value.as_str().and_then(crate::plugin::stream::capability).is_some())
         }
         key => node.shares(key),
     };

@@ -67,6 +67,8 @@ pub enum PluginCapability {
     Actions,
     /// Declares outbound or local network communication beyond local file processing.
     Network,
+    Synthesis,
+    Gpu,
 }
 
 impl PluginCapability {
@@ -78,6 +80,8 @@ impl PluginCapability {
             Self::Event => "event",
             Self::Actions => "actions",
             Self::Network => "network",
+            Self::Synthesis => "synthesis",
+            Self::Gpu => "gpu",
         }
     }
 }
@@ -226,6 +230,7 @@ impl DeclaredNode {
             "text.input" => Some("input"),
             "event.source" => Some("event_source"),
             "event.sink" => Some("event_sink"),
+            "audio.tts" => Some("audio.tts"),
             _ => None,
         }
     }
@@ -813,6 +818,7 @@ impl Manifest {
             2 => matches!(self.kind.as_str(), "text.final" | "text.sink"),
             3 => matches!(
                 self.kind.as_str(),
+                "media" |
                 "text.final"
                     | "text.sink"
                     | "text.input"
@@ -893,6 +899,20 @@ impl Manifest {
                         )));
                     }
                 }
+                let media = self.kind == "media";
+                if media {
+                    let Some(required) = self.nodes.first().and_then(|n| super::stream::capability(&n.kind)) else {
+                        return Err(PackageError::InvalidManifest("unknown media node".into()));
+                    };
+                    if self.nodes.len() != 1 || !seen_caps.contains(&required)
+                        || seen_caps.iter().any(|c| *c != required && !matches!(c, PluginCapability::Network | PluginCapability::Gpu))
+                        || !self.actions.is_empty() || !self.files.is_empty()
+                    {
+                        return Err(PackageError::InvalidManifest("invalid media grants".into()));
+                    }
+                } else if seen_caps.iter().any(|c| !matches!(c, PluginCapability::Network | PluginCapability::Resident | PluginCapability::Input | PluginCapability::Event | PluginCapability::Actions)) {
+                    return Err(PackageError::InvalidManifest("media capability on text plugin".into()));
+                }
                 let has_resident = seen_caps.contains(&PluginCapability::Resident);
                 let has_input = seen_caps.contains(&PluginCapability::Input);
                 let has_event = seen_caps.contains(&PluginCapability::Event);
@@ -906,7 +926,9 @@ impl Manifest {
 
                 let mut seen = BTreeSet::new();
                 for node in &self.nodes {
-                    let valid_node_kind = if self.protocol == 2 {
+                    let valid_node_kind = if media {
+                        super::stream::capability(&node.kind).is_some()
+                    } else if self.protocol == 2 {
                         matches!(node.kind.as_str(), "text.final" | "text.sink")
                     } else {
                         matches!(
