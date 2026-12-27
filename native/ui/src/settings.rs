@@ -1795,6 +1795,7 @@ impl App for SettingsApp {
             self.main_on_top = Some(on_top);
             self.foreground = on_top;
             ui.set_always_on_top(on_top);
+            self.platform.chrome.set_always_on_top(on_top);
         }
 
         if should_quit {
@@ -2567,6 +2568,7 @@ impl App for SettingsApp {
                     self.foreground = stored;
                     self.main_on_top = Some(stored);
                     ui.set_always_on_top(stored);
+                    self.platform.chrome.set_always_on_top(stored);
                     self.record_row_change("display.foreground", if stored {
                         tr!(text::status::FOREGROUND_ON).to_string()
                     } else {
@@ -2921,7 +2923,10 @@ impl App for SettingsApp {
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
-                CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::FocusMainWindow => {
+                    self.platform.chrome.request_focus();
+                    app.focus_window(Window::MAIN);
+                }
                 CommandEffect::ReopenMainWindow => {
                     if let Some(options) = &self.main_window_options {
                         app.open_window(Window::MAIN, options.clone());
@@ -5433,6 +5438,35 @@ mod tests {
         assert!(visible(&ctx, "Temporary warning"));
         for ms in (8250..=17000).step_by(50) { draw(&mut ctx, &mut app, ms); }
         assert!(!visible(&ctx, "Temporary warning"));
+    }
+
+    #[test]
+    fn the_window_host_gets_the_saved_level_and_each_change_once() {
+        use astarot_platform::{ChromeInput, ChromeMetrics, ChromeWaker, WindowChrome};
+
+        #[derive(Default)]
+        struct Host(std::sync::Mutex<Vec<bool>>);
+        impl WindowChrome for Host {
+            fn sync(&self, _: ChromeMetrics, _: &ChromeWaker) -> ChromeInput { ChromeInput::default() }
+            fn hide_window(&self) -> bool { false }
+            fn show_window(&self) -> bool { false }
+            fn set_always_on_top(&self, enabled: bool) {
+                self.0.lock().unwrap().push(enabled);
+            }
+        }
+
+        let (_dir, mut app) = settings_for_test();
+        let host = Arc::new(Host::default());
+        app.platform.chrome = host.clone();
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        let mut target = cpui::Offscreen::new(870., 654., 1.).unwrap();
+        for enabled in [true, false, true] {
+            app.config.write(keys::ENABLE_FOREGROUND, enabled).unwrap();
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+        }
+        assert_eq!(*host.0.lock().unwrap(), [true, false, true]);
     }
 
     #[test]

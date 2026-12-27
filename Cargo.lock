@@ -433,9 +433,12 @@ dependencies = [
  "segal-cpui",
  "semver",
  "serde_json",
+ "smithay-client-toolkit 0.21.1",
  "tar",
  "tempfile",
  "tungstenite",
+ "wayland-client",
+ "wayland-protocols-plasma",
  "windows-sys 0.101.0",
  "zbus 6.6.0",
 ]
