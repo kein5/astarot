@@ -907,7 +907,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(virtual_mic::entry::FOUND),
         &[virtual_mic::entry::OPEN, virtual_mic::entry::MISSING],
     ),
-    entry("tts.mode", PageId::Tts, sections::TTS_MAIN, voice::MODE, None, &[config_page::tts::tts_settings::LABEL, voice::ORIGINAL, voice::TRANSLATED]),
+    entry("tts.mode", PageId::Tts, sections::TTS_MAIN, voice::MODE, None, &[config_page::tts::tts_settings::LABEL, voice::WIRED]),
     entry("tts.target_slot", PageId::Tts, sections::TTS_MAIN, voice::TARGET_SLOT, None, &[config_page::tts::tts_settings::LABEL]),
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
     // The engines one installs are found by their names too, as the choice lists them.

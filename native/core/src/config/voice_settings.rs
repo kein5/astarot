@@ -9,7 +9,7 @@
 
 use super::typed::SettingValue;
 use astarot_audio_routing::graph::Endpoint;
-pub use astarot_tts::settings::valid_voice_caption;
+pub use astarot_tts::settings::{LANGUAGES as SPEECH_LANGUAGES, valid_voice_caption};
 use serde_json::{Map, Number, Value, json};
 
 /// The user's own terms (#2049, decided in decision set 249; 100 before). An older version that

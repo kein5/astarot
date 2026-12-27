@@ -814,7 +814,10 @@ impl Voice {
     /// takes them. `voices` are those of the engines the settings do not use.
     fn running_settings(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
         let settings = self.nodes().over_voice(common, voices);
-        VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| common.clone())
+        VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| {
+            // Reject an incompatible device or engine without changing which text can be read.
+            VoiceSettings { mode: settings.mode, mic_mode: settings.mic_mode, ..common.clone() }
+        })
     }
 
     /// The speech settings in use: the saved ones, with the values of the running workflow's nodes.
@@ -981,7 +984,7 @@ impl Voice {
         let mut roles = Vec::new();
         for language in languages {
             let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;
-            let role = if tag == "ja" { "japanese" } else { "multilingual" };
+            let role = settings.role_for_tag(tag);
             if !roles.contains(&role) {
                 roles.push(role);
             }
@@ -2466,6 +2469,10 @@ pub struct MicVoiceSnapshot {
 }
 
 impl MicVoiceSnapshot {
+    pub(crate) fn target_slot(&self) -> &str {
+        &self.settings.target_slot
+    }
+
     pub(crate) fn speaks_original(&self) -> bool {
         self.settings.mic_mode == "original"
     }

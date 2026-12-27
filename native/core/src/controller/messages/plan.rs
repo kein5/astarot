@@ -1441,7 +1441,7 @@ impl Core {
             if !self.plugins.reset_if(false, || self.delivery.current(epoch.wrapping_add(1))) {
                 return false;
             }
-            let values = candidate.node_values();
+            let values = if workflow || candidate.id != 0 { candidate.runtime_values() } else { candidate.node_values() };
             let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
@@ -1612,7 +1612,7 @@ impl Core {
             {
                 return false;
             }
-            let values = candidate.node_values();
+            let values = candidate.runtime_values();
             let devices = self
                 .audio_devices()
                 .set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());

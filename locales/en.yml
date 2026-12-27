@@ -110,6 +110,18 @@ voice:
     description: "Read sent text aloud into VRChat's microphone input. Start your local speech.cpp server first."
     loading: "Loading voice settings…"
     mode: "Chat voice"
+    wired: "On · Connected input"
+    enable_input: "Enable chat or microphone speech first."
+    by_language: "Language Routing"
+    routing_language: "Language"
+    routing_model: "Model"
+    routing_voice: "Voice"
+    routing_default: "Default"
+    routing_japanese: "Japanese"
+    routing_multilingual: "Multilingual"
+    routing_save: "Save"
+    routing_help: "Applies to all workflows. Choose a configured model profile. Leave Voice blank to use its voice. Default removes the assignment."
+    routing_engine: "Choose the voice in the engine’s voice list."
     mic_mode: "Realtime microphone speech"
     direct_policy: "Direct input while speaking"
     direct_suppress: "Suppress direct input"
@@ -118,7 +130,7 @@ voice:
     conversion_off: "Off"
     conversion_on: "On"
     conversion_hint: "While RVC converts your voice, speech is converted too and reaches others in the converted voice. During speech the conversion takes the speech in place of the microphone, then returns to the microphone, so this cannot go with mixing direct input and speech. When no conversion runs, speech plays as before. Speech is heard a little later, by as long as the conversion takes."
-    mic_hint: "Start Realtime microphone captions separately. For \"Translated text\", turn on translation too (\"Original text\" is spoken even when translation is off). Saving does not start recording. On Linux, suppression requires the managed route and applies only to its direct input; an external cable requires the mix choice. Press \"Unmute\" after changing the managed policy. On Windows, ASTAROT silences the voice it sends to the output device."
+    mic_hint: "Start Realtime microphone captions separately. Connect recognition for the original or translation for the translated text. Saving does not start recording. On Linux, suppression requires the managed route and applies only to its direct input; an external cable requires the mix choice. Press \"Unmute\" after changing the managed policy. On Windows, ASTAROT silences the voice it sends to the output device."
     off: "Off / silent send"
     original: "Original text"
     translated: "Translated text"
@@ -348,7 +360,7 @@ main_page:
         tts_source: "Nothing is chosen to read aloud. In Settings → Text to speech (TTS), set Chat voice or Realtime microphone speech to something other than Off."
         # #1314 (M-2): text to speech names everything it misses at once.
         tts_output_device: "No output device is chosen for speech. Choose one under \"Output device\" in Settings → Text to speech (TTS)."
-        tts_translation: "Translation is off, so nothing is read. Turn on Translation, or change what to read in Settings → Text to speech (TTS)."
+        tts_translation: "Turn on translation or connect the original text directly to the speech node."
         tts_engine_voice: "No voice is chosen for Japanese speech. Choose a voice in Settings → Text to speech (TTS)."
         tts_missing: "Text to speech still needs {{items}}. Set them up in Settings → Text to speech (TTS)."
         tts_model: "No text to speech model is set yet. Download and apply one in Settings → Text to speech (TTS) → On your PC (speech.cpp)."
@@ -553,7 +565,7 @@ config_page:
     tts:
         tts_settings:
             label: "Text to speech (TTS)"
-            desc: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen."
+            desc: "Read the text connected to the speech node. Turn it on with the Text to speech (TTS) switch on the main screen."
         # The page's parts after the ways to read (#1266 ★17), as the speech recognition page's.
         local_section:
             label: "On your PC (speech.cpp)"
@@ -1815,7 +1827,7 @@ voice_ui:
     voice_list_hint: "Enter a voice name supported by the model. Leave blank to use no reference recording."
     output_required: "Choose an output device to read aloud."
     stop_actions: "Stop"
-    tts_description: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. Play sample on the model's card starts the server too, and stops it after the sample unless TTS is on."
+    tts_description: "Read the text connected to the speech node. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. Play sample on the model's card starts the server too, and stops it after the sample unless TTS is on."
     output_hint: "Choose headphones to listen locally, or a virtual cable for VRChat. The managed route shares its output with direct voice."
     edit_route: "Change the audio route"
     route_current: "In use: {{route}}"
@@ -4004,7 +4016,7 @@ cpui:
             multilingual_model: "Multilingual model"
             model_desc: "Choose from models downloaded under \"On your PC (speech.cpp)\" below."
             model_none: "No downloaded models yet. Download one under \"On your PC (speech.cpp)\" below."
-            description: "Reads typed messages and final microphone translations aloud. Turn on \"Text to speech (TTS)\" in the control panel. With a bundled server selected, turning TTS on starts it and turning TTS off stops it."
+            description: "Connect recognition for the original or translation for the translated text. Set Language Routing in the speech node’s detail panel. Turn on \"Text to speech (TTS)\" in the control panel. With a bundled server selected, turning TTS on starts it and turning TTS off stops it."
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}: {{state}}"
             # An installed engine is checked only when the user asks: opening the page reaches no

@@ -1706,19 +1706,23 @@ impl Core {
         // picture takes tens of milliseconds, and the voice would wait for it (#556). Each request
         // checks that the message is still current, and a stop drops speech already queued by its
         // generation, as before.
+        // Transform only the chosen translation. Pairing the first successful text with
+        // another slot's language would send the wrong words to its model.
+        let mut speech_slot = None;
         if let Some(branch) = tts_post_plugin {
+            let selected = mic_voice.map(|mic| mic.snapshot.target_slot().to_owned())
+                .or_else(|| self.voice().map(|v| v.settings_in_use().target_slot));
+            speech_slot = selected.map_or(Some(0), |slot| slots.iter().position(|s| s == &slot));
             if !pre_translate_failed
                 && current()
                 && (speaks || mic_voice.is_some_and(|mic| !mic.snapshot.speaks_original()))
-                && let Some(first_ok) = outcomes
-                    .iter()
-                    .find(|o| o.success && !o.text.trim().is_empty())
-                    .map(|o| o.text.clone())
+                && let Some(chosen) = speech_slot.and_then(|index| outcomes.get(index))
+                && chosen.success && chosen.provenance == "translated" && !chosen.text.trim().is_empty()
             {
                 tts_task = Some(TtsTask::start(
                     branch,
                     SpeechStage::Translated,
-                    first_ok,
+                    chosen.text.clone(),
                     post_translate_budget,
                 ));
             }
@@ -2026,20 +2030,10 @@ impl Core {
                             }
                         }
                         SpeechStage::Translated => {
-                            let replaced_outcomes: Vec<super::translation::Translated> = outcomes
-                                .iter()
-                                .map(|o| {
-                                    if o.success {
-                                        super::translation::Translated {
-                                            text: text.clone(),
-                                            success: true,
-                                            provenance: o.provenance,
-                                        }
-                                    } else {
-                                        o.clone()
-                                    }
-                                })
-                                .collect();
+                            let mut replaced_outcomes = outcomes.clone();
+                            if let Some(chosen) = speech_slot.and_then(|index| replaced_outcomes.get_mut(index)) {
+                                chosen.text.clone_from(&text);
+                            }
                             if speaks {
                                 self.speak_translated(
                                     spec,

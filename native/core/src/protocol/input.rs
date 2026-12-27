@@ -524,7 +524,7 @@ pub struct VoiceSettingsChange(Map<String, Value>);
 
 impl FromRequest for Option<VoiceSettingsChange> {
     fn from_request(data: &Value) -> Self {
-        // The settings' fields: each one of theirs, and a string.
+        // Validate only the supplied fields, including any language assignments.
         VoiceSettings::read_fields(data).ok()?;
         Some(VoiceSettingsChange(data.as_object()?.clone()))
     }

@@ -1574,6 +1574,28 @@ impl FreeGraph {
         )
     }
 
+    /// Which text reaches the selected speech node from this source. A bypassed translator
+    /// passes the input through. Never pick an arbitrary branch when both texts are wired.
+    pub(super) fn speech_input(&self, source: &str, sink: &str) -> &'static str {
+        let translates = |node: &GraphNode| node.kind == "core.translate"
+            && node.settings.get("translate").and_then(Value::as_bool).unwrap_or(true);
+        let path = |direct: bool| self.nodes_between(
+            |n| n.kind == source,
+            |n| n.id == sink,
+            |id| self.node_is_enabled_in_graph(id) && self.nodes.iter().any(|n| n.id == id
+                && n.kind != "core.talk_ai" && !(direct && translates(n))),
+            GraphEdge::is_enabled,
+        );
+        let connected = path(false);
+        if connected.is_empty() {
+            return "off";
+        }
+        if !self.nodes.iter().any(|n| connected.contains(&n.id) && translates(n)) {
+            return "original";
+        }
+        if path(true).is_empty() { "translated" } else { "off" }
+    }
+
     /// Whether the text of a node of `source` reaches the captions, over nodes and lines that are
     /// on. Talk AI gives on an answer of its own and not what it hears, so no text passes it.
     pub fn text_reaches_captions(&self, source: &str) -> bool {

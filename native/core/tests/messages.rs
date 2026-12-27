@@ -1886,11 +1886,16 @@ fn activating_workflow_with_different_tts_language_preset_pushes_feature_readine
     assert_eq!(initial["tts"], json!({ "ready": true }), "{initial}");
 
     let core = ui.backend.core();
-    let mut ja_plan = core.default_project().duplicate("Japanese preset".into());
+    // The source language is the readiness input only on a direct wire.
+    let mut direct = core.default_project();
+    direct.graph.disconnect_edge("tx.send", "text", "tts.self", "text").unwrap();
+    direct.graph.connect_ports("in.chat", "text", "tts.self", "text").unwrap();
+    direct.sync_runtime_from_graph();
+    let mut ja_plan = direct.duplicate("Japanese preset".into());
     ja_plan.tab = "1".into();
     let ja_saved = core.save_project(ja_plan).unwrap();
 
-    let mut en_plan = core.default_project().duplicate("English preset".into());
+    let mut en_plan = direct.duplicate("English preset".into());
     en_plan.tab = "2".into();
     let en_saved = core.save_project(en_plan).unwrap();
 

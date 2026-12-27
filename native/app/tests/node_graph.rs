@@ -6091,3 +6091,34 @@ fn a_plugin_on_both_sides_says_so_in_the_panel_of_each_node() {
         run.shutdown();
     }
 }
+
+#[test]
+fn language_assignments_live_in_the_speech_drawer() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let config = run.realtime.config();
+    config.update("VOICE_SETTINGS", |saved| {
+        let mut value = saved.clone();
+        value["language_voices"] = json!({"ja":{"model":"multilingual","voice":"hana"}});
+        value
+    });
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.0, 900.0, 1.0);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let fields = |ctx: &Context| ctx.accessibility().nodes.iter()
+        .filter(|(_, n)| n.role() == Role::ComboBox && matches!(n.label(), Some("Model" | "Language"))).count();
+    assert_eq!(fields(&ctx), 0);
+    app.node_graph_mut().drawer = DetailDrawer::Node("tts.self".into());
+    step_frames(&mut ctx, &mut target, &mut app, 12);
+    ctx.input.pointer = Some((1070., 520.));
+    ctx.input.scroll = 850.;
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.scroll = 0.;
+    step_frames(&mut ctx, &mut target, &mut app, 10);
+    save_offscreen_png(&target, "tts-language.png");
+    assert_eq!(fields(&ctx), 2);
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.value() == Some("hana")));
+    run.shutdown();
+}
