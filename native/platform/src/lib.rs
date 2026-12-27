@@ -46,8 +46,9 @@ pub use screen_share::{
     ScreenShareService, ScreenShareStarted, ScreenShareSupport,
 };
 pub use tray::{
-    TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayOutcome, TrayMic, TrayPicture, TrayPictures, TrayRun, TrayService,
-    TrayState, TrayVoice, TrayWorkflow, tray_menu,
+    MAX_TRAY_PLUGIN_ACTIONS, TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayMic, TrayOutcome,
+    TrayPicture, TrayPictures, TrayPluginAction, TrayRun, TrayService, TrayState, TrayVoice, TrayWorkflow,
+    tray_menu,
 };
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService};
 pub use window_chrome::{
@@ -164,10 +165,11 @@ mod tests {
             TrayAction::TurnOnMic,
             TrayAction::TurnOffMic,
             TrayAction::TurnOffWorkflow(1),
+            TrayAction::PluginAction { node_id: "p1".into(), action_id: "reload".into() },
             TrayAction::StopAll,
             TrayAction::Quit,
         ] {
-            assert_eq!(platform.tray_action(action), TrayOutcome::ForApp(action));
+            assert_eq!(platform.tray_action(action.clone()), TrayOutcome::ForApp(action));
         }
         assert_eq!(chrome.0.load(std::sync::atomic::Ordering::SeqCst), 1, "only Open shows the window");
     }

@@ -2137,6 +2137,8 @@ mod tests {
         assert_eq!(reloaded.permitted(&root).unwrap_err().kind(), PermissionDenied);
     }
 
+    // CT-35 (docs/spec/contracts.md): Stage 4 capabilities and actions require explicit consent and
+    // stay bound to the local permission token so tampering invalidates permission.
     #[test]
     fn v3_manifest_capabilities_actions_consent_and_tamper_detection() {
         let src = tempfile::tempdir().unwrap();

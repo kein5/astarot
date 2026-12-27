@@ -100,6 +100,13 @@ impl App for LauncherPage {
                         let button = page_button(ui, &theme, page, &shown, self.open == Some(page), &name, &state);
                         look(&button, Some(LauncherPress::Page(page)), name, state);
                     }
+                    if !shown.plugin_actions.is_empty() || self.open == Some(Page::PluginActions) {
+                        let page = Page::PluginActions;
+                        let name = page.name().to_string();
+                        let state = page_state(page, &shown);
+                        let button = page_button(ui, &theme, page, &shown, self.open == Some(page), &name, &state);
+                        look(&button, Some(LauncherPress::Page(page)), name, state);
+                    }
                     ui.column().w_fill().children(|_| {});
                     let red = danger_theme(&ui.theme(), &theme).foreground;
                     if let Some(armed) = &self.armed_stop {

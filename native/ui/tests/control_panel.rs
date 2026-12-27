@@ -40,6 +40,7 @@ struct Host {
     chat: Option<ChatView<'static>>,
     workflows: Option<WorkflowsView>,
     phrases: Vec<PhraseButton>,
+    plugin_actions: Vec<astarot_ui::panel::PluginActionInfo>,
     armed_confirm: Option<astarot_ui::panel::ArmedConfirm>,
     escape_consumed: bool,
     draft: String,
@@ -67,6 +68,7 @@ impl App for Host {
                 caption_overlay: self.captions,
                 workflows: self.workflows.as_ref(),
                 phrases: &self.phrases,
+                plugin_actions: &self.plugin_actions,
                 armed_confirm: self.armed_confirm.clone(),
                 escape_consumed: self.escape_consumed,
             },
@@ -107,6 +109,7 @@ impl Stage {
             chat: None,
             workflows: None,
             phrases: Vec::new(),
+            plugin_actions: Vec::new(),
             armed_confirm: None,
             escape_consumed: false,
             draft: String::new(),
@@ -1561,4 +1564,32 @@ fn inline_armed_stop_and_quit_replace_buttons_in_place_and_respect_guard() {
     stage.app.escape_consumed = true;
     stage.key(Key::Escape);
     assert!(!stage.take_asked().contains(&PanelAction::Close));
+}
+
+#[test]
+fn active_plugin_actions_render_and_trigger_without_hiding_mute_or_stop_all() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let mut stage = plan_stage(340.0, 560.0);
+    stage.app.plugin_actions = vec![
+        astarot_ui::panel::PluginActionInfo {
+            node_id: "p1".into(),
+            plugin_id: "org.example.res".into(),
+            plugin_name: "Resident Tools".into(),
+            action_id: "reload".into(),
+            label: "Reload Glossary".into(),
+            description: "Reloads entries".into(),
+            vr_menu: true,
+        },
+    ];
+    stage.frames(2);
+    let stop_label = astarot_i18n::keys::io_flow::STOP_ALL.to_string();
+    assert!(stage.find(Role::Button, &stop_label).is_some(), "Stop all stays pinned");
+    stage.click(Role::Button, "Reload Glossary — Reloads entries");
+    assert_eq!(
+        stage.take_asked(),
+        [PanelAction::TriggerPluginAction {
+            node_id: "p1".into(),
+            action_id: "reload".into(),
+        }]
+    );
 }

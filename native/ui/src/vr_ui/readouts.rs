@@ -103,6 +103,10 @@ impl NoticeRow {
     pub fn says(&self, words: &str) -> bool {
         self.text == words
     }
+
+    pub fn contains(&self, words: &str) -> bool {
+        self.text.contains(words)
+    }
 }
 
 pub(super) fn show_notices(ui: &mut Ui<'_>, theme: &SegalTheme, rows: &[NoticeRow]) {

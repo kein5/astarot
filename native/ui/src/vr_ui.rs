@@ -18,9 +18,11 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::keys;
 use astarot_core::controller::messages::plan::Project;
+use astarot_core::plugin::PluginActionInfo;
 use astarot_core::vr_overlay::panes::{Pane, PaneEvent, PaneInput, PaneView, PanelView, Picture};
 use astarot_i18n::Key;
-use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng, node_graph::sidebar as words};
+use astarot_i18n::keys::{companion, io_flow as flow_text, node_graph as ng, node_graph::sidebar as words};
+use astarot_i18n::tr;
 use cpui::{FontSet, IconName};
 use segal_cpui::{ItemMark, SegalTheme};
 
@@ -59,6 +61,9 @@ enum Page {
     Resources,
     Settings,
     Notices,
+    /// Bounded, parameterless safe actions marked `vr_menu: true` by active resident plugins
+    /// (ADR-034, Issue #2793). Registration, consent, update and removal remain desktop-only.
+    PluginActions,
 }
 
 impl Page {
@@ -71,6 +76,7 @@ impl Page {
             Self::Resources => words::RESOURCES,
             Self::Settings => words::SETTINGS,
             Self::Notices => ng::NOTIFICATIONS,
+            Self::PluginActions => words::PLUGIN_ACTIONS,
         }
     }
 
@@ -81,6 +87,7 @@ impl Page {
             Self::Resources => IconName::Layers,
             Self::Settings => IconName::Settings,
             Self::Notices => IconName::Bell,
+            Self::PluginActions => IconName::Code,
         }
     }
 }
@@ -95,6 +102,7 @@ enum Content {
     Resources,
     Settings(Box<Tune>),
     Notices(Vec<NoticeRow>),
+    PluginActions(Vec<PluginActionInfo>),
 }
 
 impl Content {
@@ -105,6 +113,7 @@ impl Content {
             Self::Resources => Page::Resources,
             Self::Settings(_) => Page::Settings,
             Self::Notices(_) => Page::Notices,
+            Self::PluginActions(_) => Page::PluginActions,
         }
     }
 }
@@ -125,6 +134,8 @@ struct Shown {
     offline: bool,
     /// A notification came since that page was last looked at.
     unread: bool,
+    /// Active resident plugin actions explicitly marked `vr_menu: true` (Issue #2793).
+    plugin_actions: Vec<PluginActionInfo>,
     content: Content,
 }
 
@@ -205,6 +216,7 @@ pub struct VrUi {
     log: IoLog,
     heard: Notices,
     notices: NoticeList,
+    plugin_action_notices: Arc<std::sync::Mutex<Vec<Notice>>>,
     resources: ResourcesPage,
     writes: Writes,
     /// Which captions the settings are about, once that was chosen.
@@ -224,6 +236,7 @@ impl VrUi {
             read_at: None, saved: Vec::new(), held: Vec::new(), files_read_at: None,
             page: Page::default(), armed_stop: None, switches: FeatureSwitches::new(), starts: None, epoch: 0,
             log: IoLog::default(), heard: Notices::new(), notices: NoticeList::default(),
+            plugin_action_notices: Arc::new(std::sync::Mutex::new(Vec::new())),
             resources: ResourcesPage::new(), writes: Writes::new(), log_edited: None,
         }
     }
@@ -288,6 +301,15 @@ impl VrUi {
         self.log.poll(link, self.heard.seq(), &said);
         self.log.speech_stopped(self.controller.last_stop().silent_from());
         self.notices.add(self.heard.take());
+        let drained: Vec<Notice> = self
+            .plugin_action_notices
+            .lock()
+            .map(|mut pending| pending.drain(..).collect())
+            .unwrap_or_default();
+        if !drained.is_empty() {
+            self.notices.add(drained);
+            self.look_again();
+        }
     }
 
     fn look_again(&mut self) {
@@ -439,6 +461,14 @@ impl VrUi {
             let refused = self.panel.flow.refused().then_some(flow_text::INVALID_PROJECT);
             refused.into_iter().chain(stop_failed.then_some(flow_text::STOP_FAILED)).collect()
         };
+        let plugin_actions: Vec<PluginActionInfo> = if offline {
+            Vec::new()
+        } else {
+            core.active_plugin_actions()
+                .into_iter()
+                .filter(|action| action.vr_menu)
+                .collect()
+        };
         let shown = Shown {
             language: astarot_i18n::language(),
             rows,
@@ -447,8 +477,9 @@ impl VrUi {
             applied: observed.applied_id(),
             ios,
             offline,
-            content: self.content(now),
+            content: self.content(now, &plugin_actions),
             unread: self.notices.unread,
+            plugin_actions,
         };
         let theme = theme_of(&controller);
         if theme != self.panel.theme {
@@ -464,7 +495,7 @@ impl VrUi {
     }
 
     /// What the open page shows. The workflows are read for the launcher too.
-    fn content(&mut self, now: Instant) -> Content {
+    fn content(&mut self, now: Instant, plugin_actions: &[PluginActionInfo]) -> Content {
         let looked_at = self.view.panel == PanelView::Open { in_sight: true };
         let link = Arc::clone(self.controller.link());
         match self.page {
@@ -488,6 +519,7 @@ impl VrUi {
                 self.notices.unread &= !looked_at;
                 Content::Notices(self.notices.rows())
             }
+            Page::PluginActions => Content::PluginActions(plugin_actions.to_vec()),
         }
     }
 
@@ -698,10 +730,11 @@ impl VrUi {
         for input in due.then_some(None).into_iter().chain(inputs) {
             let switching = self.panel.flow.switching();
             let press = self.step_panel(input, now);
+            let did_press = press.is_some();
             if let Some(press) = press {
                 self.pressed(press, now, turn);
             }
-            if press.is_some() || self.panel.flow.switching() != switching {
+            if did_press || self.panel.flow.switching() != switching {
                 if turn.panel == Some(false) {
                     return;
                 }
@@ -754,6 +787,39 @@ impl VrUi {
                     // Unless it starts or was refused, something else runs that is stopped first.
                     self.panel.ask.switch = !self.panel.flow.switching();
                 }
+            }
+            Press::PluginAction { node_id, action_id, label } => {
+                self.disarm_stop();
+                let core = Arc::clone(self.controller.backend().core());
+                let inbox = Arc::clone(&self.plugin_action_notices);
+                let _ = std::thread::Builder::new().spawn(move || {
+                    let notice = match core.trigger_plugin_action(&node_id, &action_id) {
+                        Ok(Some(message)) => Notice {
+                            tone: NoticeTone::Info,
+                            text: message,
+                            key: format!("plugin_action:{node_id}:{action_id}"),
+                            sticky: false,
+                            replaces: None,
+                        },
+                        Ok(None) => Notice {
+                            tone: NoticeTone::Success,
+                            text: tr!(companion::PLUGIN_ACTION_DONE, label = label.as_str()).to_string(),
+                            key: format!("plugin_action:{node_id}:{action_id}"),
+                            sticky: false,
+                            replaces: None,
+                        },
+                        Err(_) => Notice {
+                            tone: NoticeTone::Warning,
+                            text: tr!(companion::PLUGIN_ACTION_FAILED, label = label.as_str()).to_string(),
+                            key: format!("plugin_action:{node_id}:{action_id}"),
+                            sticky: false,
+                            replaces: None,
+                        },
+                    };
+                    if let Ok(mut queue) = inbox.lock() {
+                        queue.push(notice);
+                    }
+                });
             }
         }
     }

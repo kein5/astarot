@@ -2446,6 +2446,7 @@ mod tests {
 
     #[test]
     fn external_catalog_flow_enforces_consent_dual_host_and_update_reconsent() {
+        let _lang = astarot_i18n::testing::use_language("en");
         use astarot_core::plugin::{
             CatalogDocument, CatalogNodeSpec, CatalogPackageSpec, CatalogPluginEntry,
         };

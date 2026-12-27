@@ -102,6 +102,11 @@ pub enum AppCommand {
     Restart,
     /// A global hotkey was pressed: its action, as `HOTKEYS` names it.
     Hotkey(crate::hotkey::HotkeyId),
+    /// Trigger one declared safe action on an active resident plugin node (ADR-034).
+    TriggerPluginAction {
+        node_id: String,
+        action_id: String,
+    },
     /// A keyboard layout change displaced or restored this shortcut.
     HotkeyConflict { binding: crate::hotkey::HotkeyBinding, conflicted: bool },
     /// A notification from the live CLI control service (ADR-029).

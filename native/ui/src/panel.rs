@@ -33,6 +33,7 @@ use crate::feature_switches::{Feature, SwitchView};
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
 use astarot_core::controller::messages::plan::Project;
+pub use astarot_core::plugin::PluginActionInfo;
 use crate::io_flow::is_failure;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
@@ -89,6 +90,11 @@ pub enum PanelAction {
     MessageEdited,
     /// Send a saved phrase, by its slot.
     SendPhrase(&'static str),
+    /// Trigger one safe action declared by an active resident plugin node (ADR-034).
+    TriggerPluginAction {
+        node_id: String,
+        action_id: String,
+    },
     /// The keyboard left the message box.
     MessageLeft,
     OpenSettings,
@@ -128,6 +134,8 @@ pub struct PanelContext<'a> {
     pub workflows: Option<&'a WorkflowsView>,
     /// The saved phrases with words or audio, while their feature is on.
     pub phrases: &'a [PhraseButton],
+    /// Safe actions declared by active, non-faulted resident plugin nodes (ADR-034).
+    pub plugin_actions: &'a [PluginActionInfo],
     /// Inline 5-second confirmation state armed on the panel's Stop all or Quit button.
     pub armed_confirm: Option<crate::settings::stop_question::ArmedConfirm>,
     /// True when Escape was already consumed this frame to cancel an armed confirmation.
@@ -234,11 +242,13 @@ impl ControlPanel {
             if whole {
                 self.workflows(ui, cx, &mut actions);
                 self.phrases(ui, cx, &mut actions);
+                self.plugin_actions(ui, cx, &mut actions);
             } else {
                 let (_, switches) = ui.scroll().scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter().fill().mr(-gutter).children_with_response(|ui| {
                     ui.column().w_fill().gap(gap).children(|ui| {
                         self.workflows(ui, cx, &mut actions);
                         self.phrases(ui, cx, &mut actions);
+                        self.plugin_actions(ui, cx, &mut actions);
                     });
                 });
                 inner = Some(switches);
@@ -495,6 +505,47 @@ impl ControlPanel {
                             }
                             if button.clicked() && enabled {
                                 actions.push(PanelAction::SendPhrase(phrase.slot));
+                            }
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    /// Safe actions declared by active resident plugin nodes in the applied workflow (ADR-034).
+    fn plugin_actions(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+        if cx.plugin_actions.is_empty() {
+            return;
+        }
+        let theme = cx.theme;
+        ui.key("panel-plugin-actions", |ui| {
+            let heading = companion::PLUGIN_ACTIONS.to_string();
+            group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &heading, |ui| {
+                ui.text(&heading).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                card(ui, theme, |ui| {
+                    for (idx, act) in cx.plugin_actions.iter().enumerate() {
+                        ui.key(("plugin-action", &act.node_id, &act.action_id), |ui| {
+                            let enabled = cx.ready;
+                            let desc = act.description.trim();
+                            let aria = if desc.is_empty() {
+                                act.label.clone()
+                            } else {
+                                format!("{} — {desc}", act.label)
+                            };
+                            let badge = (idx + 1).to_string();
+                            let button = button_row(ui, theme, &badge, &act.label, &aria, enabled);
+                            if !desc.is_empty() {
+                                ui.tooltip(&button, desc);
+                            }
+                            if enabled {
+                                self.stops.add(&button);
+                            }
+                            if button.clicked() && enabled {
+                                actions.push(PanelAction::TriggerPluginAction {
+                                    node_id: act.node_id.clone(),
+                                    action_id: act.action_id.clone(),
+                                });
                             }
                         });
                     }

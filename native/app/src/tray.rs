@@ -28,6 +28,9 @@ pub fn command_for(action: TrayAction) -> AppCommand {
         TrayAction::TurnOffMic => AppCommand::SetMicInput(false),
         // One workflow runs at a time, and turning it off stops all there is, as its switch does.
         TrayAction::TurnOffWorkflow(_) | TrayAction::StopAll => AppCommand::StopAll,
+        TrayAction::PluginAction { node_id, action_id } => {
+            AppCommand::TriggerPluginAction { node_id, action_id }
+        }
         TrayAction::Quit => AppCommand::TrayQuitConfirmed,
     }
 }
@@ -323,7 +326,7 @@ pub mod win32 {
     /// greyed out pick nothing.
     pub fn action_for_command(menu: &[TrayMenuEntry], command: u32) -> Option<TrayAction> {
         match menu.get((command as usize).checked_sub(1)?)? {
-            TrayMenuEntry::Item { action, enabled: true, .. } => Some(*action),
+            TrayMenuEntry::Item { action, enabled: true, .. } => Some(action.clone()),
             _ => None,
         }
     }
@@ -666,7 +669,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let labels = default_labels();
         let original = tray_menu(&labels, None, None);
-        let pick = |answer, ms| {
+        let pick = |answer: Option<TrayAction>, ms| {
             let start = Instant::now();
             let elapsed = std::cell::Cell::new(Duration::ZERO);
             pick_in_place(original.clone(), labels.confirm_quit.clone(), |menu, confirming| {
@@ -677,7 +680,7 @@ mod tests {
                 assert_eq!(&menu[..menu.len() - 1], &original[..original.len()-1]);
                 assert!(matches!(menu.last(), Some(TrayMenuEntry::Item { label, .. }) if label == &labels.confirm_quit));
                 elapsed.set(Duration::from_millis(ms));
-                answer
+                answer.clone()
             }, || start + elapsed.get())
         };
         assert_eq!(pick(None, 600), None);
@@ -698,6 +701,10 @@ mod tests {
         assert_eq!(command_for(TrayAction::TurnOffMic), AppCommand::SetMicInput(false));
         assert_eq!(command_for(TrayAction::TurnOffWorkflow(3)), AppCommand::StopAll);
         assert_eq!(command_for(TrayAction::StopAll), AppCommand::StopAll);
+        assert_eq!(
+            command_for(TrayAction::PluginAction { node_id: "p1".into(), action_id: "start".into() }),
+            AppCommand::TriggerPluginAction { node_id: "p1".into(), action_id: "start".into() },
+        );
         assert_eq!(command_for(TrayAction::Quit), AppCommand::TrayQuitConfirmed);
     }
 
@@ -709,13 +716,13 @@ mod tests {
 
         let voice = TrayVoice { talk: None, can_stop_speech: false, can_toggle_mute: true, muted: false };
         let mine = TrayWorkflow { id: 3, name: "Captions".into(), mic: Some(TrayMic { on: true, can_switch: false }) };
-        let run = TrayRun { workflow: Some(mine), can_stop_all: true };
+        let run = TrayRun { workflow: Some(mine), can_stop_all: true, plugin_actions: Vec::new() };
         let menu = tray_menu(&default_labels(), Some(voice), Some(&run));
         assert_eq!(action_for_command(&menu, 0), None, "0 is the menu closed without a pick");
         assert_eq!(action_for_command(&menu, menu.len() as u32 + 1), None, "past the end");
         for (entry, command) in menu.iter().zip(1..) {
             let expected = match entry {
-                TrayMenuEntry::Item { action, enabled: true, .. } => Some(*action),
+                TrayMenuEntry::Item { action, enabled: true, .. } => Some(action.clone()),
                 _ => None,
             };
             assert_eq!(action_for_command(&menu, command), expected, "{entry:?}");

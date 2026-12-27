@@ -3,8 +3,9 @@ date: 2026-12-27
 status: accepted
 era: rust-core
 validity: current
-implementation_status: pending
+implementation_status: partial
 implementation_checked: 2026-12-27
+implementation_note: "Core protocol v3 manifest, capability consent, resident stdio runner, receiver-side text.input isolation, Event bus, Control Panel, System Tray, and VR overlay menu (Issue #2793) are implemented and verified with automated unit and headless CPUI tests; real-machine Windows/Linux and SteamVR acceptance checks remain pending."
 evidence:
   - docs/adr/adr-034-resident-plugins-inputs-events-and-actions.md
   - docs/adr/adr-022-route-graph-main-window.md
@@ -14,11 +15,18 @@ evidence:
   - docs/adr/adr-032-graph-text-execution-and-plugin-placement.md
   - native/core/src/plugin/mod.rs
   - native/core/src/plugin/registry.rs
+  - native/core/src/plugin/resident.rs
   - native/core/src/plugin/route.rs
   - native/core/src/plugin/text_runner.rs
+  - native/core/src/controller/messages/plan/plugin_tests.rs
+  - native/platform/src/tray.rs
+  - native/platform/src/tray_sni.rs
   - native/ui/src/plugins_page.rs
+  - native/ui/src/notices.rs
   - native/ui/src/panel.rs
   - native/ui/src/vr_ui.rs
+  - native/ui/src/vr_ui/pages.rs
+  - native/ui/src/vr_ui/launcher.rs
 ---
 # ADR-034: Unlock resident plugins, receiver-side input nodes, event ports and safe UI actions under capability-based registration consent
 

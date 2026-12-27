@@ -3017,6 +3017,12 @@ companion:
     tray_off: "Off"
     # Stands over the name of the workflow that is on, in the tray menu.
     tray_workflow: "Workflow"
+    # Stands over active plugin actions in the tray menu and control panel (ADR-034).
+    plugin_actions: "Plugin actions"
+    tray_plugin_actions: "Plugin actions"
+    plugin_action_empty: "No plugin actions are active in the current workflow."
+    plugin_action_done: "Ran “{{label}}”."
+    plugin_action_failed: "Could not run “{{label}}”."
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "Open the ASTAROT control panel"
     menu_main: "Open ASTAROT"
@@ -4567,6 +4573,7 @@ node_graph:
         show_setup: "Show setup card"
         catalog: "Model catalog"
         report: "Stop results"
+        plugin_actions: "Plugin actions"
         routes: "Routes"
         downloads: "Downloads"
         servers: "Speech servers"

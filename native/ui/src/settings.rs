@@ -343,6 +343,8 @@ pub struct SettingsApp {
     message: MessageBox,
     /// What the core says by itself: its refusals and failures, and how far its start-up is.
     notices: Notices,
+    /// Feedback notices returned asynchronously from resident plugin action triggers (ADR-034).
+    plugin_action_notices: Arc<std::sync::Mutex<Vec<Notice>>>,
     /// The last wait for the microphone to open that was said ([`FeatureSwitches::mic_open_wait`]).
     mic_wait_said: Option<String>,
     /// The last failure the control panel's toasts showed: its key and its words.
@@ -693,6 +695,7 @@ impl SettingsApp {
             switches: FeatureSwitches::new(),
             message: MessageBox::new(),
             notices: Notices::new(),
+            plugin_action_notices: Arc::new(std::sync::Mutex::new(Vec::new())),
             mic_wait_said: None,
             failure_shown: None,
             caption_window_said: None,
@@ -3312,6 +3315,13 @@ impl SettingsApp {
     /// is closed. What the panel says at a switch (`at_switch`) is not said again: the notice
     /// would lie over the switches.
     fn show_notices(&mut self, ui: &mut Ui<'_>, at_switch: Option<&str>) {
+        if let Ok(mut pending) = self.plugin_action_notices.lock()
+            && !pending.is_empty()
+        {
+            for notice in pending.drain(..) {
+                self.notices.add(notice);
+            }
+        }
         if let Some((key, _)) = self.failure_shown.take_if(|(_, text)| Some(text.as_str()) == at_switch) {
             ui.close_toast(key);
         }
@@ -3446,6 +3456,14 @@ impl SettingsApp {
         } else {
             Vec::new()
         };
+        let plugin_actions = if ready {
+            self.realtime
+                .as_ref()
+                .map(|c| c.backend().core().active_plugin_actions())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let (armed_panel, escape_consumed) = self.prepare_armed_confirm(ui, &theme, AskedIn::Panel);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
@@ -3465,6 +3483,7 @@ impl SettingsApp {
                 caption_overlay,
                 workflows: workflows.as_ref(),
                 phrases: &phrases,
+                plugin_actions: &plugin_actions,
                 armed_confirm: armed_panel,
                 escape_consumed,
             },
@@ -3571,6 +3590,10 @@ impl SettingsApp {
                     self.apply_command(AppCommand::ToggleMute);
                     ui.request_repaint();
                 }
+                PanelAction::TriggerPluginAction { node_id, action_id } => {
+                    self.trigger_plugin_action(node_id, action_id);
+                    ui.request_repaint();
+                }
                 // The app's turn between frames carries these out, as it does for the tray.
                 PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
                 PanelAction::Quit => {
@@ -3599,6 +3622,49 @@ impl SettingsApp {
             self.io_flow.confirm_switch(ui, &theme, controller, requested);
         }
         self.end_when_asked(ui);
+    }
+
+    /// Runs one declared safe action on an active resident plugin node off the UI thread so it
+    /// never blocks rendering, audio, or Mute/Stop All (ADR-034, Decision 11).
+    fn trigger_plugin_action(&self, node_id: String, action_id: String) {
+        let Some(controller) = self.realtime.clone() else { return };
+        let core = Arc::clone(controller.backend().core());
+        let label = core
+            .active_plugin_actions()
+            .into_iter()
+            .find(|a| a.node_id == node_id && a.action_id == action_id)
+            .map_or_else(|| action_id.clone(), |a| a.label);
+        let inbox = Arc::clone(&self.plugin_action_notices);
+        let commands = Arc::clone(&self.platform.commands);
+        let _ = std::thread::Builder::new().spawn(move || {
+            let notice = match core.trigger_plugin_action(&node_id, &action_id) {
+                Ok(Some(message)) => Notice {
+                    tone: NoticeTone::Info,
+                    text: message,
+                    key: format!("plugin_action:{node_id}:{action_id}"),
+                    sticky: false,
+                    replaces: None,
+                },
+                Ok(None) => Notice {
+                    tone: NoticeTone::Success,
+                    text: tr!(astarot_i18n::keys::companion::PLUGIN_ACTION_DONE, label = label.as_str()).to_string(),
+                    key: format!("plugin_action:{node_id}:{action_id}"),
+                    sticky: false,
+                    replaces: None,
+                },
+                Err(_) => Notice {
+                    tone: NoticeTone::Warning,
+                    text: tr!(astarot_i18n::keys::companion::PLUGIN_ACTION_FAILED, label = label.as_str()).to_string(),
+                    key: format!("plugin_action:{node_id}:{action_id}"),
+                    sticky: false,
+                    replaces: None,
+                },
+            };
+            if let Ok(mut queue) = inbox.lock() {
+                queue.push(notice);
+            }
+            commands.wake();
+        });
     }
 
     /// A refusal of a switch pressed in the panel or bottom bar, or what the voice pipeline last
@@ -3732,6 +3798,10 @@ impl SettingsApp {
                 CommandEffect::None
             }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
+            AppCommand::TriggerPluginAction { node_id, action_id } => {
+                self.trigger_plugin_action(node_id, action_id);
+                CommandEffect::None
+            }
             AppCommand::LiveCli(cmd) => {
                 match cmd {
                     LiveCliUiCommand::WorkflowsChanged | LiveCliUiCommand::WorkflowApplied { .. } => {
