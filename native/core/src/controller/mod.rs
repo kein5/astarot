@@ -26,6 +26,7 @@ mod languages;
 pub mod legacy_weights;
 mod lifecycle;
 pub mod live;
+pub mod remote;
 mod lock_order;
 pub mod messages;
 mod microphone;

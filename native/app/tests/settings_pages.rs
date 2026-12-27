@@ -4221,6 +4221,25 @@ fn lan_remote_settings_show_plaintext_warning_and_optional_auth_without_auto_pro
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn lan_server_warns_before_start_and_refuses_overlay_addresses() {
+    use astarot_i18n::keys::config_page::advanced_settings::remote_server as text;
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let host = stage_on(&run, PageId::AdvancedSettings).app;
+    let mut stage = Stage::new(host, SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme(), 900.0, 4000.0);
+    assert!(stage.says(&text::WARNING.to_string()));
+    let field = text::ADDRESS.to_string();
+    stage.click(Role::TextInput, &field);
+    stage.type_text("100.64.0.1:8080");
+    assert_eq!(stage.node(Role::TextInput, &field).value(), Some("100.64.0.1:8080"));
+    stage.click(Role::Button, &text::START.to_string());
+    stage.frames_until("plaintext on the overlay is refused", |stage| stage.says(&text::FAILED.to_string()));
+    let store = run.link.backend().core().config().secret_store();
+    assert!(store.read("REMOTE_SERVER_KEY").unwrap().is_none());
+    assert!(run.link.shutdown(TIMEOUT));
+}
 
 #[test]
 fn extra_hotkeys_register_on_leave_and_never_turn_a_hold_into_a_toggle() {

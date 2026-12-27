@@ -946,7 +946,7 @@ impl SettingsApp {
         });
         self.platform.chrome.sync(
             ChromeMetrics {
-                bar_bottom: metrics.bar_bottom(),
+                bar_bottom: metrics.bar_bottom() + EDGE,
                 button_width: metrics.button_width,
                 frame_inset: metrics.frame_inset,
                 scale_factor: ui.scale_factor(),
@@ -2088,10 +2088,12 @@ impl App for SettingsApp {
         let mut notices = |ui: &mut Ui<'_>| {
             render_settings_notices(ui, &theme, current_page, waits_for_restart, narrow);
         };
+        // The custom title bar already includes the workspace's top margin.
+        let top = if title_bar.is_some() { 0.0 } else { EDGE };
         let mut content = |ui: &mut Ui<'_>| {
         // The three screens stand at the same depth, so that the sidebar keeps its list's place
         // and the keyboard's from one to the next.
-        ui.column().fill().px(EDGE).pt(EDGE).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
+        ui.column().fill().px(EDGE).pt(top).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
         self.render_live_unmute_banner(ui, &theme);
         self.talk_frame(ui, false);
         if graph_workspace {
@@ -2302,6 +2304,7 @@ impl App for SettingsApp {
                 let close = title_bar_close_label(close_hides_to_tray).to_string();
                 let config = TitleBarConfig {
                     title: &host.title,
+                    workspace_top_padding: EDGE,
                     icon: title_icon.as_ref(),
                     labels: TitleBarLabels { minimize: &minimize, maximize: &maximize, close: &close },
                     native_pointer: input.native_pointer.then(|| TitleBarPointer {
