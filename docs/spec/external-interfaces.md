@@ -18,6 +18,8 @@ The `audio.post` node needs `post_speech`. For each frame of synthesized speech 
 
 The `audio.mic` node requires `live_voice`. Start voice conversion first. Only the conversion worker sends microphone blocks to the effect. Speech that replaces microphone input stays out of the pipe. Mute ends the session.
 
+The `screen.region` node requires `window_region`. At each start, confirm the region in physical pixels in the VRChat window on a composited X11 desktop. Each ASM1 RGBA8 frame contains only the cropped area, at most 1280 pixels per side and 4 MiB. The worker returns one text packet per frame. The core sends up to two frames per second and shows replies only as incoming captions.
+
 ## Final text plugins
 
 Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
@@ -619,6 +621,8 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 `audio.post`には`post_speech`の許可が必要です。合成音声を1フレーム受け取るごとに、20ミリ秒以内に同じ形式で1フレーム返します。応答が遅れると無音に置き換えます。2回続けて遅れると加工を停止します。
 
 `audio.mic`には`live_voice`の許可が必要です。先に声質変換を開始します。変換処理からマイクの音声だけを加工用に渡します。マイク音声に置き換えて流す読み上げ音声は渡しません。ミュートすると処理が終了します。
+
+`screen.region`には`window_region`の許可が必要です。合成表示を使うX11環境で、開始のたびにVRChatウィンドウの範囲を物理ピクセルで確認します。中核は指定範囲を切り抜き、長辺1280ピクセル以下で4 MiB以内のASM1形式のRGBA8画像を毎秒2枚まで送ります。プラグインは画像ごとにテキストを1件返します。結果は受信字幕だけに表示します。
 
 ## 確定文のプラグイン
 

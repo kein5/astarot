@@ -16,6 +16,7 @@ pub(crate) fn capability(kind: &str) -> Option<Capability> {
         "audio.tts" => Capability::Synthesis,
         "audio.post" => Capability::PostSpeech,
         "audio.mic" => Capability::LiveVoice,
+        "screen.region" => Capability::WindowRegion,
         _ => return None,
     })
 }
@@ -23,6 +24,7 @@ pub(crate) fn capability(kind: &str) -> Option<Capability> {
 mod effect;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod offline;
+mod screen;
 
 pub(super) fn isolate(
     command: &mut std::process::Command,
@@ -99,6 +101,7 @@ pub(crate) fn route(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Route, Ref
         Ok(upstream.kind.as_str())
     };
     let (port, approved) = match d.kind.as_str() {
+        "screen.region" if input.is_none() => ("text", target == "core.caption"),
         "audio.mic" if source("audio")? == "core.mic" => ("audio", target == "core.rvc"),
         "audio.post"
             if crate::controller::messages::plan::runtimes::is_speech(source("audio")?) =>
@@ -419,10 +422,21 @@ impl Core {
             })
             .collect()
     }
-    pub fn start_display_session(&self, choice: &Choice) -> Result<DisplaySession, Fault> {
+    pub fn start_display_session(
+        self: &Arc<Self>,
+        choice: &Choice,
+        region: &str,
+    ) -> Result<DisplaySession, Fault> {
+        let capture = if choice.kind == "screen.region" {
+            Some(screen::Capture::open(region)?)
+        } else {
+            None
+        };
         let _workflow = self.lock_workflow_op();
         if !self.media_choices().contains(choice)
-            || if choice.kind == "audio.mic" {
+            || if choice.kind == "screen.region" {
+                false
+            } else if choice.kind == "audio.mic" {
                 self.voice()
                     .is_none_or(|v| v.muted() || !v.conversion_hears_microphone())
             } else {
@@ -453,6 +467,9 @@ impl Core {
                 }
             })
             .map_err(|_| Fault::Exit)?;
+        if let Some(capture) = capture {
+            capture.run(self, &session)?;
+        }
         Ok(DisplaySession { session, heartbeat })
     }
     pub(crate) fn stop_speech_plugins(&self) {

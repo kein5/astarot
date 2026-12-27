@@ -1235,6 +1235,7 @@ pub fn show_plugin_consent_body(
             "synthesis" => ng::stage2::PLUGIN_GRANT_SYNTHESIS.to_string(),
             "post_speech" => ng::stage2::PLUGIN_GRANT_POST_SPEECH.to_string(),
             "live_voice" => ng::stage2::PLUGIN_GRANT_LIVE_VOICE.to_string(),
+            "window_region" => ng::stage2::PLUGIN_GRANT_WINDOW_REGION.to_string(),
             _ => continue,
             });
         }

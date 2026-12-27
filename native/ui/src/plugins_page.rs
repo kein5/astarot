@@ -91,6 +91,7 @@ enum ListState {
 
 /// State of the Plugins management page in Settings.
 pub struct PluginsPage {
+    region: String,
     media: HashMap<String, astarot_core::plugin::stream::DisplaySession>,
     state: ListState,
     generation: u64,
@@ -130,6 +131,7 @@ impl std::fmt::Debug for PluginsPage {
 impl Default for PluginsPage {
     fn default() -> Self {
         Self {
+            region: String::new(),
             media: HashMap::new(),
             state: ListState::default(),
             generation: 0,
@@ -227,6 +229,7 @@ impl PluginsPage {
     /// once when the user revisits (so pending old-copy cleanup in `registry::list` resumes).
     pub fn left(&mut self) {
         self.media.clear();
+        self.region.clear();
         self.deleting = None;
         if std::mem::take(&mut self.in_page) {
             self.needs_revisit_reload = true;
@@ -569,13 +572,20 @@ impl PluginsPage {
                         let route = if choice.kind == "audio.mic" { t::PLUGIN_MEDIA_MIC } else if choice.virtual_mic { t::PLUGIN_MEDIA_VIRTUAL } else { t::PLUGIN_MEDIA_LOCAL };
                         let summary = format!("{} · {} · {} · {}", choice.name, choice.kind, access, route);
                         status_readout(ui, theme, ReadoutTone::Warning, &summary);
+                        if choice.kind == "screen.region" {
+                            let prompt = t::PLUGIN_MEDIA_REGION.to_string();
+                            ui.text(&prompt).w_fill();
+                            let field = ui.text_input(&mut self.region).aria_label(&prompt).disabled(running).w_fill().response();
+                            page.tab_stop(&field);
+                        }
                         let button = ui.button(label.to_string()).small().outline().response();
                         page.tab_stop(&button);
                         if button.clicked() {
                             if running {
                                 self.media.remove(&choice.id);
+                                if choice.kind == "screen.region" { self.region.clear(); }
                             } else {
-                                match core.start_display_session(&choice) {
+                                match core.start_display_session(&choice, &self.region) {
                                     Ok(session) => { self.media.insert(choice.id.clone(), session); }
                                     Err(_) => self.notice = Some((ReadoutTone::Warning, t::PLUGIN_MEDIA_REFUSED.to_string())),
                                 }

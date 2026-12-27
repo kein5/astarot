@@ -638,6 +638,11 @@ impl Core {
         vr.subtitles.set_speaker_names(namespace, names, &mut |picture| self.publish_large(vr, picture, &|| true));
     }
 
+    pub(crate) fn show_plugin_caption(&self, namespace: &str, text: String, state: &str, revision: u64, current: &dyn Fn() -> bool) {
+        let message = OverlayMessage { received: true, message: text, ..Default::default() };
+        let _ = self.show_overlay_caption("plugin", namespace, "media", state, revision, &message, current);
+    }
+
     /// Drops the captions still being recognised for a source's namespace
     /// (`clearRealtimeCaptionOverlay`).
     pub(crate) fn discard_overlay_captions(&self, source: &str, namespace: &str) {

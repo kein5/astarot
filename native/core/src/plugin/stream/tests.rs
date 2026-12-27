@@ -62,7 +62,7 @@ int main(void){
     assert_eq!(output.stdout, b"ASM1");
 }
 
-fn wired(kind: &str, source: &str, target: &str) -> (FreeGraph, Entry) {
+pub(super) fn wired(kind: &str, source: &str, target: &str) -> (FreeGraph, Entry) {
     use serde_json::json;
     let mut manifest = crate::plugin::Candidate::example().manifest;
     manifest.protocol = 3;
