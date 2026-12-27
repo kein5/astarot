@@ -22,6 +22,9 @@ REM The readings' dictionary, SudachiDict full (decision 3 in docs/records/core-
 REM pinned by size and SHA-256. A checked dictionary of that edition in build/sudachi is kept.
 python tools/sudachi_dictionary.py fetch --edition full --output build/sudachi
 if errorlevel 1 exit /b 1
+REM The CED-Tiny sound-event classifier (Apache-2.0, #386), pinned by revision, size and SHA-256.
+python tools/ced_tiny_model.py fetch --output build/ced-tiny
+if errorlevel 1 exit /b 1
 REM The license texts of the Rust crates in astarot.exe and the worker (NOTICE.md).
 setlocal
 python tools/rust_licenses.py --output build/licenses/rust --app cpui

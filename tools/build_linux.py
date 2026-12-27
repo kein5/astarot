@@ -21,6 +21,7 @@ import sys
 try:
     from .app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
                                 stage as stage_resources)
+    from .ced_tiny_model import archive_name as ced_tiny_archive_name, ensure as ensure_ced_tiny
     from .irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
                                      load_manifest as load_irodori_cpu_manifest,
                                      stage_bundle as stage_irodori_cpu_bundle,
@@ -32,6 +33,7 @@ try:
 except ImportError:
     from app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
                                stage as stage_resources)
+    from ced_tiny_model import archive_name as ced_tiny_archive_name, ensure as ensure_ced_tiny
     from irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
                                     load_manifest as load_irodori_cpu_manifest,
                                     stage_bundle as stage_irodori_cpu_bundle,
@@ -92,7 +94,12 @@ def dictionary_archive(directory):
     return Path(directory) / archive_name(SHIPPED_EDITION)
 
 
-def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, include_cpui_fonts=False):
+def ced_tiny_archive(directory):
+    """Where the build keeps the pinned CED-Tiny ONNX file: beside the speech.cpp archives."""
+    return Path(directory) / ced_tiny_archive_name()
+
+
+def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, ced_tiny=None, include_cpui_fonts=False):
     """Builds the helpers and returns the staged `_internal` folder (tools/app_resources.py).
 
     `archives` maps each variant of SPEECH_BUILDS to its pinned speech.cpp archive; `dictionary`
@@ -131,6 +138,9 @@ def stage_internal(work, archives, *, app='cpui', offline=False, download=False,
     # The readings' dictionary, the edition the packages ship (decision 3, issue #924).
     ensure_dictionary(SHIPPED_EDITION, build / 'sudachi',
                       archive=dictionary if dictionary is not None else dictionary_archive(work), download=download)
+    # The CED-Tiny sound-event classifier (Apache-2.0, #386).
+    ensure_ced_tiny(build / 'ced-tiny',
+                    archive=ced_tiny if ced_tiny is not None else ced_tiny_archive(work), download=download)
     internal = work / 'internal'
     missing = stage_resources(internal, 'linux', build=build, include_cpui_fonts=include_cpui_fonts)
     if missing:
@@ -205,6 +215,7 @@ def main():
     internal = stage_internal(work, archives, app=args.app, offline=args.offline, download=args.download_speech,
                               dictionary=dictionary_archive(archive_dir),
                               irodori_cpu=irodori_path,
+                              ced_tiny=ced_tiny_archive(archive_dir),
                               include_cpui_fonts=include_cpui_fonts)
     if args.resources_only:
         print(f'Staged _internal ready: {internal}')

@@ -22,7 +22,7 @@ From 0.9.0 the packages ship the Rust CPUI app. After #2220 the desktop build no
 The package checks exclude `chatbox_yolox_tiny.onnx` and other OCR weights.
 Without the model, the existing OCR chat-bubble detection is unavailable (the other voice and translation features are independent).
 `tools/check_voice_distribution.py` takes the path of a release package and fails if it finds a prohibited model.
-From 2026-11-23, it rejects not only OCR weights but any file in a model format (`.onnx`, `.pth`, `.gguf`, `.safetensors`, `.bin`, `.index` and others, including compressed `.onnx.zst`), whatever its name or location (`MODEL_EXTENSIONS` in `tools/distribution_policy.py`). Every model is downloaded to the data folder after consent, so none goes into the release packages. If a model is ever allowed in the release packages, its full path inside the package goes into `ALLOWED_MODELS` in the same file, with its license and the reason as the value (`MIT; shipped for #000`), and a code owner checks the entry. `tests/voice/test_model_distribution.py` checks that the license is one that lets the model ship. There are none now.
+From 2026-11-23, it rejects not only OCR weights but any file in a model format (`.onnx`, `.pth`, `.gguf`, `.safetensors`, `.bin`, `.index` and others, including compressed `.onnx.zst`), whatever its name or location (`MODEL_EXTENSIONS` in `tools/distribution_policy.py`). Downloadable models go to the data folder after consent and never into the release packages. When a model is explicitly allowed in the release packages, its full path inside the package goes into `ALLOWED_MODELS` in the same file, with its license and the reason as the value (`Apache-2.0; ...`), and a code owner checks the entry. `tests/voice/test_model_distribution.py` checks that the license is one that lets the model ship. As of 2026-12-28, only CED-Tiny (`build/ced-tiny/model.onnx`, Apache-2.0, #386) is listed there.
 
 The fork's product name, publisher and update distribution point are an open P5 gate. This record does not claim that the current workflow for official releases
 is ready to publish the fork. This work does not create tags, push or publish anything.
@@ -535,6 +535,15 @@ To add annotations such as `[拍手]` (applause) to captions, candidate audio cl
 
 **Measurements (2026-11-17)**: with approval to download, CED-Tiny, CED-Mini and d1-omni-600M (the official GGUF Q8_0, llama.cpp b12445) were compared on ESC-50. The results are in a comment on #386. The two CED `model.onnx` files matched the sizes and SHA-256 in the table above. ESC-50 ([karolpiczak/ESC-50](https://github.com/karolpiczak/ESC-50) @ `33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6`) is CC BY-NC 3.0 as a whole, and some clips have conditions of their own. It is used only for evaluation and goes into neither the repository nor the release packages. After the measurement, the ESC-50 and d1 files were deleted.
 
+## Bundled CED-Tiny sound event classifier (2026-12-28, #386)
+
+CED-Tiny ([mispeech/ced-tiny](https://huggingface.co/mispeech/ced-tiny/tree/ace276d29dd0bb3f3517b0fa8cf300738c409019) @ `ace276d29dd0bb3f3517b0fa8cf300738c409019`) was adopted and bundled for experimental sound captions (`EXPERIMENTAL_FEATURES.sound_events`, off by default).
+
+- **Actual files checked on 2026-12-28**: the Hugging Face API confirmed that `ace276d29dd0bb3f3517b0fa8cf300738c409019` (`2026-03-30`, `gated: false`) is still the latest revision of `mispeech/ced-tiny`. `README.md` declares `license: apache-2.0`, and `modeling_ced.py`, `configuration_ced.py` and `feature_extraction_ced.py` all carry Apache-2.0 headers under `Copyright 2023 Xiaomi Corporation and The HuggingFace Inc. team.`. The downloaded `model.onnx` matched `6,681,767` bytes (6.37 MiB) and SHA-256 `3890f227660be71886ff48633d11a731993e0206db8a486781412c28a0873435`.
+- **Upstream boundaries**: no code is taken from the GPL-3.0 training repository ([RicherMans/CED](https://github.com/RicherMans/CED)), and no weights are taken from the CC BY 4.0 PyTorch archive on Zenodo (`8275347`). `config.json` (which contains the 527 AudioSet ontology labels under CC BY-SA 4.0) is not bundled; `native/transcription/src/sound_events.rs` reads fixed output class indices and maps them to ASTAROT's localized labels (`locales/en.yml`, `locales/ja.yml`).
+- **Bundling and notices**: `tools/ced_tiny_model.py` fetches `model.onnx` at package build time, verifies its exact size and SHA-256, and writes `model.onnx`, `LICENSE-2.0.txt`, `NOTICE.md` and `model.json` into `build/ced-tiny/` (staged to `_internal/build/ced-tiny/` by `tools/app_resources.py`). The source copies of `LICENSE-2.0.txt` and `NOTICE.md` sit in `licenses/ced-tiny/`, and `NOTICE.md` records the file, revision, size, SHA-256, Apache-2.0 copyright notice and AudioSet provenance. `tools/distribution_policy.py` allows `model.onnx` only at its exact `ced-tiny/model.onnx` package paths in `ALLOWED_MODELS`.
+- **Runtime**: inference runs on CPU (1 thread, background worker) via the bundled ONNX Runtime 1.31.0 (`astarot-onnx-runtime`), adding no new runtime or Cargo dependency.
+
 ## Additional speech.cpp TTS models (2026-11-16)
 
 More models can now be chosen for speech.cpp text to speech. None of them is in the release packages. After the user checks the license and size on the consent screen, they are downloaded from a pinned revision on Hugging Face to the PC. The files downloaded are the same as those that speech.cpp downloads under that model name (the default variant in `speech models --json`), and their sizes and SHA-256 were made to match. The revisions, sizes and SHA-256 do not change between 0.10.0 and the bundled 0.11.0.
@@ -1028,7 +1037,7 @@ Maintenance of 0.8.x ended, and the tests that drove its Tauri app were deleted.
 配布物の検査では`chatbox_yolox_tiny.onnx`などのOCRの重みを除外します。
 モデル不在時、既存のOCRチャット吹き出し検出は利用不可（他の音声・翻訳機能は独立）。
 `tools/check_voice_distribution.py` は配布物のパスを受け取り、禁止モデルを見つけると失敗する。
-2026-11-23 から、OCR の重みに限らず、モデルの形式のファイル（`.onnx`、`.pth`、`.gguf`、`.safetensors`、`.bin`、`.index` など。圧縮した `.onnx.zst` も含む）は、名前や置き場所にかかわらず拒否する（`tools/distribution_policy.py` の `MODEL_EXTENSIONS`）。どのモデルも同意を得てからデータのフォルダーに取得するので、配布物には入らない。同梱を認めるモデルがあれば、同じファイルの `ALLOWED_MODELS` に配布物の中の完全なパスを書き、値にライセンスと理由（`MIT; shipped for #000`）を書いて、コードオーナーが確かめる。ライセンスが同梱を許すものかは、`tests/voice/test_model_distribution.py` が確かめる。今は 1 つもない。
+2026-11-23 から、OCR の重みに限らず、モデルの形式のファイル（`.onnx`、`.pth`、`.gguf`、`.safetensors`、`.bin`、`.index` など。圧縮した `.onnx.zst` も含む）は、名前や置き場所にかかわらず拒否する（`tools/distribution_policy.py` の `MODEL_EXTENSIONS`）。利用者が取得するモデルは同意を得てからデータのフォルダーに入れ、配布物には含めない。同梱を認めるモデルがあれば、同じファイルの `ALLOWED_MODELS` に配布物の中の完全なパスを書き、値にライセンスと理由（`Apache-2.0; ...`）を書いて、コードオーナーが確かめる。ライセンスが同梱を許すものかは、`tests/voice/test_model_distribution.py` が確かめる。2026-12-28 時点では CED-Tiny（`build/ced-tiny/model.onnx`、Apache-2.0、#386）だけを載せている。
 
 Forkの製品名/publisher/更新配布先はP5の未完了ゲート。現行公式リリース用workflowを
 forkの公開に使える状態とは主張しない。この作業ではタグ・push・公開を行わない。
@@ -1539,6 +1548,15 @@ ASTAROTのブランド書体をSpace GroteskからOutfitに変えた。ワード
 **AudioSetのラベル**：CED、EfficientAT、PANNs、YAMNet、BEATs、ASTは、どれもAudioSetで学習した527種（YAMNetは521種）の分類を返す。AudioSetのデータはCC BY 4.0、ラベルの体系（ontology）はCC BY-SA 4.0で配られている（[AudioSetのダウンロードの頁](https://research.google.com/audioset/download.html)）。CEDの`config.json`にはラベルの名前が入っている。ラベルの一覧をファイルとして同梱するときは、ontologyの帰属とCC BY-SA 4.0をNOTICEに書く。学習に使われたYouTubeの音声そのものの権利は、どのモデルの提供元も扱っていない。
 
 **実測（2026-11-17）**：取得の承認を受けて、CED-Tiny、CED-Mini、d1-omni-600M（公式のGGUF Q8_0、llama.cpp b12445）をESC-50で比べた。結果は#386のコメントにある。CEDの2つの`model.onnx`は、上の表のサイズとSHA-256に一致した。ESC-50（[karolpiczak/ESC-50](https://github.com/karolpiczak/ESC-50) @ `33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6`）は全体がCC BY-NC 3.0で、クリップごとに別の条件もある。評価にだけ使い、リポジトリにも配布物にも入れない。測定のあとで、ESC-50とd1のファイルは消した。
+
+## 同梱する音の出来事の分類モデル CED-Tiny（2026-12-28、#386）
+
+実験的機能の音の字幕（`EXPERIMENTAL_FEATURES.sound_events`、既定オフ）に向けて、CED-Tiny（[mispeech/ced-tiny](https://huggingface.co/mispeech/ced-tiny/tree/ace276d29dd0bb3f3517b0fa8cf300738c409019) @ `ace276d29dd0bb3f3517b0fa8cf300738c409019`）を採用して同梱する形に改めた。
+
+- **2026-12-28 の実物確認**：Hugging Face API で `ace276d29dd0bb3f3517b0fa8cf300738c409019`（`2026-03-30`、`gated: false`）が引き続き最新であることを確認した。`README.md` は `license: apache-2.0` を示し、`modeling_ced.py`、`configuration_ced.py`、`feature_extraction_ced.py` のすべてに `Copyright 2023 Xiaomi Corporation and The HuggingFace Inc. team.` の Apache-2.0 ヘッダーがある。取得した `model.onnx` は `6,681,767` bytes（6.37 MiB）、SHA-256 `3890f227660be71886ff48633d11a731993e0206db8a486781412c28a0873435` に一致した。
+- **上流との境界**：GPL-3.0 の学習用リポジトリ（[RicherMans/CED](https://github.com/RicherMans/CED)）からコードを取り込まず、Zenodo（`8275347`、CC BY 4.0）の PyTorch 重みも使わない。AudioSet の 527 ラベル一覧（CC BY-SA 4.0）を含む `config.json` は同梱せず、`native/transcription/src/sound_events.rs` は固定の出力クラス番号を読み取り、ASTAROT 独自の翻訳文言（`locales/en.yml`、`locales/ja.yml`）を表示する。
+- **同梱と通知**：`tools/ced_tiny_model.py` がパッケージのビルド時に `model.onnx` を取得してサイズと SHA-256 を検証し、`model.onnx`、`LICENSE-2.0.txt`、`NOTICE.md`、`model.json` を `build/ced-tiny/` に置く（`tools/app_resources.py` が `_internal/build/ced-tiny/` へ配置する）。`LICENSE-2.0.txt` と `NOTICE.md` の正本は `licenses/ced-tiny/` に置き、`NOTICE.md` にファイル、リビジョン、サイズ、SHA-256、Apache-2.0 の著作権表示、AudioSet の由来を記録した。`tools/distribution_policy.py` の `ALLOWED_MODELS` では、配布物内の `ced-tiny/model.onnx` の固定パスだけを許可する。
+- **実行基盤**：同梱済みの ONNX Runtime 1.31.0（`astarot-onnx-runtime`）上で CPU 1 スレッドの背景スレッドで推論し、新しいランタイムや Cargo 依存は追加しない。
 
 ## speech.cppの読み上げモデルの追加（2026-11-16）
 

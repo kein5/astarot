@@ -134,6 +134,17 @@ class LinuxStagingTests(unittest.TestCase):
         dictionary = patch.object(build_linux, 'ensure_dictionary', side_effect=self.fake_dictionary)
         self.dictionary = dictionary.start()
         self.addCleanup(dictionary.stop)
+        # The CED-Tiny model likewise (tools/ced_tiny_model.py has its own tests).
+        ced_tiny = patch.object(build_linux, 'ensure_ced_tiny', side_effect=self.fake_ced_tiny)
+        self.ced_tiny = ced_tiny.start()
+        self.addCleanup(ced_tiny.stop)
+
+    @staticmethod
+    def fake_ced_tiny(output, *, archive=None, download=True):
+        output.mkdir(parents=True)
+        for name in app_resources.CED_TINY_FILES:
+            (output / name).write_bytes(b'ced-tiny')
+        return dict(name='CED-Tiny')
 
     @staticmethod
     def fake_dictionary(edition, output, *, archive=None, download=True):

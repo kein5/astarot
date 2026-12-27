@@ -15,8 +15,17 @@ MODEL_EXTENSIONS = frozenset({
 MODEL_SUFFIXES = tuple(sorted(f".{extension}" for extension in MODEL_EXTENSIONS))
 # A model a package may carry after all: its exact path in the package (as `violation` sees it,
 # lower case, with "/") and why, for example the license that allows it. A code owner reviews
-# each entry (.github/CODEOWNERS lists this file). None is allowed today.
-ALLOWED_MODELS = {}
+# each entry (.github/CODEOWNERS lists this file).
+_CED_TINY_REASON = (
+    "Apache-2.0; CED-Tiny sound event classifier (mispeech/ced-tiny @ "
+    "ace276d29dd0bb3f3517b0fa8cf300738c409019), bundled for #386"
+)
+ALLOWED_MODELS = {
+    "build/ced-tiny/model.onnx": _CED_TINY_REASON,
+    "_internal/build/ced-tiny/model.onnx": _CED_TINY_REASON,
+    "astarot/_internal/build/ced-tiny/model.onnx": _CED_TINY_REASON,
+    "usr/lib/astarot/_internal/build/ced-tiny/model.onnx": _CED_TINY_REASON,
+}
 # Tracked repository files that match MODEL_EXTENSIONS without being shipped models, allowed only
 # when checking a git source archive (`--source-archive` in release.yml) and never in binary
 # packages: hk.pkl is Apple Pkl configuration for hk git hooks (not a Python pickle), and
@@ -56,6 +65,12 @@ def _model_file(base):
     return bool(MODEL_EXTENSIONS.intersection(base.split(".")[1:]))
 
 
+def _allowed_model(parts):
+    """Whether `parts` matches an explicit ALLOWED_MODELS path (allowing a single outer .zip prefix)."""
+    rel_parts = parts[1:] if len(parts) > 1 and parts[0].endswith(".zip") else parts
+    return "/".join(rel_parts) in ALLOWED_MODELS
+
+
 def _allowed_in_source_archive(parts):
     rel_parts = parts[1:] if len(parts) > 1 and parts[0].endswith(".zip") else parts
     rel = "/".join(rel_parts)
@@ -88,7 +103,7 @@ def violation(name, *, source_archive=False):
     # The upstream chat-bubble detector may not ship under any name or format.
     if base.startswith("chatbox_yolo") or "chatbox_yolox" in base:
         return "Restricted OCR model"
-    if _model_file(base) and "/".join(parts) not in ALLOWED_MODELS:
+    if _model_file(base) and not _allowed_model(parts):
         if source_archive and _allowed_in_source_archive(parts):
             return None
         return "Model file"
