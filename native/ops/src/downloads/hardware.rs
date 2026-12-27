@@ -124,6 +124,15 @@ impl HardwareProbe {
 
     /// Starts a probe unless one is running. After [`close`](Self::close): `hardware_closed`.
     pub fn refresh(&self) -> Result<Json, &'static str> {
+        self.refresh_with(|shared, finished| {
+            thread::Builder::new().name("model-hardware".into()).spawn(move || {
+                shared.run();
+                finished.store(true, Ordering::SeqCst);
+            })
+        })
+    }
+
+    fn refresh_with(&self, spawn: impl FnOnce(Arc<Shared>, Arc<AtomicBool>) -> std::io::Result<thread::JoinHandle<()>>) -> Result<Json, &'static str> {
         {
             let mut worker = self.shared.worker.lock().unwrap();
             if self.shared.closed.load(Ordering::SeqCst) {
@@ -131,16 +140,11 @@ impl HardwareProbe {
             }
             let running = worker.as_ref().is_some_and(|(_, done)| !done.load(Ordering::SeqCst));
             if !running {
-                *self.shared.state.lock().unwrap() = ProbeState { phase: "probing", devices: Vec::new(), measured_at_ms: None, error_code: None };
+                // Publish probing only after spawn succeeds, before the worker can publish its result.
+                let mut state = self.shared.state.lock().unwrap();
                 let done = Arc::new(AtomicBool::new(false));
-                let (shared, finished) = (self.shared.clone(), done.clone());
-                let handle = thread::Builder::new()
-                    .name("model-hardware".into())
-                    .spawn(move || {
-                        shared.run();
-                        finished.store(true, Ordering::SeqCst);
-                    })
-                    .map_err(|_| "hardware_unavailable")?;
+                let handle = spawn(self.shared.clone(), done.clone()).map_err(|_| "hardware_unavailable")?;
+                *state = ProbeState { phase: "probing", devices: Vec::new(), measured_at_ms: None, error_code: None };
                 *worker = Some((handle, done));
             }
         }
@@ -247,6 +251,15 @@ fn observation_id() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_failed_thread_start_preserves_the_previous_probe_state() {
+        let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+        let result = probe.refresh_with(|_, _| Err(std::io::ErrorKind::WouldBlock.into()));
+        assert_eq!(result.unwrap_err(), "hardware_unavailable");
+        assert_eq!(probe.shared.state.lock().unwrap().phase, "unknown");
+        assert!(probe.shared.worker.lock().unwrap().is_none());
+    }
 
     fn devices() -> serde_json::Value {
         json!({"devices": [

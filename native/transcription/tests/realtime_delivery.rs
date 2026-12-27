@@ -1022,7 +1022,7 @@ fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
 
     // Part B: a server-side `transcription.failed` event produces a `discarded` caption update
     // without invoking `process`, while subsequent finals continue delivering normally.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = astarot_test_fakes::asr::loopback_listener();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     std::thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else { return };
@@ -1116,7 +1116,7 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
     // `completed` (final) event arriving afterwards for that same `item_id` passes through
     // `Events::accept` and `Session::pop_update` and must be dropped by `Delivery::read`'s
     // terminal guard rather than being published or processed.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = astarot_test_fakes::asr::loopback_listener();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let (send_late_final_tx, send_late_final_rx) = channel::<()>();
     std::thread::spawn(move || {

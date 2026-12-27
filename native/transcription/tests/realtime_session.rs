@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -496,7 +495,7 @@ fn mailbox_overflow_fails_with_realtime_updates_overflow() {
 
 #[test]
 fn mid_stream_session_updated_rejection_fails_session() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = astarot_test_fakes::asr::loopback_listener();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     std::thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else { return };

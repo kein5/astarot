@@ -532,7 +532,7 @@ mod tests {
     fn a_cancel_ends_a_list_request_the_server_never_answers() {
         // Decision 81: a server that takes the connection and says nothing (one going away)
         // held the request for 5 s for each read; Python's `CancelToken` ended it at once.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         std::thread::spawn(move || {
             let mut held = Vec::new();
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn probe_enforces_overall_deadline_on_slow_drip_tls_handshake() {
         use std::io::Write;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let port = listener.local_addr().unwrap().port();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let server = std::thread::spawn(move || {
