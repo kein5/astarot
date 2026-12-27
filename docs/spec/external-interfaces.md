@@ -312,6 +312,18 @@ The translation history keeps up to 20 messages in memory and carries over only 
 
 Each message keeps the generation from when it was accepted, and if the settings change during processing, it skips using and adding to the history. Each request fixes its history and client references, and passes an empty history explicitly as well. A request that has already started may keep sending to the previous destination. Changing the settings cannot take back what has already been sent. Invalidating the history affects only the temporary buffer for translation, and does not change the conversation log on screen or in files.
 
+## LAN inference server (beta)
+
+In Advanced settings, Start server binds one explicit LAN or loopback IP address and port for this run. The listener checks the peer against the same address ranges. It rejects wildcard and public addresses and the entire `100.64.0.0/10` range. HTTP and WebSocket carry the API key, audio and text in plaintext. The page warns before starting. The server generates one random key, keeps it in the OS credential store under `REMOTE_SERVER_KEY` and requires Bearer authentication even for model lists and WebSocket upgrades. Stopping closes the listener and active connections. Starting with a replacement key invalidates the previous key.
+
+| Client base path | Accepted requests | Destination |
+|---|---|---|
+| `/asr` | GET `/health`, `/v1/models`, WebSocket `/v1/realtime` with optional model | Bundled recognition profile |
+| `/tts/ja`, `/tts/multi` | GET `/health`, `/v1/models`, POST `/v1/audio/speech` for PCM | Bundled Japanese or multilingual profile |
+| `/mt/v1` | GET `/models`, POST `/chat/completions` | Selected local translation model |
+
+Speech profiles start on demand and listen only on loopback. The server forwards no credentials. The translation route reads the language pair from ASTAROT's standard translation prompt and translates the user message through the local registry. History, glossaries and extra instructions have no effect. The registry handles TranslateGemma's template. No route sends OSC, captures or plays audio, downloads a model or calls a cloud service.
+
 ## Local speech servers
 
 | Counterpart | Startup | Communication |
@@ -877,6 +889,18 @@ Plamo、Gemini、OpenAI、Groq、OpenRouter、OpenAI互換、LM Studio、Ollama�
 翻訳用履歴はメモリー内に最大20件保持し、同じ送信先を使い続ける間だけ引き継ぐ。[同意と外部への送信](cross-cutting.md#同意と外部への送信)に従い、エンジン・URL・モデルの変更で履歴の世代を更新する。翻訳のオン・オフ、タブ、翻訳用APIキー、CTranslate2の重み、選択していないエンジンのURLやモデルを変えた場合も、誤送信を防ぐために無効にする。同じ値の再保存では無効にしない。世代を戻す処理はなく、送信先を切り替えて戻っても古い履歴は再利用しない。
 
 各メッセージは受付時の世代を保持し、処理中に設定が変わった場合は履歴の利用と追加を省く。要求ごとに履歴とクライアントの参照を固定し、空の履歴も明示的に渡す。既に始まった要求は、それまでの接続先への送信が続く場合がある。設定を変えても送信済みの情報は取り消せない。履歴の無効化は翻訳用の一時バッファだけに作用し、画面やファイルの会話ログは変えない。
+
+## LAN推論サーバー（ベータ版）
+
+詳細設定で「サーバーを起動」を押すと、指定したLANまたはループバックのIPアドレスとポートでアプリの終了まで待ち受ける。接続元にも同じ範囲を適用する。全インターフェースを示すアドレス、公開アドレス、`100.64.0.0/10`の全域は拒否する。HTTPとWebSocketではAPIキー、音声、文章が平文で流れるため、起動前に警告する。サーバーは乱数からキーを1つ作り、OSの資格情報ストアの`REMOTE_SERVER_KEY`に保存する。モデル一覧とWebSocket接続を含め、すべての要求にBearer認証が要る。停止すると待ち受けと接続中の通信を閉じる。新しいキーで起動すると以前のキーは無効になる。
+
+| 接続側のベースパス | 受け付ける要求 | 処理先 |
+|---|---|---|
+| `/asr` | GET `/health`、`/v1/models`、WebSocket `/v1/realtime`（モデル指定は任意） | 同梱の音声認識プロファイル |
+| `/tts/ja`、`/tts/multi` | GET `/health`、`/v1/models`、PCMのPOST `/v1/audio/speech` | 同梱の日本語または多言語プロファイル |
+| `/mt/v1` | GET `/models`、POST `/chat/completions` | 選択中のローカル翻訳モデル |
+
+音声のプロファイルは要求に応じて起動し、ループバックだけで待ち受ける。認証情報は転送しない。翻訳ではASTAROTの標準プロンプトから言語の組を読み、利用者の文章をローカル翻訳レジストリに渡す。履歴、用語辞書、追加の指示は反映しない。TranslateGemmaのテンプレートはレジストリ側で扱う。OSC送信、録音や再生、モデルのダウンロードやクラウドへの送信は行わない。
 
 ## ローカルの音声サーバー
 

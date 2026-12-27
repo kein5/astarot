@@ -1480,6 +1480,18 @@ config_page:
             label: "VRChatなどに残しておくメモリ"
             desc: "VRAMとRAMのそれぞれからこの量を引いた値が、ASTAROTの上限です。上限を上げるには、残す量を減らします（既定は4 GiB）。"
             option: "{{gib}} GiB"
+        remote_server:
+            title: "LAN推論サーバー（ベータ版）"
+            warning: "信頼できるLANでのみお使いください。音声、文章、APIキーは暗号化されません。キーを持つ端末から音声認識、読み上げ、ローカル翻訳のモデルを使えます。"
+            address: "LANのIPアドレスとポート（例 192.168.1.20:8080）"
+            start: "サーバーを起動"
+            rotate: "以前のキーを無効にして新しいキーで起動"
+            starting: "サーバーを起動しています…"
+            running: "{{url}} で待ち受けています。末尾に音声認識は /asr、読み上げは /tts/ja または /tts/multi、翻訳は /mt/v1 を付けてください。"
+            copy_url: "ベースURLをコピー"
+            copy_key: "APIキーをコピー"
+            stop: "サーバーを停止"
+            failed: "起動できませんでした。LANのアドレス、ポート、OSの資格情報ストアを確認してください。"
         # ADR-029: オプトインのライブCLI操作。
         section_label_live_cli: "ライブCLI操作"
         live_cli_enabled:
