@@ -231,3 +231,81 @@ fn sort_boxes(boxes: Vec<Quad>, scores: Vec<f64>) -> (Vec<Quad>, Vec<f64>) {
     order.sort_by(|&a, &b| line_ids[a].cmp(&line_ids[b]).then(boxes[by_y[a]][0].0.partial_cmp(&boxes[by_y[b]][0].0).unwrap_or(std::cmp::Ordering::Equal)));
     (order.iter().map(|&i| boxes[by_y[i]]).collect(), scores)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Quad {
+        [(left, top), (right, top), (right, bottom), (left, bottom)]
+    }
+
+    #[test]
+    fn sort_boxes_splits_lines_at_ten_pixels_and_preserves_equal_order() {
+        // Exactly 10 px apart starts a new line (keeps top box first despite larger x).
+        let a = rect(50.0, 0.0, 60.0, 8.0);
+        let b = rect(10.0, 10.0, 20.0, 18.0);
+        let (sorted, _) = sort_boxes(vec![a, b], vec![0.9, 0.8]);
+        assert_eq!(sorted, [a, b]);
+
+        // 9.5 px apart stays on the same line (sorts left to right).
+        let c = rect(10.0, 9.5, 20.0, 17.5);
+        let (sorted, _) = sort_boxes(vec![a, c], vec![0.9, 0.8]);
+        assert_eq!(sorted, [c, a]);
+
+        // Equal top-left corners keep their input order (stable sort).
+        let first = rect(20.0, 10.0, 30.0, 20.0);
+        let second = rect(20.0, 10.0, 40.0, 20.0);
+        let (sorted, _) = sort_boxes(vec![first, second], vec![0.9, 0.8]);
+        assert_eq!(sorted, [first, second]);
+    }
+
+    #[test]
+    fn norm_keeps_fractional_diagonal_length() {
+        let length = norm((0.0, 0.0), (3.0, 2.0));
+        assert_eq!(length as i32, 3);
+        assert!((length - 13.0f32.sqrt()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn box_score_fast_truncates_negative_offsets_and_scores_single_pixel() {
+        // Negative x (-0.6) truncates to 0 (inside column 0 -> score 1.0), whereas floor gives -1
+        // (completely outside the mask -> score 0.0).
+        let pred = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let shifted = [(-0.6, 0.0), (-0.6, 0.0), (-0.6, 2.0), (-0.6, 2.0)];
+        assert_eq!(box_score_fast(&pred, 3, 3, &shifted), 1.0);
+
+        // A 1×1 bounding box scores that single pixel instead of returning 0.
+        let pred_center = [0.0f32, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0];
+        let point = [(1.0, 1.0); 4];
+        assert!((box_score_fast(&pred_center, 3, 3, &point) - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mini_box_preserves_stable_x_order_on_ties_and_keeps_single_point() {
+        // Diamond has two vertices sharing x = 5: reversing before sort swaps which pair gets them.
+        let diamond = [(5, 0), (10, 5), (5, 10), (0, 5)];
+        let (quad, _) = mini_box(&diamond);
+        let expected = [(5.0, 0.0), (10.0, 5.0), (5.0, 10.0), (0.0, 5.0)];
+        for (got, want) in quad.iter().zip(expected) {
+            assert!((got.0 - want.0).abs() < 1e-4 && (got.1 - want.1).abs() < 1e-4, "got {quad:?}, want {expected:?}");
+        }
+
+        // Single-point contour keeps its coordinate instead of collapsing to the origin.
+        let (single, sside) = mini_box(&[(3, 4)]);
+        assert_eq!(single, [(3.0, 4.0); 4]);
+        assert_eq!(sside, 0.0);
+    }
+
+    #[test]
+    fn unclip_keeps_multiply_before_divide_and_truncates_negative_coordinates() {
+        // 11 * (180/11) / 24 = 7.5 (0 - 7.5 rounds to -8), whereas (11 / 24) * (180/11) = 7.499999999999999 (rounds to -7).
+        let tall = rect(0.0, 0.0, 1.0, 11.0);
+        let grown = unclip(&tall, 180.0 / 11.0);
+        assert!(grown.iter().any(|&(x, _)| x == -8), "expected distance 7.5 -> -8, got {grown:?}");
+
+        // Negative fractional vertices truncate toward zero (-0.5 -> 0) rather than flooring to -1.
+        let neg = rect(-0.5, -0.5, 9.5, 4.5);
+        assert_eq!(unclip(&neg, 1.0), [(11, 0), (11, 4), (9, 6), (0, 6), (-2, 4), (-2, 0), (0, -2), (9, -2)]);
+    }
+}
