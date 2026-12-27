@@ -456,7 +456,8 @@ fn a_press_in_a_field_neither_moves_the_card_nor_opens_the_panel() {
     let label = desk.on_card("in.mic", 30.0, 164.0);
     desk.drag(label, (label.0 + 50.0, label.1 + 40.0));
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Closed);
-    assert_eq!(desk.project().graph.coordinates()["in.mic"], [place[0] + 50, place[1] + 40]);
+    // From (32, 32), x = 82 snaps to the grid at 80 while y = 72 stays free.
+    assert_eq!(desk.project().graph.coordinates()["in.mic"], [80, 72]);
     let label = desk.on_card("in.mic", 30.0, 164.0);
     desk.click(label);
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
