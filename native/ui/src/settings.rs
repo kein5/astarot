@@ -2983,6 +2983,7 @@ impl SettingsApp {
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.node_graph.poll_speaker_names(link, self.realtime.as_deref(), &mut self.notices);
         self.phrase_sender.poll(link, &mut self.notices);
         self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.

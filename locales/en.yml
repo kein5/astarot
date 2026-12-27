@@ -4186,6 +4186,14 @@ cpui:
         mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."
         mute_sync_disabled: "VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start."
     # The Resources and safe-mode budget graph page (native/ui/src/resources_page.rs).
+    conversation:
+        speaker: "Speaker {{label}}"
+        rename: "Name speaker {{label}}"
+        name: "Name for this session (up to 32 characters)"
+        save: "Apply name"
+        cancel: "Cancel"
+        remove: "Clear the field to use the speaker letter again."
+        failed: "Could not change the speaker name. Use up to 32 characters."
     resources:
         section_safe_mode: "Safe mode and budget"
         gpu_unknown: "GPU usage unavailable"
