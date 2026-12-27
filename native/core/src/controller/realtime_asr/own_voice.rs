@@ -163,9 +163,8 @@ impl Tools {
     }
 
     #[cfg(target_os = "linux")]
-    fn verify(&self, owner: &Path, audio: Vec<i16>, cancel: &std::sync::atomic::AtomicBool) -> Option<String> {
+    fn verify(&self, owner: &Path, audio: Vec<i16>, until: Instant, cancel: &std::sync::atomic::AtomicBool) -> Option<String> {
         use std::io::Write;
-        let until = Instant::now() + Duration::from_secs(2);
         let (mut file, path) = anonymous()?;
         file.write_all(&astarot_transcription::pcm::wav(&audio, RATE, 1)).ok()?;
         let (_embedding, output) = anonymous()?;
@@ -201,8 +200,7 @@ impl Tools {
 
     // Never substitute a temporary recording on a platform without an anonymous WAV.
     #[cfg(windows)]
-    fn verify(&self, owner: &Path, audio: Vec<i16>, cancel: &std::sync::atomic::AtomicBool) -> Option<String> {
-        let until = Instant::now() + Duration::from_secs(2);
+    fn verify(&self, owner: &Path, audio: Vec<i16>, until: Instant, cancel: &std::sync::atomic::AtomicBool) -> Option<String> {
         let bytes = astarot_transcription::pcm::wav(&audio, RATE, 1);
         let work = Work(self.folder.join(format!("{}.work.gguf", Uuid::new_v4())));
         let mut voice = Command::new(&self.binary);
@@ -231,7 +229,7 @@ impl Tools {
     }
 
     #[cfg(not(any(windows, target_os = "linux")))]
-    fn verify(&self, _: &Path, _: Vec<i16>, _: &std::sync::atomic::AtomicBool) -> Option<String> {
+    fn verify(&self, _: &Path, _: Vec<i16>, _: Instant, _: &std::sync::atomic::AtomicBool) -> Option<String> {
         None
     }
 }
@@ -284,7 +282,7 @@ impl Verification for Matcher {
         let (tx, result) = mpsc::channel();
         let (tools, owner, state) = (self.tools.clone(), self.owner.clone(), self.state.clone());
         if let Ok(worker) = thread::Builder::new().spawn(move || {
-            let _ = tx.send(tools.verify(&owner, audio, &state.cancel));
+            let _ = tx.send(tools.verify(&owner, audio, Instant::now() + Duration::from_secs(2), &state.cancel));
         }) {
             jobs.push(Job {
                 namespace: namespace.into(),
@@ -511,7 +509,13 @@ mod tests {
             .extract(&audio, Instant::now() + Duration::from_secs(30), &cancel)
             .unwrap();
         assert_eq!(print.seconds, 10.);
-        assert!(tools.verify(&work.0, audio, &cancel).is_some());
+        // Check the expired path separately. The CLI format test must not depend on CPU load.
+        assert!(tools.verify(&work.0, audio.clone(), Instant::now(), &cancel).is_none());
+        assert!(
+            tools
+                .verify(&work.0, audio, Instant::now() + Duration::from_secs(30), &cancel)
+                .is_some()
+        );
         drop(work);
         assert!(files(dir.path()).unwrap().is_empty());
     }
