@@ -2223,7 +2223,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     let mut stage = stage_on(&run, PageId::Hotkeys);
     // Shown, the page drops the hotkeys and changes no key.
     assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
-    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys pause while this page has focus."));
     assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
 
     // The button waits for keys; the first key pressed with the modifiers held is taken.
