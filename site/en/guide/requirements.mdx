@@ -13,7 +13,7 @@ ASTAROT uses CPUI and Segal. It runs without WebView2, GTK or WebKitGTK.
 
 There is no macOS version. [Platform support](support) shows how far each package and feature has been checked.
 
-On Linux, the audio route the app manages needs Linux 6.9 or later, PipeWire and WirePlumber 0.5 ([Linux audio](linux-audio)). The desktop caption overlay runs under X11 or XWayland.
+On Linux, the audio route the app manages needs Linux 6.9 or later, PipeWire and WirePlumber 0.5 ([Linux audio](linux-audio)). The desktop caption overlay runs under X11, XWayland or Wayland with layer shell.
 
 ### Linux libraries for the tar.gz package
 
@@ -131,9 +131,7 @@ The table below is an estimate that puts VRChat's side at about 5 GiB of VRAM an
 
 The voice changer (RVC) needs CPU headroom. When conversion cannot keep up, on Windows it drops the pieces of your voice that are more than 240 ms late, so your voice may cut out. If the delay goes on, conversion stops. On Linux's managed virtual microphone, it drops nothing and stops as soon as a second piece is waiting to be converted. This is not a fault: it stops by design, so that late voice is not sent on. If you use it alongside heavy work such as VRChat, a CPU with cores to spare is recommended.
 
-When you use the voice changer (RVC) on DirectML, a message saying that the cleanup failed may appear each time you stop it. The memory itself is freed. When the message appears, restart ASTAROT before you start the voice changer again. This message is a known issue, and a fix is in progress.
-
-The figures were measured on version 0.8.0. The baseline memory use is expected to go down in future versions.
+These measurements are for version 0.8.0, which used WebView2. Versions from 0.9.0 use a native interface, so their memory use can differ.
 
 ## Being measured or not measured yet
 
@@ -149,7 +147,7 @@ The following have not been measured yet. This page will be updated as the figur
 
 In VR, use the memory icon on the top row of the wrist launcher to check memory use.
 
-Before you turn on a feature, point at its switch, or move to it with the keyboard, to see what turning it on is expected to add. One bar for the GPU memory and one for the main memory show what is in use now, with what this feature adds striped on top. The part past the limit that leaves room for VRChat is amber, and the part past the whole memory is red. The figures are written under each bar, then the CPU load as light, medium or heavy. Used together with chat reading, the CPU load can be more than the two added up, and the switch says so. The figures come from measuring each model on one PC, so what your PC uses can differ. A model that has not been measured yet is not counted, and the switch says so.
+Open Settings → "Resources" to compare current GPU and main memory use with the estimates shown as hatched bars. Point at a feature that is off or move to its row with the keyboard to preview its effect. The estimates come from one PC and exclude models without measurements.
 
 What is in use now is the memory of the features that are on. It can also include in-app VOICEVOX after it stops. When you turn off text to speech, for example, its program can take a while to end, and its memory counts as in use until it does, even with every feature off.
 

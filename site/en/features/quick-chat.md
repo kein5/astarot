@@ -43,7 +43,7 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 - A phrase you send works the same as text sent from the input box. Your settings control whether ASTAROT translates the phrase, sends it to the chatbox or reads it aloud. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
-- In the tray's control panel (and with "Show the hexagram at the screen edge" on under Settings → "Appearance" → "Hexagram overlay"), the saved phrases with text or audio in them are also listed. Pressing one sends it.
+- In the tray's control panel, the saved phrases with text or audio in them are also listed. Pressing one sends it.
 
 ### Add audio to a saved phrase
 
@@ -80,7 +80,7 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 - It plays as it is and never goes through the voice changer, even when "Speak through voice conversion" is "On". For a converted voice, record the phrase with that setting "On".
 - "Stop speech" stops it, as it stops reading aloud.
 - A phrase with audio and no words plays only the audio. Nothing appears in the conversation log or goes to the chatbox. If the audio cannot play, for example while text to speech is off or the output is muted, a notice says which phrase did not play and why.
-- In the control panel of the hexagram overlay, a phrase with only audio shows the name of its file, or the words it was recorded from.
+- In the tray's control panel, a phrase with only audio shows the name of its file, or the words it was recorded from.
 
 ### Hotkeys
 
@@ -95,6 +95,7 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. Stop and 
 | Next language preset and translator | Cycles through presets 1, 2 and 3 with their translators. This can change which service receives text. |
 | Stop mic input, listening, translation and speech | Also clears queued speech. Voice changer and chat reading keep running. |
 | Stop speech | Stops speech and clears the queue |
+| Stop all | Stops all running workflows, recognition, speech and downloads |
 | Mute or unmute ASTAROT's audio output | Works like the speaker button in the bottom bar of the workflow editor |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the control panel |
 | End the Talk AI conversation | Ends an open Talk AI conversation (no hotkey starts one) |
