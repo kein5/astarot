@@ -480,6 +480,7 @@ dependencies = [
  "astarot-app-identity",
  "astarot-audio-routing",
  "astarot-error-codes",
+ "astarot-i18n",
  "astarot-llama-server",
  "astarot-model-catalog",
  "astarot-ocr-runtime",

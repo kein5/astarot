@@ -3300,6 +3300,14 @@ fn the_avatar_hears_speech_while_it_is_heard() {
     let port = vrchat.local_addr().unwrap().port();
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "", "proxy": "" } } });
     let run = start(saved, Platform::Windows);
+    let core = run.ui.backend.core();
+    let mut project = core.default_project().duplicate("Speech".into());
+    wire_chat(&mut project);
+    let id = project.graph.add_node("core.avatar_link", [0, 0]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().confirm_consent();
+    project.graph.set_node_enabled(&id, true).unwrap();
+    let project = core.save_project(project).unwrap();
+    assert!(core.activate_workflow(project, core.delivery_epoch()));
     let server = FakeTts::speechcpp(8.0);
     speaking(&run, &server);
     let heard = Arc::new(Mutex::new(Vec::<(String, astarot_adapters::osc::OscArg)>::new()));
@@ -3324,16 +3332,18 @@ fn the_avatar_hears_speech_while_it_is_heard() {
     };
     use astarot_adapters::osc::OscArg;
     let seen = |name: &str, value: OscArg| heard.lock().unwrap().iter().any(|(n, v)| n == name && *v == value);
+    eventually("TTS starts off", || seen("ASTAROT/TTS", OscArg::Bool(false)));
     eventually("the avatar starts quiet", || seen("ASTAROT/Speaking", OscArg::Bool(false)));
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "やった😊" })));
+    eventually("TTS is playing", || seen("ASTAROT/TTS", OscArg::Bool(true)));
     eventually("the avatar hears the speech", || seen("ASTAROT/Speaking", OscArg::Bool(true)));
     eventually("the bus counts it", || run.status()["completed"] == 1);
     eventually("the avatar is quiet again", || {
         let heard = heard.lock().unwrap();
         let last = |name: &str| heard.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone());
-        last("ASTAROT/Speaking") == Some(OscArg::Bool(false))
+        last("ASTAROT/Speaking") == Some(OscArg::Bool(false)) && last("ASTAROT/TTS") == Some(OscArg::Bool(false))
     });
-    assert!(!heard.lock().unwrap().iter().any(|(name, _)| name != "ASTAROT/Speaking"), "only the parameters named are sent");
+    assert!(!heard.lock().unwrap().iter().any(|(name, _)| !matches!(name.as_str(), "ASTAROT/Speaking" | "ASTAROT/TTS" | "ASTAROT/Alive")), "only the parameters named are sent");
     listening.store(false, Ordering::SeqCst);
     reader.join().unwrap();
     assert!(!run.process_log().contains("やった"), "the text reached the log");

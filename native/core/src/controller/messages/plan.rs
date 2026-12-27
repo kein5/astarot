@@ -1510,7 +1510,7 @@ impl Core {
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
             if let Some(adapters) = self.adapters() {
-                adapters.avatar.allow(avatar);
+                adapters.avatar.allow(avatar, candidate.graph.has_avatar_link());
             }
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.languages = None;
@@ -1685,7 +1685,7 @@ impl Core {
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
             if let Some(adapters) = self.adapters() {
-                adapters.avatar.allow(avatar);
+                adapters.avatar.allow(avatar, candidate.graph.has_avatar_link());
             }
             *selected = Some(candidate);
             state.languages = None;

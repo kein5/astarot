@@ -278,7 +278,9 @@ Talk AI, the chatbox, Avatar Link and plugins (`requires_consent_kind`) are off 
 
 Avatar Link (`core.avatar_link`) has no ports. It uses the [avatar parameters](external-interfaces.md) in Experimental settings. A workflow without this node follows those settings alone. With one or more such nodes, at least one must also be on and confirmed. All share one OSC link. Stop all resets the values before closing OSC. Applying a workflow that allows the link opens OSC again if the experimental switch is on.
 
-The consent for Talk AI, Avatar Link and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
+The Avatar Link inspector edits one list per workflow. All Avatar Link nodes must have the same `settings.phrases` array of up to 32 strings, or all must omit it. Slot 1 is the first entry. Empty slots keep their numbers. Shared presets omit the list.
+
+The consent for Talk AI, Avatar Link and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. Avatar Link requires consent version 2 for menu phrases. A node with version 1 stays off until the user confirms again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
 ## Applying and starting
 
@@ -655,7 +657,9 @@ VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXのノードは、そのエンジ�
 
 アバター連携（`core.avatar_link`）にはポートがない。実験的機能の[アバターパラメーター](external-interfaces.md)を使う。ノードがないワークフローでは従来の設定に従う。ノードがある場合は確認済みのノードが少なくとも1つオンのときだけ連携する。複数のノードでもOSCの接続は共有する。すべて停止すると送信済みの値を戻してからOSCの接続を閉じる。実験的機能がオンなら、連携を許可するワークフローを適用するとOSCに再接続する。
 
-おしゃべりAI、アバター連携、チャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
+アバター連携ノードの詳細画面で、ワークフローごとに定型文を編集する。ワークフロー内のアバター連携ノードはすべて、`settings.phrases`に同じ配列を持つか、すべてこの項目を省く。先頭を1番とし、空欄も含めて最大32件とする。共有用のプリセットには定型文を含めない。
+
+おしゃべりAI、アバター連携、チャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。アバター連携では、メニューからの定型文送信を含む第2版への同意が必要になる。第1版に同意したノードは、利用者が改めて同意するまでオフになる。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
 ## 適用と開始
 

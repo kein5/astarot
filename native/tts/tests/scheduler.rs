@@ -1095,6 +1095,23 @@ fn clip() -> Arc<astarot_tts::Clip> {
 }
 
 #[test]
+fn only_plugin_speech_counts_as_synthesized_when_playing_identical_clips() {
+    use astarot_tts::scheduler::ClipOrigin;
+    let flags = Arc::new(Mutex::new(Vec::new()));
+    let record = flags.clone();
+    let mut options = BusOptions::new(Arc::new(Played { played: Mutex::default(), available: true }));
+    options.on_first_audio = Some(Arc::new(move |_, start| record.lock().unwrap().push(start.synthesized)));
+    let bus = VoiceEventBus::new(original(), options);
+    let pcm = clip();
+    assert!(bus.publish_clip(chat("recording"), pcm.clone(), None));
+    until2(|| bus.status().completed == 1);
+    assert!(bus.publish_clip_from(chat("plugin"), pcm, ClipOrigin::PluginTts, None));
+    until2(|| bus.status().completed == 2);
+    close(&bus);
+    assert_eq!(*flags.lock().unwrap(), [false, true]);
+}
+
+#[test]
 fn a_saved_phrases_audio_plays_as_it_is_past_the_conversion_and_never_synthesizes() {
     let device = Arc::new(Played { played: Mutex::default(), available: true });
     let converted = Arc::new(Played { played: Mutex::default(), available: true });

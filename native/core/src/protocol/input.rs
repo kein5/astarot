@@ -150,6 +150,19 @@ impl FromRequest for Measure {
     }
 }
 
+/// An answer to the usage notice must contain only the user's explicit choice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelemetryAnswer {
+    pub send: bool,
+}
+
+impl FromRequest for Option<TelemetryAnswer> {
+    fn from_request(data: &Value) -> Self {
+        let fields = exactly(data, &["send"])?;
+        Some(TelemetryAnswer { send: fields["send"].as_bool()? })
+    }
+}
+
 /// A chat reading region as the UI sends it: an object whose decimals are rounded to four places
 /// (`round(value, 4)`), so the slider's jitter does not reach `config.json`. Anything else is kept
 /// as it came, for the key's check to refuse.
@@ -1161,6 +1174,16 @@ impl<S: SlotsOfTab> ObjectSetting for LanguagesChoice<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_telemetry_notice_accepts_only_a_single_boolean_choice() {
+        for send in [true, false] {
+            assert_eq!(Option::<TelemetryAnswer>::from_request(&json!({"send": send})), Some(TelemetryAnswer { send }));
+        }
+        for data in [json!(null), json!(true), json!({}), json!({"other": true}), json!({"send": true, "extra": 1}), json!({"send": 1}), json!({"send": "false"})] {
+            assert_eq!(Option::<TelemetryAnswer>::from_request(&data), None, "{data}");
+        }
+    }
 
     #[test]
     fn each_input_reads_a_value_as_its_python_handler_did() {

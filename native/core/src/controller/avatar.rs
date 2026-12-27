@@ -38,7 +38,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const ALIVE: &str = "ASTAROT/Alive";
+const TTS: &str = "ASTAROT/TTS";
 
 /// How often the link looks at the app's state while it is on.
 const TICK: Duration = Duration::from_millis(100);
@@ -62,6 +65,10 @@ impl LinkSettings {
     /// experimental feature on in `features` (`EXPERIMENTAL_FEATURES`).
     pub fn new(parameters: AvatarParameters, features: &ExperimentalFeatures) -> Self {
         Self { enabled: features.is_on(FEATURE_ID), parameters }
+    }
+
+    fn available(&self, name: &str) -> bool {
+        !crate::config::schema::AVATAR_PARAMETER_NAMES.iter().any(|(part, _)| self.name(part) == Some(name))
     }
 
     fn name(&self, part: &str) -> Option<&str> {
@@ -206,11 +213,46 @@ fn destination_of(ip: String, port: Value) -> (String, Value) {
     (ip, port)
 }
 
+/// A boolean's transitions alternate. Count them instead of allocating a queue on
+/// the audio thread, even if the OSC destination is temporarily unavailable.
+#[derive(Default)]
+struct Playback {
+    playing: bool,
+    pending: usize,
+}
+
+impl Playback {
+    fn change(&mut self, playing: bool) {
+        if self.playing != playing {
+            self.playing = playing;
+            self.pending += 1;
+        }
+    }
+
+    fn next(&self) -> bool {
+        if self.pending > 0 && self.pending % 2 == 0 { !self.playing } else { self.playing }
+    }
+
+    /// Advance only after the avatar has the requested value. A failed send
+    /// leaves the oldest transition in place for the next tick.
+    fn acknowledge(&mut self, sent: Option<&OscArg>) -> bool {
+        if self.pending == 0 || sent != Some(&OscArg::Bool(self.next())) {
+            return false;
+        }
+        self.pending -= 1;
+        self.pending > 0
+    }
+}
+
 /// What the link keeps between looks.
 #[derive(Default)]
 struct LinkState {
     /// No workflow restriction until a workflow with an explicit node is applied.
     blocked: bool,
+    node: bool,
+    heartbeat: Option<(Instant, i32)>,
+    phrase: i32,
+    tts: Playback,
     /// What the avatar was last sent, by parameter name.
     sent: HashMap<String, OscArg>,
     /// What the avatar's toggles last said, by parameter name, while the controls work.
@@ -238,6 +280,24 @@ pub(crate) struct AvatarLink {
     watch: Mutex<Option<Watch>>,
 }
 
+impl LinkState {
+    fn beat(&mut self, now: Instant) -> i32 {
+        let (last, value) = self.heartbeat.get_or_insert((now, 1));
+        if now.duration_since(*last) >= Duration::from_secs(2) {
+            *last = now;
+            *value = *value % 255 + 1;
+        }
+        *value
+    }
+
+    fn select(&mut self, args: &[OscArg]) -> Option<i32> {
+        let [OscArg::Int(slot @ 0..=32)] = args else { return None };
+        if self.blocked || !self.node || self.phrase == *slot { return None; }
+        self.phrase = *slot;
+        (*slot != 0).then_some(*slot)
+    }
+}
+
 impl AvatarLink {
     pub(super) fn new(core: &Arc<Core>) -> Self {
         Self {
@@ -248,9 +308,12 @@ impl AvatarLink {
         }
     }
 
-    pub(crate) fn allow(&self, allowed: bool) {
+    pub(crate) fn allow(&self, allowed: bool, node: bool) {
         let mut state = self.state();
         state.blocked = !allowed;
+        state.node = node;
+        state.tts.pending = 0;
+        state.phrase = 0;
         if !allowed {
             state.heard.clear();
         }
@@ -269,14 +332,37 @@ impl Core {
     }
 
     /// Text to speech became audible (the voice's first audio).
-    pub(crate) fn avatar_speech_heard(&self) {
+    pub(crate) fn avatar_speech_heard(&self, synthesized: bool) {
         if let Some(adapters) = self.adapters() {
             adapters.avatar.state().audible = true;
+            adapters.avatar.playback(synthesized);
         }
+    }
+
+    pub(crate) fn avatar_speech_ended(&self) {
+        if let Some(adapters) = self.adapters() {
+            adapters.avatar.playback(false);
+        }
+    }
+
+    pub(super) fn avatar_phrase(&self, slot: usize, epoch: u64) -> Option<String> {
+        let link = &self.adapters()?.avatar;
+        let settings = link.settings(self);
+        if !settings.enabled || !settings.parameters.controls || !link.state().node { return None; }
+        let project = self.active_project()?;
+        let text = project.graph.avatar_phrases().get(slot.checked_sub(1)?)?.as_str()?;
+        (epoch == self.delivery_epoch() && !text.trim().is_empty()).then(|| text.to_owned())
     }
 }
 
 impl AvatarLink {
+    fn playback(&self, playing: bool) {
+        self.state().tts.change(playing);
+        if let Some(watch) = self.watch.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            watch.stop.1.notify_one();
+        }
+    }
+
     fn settings(&self, core: &Core) -> LinkSettings {
         let experimental = core.config().experimental();
         let mut settings = LinkSettings::new(experimental.avatar_parameters, &experimental.features);
@@ -294,6 +380,8 @@ impl AvatarLink {
                 // toggles sets its switch as it loads.
                 state.sent.clear();
                 state.heard.clear();
+                state.phrase = 0;
+                state.tts.pending = 0;
                 state.avatars += 1;
             }
             core.emit_core_plugin_event("vrchat.avatar_change", json!({}));
@@ -309,7 +397,15 @@ impl AvatarLink {
         {
             core.emit_core_plugin_event("vrchat.mute_change", json!({ "muted": muted }));
         }
-        let Some(control) = control_for(&self.settings(&core), name) else { return };
+        let settings = self.settings(&core);
+        if name == "ASTAROT/Phrase" && settings.enabled && settings.parameters.controls && settings.available(name) {
+            let epoch = core.delivery_epoch();
+            let selected = self.state().select(args);
+            if let Some(slot) = selected {
+                core.notify("avatar_parameter_control", json!({"action":"phrase", "slot":slot, "epoch":epoch}));
+            }
+        }
+        let Some(control) = control_for(&settings, name) else { return };
         let Some(on) = toggled(args.first()) else { return };
         // A toggle that says again what it said (a float that moves within on or off) asks for
         // nothing more.
@@ -333,10 +429,11 @@ impl AvatarLink {
     /// under the state's lock and sent without it: a send waits while the OSC handler changes its
     /// destination, and that change waits for VRChat's receive thread, which may be waiting for
     /// this lock to hear a toggle (`hear`).
-    fn look(&self, core: &Core) {
+    /// Returns true when another playback transition is ready to send immediately.
+    fn look(&self, core: &Core) -> bool {
         let _sending = self.sending.lock().unwrap_or_else(|e| e.into_inner());
         let settings = self.settings(core);
-        let Some(adapters) = core.adapters() else { return };
+        let Some(adapters) = core.adapters() else { return false };
         let (active, rvc) = core.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = core.config().read(keys::ENABLE_TRANSLATION);
         let proxy = core.talk_proxy_active();
@@ -346,6 +443,7 @@ impl AvatarLink {
             // A new destination has none of the values: every one goes again.
             if state.destination.as_ref() != Some(&destination) {
                 state.sent.clear();
+                if state.destination.is_some() { state.tts.pending = 0; }
                 state.destination = Some(destination.clone());
             }
             if !active {
@@ -355,15 +453,24 @@ impl AvatarLink {
             // again, a toggle's next value sets its switch.
             if !settings.enabled || !settings.parameters.controls {
                 state.heard.clear();
+                state.phrase = 0;
             }
             let observed = Observed { speaking: active && state.audible, translating, rvc, proxy };
-            let wanted = desired(&settings, observed);
+            let mut wanted = desired(&settings, observed);
+            // Keep custom names from older workflows in control of their parameters.
+            if state.node && settings.enabled && settings.available(ALIVE) {
+                wanted.push((ALIVE.into(), OscArg::Int(state.beat(Instant::now()))));
+            } else if state.heartbeat.take().is_some() {
+                state.sent.remove(ALIVE);
+            }
+            if state.node && settings.enabled && settings.parameters.state && settings.available(TTS) {
+                wanted.push((TTS.into(), OscArg::Bool(state.tts.next())));
+            } else {
+                state.tts.pending = 0;
+            }
             let sends = plan(&state.sent, &wanted);
             (state.avatars, wanted, sends)
         };
-        if sends.is_empty() {
-            return;
-        }
         let delivered: Vec<(String, OscArg)> =
             sends.into_iter().filter(|(name, value)| adapters.send_avatar_parameter(name, value.clone())).collect();
         let mut state = self.state();
@@ -371,7 +478,7 @@ impl AvatarLink {
         // destination is seen by the next look, which sends everything there. A send that failed
         // is not recorded, so the next look tries it again.
         if state.avatars != avatars {
-            return;
+            return false;
         }
         for (name, value) in delivered {
             if wanted.iter().any(|(wanted, _)| *wanted == name) {
@@ -380,6 +487,8 @@ impl AvatarLink {
                 state.sent.remove(&name);
             }
         }
+        let LinkState { tts, sent, .. } = &mut *state;
+        tts.acknowledge(sent.get(TTS))
     }
 
     /// Starts the link: it hears VRChat through the adapters and looks at the app's state. Once
@@ -399,11 +508,12 @@ impl AvatarLink {
                     return;
                 }
                 let Some(adapters) = core.adapters() else { return };
-                adapters.avatar.look(&core);
+                if adapters.avatar.look(&core) { continue; }
                 let wait = if adapters.avatar.settings(&core).enabled { TICK } else { IDLE_TICK };
                 drop(core);
                 let stopped = stopping.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let (stopped, _) = stopping.1.wait_timeout_while(stopped, wait, |stopped| !*stopped).unwrap_or_else(|poisoned| poisoned.into_inner());
+                if *stopped { return; }
+                let (stopped, _) = stopping.1.wait_timeout(stopped, wait).unwrap_or_else(|poisoned| poisoned.into_inner());
                 if *stopped {
                     return;
                 }
@@ -435,6 +545,10 @@ impl AvatarLink {
             let mut state = self.state();
             if !current() { return; }
             state.blocked = true;
+            state.node = false;
+            state.tts.pending = 0;
+            state.phrase = 0;
+            if state.heartbeat.take().is_some() { state.sent.remove(ALIVE); }
             state.heard.clear();
             std::mem::take(&mut state.sent)
         };
@@ -471,6 +585,37 @@ mod tests {
         assert_ne!(destination_of("127.0.0.1".into(), port.clone()), destination_of("127.0.0.2".into(), port.clone()));
         assert_ne!(destination_of("::1".into(), port.clone()), destination_of("::1".into(), json!(9001)));
         assert_eq!(destination_of("fe80::1%eth0".into(), port).0, "fe80::1%eth0", "a scope is kept as it was written");
+    }
+
+    #[test]
+    fn playback_keeps_both_edges_of_short_speech_until_sent_in_order() {
+        let mut playback = Playback::default();
+        let mut sent = HashMap::from([(TTS.to_owned(), OscArg::Bool(false))]);
+        // Both clips finish before the watcher runs. Repeated end callbacks are harmless.
+        for value in [true, false, false, true, false] {
+            playback.change(value);
+        }
+        assert!(!playback.acknowledge(sent.get(TTS)), "a failed start must be retried");
+        for (index, expected) in [true, false, true, false].into_iter().enumerate() {
+            let wanted = [(TTS.to_owned(), OscArg::Bool(playback.next()))];
+            let sends = plan(&sent, &wanted);
+            assert_eq!(sends, [(TTS.to_owned(), OscArg::Bool(expected))]);
+            sent.extend(sends);
+            assert_eq!(playback.acknowledge(sent.get(TTS)), index < 3);
+        }
+        assert!(!playback.next());
+        assert_eq!(playback.pending, 0);
+    }
+
+    #[test]
+    fn heartbeat_changes_every_two_seconds_and_stays_in_the_avatar_int_range() {
+        let mut state = LinkState::default();
+        let start = Instant::now();
+        assert_eq!(state.beat(start), 1);
+        assert_eq!(state.beat(start + Duration::from_millis(1999)), 1);
+        for n in 1..=255 {
+            assert_eq!(state.beat(start + Duration::from_secs(2 * n)), (n % 255 + 1) as i32);
+        }
     }
 
     #[test]
