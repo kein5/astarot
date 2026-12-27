@@ -1640,7 +1640,7 @@ impl NodeGraphViewState {
             return Some(Guide {
                 words: tr!(ng::stage2::PLACEMENT_BANNER, kind = label).to_string(),
                 more: Some(ng::stage2::PLACEMENT_CLICK.to_string()),
-                keys: Vec::new(),
+                keys: vec![(&["Shift"], ng::stage2::FREE_MOVE)],
             });
         }
         let wire = self.canvas.keyboard_wire.as_ref()?;
@@ -1903,7 +1903,7 @@ impl NodeGraphViewState {
                         if let Some(node) = draft.project.graph.nodes.iter_mut().find(|n| n.id == id) { node.set_card_width(width); }
                     }
                 }
-                CanvasEvent::MoveNodePreview { id, xy } => {
+                CanvasEvent::BeginNodeMove { id } => {
                     if !can_edit_graph {
                         continue;
                     }
@@ -1911,10 +1911,6 @@ impl NodeGraphViewState {
                     self.selected_node = Some(id.clone());
                     if matches!(self.drawer, DetailDrawer::Node(_)) {
                         self.drawer = DetailDrawer::Node(id.clone());
-                    }
-                    self.ensure_editable(projects);
-                    if let Some(draft) = self.session.as_mut() {
-                        draft.project.set_node_xy(&id, xy);
                     }
                 }
                 CanvasEvent::CommitNodeMove { id, from_xy, to_xy } => {
