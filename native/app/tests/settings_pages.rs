@@ -2159,7 +2159,7 @@ fn losing_focus_on_the_hotkeys_page_resumes_hotkeys_and_cancels_recording() {
     stage.app.frame.open_page(PageId::Hotkeys);
     stage.frames(3);
     assert!(stage.app.hotkeys.is_paused());
-    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys pause while this page has focus."));
     assert!(stage.find(Role::Button, "Open quick chat: Ctrl + Shift + Q").is_some());
     assert!(stage.says("Desktop shortcut: Ctrl+Shift+Q"));
     assert_eq!(stage.app.keys.calls(), ["pause"]);
@@ -2172,14 +2172,16 @@ fn losing_focus_on_the_hotkeys_page_resumes_hotkeys_and_cancels_recording() {
     stage.frames(3);
     assert!(!stage.app.hotkeys.is_paused());
     assert_eq!(stage.app.hotkeys.recording(), None);
-    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys pause while this page has focus."));
+    let before = stage.node(Role::Button, "Stop speech: Not set").bounds().unwrap();
     assert_eq!(stage.app.keys.calls(), ["pause", "open_quick_chat Ctrl+Shift+Q"]);
 
-    // Returning focus to the Hotkeys page pauses hotkeys again without re-registering.
+    // Returning focus to the Hotkeys page pauses hotkeys again without moving the rows.
     stage.ctx.set_window_focused(true);
     stage.frames(3);
     assert!(stage.app.hotkeys.is_paused());
-    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys pause while this page has focus."));
+    assert_eq!(stage.node(Role::Button, "Stop speech: Not set").bounds(), Some(before));
     assert_eq!(stage.app.keys.calls(), ["pause", "open_quick_chat Ctrl+Shift+Q", "pause"]);
     assert!(run.link.shutdown(TIMEOUT));
 }

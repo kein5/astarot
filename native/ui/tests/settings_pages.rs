@@ -1603,7 +1603,7 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     saved["toggle_voice_mute"] = serde_json::json!(["Ctrl", "Shift", "M"]);
     stage.app.config.write(keys::HOTKEYS, saved).expect("hotkeys");
     stage.frames(3);
-    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys pause while this page has focus."));
     assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
     // The two keys that stop and mute, plus Quick Chat (which carries the default key), are shown
     // directly without opening "More settings".
