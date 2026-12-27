@@ -2680,6 +2680,11 @@ impl NodeGraphViewState {
             InspectorAction::DeleteNode(id) => {
                 self.delete_node_in_draft(&id, projects);
             }
+            InspectorAction::AvatarPhrase { slot, text } => {
+                let mut candidate = self.current_project(projects);
+                candidate.graph.set_avatar_phrase(slot, text);
+                self.commit_candidate_edit(candidate, projects);
+            }
             InspectorAction::SetRouteOn { route, on } => {
                 let mut candidate = self.current_project(projects);
                 match candidate.set_route_enabled(route, on) {
@@ -4026,6 +4031,21 @@ pub(crate) mod tests {
         let mut cut = project(WorkflowTemplate::CaptionOnly, &[]);
         cut.graph.edges.retain(|edge| edge.from[0] != "tpl.mic");
         assert_eq!(recorded_inputs(&cut), []);
+    }
+
+    #[test]
+    fn editing_an_avatar_phrase_is_undoable_and_does_not_enable_the_link() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.duplicate_open(&projects);
+        view.place_new_node("core.avatar_link", [120, 400], &projects);
+        let id = view.selected_node_id().unwrap().to_owned();
+        view.apply_inspector_action(InspectorAction::AvatarPhrase { slot: 2, text: "test".into() }, &projects, &mut Vec::new());
+        let graph = view.current_project(&projects).graph;
+        assert_eq!(graph.avatar_phrases()[1], "test");
+        assert!(!graph.node_is_enabled_in_graph(&id));
+        assert!(view.undo_current());
+        assert!(view.current_project(&projects).graph.avatar_phrases().is_empty());
     }
 
     #[test]

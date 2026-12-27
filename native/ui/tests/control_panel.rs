@@ -1572,6 +1572,7 @@ fn active_plugin_actions_render_and_trigger_without_hiding_mute_or_stop_all() {
     let mut stage = plan_stage(340.0, 560.0);
     stage.app.plugin_actions = vec![
         astarot_ui::panel::PluginActionInfo {
+            generation: 1,
             node_id: "p1".into(),
             plugin_id: "org.example.res".into(),
             plugin_name: "Resident Tools".into(),

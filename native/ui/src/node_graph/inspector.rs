@@ -296,6 +296,7 @@ impl ToggleRowResponse {
 pub enum InspectorAction {
     Close,
     DuplicateToEdit,
+    AvatarPhrase { slot: usize, text: String },
     ToggleNodeEnabled { id: String, on: bool },
     DuplicateNode(String),
     /// Starts to connect the node without a drag.
@@ -602,6 +603,21 @@ pub(super) fn show_inspector(
                                 }
                                 let can_edit = is_editable_copy && unlocked;
 
+                                if meta.kind == "core.avatar_link" {
+                                    rows.section(ui, &ng::stage2::AVATAR_PHRASES.to_string(), |ui| {
+                                        for slot in 1..=32 {
+                                            let label = tr!(ng::stage2::AVATAR_PHRASE, number = slot).to_string();
+                                            let mut text = project.graph.avatar_phrases().get(slot - 1)
+                                                .and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+                                            rows.stacked_row(ui, &label, None, |ui| {
+                                                if ui.text_input(&mut text).small().w_fill().disabled(!can_edit)
+                                                    .aria_label(&label).response().changed() {
+                                                    action = Some(InspectorAction::AvatarPhrase { slot, text });
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
                                 if meta.kind == "core.plugin" {
                                     plugins.show(ui, theme, &rows, panel.w, project, meta, can_edit, &mut action);
                                 }

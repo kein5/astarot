@@ -12,7 +12,40 @@ use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS};
 use super::typed::SettingValue;
 use super::{Config, keys};
 use astarot_tts::settings::{ENGINES, EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Number, Value, json};
+
+/// The checked desktop capture area. Keep integers and decimals distinct in config.json.
+/// An unreadable area selects the whole view, as it did before typed reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureRegion(Option<[Number; 4]>);
+
+impl CaptureRegion {
+    fn parts(value: &Value) -> Option<[Number; 4]> {
+        let part = |key: &str| value.get(key)?.as_number().cloned();
+        Some([part("x")?, part("y")?, part("width")?, part("height")?])
+    }
+
+    /// Left, top, width and height as fractions of the view.
+    pub fn coordinates(&self) -> Option<[f64; 4]> {
+        let [x, y, width, height] = self.0.as_ref()?;
+        Some([x.as_f64()?, y.as_f64()?, width.as_f64()?, height.as_f64()?])
+    }
+}
+
+impl SettingValue for CaptureRegion {
+    fn from_stored(value: &Value) -> Self {
+        Self(Self::parts(value))
+    }
+
+    fn to_stored(&self) -> Value {
+        let Some([x, y, width, height]) = &self.0 else { return Value::Null };
+        json!({"x": x, "y": y, "width": width, "height": height})
+    }
+
+    fn holds(value: &Value) -> bool {
+        super::schema::valid_ocr_region(value)
+    }
+}
 
 /// `EXPERIMENTAL_FEATURES`: the experimental features the user turned on (#361), one switch per
 /// id of [`EXPERIMENTAL_FEATURE_IDS`]. Only a `true` turns a feature on.

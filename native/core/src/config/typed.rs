@@ -40,7 +40,7 @@
 
 use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
-    AuthKeys, AvatarParameters, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, MessageFormat, RouteSwitches, TabEngines,
+    AuthKeys, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, MessageFormat, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
@@ -358,7 +358,7 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageFormat, ProxyOptions,
+                AuthKeys, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageFormat, ProxyOptions,
                 RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
@@ -586,7 +586,7 @@ groups! {
         min_confidence: f64 = OCR_MIN_CONFIDENCE,
         bubble_min_text_length: i64 = OCR_BUBBLE_MIN_TEXT_LENGTH,
         /// `x`, `y`, `width` and `height` as parts of the window.
-        capture_region: Value = OCR_CAPTURE_REGION,
+        capture_region: CaptureRegion = OCR_CAPTURE_REGION,
         /// The same in the headset's view.
         vr_capture_region: Value = OCR_VR_CAPTURE_REGION,
         chatbox_filter: bool = OCR_CHATBOX_FILTER,
@@ -970,12 +970,12 @@ mod tests {
         assert!(!features.is_on("tray_companion"), "an id that is not listed");
         assert_eq!(ExperimentalFeatures::from_stored(&json!([])), ExperimentalFeatures::default());
         // The form the check keeps: every listed id, a bool each.
-        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false })));
+        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false })));
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true })), "an id left out");
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": 1, "avatar_parameters": false })));
         let on = ExperimentalFeatures::from_stored(&json!({ "talk_ai_proxy": true }));
         assert_eq!(config.write(keys::EXPERIMENTAL_FEATURES, on.clone()), Ok(on.clone()));
-        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false }));
+        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false }));
         assert!(config.experimental().is_on("talk_ai_proxy"));
 
         // A switch is on unless it says false; a name is the default unless one is given.
@@ -1115,6 +1115,41 @@ mod tests {
         let mut env = environment();
         env.state_dir = dir.to_path_buf();
         Config::open_with(env, crate::config::secrets::MemoryStore::new())
+    }
+
+    #[test]
+    fn capture_regions_keep_the_readers_fallback_and_the_settings_bounds() {
+        for bad in [json!(null), json!({"x": 0}), json!({"x": 0, "y": 0, "width": "1", "height": 1})] {
+            assert_eq!(CaptureRegion::from_stored(&bad).coordinates(), None);
+            assert!(!CaptureRegion::holds(&bad));
+        }
+        let outside = json!({"x": 0.5, "y": 0, "width": 1, "height": 1});
+        assert!(!CaptureRegion::holds(&outside));
+        let area = json!({"x": 0.25, "y": 0, "width": 0.5, "height": 1});
+        assert!(CaptureRegion::holds(&area));
+        assert_eq!(CaptureRegion::from_stored(&area).coordinates(), Some([0.25, 0.0, 0.5, 1.0]));
+    }
+
+    #[test]
+    fn typed_capture_region_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        let key = keys::OCR_CAPTURE_REGION;
+        for region in [
+            config.read_json(key),
+            json!({"x": 0, "y": -0.0, "width": 1, "height": 0.1256789}),
+            json!({"x": 0.98, "y": 0.25, "width": 0.0199995, "height": 0.7500005}),
+        ] {
+            config.write_json(key, region.clone()).unwrap();
+            config.save_now();
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(key);
+            assert_eq!(typed.to_stored().to_string(), region.to_string());
+            config.write(key, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
+        config.close();
     }
 
     #[test]

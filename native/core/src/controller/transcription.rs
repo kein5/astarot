@@ -778,6 +778,12 @@ impl Core {
             }
         });
         let hold = Hold {
+            sounds: (source == Source::Speaker && new_transcript).then(|| {
+                let area = Arc::downgrade(area);
+                self.sound_observer(Arc::new(move || area.upgrade().is_some_and(|a| {
+                    a.revisions[index(source)].load(Ordering::SeqCst) == revision
+                })))
+            }),
             paused: if source == Source::Mic { Arc::clone(&area.mic_paused) } else { Arc::default() },
             epoch: Arc::clone(&area.epochs[index(source)]),
         };

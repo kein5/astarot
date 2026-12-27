@@ -2446,11 +2446,11 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     // Moving the left edge narrows the area, which stays inside the window.
     stage.tab_to(Role::Slider, "Desktop window reading area: Left (%)");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the area", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
-    assert_eq!(stage.app.config().read(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));
+    stage.frames_until("the core saves the area", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
+    assert_eq!(stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));
     stage.frames_until("the area can be put back", |stage| !stage.node(Role::Button, "Use the whole window").is_disabled());
     stage.click(Role::Button, "Use the whole window");
-    stage.frames_until("the core saves the whole window", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
+    stage.frames_until("the core saves the whole window", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
 
     // Another page chosen while a name is typed and not saved: it is saved as the page goes.
     stage.click(Role::TextInput, name);

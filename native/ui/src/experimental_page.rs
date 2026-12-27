@@ -47,6 +47,12 @@ pub const FEATURES: &[(&str, Key, Key, Key)] = &[
         text::items::external_cli_translation::DESC,
         text::items::external_cli_translation::LEAD,
     ),
+    (
+        "sound_events",
+        text::items::sound_events::LABEL,
+        text::items::sound_events::DESC,
+        text::items::sound_events::LEAD,
+    ),
 ];
 
 /// The avatar link's parts, with their words, and the parameters each part names.
@@ -93,6 +99,7 @@ pub fn feature_row_id(feature: &str) -> &'static str {
         "own_voice" => "experimental_features.own_voice",
         "avatar_parameters" => "experimental_features.avatar_parameters",
         "external_cli_translation" => "experimental_features.external_cli_translation",
+        "sound_events" => "experimental_features.sound_events",
         _ => "experimental_features.other",
     }
 }

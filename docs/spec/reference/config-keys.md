@@ -44,7 +44,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `HOTKEYS_EXTRA` | `Value` | validated by `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | immediately |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | immediately | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `Value` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | validated by `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | immediately | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int (250 to 10_000) | `1000` | batched after 2 seconds |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int (256 to 2048) | `1024` | batched after 2 seconds |  |
@@ -201,7 +201,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OCR_POLL_INTERVAL_MS` | `i64` | int (100 to 5000) | `750` | batched after 2 seconds |  |
 | `OCR_MIN_CONFIDENCE` | `f64` | number (0.1 to 0.99) | `0.85` | batched after 2 seconds |  |
 | `OCR_BUBBLE_MIN_TEXT_LENGTH` | `i64` | int (1 to 50) | `2` | batched after 2 seconds |  |
-| `OCR_CAPTURE_REGION` | `Value` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | `x`, `y`, `width` and `height` as parts of the window. |
+| `OCR_CAPTURE_REGION` | `CaptureRegion` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | `x`, `y`, `width` and `height` as parts of the window. |
 | `OCR_VR_CAPTURE_REGION` | `Value` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | The same in the headset's view. |
 | `OCR_CHATBOX_FILTER` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | batched after 2 seconds |  |
@@ -313,7 +313,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `HOTKEYS_EXTRA` | `Value` | 検証 `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | 即時 |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | 即時 | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `Value` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | 検証 `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | 即時 | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int（250〜10_000） | `1000` | 2秒後にまとめて |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int（256〜2048） | `1024` | 2秒後にまとめて |  |
@@ -470,7 +470,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OCR_POLL_INTERVAL_MS` | `i64` | int（100〜5000） | `750` | 2秒後にまとめて |  |
 | `OCR_MIN_CONFIDENCE` | `f64` | number（0.1〜0.99） | `0.85` | 2秒後にまとめて |  |
 | `OCR_BUBBLE_MIN_TEXT_LENGTH` | `i64` | int（1〜50） | `2` | 2秒後にまとめて |  |
-| `OCR_CAPTURE_REGION` | `Value` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | `x`, `y`, `width` and `height` as parts of the window. |
+| `OCR_CAPTURE_REGION` | `CaptureRegion` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | `x`, `y`, `width` and `height` as parts of the window. |
 | `OCR_VR_CAPTURE_REGION` | `Value` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | The same in the headset's view. |
 | `OCR_CHATBOX_FILTER` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | 2秒後にまとめて |  |
