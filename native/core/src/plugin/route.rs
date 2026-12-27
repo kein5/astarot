@@ -100,10 +100,6 @@ impl Route {
     pub(crate) fn params(&self) -> Option<&BTreeMap<String, Value>> {
         self.params.as_ref()
     }
-    #[allow(dead_code)]
-    pub(crate) fn role(&self) -> PluginNodeRole {
-        self.role
-    }
     pub(crate) fn is_sink(&self) -> bool {
         self.role == PluginNodeRole::Sink
     }

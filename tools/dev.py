@@ -206,14 +206,6 @@ def choose_python(root, explicit=None):
     return str(next((p for p in candidates if p.is_file()), candidates[0]))
 
 
-def reject_links(path, root):
-    for part in (path, *path.parents):
-        if part == root:
-            break
-        if part.is_symlink():
-            raise DevError(f"Refusing symlink in setup destination: {part}")
-
-
 def setup_resources(args, root):
     # A debug build reads speech.cpp and the helpers from build/ in the checkout itself.
     return execute([Step("development _internal", [sys.executable, str(root / "tools/app_resources.py"),
