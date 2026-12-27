@@ -1119,26 +1119,16 @@ impl Core {
 
     /// `_setEndpointCredential` for the OpenAI-compatible endpoint: the URL and the key are
     /// checked together before either is saved.
-    pub(super) fn set_compatible_key_and_url(&self, data: &Value) -> Reply {
+    pub(super) fn set_compatible_key_and_url(&self, request: Result<crate::protocol::input::connections::KeyAndUrl, crate::protocol::input::connections::KeyAndUrlError>) -> Reply {
         let engine = "OpenAI_Compatible";
         let current_key = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         let failed = || error(UiErrorCode::AuthOpenaiCompatibleFailed, current_key());
-        let Some(object) =
-            data.as_object().filter(|o| o.len() == 2 && o.contains_key("url") && o.contains_key("auth_key"))
-        else {
-            return failed();
-        };
-        let url = match &object["url"] {
-            Value::String(text) => text.trim().to_string(),
-            _ => return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL)),
-        };
-        if validate_api_url(&url, false).is_err() {
-            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL));
-        }
-        let key = match &object["auth_key"] {
-            Value::Null => None,
-            Value::String(text) => Some(text.trim().to_string()).filter(|k| !k.is_empty()),
-            _ => return failed(),
+        let crate::protocol::input::connections::KeyAndUrl { url, key } = match request {
+            Ok(pair) => pair,
+            Err(crate::protocol::input::connections::KeyAndUrlError::InvalidShapeOrKey) => return failed(),
+            Err(crate::protocol::input::connections::KeyAndUrlError::InvalidUrl) => {
+                return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL));
+            }
         };
         let snapshot = || {
             (
@@ -2377,7 +2367,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/lmstudio_url", WAIT, |core, data| core.set_server_url(Provider::LmStudio, data));
 
     b.command("/set/data/openai_compatible_auth_key", WAIT, |core, key| core.set_compatible_key(key));
-    b.with("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, data| core.set_compatible_key_and_url(data));
+    b.command("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, request| core.set_compatible_key_and_url(request));
     b.with("/run/openai_compatible_connection", WAIT, |core, _| core.check_compatible_server());
     b.command("/set/data/selected_openai_compatible_model", WAIT, |core, model| core.set_model(Provider::OpenAiCompatible, model));
 
@@ -2711,7 +2701,7 @@ mod tests {
                 "OpenAI-compatible with its URL",
                 Box::new(|| {
                     let pair = json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "moved-key" });
-                    core.set_compatible_key_and_url(&pair)
+                    core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&pair))
                 }),
             ),
         ];
@@ -2764,7 +2754,7 @@ mod tests {
         let pair = json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "moved-key" });
         let saves: [(Provider, Box<dyn Fn() -> Reply>); 2] = [
             (Provider::Groq, Box::new(|| core.set_registry_key(groq_spec, Text(groq.clone())))),
-            (Provider::OpenAiCompatible, Box::new(|| core.set_compatible_key_and_url(&pair))),
+            (Provider::OpenAiCompatible, Box::new(|| core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&pair)))),
         ];
         for (provider, save) in saves {
             assert_eq!(save().status, 500, "{provider:?}");
@@ -2804,7 +2794,7 @@ mod tests {
             (Provider::Groq, Box::new(|| core.delete_translation_key("Groq_API", Some(groq)))),
             (
                 Provider::OpenAiCompatible,
-                Box::new(|| core.set_compatible_key_and_url(&json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "" }))),
+                Box::new(|| core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "" })))),
             ),
         ];
         let mut early = Vec::new();
@@ -2855,7 +2845,7 @@ mod tests {
             (Provider::Groq, Box::new(|| core.delete_translation_key("Groq_API", Some(groq)))),
             (
                 Provider::OpenAiCompatible,
-                Box::new(|| core.set_compatible_key_and_url(&json!({ "url": moved.url_of("/compatible/v1"), "auth_key": null }))),
+                Box::new(|| core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&json!({ "url": moved.url_of("/compatible/v1"), "auth_key": null })))),
             ),
         ];
         for (provider, delete) in deletes {
@@ -3152,7 +3142,7 @@ mod tests {
             *during_translated.lock().unwrap() = Some(attempt_with(&during_core, engine, &history, generation));
         }));
         let pair = json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "moved-key" });
-        assert_eq!(core.set_compatible_key_and_url(&pair).status, 200);
+        assert_eq!(core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&pair)).status, 200);
         assert_eq!(*translated.lock().unwrap(), Some(true), "the new session translated while the save ran");
         assert!(!carried(&moved, "/compatible/v1"), "the history read before the save went to the session it put in");
 
@@ -3179,7 +3169,7 @@ mod tests {
         let pair = json!({ "url": fake.url_of("/compatible/v1"), "auth_key": "k" });
         let saves: [(Provider, &str, Box<dyn Fn() -> Reply>); 2] = [
             (Provider::LmStudio, "/lmstudio/v1", Box::new(|| core.set_server_url(Provider::LmStudio, &server))),
-            (Provider::OpenAiCompatible, "/compatible/v1", Box::new(|| core.set_compatible_key_and_url(&pair))),
+            (Provider::OpenAiCompatible, "/compatible/v1", Box::new(|| core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&pair)))),
         ];
         for (provider, prefix, save) in saves {
             let engine = provider.engine();

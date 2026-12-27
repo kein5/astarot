@@ -37,6 +37,7 @@
 //! engine cannot be selected now.
 
 pub(crate) mod catalog;
+pub(crate) mod connections;
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};

@@ -10,7 +10,7 @@
 
 use super::audio_devices::Source;
 use super::credentials::{
-    REALTIME_ASR_SECRET, apply_speech_remote_key, has_saved_speech_secret, parse_speech_remote_key_value,
+    REALTIME_ASR_SECRET, apply_speech_remote_key, has_saved_speech_secret,
     read_speech_remote_key, speech_secret_status,
 };
 use super::messages::{MicLineCheck, REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
@@ -2702,68 +2702,66 @@ impl Core {
     /// Optional Bearer key for an external realtime ASR server (ADR-013, ADR-030).
     /// Accepts a string (set), `null` / blank string (delete), or paired `{"url", "auth_key"}`
     /// to change URL and key together without hitting `CREDENTIAL_REENTRY_REQUIRED`.
-    fn set_realtime_auth_key(self: &Arc<Self>, data: &Value) -> Reply {
-        if let Some(object) = data.as_object() {
-            if object.len() != 2 || !object.contains_key("url") || !object.contains_key("auth_key") {
-                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
-            }
-            let Some(raw_url) = object["url"].as_str() else {
-                return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
-            };
-            let Some(normalized) = speechcpp::local_url(raw_url) else {
-                return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
-            };
-            let Ok(key) = parse_speech_remote_key_value(&object["auth_key"]) else {
-                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
-            };
-            let vad = self.vad_available();
-            let (configured, stored) = {
-                let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
-                let _cred = self.credential_lock.lock().unwrap();
-                let mut settings = self.realtime().state().settings.clone();
-                settings.base_url = normalized.clone();
-                if !self.expire_caption_permission(&settings) {
-                    return refused(409, UiErrorCode::RealtimeSettingsInvalid.as_str());
-                }
-                {
-                    let mut state = self.realtime().state();
-                    for source in [Source::Mic, Source::Speaker] {
-                        self.invalidate_locked(&mut state, source);
+    fn set_realtime_auth_key(
+        self: &Arc<Self>,
+        request: Result<crate::protocol::input::connections::SpeechRemoteAuthKey, crate::protocol::input::connections::SpeechRemoteAuthKeyError>,
+    ) -> Reply {
+        use crate::protocol::input::connections::{SpeechRemoteAuthKey, SpeechRemoteAuthKeyError};
+        match request {
+            Ok(SpeechRemoteAuthKey::UrlAndKey { url: raw_url, key }) => {
+                let Some(normalized) = speechcpp::local_url(&raw_url) else {
+                    return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
+                };
+                let vad = self.vad_available();
+                let (configured, stored) = {
+                    let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let _cred = self.credential_lock.lock().unwrap();
+                    let mut settings = self.realtime().state().settings.clone();
+                    settings.base_url = normalized.clone();
+                    if !self.expire_caption_permission(&settings) {
+                        return refused(409, UiErrorCode::RealtimeSettingsInvalid.as_str());
                     }
-                    state.settings = settings.clone();
-                }
-                let _ = self.config().write(SETTINGS_KEY, settings);
-                apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref())
-            };
-            self.vad_available_since(vad);
-            for source in [Source::Mic, Source::Speaker] {
-                self.publish_realtime_toggle(source, None);
-            }
-            return ok(json!({ "url": normalized, "configured": configured, "stored": stored }));
-        }
-        let Ok(key) = parse_speech_remote_key_value(data) else {
-            return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
-        };
-        let (configured, stored) = {
-            let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let _cred = self.credential_lock.lock().unwrap();
-            let (configured, stored) = apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref());
-            let mut state = self.realtime().state();
-            if !state.settings.bundled() {
+                    {
+                        let mut state = self.realtime().state();
+                        for source in [Source::Mic, Source::Speaker] {
+                            self.invalidate_locked(&mut state, source);
+                        }
+                        state.settings = settings.clone();
+                    }
+                    let _ = self.config().write(SETTINGS_KEY, settings);
+                    apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref())
+                };
+                self.vad_available_since(vad);
                 for source in [Source::Mic, Source::Speaker] {
-                    self.invalidate_locked(&mut state, source);
+                    self.publish_realtime_toggle(source, None);
                 }
+                ok(json!({ "url": normalized, "configured": configured, "stored": stored }))
             }
-            (configured, stored)
-        };
-        for source in [Source::Mic, Source::Speaker] {
-            self.publish_realtime_toggle(source, None);
+            Ok(SpeechRemoteAuthKey::KeyOnly(key)) => {
+                let (configured, stored) = {
+                    let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let _cred = self.credential_lock.lock().unwrap();
+                    let (configured, stored) = apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref());
+                    let mut state = self.realtime().state();
+                    if !state.settings.bundled() {
+                        for source in [Source::Mic, Source::Speaker] {
+                            self.invalidate_locked(&mut state, source);
+                        }
+                    }
+                    (configured, stored)
+                };
+                for source in [Source::Mic, Source::Speaker] {
+                    self.publish_realtime_toggle(source, None);
+                }
+                ok(json!({ "configured": configured, "stored": stored }))
+            }
+            Err(SpeechRemoteAuthKeyError::NonStringUrl) => refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str()),
+            Err(SpeechRemoteAuthKeyError::InvalidShapeOrKey) => refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str()),
         }
-        ok(json!({ "configured": configured, "stored": stored }))
     }
 
     fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
-        self.set_realtime_auth_key(&Value::Null)
+        self.set_realtime_auth_key(Ok(crate::protocol::input::connections::SpeechRemoteAuthKey::KeyOnly(None)))
     }
 
     /// The end of a bundled ASR server (`_speechServerEnded` for "asr", and for Listening's own,
@@ -2876,7 +2874,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/realtime_asr_settings", OPEN, |core, _| core.get_realtime_settings());
     b.command("/set/data/realtime_asr_settings", OPEN, |core, settings| core.set_realtime_settings(settings));
     b.with("/get/data/realtime_asr_auth_key", OPEN, |core, _| speech_secret_status(core.config(), REALTIME_ASR_SECRET));
-    b.with("/set/data/realtime_asr_auth_key", OPEN, |core, data| core.set_realtime_auth_key(data));
+    b.command("/set/data/realtime_asr_auth_key", OPEN, |core, request| core.set_realtime_auth_key(request));
     b.with("/delete/data/realtime_asr_auth_key", OPEN, |core, _| core.delete_realtime_auth_key());
     b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
     b.with("/get/data/selectable_speaker_app_options", OPEN, |core, _| core.selectable_speaker_app_options());

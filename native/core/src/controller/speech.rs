@@ -581,9 +581,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     }));
     b.with("/get/data/speech_server_settings", OPEN, |core, _| get_settings(core));
     b.command("/set/data/speech_server_settings", OPEN, |core, settings| set_settings(core, settings));
-    b.with("/get/data/speech_server_devices", OPEN, |core, data| {
-        let refresh = data.get("refresh").and_then(Value::as_bool).unwrap_or(false);
-        ok(core.speech.devices_with(refresh))
+    b.command("/get/data/speech_server_devices", OPEN, |core, query: crate::protocol::input::connections::SpeechServerDevicesQuery| {
+        ok(core.speech.devices_with(query.refresh))
     });
     b.with("/get/data/speech_server_state", OPEN, |core, _| ok(core.speech.state()));
     b.command("/run/start_speech_server", OPEN, |core, request| start(core, request));
