@@ -368,6 +368,7 @@ pub struct SettingsApp {
     ocr: OcrPage,
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
+    glossary: crate::glossary::Editor,
     tts_page: TtsPage,
     /// The Voice changer (RVC) page.
     rvc: RvcPage,
@@ -711,6 +712,7 @@ impl SettingsApp {
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
+            glossary: Default::default(),
             tts_page: TtsPage::new(),
             rvc: RvcPage::new(),
             saved_phrases: SavedPhrasesPage::new(),
@@ -2970,6 +2972,7 @@ impl SettingsApp {
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
         self.phrase_sender.poll(link, &mut self.notices);
+        self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);
         if self.served_bound != served {
@@ -4098,6 +4101,7 @@ impl SettingsApp {
             }
             self.transcription_page.vad_comes_from_node = self.downloads.coming("vad");
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+            self.glossary.show(ui, theme, page, &self.config, link.as_deref());
         } else {
             // Another page is shown: a key or an address that was typed is saved, and any
             // in-flight download/apply workflow keeps progressing in the background.

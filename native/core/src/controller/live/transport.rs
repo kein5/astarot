@@ -15,6 +15,9 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 
+#[path = "trimasel.rs"]
+pub mod trimasel;
+
 use super::{
     LIVE_PROTOCOL_VERSION, LiveCapabilities, LiveEvent, LiveRequest, LiveService,
     MAX_LIVE_CONNECTIONS, MAX_LIVE_FRAME_BYTES,

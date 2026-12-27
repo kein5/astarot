@@ -84,7 +84,7 @@ impl Drop for SecurityDescriptorGuard {
     }
 }
 
-fn current_user_sid_string() -> io::Result<String> {
+pub(super) fn current_user_sid_string() -> io::Result<String> {
     unsafe {
         let mut token: HANDLE = ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
@@ -496,6 +496,15 @@ impl PlatformStream for Stream {
 }
 
 pub(super) fn connect(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
+    connect_with_flags(endpoint, timeout, 0)
+}
+
+pub(super) fn connect_trimasel(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
+    use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
+    connect_with_flags(endpoint, timeout, SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT)
+}
+
+fn connect_with_flags(endpoint: &str, timeout: Duration, flags: u32) -> io::Result<Stream> {
     let wide = encode_wide(endpoint);
     let deadline = Instant::now() + timeout;
     loop {
@@ -506,7 +515,7 @@ pub(super) fn connect(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
                 0,
                 ptr::null(),
                 OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
+                FILE_FLAG_OVERLAPPED | flags,
                 ptr::null_mut(),
             )
         };

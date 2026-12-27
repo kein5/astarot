@@ -1294,12 +1294,19 @@ fn show_plugin_download_consent_body(
         .max_h(body_max_h)
         .gap(theme.spacing.small)
         .children(|ui| {
-            status_readout(
-                ui,
-                theme,
-                ReadoutTone::Warning,
-                &ng::stage2::PLUGIN_CONSENT_SOURCE_EXTERNAL.to_string(),
-            );
+            let (source_tone, source_label) =
+                if offer.source_kind == astarot_core::plugin::OfferSourceKind::OfficialRegistry {
+                    (
+                        ReadoutTone::Info,
+                        ng::stage2::PLUGIN_CONSENT_SOURCE_OFFICIAL.to_string(),
+                    )
+                } else {
+                    (
+                        ReadoutTone::Warning,
+                        ng::stage2::PLUGIN_CONSENT_SOURCE_EXTERNAL.to_string(),
+                    )
+                };
+            status_readout(ui, theme, source_tone, &source_label);
 
             if let Some(old) = replace {
                 status_readout(
