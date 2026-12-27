@@ -206,7 +206,12 @@ pub enum SpeakFailure {
     Caller(String),
 }
 
+/// Runs on the conversion worker. Return a guard for the corresponding reply.
+pub type MicrophoneFilter = Arc<dyn Fn(&mut [u8], Instant) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> + Send + Sync>;
+
 struct Block {
+    captured: Instant,
+    microphone: Vec<bool>,
     info: p::Info,
     pcm: Vec<u8>,
     speech: bool,
@@ -236,6 +241,7 @@ struct State {
     speech: VecDeque<u8>,
     speech_open: bool,
     speech_part: bool,
+    microphone: Vec<bool>,
     direct_suppressed: bool,
     queue: VecDeque<Block>,
     capture: Option<Arc<Mutex<Box<dyn Capture>>>>,
@@ -267,6 +273,7 @@ struct Shared {
     block: OnceLock<p::Block>,
     /// Who hears the microphone as it is captured ([`VcProcess::set_microphone_tap`]).
     tap: Mutex<Option<MicrophoneTap>>,
+    filter: Mutex<Option<MicrophoneFilter>>,
     /// The converted voice's volume ([`VcProcess::set_output_volume`]).
     volume: Mutex<Option<VolumeLevel>>,
     /// How long after worker cleanup begins a slow-exiting worker may take to go before
@@ -460,6 +467,7 @@ impl VcProcess {
                     speech: VecDeque::new(),
                     speech_open: false,
                     speech_part: false,
+                    microphone: Vec::new(),
                     direct_suppressed: false,
                     queue: VecDeque::new(),
                     capture: None,
@@ -477,6 +485,7 @@ impl VcProcess {
                 session,
                 block: block.map(OnceLock::from).unwrap_or_default(),
                 tap: Mutex::new(None),
+                filter: Mutex::new(None),
                 volume: Mutex::new(None),
                 end_check_limit: END_CHECK_LIMIT,
                 slow_end: None,
@@ -669,6 +678,11 @@ impl VcProcess {
         true
     }
 
+    /// Process microphone parts on the worker before conversion.
+    pub fn set_microphone_filter(&self, filter: MicrophoneFilter) {
+        *lock(&self.shared.filter) = Some(filter);
+    }
+
     /// The capture callback: microphone audio of any length.
     pub fn offer_audio(&self, pcm: &[u8]) -> bool {
         audio(&self.shared, pcm)
@@ -754,7 +768,9 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
             if state.partial.is_empty() {
                 state.first = stamp;
             }
-            let part = if !state.speech.is_empty() || state.speech_open {
+            let mic = state.speech.is_empty() && !state.speech_open;
+            state.microphone.push(mic);
+            let part = if !mic {
                 // Speech replaces the microphone part for part; underrun inside an utterance
                 // is silence, never the microphone.
                 let take = state.speech.len().min(PART);
@@ -784,7 +800,8 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
                     }
                 };
                 let speech = std::mem::replace(&mut state.speech_part, false);
-                let block = Block { info, pcm: std::mem::take(&mut state.partial), speech };
+                let captured = Instant::now().checked_sub(Duration::from_nanos((arrived-start).max(0) as u64)).unwrap_or_else(Instant::now);
+                let block = Block { captured, microphone: std::mem::take(&mut state.microphone), info, pcm: std::mem::take(&mut state.partial), speech };
                 if state.queue.len() < shared.route.input_blocks() {
                     state.queue.push_back(block);
                 } else if !shared.route.drops_late_blocks() {
@@ -1106,7 +1123,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
             }
             state.queue.pop_front()
         };
-        let Some(Block { info, pcm, speech }) = block else { continue };
+        let Some(Block { info, mut pcm, speech, captured, microphone }) = block else { continue };
         let info = if route.drops_late_blocks() {
             match next_block(shared, info)? {
                 Some(info) => info,
@@ -1123,6 +1140,15 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
             check_binding()
         };
         fresh()?;
+        let mut guards = Vec::new();
+        if let Some(filter) = lock(&shared.filter).clone() {
+            for (part, mic) in pcm.chunks_exact_mut(PART).zip(microphone) {
+                if mic && let Some(guard) = filter(part, captured) {
+                    guards.push(guard);
+                }
+            }
+            fresh()?;
+        }
         let sent_at = monotonic_ns() as i64;
         let mut wire_info = info.clone();
         wire_info.remove("pcm_bytes");
@@ -1137,7 +1163,11 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         }
         let converted_state = p::require_output(&result, &converted, &info, &pcm, route.now_ns(), route.max_age_ns(), shared.block())?;
         fresh()?;
-        let audible = leveled(shared, &mut volume, audible(shared, converted, speech));
+        let audible = if guards.iter().all(|current| current()) {
+            leveled(shared, &mut volume, audible(shared, converted, speech))
+        } else {
+            vec![0; converted.len()]
+        };
         output.write(&audible, &deadline).map_err(code_of)?;
         // Queue only, after the main write: the same block, no added wait.
         offer_monitor(shared, &audible, start_ns);
@@ -1280,6 +1310,17 @@ mod tests {
 
     fn queued(process: &super::VcProcess) -> Vec<(Vec<u8>, bool)> {
         process.shared.state.lock().unwrap().queue.iter().map(|b| (b.pcm.clone(), b.speech)).collect()
+    }
+
+    #[test]
+    fn plugin_filter_distinguishes_speech_and_mic_inside_one_block() {
+        let process = requested(40);
+        assert!(process.speech_chunk(&vec![9; PART]));
+        assert!(process.offer_audio(&vec![1; PART]));
+        process.shared.state.lock().unwrap().speech_open = false;
+        assert!(process.offer_audio(&vec![2; PART]));
+        let state = process.shared.state.lock().unwrap();
+        assert_eq!(state.queue[0].microphone, [false, true]);
     }
 
     #[test]

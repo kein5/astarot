@@ -67,3 +67,44 @@ impl Session {
         }))
     }
 }
+
+impl Core {
+    pub(crate) fn stop_microphone_plugins(&self) {
+        self.plugins
+            .lock_state()
+            .media
+            .retain(|_, r| r.kind != "audio.mic");
+    }
+    pub(crate) fn filter_microphone(
+        self: &Arc<Self>,
+        pcm: &mut [u8],
+        captured: std::time::Instant,
+    ) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
+        let Some(session) = self.media_session("audio.mic") else {
+            if self.media_armed("audio.mic") {
+                pcm.fill(0);
+                return Some(Arc::new(|| false));
+            }
+            return None;
+        };
+        let weak = Arc::downgrade(self);
+        let valid: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new({
+            let session = session.clone();
+            move || {
+                session.active()
+                    && weak
+                        .upgrade()
+                        .is_some_and(|c| c.voice().is_some_and(|v| !v.muted()))
+            }
+        });
+        if captured < session.started || !valid() || pcm.len() != BLOCK {
+            pcm.fill(0);
+            return Some(Arc::new(|| false));
+        }
+        match session.effect_block(pcm.to_vec()) {
+            Ok(reply) if valid() => pcm.copy_from_slice(&reply),
+            _ => pcm.fill(0),
+        }
+        Some(valid)
+    }
+}

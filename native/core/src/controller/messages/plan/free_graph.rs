@@ -585,6 +585,7 @@ pub fn ports_for_plugin_role(role: Option<&str>) -> (&'static [PortSpec], &'stat
         Some("input") => (EMPTY, TEXT_OUT),
         Some("event_source") => (EMPTY, EVENT_OUT),
         Some("event_sink") => (EVENT_IN_MULTI, EMPTY),
+        Some("audio.mic") => (AUDIO_IN, AUDIO_OUT),
         Some("audio.post") => (AUDIO_IN, AUDIO_OUT),
         Some("audio.tts") => (TEXT_IN_SINGLE, AUDIO_OUT),
         Some(_) => (EMPTY, EMPTY),
