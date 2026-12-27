@@ -171,6 +171,16 @@ fn deepgram_models_filters_batch_deduplicates_sorts_and_tolerates_errors() {
 }
 
 #[test]
+fn concurrent_asr_servers_keep_separate_ports_outside_the_default_dynamic_range() {
+    let first = FakeAsr::start();
+    let second = FakeAsr::start();
+    assert_ne!(first.port, second.port);
+    for port in [first.port, second.port] {
+        assert!((13_000..16_000).contains(&port));
+    }
+}
+
+#[test]
 fn discovery_works_against_loopback_fake_asr() {
     let asr = FakeAsr::start();
     let endpoints = Endpoints::all_at(&asr.base());
