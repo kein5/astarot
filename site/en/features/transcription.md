@@ -71,6 +71,14 @@ After that, captions stop if a result takes more than 15 seconds. ASTAROT does n
 What ASTAROT transcribes from game audio is never sent to your chatbox or played into your microphone.
 :::
 
+### Only my voice (experimental)
+
+In Settings, open Experimental features and turn on "Only my voice". Changing the switch stops Mic input. Stop Listening too before you enroll. Choose local Haas-ja v1.5 and set up [speaker diarization](#tell-speakers-apart) on a GPU. Read the consent notice and choose a WAV file of yourself speaking alone for about 10 seconds. Start Mic input when you are ready.
+
+ASTAROT keeps 192 numbers on your PC. They can identify your voice in another recording. ASTAROT keeps no copy of the recording. Shared settings exclude the numbers, but a folder backup can include them. You can delete the data on the same page. Your original WAV stays where you chose it.
+
+Without a match, check the line in the message box before translation or sending. This also applies after deletion, to speech shorter than two seconds and when ASTAROT detects overlapping voices. Focus helps follow your voice, but a match cannot guarantee that every word is yours. Similar voices can mix and quiet speech can be missed. The threshold of 0.72 separated four speakers in one recording environment. Results with other microphones or speakers may differ. Keep "Check recognized lines before sending" on to review every line.
+
 ### Tell speakers apart
 
 Listening captions can show who is speaking. ASTAROT tells the voices apart and marks them "Speaker A", "Speaker B" and so on.

@@ -10494,6 +10494,7 @@
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
       "avatar_parameters": false,
+      "own_voice": false,
       "external_cli_translation": false
     },
     "/set/data/experimental_features": {
@@ -10501,6 +10502,7 @@
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
       "avatar_parameters": false,
+      "own_voice": false,
       "external_cli_translation": false
     },
     "/get/data/talk_ai_proxy_options": {

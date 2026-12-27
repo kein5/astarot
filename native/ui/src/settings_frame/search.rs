@@ -1215,6 +1215,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::experimental_features::SECTION_LABEL],
     ),
     entry(
+        "experimental_features.own_voice",
+        PageId::ExperimentalFeatures,
+        sections::EXPERIMENTAL_FEATURES,
+        config_page::experimental_features::items::own_voice::LABEL,
+        Some(config_page::experimental_features::items::own_voice::DESC),
+        &[config_page::experimental_features::SECTION_LABEL],
+    ),
+    entry(
         "experimental_features.external_cli_translation",
         PageId::ExperimentalFeatures,
         sections::EXPERIMENTAL_FEATURES,

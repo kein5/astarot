@@ -3004,3 +3004,17 @@ fn speaker_node_app_target_lists_apps_opens_app_capture_and_reports_waiting_stat
     assert_eq!(core.speaker_app_waiting(), None);
     run.ui.stop();
 }
+
+#[test]
+fn own_voice_without_local_evidence_holds_the_final_before_translation() {
+    let run = start(Platform::Linux, json!({"EXPERIMENTAL_FEATURES":{"own_voice":true}}), true);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.caption(mark, "outcome")["reason"], "held");
+    assert!(!run.caption(mark, "final")["text"].as_str().unwrap().is_empty());
+    assert!(run.ui.on(mark, "/run/realtime_caption").iter().all(|l| l["result"]["state"] != "translated"));
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None);
+    run.ui.stop();
+}

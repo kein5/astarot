@@ -323,6 +323,13 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let experimental = store(core, keys::EXPERIMENTAL_FEATURES, UiErrorCode::ValidationConfigValueInvalid);
     // Turning off Talk AI also ends an open proxy conversation.
     b.with("/set/data/experimental_features", OPEN, move |core, data| {
+        if let Some(on) = data["own_voice"].as_bool()
+            && on != core.own_voice_on()
+            && data.as_object().is_some_and(|rows| rows.values().all(Value::is_boolean))
+        {
+            // Invalidate queued lines before a switch can lift the requirement to verify.
+            core.stop_for_own_voice_change();
+        }
         let reply = experimental(data);
         if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
             core.stop_talk_proxy_unless_enabled();

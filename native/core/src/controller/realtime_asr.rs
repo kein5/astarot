@@ -249,10 +249,13 @@ impl Drop for VadUser {
 
 mod caption_plan;
 mod permission;
+mod own_voice;
 pub use permission::CaptionPermission;
 use caption_plan::Resume;
 
 pub(crate) struct Realtime {
+    private: Mutex<Option<Arc<own_voice::Private>>>,
+    voice_edit: Mutex<()>,
     state: Mutex<State>,
     settings_lock: Mutex<()>,
     toggle: Mutex<Toggle>,
@@ -269,8 +272,11 @@ pub(crate) struct Realtime {
 
 impl Realtime {
     pub(crate) fn new(config: &crate::config::Config) -> Realtime {
+        own_voice::cleanup(config.environment());
         let settings = config.read(SETTINGS_KEY);
         Realtime {
+            private: Mutex::new(Some(Arc::default())),
+            voice_edit: Mutex::new(()),
             state: Mutex::new(State {
                 grant: permission::load(config.environment()),
                 manual_mic_start: false,
@@ -1039,6 +1045,7 @@ impl Core {
                 self.invalidate_locked(&mut state, source);
             }
         }
+        if let Some(private) = self.realtime().private.lock().unwrap().take() { private.stop(); }
         let mic = self.drain_realtime(Source::Mic);
         let speaker = self.drain_realtime(Source::Speaker);
         mic && speaker
@@ -2156,6 +2163,9 @@ impl Core {
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
         };
         let session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        let session = if source == Source::Mic && !external && self.own_voice_on()
+            && let Some(verifier) = bundled.as_ref().and_then(|choice| self.verifier(choice))
+        { session.with_verification(verifier) } else { session };
         let session = match &speaker_app {
             Some(app) => session.with_speaker_app(app.clone()),
             None => session,
@@ -2335,7 +2345,8 @@ impl Core {
                 // A microphone's final whose sound did not last 0.3 s as loud as the microphone
                 // threshold is noise, as the energy listener drops such a phrase (#1516): it is
                 // shown and not sent. A final the server did not place has no levels to tell.
-                let quiet = source == Source::Mic
+                let protected = source == Source::Mic && core.as_ref().is_some_and(|core| core.own_voice_on());
+                let quiet = source == Source::Mic && !protected
                     && !update.levels().is_empty()
                     && core.as_ref().is_some_and(|core| {
                         let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
@@ -2348,7 +2359,8 @@ impl Core {
                 // pipeline reads the filter again, and a line it no longer took would go out
                 // unchecked.
                 let check = if source == Source::Mic && !quiet {
-                    core.as_ref().and_then(|core| core.mic_line_check(update.text()))
+                    let review = protected && !session.verified(update.namespace(), update.item_id(), update.text());
+                    core.as_ref().and_then(|core| core.mic_line_check(update.text(), review))
                 } else {
                     None
                 };

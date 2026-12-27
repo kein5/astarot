@@ -40,6 +40,7 @@ pub const FEATURES: &[(&str, Key, Key, Key)] = &[
     ("talk_ai_conversation", text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::DESC, text::items::talk_ai_conversation::LEAD),
     ("talk_ai_proxy", text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::DESC, text::items::talk_ai_proxy::LEAD),
     ("avatar_parameters", avatar_text::LABEL, avatar_text::DESC, avatar_text::LEAD),
+    ("own_voice", text::items::own_voice::LABEL, text::items::own_voice::DESC, text::items::own_voice::LEAD),
     (
         "external_cli_translation",
         text::items::external_cli_translation::LABEL,
@@ -89,6 +90,7 @@ pub fn feature_row_id(feature: &str) -> &'static str {
         "saved_phrases" => "experimental_features.saved_phrases",
         "talk_ai_conversation" => "experimental_features.talk_ai_conversation",
         "talk_ai_proxy" => "experimental_features.talk_ai_proxy",
+        "own_voice" => "experimental_features.own_voice",
         "avatar_parameters" => "experimental_features.avatar_parameters",
         "external_cli_translation" => "experimental_features.external_cli_translation",
         _ => "experimental_features.other",
@@ -205,6 +207,8 @@ pub fn avatar_name_problem(name: &str, others: &[&str]) -> Option<Key> {
 pub struct ExperimentalPage {
     writes: Writes,
     texts: Texts,
+    voice_task: Option<std::thread::JoinHandle<bool>>,
+    voice_error: bool,
 }
 
 impl ExperimentalPage {
@@ -279,6 +283,9 @@ impl ExperimentalPage {
                         }
                         ui.request_repaint();
                     }
+                    if id == "own_voice" && let Some(link) = link {
+                        self.voice(ui, theme, link, on);
+                    }
                     if !on {
                         continue;
                     }
@@ -297,6 +304,53 @@ impl ExperimentalPage {
             });
         });
         open
+    }
+
+    fn voice(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: &CoreLink, on: bool) {
+        use text::items::own_voice as words;
+        let core = link.backend().core();
+        if let Some(task) = self.voice_task.take() {
+            if !task.is_finished() {
+                self.voice_task = Some(task);
+                status_readout(ui, theme, ReadoutTone::Info, &words::WORKING.to_string());
+                ui.request_repaint();
+                return;
+            }
+            self.voice_error = !task.join().unwrap_or(false);
+        }
+        let registered = core.has_own_voice_data();
+        if !on && !registered && !self.voice_error { return; }
+        let mut action = None;
+        if on {
+            status_readout(ui, theme, ReadoutTone::Info, &words::CONSENT.to_string());
+            if !registered && cfg!(any(windows, target_os = "linux")) {
+                let key = "own_voice_wave";
+                if ui.button(&words::ENROLL.to_string()).outline().disabled(!core.recognition_stopped()).response().clicked() {
+                    ui.show_file_dialog(key, cpui::FileDialog::open_file().filter("WAV", &["wav"]));
+                }
+                if let Some(cpui::FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome(key)
+                    && let Some(wave) = paths.first() {
+                    action = Some(Some(wave.clone()));
+                }
+            }
+        }
+        if registered || self.voice_error {
+            if ui.button(&words::DELETE.to_string()).outline().response().clicked() {
+                action = Some(None);
+            }
+        }
+        if self.voice_error {
+            status_readout(ui, theme, ReadoutTone::Warning, &words::FAILED.to_string());
+        }
+        if let Some(wave) = action {
+            let core = core.clone();
+            self.voice_task = std::thread::Builder::new().spawn(move || match wave {
+                Some(path) => core.enroll_own_voice(&path),
+                None => core.delete_own_voice(),
+            }).ok();
+            self.voice_error = self.voice_task.is_none();
+            ui.request_repaint();
+        }
     }
 
     /// The avatar link's parts and, under each part that is on, its parameters' names.

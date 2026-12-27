@@ -798,6 +798,7 @@ pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &[
     "talk_ai_conversation",
     "talk_ai_proxy",
     "avatar_parameters",
+    "own_voice",
     "external_cli_translation",
 ];
 
