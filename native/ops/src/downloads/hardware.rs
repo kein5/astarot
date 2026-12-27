@@ -81,6 +81,16 @@ struct ProbeState {
     error_code: Option<&'static str>,
 }
 
+impl ProbeState {
+    fn apply(&mut self, outcome: Result<Option<Vec<Device>>, &'static str>) {
+        *self = match outcome {
+            Ok(Some(devices)) => ProbeState { phase: "ready", devices, measured_at_ms: Some(now_ms()), error_code: None },
+            Ok(None) => return,
+            Err(code) => ProbeState { phase: "failed", devices: Vec::new(), measured_at_ms: self.measured_at_ms, error_code: Some(code) },
+        };
+    }
+}
+
 struct Shared {
     binary: BinarySource,
     timeout: Duration,
@@ -195,11 +205,7 @@ impl Shared {
         let outcome = self.probe();
         let mut state = self.state.lock().unwrap();
         if !self.closed.load(Ordering::SeqCst) {
-            *state = match outcome {
-                Ok(Some(devices)) => ProbeState { phase: "ready", devices, measured_at_ms: Some(now_ms()), error_code: None },
-                Ok(None) => return,
-                Err(code) => ProbeState { phase: "failed", devices: Vec::new(), measured_at_ms: state.measured_at_ms, error_code: Some(code) },
-            };
+            state.apply(outcome);
         }
     }
 
@@ -287,6 +293,24 @@ mod tests {
             {"name": "CPU", "description": "host CPU", "kind": "cpu", "memory_total": 0, "memory_free": 0},
             {"name": "Vulkan0", "description": "test GPU", "kind": "gpu", "memory_total": 8u64 << 30, "memory_free": 3u64 << 30},
         ]})
+    }
+
+    #[test]
+    fn cancelling_before_the_probe_starts_leaves_the_previous_state_intact() {
+        let probe = HardwareProbe::new(Arc::new(|| Ok(PathBuf::new())), Duration::ZERO);
+        assert!(probe.close(Duration::ZERO));
+        let cancelled = probe.shared.probe();
+        assert_eq!(cancelled, Ok(None));
+
+        // The closed flag normally prevents run from applying this result at all.
+        // Exercise cancellation independently of that guard.
+        let rows = parse_devices(&devices()).unwrap();
+        let mut state = ProbeState { phase: "probing", devices: rows.clone(), measured_at_ms: Some(7), error_code: Some("hardware_timeout") };
+        state.apply(cancelled);
+        assert_eq!(state.phase, "probing");
+        assert_eq!(state.devices, rows);
+        assert_eq!(state.measured_at_ms, Some(7));
+        assert_eq!(state.error_code, Some("hardware_timeout"));
     }
 
     #[test]
