@@ -324,4 +324,81 @@ mod tests {
         assert_eq!(Clip::open(&large), Err(ClipError::TooLarge));
         assert_eq!(clip.play_time(), clip.duration() + Duration::from_secs(5));
     }
+
+    #[test]
+    fn float_sample_rounds_half_away_from_zero_in_f32_and_clamps_infinities() {
+        for (bits, expected) in [
+            (0x3780_00ffu32, 0i16),
+            (0x3780_0100, 1),
+            (0xb780_0100, -1),
+            (0x38a0_0140, 3),
+            (0x3f00_0200, 16385),
+        ] {
+            assert_eq!(float_sample(f32::from_bits(bits)), expected, "bits {bits:#010x}");
+        }
+        assert_eq!(
+            [1.0, -1.0, f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(0xffc0_0001)].map(float_sample),
+            [i16::MAX, -i16::MAX, i16::MAX, -i16::MAX, 0]
+        );
+    }
+
+    #[test]
+    fn integer_pcm_uses_arithmetic_shift_keeps_full_range_and_refuses_other_bit_depths() {
+        let int = |bits: u16, values: &[i32]| {
+            let bytes = wav(spec(1, 48000, bits, hound::SampleFormat::Int), |w| values.iter().for_each(|v| w.write_sample(*v).unwrap()));
+            samples(&Clip::read_wav(Cursor::new(bytes)).unwrap())
+        };
+        assert_eq!(int(24, &[-1, -257, 255]), vec![-1, -2, 0]);
+        assert_eq!(int(32, &[-1, -65537, 65535]), vec![-1, -2, 0]);
+        assert_eq!(int(8, &[-128]), vec![i16::MIN]);
+        assert_eq!(int(16, &[i32::from(i16::MIN)]), vec![i16::MIN]);
+        assert_eq!(int(24, &[-(1 << 23), (1 << 23) - 1]), vec![i16::MIN, i16::MAX]);
+        assert_eq!(int(32, &[i32::MIN, i32::MAX]), vec![i16::MIN, i16::MAX]);
+
+        let extensible_pcm_wav = |container_bits: u16, valid_bits: u16| -> Vec<u8> {
+            let block_align = container_bits / 8;
+            let data_len = u32::from(block_align);
+            let mut out = Vec::new();
+            out.extend_from_slice(b"RIFF");
+            out.extend_from_slice(&(4 + 8 + 40 + 8 + data_len).to_le_bytes());
+            out.extend_from_slice(b"WAVE");
+            out.extend_from_slice(b"fmt ");
+            out.extend_from_slice(&40u32.to_le_bytes());
+            out.extend_from_slice(&0xFFFEu16.to_le_bytes());
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&48_000u32.to_le_bytes());
+            out.extend_from_slice(&(48_000u32 * u32::from(block_align)).to_le_bytes());
+            out.extend_from_slice(&block_align.to_le_bytes());
+            out.extend_from_slice(&container_bits.to_le_bytes());
+            out.extend_from_slice(&22u16.to_le_bytes());
+            out.extend_from_slice(&valid_bits.to_le_bytes());
+            out.extend_from_slice(&4u32.to_le_bytes());
+            out.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]);
+            out.extend_from_slice(b"data");
+            out.extend_from_slice(&data_len.to_le_bytes());
+            out.extend(std::iter::repeat_n(0u8, usize::from(block_align)));
+            out
+        };
+        for (container_bits, valid_bits) in [(16u16, 12u16), (24, 20)] {
+            assert_eq!(Clip::read_wav(Cursor::new(extensible_pcm_wav(container_bits, valid_bits))), Err(ClipError::Unsupported), "{valid_bits}-bit");
+        }
+    }
+
+    #[test]
+    fn clip_new_checks_format_before_emptiness_and_truncates_sub_nanosecond_duration() {
+        assert_eq!(Clip::new(vec![0; 4], 7999, 2), Err(ClipError::Unsupported));
+        assert_eq!(Clip::new(vec![0; 4], 192_001, 2), Err(ClipError::Unsupported));
+        assert_eq!(Clip::new(vec![0; 6], 48000, 2), Err(ClipError::Unsupported));
+        assert_eq!(Clip::new(vec![], 0, 0), Err(ClipError::Unsupported));
+        assert_eq!(Clip::new(vec![], 48000, 3), Err(ClipError::Unsupported));
+        assert_eq!(Clip::new(vec![], 192_000, 2), Err(ClipError::Empty));
+
+        let clip_44k = Clip::new(vec![0; 4], 44_100, 2).unwrap();
+        assert_eq!(clip_44k.duration(), Duration::from_nanos(22_675));
+        assert_eq!(clip_44k.play_time(), Duration::from_nanos(5_000_022_675));
+
+        let clip_192k = Clip::new(vec![0; 4], 192_000, 2).unwrap();
+        assert_eq!(clip_192k.duration(), Duration::from_nanos(5_208));
+        assert_eq!(clip_192k.play_time(), Duration::from_nanos(5_000_005_208));
+    }
 }
