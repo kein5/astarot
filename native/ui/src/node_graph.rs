@@ -809,6 +809,9 @@ impl NodeGraphViewState {
 
     /// Sets the armed inline confirmation state shown on the bottom bar's right-end button.
     pub(crate) fn set_armed_confirm(&mut self, armed: Option<crate::settings::stop_question::ArmedConfirm>, refocus_stop: bool) {
+        if armed.as_ref().is_none_or(|a| a.kind != crate::settings::stop_question::ArmedKind::StopAll) {
+            self.sidebar.confirming_row = None;
+        }
         self.sidebar.armed_confirm = armed;
         self.sidebar.refocus_stop |= refocus_stop;
     }

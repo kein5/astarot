@@ -6213,3 +6213,35 @@ fn language_assignments_live_in_the_speech_drawer() {
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.value() == Some("hana")));
     run.shutdown();
 }
+
+#[test]
+fn sidebar_stop_confirms_where_the_switch_was() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    let folder = tempfile::tempdir().unwrap();
+    let saved = record_files(&core, folder.path());
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1480., 1010., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    let switch = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Switch && n.label() == Some(&saved.name)).then(|| n.bounds()).flatten()
+    }).unwrap();
+    let (x, y) = middle(switch);
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "sidebar.png");
+    let label = flow_text::CONFIRM_STOP_ALL.to_string();
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&label)
+        && n.bounds().is_some_and(|b| b.x0 <= x as f64 && b.x1 >= x as f64 && b.y0 <= y as f64 && b.y1 >= y as f64)));
+    assert!(core.saving_files());
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    assert!(core.saving_files(), "the second click came too early");
+    advance_time(&mut ctx, Duration::from_millis(500));
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    assert!(!core.saving_files());
+    run.shutdown();
+}
