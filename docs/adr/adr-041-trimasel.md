@@ -7,12 +7,12 @@ implementation_status: partial
 implementation_note: "Linux socket tests cover the client. Windows and the separate receiver still need interoperability checks."
 implementation_checked: 2026-12-27
 evidence:
-  - docs/adr/adr-036-trimasel.md
+  - docs/adr/adr-041-trimasel.md
   - native/core/src/controller/live/trimasel.rs
 ---
-# ADR-036: Send text to TRIMASEL for review over local IPC
+# ADR-041: Send text to TRIMASEL for review over local IPC
 
-[日本語版](#adr-036-ローカルipcでtrimaselに確認用の文を渡す日本語版)
+[日本語版](#adr-041-ローカルipcでtrimaselに確認用の文を渡す日本語版)
 
 Related: [Live CLI](adr-029-live-graph-cli-and-shipping-contract.md), [Chatbox](adr-025-chatbox-sending-starts-off.md)
 
@@ -65,7 +65,7 @@ Confirm interoperability with the independently released receiver on both system
 
 ---
 
-# ADR-036: ローカルIPCでTRIMASELに確認用の文を渡す（日本語版）
+# ADR-041: ローカルIPCでTRIMASELに確認用の文を渡す（日本語版）
 
 関連文書は[ライブCLI](adr-029-live-graph-cli-and-shipping-contract.md)と[チャット欄](adr-025-chatbox-sending-starts-off.md)です。
 

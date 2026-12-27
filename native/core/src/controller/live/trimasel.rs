@@ -1,4 +1,4 @@
-//! One local delivery for review, independent of live CLI acceptance (ADR-036).
+//! One local delivery for review, independent of live CLI acceptance (ADR-041).
 use super::{PlatformStream, constant_time_eq, platform, read_ndjson_line, write_ndjson_line};
 use serde::Deserialize;
 use std::{
