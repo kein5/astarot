@@ -37,9 +37,11 @@ fn day_of(at: Timestamp) -> String {
     at.strftime("%Y-%m-%d").to_string()
 }
 
+const SENT_FORMAT: &str = "%Y-%m-%d %H:%M";
+
 /// When an event went out, in the PC's local time, to the minute: `2026-11-21 09:05`.
 fn sent_at(at: &ZonedDateTime) -> String {
-    at.strftime("%Y-%m-%d %H:%M").to_string()
+    at.strftime(SENT_FORMAT).to_string()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,13 +54,18 @@ pub struct SentRow {
 impl SentRow {
     fn from_json(row: &Json) -> Option<SentRow> {
         let row = row.as_object()?;
-        let at = row.get("at")?.as_str()?.to_string();
+        let at = row.get("at")?.as_str()?;
+        let local = jiff::civil::DateTime::strptime(SENT_FORMAT, at).ok()?;
+        let formatted = local.strftime(SENT_FORMAT).to_string();
+        if formatted != at {
+            return None;
+        }
         let accepted = match row.get("accepted")? {
             Json::Bool(b) => *b,
             _ => return None,
         };
         let body = row.get("body")?.as_object()?.clone();
-        Some(SentRow { at, accepted, body })
+        Some(SentRow { at: formatted, accepted, body })
     }
 
     pub fn to_json(&self) -> Json {
@@ -312,6 +319,15 @@ mod tests {
         state.mark_error_sent_today("NEW");
         let saved = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.get("errors_sent").unwrap().as_object().unwrap().keys().collect::<Vec<_>>(), [today().as_str()]);
+    }
+
+    #[test]
+    fn sent_rows_require_a_valid_local_date_and_minute() {
+        let parse = |at: &str| SentRow::from_json(&SentRow { at: at.into(), accepted: true, body: Object::new() }.to_json());
+        assert!(parse("2024-02-29 23:59").is_some());
+        for at in ["", "?", "2025-02-29 12:00", "2026-01-01 24:00", "2026-01-01 09:60", "2026-1-01 09:00", "2026-01-01 09:00:00"] {
+            assert!(parse(at).is_none(), "{at}");
+        }
     }
 
     #[test]
