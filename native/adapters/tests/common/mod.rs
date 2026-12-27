@@ -2,6 +2,8 @@
 //! is committed.
 #![allow(dead_code)]
 
+pub mod obs;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
