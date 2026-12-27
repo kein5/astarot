@@ -26,6 +26,7 @@ mod languages;
 pub mod legacy_weights;
 mod lifecycle;
 pub mod live;
+pub mod remote;
 mod lock_order;
 pub mod messages;
 mod microphone;
@@ -40,7 +41,7 @@ pub mod steamvr;
 mod telemetry;
 mod terms;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 pub mod translation;
 mod translation_catalog;
 mod translation_cli;

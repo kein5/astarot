@@ -236,6 +236,12 @@ impl MessageBox {
 impl Undelivered {
     /// What the core's answer to a message says about it, in the words of the conversation log.
     fn of(answer: &Value) -> Option<Self> {
+        // Direct VRChat sending may be off precisely because this line needs review.
+        if answer["output_failures"].as_array().is_some_and(|failures| {
+            failures.iter().any(|failure| failure["output"] == "trimasel")
+        }) {
+            return Some(Self { words: message_log::TRIMASEL_UNCONFIRMED.to_string(), failed: true });
+        }
         let words = match answer["delivery_reason"].as_str() {
             Some("vrchat_off") => message_log::SENT_VRCHAT_OFF.to_string(),
             Some("superseded") => message_log::NOT_SENT_SUPERSEDED.to_string(),
@@ -313,6 +319,8 @@ mod tests {
         let not_sent = |reason: &str| Undelivered::of(&json!({ "delivery_reason": reason }));
         let off = Undelivered { words: message_log::SENT_VRCHAT_OFF.to_string(), failed: false };
         assert_eq!(not_sent("vrchat_off"), Some(off));
+        let review = Undelivered::of(&json!({"delivery_reason":"vrchat_off", "output_failures":[{"output":"trimasel"}]})).unwrap();
+        assert!(review.failed && review.words.contains("TRIMASEL"));
         let superseded = Undelivered { words: message_log::NOT_SENT_SUPERSEDED.to_string(), failed: false };
         assert_eq!(not_sent("superseded"), Some(superseded));
         for (output, name) in [("osc", message_outputs::OSC), ("not_known_here", message_outputs::UNKNOWN)] {

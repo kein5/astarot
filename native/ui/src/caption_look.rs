@@ -54,8 +54,8 @@ impl Log {
 
     fn setting(self) -> Setting<Value> {
         match self {
-            Log::Small => keys::OVERLAY_SMALL_LOG_SETTINGS,
-            Log::Large => keys::OVERLAY_LARGE_LOG_SETTINGS,
+            Log::Small => keys::OVERLAY_SMALL_LOG_SETTINGS.as_json(),
+            Log::Large => keys::OVERLAY_LARGE_LOG_SETTINGS.as_json(),
         }
     }
 

@@ -384,6 +384,7 @@ main_page:
     message_log:
         all: "All"
         sent: "Sent"
+        trimasel_unconfirmed: "Could not confirm receipt. Open TRIMASEL and check the review queue before resending."
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
         # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
         sending: "Sending…"
@@ -1482,6 +1483,18 @@ config_page:
             label: "Memory to leave for VRChat and the rest of the PC"
             desc: "ASTAROT subtracts this amount from both VRAM and RAM. Leave less to raise the limits or more to lower them. The default is 4 GiB."
             option: "{{gib}} GiB"
+        remote_server:
+            title: "LAN inference server (beta)"
+            warning: "Use only on a trusted LAN. Audio, text and the API key travel unencrypted. Other devices with the key can use your speech recognition, speech synthesis and local translation models."
+            address: "LAN IP address and port, e.g. 192.168.1.20:8080"
+            start: "Start server"
+            rotate: "Replace key and start"
+            starting: "Starting the server…"
+            running: "Listening at {{url}}. Add /asr for recognition, /tts/ja or /tts/multi for speech and /mt/v1 for translation."
+            copy_url: "Copy base URL"
+            copy_key: "Copy API key"
+            stop: "Stop server"
+            failed: "Could not start the server. Check the LAN address, port and OS credential store."
         # ADR-029: opt-in live CLI control.
         section_label_live_cli: "Live CLI control"
         live_cli_enabled:
@@ -1530,6 +1543,14 @@ realtime:
   refresh_devices: "Refresh audio devices"
   mic: "Mic input captions"
   speaker: "Listening captions"
+  mic_fallback: "Mic input fallback model"
+  listening_fallback: "Listening fallback model"
+  no_fallback: "None"
+  fallback_help: "Choose a downloaded model to use only when the main model cannot recognize the selected language."
+  fallback_needed: "Choose a fallback model for this input. You can review a download below."
+  active_primary: "Recognizing with speech.cpp · {{model}}"
+  active_fallback: "Recognizing with speech.cpp · {{model}} (fallback)"
+  missing_fallback: "{{model}} (unavailable)"
   mic_language: "Mic input language"
   speaker_language: "Listening language"
   # #1242: Listening's own model on the bundled server.
@@ -1617,7 +1638,7 @@ realtime_toggle:
   realtime_settings_invalid: "Could not save the speech recognition settings. Check Settings → Speech recognition (ASR) and try again."
   realtime_model_required: "No model is selected for the external ASR server. Choose a model or switch to the bundled server in Settings → Speech recognition (ASR)."
   realtime_model_unavailable: "The selected ASR model is not loaded on the server. In Settings → Speech recognition (ASR), enter the ID of a model the server has loaded under \"ASR model ID\"."
-  realtime_language_unsupported: "The selected language is not supported. In Speech recognition (ASR), change the language or the model of that input."
+  realtime_language_unsupported: "The selected language is not supported. In Speech recognition (ASR), change the language or choose a fallback model for that input."
   realtime_language_auto_unsupported: "The model cannot detect the language. In Speech recognition (ASR), choose the language, or a model that detects it, such as Qwen3-ASR."
   realtime_capture_failed: "Audio capture stopped. The device may have been unplugged or changed; check it and turn this on again."
   realtime_session_failed: "Realtime recognition stopped unexpectedly. Check the server in Settings → Speech recognition (ASR), then turn this on again."
@@ -2614,6 +2635,7 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    trimasel: "TRIMASEL"
     osc: "VRChat chatbox"
     overlay_small: "Captions (single line)"
     overlay_large: "Captions (multiple lines)"
@@ -3559,6 +3581,28 @@ resource_forecast:
 # The screens of the CPUI app (native/ui), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    glossary:
+        title: "Term dictionary"
+        search: "Search terms and readings"
+        draft: "Term or term=reading,reading"
+        add: "Add term"
+        save: "Save term"
+        cancel: "Cancel"
+        edit: "Edit {{term}}"
+        remove: "Remove {{term}}"
+        empty: "No matching terms"
+        previous: "Previous terms"
+        next: "Next terms"
+        count: "{{first}}–{{last}} of {{total}}"
+        url: "Dictionary URL (HTTPS)"
+        fetch: "Preview dictionary from URL"
+        replace: "Replace the dictionary with {{count}} terms? This also turns off the built-in terms."
+        apply: "Replace dictionary"
+        invalid: "Check the format and avoid duplicate terms. You can add up to 2,000 terms."
+        failed: "Could not load the dictionary. Check the URL and file format."
+        unsaved: "Could not save the dictionary."
+        offline: "Wait for the app to start before editing."
+        restore: "Restore built-in terms"
     safeguard:
         starting: "Starting"
         stopping: "Stopping"
@@ -4079,6 +4123,18 @@ cpui:
                 plugins: "{{count}} registered"
     # The first-run setup of this screen (native/ui/src/first_run.rs). It downloads nothing
     # itself: each feature's page asks for the consent.
+    mic_guide:
+        models: "Mic input model: {{model}} · Silero VAD: {{vad}}"
+        selected: "Selected"
+        missing: "Not selected"
+        acquire: "Under On your PC (speech.cpp), get the missing models. Choose Use for Mic input on a downloaded model."
+        reuse: "Your choices stay selected after restart. You can use the same files again."
+        level: "Mic level: {{percent}}%"
+        meter: "Turn on Mic input on the control panel and speak to check the level."
+        route_on: "Mic input is routed to the VRChat chatbox."
+        route_off: "Mic input is not routed to VRChat. Check the workflow and the chatbox switch."
+        verify: "Check your first caption. After sending, ask the other person whether they can see it in VRChat."
+        local: "Turn on Mic input and check that your words appear in the captions."
     first_run:
         prepare_lead: "Check each model's license and size on its page before downloading."
         done_hint: "You can reopen First-run setup at any time from the bottom of the settings menu."
@@ -4144,6 +4200,14 @@ cpui:
         mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."
         mute_sync_disabled: "VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start."
     # The Resources and safe-mode budget graph page (native/ui/src/resources_page.rs).
+    conversation:
+        speaker: "Speaker {{label}}"
+        rename: "Name speaker {{label}}"
+        name: "Name for this session (up to 32 characters)"
+        save: "Apply name"
+        cancel: "Cancel"
+        remove: "Clear the field to use the speaker letter again."
+        failed: "Could not change the speaker name. Use up to 32 characters."
     resources:
         section_safe_mode: "Safe mode and budget"
         gpu_unknown: "GPU usage unavailable"
@@ -5026,6 +5090,8 @@ node_graph:
         kind_text_input: "Text input"
         kind_speaker_listen: "Speaker listening"
         kind_caption_overlay: "Caption overlay"
+        kind_trimasel: "TRIMASEL"
+        desc_trimasel: "Connect microphone recognition or typed chat directly. Open TRIMASEL to review the text. Turn off direct VRChat sends to review first."
         kind_vrchat_chat: "VRChat chat send"
         kind_srt_file: "SRT subtitle file"
         kind_asr_short: "Speech recognition"
@@ -5238,6 +5304,20 @@ node_graph:
         plugin_consent_check_external: "I understand that ASTAROT has not reviewed or verified this external catalog or plugin."
         plugin_consent_check_restriction: "I have checked and accept the license restriction ({{tag}})."
         plugin_consent_download_allow: "Agree, download and register"
+        plugin_official_registry_section: "Official plugin registry"
+        plugin_official_registry_desc: "Browse curated official plugins and check for updates or emergency revocations. Official listing is a best-effort review of format and license, not a safety guarantee. External submissions are currently closed."
+        plugin_official_check: "Check official registry and updates"
+        plugin_official_checking: "Checking official registry…"
+        plugin_official_check_failed: "Could not verify the official registry ({{code}}). Installed plugins continue to run offline."
+        plugin_official_metadata_expired: "The revocation list has not been verified recently. Check the official registry when online."
+        plugin_official_empty: "No official plugins are published in the registry yet."
+        plugin_official_badge: "Official"
+        plugin_official_updates_banner: "{{count}} official plugin update(s) available. Review and consent to each update below."
+        plugin_consent_source_official: "Official plugin registry (format and license reviewed — not a safety guarantee)"
+        plugin_status_revoked: "Emergency revocation: permission was automatically disabled and workflow nodes were turned off. Files were kept on disk for inspection; remove this plugin when ready."
+        plugin_advisory_yanked: "This version has been yanked from the official registry. Update or remove it."
+        plugin_advisory_deprecated: "This plugin is deprecated in the official registry."
+        plugin_revoked_node_refusal: "This plugin was revoked by the official revocation list and cannot run. Remove it in Settings."
         inspector_duplicate_node: "Duplicate node"
         inspector_delete_node: "Delete node"
         inspector_status_disconnected: "Drag from a matching output port to this node."

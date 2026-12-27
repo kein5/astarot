@@ -13,7 +13,7 @@ pub mod output;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use windows::core::{implement, PCWSTR};
+use windows::core::{implement, BSTR, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
@@ -110,18 +110,24 @@ pub(crate) fn endpoint_id(device: &IMMDevice) -> Result<String> {
     }
 }
 
-fn property(device: &IMMDevice, key: &PROPERTYKEY) -> Result<String> {
-    unsafe {
-        let store = device.OpenPropertyStore(STGM_READ).map_err(failed)?;
-        let mut value = store.GetValue(key).map_err(failed)?;
-        let text = PropVariantToBSTR(&value).map(|b| b.display().to_string()).map_err(failed);
-        let _ = PropVariantClear(&mut value);
-        text
+trait DeviceProperties {
+    fn property(&self, key: &PROPERTYKEY) -> Result<BSTR>;
+}
+
+impl DeviceProperties for IMMDevice {
+    fn property(&self, key: &PROPERTYKEY) -> Result<BSTR> {
+        unsafe {
+            let store = self.OpenPropertyStore(STGM_READ).map_err(failed)?;
+            let mut value = store.GetValue(key).map_err(failed)?;
+            let text = PropVariantToBSTR(&value).map_err(failed);
+            let _ = PropVariantClear(&mut value);
+            text
+        }
     }
 }
 
-pub(crate) fn friendly_name(device: &IMMDevice) -> Result<String> {
-    property(device, &PKEY_Device_FriendlyName)
+fn friendly_name(device: &impl DeviceProperties) -> Result<String> {
+    Ok(device.property(&PKEY_Device_FriendlyName)?.display().to_string())
 }
 
 /// The shared-mode mix format: (sample rate, channels).
@@ -411,6 +417,28 @@ pub(crate) fn find_by_identity(enumerator: &IMMDeviceEnumerator, flow: EDataFlow
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_property_text_uses_the_full_bstr_and_replaces_invalid_utf16() {
+        struct DeviceName<'a>(&'a [u16]);
+
+        impl DeviceProperties for DeviceName<'_> {
+            fn property(&self, key: &PROPERTYKEY) -> Result<BSTR> {
+                assert_eq!(*key, PKEY_Device_FriendlyName);
+                Ok(BSTR::from_wide(self.0))
+            }
+        }
+
+        for (units, expected) in [
+            (&[][..], ""),
+            (&[65, 0, 66], "A\0B"),
+            (&[0xd800, 67], "\u{fffd}C"),
+            (&[0xd83c, 0xdf99], "🎙"),
+            (&[65, 0, 0, 66, 0], "A\0\0B\0"),
+        ] {
+            assert_eq!(friendly_name(&DeviceName(units)).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn an_mta_usage_keeps_com_usable_from_other_threads_and_is_released_from_any() {

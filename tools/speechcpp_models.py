@@ -6,7 +6,8 @@
 
 The download catalog offers speech.cpp's models at the revisions, sizes and SHA-256 that
 speech.cpp's own catalog pins (`speech models --json`). This tool writes them, as speech.cpp
-answers them, to native/ops/data/speechcpp_models.json.
+answers them, to native/ops/data/speechcpp_models.json. The app does not use turn taking,
+so the snapshot excludes the turn-taking models introduced in 0.20.1.
 Run the tool with the speech.cpp release the app bundles
 (tools/speechcpp_bundle.py VERSION); it refuses any other. The executable is started with an
 empty, temporary model folder, so it reads no model and fetches nothing.
@@ -53,6 +54,8 @@ def normalize(data, version):
     _require(isinstance(data, dict) and data.get('version') == version, 'version')
     models = []
     for model in data.get('models') or ():
+        if model.get('task') == 'turn_taking':
+            continue
         name, files = model.get('name'), model.get('files')
         _require(isinstance(name, str) and re.fullmatch(r'[a-z0-9][a-z0-9_.-]*', name), 'name')
         _require(isinstance(model.get('repository'), str)

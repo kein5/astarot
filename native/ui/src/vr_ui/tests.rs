@@ -1328,7 +1328,7 @@ fn the_settings_change_the_captions_and_show_what_they_changed() {
     stage.press(Page::Settings.name());
     stage.turn(&[]);
     let config = stage.controller.config().clone();
-    let look = |stage: &Stage, part: &str| stage.controller.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS)[part].as_f64().unwrap();
+    let look = |stage: &Stage, part: &str| stage.controller.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS)[part].as_f64().unwrap();
     // The one that is on is edited first.
     let size = look(&stage, "ui_scaling");
     stage.view.captions_hidden = true;
@@ -1342,9 +1342,9 @@ fn the_settings_change_the_captions_and_show_what_they_changed() {
     // Attached to something else it starts in the middle of that.
     stage.click(Role::RadioButton, "右手");
     stage.until("it is saved", |stage| look(stage, "y_pos") == 0.0);
-    assert_eq!(config.read(keys::OVERLAY_LARGE_LOG_SETTINGS)["tracker"], "RightHand");
+    assert_eq!(config.read_json(keys::OVERLAY_LARGE_LOG_SETTINGS)["tracker"], "RightHand");
     assert!(look(&stage, "ui_scaling") > size, "the size stays");
-    assert_eq!(config.read(keys::OVERLAY_SMALL_LOG_SETTINGS), crate::caption_look::default_look(Log::Small), "the other one is as it was");
+    assert_eq!(config.read_json(keys::OVERLAY_SMALL_LOG_SETTINGS), crate::caption_look::default_look(Log::Small), "the other one is as it was");
 
     // The other one, which is off: its look takes no change until it is on.
     stage.click(Role::RadioButton, "一行");
@@ -1362,7 +1362,7 @@ fn changes_made_faster_than_the_core_answers_are_all_kept() {
     stage.captions(true, false);
     stage.press(Page::Settings.name());
     stage.turn(&[]);
-    let look = |stage: &Stage, part: &str| stage.controller.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)[part].as_f64().unwrap();
+    let look = |stage: &Stage, part: &str| stage.controller.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)[part].as_f64().unwrap();
     let parts = ["ui_scaling", "y_pos", "z_pos"];
     let before = parts.map(|part| look(&stage, part));
     let place = |stage: &mut Stage, role, name| {
@@ -1407,7 +1407,7 @@ fn a_caption_goes_back_to_its_place_only_when_it_was_moved() {
     stage.press(Page::Settings.name());
     stage.turn(&[]);
     let reset = RESET.to_string();
-    let height = |stage: &Stage| stage.controller.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["y_pos"].as_f64().unwrap();
+    let height = |stage: &Stage| stage.controller.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["y_pos"].as_f64().unwrap();
     let can_reset = |stage: &mut Stage| !stage.find(Role::Button, &reset).expect("it is there").is_disabled();
     assert!(!can_reset(&mut stage), "it is in its place");
     stage.click(Role::Button, "上げる");

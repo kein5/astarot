@@ -16,9 +16,11 @@ use std::time::{Duration, Instant};
 
 use astarot_core::controller::Core;
 use astarot_core::plugin::{
-    ARCHIVE_EXTENSION, Candidate, CatalogSnapshot, Entry, ExternalCatalogSource, Installation,
-    PluginCancel, PluginCatalogError, PluginDownloadRequest, PluginFetcher, PluginOffer,
-    PublicSsrfSafeFetcher, Refusal,
+    ARCHIVE_EXTENSION, Candidate, CatalogSnapshot, Entry, ExternalCatalogSource,
+    InstalledPluginAdvisory, Installation, OFFICIAL_PACKAGE_HOSTS, OFFICIAL_REGISTRY_PUBLIC_KEY,
+    OfferSourceKind, OfficialRegistryCheckResult, OfficialRegistryError, PluginCancel,
+    PluginCatalogError, PluginDownloadRequest, PluginFetcher, PluginOffer, PublicSsrfSafeFetcher,
+    Refusal, RevocationSeverity,
 };
 use astarot_i18n::keys::node_graph::stage2 as t;
 use astarot_i18n::tr;
@@ -39,8 +41,11 @@ type LoadOutput = io::Result<(
     Vec<Entry>,
     HashMap<String, Result<(), Refusal>>,
     Vec<ExternalCatalogSource>,
+    HashMap<String, InstalledPluginAdvisory>,
+    bool,
 )>;
 type RefreshOutput = (String, Result<CatalogSnapshot, PluginCatalogError>);
+type OfficialCheckOutput = Result<OfficialRegistryCheckResult, OfficialRegistryError>;
 type DownloadOutput = (bool, Result<Installation, PluginCatalogError>);
 
 /// Change committed by [`PluginsPage`] that the node graph workspace should synchronize with.
@@ -77,6 +82,8 @@ enum ListState {
         entries: Vec<Entry>,
         statuses: HashMap<String, Result<(), Refusal>>,
         external_catalogs: Vec<ExternalCatalogSource>,
+        advisories: HashMap<String, InstalledPluginAdvisory>,
+        official_metadata_expired: bool,
     },
     /// Last load failed (e.g. unreadable `registry.json`), kept distinct from an empty list.
     Failed { at: Instant },
@@ -101,6 +108,9 @@ pub struct PluginsPage {
     catalog_url_input: String,
     catalog_snapshots: HashMap<String, CatalogSnapshot>,
     catalog_refresh: Option<(String, PluginCancel, std::thread::JoinHandle<RefreshOutput>)>,
+    official_result: Option<OfficialRegistryCheckResult>,
+    official_check: Option<(PluginCancel, std::thread::JoinHandle<OfficialCheckOutput>)>,
+    official_public_key: String,
     active_download: Option<(PluginCancel, std::thread::JoinHandle<DownloadOutput>)>,
     fetcher: Arc<dyn PluginFetcher>,
 }
@@ -135,6 +145,9 @@ impl Default for PluginsPage {
             catalog_url_input: String::new(),
             catalog_snapshots: HashMap::new(),
             catalog_refresh: None,
+            official_result: None,
+            official_check: None,
+            official_public_key: OFFICIAL_REGISTRY_PUBLIC_KEY.to_owned(),
             active_download: None,
             fetcher: Arc::new(PublicSsrfSafeFetcher),
         }
@@ -154,6 +167,15 @@ impl PluginsPage {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_fetcher_and_key(fetcher: Arc<dyn PluginFetcher>, public_key: String) -> Self {
+        Self {
+            fetcher,
+            official_public_key: public_key,
+            ..Self::default()
+        }
+    }
+
     /// Invalidates the cached list so the next frame reloads asynchronously from the core.
     pub fn refresh(&mut self) {
         self.generation = self.generation.wrapping_add(1);
@@ -161,10 +183,11 @@ impl PluginsPage {
         self.needs_revisit_reload = false;
     }
 
-    /// Whether a background listing/verification scan, catalog refresh, or download is running.
+    /// Whether a background listing/verification scan, catalog refresh, official check, or download is running.
     pub fn is_loading(&self) -> bool {
         self.loading.is_some()
             || self.catalog_refresh.is_some()
+            || self.official_check.is_some()
             || self.active_download.is_some()
     }
 
@@ -223,11 +246,13 @@ impl PluginsPage {
             return true;
         }
         match job.join() {
-            Ok(Ok((entries, statuses, external_catalogs))) => {
+            Ok(Ok((entries, statuses, external_catalogs, advisories, official_metadata_expired))) => {
                 self.state = ListState::Loaded {
                     entries,
                     statuses,
                     external_catalogs,
+                    advisories,
+                    official_metadata_expired,
                 };
             }
             Ok(Err(_)) | Err(_) => {
@@ -239,6 +264,40 @@ impl PluginsPage {
 
     fn poll_catalog_jobs(&mut self, core: Option<&Arc<Core>>) -> bool {
         let mut changed = false;
+        if self
+            .official_check
+            .as_ref()
+            .is_some_and(|(_, h)| h.is_finished())
+        {
+            let (_cancel, handle) = self.official_check.take().unwrap();
+            match handle.join() {
+                Ok(Ok(result)) => {
+                    self.official_result = Some(result);
+                    self.notice = None;
+                    if let Some(core) = core {
+                        self.start_load(core);
+                    }
+                }
+                Ok(Err(OfficialRegistryError::Cancelled)) => {}
+                Ok(Err(err)) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        tr!(t::PLUGIN_OFFICIAL_CHECK_FAILED, code = err.code()).to_string(),
+                    ));
+                }
+                Err(_) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        tr!(
+                            t::PLUGIN_OFFICIAL_CHECK_FAILED,
+                            code = "official_registry_network_error"
+                        )
+                        .to_string(),
+                    ));
+                }
+            }
+            changed = true;
+        }
         if self
             .catalog_refresh
             .as_ref()
@@ -321,7 +380,19 @@ impl PluginsPage {
                     .map(|entry| (entry.manifest.id.clone(), core.check_plugin(entry)))
                     .collect();
                 let external_catalogs = core.external_plugin_catalogs()?;
-                Ok((entries, statuses, external_catalogs))
+                let advisories = core
+                    .installed_plugin_advisories()
+                    .into_iter()
+                    .map(|a| (a.plugin_id.clone(), a))
+                    .collect();
+                let official_metadata_expired = core.official_registry_metadata_expired();
+                Ok((
+                    entries,
+                    statuses,
+                    external_catalogs,
+                    advisories,
+                    official_metadata_expired,
+                ))
             })
             .ok()
             .map(|handle| (job_gen, handle));
@@ -437,20 +508,29 @@ impl PluginsPage {
         }
 
         let checking = self.loading.is_some();
+        let checking_official = self.official_check.is_some();
         let load_failed = matches!(self.state, ListState::Failed { .. });
-        let (entries, statuses, external_catalogs) = match &self.state {
-            ListState::Loaded {
-                entries,
-                statuses,
-                external_catalogs,
-            } => (
-                Some(entries.clone()),
-                statuses.clone(),
-                external_catalogs.clone(),
-            ),
-            ListState::Unloaded | ListState::Failed { .. } => (None, HashMap::new(), Vec::new()),
-        };
+        let (entries, statuses, external_catalogs, advisories, official_metadata_expired) =
+            match &self.state {
+                ListState::Loaded {
+                    entries,
+                    statuses,
+                    external_catalogs,
+                    advisories,
+                    official_metadata_expired,
+                } => (
+                    Some(entries.clone()),
+                    statuses.clone(),
+                    external_catalogs.clone(),
+                    advisories.clone(),
+                    *official_metadata_expired,
+                ),
+                ListState::Unloaded | ListState::Failed { .. } => {
+                    (None, HashMap::new(), Vec::new(), HashMap::new(), false)
+                }
+            };
         let deleting = self.deleting.clone();
+        let official_result = self.official_result.clone();
         let catalog_snapshots = self.catalog_snapshots.clone();
         let mut catalog_name_input = self.catalog_name_input.clone();
         let mut catalog_url_input = self.catalog_url_input.clone();
@@ -465,6 +545,7 @@ impl PluginsPage {
         let mut add_catalog = false;
         let mut refresh_catalog: Option<String> = None;
         let mut remove_catalog: Option<String> = None;
+        let mut check_official = false;
         let mut request_offer: Option<(PluginOffer, Option<Entry>)> = None;
         let mut cancel_download = false;
 
@@ -672,6 +753,13 @@ impl PluginsPage {
                                                 Some(Ok(())) => {
                                                     status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_READY.to_string());
                                                 }
+                                                Some(Err(Refusal::Revoked(reason))) => {
+                                                    let msg = format!(
+                                                        "{} ({reason})",
+                                                        t::PLUGIN_STATUS_REVOKED
+                                                    );
+                                                    status_readout(ui, theme, ReadoutTone::Failed, &msg);
+                                                }
                                                 Some(Err(Refusal::NotAllowed(_))) => {
                                                     status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_MISSING.to_string());
                                                 }
@@ -680,6 +768,27 @@ impl PluginsPage {
                                                 }
                                                 None => {
                                                     status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_CHECKING.to_string());
+                                                }
+                                            }
+                                            if let Some(adv) = advisories.get(&entry.manifest.id) {
+                                                match adv.severity {
+                                                    RevocationSeverity::Yanked => {
+                                                        status_readout(
+                                                            ui,
+                                                            theme,
+                                                            ReadoutTone::Warning,
+                                                            &t::PLUGIN_ADVISORY_YANKED.to_string(),
+                                                        );
+                                                    }
+                                                    RevocationSeverity::Deprecated => {
+                                                        status_readout(
+                                                            ui,
+                                                            theme,
+                                                            ReadoutTone::Info,
+                                                            &t::PLUGIN_ADVISORY_DEPRECATED.to_string(),
+                                                        );
+                                                    }
+                                                    RevocationSeverity::Revoked => {}
                                                 }
                                             }
 
@@ -806,6 +915,173 @@ impl PluginsPage {
                     }
                 }
             });
+
+            setting_group(
+                ui,
+                theme,
+                &t::PLUGIN_OFFICIAL_REGISTRY_SECTION.to_string(),
+                |ui| {
+                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                        ui.text(tr!(t::PLUGIN_OFFICIAL_REGISTRY_DESC))
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.description_text);
+
+                        if official_metadata_expired {
+                            status_readout(
+                                ui,
+                                theme,
+                                ReadoutTone::Warning,
+                                &t::PLUGIN_OFFICIAL_METADATA_EXPIRED.to_string(),
+                            );
+                        }
+
+                        let check_btn = ui
+                            .button(
+                                if checking_official {
+                                    t::PLUGIN_OFFICIAL_CHECKING
+                                } else {
+                                    t::PLUGIN_OFFICIAL_CHECK
+                                }
+                                .to_string(),
+                            )
+                            .small()
+                            .outline()
+                            .disabled(locked || checking_official)
+                            .response();
+                        page.tab_stop(&check_btn);
+                        if check_btn.clicked() && !locked && !checking_official {
+                            check_official = true;
+                        }
+
+                        if let Some(res) = &official_result {
+                            if !res.updates.is_empty() {
+                                status_readout(
+                                    ui,
+                                    theme,
+                                    ReadoutTone::Info,
+                                    &tr!(
+                                        t::PLUGIN_OFFICIAL_UPDATES_BANNER,
+                                        count = res.updates.len()
+                                    )
+                                    .to_string(),
+                                );
+                            }
+                            if res.snapshot.offers.is_empty() {
+                                ui.text(tr!(t::PLUGIN_OFFICIAL_EMPTY))
+                                    .w_fill()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.description_text);
+                            } else {
+                                for offer in &res.snapshot.offers {
+                                    let installed = entries
+                                        .as_ref()
+                                        .and_then(|list| {
+                                            list.iter()
+                                                .find(|e| e.manifest.id == offer.plugin_id)
+                                        })
+                                        .cloned();
+                                    let installable = offer.is_installable();
+                                    ui.key(
+                                        ("official-offer", &offer.plugin_id, &offer.version),
+                                        |ui| {
+                                            ui.column()
+                                                .w_fill()
+                                                .bg(theme.palette.surface)
+                                                .rounded(theme.radii.control)
+                                                .border(1.0, theme.palette.border)
+                                                .p(theme.spacing.small)
+                                                .gap(2.0)
+                                                .children(|ui| {
+                                                    let badge = if offer.official {
+                                                        format!("[{}] ", t::PLUGIN_OFFICIAL_BADGE)
+                                                    } else {
+                                                        String::new()
+                                                    };
+                                                    let header = format!(
+                                                        "{badge}{} ({}) v{} · {} · {} B",
+                                                        offer.name,
+                                                        offer.plugin_id,
+                                                        offer.version,
+                                                        offer.license,
+                                                        offer.archive_bytes
+                                                    );
+                                                    ui.text(&header)
+                                                        .w_fill()
+                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                    if !offer.summary.is_empty() {
+                                                        ui.text(&offer.summary)
+                                                            .w_fill()
+                                                            .text_size(
+                                                                theme.typography.description,
+                                                            )
+                                                            .text_color(
+                                                                theme.palette.secondary_text,
+                                                            );
+                                                    }
+                                                    if let Some(existing) = &installed {
+                                                        let status_text = if existing
+                                                            .manifest
+                                                            .version
+                                                            != offer.version
+                                                        {
+                                                            tr!(
+                                                                t::PLUGIN_CATALOG_UPDATE_AVAILABLE,
+                                                                current = existing
+                                                                    .manifest
+                                                                    .version
+                                                                    .as_str(),
+                                                                next = offer.version.as_str()
+                                                            )
+                                                            .to_string()
+                                                        } else {
+                                                            tr!(
+                                                                t::PLUGIN_CATALOG_INSTALLED,
+                                                                version = existing
+                                                                    .manifest
+                                                                    .version
+                                                                    .as_str()
+                                                            )
+                                                            .to_string()
+                                                        };
+                                                        status_readout(
+                                                            ui,
+                                                            theme,
+                                                            ReadoutTone::Info,
+                                                            &status_text,
+                                                        );
+                                                    }
+                                                    let btn_label = if installed.is_some() {
+                                                        t::PLUGIN_CATALOG_UPDATE
+                                                    } else {
+                                                        t::PLUGIN_CATALOG_GET
+                                                    }
+                                                    .to_string();
+                                                    let action_btn = ui
+                                                        .button(btn_label)
+                                                        .small()
+                                                        .outline()
+                                                        .disabled(locked || !installable)
+                                                        .response();
+                                                    page.tab_stop(&action_btn);
+                                                    if action_btn.clicked()
+                                                        && !locked
+                                                        && installable
+                                                    {
+                                                        request_offer = Some((
+                                                            offer.clone(),
+                                                            installed.clone(),
+                                                        ));
+                                                    }
+                                                });
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    });
+                },
+            );
 
             setting_group(
                 ui,
@@ -1136,6 +1412,27 @@ impl PluginsPage {
                 ui.request_repaint();
             }
         }
+        if check_official
+            && let Some(core) = core
+            && self.official_check.is_none()
+        {
+            let cancel = PluginCancel::new();
+            let cancel_bg = cancel.clone();
+            let core_bg = Arc::clone(core);
+            let fetcher_bg = Arc::clone(&self.fetcher);
+            let pub_key = self.official_public_key.clone();
+            if let Ok(handle) = std::thread::Builder::new().spawn(move || {
+                core_bg.check_official_plugin_registry_now_with(
+                    fetcher_bg.as_ref(),
+                    &pub_key,
+                    &cancel_bg,
+                )
+            }) {
+                self.official_check = Some((cancel, handle));
+                self.notice = None;
+                ui.request_repaint();
+            }
+        }
         if let Some((offer, replace)) = request_offer {
             self.notice = None;
             self.open_consent(
@@ -1275,6 +1572,8 @@ impl PluginsPage {
                     entries: vec![entry],
                     statuses,
                     external_catalogs: Vec::new(),
+                    advisories: HashMap::new(),
+                    official_metadata_expired: false,
                 };
             }
         }
@@ -1340,11 +1639,13 @@ impl PluginsPage {
                 let cancel_bg = cancel.clone();
                 let core_bg = Arc::clone(core);
                 let fetcher_bg = Arc::clone(&self.fetcher);
+                let allowed_hosts = (request.source_kind == OfferSourceKind::OfficialRegistry)
+                    .then_some(OFFICIAL_PACKAGE_HOSTS.as_slice());
                 if let Ok(handle) = std::thread::Builder::new().spawn(move || {
                     let res = core_bg.download_and_install_plugin_with(
                         &request,
                         fetcher_bg.as_ref(),
-                        None,
+                        allowed_hosts,
                         &cancel_bg,
                     );
                     (is_update, res)
@@ -2267,6 +2568,220 @@ mod tests {
         assert_eq!(updated.len(), 1);
         assert_eq!(updated[0].manifest.version, "2.0.0");
         assert!(matches!(app.page.take_events().last(), Some(PluginsEvent::Updated { .. })));
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn official_registry_flow_verifies_signatures_updates_and_revocation_banner() {
+        use astarot_core::plugin::{
+            CatalogDocument, CatalogNodeSpec, CatalogPackageSpec, CatalogPluginEntry,
+            OFFICIAL_REGISTRY_INDEX_SIG_URL, OFFICIAL_REGISTRY_INDEX_URL,
+            OFFICIAL_REGISTRY_REVOCATIONS_SIG_URL, OFFICIAL_REGISTRY_REVOCATIONS_URL,
+            RevocationDocument, RevocationEntry, RevocationSeverity,
+        };
+        use std::process::Command;
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct MapFetcher {
+            responses: Mutex<HashMap<String, Vec<u8>>>,
+            archive_hits: AtomicUsize,
+        }
+        impl PluginFetcher for MapFetcher {
+            fn fetch_bytes(
+                &self,
+                url: &str,
+                _max_bytes: u64,
+                _timeout: Duration,
+                _allowed_hosts: Option<&[&str]>,
+                _cancel: &PluginCancel,
+            ) -> Result<Vec<u8>, PluginCatalogError> {
+                if url.ends_with(".astarot-plugin") {
+                    self.archive_hits.fetch_add(1, Ordering::SeqCst);
+                }
+                self.responses
+                    .lock()
+                    .unwrap()
+                    .get(url)
+                    .cloned()
+                    .ok_or_else(|| PluginCatalogError::Network(format!("404 {url}")))
+            }
+        }
+
+        // Generate an ephemeral minisign keypair for signing official metadata in this UI test.
+        let key_dir = tempfile::tempdir().unwrap();
+        let gen_script = r#"
+import base64, os, subprocess, sys
+from pathlib import Path
+td = Path(sys.argv[1])
+p8 = bytes.fromhex("302e020100300506032b657004220420")
+spki_p = bytes.fromhex("302a300506032b6570032100")
+seed = os.urandom(32)
+kid = os.urandom(8)
+(td / "seed.bin").write_bytes(seed)
+(td / "kid.bin").write_bytes(kid)
+spki = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=p8 + seed, capture_output=True, check=True).stdout
+pub = spki[len(spki_p):]
+(td / "pub.txt").write_text(f"untrusted comment: minisign public key: {kid[::-1].hex().upper()}\n{base64.b64encode(b'Ed' + kid + pub).decode('ascii')}\n", encoding="ascii")
+"#;
+        assert!(Command::new("python3").arg("-c").arg(gen_script).arg(key_dir.path()).status().unwrap().success());
+        let pub_key = std::fs::read_to_string(key_dir.path().join("pub.txt")).unwrap();
+
+        let sign_payload = |payload: &[u8], tc: &str| -> Vec<u8> {
+            std::fs::write(key_dir.path().join("payload.bin"), payload).unwrap();
+            let s = r#"
+import base64, hashlib, subprocess, sys
+from pathlib import Path
+td = Path(sys.argv[1])
+tc = sys.argv[2]
+p8 = bytes.fromhex("302e020100300506032b657004220420")
+seed = (td / "seed.bin").read_bytes()
+kid = (td / "kid.bin").read_bytes()
+(td / "k.der").write_bytes(p8 + seed)
+def sr(d):
+    (td / "m.bin").write_bytes(d)
+    subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", str(td / "k.der"), "-keyform", "DER", "-rawin", "-in", str(td / "m.bin"), "-out", str(td / "s.bin")], check=True, capture_output=True)
+    return (td / "s.bin").read_bytes()
+sig = sr(hashlib.blake2b((td / "payload.bin").read_bytes(), digest_size=64).digest())
+gsig = sr(sig + tc.encode("utf-8"))
+sys.stdout.write("untrusted comment: test\n" + base64.b64encode(b"ED" + kid + sig).decode("ascii") + "\ntrusted comment: " + tc + "\n" + base64.b64encode(gsig).decode("ascii") + "\n")
+"#;
+            let out = Command::new("python3").arg("-c").arg(s).arg(key_dir.path()).arg(tc).output().unwrap();
+            assert!(out.status.success());
+            out.stdout
+        };
+
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let pkg_dir = tempfile::tempdir().unwrap();
+        let (v1_path, v1_pkg) = make_test_archive(
+            pkg_dir.path(),
+            "org.astarot.official.ui_demo",
+            "1.0.0",
+            b"#!/bin/sh\necho '{\"text\":\"v1\"}'\n",
+        );
+        // Install v1 locally so we can verify emergency revocation banner + file retention.
+        let installed = core.install_plugin(&v1_pkg.candidate, None).unwrap();
+        let pkg_url = "https://github.com/kein5/astarot-plugin-registry/releases/download/v1/demo.astarot-plugin";
+        let exp = "2099-01-01T00:00:00Z";
+
+        let index_bytes = serde_json::to_vec(&CatalogDocument {
+            schema_version: 1,
+            catalog_name: "ASTAROT Official Plugin Registry".into(),
+            generated_at: "2026-12-27T00:00:00Z".into(),
+            seq: Some(5),
+            expires_at: Some(exp.into()),
+            plugins: vec![CatalogPluginEntry {
+                id: "org.astarot.official.ui_demo".into(),
+                name: "Official UI Demo".into(),
+                version: "1.0.0".into(),
+                summary: "Curated official sample".into(),
+                publisher: "ASTAROT Project".into(),
+                repository: "https://github.com/kein5/astarot".into(),
+                license: "MIT".into(),
+                license_url: "https://spdx.org/licenses/MIT.html".into(),
+                restrictions: Vec::new(),
+                protocol: 2,
+                kind: "text.final".into(),
+                capabilities: vec!["text.final".into(), "text.sink".into()],
+                official: true,
+                nodes: vec![
+                    CatalogNodeSpec { id: "transform".into(), name: "Archive Transform".into(), description: String::new(), kind: "text.final".into() },
+                    CatalogNodeSpec { id: "sink".into(), name: "Archive Sink".into(), description: String::new(), kind: "text.sink".into() },
+                ],
+                packages: vec![CatalogPackageSpec {
+                    os: std::env::consts::OS.into(),
+                    arch: std::env::consts::ARCH.into(),
+                    url: pkg_url.into(),
+                    archive_sha256: v1_pkg.archive_sha256.clone(),
+                    archive_bytes: v1_pkg.archive_bytes,
+                    unpacked_bytes: v1_pkg.candidate.total_bytes(),
+                    program: v1_pkg.candidate.manifest.program.clone(),
+                    program_sha256: v1_pkg.candidate.sha256.clone(),
+                    files: v1_pkg.candidate.manifest.files.clone(),
+                }],
+            }],
+        })
+        .unwrap();
+
+        let rev_bytes = serde_json::to_vec(&RevocationDocument {
+            schema_version: 1,
+            generated_at: "2026-12-27T00:00:00Z".into(),
+            seq: 5,
+            expires_at: exp.into(),
+            entries: vec![RevocationEntry {
+                plugin_id: "org.astarot.official.ui_demo".into(),
+                version: Some("1.0.0".into()),
+                sha256: Some(installed.entry.sha256.clone()),
+                severity: RevocationSeverity::Revoked,
+                reason: "Emergency security revocation test".into(),
+                issued_at: "2026-12-27T00:00:00Z".into(),
+                replacement_id: None,
+            }],
+        })
+        .unwrap();
+
+        let fetcher = Arc::new(MapFetcher {
+            responses: Mutex::new(HashMap::from([
+                (OFFICIAL_REGISTRY_INDEX_URL.to_owned(), index_bytes.clone()),
+                (
+                    OFFICIAL_REGISTRY_INDEX_SIG_URL.to_owned(),
+                    sign_payload(&index_bytes, &format!("timestamp:1798372800\tfile:index.json\tseq:5\texpires_at:{exp}")),
+                ),
+                (OFFICIAL_REGISTRY_REVOCATIONS_URL.to_owned(), rev_bytes.clone()),
+                (
+                    OFFICIAL_REGISTRY_REVOCATIONS_SIG_URL.to_owned(),
+                    sign_payload(&rev_bytes, &format!("timestamp:1798372800\tfile:revocations.json\tseq:5\texpires_at:{exp}")),
+                ),
+                (pkg_url.to_owned(), std::fs::read(&v1_path).unwrap()),
+            ])),
+            archive_hits: AtomicUsize::new(0),
+        });
+
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::with_fetcher_and_key(fetcher.clone(), pub_key),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 2200.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+
+        // Clicking "Check official registry and updates" verifies signatures, enforces revocation,
+        // downloads 0 archive bytes, shows the emergency revocation banner, and keeps files on disk.
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_OFFICIAL_CHECK.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+
+        let labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(
+            labels.iter().any(|l| l.contains(&t::PLUGIN_STATUS_REVOKED.to_string())),
+            "emergency revocation banner must appear on installed card: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|l| l == &t::PLUGIN_ALLOW_EXISTING.to_string()),
+            "blind re-allow button must not appear for revoked plugin"
+        );
+        // Copy files remain intact until the user manually clicks Remove.
+        assert_eq!(core.plugins().unwrap().len(), 1);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_REMOVE.to_string());
+        let _ = ctx.frame(&mut target, &mut app);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_DELETE_CONFIRM.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(core.plugins().unwrap().is_empty());
 
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }

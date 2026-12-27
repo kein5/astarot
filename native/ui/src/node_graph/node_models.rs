@@ -100,7 +100,20 @@ impl ListOf {
                 model.memory = crate::model_downloads::choices::ModelMemory { on_gpu: false, bytes: Some(1019 << 20) };
             }
         }
-        ModelList { of: self, choices, instead }
+        let route = link.filter(|_| self.target == "asr" && instead.is_none()).and_then(|link| {
+            use astarot_core::controller::audio_devices::Source;
+            use astarot_i18n::keys::realtime;
+            let source = if self.listening { Source::Speaker } else { Source::Mic };
+            let (path, fallback) = link.backend().core().active_recognition_model(source)?;
+            let name = downloads.find_by_path("asr", &path).map(|m| m.name.as_str())
+                .or_else(|| std::path::Path::new(&path).file_name()?.to_str())?;
+            Some(if !fallback {
+                tr!(realtime::ACTIVE_PRIMARY, model = name)
+            } else {
+                tr!(realtime::ACTIVE_FALLBACK, model = name)
+            }.to_string())
+        });
+        ModelList { of: self, choices, instead, route }
     }
 }
 
@@ -111,6 +124,7 @@ pub struct ModelList {
     pub choices: ModelChoices,
     /// The server that the settings use in place of these models.
     pub instead: Option<String>,
+    pub route: Option<String>,
 }
 
 /// The predictions of the resources page, while a panel shows one.
@@ -317,6 +331,7 @@ impl NodeModels {
                 .text_color(theme.palette.secondary_text);
         }
         let mut notes = Vec::new();
+        notes.extend(list.route.clone().map(|route| (ReadoutTone::Info, route)));
         notes.extend(choices.refusal.clone().map(|refusal| (ReadoutTone::Failed, refusal)));
         notes.extend(list.instead.as_ref().map(|instead| (ReadoutTone::Info, tr!(words::NOT_USED, instead = instead).to_string())));
         notes.extend(match &choices.locked {
