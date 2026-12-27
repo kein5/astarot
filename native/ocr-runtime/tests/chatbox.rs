@@ -70,3 +70,16 @@ fn without_its_file_or_a_frame_the_detector_finds_nothing_and_loads_nothing() {
     assert!(detector.detect(&BgrImage::filled(0, 0, 0)).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn suppression_skips_nan_scores_without_renumbering_boxes() {
+    let mut scores: Vec<_> = (0..32).map(|i| ((i * 7) % 13) as f32).collect();
+    scores[10] = f32::NAN;
+    let kept = non_max_suppression(&[[0.0; 4]; 32], &scores, 0.5);
+    assert_eq!(kept.len(), 31);
+    assert!(!kept.contains(&10));
+
+    let boxes = [[0.0, 0.0, 1.0, 1.0]; 3];
+    assert_eq!(non_max_suppression(&boxes, &[0.2, f32::NAN, 0.8], 0.5), [2]);
+    assert!(non_max_suppression(&boxes, &[f32::NAN; 3], 0.5).is_empty());
+}

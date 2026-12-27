@@ -227,7 +227,8 @@ pub fn block_bounds(block: &[Word]) -> Option<BBox> {
     let top = boxes.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
     let right = boxes.iter().map(|b| b.2).fold(f64::NEG_INFINITY, f64::max);
     let bottom = boxes.iter().map(|b| b.3).fold(f64::NEG_INFINITY, f64::max);
-    Some((left as i64, top as i64, (right - left).ceil() as i64, (bottom - top).ceil() as i64))
+    let (x, y) = (left.floor(), top.floor());
+    Some((x as i64, y as i64, (right.ceil() - x) as i64, (bottom.ceil() - y) as i64))
 }
 
 /// Otsu's threshold over 8-bit values (the luma is truncated like `astype(np.uint8)`).

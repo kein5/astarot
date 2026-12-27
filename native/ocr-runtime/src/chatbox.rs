@@ -38,12 +38,12 @@ pub const SIZE_MULTIPLE: usize = 32;
 /// The upstream detector's file name, which is never loaded.
 pub const UPSTREAM_FILE_NAME: &str = "chatbox_yolox_tiny.onnx";
 
-/// Indices of the boxes kept, strongest first (`nonMaxSuppression`).
+/// Indices of the boxes kept, strongest first (`nonMaxSuppression`). NaN scores are ignored.
 ///
 /// `boxes` are `(x0, y0, x1, y1)`. Equal scores are visited in reverse index order, as
 /// NumPy's `argsort()[::-1]` does for a stable sort.
 pub fn non_max_suppression(boxes: &[[f32; 4]], scores: &[f32], threshold: f32) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..scores.len()).collect();
+    let mut order: Vec<usize> = (0..scores.len()).filter(|&i| !scores[i].is_nan()).collect();
     order.sort_by(|&a, &b| scores[a].partial_cmp(&scores[b]).unwrap_or(std::cmp::Ordering::Equal));
     order.reverse();
     let areas: Vec<f32> = boxes.iter().map(|b| (b[2] - b[0]) * (b[3] - b[1])).collect();

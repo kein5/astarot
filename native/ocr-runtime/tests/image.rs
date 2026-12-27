@@ -109,3 +109,18 @@ fn a_file_that_is_not_a_png_is_refused() {
     assert!(matches!(BgrImage::read_png(&dir.join("missing.png")), Err(Error::Io(_))));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn oversized_crops_keep_the_remaining_pixels() {
+    let row = counting(2, 1);
+    assert_eq!(row.crop(1, 0, usize::MAX, 1), row.crop(1, 0, 1, 1));
+    let column = counting(1, 2);
+    assert_eq!(column.crop(0, 1, 1, usize::MAX), column.crop(0, 1, 1, 1));
+}
+
+#[test]
+fn image_size_must_fit_in_bytes() {
+    let side = 1usize << (usize::BITS / 2);
+    assert!(BgrImage::new(side, side, vec![]).is_err());
+    assert!(BgrImage::new(usize::MAX / 3 + 1, 1, vec![0; 2]).is_err());
+}
