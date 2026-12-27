@@ -361,31 +361,9 @@ After publishing, check these four points.
 
 ## Update the user guide after publishing
 
-The user guide (`site/`) describes the latest stable version only (decision of 2026-12-22). What the next version adds is marked as beta, or waits in a PR of its own, until that version is released (section 5 of the `docs` skill). Every push to `main` that touches `site/` publishes the site. Prepare the guide's changes for a stable release before the release, and merge them after the version is published.
+The user guide (`site/`) describes the latest stable version only (decision of 2026-12-22). Keep changes for the next version in a separate PR until that version is released (section 5 of the `docs` skill). Every push to `main` that touches `site/` publishes the site. Prepare the guide's changes for a stable release before the release, and merge them after the version is published.
 
 After each merge, check that "Publish: user documentation" succeeded, and open the changed pages on the site in both languages.
-
-### Site work for 0.10.0
-
-The guide has beta marks and steps for 0.8.0 until 0.10.0 is published. Do the three items below when 0.10.0 is released, and remove this list in the last of their PRs. The README has a list of its own for 0.10.0, R-1 to R-5 (#2583).
-
-| No. | What to do | How |
-|---|---|---|
-| S-1 | Remove the beta marks from the sections about 0.10.0 | Remove "(beta)" and 「（ベータ）」 from the headings, and the `> **Beta**` and `> **ベータ**` notes. Rewrite each section as a description of the stable version. The sections were written for the betas, so compare them with 0.10.0 itself, and drop sentences that only say 0.9.0 does not have the feature. Update the stable version named on the top page (`releaseNote` in `site/en/index.md` and `site/ja/index.md`), and the tests in `site/theme/guide.test.mjs` that look for the marks. |
-| S-2 | Move the steps for 0.8.0 to a page for old versions | Create the page in both languages and add it to `sidebarGroups` in `site/rspress.config.ts`; there is no such page yet. Move the sections that have a `> **0.8.0**` note or a heading ending in "(0.8.0)", and those under "The steps and screenshots below are for 0.8.0 unless marked otherwise." Leave the steps for 0.10.0 on the original page, with a link to the old ones where a reader of 0.8.0 needs it. Correct the links to headings that moved. |
-| S-3 | Merge the site PRs that waited for the release | List the open PRs that touch `site/` with the command below, and pick those whose description says they wait for 0.10.0. Bring `main` into each one, wait for CI and merge it. Where they touch the same pages as S-1 and S-2, merge them first, so that S-1 also covers the text they add. |
-
-To find what S-1 and S-2 have to change, search for the version numbers and the word "beta". The update channel "Beta" also matches, and stays.
-
-```bash
-grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
-for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
-  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
-    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
-done
-```
-
-The 44 screenshots in `site/public/screenshots/` show the screens of 0.8.0 or earlier. Retake them for 0.10.0 along with S-1 (#2579).
 
 ## Update the support matrix after publishing
 
@@ -413,20 +391,6 @@ GitHub shows the README on `main` as the front page of the repository. Prepare t
 2. Remove what only an earlier version has, and marks such as "(0.8.0 only)" that no longer apply.
 3. Retake the images in `docs/readmes/images/` that show an older screen, in both languages.
 4. After merging, open the front page of the repository and check the text and images.
-
-### README changes for 0.10.0
-
-The README describes 0.9.0 until 0.10.0 is published. Make the changes below in the README's PR for 0.10.0, and remove this list in the same PR. The review of 2026-12-22 found them by comparing the README with 0.10.0-beta.2, so check each one again against the release.
-
-| No. | Place in the README | What to change |
-|---|---|---|
-| R-1 | "Talk AI (0.8.0 only)" | Talk AI is back in 0.10.0, so remove "(0.8.0 only)". Its settings page appears only after you turn on "Talk AI" under "Settings" → "Experimental"; add that step. The known limitations of beta.2 say that screen sharing is not available on Windows. |
-| R-2 | "Linux desktop" in the folded section | 0.10.0 also supports global shortcuts on Wayland, through the desktop portal. Replace the two sentences about 0.9.0 and 0.8.0. |
-| R-3 | Step 3 of "Getting started" | A new install starts with sending to VRChat off. Add the step that turns on "Settings" → "VRChat" → "Send message to VRChat". The first steps also changed: create a workflow from a template, apply it and start it. |
-| R-4 | The whole README | Describe the workflows built on a node graph, which the main window opens on, and the plugins. The README mentions neither. |
-| R-5 | The desktop image at the top (`translation-en.webp`, `translation-ja.webp`) | The image shows a screen of the Tauri app marked "v0.7.0". Retake it in 0.10.0 together with the other screenshots. The image next to it (`vr-io-flow-*.webp`) shows a VR screen that only 0.8.0 has; replace or remove it. |
-
-Reading a native Wayland window for chat reading, under "Known limitations", is still marked "Only in 0.8.0". It was not back in beta.2. Remove the passage if 0.10.0 does not have it either.
 
 ## After publishing
 
@@ -887,31 +851,9 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ## 公開したあとに利用者ガイドを更新する
 
-利用者ガイド（`site/`）の本文では最新の正式版だけを説明します（2026-12-22の決定）。次の版で加わる内容は、その版を公開するまで、ベータの印を付けた節に書くか、別のPRに分けて待たせます（`docs`スキルの5章）。サイトは、`site/`を変えた変更が`main`に入るたびに公開されます。正式版に合わせたガイドの変更は公開の前に用意し、版を公開したあとにマージします。
+利用者ガイド（`site/`）の本文では最新の正式版だけを説明します（2026-12-22の決定）。次の版で加わる内容は、別のPRにまとめて公開まで待ちます（`docs`スキルの5章）。サイトは、`site/`を変えた変更が`main`に入るたびに公開されます。正式版に合わせたガイドの変更は公開の前に用意し、版を公開したあとにマージします。
 
 マージするたびに「Publish: user documentation」が成功したことを確かめ、変えたページをサイトで日英とも開いて確かめます。
-
-### 0.10.0の公開に合わせるサイトの作業
-
-0.10.0を公開するまで、ガイドにはベータの印と0.8.0の手順が残っています。0.10.0を公開したら下の3つを済ませ、最後のPRでこの一覧も消します。READMEで0.10.0に合わせて直す項目は、別の一覧のR-1からR-5にあります（#2583）。
-
-| 番号 | すること | 進め方 |
-|---|---|---|
-| S-1 | 0.10.0の節からベータの印を外す | 見出しの"(beta)"と「（ベータ）」、`> **Beta**`と`> **ベータ**`の断りを外します。節の文章は、正式版の説明として整えます。どの節もベータ版に合わせて書いたものなので、公開した0.10.0と見比べ、0.9.0にはないと断るだけの文は消します。トップページで正式版として挙げている版（`site/en/index.md`と`site/ja/index.md`の`releaseNote`）と、印を探す`site/theme/guide.test.mjs`の試験も直します。 |
-| S-2 | 0.8.0の手順を古い版のページへ移す | 古い版のページはまだないので、日英で作り、`site/rspress.config.ts`の`sidebarGroups`に足します。移すのは、`> **0.8.0**`の断りがある節、見出しが「（0.8.0）」で終わる節、「以下の手順と画面は、版の指定がなければ0.8.0のものです。」の下にある節です。元のページには0.10.0の手順を残し、0.8.0の利用者が必要とする所には古い版のページへのリンクを置きます。移した見出しへのリンクも直します。 |
-| S-3 | 公開まで待たせたサイトのPRをマージする | 下のコマンドで`site/`を変える開いているPRを一覧にし、0.10.0の公開を待つと本文に書いてあるものを選びます。それぞれに`main`を取り込み、CIを待ってからマージします。S-1やS-2と同じページを変えるPRは先にマージし、そのPRで足した文章もS-1で整えます。 |
-
-S-1とS-2で直す所は、版の番号と「ベータ」で検索して探します。更新チャンネルの「ベータ」も結果に出ますが、これは残します。
-
-```bash
-grep -rnE '0\.(8|9|10)\.|[Bb]eta|ベータ' site/en site/ja site/theme
-for n in $(gh pr list --state open --limit 100 --json number --jq '.[].number'); do
-  gh api --paginate "repos/{owner}/{repo}/pulls/$n/files" --jq '.[].filename' | grep -q '^site/' \
-    && gh pr view "$n" --json number,title --jq '"#\(.number) \(.title)"'
-done
-```
-
-`site/public/screenshots/`の画像44枚には、0.8.0以前の画面が写っています。S-1と一緒に0.10.0で撮り直します（#2579）。
 
 ## 公開したあとに対応環境の表を更新する
 
@@ -939,20 +881,6 @@ GitHubは`main`のREADMEをリポジトリの入口に表示します。正式�
 2. 前の版にしかない説明と、合わなくなった「（0.8.0のみ）」などの印を消します。
 3. `docs/readmes/images/`の画像のうち、古い画面が写っているものを日英とも撮り直します。
 4. マージしたあとにリポジトリの入口のページを開き、文章と画像を確かめます。
-
-### 0.10.0で直すREADMEの項目
-
-0.10.0を公開するまで、READMEには0.9.0のことを書いておきます。下の項目は0.10.0に合わせたREADMEのPRで直し、この一覧も同じPRで消します。2026-12-22の棚卸しでREADMEを0.10.0-beta.2と比べて見つけたものなので、公開する版でもう一度確かめます。
-
-| 番号 | READMEの場所 | 直すこと |
-|---|---|---|
-| R-1 | 「おしゃべりAI（0.8.0のみ）」 | 0.10.0でおしゃべりAIが戻るので「（0.8.0のみ）」を消します。設定のページは「設定」→「実験的機能」で「おしゃべりAI」をオンにするまで出ないので、その手順を足します。beta.2の既知の制限には、Windowsでは画面の共有を使えないとあります。 |
-| R-2 | 折りたたみの中の「Linux対応」 | 0.10.0のグローバルショートカットは、デスクトップのポータルを通してWaylandでも使えます。0.9.0と0.8.0についての2つの文を書き直します。 |
-| R-3 | 「使い始めるには」の手順3 | 新しくインストールすると、VRChatへの送信はオフで始まります。「設定」→「VRChat」→「VRChatにメッセージを送信する」をオンにする手順を足します。最初の手順も変わり、テンプレートからワークフローを作り、適用してから開始します。 |
-| R-4 | README全体 | メイン画面を開くと出るノードグラフのワークフローと、プラグインの説明を足します。READMEにはどちらも書いてありません。 |
-| R-5 | 先頭のデスクトップの画像（`translation-en.webp`、`translation-ja.webp`） | 「v0.7.0」と表示されたTauri版の画面が写っています。ほかの画面写真と一緒に0.10.0で撮り直します。隣の画像（`vr-io-flow-*.webp`）は0.8.0にしかないVRの画面なので、差し替えるか外します。 |
-
-「利用上の制限」には、Waylandネイティブのウィンドウをチャット読み取りで読む方法が「0.8.0に限り」と書いてあります。この機能はbeta.2には戻っていません。0.10.0にもなければ、この説明を消します。
 
 ## 公開したあと
 
