@@ -48,7 +48,7 @@ class CedTinyModelTest(unittest.TestCase):
         )
         self.assertEqual(json.loads((self.dir / "out/model.json").read_text())["sha256"], MODEL_SHA)
 
-        # The app's _internal carries the folder as it is.
+        # The app's _internal carries the model at this path.
         build = self.dir
         (build / "ced-tiny").mkdir()
         (build / "ced-tiny/model.onnx").write_bytes(MODEL)
@@ -93,6 +93,13 @@ class CedTinyModelTest(unittest.TestCase):
             cm.ensure(self.dir / "out", archive=kept, download=False, opener=opener)
             self.assertEqual(downloads, [cm.url()])
             self.assertEqual(cm.check(self.dir / "out"), [])
+            for invalid in (b"{", b"[]", b"\xff"):
+                with self.subTest(invalid=invalid):
+                    (self.dir / "out/model.json").write_bytes(invalid)
+                    self.assertTrue(cm.check(self.dir / "out"))
+                    cm.ensure(self.dir / "out", archive=kept, download=False, opener=opener)
+                    self.assertEqual(cm.check(self.dir / "out"), [])
+                    self.assertEqual(downloads, [cm.url()])
             # Missing cache with download=False fails.
             with self.assertRaises(SystemExit):
                 cm.ensure(self.dir / "elsewhere", archive=self.dir / "missing.onnx", download=False)

@@ -120,6 +120,13 @@ class AppResourcesTests(unittest.TestCase):
         (build / "sudachi/system.dic").unlink()
         self.assertEqual(app_resources.stage(self.output, "windows", build, ROOT), ["build/sudachi/system.dic"])
 
+    def test_only_declared_sound_classifier_files_ship(self):
+        build = _build(self.base, "windows")
+        (build / "ced-tiny/config.json").write_text("{}")
+        for platform in ("windows", "linux"):
+            paths = {name for _, name in app_resources.pairs(platform, build, ROOT) if name.startswith("build/ced-tiny/")}
+            self.assertEqual(paths, {f"build/ced-tiny/{name}" for name in app_resources.CED_TINY_FILES})
+
     def test_a_package_without_ced_tiny_is_incomplete(self):
         for platform in ("windows", "linux"):
             self.assertIn("build/ced-tiny/model.onnx", app_resources.required(platform))

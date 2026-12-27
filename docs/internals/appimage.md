@@ -28,7 +28,7 @@ Use the prerequisites in [the Linux build guide](linux-build-pipeline.md), plus
 on Ubuntu. Build both formats:
 
 ```sh
-python tools/build_linux.py --download-speech \
+python tools/build_linux.py --download-speech --download-ced-tiny \
   --appimage --download-appimage-tools
 ```
 
@@ -226,7 +226,7 @@ Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリ�
 [Linuxのビルドの手順](linux-build-pipeline.md)の前提に加えて、Ubuntuでは`desktop-file-utils`、`libgtk-3-dev`、`libgdk-pixbuf-2.0-dev`、`glib-networking`を入れます。両方の形式をビルドするコマンドは次のとおりです。
 
 ```sh
-python tools/build_linux.py --download-speech \
+python tools/build_linux.py --download-speech --download-ced-tiny \
   --appimage --download-appimage-tools
 ```
 

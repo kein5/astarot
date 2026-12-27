@@ -4,7 +4,7 @@
 
 `tools/build_linux.py` builds an x86_64 candidate: the `astarot` app (`vrct-vox` up to 0.6.x), which runs the Rust
 backend core (`native/core`) in its own process, and its `_internal` folder with both pinned
-speech.cpp 0.20.3 builds (Vulkan in `build/speechcpp`, CPU in `build/speechcpp-cpu`), the RVC worker (`astarot-rvc-worker`), the in-app VOICEVOX worker (`astarot-voicevox-worker`), the C audio and capture helpers, SudachiDict, ONNX Runtime, OpenVR, the
+speech.cpp 0.20.3 builds (Vulkan in `build/speechcpp`, CPU in `build/speechcpp-cpu`), the RVC worker (`astarot-rvc-worker`), the in-app VOICEVOX worker (`astarot-voicevox-worker`), the C audio and capture helpers, SudachiDict, CED-Tiny, ONNX Runtime, OpenVR, the
 PipeWire template and the license texts (`tools/app_resources.py` lists them). Since 0.5.0
 no Python runtime is frozen or shipped. The default output is a `tar.gz`, a SHA-256 file
 and a JSON file inventory. Keep `astarot` and `_internal` together: the core finds
@@ -73,7 +73,7 @@ mkdir -p build
 bash tools/ci/setup_pipewire.sh "$PWD/build/ci-audio"
 while IFS= read -r setting; do export "$setting"; done < build/ci-audio/environment
 export PATH="$PWD/build/ci-audio/prefix/bin:$PATH"
-python tools/build_linux.py --download-speech
+python tools/build_linux.py --download-speech --download-ced-tiny
 ```
 
 The application's backend core lists and watches the audio devices through
@@ -95,19 +95,25 @@ daemon to report PipeWire 1.6.10 or newer. It rejects older/malformed runtime ve
 before emitting PCM; compile-time checks give an explicit dependency error. This
 does not relax timestamp/discontinuity checks or validate every newer release.
 
-`--download-speech` authorizes acquisition of **only the two pinned engine archives**
-(`speech-0.20.3-linux-x64-vulkan.zip` and `speech-0.20.3-linux-x64-cpu.zip`), the pinned
+`--download-speech` authorizes acquisition of the two pinned speech.cpp archives
+(`speech-0.20.3-linux-x64-vulkan.zip` and `speech-0.20.3-linux-x64-cpu.zip`), the irodori-cpu archive, the pinned
 runtime libraries (`tools/runtime_libraries.py`) and the readings' dictionary, SudachiDict full
 (`sudachi-dictionary-20250825-full.zip`, `tools/sudachi_dictionary.py`); never model weights.
-Alternatively use `--speech-archive-dir /absolute/path` with the engine archives and the
-dictionary archive under those names; the archive and executable hashes are checked against
-`tools/speechcpp-bundle-artifacts.json`, and the dictionary against the size and SHA-256 pinned in
-`tools/sudachi_dictionary.py`.
+Only `--download-ced-tiny` permits fetching the CED-Tiny weights, including with `--resources-only`.
+Without it, put `ced-tiny-ace276d29dd0-model.onnx` in the work directory or the specified archive directory.
+Use the [pinned ONNX file](https://huggingface.co/mispeech/ced-tiny/resolve/ace276d29dd0bb3f3517b0fa8cf300738c409019/model.onnx).
+The builder verifies its size and SHA-256 against `tools/ced_tiny_model.py`.
+
+Alternatively use `--speech-archive-dir /absolute/path` with the weights, `irodori-cpu-0.2.1-linux-x64.tar.gz`,
+the two speech.cpp archives and the dictionary archive under those names. Cache the runtime libraries in
+`build/runtime-libraries` before building without downloads. The engine pins are in
+`tools/speechcpp-bundle-artifacts.json` and `tools/irodori-cpu-bundle-artifacts.json`.
+The dictionary size and SHA-256 are in `tools/sudachi_dictionary.py`.
 Since 0.5.0 one candidate carries both builds; there is no `--variant` any more. The user
 chooses CPU or GPU in the speech server settings: `cpu` runs the CPU build, `gpu` and a named
 GPU the Vulkan build, and `auto` the Vulkan build when it starts and lists a GPU, else the CPU
 build (`native/speech-server/src/builds.rs`).
-`--offline` requires the Cargo caches to be populated. No engine models or
+`--offline` requires the Cargo caches to be populated. No speech.cpp models or
 reference recordings are fetched. `--resources-only` stages and inspects `_internal`
 (in `build/linux/internal`) and produces no distributable. `--profile debug` is also
 diagnostic; normal output is release.
@@ -231,7 +237,7 @@ These are the gates that still apply; the first releases have been published.
 
 # Linuxのビルドの手順（日本語版）
 
-`tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.20.3の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
+`tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.20.3の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、CED-Tiny、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
 
 0.9.0では候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。このビルドでは、`state_dir`の既定値は`$XDG_CONFIG_HOME/astarot`、`data_dir`の既定値は`$XDG_DATA_HOME/astarot`です。[環境変数](../spec/data-and-persistence.md#環境変数)の`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`で、それぞれの既定値を上書きできます。[旧フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)できないときは、その`vrct-vox`フォルダーを使い続け、次の起動時にもう一度移動を試みます。
 
@@ -254,14 +260,24 @@ mkdir -p build
 bash tools/ci/setup_pipewire.sh "$PWD/build/ci-audio"
 while IFS= read -r setting; do export "$setting"; done < build/ci-audio/environment
 export PATH="$PWD/build/ci-audio/prefix/bin:$PATH"
-python tools/build_linux.py --download-speech
+python tools/build_linux.py --download-speech --download-ced-tiny
 ```
 
 アプリのバックエンドの中核はlibpipewire-0.3を通して音声デバイスを一覧にし、監視します（`native/app`がオンにする`native/audio-routing`の`pipewire`のfeature）。そのため、アプリのビルドにはPipeWireの開発用ファイルと、バインディングを作るためのlibclangが要ります。中核自身の試験はこのfeatureなしでビルドするので、どちらも要りません。
 
 ネイティブの取り込みのヘルパーはPipeWire **1.6.10**で試験したクロックのAPIを使います。Ubuntu 24.04の標準のヘッダーにはcycleとdiscontinuityのフィールドがなく、標準のパッケージだけではこのヘルパーをビルドできません。Linuxの2つのワークフローはどちらもSHA-256を確かめてから、固定したPipeWire 1.6.10とWirePlumber 0.5.18のソースを新しい独立したインストール先（prefix）にビルドします。ヘッダー、クライアントのライブラリ、ツール、モジュール、設定は、そろえて選びます。スクリプトはシステムのサービスを入れることも起動することもせず、出力先がすでにあると断ります。WirePlumber 0.5は専用の合成試験で使うポリシーだけのプロファイルを持っています。これはUbuntuの0.4のCLIと互換性がありません。すでに試験した版が入っているホストでは、代わりにシステムに入っているものを使えます。取り込みのヘルパーは、ヘッダー、リンクしたクライアントのライブラリ、接続したデーモンのすべてがPipeWire 1.6.10以降を示すことを求めます。実行時の版が古いか形式がおかしいときは、PCMを出す前に拒否します。コンパイル時の検査は依存が足りないことをはっきりしたエラーで示します。これはタイムスタンプと不連続の検査を緩めるものでも、新しい版をすべて検証したものでもありません。
 
-`--download-speech`で取得を許可するのは**固定した2つのエンジンのアーカイブだけ**（`speech-0.20.3-linux-x64-vulkan.zip`と`speech-0.20.3-linux-x64-cpu.zip`）と、固定した実行時のライブラリ（`tools/runtime_libraries.py`）、読みの辞書のSudachiDict full（`sudachi-dictionary-20250825-full.zip`、`tools/sudachi_dictionary.py`）です。モデルの重みは取得しません。代わりに、エンジンのアーカイブと辞書のアーカイブを上の名前で置いたフォルダーを`--speech-archive-dir /absolute/path`で指定することもできます。アーカイブと実行ファイルのハッシュは`tools/speechcpp-bundle-artifacts.json`と、辞書は`tools/sudachi_dictionary.py`に固定したサイズとSHA-256と照合します。0.5.0からは1つの候補に両方のビルドが入り、`--variant`はもうありません。CPUかGPUかは、利用者がspeech.cppのサーバーの設定で選びます。`cpu`ではCPU版を、`gpu`とGPUの名前を選んだときはVulkan版を動かします。`auto`では、Vulkan版が起動してGPUを一覧に出せばVulkan版を、そうでなければCPU版を動かします（`native/speech-server/src/builds.rs`）。`--offline`にはCargoのキャッシュがそろっている必要があります。エンジンのモデルも参照音声も取得しません。`--resources-only`は`_internal`を（`build/linux/internal`に）用意して検査するだけで、配布物は作りません。`--profile debug`も診断用で、通常の出力はreleaseです。
+`--download-speech`で取得を許可するのは固定したspeech.cppのアーカイブ2つ（`speech-0.20.3-linux-x64-vulkan.zip`と`speech-0.20.3-linux-x64-cpu.zip`）とirodori-cpuのアーカイブ、固定した実行時のライブラリ（`tools/runtime_libraries.py`）、読みの辞書のSudachiDict full（`sudachi-dictionary-20250825-full.zip`、`tools/sudachi_dictionary.py`）です。モデルの重みは取得しません。
+
+CED-Tinyの重みを取得するには`--download-ced-tiny`を明示します。`--resources-only`でも同じです。
+
+この指定を省くときは[固定した重み](https://huggingface.co/mispeech/ced-tiny/resolve/ace276d29dd0bb3f3517b0fa8cf300738c409019/model.onnx)を`ced-tiny-ace276d29dd0-model.onnx`という名前で作業フォルダーか指定のアーカイブフォルダーに置きます。サイズとSHA-256は`tools/ced_tiny_model.py`で照合します。
+
+`--speech-archive-dir /absolute/path`を使う場合は同じフォルダーにこの重みと`irodori-cpu-0.2.1-linux-x64.tar.gz`を置きます。speech.cppと辞書のアーカイブも上記の名前で置きます。実行時のライブラリはあらかじめ`build/runtime-libraries`に用意します。
+
+エンジンの照合には`tools/speechcpp-bundle-artifacts.json`と`tools/irodori-cpu-bundle-artifacts.json`を使います。辞書のサイズとSHA-256は`tools/sudachi_dictionary.py`で照合します。
+
+0.5.0からは1つの候補に両方のビルドが入り、`--variant`はもうありません。CPUかGPUかは、利用者がspeech.cppのサーバーの設定で選びます。`cpu`ではCPU版を、`gpu`とGPUの名前を選んだときはVulkan版を動かします。`auto`では、Vulkan版が起動してGPUを一覧に出せばVulkan版を、そうでなければCPU版を動かします（`native/speech-server/src/builds.rs`）。`--offline`にはCargoのキャッシュがそろっている必要があります。speech.cppのモデルも参照音声も取得しません。`--resources-only`は`_internal`を（`build/linux/internal`に）用意して検査するだけで、配布物は作りません。`--profile debug`も診断用で、通常の出力はreleaseです。
 
 ビルダーはリポジトリで Cargo を `--locked` 付きで実行し、配布用のファイルを作業フォルダーに置きます。システムのライブラリと ELF の要件はホストによって変わります。
 

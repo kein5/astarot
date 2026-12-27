@@ -135,7 +135,7 @@ def pairs(platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False
     # CED-Tiny sound-event classifier (ced_tiny_model.py), required (CED_TINY_FILES).
     ced_tiny = build / 'ced-tiny'
     if ced_tiny.is_dir():
-        result += [(file, f'build/ced-tiny/{file.name}') for file in sorted(ced_tiny.iterdir()) if file.is_file()]
+        result += [(ced_tiny / name, f'build/ced-tiny/{name}') for name in CED_TINY_FILES if (ced_tiny / name).is_file()]
     for name in runtime_libraries(platform):
         file = build / name
         if file.is_file():

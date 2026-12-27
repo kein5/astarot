@@ -138,7 +138,12 @@ def check(folder):
     manifest = folder / MANIFEST
     if not manifest.is_file():
         return [MANIFEST]
-    record = json.loads(manifest.read_text(encoding='utf-8'))
+    try:
+        record = json.loads(manifest.read_text(encoding='utf-8'))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return [f'{MANIFEST} (invalid JSON)']
+    if not isinstance(record, dict):
+        return [f'{MANIFEST} (expected an object)']
     problems = [name for name in (MODEL_FILE, *NOTICES) if not (folder / name).is_file()]
     if not problems:
         with open(folder / MODEL_FILE, 'rb') as file:

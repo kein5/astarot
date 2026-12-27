@@ -46,8 +46,8 @@ allow-wildcard-paths = true
 # Each reason names the decision that would have to change first, with an ADR for the exception.
 # Naming the low-level crate of an engine also stops the crates built on it.
 deny = [
-    # Audio AI runs in the bundled speech.cpp; OCR, local translation and RVC share ONNX Runtime.
-    { crate = "ort", wrappers = ["astarot-ocr-runtime", "astarot-onnx-runtime", "astarot-rvc-runtime", "astarot-translate-onnx"], reason = "ADR-012: only OCR, local translation and RVC use ONNX Runtime; a new audio AI model goes to speech.cpp" },
+    # Audio AI runs in the bundled speech.cpp; OCR, local translation, RVC and CED-Tiny share ONNX Runtime.
+    { crate = "ort", wrappers = ["astarot-ocr-runtime", "astarot-onnx-runtime", "astarot-rvc-runtime", "astarot-transcription", "astarot-translate-onnx"], reason = "ADR-012: OCR, local translation, RVC and CED-Tiny sound captions (section 6.2) share ONNX Runtime" },
     { crate = "burn-core", reason = "ADR-012: no second inference runtime" },
     { crate = "candle-core", reason = "ADR-012: no second inference runtime" },
     { crate = "ct2rs", reason = "ADR-012: no second inference runtime" },
