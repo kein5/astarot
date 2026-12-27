@@ -226,7 +226,7 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "The Talk AI setting was not accepted. The server address must be a ws:// or wss:// address on your PC or in your LAN."
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "The selected speech recognition engine could not start. Check the engine settings, then turn transcription on again."
-    OVERLAY_RUNTIME_FAILED: "The VR overlay stopped after a rendering failure. Check SteamVR, then turn the overlay on again."
+    OVERLAY_RUNTIME_FAILED: "The VR overlay stopped. Your settings are unchanged. Check SteamVR, then turn the overlay off and back on."
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "Starting with SteamVR can be changed only while SteamVR is running."
     STEAMVR_AUTO_LAUNCH_FAILED: "SteamVR did not accept the change. The switch shows the setting SteamVR has now."
     OVERLAY_FONT_NOT_FOUND: "That font is not installed on your PC. The captions keep the font they had."
@@ -1178,6 +1178,7 @@ config_page:
     hotkeys:
         input_placeholder: "Press a key…"
         unassigned_placeholder: "Not set"
+        focus_notice: "Hotkeys pause while this page has focus. Switch windows or leave the page to use them again."
         disabled_notice: "Hotkeys are paused while this page is open. Closing it registers them with the desktop again."
         section_label_quick_chat: "Quick Chat"
         section_label_toggles: "Window and feature toggles"
@@ -3021,6 +3022,7 @@ companion:
     menu_main: "Open ASTAROT"
     menu_settings: "Open settings"
     menu_quit: "Quit"
+    menu_confirm_quit: "Confirm quit"
     # The tray menu's item that ends an open Talk AI conversation, there only while one is open (#1501).
     menu_talk_ai_stop: "End Talk AI"
     # The tray menu's item while a proxy conversation is on (#1565).
@@ -5099,6 +5101,7 @@ node_graph:
         link_release_event_in: "Nodes that receive events"
         link_release_event_out: "Nodes that emit events"
         placement_banner: "Placing {{kind}}"
+        free_move: "Move freely"
         placement_click: "Click to place it"
         step_cancel: "Cancel"
         keyboard_wire_button: "Connect nodes with the keyboard"

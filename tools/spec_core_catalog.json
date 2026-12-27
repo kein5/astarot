@@ -3367,7 +3367,7 @@
     {
       "code": "OVERLAY_RUNTIME_FAILED",
       "category": "general",
-      "message": "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again.",
+      "message": "The VR overlay stopped. Your settings are unchanged. Check SteamVR, then turn the overlay off and back on.",
       "severity": "error",
       "user_action_required": true
     },

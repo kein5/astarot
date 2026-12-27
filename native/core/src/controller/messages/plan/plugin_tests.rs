@@ -2515,41 +2515,11 @@ fn resident_stop_and_capability_violation_kill_process_group_and_grandchild() {
     assert!(c.plugins.resident_pids().is_empty());
 }
 
-#[test]
-fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
-    use crate::dispatch::Output;
+fn install_stage4_fixture(c: &Core) -> Entry {
     use crate::plugin::PluginCapability;
     use std::collections::BTreeSet;
-    use std::sync::{Arc, Mutex};
-
-    #[derive(Default)]
-    struct CaptureOutput(Mutex<Vec<(Option<String>, serde_json::Value)>>);
-    impl Output for CaptureOutput {
-        fn answer(&self, _: u16, endpoint: Option<&str>, result: &serde_json::Value) {
-            self.0
-                .lock()
-                .unwrap()
-                .push((endpoint.map(str::to_owned), result.clone()));
-        }
-        fn received(&self, _: &str, _: &serde_json::Value) {}
-        fn note(&self, _: &str) {}
-    }
-
-    let dir = tempfile::tempdir().unwrap();
     let build_dir = tempfile::tempdir().unwrap();
     let pkg_dir = tempfile::tempdir().unwrap();
-    let capture = Arc::new(CaptureOutput::default());
-    let c = crate::controller::test_support::core_telling(
-        dir.path(),
-        Services::default(),
-        crate::config::secrets::MemoryStore::new(),
-        Arc::clone(&capture) as Arc<dyn Output>,
-    );
-    // Add a blocked word to verify word-filter enforcement on plugin inputs.
-    c.config()
-        .write_json(crate::config::keys::MIC_WORD_FILTER, json!(["blockedword"]))
-        .unwrap();
-
     fs::write(
         build_dir.path().join("io_events.rs"),
         r##"
@@ -2567,6 +2537,15 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
             let is_ev_sink = init.contains("\"node\":\"ev_sink\"");
             writeln!(stdout, "{{\"type\":\"ready\"}}").unwrap();
             stdout.flush().unwrap();
+            if init.contains("\"node\":\"blocked\"") {
+                loop { std::thread::park(); }
+            }
+            if init.contains("\"node\":\"burst\"") {
+                for n in 0..10 {
+                    writeln!(stdout, "{{\"type\":\"input\",\"text\":\"line {n}\"}}").unwrap();
+                }
+                stdout.flush().unwrap();
+            }
             if is_input {
                 writeln!(stdout, "{{\"type\":\"notify\",\"level\":\"info\",\"message\":\"Feed connected\"}}").unwrap();
                 writeln!(stdout, "{{\"type\":\"input\",\"text\":\"contains blockedword here\"}}").unwrap();
@@ -2578,6 +2557,14 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
                 stdout.flush().unwrap();
             }
             for line in lines.map_while(Result::ok) {
+                if line.contains("\"type\":\"text\"") {
+                    use std::fs::OpenOptions;
+                    let mut f = OpenOptions::new().create(true).append(true).open("sink.ndjson").unwrap();
+                    writeln!(f, "{line}").unwrap();
+                    let id = line.split("\"id\":").nth(1).unwrap().split(',').next().unwrap();
+                    writeln!(stdout, "{{\"type\":\"result\",\"id\":{id}}}").unwrap();
+                    stdout.flush().unwrap();
+                }
                 if is_ev_sink && line.contains("\"type\":\"event\"") {
                     use std::fs::OpenOptions;
                     let mut f = OpenOptions::new().create(true).append(true).open("events.ndjson").unwrap();
@@ -2613,14 +2600,197 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
         "nodes": [
             { "id": "feed", "name": "Feed", "category": "input", "kind": "text.input" },
             { "id": "ev_src", "name": "EvSrc", "kind": "event.source" },
+            { "id": "burst", "name": "Burst", "category": "input", "kind": "text.input" },
+            { "id": "idle", "name": "Idle", "category": "input", "kind": "text.input" },
+            { "id": "sink", "name": "Sink", "category": "sink", "kind": "text.sink" },
+            { "id": "blocked", "name": "Blocked", "kind": "event.sink", "events": ["workflow.applied"] },
             { "id": "ev_sink", "name": "EvSink", "kind": "event.sink", "events": ["workflow.applied"] }
         ]
     });
     fs::write(pkg_dir.path().join("plugin.json"), manifest.to_string()).unwrap();
     let cand = Candidate::validate_folder(pkg_dir.path()).unwrap();
     let caps: BTreeSet<PluginCapability> = cand.manifest.required_capabilities();
-    let entry = c.install_plugin_with_consent(&cand, None, &caps).unwrap().entry;
+    c.install_plugin_with_consent(&cand, None, &caps).unwrap().entry
+}
 
+#[test]
+fn stage4_burst_reaches_only_the_wired_sink_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = install_stage4_fixture(&c);
+    let mut p = c.default_project().duplicate("Burst".into());
+    let mut sinks = Vec::new();
+    for (y, name) in [(0, "burst"), (200, "idle")] {
+        let input = p.graph.add_node("core.plugin", [0, y]).unwrap();
+        let sink = p.graph.add_node("core.plugin", [300, y]).unwrap();
+        entry.bind_node(&mut p, &input, Some(name)).unwrap();
+        entry.bind_node(&mut p, &sink, Some("sink")).unwrap();
+        p.graph.connect_ports(&input, "text", &sink, "text").unwrap();
+        c.enable_plugin(&mut p, &input).unwrap();
+        c.enable_plugin(&mut p, &sink).unwrap();
+        sinks.push(sink);
+    }
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let path = work(&c, &p, &sinks[0]).join("sink.ndjson");
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let lines = loop {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if text.matches('\n').count() >= 10 { break text; }
+        assert!(Instant::now() < deadline, "{text:?} {:?}", c.plugin_fault(p.id, &sinks[0]));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let texts: Vec<_> = lines.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["text"].clone()).collect();
+    assert_eq!(texts, (0..10).map(|n| json!(format!("line {n}"))).collect::<Vec<_>>());
+    assert_eq!(c.plugin_fault(p.id, &sinks[0]), None);
+    c.stop_plugins();
+    assert!(!work(&c, &p, &sinks[1]).join("sink.ndjson").exists());
+}
+
+#[test]
+fn stage4_input_uses_its_own_translation_and_recording_slots() {
+    use crate::config::keys;
+    use crate::controller::translation::{LocalError, LocalSetup, LocalTranslation};
+    use node_values::NodeValue;
+
+    #[derive(Default)]
+    struct Translator(Mutex<Option<LocalSetup>>);
+    impl LocalTranslation for Translator {
+        fn load(&self, setup: &LocalSetup) -> Result<(), LocalError> {
+            *self.0.lock().unwrap() = Some(setup.clone());
+            Ok(())
+        }
+        fn loaded(&self) -> Option<LocalSetup> {
+            self.0.lock().unwrap().clone()
+        }
+        fn translate(&self, text: &str, _: &str, _: &str) -> Result<String, LocalError> {
+            assert_eq!(text, "original");
+            Ok("translated".into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let translator = Arc::new(Translator::default());
+    let local = translator.clone();
+    let c = core(dir.path(), Services::default().with(|s| {
+        s.translation.local = Arc::new(move |_| local.clone());
+    }));
+    let entry = install_stage4_fixture(&c);
+    let mut p = c.default_project().duplicate("Record".into());
+    let input = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    entry.bind_node(&mut p, &input, Some("idle")).unwrap();
+    let tx = p.graph.add_node("core.translate", [300, 0]).unwrap();
+    let node = p.graph.nodes.iter_mut().find(|n| n.id == tx).unwrap();
+    assert!(node.set_own(&NodeValue::Languages("2".into())));
+    assert!(node.set_own(&NodeValue::TranslationInstructions("Formal".into())));
+    let txt = p.graph.add_node("core.file.txt", [600, 200]).unwrap();
+    let srt = p.graph.add_node("core.file.translated_srt", [600, 0]).unwrap();
+    for (from, to) in [(&input, &tx), (&input, &txt), (&tx, &srt)] {
+        p.graph.connect_ports(from, "text", to, "text").unwrap();
+    }
+    c.enable_plugin(&mut p, &input).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let snapshot = super::super::Snapshot::capture_for(&c, &super::super::PLUGIN_INPUT, None, Some(&input));
+    assert_eq!(snapshot.tab, "2");
+    assert_eq!(snapshot.custom_instructions.as_deref(), Some("Formal"));
+    assert_eq!(c.delivery_inputs(TextSource::Ocr).tab, "1");
+    let before_recording = Instant::now();
+    c.start_files(&p, out.path(), c.delivery_epoch()).unwrap();
+    let epoch = c.delivery_epoch();
+    let token = c.plugin_input_token(p.id, &input).unwrap();
+    assert!(!c.deliver_queued_input(p.id, &input, "stale", epoch.wrapping_sub(1), token.clone(), Instant::now()));
+    assert!(c.deliver_queued_input(p.id, &input, "earlier", epoch, token.clone(), before_recording));
+    translator.load(&LocalSetup {
+        weight: c.config().read(keys::CTRANSLATE2_WEIGHT_TYPE),
+        device: c.config().read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE),
+        compute_type: c.config().read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE),
+    }).unwrap();
+    c.config().write(keys::ENABLE_TRANSLATION, true).unwrap();
+    c.file_text("plugin_input:other", Instant::now(), None, Some("foreign"), false);
+    assert!(c.deliver_plugin_input(p.id, &input, "original"));
+    c.config().write(keys::ENABLE_TRANSLATION, false).unwrap();
+    c.stop_files();
+    c.finish_files();
+    let mut paths: Vec<_> = fs::read_dir(out.path()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect();
+    paths.sort();
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    for path in paths {
+        let text = fs::read_to_string(&path).unwrap();
+        let original = path.extension().unwrap() == "txt";
+        assert_eq!(text.contains("original"), original);
+        assert_eq!(text.contains("translated"), !original);
+        assert!(!text.contains("foreign") && !text.contains("stale") && !text.contains("earlier"));
+    }
+    c.stop_plugins();
+    assert!(!c.deliver_plugin_input(p.id, &input, "stopped"));
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    assert!(!c.deliver_queued_input(p.id, &input, "old process", c.delivery_epoch(), token, Instant::now()));
+    assert!(c.deliver_plugin_input(p.id, &input, "new process"));
+    c.stop_plugins();
+}
+
+#[test]
+fn stage4_event_writer_times_out_if_the_child_never_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let entry = install_stage4_fixture(&c);
+    let mut p = c.default_project().duplicate("Blocked".into());
+    let sink = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    entry.bind_node(&mut p, &sink, Some("blocked")).unwrap();
+    c.enable_plugin(&mut p, &sink).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let payload = json!("x".repeat(60000));
+    let mut full = false;
+    for _ in 0..128 {
+        if c.plugins.send_resident_event(p.id, &sink, "workflow.applied", "core", None, &payload) == Err(Fault::Busy) {
+            full = true;
+            break;
+        }
+    }
+    assert!(full);
+    let deadline = Instant::now() + crate::plugin::STAGE_TIMEOUT + Duration::from_secs(1);
+    while c.plugin_fault(p.id, &sink).is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(c.plugin_fault(p.id, &sink), Some(Fault::Timeout));
+    assert!(c.plugins.resident_pids().is_empty());
+}
+
+#[test]
+fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
+    use crate::dispatch::Output;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct CaptureOutput(Mutex<Vec<(Option<String>, serde_json::Value)>>);
+    impl Output for CaptureOutput {
+        fn answer(&self, _: u16, endpoint: Option<&str>, result: &serde_json::Value) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((endpoint.map(str::to_owned), result.clone()));
+        }
+        fn received(&self, _: &str, _: &serde_json::Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let capture = Arc::new(CaptureOutput::default());
+    let c = crate::controller::test_support::core_telling(
+        dir.path(),
+        Services::default(),
+        crate::config::secrets::MemoryStore::new(),
+        Arc::clone(&capture) as Arc<dyn Output>,
+    );
+    // Add a blocked word to verify word-filter enforcement on plugin inputs.
+    c.config()
+        .write_json(crate::config::keys::MIC_WORD_FILTER, json!(["blockedword"]))
+        .unwrap();
+
+    let entry = install_stage4_fixture(&c);
     let mut p = c.default_project().duplicate("Stage4Bus".into());
     let n_feed = p.graph.add_node("core.plugin", [100, 200]).unwrap();
     let n_cap = p.graph.add_node("core.caption", [400, 200]).unwrap();
@@ -2644,6 +2814,10 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
 
     // Wait for clean plugin input, filtered word notice, plugin_notice, and both core + plugin events.
     let ev_log = work(&c, &p, &n_ev_sink).join("events.ndjson");
+    let received = |text: &str, event: &str, source: &str| {
+        text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|frame| frame["event"] == event && frame["source"] == source)
+    };
     let deadline = Instant::now() + Duration::from_secs(4);
     while Instant::now() < deadline {
         let msgs = capture.0.lock().unwrap().clone();
@@ -2655,11 +2829,13 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
             ep.as_deref() == Some("/run/plugin_notice")
                 && res["message"] == "Feed connected"
         });
+        let filtered = msgs.iter().any(|(ep, res)| {
+            ep.as_deref() == Some("/run/word_filter") && res["source"] == "plugin_input"
+        });
         let ev_text = fs::read_to_string(&ev_log).unwrap_or_default();
-        if has_input
-            && has_notice
-            && ev_text.contains("\"workflow.applied\"")
-            && ev_text.contains("\"stream.raid\"")
+        if has_input && has_notice && filtered
+            && received(&ev_text, "workflow.applied", "core")
+            && received(&ev_text, "stream.raid", "plugin")
         {
             break;
         }
@@ -2689,17 +2865,22 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
     }));
 
     let ev_text = fs::read_to_string(&ev_log).unwrap();
-    assert!(
-        ev_text.contains("\"event\":\"workflow.applied\"") && ev_text.contains("\"source\":\"core\""),
-        "{ev_text}"
-    );
-    assert!(
-        ev_text.contains("\"event\":\"stream.raid\"") && ev_text.contains("\"source\":\"plugin\""),
-        "{ev_text}"
-    );
+    assert!(received(&ev_text, "workflow.applied", "core"), "{ev_text}");
+    assert!(received(&ev_text, "stream.raid", "plugin"), "{ev_text}");
 
     c.stop_plugins();
     assert!(c.plugins.resident_pids().is_empty());
+    assert_eq!(c.resource_forecast()["plugins"]["resident"], 0);
+
+    fs::remove_file(&ev_log).unwrap();
+    c.activate_workflow_if_idle(p.id, Some(p.revision)).unwrap();
+    assert_eq!(c.resource_forecast()["plugins"]["resident"], 3);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while !received(&fs::read_to_string(&ev_log).unwrap_or_default(), "workflow.applied", "core") {
+        assert!(Instant::now() < deadline, "live activation did not publish workflow.applied");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    c.stop_plugins();
 }
 
 #[cfg(target_os = "linux")]

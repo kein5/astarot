@@ -300,10 +300,25 @@ fn where_no_host_hides_the_window_it_closes_to_the_tray_and_the_tray_opens_it_ag
     assert!(!app.closed_to_tray());
     assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::FocusMainWindow, "open now: raised");
 
-    // Closed to the tray again, Quit opens it to ask.
+    // An unconfirmed request still needs a window.
     assert!(app.close_requested(Window::MAIN));
     assert!(app.closed_to_tray());
     assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::ReopenMainWindow);
+    config.close();
+}
+
+#[test]
+fn a_quit_confirmed_in_the_tray_does_not_reopen_a_window_to_ask_again() {
+    use cpui::{App, Options, Window};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut platform = Platform::noop("0.10.0-test", false);
+    platform.tray = Arc::new(ShownTray);
+    let (app, config) = app_with(platform, dir.path());
+    let mut app = app.with_main_window_options(Options::new("ASTAROT"));
+    assert!(app.close_requested(Window::MAIN));
+    assert!(app.closed_to_tray());
+    assert_eq!(app.apply_command(AppCommand::TrayQuitConfirmed), CommandEffect::Quit);
     config.close();
 }
 

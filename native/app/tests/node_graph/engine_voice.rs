@@ -53,14 +53,19 @@ impl Engine {
 
 const CARD: &str = "読み上げ";
 
-/// Shows a saved workflow whose speech node is of `kind`.
-fn workflow_with(desk: &mut Desk, kind: &str) -> Project {
-    let core = Arc::clone(desk.run.realtime.backend().core());
+fn speech_workflow(desk: &Desk, kind: &str) -> Project {
+    let core = desk.run.realtime.backend().core();
     let mut plan = core.default_project().duplicate("声を選ぶ".into());
     let speech = plan.graph.nodes.iter_mut().find(|node| node.id == "tts.self").unwrap();
     (speech.kind, speech.version) = (kind.into(), 2);
     plan.graph.rename_node("tts.self", CARD).unwrap();
-    let plan = core.save_project(plan).expect("the workflow is saved");
+    plan
+}
+
+/// Shows a saved workflow whose speech node is of `kind`.
+fn workflow_with(desk: &mut Desk, kind: &str) -> Project {
+    let plan = speech_workflow(desk, kind);
+    let plan = desk.run.realtime.backend().core().save_project(plan).expect("the workflow is saved");
     show_it(desk, &plan);
     plan
 }
@@ -212,12 +217,15 @@ fn the_speech_page_leads_to_the_node_whose_engine_has_no_voice() {
         assert_eq!(core.config().get("VOICE_SETTINGS")["japanese_engine"], engine, "the settings are taken");
     };
     reads("speechcpp");
-    let mut plan = workflow_with(&mut desk, "core.tts.voicevox_app");
+    // Finish wiring before showing the workflow. Saving a second revision while
+    // it is open can make the library reload close the drawer after the click.
+    let mut plan = speech_workflow(&desk, "core.tts.voicevox_app");
     // VOICEVOX needs a voice for the Japanese source, not the English translation.
     plan.graph.disconnect_edge("tx.send", "text", "tts.self", "text").unwrap();
     plan.graph.connect_ports("in.chat", "text", "tts.self", "text").unwrap();
     plan.sync_runtime_from_graph();
     let plan = core.save_project(plan).unwrap();
+    show_it(&mut desk, &plan);
     assert!(core.select_project(plan.clone(), core.delivery_epoch()));
     let to_page = |desk: &mut Desk| {
         desk.app.open_common_settings();

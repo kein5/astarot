@@ -226,7 +226,7 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "おしゃべりAIの設定の値を受け付けませんでした。接続先のアドレスは、お使いのPCかLANの中のws://かwss://のアドレスにしてください。"
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "選択した音声認識エンジンを起動できませんでした。エンジンの設定を確認してから、文字起こしをもう一度オンにしてください。"
-    OVERLAY_RUNTIME_FAILED: "VRオーバーレイの描画に失敗したため、表示を止めました。SteamVRの状態を確かめてから、もう一度オンにしてください。"
+    OVERLAY_RUNTIME_FAILED: "VRオーバーレイの表示が止まりました。設定は変わっていません。SteamVRの状態を確かめてから、表示を一度オフにしてオンに戻してください。"
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "SteamVRと一緒に起動するかどうかは、SteamVRが動いている間だけ変えられます。"
     STEAMVR_AUTO_LAUNCH_FAILED: "SteamVRが変更を受け付けませんでした。スイッチはSteamVRのいまの設定を表示しています。"
     OVERLAY_FONT_NOT_FOUND: "その書体はお使いのPCに入っていません。字幕は前の書体のままです。"
@@ -1178,6 +1178,7 @@ config_page:
     hotkeys:
         input_placeholder: "キーを押してください…"
         unassigned_placeholder: "未割り当て"
+        focus_notice: "このページが手前にある間はホットキーが止まります。別のウィンドウやページに移ると使えます。"
         disabled_notice: "このページを開いている間は、ホットキーを止めています。閉じると、デスクトップへ登録し直します。"
         section_label_quick_chat: "入力の小窓"
         section_label_toggles: "ウィンドウと機能の切り替え"
@@ -3011,6 +3012,7 @@ companion:
     menu_main: "ASTAROTを開く"
     menu_settings: "設定を開く"
     menu_quit: "終了"
+    menu_confirm_quit: "本当に終了しますか？"
     # 開いているおしゃべりAIの対話を終えるトレイメニューの項目。対話が開いている間だけある（#1501）。
     menu_talk_ai_stop: "おしゃべりAIを終える"
     # The tray menu's item while a proxy conversation is on (#1565).
@@ -5085,6 +5087,7 @@ node_graph:
         link_release_event_in: "状態イベントを受け取るノード"
         link_release_event_out: "状態イベントを出すノード"
         placement_banner: "{{kind}}を配置中"
+        free_move: "スナップ解除"
         placement_click: "クリックで決定"
         step_cancel: "中止"
         keyboard_wire_button: "キーボードでノードを接続"

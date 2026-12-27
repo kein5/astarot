@@ -324,6 +324,92 @@ fn port_screen_pos(app: &SettingsApp, project: &Project, node_id: &str, dir: Por
 }
 
 #[test]
+fn an_open_card_does_not_swallow_a_placement_click() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1600., 950., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    assert!(app.node_graph_mut().settings.toggle_open("in.chat"));
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let vp = app.node_graph().canvas.viewport;
+    let camera = Camera { zoom: 0.75, pan_x: 60., pan_y: 160. };
+    app.node_graph_mut().canvas.camera = camera;
+    let (x, y) = camera.graph_to_local(732., -79.);
+    let at = (vp.x + x, vp.y + y);
+    app.node_graph_mut().canvas.placing_kind = Some("core.talk_ai".into());
+    ctx.input.pointer = Some(at);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    save_offscreen_png(&target, "placement.png");
+    click_at(&mut ctx, &mut target, &mut app, at.0, at.1);
+    assert!(app.node_graph().canvas.placing_kind.is_none());
+    let id = app.node_graph().selected_node_id().unwrap();
+    let project = app.node_graph().current_project(&sidebar_host(&run).projects);
+    let node = project.graph.nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(node.kind, "core.talk_ai");
+    assert_eq!(node.xy, [728, -80]);
+    save_offscreen_png(&target, "placed.png");
+    run.shutdown();
+}
+
+#[test]
+fn placement_tracks_motion_and_a_drag_follows_each_frame_before_commit() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1600., 950., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    let vp = app.node_graph().canvas.viewport;
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    app.node_graph_mut().canvas.placing_kind = Some("core.talk_ai".into());
+    ctx.input.pointer = Some((vp.x + 500., vp.y + 48.));
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let mut requests = 0;
+    for dx in 1..=12 {
+        ctx.input.pointer = Some((vp.x + 500. + dx as f32, vp.y + 48.));
+        if ctx.pointer_moved() {
+            requests += 1;
+            step_frames(&mut ctx, &mut target, &mut app, 1);
+        }
+    }
+    ctx.input.push_key(Key::Escape);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(app.node_graph().canvas.placing_kind.is_none());
+    let mic = |ctx: &Context| ctx.accessibility().nodes.iter()
+        .find_map(|(_, n)| (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten())
+        .expect("mic node visible");
+    let initial = mic(&ctx);
+    let from = ((initial.x0 + initial.x1) as f32 * 0.5, (initial.y0 + initial.y1) as f32 * 0.5);
+    ctx.input.pointer = Some(from);
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    ctx.input.pressed = false;
+    ctx.input.shift = true;
+    let mut aligned = 0;
+    for dx in 5..=16 {
+        ctx.input.pointer = Some((from.0 + dx as f32, from.1 + 9.));
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+        let shown = mic(&ctx);
+        if (shown.x0 - initial.x0 - f64::from(dx)).abs() < 0.1 && (shown.y0 - initial.y0 - 9.).abs() < 0.1 {
+            aligned += 1;
+        }
+    }
+    assert_eq!((requests, aligned), (12, 12));
+    save_offscreen_png(&target, "moving.png");
+    assert_eq!(app.node_graph().current_plan_id(), 0);
+    (ctx.input.down, ctx.input.released) = (false, true);
+    step_frames(&mut ctx, &mut target, &mut app, 1);
+    let project = app.node_graph().current_project(&sidebar_host(&run).projects);
+    assert_eq!(project.graph.coordinates()["in.mic"], [48, 41]);
+    run.shutdown();
+}
+
+#[test]
 fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on_revisit() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -515,7 +601,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_GLOSSARY.to_string());
     assert_eq!(app.node_graph().canvas.placing_kind.as_deref(), Some("core.glossary"));
 
-    // Click on canvas at the empty slot right below in.mic ([32, 188]) -> snapped to 10 px grid and
+    // Click on canvas at the empty slot right below in.mic ([32, 188]) -> aligned with the mic and
     // selected. The detail panel stays closed: it would cover the node and those to wire it to.
     let vp = app.node_graph().canvas.viewport;
     let (slot_lx, slot_ly) = app.node_graph().canvas.camera.graph_to_local(32.0, 188.0);
@@ -6125,5 +6211,37 @@ fn language_assignments_live_in_the_speech_drawer() {
     save_offscreen_png(&target, "tts-language.png");
     assert_eq!(fields(&ctx), 2);
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::TextInput && n.value() == Some("hana")));
+    run.shutdown();
+}
+
+#[test]
+fn sidebar_stop_confirms_where_the_switch_was() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let core = run.realtime.backend().core().clone();
+    let folder = tempfile::tempdir().unwrap();
+    let saved = record_files(&core, folder.path());
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1480., 1010., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    let switch = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Switch && n.label() == Some(&saved.name)).then(|| n.bounds()).flatten()
+    }).unwrap();
+    let (x, y) = middle(switch);
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    save_offscreen_png(&target, "sidebar.png");
+    let label = flow_text::CONFIRM_STOP_ALL.to_string();
+    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(&label)
+        && n.bounds().is_some_and(|b| b.x0 <= x as f64 && b.x1 >= x as f64 && b.y0 <= y as f64 && b.y1 >= y as f64)));
+    assert!(core.saving_files());
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    assert!(core.saving_files(), "the second click came too early");
+    advance_time(&mut ctx, Duration::from_millis(500));
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    click_at(&mut ctx, &mut target, &mut app, x, y);
+    assert!(!core.saving_files());
     run.shutdown();
 }

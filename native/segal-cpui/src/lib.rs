@@ -83,7 +83,7 @@ pub use widgets::{
 };
 pub use named_choice::{NamedOption, named_choice};
 pub use item_list::{
-    ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemList, ItemRow, StatusCard, StatusLine,
+    ItemCommand, ItemConfirmation, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemList, ItemRow, StatusCard, StatusLine,
     item_name_room, item_sidebar_width,
 };
 pub use state_mark::{ItemMark, mark_turn, paint_item_mark, paint_mark_in};

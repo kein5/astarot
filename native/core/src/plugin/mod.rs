@@ -63,7 +63,7 @@ pub struct PluginResourceSummary {
     pub total_nodes: usize,
     /// Enabled `core.plugin` nodes with a valid route in the workflow.
     pub active_nodes: usize,
-    /// Enabled resident `protocol: 3` plugin nodes in the workflow (ADR-034).
+    /// Resident nodes enabled in a project preview, or running in the core forecast (ADR-034).
     pub resident_nodes: usize,
     /// Longest serial plugin chain depth in the workflow.
     pub max_serial_depth: usize,
@@ -409,6 +409,16 @@ impl Core {
             self.log().clone(),
         );
     }
+    /// A token belongs to exactly one child. Termination revokes it before killing the process.
+    pub(crate) fn plugin_input_token(&self, plan: u64, node: &str) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        let state = self.plugins.lock_state();
+        let key = (plan, node.to_owned());
+        let handle = state.residents.get(&key)?;
+        (handle.route.is_input() && handle.generation == state.generation
+            && !state.stopped && !state.closing && !state.failures.contains_key(&key))
+            .then(|| Arc::clone(&handle.live))
+    }
+
     /// Wires asynchronous signals from resident plugin processes (`input`, `event`, `notify`,
     /// `fault`) into the core message pipeline, event bus, and notification channel (ADR-034).
     pub(crate) fn install_resident_signal_router(self: &Arc<Self>) {
@@ -416,14 +426,21 @@ impl Core {
         self.plugins.set_resident_callback(Some(Arc::new(move |signal| {
             let Some(core) = weak.upgrade() else { return };
             match signal {
-                ResidentSignal::Input { plan, node, text } => {
-                    // Dispatch off the resident reader thread so slow translation/sinks never
-                    // block heartbeats, actions, or stop handling.
-                    let _ = std::thread::Builder::new()
-                        .name(format!("plugin-input-{node}"))
-                        .spawn(move || {
-                            core.deliver_plugin_input(plan, &node, &text);
-                        });
+                ResidentSignal::Input { generation, plan, node, text } => {
+                    let received_at = std::time::Instant::now();
+                    let epoch = core.delivery_epoch();
+                    let inputs = core.plugins.lock_state().residents.get(&(plan, node.clone()))
+                        .filter(|handle| handle.generation == generation)
+                        .and_then(|handle| Some((handle.inputs.clone()?, Arc::clone(&handle.live))));
+                    if let Some((inputs, live)) = inputs {
+                        // Drop overflow like the per-node rate limiter. Never stall the reader.
+                        let owner = weak.clone();
+                        let _ = inputs.try_send(Box::new(move || {
+                            if let Some(core) = owner.upgrade() {
+                                core.deliver_queued_input(plan, &node, &text, epoch, live, received_at);
+                            }
+                        }));
+                    }
                 }
                 ResidentSignal::Event {
                     plan,
@@ -532,7 +549,9 @@ impl Core {
     pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
         let Some(project) = self.active_project() else { return PluginResourceSummary::default() };
         let mut summary = project.plugin_resource_summary();
-        summary.active_nodes += self.plugins.lock_state().media.keys().filter(|(plan, _)| *plan == project.id).count();
+        let state = self.plugins.lock_state();
+        summary.resident_nodes = state.residents.keys().filter(|(plan, _)| *plan == project.id).count();
+        summary.active_nodes += state.media.keys().filter(|(plan, _)| *plan == project.id).count();
         summary
     }
     fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {

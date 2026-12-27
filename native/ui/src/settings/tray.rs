@@ -47,6 +47,7 @@ pub fn tray_labels() -> TrayLabels {
         stop_all: io_flow::STOP_ALL.to_string(),
         workflow: companion::TRAY_WORKFLOW.to_string(),
         quit: companion::MENU_QUIT.to_string(),
+        confirm_quit: companion::MENU_CONFIRM_QUIT.to_string(),
     }
 }
 

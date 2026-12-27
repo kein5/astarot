@@ -353,6 +353,12 @@ impl FreeGraph {
         self.nodes.iter().filter(|node| kinds.contains(&node.kind.as_str()) && reached.contains(&node.id)).collect()
     }
 
+    pub(super) fn plugin_translation(&self, input: &str) -> Option<&GraphNode> {
+        let mut nodes = self.nodes.iter().filter(|node| TRANSLATION_KINDS.contains(&node.kind.as_str())
+            && self.has_enabled_path_in_graph(input, &node.id));
+        nodes.clone().find(|node| self.wired(node)).or_else(|| nodes.next())
+    }
+
     fn translations_of(&self, source: TextSource, on: bool) -> Vec<&GraphNode> {
         self.reached(source, TRANSLATION_KINDS, on)
     }
@@ -443,6 +449,9 @@ impl Project {
             .filter(|source| self.graph.nodes.iter().any(|node| node.kind == source.node_kind()))
             .map(|source| self.preset_of(source))
             .collect();
+        used.extend(self.graph.plugin_routes().filter(|route| route.is_input())
+            .filter_map(|route| self.graph.plugin_translation(route.node()))
+            .map(|node| self.preset_of_node(node)));
         if used.is_empty() {
             used.push(&self.tab);
         }

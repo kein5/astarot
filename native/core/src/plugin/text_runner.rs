@@ -335,10 +335,13 @@ impl Host {
         let should_notify = {
             let mut s = self.state.lock().unwrap();
             let key = (plan, node.to_owned());
+            if s.generation != generation {
+                return;
+            }
             if let Some(mut handle) = s.residents.remove(&key) {
                 handle.kill_with_fault(fault);
             }
-            if s.generation != generation || s.stopped || s.closing {
+            if s.stopped || s.closing {
                 false
             } else {
                 let inserted = !s.failures.contains_key(&key);

@@ -94,8 +94,10 @@ pub enum AppCommand {
     SetMicInput(bool),
     /// Ask whether to stop everything, as every other way to it does.
     StopAll,
-    /// End the app, as closing its last window does.
+    /// Ask to quit in the window.
     Quit,
+    /// The tray already asked. Unsaved workflow edits still need a decision.
+    TrayQuitConfirmed,
     /// End the app and start it again, for a setting that applies from the next start.
     Restart,
     /// A global hotkey was pressed: its action, as `HOTKEYS` names it.

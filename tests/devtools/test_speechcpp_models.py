@@ -105,6 +105,13 @@ class KeepRevisions(unittest.TestCase):
         data = snapshot(recognizer, vap)
         self.assertEqual(speechcpp_models.normalize(data, data["version"]), snapshot(recognizer))
 
+    def test_a_refresh_omits_both_zonos3_small_files_pending_review(self):
+        recognizer = model("haas-ja-v1.5", OLD)
+        voice = dict(model("irodori-tts", OLD), task="synthesis")
+        data = snapshot(recognizer, model("zonos3-small-asr", NEW), voice,
+                        dict(model("zonos3-small-tts", NEW), task="synthesis"))
+        self.assertEqual(speechcpp_models.normalize(data, data["version"]), snapshot(recognizer, voice))
+
     def test_the_snapshot_is_the_one_of_the_bundled_release(self):
         # A new speech.cpp release needs its own `speech models --json` (tools/speechcpp_models.py).
         self.assertEqual(speechcpp_models.current()["version"], speechcpp_models.bundled_version())

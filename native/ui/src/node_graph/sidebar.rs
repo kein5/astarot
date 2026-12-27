@@ -6,6 +6,17 @@ use astarot_core::controller::messages::plan::workflow::{
 use crate::feature_switches::Feature;
 use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemList, ItemMark, ItemRow};
 
+impl segal_cpui::ItemConfirmation for crate::settings::stop_question::ArmedConfirm {
+    fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme) -> cpui::Response {
+        let label = flow_text::CONFIRM_STOP_ALL.to_string();
+        let button = crate::confirm::armed_button(ui, theme, &label, Some(&self.detail), self.remaining, true);
+        if self.focus {
+            ui.focus(&button);
+        }
+        button
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Command {
     Rename,
@@ -135,6 +146,7 @@ pub(super) struct Sidebar {
     /// Where the keyboard comes in on a screen of the sidebar's that is not the graph.
     page_entry: Option<cpui::Response>,
     /// Inline 5-second confirmation state shown at the bottom-bar Stop all button spot.
+    pub(super) confirming_row: Option<u64>,
     pub(super) armed_confirm: Option<crate::settings::stop_question::ArmedConfirm>,
     /// Restores keyboard focus to Stop all on the frame Escape disarms inline confirmation.
     pub(super) refocus_stop: bool,
@@ -580,7 +592,7 @@ impl NodeGraphViewState {
                             flow_text::CONFIRM_STOP_ALL.to_string()
                         };
                         let stop = crate::confirm::armed_button(ui, t, &label, Some(&armed.detail), armed.remaining, true);
-                        if armed.focus {
+                        if armed.focus && self.sidebar.confirming_row.is_none() {
                             ui.focus(&stop);
                         }
                         let available = armed.confirmable && (is_quit || !self.sidebar.offline);
@@ -895,7 +907,10 @@ impl NodeGraphViewState {
             |index| {
                 let row = &data[index];
                 let line = (!row.line.is_empty()).then_some(&row.line as &dyn ItemLine);
-                ItemFace { mark: Some(row.mark), line, unsaved: row.unsaved, ..ItemFace::default() }
+                let confirmation = self.sidebar.armed_confirm.as_ref()
+                    .filter(|_| row.on && self.sidebar.confirming_row == Some(row.id))
+                    .map(|armed| armed as &dyn segal_cpui::ItemConfirmation);
+                ItemFace { confirmation, mark: Some(row.mark), line, unsaved: row.unsaved, ..ItemFace::default() }
             },
         );
         // The rail opens the list on a page of its own.
@@ -1315,7 +1330,14 @@ impl NodeGraphViewState {
                     actions.push(NodeGraphAction::StartWorkflow(id, Box::new(item(id)), None));
                 } else {
                     self.sidebar.rows.0.finish_toggle(id);
-                    actions.push(NodeGraphAction::StopAll);
+                    if self.sidebar.confirming_row == Some(id) && let Some(armed) = &self.sidebar.armed_confirm {
+                        if armed.confirmable {
+                            actions.push(NodeGraphAction::ConfirmStopAll);
+                        }
+                    } else {
+                        self.sidebar.confirming_row = Some(id);
+                        actions.push(NodeGraphAction::StopAll);
+                    }
                 }
             }
             ItemEvent::Move { id, to } => {

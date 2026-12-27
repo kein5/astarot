@@ -55,6 +55,7 @@ use segal_cpui::{
 use serde_json::{Value, json};
 
 use self::stop_question::AskedIn;
+pub use self::stop_question::{CONFIRM_GUARD, CONFIRM_WINDOW};
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Block, Feature, FeatureSwitches, SwitchInputs};
@@ -3684,6 +3685,14 @@ impl SettingsApp {
                 CommandEffect::None
             }
             AppCommand::Quit => self.ask_to_quit_from_outside(),
+            AppCommand::TrayQuitConfirmed => {
+                self.stop_question = None;
+                if !self.may_leave_workflow(NodeGraphAction::Quit) {
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
+                self.finish_quit();
+                CommandEffect::Quit
+            }
             AppCommand::Restart => {
                 if !self.may_leave_workflow(NodeGraphAction::Restart) {
                     return self.apply_command(AppCommand::ShowMainWindow);

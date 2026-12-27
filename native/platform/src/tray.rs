@@ -120,6 +120,7 @@ pub struct TrayLabels {
     /// Stands over the line of the workflow, which has only the name that the user gave it.
     pub workflow: String,
     pub quit: String,
+    pub confirm_quit: String,
 }
 
 /// One line of the tray menu.
@@ -216,6 +217,7 @@ pub(crate) mod tests {
             stop_all: "Stop all".into(),
             workflow: "Workflow".into(),
             quit: "Quit".into(),
+            confirm_quit: "Confirm quit".into(),
         }
     }
 
