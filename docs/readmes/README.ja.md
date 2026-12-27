@@ -1,12 +1,8 @@
 <p align="center">
-  <img src="../brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: ノードベースの音声と翻訳">
+  <img src="../brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: ノードベースの音声と翻訳">
 </p>
 
-<h1 align="center"><a name="astarot"></a>ASTAROT</h1>
-
-<p align="center">
-  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
-</p>
+<a name="astarot"></a>
 
 <p align="center">
   <strong>音声認識、翻訳、字幕、読み上げをノードグラフで組み立てられます。</strong>
@@ -31,6 +27,10 @@
 ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ（TTS）、ボイスチェンジ（RVC）、チャット読み取り（OCR）をノードグラフで組み立てるデスクトップアプリで、プラグインで広げられます。主な用途はVRChatでのボイスチャットで、モデルは基本的にWindowsとLinuxのローカルで動きます。
 
 [VRCT](https://github.com/misyaguziya/VRCT)をもとに[kein5](https://github.com/kein5)が開発しています。**VRCTの公式版ではなく、VRCTの開発者やVRChatが承認したものでもありません。**
+
+<p align="center">
+  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
+</p>
 
 ## 使い始めるには
 
