@@ -108,7 +108,7 @@ fn handle(
             json!({"protocolVersion":VERSION,"capabilities":{"tools":{}},
                 "serverInfo":{"name":"astarot-cli","version":env!("CARGO_PKG_VERSION")}})
         }
-        "initialize" => return invalid(),
+        "initialize" => return Some(error(id.clone(), -32600, "Invalid Request")),
         _ if *phase != Phase::Ready => return Some(error(id.clone(), -32002, "Not initialized")),
         "tools/list" => json!({"tools":[
             tool(ACTIVITY,"Which ASTAROT pipelines are active, including microphone and listening ASR separately."),
@@ -142,6 +142,20 @@ fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_initialize_preserves_valid_request_ids() {
+        let mut phase = Phase::Ready;
+        for id in [json!(2), json!("retry"), json!(false)] {
+            let request = json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{
+                "protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"test","version":"1"}
+            }});
+            let reply = handle(&mut phase, request, || panic!()).unwrap();
+            assert_eq!(reply["error"]["code"], -32600);
+            assert_eq!(reply["id"], if id.is_boolean() { Value::Null } else { id });
+            assert!(phase == Phase::Ready);
+        }
+    }
 
     #[test]
     fn only_initialized_requests_reach_status() {

@@ -57,6 +57,19 @@ fn parse_json(out: &Output) -> Value {
 }
 
 #[test]
+fn live_mcp_help_excludes_json_in_both_languages() {
+    let dir = tempfile::tempdir().unwrap();
+    for (lang, warning) in [("en", "do not use --json"), ("ja", "--jsonは付けないでください")] {
+        let help = cli_env(dir.path(), &["--lang", lang, "--help"], "en_US.UTF-8");
+        let text = String::from_utf8_lossy(&help.stdout);
+        assert!(text.lines().any(|line| line.trim_start().starts_with("live mcp") && line.contains(warning)));
+        let out = cli_env(dir.path(), &["--lang", lang, "--mode", "live", "--json", "live", "mcp"], "en_US.UTF-8");
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(parse_json(&out)["error"]["code"], "Usage");
+    }
+}
+
+#[test]
 fn help_and_pre_connect_errors_localize_while_codes_and_exit_codes_stay_invariant() {
     let dir = tempfile::tempdir().unwrap();
 
