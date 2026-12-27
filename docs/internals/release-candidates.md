@@ -83,7 +83,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 3. Run "Release: Windows candidate" by hand on the same commit of `release/X.Y` to build the Windows candidate. This workflow also runs on PRs into `release/*`, but only the result of a manual run can be used for a draft.
 4. When both runs succeed, note their run IDs. Candidates are kept for 7 days.
 
-A candidate is stored only after its checks pass: on Linux, the GUI tests of the relocated archive and of the AppImage; on Windows, the check for files that must not be distributed inside the ZIP and the NSIS installer. The Linux candidate has four files: tar.gz, AppImage, deb and rpm (eight for 0.7.x, with their copies under the names used up to 0.6.x; see "Copies under the old names" below). The deb and rpm put the same files as the tar.gz under `/opt/astarot` (`tools/linux_packages.py`). They are checked by installing each with its own package manager, without recommended packages, into Ubuntu 24.04, Debian 13 and Fedora 44 containers pinned by digest (`tools/ci/check_linux_package.sh`). The check confirms that the main executable's libraries resolve, that the bundled speech engine starts and that removal leaves nothing behind. From 0.5.0 the backend is inside the main executable, and nothing else is started separately. Whether the window displays is not checked. Each candidate's `candidate-manifest.json` records the repository, commit, version, file names, sizes and SHA-256. `SHA256SUMS` lists every release file; an individual `.sha256` sidecar is kept only for Windows ZIP packages (`ASTAROT.zip`, and `VRCT-VOX.zip` while legacy copies are carried), saved as 64 ASCII characters with no newline for the NSIS installer.
+A candidate is stored only after its checks pass: on Linux, the GUI tests of the relocated archive and of the AppImage; on Windows, the check for files that must not be distributed inside the ZIP and the NSIS installer. The Linux candidate has four files: tar.gz, AppImage, deb and rpm (eight for 0.7.x, with their copies under the names used up to 0.6.x; see "Copies under the old names" below). The deb and rpm put the same files as the tar.gz under `/opt/astarot` (`tools/linux_packages.py`). They are checked by installing each with its own package manager, without recommended packages, into Ubuntu 24.04, Debian 13 and Fedora 44 containers pinned by digest (`tools/ci/check_linux_package.sh`). The check confirms that the main executable's libraries resolve, that the bundled speech engine starts and that removal leaves nothing behind. From 0.5.0 the backend is inside the main executable, and nothing else is started separately. Whether the window displays is not checked. Each candidate's `candidate-manifest.json` records the repository, commit, version, file names, sizes and SHA-256. `SHA256SUMS` lists every release file; an individual `.sha256` sidecar is kept only for Windows ZIP packages (including legacy copies), saved as 64 ASCII characters with no newline for the NSIS installer.
 
 For the Windows candidate, the build job makes `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x) and the installer. Up to 0.5 it also made a CUDA ZIP (`VRCT-VOX_cuda.zip`), but from 0.5.0 its contents were the same, so #288 dropped it ([One Windows package](../records/single-package.md)). The installer has the ZIP's SHA-256 built in (`distribution/nsis/package-hashes.nsh`, written by `tools/installer_package_hashes.py` and not committed). The installer checks a ZIP of its own version against this built-in hash. Even if both the ZIP and its `.sha256` are replaced on the release page, it does not unpack that ZIP. When `/VERSION` installs another version, and in an installer built without the hash, it checks against the `.sha256` next to the ZIP as before. When a version is installed with `/VERSION`, that version is also written as the version shown in the list of apps (`DisplayVersion` in the registry). The page that compares with an existing installation also compares against the version about to be installed, not the installer's own version. The candidate job checks that the built-in hash matches the ZIP it stores.
 
@@ -149,7 +149,7 @@ This workflow accepts only successful manual builds, and checks the source repos
 
 It makes a draft for `v<version>`. If a tag with that name already exists, it stops, even when the target commit is the same; choose a new version. A failed tag lookup stops it too, and it never overwrites an existing release or publishes on its own. For a stable release, the draft's description is made from this version's section of `CHANGELOG.md` (without the section, no draft is made). For a beta, it is made from the commits since the previous tag. The automation goes as far as making the draft and does not publish. Before publishing, check that the draft's tag name is `v<version>` and that its target commit is the commit the candidates were built from (steps in [Rewrite the tag name just before publishing](#rewrite-the-tag-name-just-before-publishing)). Publishing creates that tag, and a release tag cannot be moved afterwards. For a beta, put the notes directly in the draft. For a stable release or patch, replace the body with the notes in `docs/release-notes/<version>.md` (the format from 0.5.0 is in [release notes format](../release-notes/README.md)). For both channels, check installing on Windows, updating from an older version and uninstalling before you publish. A successful build alone does not confirm that TTS and RVC work on a real Windows PC. The steps for that check are in [Windows audio route](../../site/en/guide/windows-audio.md), [Text to speech](../../site/en/features/tts.mdx) and [Voice changer](../../site/en/features/voice-conversion.mdx).
 
-The Windows setup is copied to `ASTAROT_setup.exe` when the candidate is built. Keep the name `ASTAROT.zip`, which the installer downloads, unchanged as well. In-app updates use [the installer, AppImage and tar.gz](#updater-signatures-and-latestjson).
+Use the names from the release branch’s candidate manifest. For [0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0) they are `ASTAROT-0.11.0-windows-x64-setup.exe` and `ASTAROT-0.11.0-windows-x64.zip`. Versions 0.7 through 0.10 used `ASTAROT_setup.exe` and `ASTAROT.zip`. In-app updates use [the installer, AppImage and tar.gz](#updater-signatures-and-latestjson).
 
 ### Copies under the old names
 
@@ -178,7 +178,7 @@ So "Release: verified draft" checks the setting before anything else, and makes 
 
 ## Updater signatures and latest.json
 
-For in-app updates (#330, [App updates](../spec/external-interfaces.md#app-updates)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe`, AppImage and tar.gz verified above (not to the copies under the old names). This signature is separate from code signing. The CPUI build and the release draft job read the same public key from `native/app/updater.pub` (key ID `1178836E5C9F510B`).
+For in-app updates (#330, [App updates](../spec/external-interfaces.md#app-updates)), the job that makes the draft adds Tauri updater signatures to the Windows installer, AppImage and tar.gz verified above (not to the copies under the old names). This signature is separate from code signing. The CPUI build and the release draft job read the same public key from `native/app/updater.pub` (key ID `1178836E5C9F510B`).
 
 - In `latest.json`, `tools/updater_manifest.py` writes `windows-x86_64` and `windows-x86_64-cpui` for the installer, `linux-x86_64` and `linux-x86_64-cpui` for the AppImage and `linux-x86_64-cpui-archive` for the tar.gz. CPUI checks its own entry first, including `linux-x86_64-cpui-archive` for `LinuxArchive`. With only the legacy Tauri entry, it can announce the version but cannot install it.
 - The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `release/*` branches may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
@@ -205,16 +205,17 @@ If a primary path remains unchecked, continue the beta or explicitly exclude tha
 
 The candidate build checks the package contents (files that must not be distributed, size, SHA-256) and that the files needed in `_internal` are present (`tools/app_resources.py check`). Up to 0.4 it started the packaged Python backend with `--self-check`. From 0.5.0 the backend is inside the app's executable (`astarot.exe` from 0.7.0, `vrct-vox.exe` up to 0.6.x), so what you start and check is the app itself. The build does not check the window or anything that uses models.
 
-In the Windows packages up to 0.1.0-beta.7, local translation could never be turned on. Inside the PyInstaller archive, Transformers could not list its own folder and could not build the tokenizer. This does not happen in a development build, so the problem stayed unknown until someone started the package and pressed "Translation". A development build reads its bundled resources from `build/` in the checkout, so files missing from the package's `_internal` are likewise invisible during development. Before publishing, unpack the draft's `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x) into a working folder and start it. This leaves the installed ASTAROT untouched.
+In the Windows packages up to 0.1.0-beta.7, local translation could never be turned on. Inside the PyInstaller archive, Transformers could not list its own folder and could not build the tokenizer. This does not happen in a development build, so the problem stayed unknown until someone started the package and pressed "Translation". A development build reads its bundled resources from `build/` in the checkout, so files missing from the package's `_internal` are likewise invisible during development. Before publishing, unpack the draft's Windows ZIP into a working folder and start it. This leaves the installed ASTAROT untouched.
 
 ```powershell
 # Download the draft's package, check its SHA-256 and unpack it into a working folder
 $d = "build\release-check\<version>"
-# VRCT-VOX.zip for versions up to 0.6.x
-gh release download v<version> -R kein5/astarot -p "ASTAROT.zip" -p "ASTAROT.zip.sha256" -D "$d\dl"
-(Get-FileHash "$d\dl\ASTAROT.zip" -Algorithm SHA256).Hash.ToLower() -eq (Get-Content "$d\dl\ASTAROT.zip.sha256" -Raw).Trim()
+# Use the exact ZIP name from candidate-windows.json.
+$zip = "ASTAROT-<version>-windows-x64.zip"
+gh release download v<version> -R kein5/astarot -p "$zip" -p "$zip.sha256" -D "$d\dl"
+(Get-FileHash "$d\dl\$zip" -Algorithm SHA256).Hash.ToLower() -eq (Get-Content "$d\dl\$zip.sha256" -Raw).Trim()
 New-Item -ItemType Directory -Force "$d\app", "$d\state" | Out-Null
-tar -xf "$d\dl\ASTAROT.zip" -C "$d\app"
+tar -xf "$d\dl\$zip" -C "$d\app"
 
 $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 # vrct-vox.exe for versions up to 0.6.x
@@ -305,13 +306,13 @@ Immediately before publishing, the maintainer downloads the packages from the fi
 
 Check the files that depend on one another and record the run IDs and results.
 
-- **Windows installer and ZIP.** Match both draft files to the same `release.yml` run by SHA-256. Confirm that "Check the installer's built-in package hash" passed in that run. It compares the ZIP with `PACKAGE_SHA256` in the `package-hashes.nsh` used to compile the installer. Record the hash from the same run's `wrote package-hashes.nsh` log line and compare it with the final `ASTAROT.zip` and `ASTAROT.zip.sha256`. Generating a new include from the draft ZIP would only check the ZIP against itself.
+- **Windows installer and ZIP.** Match both draft files to the same `release.yml` run by SHA-256. Confirm that "Check the installer's built-in package hash" passed in that run. It compares the ZIP with `PACKAGE_SHA256` in the `package-hashes.nsh` used to compile the installer. Record the hash from the same run's `wrote package-hashes.nsh` log line and compare it with the hash of the final Windows ZIP and the value in its `.sha256` file. Generating a new include from the draft ZIP would only check the ZIP against itself.
 - **Candidate files.** Check every package against its entry in `SHA256SUMS-windows` or `SHA256SUMS-linux`. Keep the Linux formats from one candidate run. The deb and rpm package the same application files as the tar.gz.
 - **Updater.** Download the final [`latest.json`](#updater-signatures-and-latestjson). Check its version and each platform URL, including the CPUI entries. Verify each entry's signature against the corresponding downloaded installer, AppImage or tar.gz with `tools.updater_manifest.check_signature(path, signature, version, public_key(), require_verification=True)` from the candidate commit. Use the expected release version and the app's key.
 
 Stop if evidence is missing or any check fails. Keep the old record. Never replace a single file in the draft.
 
-1. Rebuild the affected platform's whole candidate. For a new ZIP, rerun `release.yml` to embed its hash in a new `ASTAROT_setup.exe`. If the commit changed, rebuild both platforms.
+1. Rebuild the affected platform's whole candidate. For a new ZIP, rerun `release.yml` to embed its hash in a new Windows installer. If the commit changed, rebuild both platforms.
 2. [Make a new draft](#make-the-draft) with `prepare-release.yml` and the selected run IDs at the same commit. This refreshes the manifests and checksums from the candidates, signs the installer, AppImage and tar.gz again and regenerates `latest.json`. Automatic preparation can reuse an earlier success at the same commit.
 3. Restore the notes and check the new draft ID, tag and target. Repeat the affected tests. The production installer downloads the ZIP from the published tag URL. If the draft cannot be installed through that URL, mark that test unchecked and apply the [publication criteria](#decide-whether-to-publish). A hash match alone cannot establish installation success. Record the new hashes and results and repeat all final comparisons. Record the decision and its reason before publishing. Publish only the approved draft and channel.
 
@@ -573,7 +574,7 @@ flowchart TD
 3. 「Release: Windows candidate」を`release/X.Y`の同じコミットで手動実行し、Windows候補を作ります。このワークフローは`release/*`宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
 4. 両方の実行が成功したら、run IDを控えます。候補の保存期間は7日です。
 
-Linuxでは再配置したアーカイブとAppImageのGUI試験、WindowsではZIP・NSIS内の配布禁止ファイル検査が成功した後に、候補を保存します。Linuxの候補は、tar.gz、AppImage、deb、rpmの4つです（0.7.xは、その0.6.xまでの名前の写しを合わせて8つ。下の「旧名の写し」）。debとrpmはtar.gzと同じファイルを`/opt/astarot`に入れるもので（`tools/linux_packages.py`）、ダイジェストで固定したUbuntu 24.04、Debian 13、Fedora 44のコンテナに、それぞれのパッケージマネージャーで推奨パッケージなしに入れて確かめます（`tools/ci/check_linux_package.sh`）。確かめるのは、メインの実行ファイルのライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないことです。0.5.0からバックエンドはメインの実行ファイルの中にあり、別に起動するものはありません。画面の表示は確かめません。各候補の`candidate-manifest.json`にはリポジトリ、コミット、版、ファイル名、容量、SHA-256を記録します。`SHA256SUMS`に全配布物を載せ、個別の`.sha256`ファイルはWindowsのZIP（`ASTAROT.zip`、旧名の写しがある間は`VRCT-VOX.zip`も）だけに同梱し、NSISインストーラー向けに改行なしの64 ASCII文字で保存します。
+Linuxでは再配置したアーカイブとAppImageのGUI試験、WindowsではZIP・NSIS内の配布禁止ファイル検査が成功した後に、候補を保存します。Linuxの候補は、tar.gz、AppImage、deb、rpmの4つです（0.7.xは、その0.6.xまでの名前の写しを合わせて8つ。下の「旧名の写し」）。debとrpmはtar.gzと同じファイルを`/opt/astarot`に入れるもので（`tools/linux_packages.py`）、ダイジェストで固定したUbuntu 24.04、Debian 13、Fedora 44のコンテナに、それぞれのパッケージマネージャーで推奨パッケージなしに入れて確かめます（`tools/ci/check_linux_package.sh`）。確かめるのは、メインの実行ファイルのライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないことです。0.5.0からバックエンドはメインの実行ファイルの中にあり、別に起動するものはありません。画面の表示は確かめません。各候補の`candidate-manifest.json`にはリポジトリ、コミット、版、ファイル名、容量、SHA-256を記録します。`SHA256SUMS`に全配布物を載せ、個別の`.sha256`ファイルはWindowsのZIP（旧名の写しを含む）だけに同梱し、NSISインストーラー向けに改行なしの64 ASCII文字で保存します。
 
 Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラーを作ります（0.6.xまでは`VRCT-VOX.zip`）。0.5まではCUDA版のZIP（`VRCT-VOX_cuda.zip`）も作っていましたが、0.5.0から中身が同じだったので、#288でやめました（[Windowsの配布物の一本化](../records/single-package.md)）。インストーラーにはZIPのSHA-256を組み込みます（`tools/installer_package_hashes.py`が書く`distribution/nsis/package-hashes.nsh`。コミットしません）。インストーラーは自分と同じ版のZIPを、この組み込みのハッシュで照合します。リリースのページでZIPと`.sha256`を一緒に差し替えられても、そのZIPは展開しません。`/VERSION`で別の版を入れるときと、ハッシュを組み込まずに作ったインストーラーでは、従来どおりZIPの隣の`.sha256`で照合します。`/VERSION`で入れたときは、アプリの一覧に出す版（レジストリの`DisplayVersion`）にもその版を書きます。既存のインストールと比べるページも、インストーラー自身の版ではなく、これから入れる版で比べます。候補のジョブは、組み込んだハッシュと保存するZIPが一致するかを確かめます。
 
@@ -639,7 +640,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 作成するのは`v<version>`の下書きです。既存の同名タグがある場合は、対象コミットが同じでも停止します。新しい版を選んでください。タグ照会の失敗も続行せず、既存リリースの上書きや自動公開は行いません。下書きの説明は、正式版なら`CHANGELOG.md`のこの版の節から作ります（節がなければ下書きを作りません）。ベータ版なら前のタグからのコミットから作ります。自動の処理は下書きを作るところまでで、公開はしません。公開する前に、下書きのタグ名が`v<version>`であることと、対象のコミットが候補を作ったコミットであることを確かめます（手順は[公開の直前にタグ名を書き直す](#公開の直前にタグ名を書き直す)）。公開するとそのタグができ、リリースのタグはあとから動かせません。ベータ版は下書きに直接ノートを書きます。正式版とパッチ版は本文を`docs/release-notes/<version>.md`のノート（0.5.0からの書式は[リリースノートの書式](../release-notes/README.md)）に差し替えます。どちらのチャンネルでもWindowsのインストール・旧版からの更新・アンインストールを確認してから公開してください。ビルド成功だけではWindowsのTTS/RVC実機動作まで確認したことになりません。確認の手順は[Windowsの音声経路](../../site/ja/guide/windows-audio.md)、[テキスト読み上げ](../../site/ja/features/tts.mdx)、[ボイスチェンジャー](../../site/ja/features/voice-conversion.mdx)にあります。
 
-Windowsのsetupは、候補を作る際に`ASTAROT_setup.exe`へコピーします。インストーラーが取得する`ASTAROT.zip`の名前も維持してください。アプリ内の更新には[インストーラー、AppImage、tar.gz](#updaterの署名とlatestjson)を使います。
+Windowsのファイル名はリリースブランチの候補のマニフェストで確認します。[0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0)では`ASTAROT-0.11.0-windows-x64-setup.exe`と`ASTAROT-0.11.0-windows-x64.zip`です。0.7から0.10までは`ASTAROT_setup.exe`と`ASTAROT.zip`でした。アプリ内の更新には[インストーラー、AppImage、tar.gz](#updaterの署名とlatestjson)を使います。
 
 ### 旧名の写し
 
@@ -668,7 +669,7 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 ## updaterの署名とlatest.json
 
-アプリ内の更新（#330、[アプリの更新](../spec/external-interfaces.md#アプリの更新)）のために、下書きを作るジョブは、上で検証した`ASTAROT_setup.exe`、AppImage、tar.gzに、Tauriのupdaterの署名を付けます（旧名の写しには付けません）。この署名はコードサイニングとは別です。CPUI版のビルドとリリースの下書きを作るジョブは、同じ公開鍵を`native/app/updater.pub`から読みます（鍵ID `1178836E5C9F510B`）。
+アプリ内の更新（#330、[アプリの更新](../spec/external-interfaces.md#アプリの更新)）のために、下書きを作るジョブは、上で検証したWindowsのインストーラー、AppImage、tar.gzに、Tauriのupdaterの署名を付けます（旧名の写しには付けません）。この署名はコードサイニングとは別です。CPUI版のビルドとリリースの下書きを作るジョブは、同じ公開鍵を`native/app/updater.pub`から読みます（鍵ID `1178836E5C9F510B`）。
 
 - `tools/updater_manifest.py`はインストーラー用の`windows-x86_64`と`windows-x86_64-cpui`、AppImage用の`linux-x86_64`と`linux-x86_64-cpui`、tar.gz用の`linux-x86_64-cpui-archive`を`latest.json`に書き出します。CPUI版は専用の項目を先に調べます。`LinuxArchive`では`linux-x86_64-cpui-archive`を使います。従来のTauri用の項目しかない場合は、新しい版を通知できますがインストールはできません。
 - 秘密鍵は、`release/*`ブランチだけが使えるenvironment`release`のSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは同じ場所の`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
@@ -695,16 +696,17 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 候補のビルドはパッケージの中身（配布してはいけないファイル、容量、SHA-256）と、`_internal`に必要なファイルがそろっていること（`tools/app_resources.py check`）を検査します。0.4までは、パッケージしたPythonのバックエンドを`--self-check`で起動していました。0.5.0からバックエンドはアプリの実行ファイル（0.7.0から`astarot.exe`、0.6.xまでは`vrct-vox.exe`）の中にあるので、起動して確かめるのはアプリそのものです。画面と、モデルを使う動作はビルドでは確かめません。
 
-0.1.0-beta.7までのWindowsのパッケージでは、ローカル翻訳を一度もオンにできませんでした。PyInstallerのアーカイブの中ではTransformersが自分のフォルダーの一覧を読めず、tokenizerを組み立てられなかったためです。開発用のビルドでは起きないので、パッケージを起動して「翻訳」を押すまで分かりませんでした。開発用のビルドは同梱の資源をチェックアウトの`build/`から読むので、パッケージの`_internal`の不足も同じく開発中には見えません。公開の前に、下書きの`ASTAROT.zip`（0.6.xまでは`VRCT-VOX.zip`）を作業用のフォルダーへ展開して起動してください。インストール済みのASTAROTには触れません。
+0.1.0-beta.7までのWindowsのパッケージでは、ローカル翻訳を一度もオンにできませんでした。PyInstallerのアーカイブの中ではTransformersが自分のフォルダーの一覧を読めず、tokenizerを組み立てられなかったためです。開発用のビルドでは起きないので、パッケージを起動して「翻訳」を押すまで分かりませんでした。開発用のビルドは同梱の資源をチェックアウトの`build/`から読むので、パッケージの`_internal`の不足も同じく開発中には見えません。公開の前に、下書きのWindowsのZIPを作業用のフォルダーへ展開して起動してください。インストール済みのASTAROTには触れません。
 
 ```powershell
 # 下書きのパッケージを取得し、SHA-256を確かめて、作業用のフォルダーへ展開する
 $d = "build\release-check\<version>"
-# 0.6.xまでの版はVRCT-VOX.zip
-gh release download v<version> -R kein5/astarot -p "ASTAROT.zip" -p "ASTAROT.zip.sha256" -D "$d\dl"
-(Get-FileHash "$d\dl\ASTAROT.zip" -Algorithm SHA256).Hash.ToLower() -eq (Get-Content "$d\dl\ASTAROT.zip.sha256" -Raw).Trim()
+# candidate-windows.jsonのZIP名を使います。
+$zip = "ASTAROT-<version>-windows-x64.zip"
+gh release download v<version> -R kein5/astarot -p "$zip" -p "$zip.sha256" -D "$d\dl"
+(Get-FileHash "$d\dl\$zip" -Algorithm SHA256).Hash.ToLower() -eq (Get-Content "$d\dl\$zip.sha256" -Raw).Trim()
 New-Item -ItemType Directory -Force "$d\app", "$d\state" | Out-Null
-tar -xf "$d\dl\ASTAROT.zip" -C "$d\app"
+tar -xf "$d\dl\$zip" -C "$d\app"
 
 $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 # 0.6.xまでの版はvrct-vox.exe
@@ -795,13 +797,13 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 関連するファイルを組み合わせて確かめ、ワークフローの実行IDと結果を記録します。
 
-- **WindowsのインストーラーとZIP**　下書きの両ファイルのSHA-256が、同じ`release.yml`の実行で作った候補と一致することを確かめます。その実行の「Check the installer's built-in package hash」が成功したことも確かめます。この手順では、インストーラーのビルドに使った`package-hashes.nsh`の`PACKAGE_SHA256`とZIPを照合します。同じ実行のログの`wrote package-hashes.nsh`に続く値を記録し、最終の`ASTAROT.zip`の実測値と`ASTAROT.zip.sha256`の値に照らし合わせます。下書きのZIPから照合用のファイルを作り直すと、ZIPをそれ自身と比べるだけになります。
+- **WindowsのインストーラーとZIP**　下書きの両ファイルのSHA-256が、同じ`release.yml`の実行で作った候補と一致することを確かめます。その実行の「Check the installer's built-in package hash」が成功したことも確かめます。この手順では、インストーラーのビルドに使った`package-hashes.nsh`の`PACKAGE_SHA256`とZIPを照合します。同じ実行のログの`wrote package-hashes.nsh`に続く値を記録し、最終のWindowsのZIPの実測値と付属の`.sha256`の値に照らし合わせます。下書きのZIPから照合用のファイルを作り直すと、ZIPをそれ自身と比べるだけになります。
 - **配布候補**　すべての配布物を`SHA256SUMS-windows`か`SHA256SUMS-linux`の該当する行と照合します。Linuxの各形式は同じ実行で作った候補を使います。debとrpmにはtar.gzと同じアプリのファイルが入ります。
 - **アプリ内の更新**　最終の[`latest.json`](#updaterの署名とlatestjson)をダウンロードします。版と、CPUIを含む各環境のURLを確かめます。候補のコミットの`tools.updater_manifest.check_signature(path, signature, version, public_key(), require_verification=True)`で、各項目の署名をダウンロードしたインストーラー、AppImage、tar.gzの該当するファイルと照合します。公開する版とアプリの公開鍵を使います。
 
 根拠が足りない場合や照合に失敗した場合は公開を止め、前の記録を残します。下書きのファイルを単独で差し替えないでください。
 
-1. 影響を受けるOSの候補を一式作り直します。ZIPを差し替えるときは`release.yml`を再実行し、新しいZIPのハッシュを組み込んだ`ASTAROT_setup.exe`を作ります。コミットが変わったら両OSの候補を作り直します。
+1. 影響を受けるOSの候補を一式作り直します。ZIPを差し替えるときは`release.yml`を再実行し、新しいZIPのハッシュを組み込んだWindowsのインストーラーを作ります。コミットが変わったら両OSの候補を作り直します。
 2. 同じコミットで作った候補の実行IDを指定し、`prepare-release.yml`で[下書きを作り直します](#下書きを作る)。新しい候補のマニフェストとチェックサムを使い、インストーラー、AppImage、tar.gzに署名し直して`latest.json`を再生成します。自動作成では同じコミットで成功した過去の実行を再利用することがあります。
 3. リリースノートを反映し直し、新しい下書きのID、タグ名、対象コミットを確かめます。影響する試験をやり直します。配布用インストーラーは公開タグのURLからZIPを取得します。そのURLから下書きの版をインストールできなければ、その項目は未確認として[公開の条件](#公開の条件)に従います。ハッシュの一致だけでインストールを合格にできません。新しいハッシュと結果を記録し、公開直前の照合をすべてやり直します。公開前に判断と理由を記録します。承認した下書きだけを承認したチャンネルで公開します。
 
