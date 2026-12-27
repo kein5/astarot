@@ -7,7 +7,7 @@ use astarot_core::controller::messages::plan::free_graph::{
     category_for_kind, is_server_kind, ports_for_kind, ports_for_plugin_role, requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::runtimes::{self, RECOGNITION, Runtime, SPEECH};
-use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag};
+use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag, PluginCapability};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::speech_servers;
 use astarot_i18n::tr;
@@ -651,13 +651,15 @@ pub fn plugin_node_display_name(manifest: &Manifest, declared_node: Option<&str>
     } else {
         manifest.id.clone()
     };
-    let is_sink = declared_node
+    let role = declared_node
         .and_then(|id| manifest.declared_node(id))
-        .is_some_and(|node| node.is_sink());
-    if is_sink {
-        tr!(ng::runtime::PLUGIN_TEXT_SINK, name = name.as_str()).to_string()
-    } else {
-        tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string()
+        .and_then(|node| node.plugin_role());
+    match role {
+        Some("sink") => tr!(ng::runtime::PLUGIN_TEXT_SINK, name = name.as_str()).to_string(),
+        Some("input") => tr!(ng::runtime::PLUGIN_TEXT_INPUT, name = name.as_str()).to_string(),
+        Some("event_source") => tr!(ng::runtime::PLUGIN_EVENT_SOURCE, name = name.as_str()).to_string(),
+        Some("event_sink") => tr!(ng::runtime::PLUGIN_EVENT_SINK, name = name.as_str()).to_string(),
+        _ => tr!(ng::runtime::PLUGIN_TEXT_TRANSFORM, name = name.as_str()).to_string(),
     }
 }
 
@@ -782,7 +784,7 @@ impl AddNodeDialog {
             .collect();
 
         let plugin_tiles_exist = self.plugins.iter().any(|entry| {
-            entry.manifest.protocol == 1 || ((entry.manifest.protocol == 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty())
+            entry.manifest.protocol == 1 || ((entry.manifest.protocol >= 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty())
         });
 
         let mut entries: Vec<CatalogEntry> = self
@@ -798,57 +800,56 @@ impl AddNodeDialog {
             })
             .collect();
 
-        {
-            let plugin_aliases = alias_words("core.plugin");
-            let plugin_kind_name = display_kind_name("core.plugin");
-            let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
-                if let AddDialogMode::LinkRelease(filter) = mode {
-                    let role = declared_node.as_deref().and_then(|id| entry.manifest.declared_node(id)).and_then(|d| d.plugin_role());
-                    let (inputs, outputs) = ports_for_plugin_role(role);
-                    let targets = match filter.dragged_from {
-                        PortDirection::Out => inputs,
-                        PortDirection::In => outputs,
-                    };
-                    if !targets.iter().any(|p| p.kind == filter.port_kind) { return; }
+        let plugin_aliases = alias_words("core.plugin");
+        let plugin_kind_name = display_kind_name("core.plugin");
+        let mut push_plugin = |entry: &Entry, declared_node: Option<String>, role: Option<&str>| {
+            if let AddDialogMode::LinkRelease(filter) = mode {
+                let (in_ports, out_ports) = ports_for_plugin_role(role);
+                let target_ports = match filter.dragged_from {
+                    PortDirection::Out => in_ports,
+                    PortDirection::In => out_ports,
+                };
+                if !target_ports.iter().any(|p| p.kind == filter.port_kind) {
+                    return;
                 }
-                let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
-                let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
-                let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
-                if !tokens.is_empty() {
-                    let blob = normalize_search(&format!(
-                        "core.plugin {} {} {} {} {} {} {}",
-                        entry.manifest.id,
-                        declared_node.as_deref().unwrap_or(""),
-                        title,
-                        description,
-                        category_label(category),
-                        plugin_kind_name,
-                        plugin_aliases,
-                    ));
-                    if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
-                        return;
-                    }
-                }
-                entries.push(CatalogEntry {
-                    kind: "core.plugin".to_owned(),
+            }
+            let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
+            let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
+            let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
+            if !tokens.is_empty() {
+                let blob = normalize_search(&format!(
+                    "core.plugin {} {} {} {} {} {} {}",
+                    entry.manifest.id,
+                    declared_node.as_deref().unwrap_or(""),
                     title,
                     description,
-                    category,
-                    plugin: Some(PluginNodeChoice {
-                        entry: entry.clone(),
-                        declared_node,
-                    }),
-                });
-            };
-
-            for entry in &self.plugins {
-                if (entry.manifest.protocol == 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty() {
-                    for node in &entry.manifest.nodes {
-                        push_plugin(entry, Some(node.id.clone()));
-                    }
-                } else if entry.manifest.protocol == 1 {
-                    push_plugin(entry, None);
+                    category_label(category),
+                    plugin_kind_name,
+                    plugin_aliases,
+                ));
+                if !tokens.iter().all(|tok| blob.contains(tok.as_str())) {
+                    return;
                 }
+            }
+            entries.push(CatalogEntry {
+                kind: "core.plugin".to_owned(),
+                title,
+                description,
+                category,
+                plugin: Some(PluginNodeChoice {
+                    entry: entry.clone(),
+                    declared_node,
+                }),
+            });
+        };
+
+        for entry in &self.plugins {
+            if (entry.manifest.protocol >= 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty() {
+                for node in &entry.manifest.nodes {
+                    push_plugin(entry, Some(node.id.clone()), node.plugin_role());
+                }
+            } else if entry.manifest.protocol == 1 {
+                push_plugin(entry, None, None);
             }
         }
 
@@ -866,8 +867,10 @@ impl AddNodeDialog {
             AddDialogMode::LinkRelease(f) => match (f.dragged_from, f.port_kind) {
                 (PortDirection::Out, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_IN.to_string(),
                 (PortDirection::In, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_OUT.to_string(),
-                (PortDirection::Out, _) => ng::stage2::LINK_RELEASE_TEXT_IN.to_string(),
-                (PortDirection::In, _) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
+                (PortDirection::Out, PortKind::Event) => ng::stage2::LINK_RELEASE_EVENT_IN.to_string(),
+                (PortDirection::In, PortKind::Event) => ng::stage2::LINK_RELEASE_EVENT_OUT.to_string(),
+                (PortDirection::Out, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_IN.to_string(),
+                (PortDirection::In, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
             },
         };
         let matching = self.filtered_entries();
@@ -1071,6 +1074,108 @@ impl PluginConsent {
     }
 }
 
+/// Short localized label for one Stage 4 capability (ADR-034, Decision 10).
+fn plugin_capability_name(cap: PluginCapability) -> String {
+    match cap {
+        PluginCapability::Resident => ng::stage2::PLUGIN_CAP_RESIDENT_NAME,
+        PluginCapability::Input => ng::stage2::PLUGIN_CAP_INPUT_NAME,
+        PluginCapability::Event => ng::stage2::PLUGIN_CAP_EVENT_NAME,
+        PluginCapability::Actions => ng::stage2::PLUGIN_CAP_ACTIONS_NAME,
+        PluginCapability::Network => ng::stage2::PLUGIN_CAP_NETWORK_NAME,
+        other => return other.as_str().to_owned(),
+    }.to_string()
+}
+
+/// Consent checkbox text for one Stage 4 capability (ADR-034, Decision 10).
+pub fn plugin_capability_check(cap: PluginCapability) -> astarot_i18n::Key {
+    match cap {
+        PluginCapability::Resident => ng::stage2::PLUGIN_CAP_RESIDENT_CHECK,
+        PluginCapability::Input => ng::stage2::PLUGIN_CAP_INPUT_CHECK,
+        PluginCapability::Event => ng::stage2::PLUGIN_CAP_EVENT_CHECK,
+        PluginCapability::Actions => ng::stage2::PLUGIN_CAP_ACTIONS_CHECK,
+        PluginCapability::Network => ng::stage2::PLUGIN_CAP_NETWORK_CHECK,
+        PluginCapability::Gpu => ng::stage2::PLUGIN_GRANT_GPU,
+        PluginCapability::Synthesis => ng::stage2::PLUGIN_GRANT_SYNTHESIS,
+        PluginCapability::PostSpeech => ng::stage2::PLUGIN_GRANT_POST_SPEECH,
+        PluginCapability::LiveVoice => ng::stage2::PLUGIN_GRANT_LIVE_VOICE,
+        PluginCapability::WindowRegion => ng::stage2::PLUGIN_GRANT_WINDOW_REGION,
+        PluginCapability::AudioAi => ng::stage2::PLUGIN_GRANT_AUDIO_AI,
+    }
+}
+
+/// Comma-separated localized capability summary for a plugin manifest, or `None` if empty.
+pub fn plugin_declared_capabilities_line(manifest: &Manifest) -> Option<String> {
+    let caps = manifest.required_capabilities();
+    if manifest.kind == "media" || caps.is_empty() {
+        return None;
+    }
+    let labels: Vec<String> = caps
+        .iter()
+        .map(|cap| format!("{} ({})", plugin_capability_name(*cap), cap.as_str()))
+        .collect();
+    Some(labels.join(" · "))
+}
+
+/// Formatted lines for declared Stage 4 actions (including VR menu badge and description).
+pub fn plugin_declared_action_lines(manifest: &Manifest) -> Vec<String> {
+    if manifest.actions.is_empty() {
+        return Vec::new();
+    }
+    let vr_badge = ng::stage2::PLUGIN_VR_MENU_BADGE.to_string();
+    manifest
+        .actions
+        .iter()
+        .map(|act| {
+            let desc = act.description.trim();
+            match (act.vr_menu, desc.is_empty()) {
+                (true, true) => format!("{} [{}]", act.label, vr_badge),
+                (true, false) => format!("{} [{}] — {desc}", act.label, vr_badge),
+                (false, true) => act.label.clone(),
+                (false, false) => format!("{} — {desc}", act.label),
+            }
+        })
+        .collect()
+}
+
+fn consent_info_card(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    heading: astarot_i18n::Key,
+    key_prefix: &'static str,
+    lines: &[String],
+    mono: bool,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    ui.column()
+        .w_fill()
+        .bg(theme.palette.surface)
+        .rounded(theme.radii.control)
+        .border(1.0, theme.palette.border)
+        .p(theme.spacing.small)
+        .gap(theme.spacing.xsmall)
+        .children(|ui| {
+            ui.text(heading)
+                .w_fill()
+                .text_size(theme.typography.description)
+                .font_weight(FontWeight::SEMIBOLD);
+            for (idx, line) in lines.iter().enumerate() {
+                ui.key((key_prefix, idx), |ui| {
+                    let mut text = ui
+                        .text(line)
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                    if mono {
+                        text = text.mono();
+                    }
+                    let _ = text;
+                });
+            }
+        });
+}
+
 /// The node names and functional types that a plugin declares, for the registration consent modal
 /// (Decision 3) and the Plugins settings page.
 pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
@@ -1079,7 +1184,10 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
     if manifest.kind == "media" {
         return manifest.nodes.iter().map(|n| (n.name.clone(), n.kind.clone())).collect();
     }
-    if manifest.protocol == 2 && !manifest.nodes.is_empty() {
+    let input_label = ng::stage2::PLUGIN_KIND_TEXT_INPUT.to_string();
+    let event_source_label = ng::stage2::PLUGIN_KIND_EVENT_SOURCE.to_string();
+    let event_sink_label = ng::stage2::PLUGIN_KIND_EVENT_SINK.to_string();
+    if manifest.protocol >= 2 && !manifest.nodes.is_empty() {
         manifest
             .nodes
             .iter()
@@ -1089,10 +1197,12 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
                 } else {
                     node.name.clone()
                 };
-                let label = if node.is_sink() {
-                    sink_label.clone()
-                } else {
-                    transform_label.clone()
+                let label = match node.plugin_role() {
+                    Some("sink") => sink_label.clone(),
+                    Some("input") => input_label.clone(),
+                    Some("event_source") => event_source_label.clone(),
+                    Some("event_sink") => event_sink_label.clone(),
+                    _ => transform_label.clone(),
                 };
                 (name, label)
             })
@@ -1107,8 +1217,9 @@ pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> 
     }
 }
 
-/// Renders the body of the plugin permission dialog: program metadata, declared nodes list,
-/// four checkboxes, trust warning and Don't allow / Allow buttons.
+/// Renders the body of the plugin permission dialog: program metadata, declared nodes,
+/// declared capabilities/actions, base + capability checkboxes, trust warning and
+/// Don't allow / Allow buttons.
 /// Returns `Some(true)` on Allow, `Some(false)` on Don't allow, or `None` while open.
 pub fn show_plugin_consent_body(
     ui: &mut Ui<'_>,
@@ -1131,90 +1242,7 @@ pub fn show_plugin_consent_body(
         );
     }
     let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
-    let mut lines = vec![
-        format!("{} {} · {}", info.id, info.version, info.license),
-        info.program.clone(),
-        format!("SHA-256   {first}"),
-        rest.to_owned(),
-    ];
-    if let PluginConsent::Register { program, .. } = plugin
-        && let Some(archive_sha) = &program.archive_sha256
-    {
-        let (a_first, a_rest) = archive_sha
-            .split_at_checked(32)
-            .unwrap_or((archive_sha.as_str(), ""));
-        lines.push(format!(
-            "{}   {a_first}",
-            ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL
-        ));
-        lines.push(a_rest.to_owned());
-    }
-    for line in lines {
-        ui.text(&line).w_fill().text_size(theme.typography.description);
-    }
-
-    // Declared nodes and functional types (Decision 3).
-    let declared = plugin_declared_node_lines(info);
-    ui.column()
-        .w_fill()
-        .bg(theme.palette.surface)
-        .rounded(theme.radii.control)
-        .border(1.0, theme.palette.border)
-        .p(theme.spacing.small)
-        .gap(theme.spacing.xsmall)
-        .children(|ui| {
-            ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
-                .w_fill()
-                .text_size(theme.typography.description)
-                .font_weight(FontWeight::SEMIBOLD);
-            for (idx, (name, kind)) in declared.iter().enumerate() {
-                ui.key(("plugin-consent-node", idx), |ui| {
-                    let param_count = info
-                        .nodes
-                        .get(idx)
-                        .map_or(0, |n| n.params.len());
-                    let summary = if param_count > 0 {
-                        format!(
-                            "{name} · {kind} · {}",
-                            tr!(ng::stage2::PLUGIN_DECLARED_PARAMS_COUNT, count = param_count)
-                        )
-                    } else {
-                        format!("{name} · {kind}")
-                    };
-                    ui.text(&summary)
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
-                });
-            }
-        });
-
-    if !info.files.is_empty() {
-        ui.column()
-            .w_fill()
-            .bg(theme.palette.surface)
-            .rounded(theme.radii.control)
-            .border(1.0, theme.palette.border)
-            .p(theme.spacing.small)
-            .gap(theme.spacing.xsmall)
-            .children(|ui| {
-                ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
-                    .w_fill()
-                    .text_size(theme.typography.description)
-                    .font_weight(FontWeight::SEMIBOLD);
-                for (idx, file) in info.files.iter().enumerate() {
-                    ui.key(("plugin-consent-file", idx), |ui| {
-                        let short = &file.sha256[..file.sha256.len().min(12)];
-                        ui.text(&format!("{} · {short}…", file.path))
-                            .w_fill()
-                            .mono()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
-                    });
-                }
-            });
-    }
-
+    let capabilities = info.required_capabilities();
     let mut items = vec![
         ng::stage2::PLUGIN_DATA.to_string(),
         ng::stage2::PLUGIN_RIGHTS.to_string(),
@@ -1236,25 +1264,95 @@ pub fn show_plugin_consent_body(
             _ => continue,
             });
         }
+    } else {
+        items.extend(capabilities.iter().map(|cap| plugin_capability_check(*cap).to_string()));
     }
     checks.resize(items.len(), false);
-    ui.column()
-        .w_fill()
-        .bg(theme.palette.surface)
-        .rounded(theme.radii.control)
-        .border(1.0, theme.palette.border)
-        .p(theme.spacing.small)
-        .gap(theme.spacing.small)
-        .children(|ui| {
-            for (i, label) in items.iter().enumerate() {
-                ui.key(("ng-consent-check", i), |ui| {
-                    let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
-                    if let Some(stops) = stops.as_deref_mut() {
-                        stops.add(&resp);
+
+    // Keep the trust warning and Allow / Don't allow buttons pinned below the scrollable details so
+    // capability-rich protocol v3 manifests never push the action buttons off-screen.
+    let body_max_h = (ui.window_size().1 - 240.0).max(200.0);
+    ui.scroll().w_fill().max_h(body_max_h).children(|ui| {
+        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+            let mut lines = vec![
+                format!(
+                    "{} {} · {} · {}",
+                    info.id,
+                    info.version,
+                    info.license,
+                    tr!(ng::stage2::PLUGIN_PROTOCOL_LABEL, version = info.protocol)
+                ),
+                info.program.clone(),
+                format!("SHA-256   {first}"),
+                rest.to_owned(),
+            ];
+            if let PluginConsent::Register { program, .. } = plugin
+                && let Some(archive_sha) = &program.archive_sha256
+            {
+                let (a_first, a_rest) = archive_sha
+                    .split_at_checked(32)
+                    .unwrap_or((archive_sha.as_str(), ""));
+                lines.push(format!(
+                    "{}   {a_first}",
+                    ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL
+                ));
+                lines.push(a_rest.to_owned());
+            }
+            for line in lines {
+                ui.text(&line).w_fill().text_size(theme.typography.description);
+            }
+
+            // Declared nodes, capabilities, actions and bundled files (Decision 3 & Decision 10).
+            let node_lines: Vec<String> = plugin_declared_node_lines(info)
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (name, kind))| {
+                    let count = info.nodes.get(idx).map_or(0, |node| node.params.len());
+                    if count > 0 {
+                        format!("{name} · {kind} · {}", tr!(ng::stage2::PLUGIN_DECLARED_PARAMS_COUNT, count = count))
+                    } else {
+                        format!("{name} · {kind}")
+                    }
+                })
+                .collect();
+            consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_NODES, "plugin-consent-node", &node_lines, false);
+
+            if let Some(cap_line) = plugin_declared_capabilities_line(info) {
+                consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_CAPABILITIES, "plugin-consent-cap", &[cap_line], false);
+            }
+
+            let action_lines = plugin_declared_action_lines(info);
+            consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_ACTIONS, "plugin-consent-action", &action_lines, false);
+
+            let file_lines: Vec<String> = info
+                .files
+                .iter()
+                .map(|file| {
+                    let short = &file.sha256[..file.sha256.len().min(12)];
+                    format!("{} · {short}…", file.path)
+                })
+                .collect();
+            consent_info_card(ui, theme, ng::stage2::PLUGIN_BUNDLED_FILES, "plugin-consent-file", &file_lines, true);
+
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    for (i, label) in items.iter().enumerate() {
+                        ui.key(("ng-consent-check", i), |ui| {
+                            let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
+                            if let Some(stops) = stops.as_deref_mut() {
+                                stops.add(&resp);
+                            }
+                        });
                     }
                 });
-            }
         });
+    });
 
     status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
 
@@ -2315,5 +2413,125 @@ mod tests {
             (ng::settings::value::MODEL, "Irodori-TTS-v5-Small-PDD-4step-Q8_0".into()),
             (ng::settings::value::PROCESSOR, "CPU".into()),
         ]);
+    }
+
+    #[test]
+    fn add_node_dialog_filters_v3_plugin_roles_for_text_and_event_link_release() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "0.11.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        let link = crate::core_link::CoreLink::start(options, crate::core_link::Hooks::default());
+        let core = link.backend().core();
+
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "s4.exe" } else { "s4" };
+        let manifest = json!({
+            "id": "org.example.stage4roles",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 3,
+            "kind": "text.input",
+            "capabilities": ["resident", "input", "event"],
+            "nodes": [
+                {"id": "inp", "name": "Feed In", "category": "input", "kind": "text.input"},
+                {"id": "snk", "name": "Log Out", "category": "sink", "kind": "text.sink"},
+                {"id": "esrc", "name": "Emit Ev", "category": "extension", "kind": "event.source"},
+                {"id": "esnk", "name": "Recv Ev", "category": "extension", "kind": "event.sink", "events": ["speech.start"]}
+            ]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(src.path().join(prog), b"#!/bin/sh\nexit 0\n").unwrap();
+        let candidate = Candidate::read(src.path()).unwrap();
+        let caps = candidate.manifest.required_capabilities();
+        let v3 = core.install_plugin_with_consent(&candidate, None, &caps).unwrap().entry;
+
+        let mut dialog = AddNodeDialog {
+            plugins: vec![v3],
+            ..AddNodeDialog::default()
+        };
+        dialog.open(AddDialogMode::Palette);
+        let all: Vec<_> = dialog.filtered_entries().into_iter().filter(|e| e.plugin.is_some()).collect();
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0].category, NodeCategory::Input);
+        assert_eq!(all[0].title, "Text input (Feed In)");
+        assert_eq!(all[1].category, NodeCategory::Output);
+        assert_eq!(all[1].title, "Output sink (Log Out)");
+        assert_eq!(all[2].title, "Event source (Emit Ev)");
+        assert_eq!(all[3].title, "Event receiver (Recv Ev)");
+
+        // Dragging from a Text output should match text.sink (has Text in), NOT text.input.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "in.chat".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Text,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["snk".to_owned()]);
+
+        // Dragging from a Text input should match text.input (has Text out), NOT text.sink.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "out.caption".into(),
+            from_port: "text".into(),
+            dragged_from: PortDirection::In,
+            port_kind: PortKind::Text,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["inp".to_owned()]);
+
+        // Dragging from an Event output should match event.sink only.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "p.src".into(),
+            from_port: "event".into(),
+            dragged_from: PortDirection::Out,
+            port_kind: PortKind::Event,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["esnk".to_owned()]);
+
+        // Dragging from an Event input should match event.source only.
+        dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
+            from_node: "p.snk".into(),
+            from_port: "event".into(),
+            dragged_from: PortDirection::In,
+            port_kind: PortKind::Event,
+            drop_graph_xy: [200, 200],
+        }));
+        let ids: Vec<_> = dialog
+            .filtered_entries()
+            .into_iter()
+            .filter_map(|e| e.plugin.and_then(|p| p.declared_node))
+            .collect();
+        assert_eq!(ids, vec!["esrc".to_owned()]);
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }

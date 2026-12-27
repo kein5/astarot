@@ -118,7 +118,8 @@ pub fn node_card_size(kind: &str) -> (f32, f32) {
 
 /// The card of `node` in graph space, `taller` px higher for its settings.
 fn card_rect(node: &GraphNode, taller: f32) -> Rect {
-    let height = node_card_size(&node.kind).1 + taller;
+    let (in_ports, out_ports) = ports_for_node(node);
+    let height = card_height(in_ports.len(), out_ports.len()) + taller;
     Rect::new(node.xy[0] as f32, node.xy[1] as f32, node.card_width() as f32, height)
 }
 
