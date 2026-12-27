@@ -12,7 +12,7 @@ name = "astarot_vr_overlay"
 [dependencies]
 # The names the app goes by outside its code (ADR-014): SteamVR's manifest and the executable.
 astarot-app-identity = { path = "../app-identity" }
-ab_glyph = "=0.2.32"
+ab_glyph = "=0.2.33"
 serde_json = { workspace = true }
 unicode-segmentation.workspace = true
 # The process's one OpenVR connection, shared with the OCR capture. openvr_api is loaded

@@ -14,9 +14,9 @@ astarot-net-transport = { path = "../net-transport" }
 if-addrs = "=0.16.0"
 rustls = { workspace = true, features = ["ring", "std", "tls12", "logging"] }
 serde_json = { workspace = true }
-socket2 = { version = "=0.6.5", features = ["all"] }
+socket2 = { version = "=0.6.7", features = ["all"] }
 subtle = "=2.6.1"
-tokio = { version = "=1.54.1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+tokio = { version = "=1.54.2", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
@@ -37,4 +37,4 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 rcgen = { workspace = true, features = ["ring", "pem"] }
-tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
+tokio = { version = "=1.54.2", features = ["rt-multi-thread"] }
