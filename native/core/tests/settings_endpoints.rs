@@ -233,11 +233,11 @@ fn the_overlay_objects_are_answered_and_saved_field_by_field() {
     });
     let kept = r#"{"x_pos":1.0,"y_pos":-0.5,"z_pos":0.25,"x_rotation":10.0,"y_rotation":20.5,"z_rotation":5.0,"display_duration":7,"fadeout_duration":0,"opacity":0.5,"ui_scaling":0.75,"tracker":"RightHand"}"#;
     assert_eq!(send(small, wrong), taken(kept));
-    // The whole numbers have no range, and a number above the signed 64-bit range stays as it came.
+    // A negative duration keeps its previous value. The full unsigned range is valid.
     let mut whole: Value = serde_json::from_str(kept).unwrap();
     whole["display_duration"] = json!(-1);
     whole["fadeout_duration"] = json!(u64::MAX);
-    let small_saved = r#"{"x_pos":1.0,"y_pos":-0.5,"z_pos":0.25,"x_rotation":10.0,"y_rotation":20.5,"z_rotation":5.0,"display_duration":-1,"fadeout_duration":18446744073709551615,"opacity":0.5,"ui_scaling":0.75,"tracker":"RightHand"}"#;
+    let small_saved = r#"{"x_pos":1.0,"y_pos":-0.5,"z_pos":0.25,"x_rotation":10.0,"y_rotation":20.5,"z_rotation":5.0,"display_duration":7,"fadeout_duration":18446744073709551615,"opacity":0.5,"ui_scaling":0.75,"tracker":"RightHand"}"#;
     assert_eq!(send(small, whole), taken(small_saved));
 
     let large = "/set/data/overlay_large_log_settings";
