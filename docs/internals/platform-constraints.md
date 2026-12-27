@@ -19,6 +19,8 @@ Design decisions are not written here. The decisions drawn from these constraint
 
 ## 2. Microsoft Store and MSIX
 
+Work on Microsoft Store distribution is on hold. The Windows release provides an installer and a ZIP archive. The constraints below apply if work on MSIX resumes.
+
 - Individuals can also register a developer account. The registration fee for individuals was dropped in 2025, and identity verification with an ID document is required. Company accounts have different terms.
 - An MSIX cannot install drivers, and there is no manifest extension for installing them. There is no way to bundle a virtual microphone driver in an MSIX.
 - Listing an EXE or MSI installer in the Store (policy 10.2.9) requires signing the installer yourself. It does not solve the signing problem.
@@ -84,6 +86,8 @@ How release candidates are built is in [release-candidates.md](release-candidate
 - MSIX を Microsoft Store から配布するときは、Store が再署名する。自前の証明書は要らない。
 
 ## 2. Microsoft Store と MSIX
+
+Microsoft Storeでの配布は保留中です。現在のWindows版はインストーラーとZIPファイルで配布しています。以下はMSIXの検討を再開した場合の条件です。
 
 - 開発者アカウントは個人でも登録できる。個人の登録料は 2025 年に廃止され、身分証による本人確認が要る。法人のアカウントは別の条件になる。
 - MSIX はドライバをインストールできない。ドライバを入れるためのマニフェスト拡張もない。仮想マイクのドライバを MSIX に同梱する方法はない。
