@@ -809,7 +809,10 @@ impl Core {
                 let source = if endpoint.ends_with("_send") { Source::Mic } else { Source::Speaker };
                 let i = index(source);
                 let mut state = self.realtime().state();
-                if (source == Source::Mic && state.talk_owner.is_some())
+                // A second Listening press can arrive before the queued start registers
+                // its server wait, or during preflight with an external server.
+                if (source == Source::Speaker && state.owners[i].is_none())
+                    || (source == Source::Mic && state.talk_owner.is_some())
                     || state.awaiting[i].is_some_and(|(generation, _)| generation == state.generation[i])
                 {
                     self.invalidate_locked(&mut state, source);
@@ -3791,6 +3794,19 @@ mod tests {
         assert!(core.realtime().state().talk_owner.is_none());
         core.release_asr_server();
         assert_eq!(held(), [false, false]);
+    }
+
+    #[test]
+    fn listening_off_invalidates_a_start_still_in_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let mic = core.realtime().state().generation[index(Source::Mic)];
+        let mut start = Value::Null;
+        core.stamp_realtime("/set/enable/transcription_receive", &mut start);
+        let expected = start["_realtime_generation"].as_u64().unwrap();
+        core.stamp_realtime("/set/disable/transcription_receive", &mut Value::Null);
+        assert!(!core.realtime_start_current(Source::Speaker, expected));
+        assert!(core.realtime_start_current(Source::Mic, mic));
     }
 
     #[test]

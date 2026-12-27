@@ -691,6 +691,16 @@ fn the_run_ends_at_once_while_a_switch_and_talk_ai_take_the_microphone() {
 }
 
 #[test]
+fn turning_listening_off_cancels_its_server_wait() {
+    let run = Run::with_start_timeout("asr_mic", "asr_gate", Duration::from_secs(120));
+    run.ui.send(LISTENING, None);
+    common::net::eventually("Listening waits for its server", || run.ran("asr_gate"));
+    assert_eq!(run.ui.ok("/set/disable/transcription_receive", None), false);
+    common::net::eventually("Listening's server stops", || down(&run.state()["asr_listening"]));
+    run.ui.stop();
+}
+
+#[test]
 fn a_normal_off_cancels_the_bundled_server_wait() {
     let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
     run.ui.send(MIC, None);
