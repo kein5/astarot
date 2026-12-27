@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -87,7 +87,7 @@ struct Shared {
     state: Mutex<ProbeState>,
     closed: AtomicBool,
     child: Mutex<Option<Arc<OwnedChild>>>,
-    worker: Mutex<Option<(thread::JoinHandle<()>, Arc<AtomicBool>)>>,
+    worker: Mutex<Option<(thread::JoinHandle<()>, Arc<OnceLock<Instant>>)>>,
 }
 
 /// Asks speech.cpp for its devices in the background, one probe at a time.
@@ -124,23 +124,27 @@ impl HardwareProbe {
 
     /// Starts a probe unless one is running. After [`close`](Self::close): `hardware_closed`.
     pub fn refresh(&self) -> Result<Json, &'static str> {
+        self.refresh_with(|shared, finished| {
+            thread::Builder::new().name("model-hardware".into()).spawn(move || {
+                shared.run();
+                finished.set(Instant::now()).expect("one completion per probe");
+            })
+        })
+    }
+
+    fn refresh_with(&self, spawn: impl FnOnce(Arc<Shared>, Arc<OnceLock<Instant>>) -> std::io::Result<thread::JoinHandle<()>>) -> Result<Json, &'static str> {
         {
             let mut worker = self.shared.worker.lock().unwrap();
             if self.shared.closed.load(Ordering::SeqCst) {
                 return Err("hardware_closed");
             }
-            let running = worker.as_ref().is_some_and(|(_, done)| !done.load(Ordering::SeqCst));
+            let running = worker.as_ref().is_some_and(|(_, done)| done.get().is_none());
             if !running {
-                *self.shared.state.lock().unwrap() = ProbeState { phase: "probing", devices: Vec::new(), measured_at_ms: None, error_code: None };
-                let done = Arc::new(AtomicBool::new(false));
-                let (shared, finished) = (self.shared.clone(), done.clone());
-                let handle = thread::Builder::new()
-                    .name("model-hardware".into())
-                    .spawn(move || {
-                        shared.run();
-                        finished.store(true, Ordering::SeqCst);
-                    })
-                    .map_err(|_| "hardware_unavailable")?;
+                // Publish probing only after spawn succeeds, before the worker can publish its result.
+                let mut state = self.shared.state.lock().unwrap();
+                let done = Arc::new(OnceLock::new());
+                let handle = spawn(self.shared.clone(), done.clone()).map_err(|_| "hardware_unavailable")?;
+                *state = ProbeState { phase: "probing", devices: Vec::new(), measured_at_ms: None, error_code: None };
                 *worker = Some((handle, done));
             }
         }
@@ -155,7 +159,10 @@ impl HardwareProbe {
     /// Stops a running probe (terminate, then kill after 0.2 s) and refuses new ones. `false`
     /// if the probe thread is still running at the deadline.
     pub fn close(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
+        self.close_until(Instant::now() + timeout)
+    }
+
+    fn close_until(&self, deadline: Instant) -> bool {
         {
             let _worker = self.shared.worker.lock().unwrap();
             self.shared.closed.store(true, Ordering::SeqCst);
@@ -170,7 +177,7 @@ impl HardwareProbe {
         let done = self.shared.worker.lock().unwrap().as_ref().map(|(_, done)| done.clone());
         let Some(done) = done else { return true };
         let wait_until = |until: Instant| {
-            while !done.load(Ordering::SeqCst) && Instant::now() < until {
+            while done.get().is_none() && Instant::now() < until {
                 thread::sleep(Duration::from_millis(5));
             }
         };
@@ -179,7 +186,7 @@ impl HardwareProbe {
             child.kill();
         }
         wait_until(deadline);
-        done.load(Ordering::SeqCst)
+        done.get().is_some_and(|finished| *finished <= deadline)
     }
 }
 
@@ -247,6 +254,33 @@ fn observation_id() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_failed_thread_start_preserves_the_previous_probe_state() {
+        let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+        let result = probe.refresh_with(|_, _| Err(std::io::ErrorKind::WouldBlock.into()));
+        assert_eq!(result.unwrap_err(), "hardware_unavailable");
+        assert_eq!(probe.shared.state.lock().unwrap().phase, "unknown");
+        assert!(probe.shared.worker.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn close_checks_when_the_probe_finished_even_if_the_last_poll_is_late() {
+        let start = Instant::now() - Duration::from_millis(10);
+        let deadline = start + Duration::from_millis(6);
+        for (elapsed, expected) in [(Some(5), true), (Some(6), true), (Some(9), false), (None, false)] {
+            let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+            probe
+                .refresh_with(|_, finished| {
+                    if let Some(ms) = elapsed {
+                        finished.set(start + Duration::from_millis(ms)).unwrap();
+                    }
+                    thread::Builder::new().spawn(|| {})
+                })
+                .unwrap();
+            assert_eq!(probe.close_until(deadline), expected, "finished after {elapsed:?} ms");
+        }
+    }
 
     fn devices() -> serde_json::Value {
         json!({"devices": [

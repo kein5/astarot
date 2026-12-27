@@ -1,13 +1,16 @@
 //! Where on a subtitle's picture the laser hits, and how a stored position is rounded.
 
-/// Python's `round(value, 4)` for the stored positions (ties to even on the scaled value).
+/// Python's `round(value, 4)` for the stored positions.
 pub fn round4(value: f64) -> f64 {
-    (value * 1e4).round_ties_even() / 1e4
+    // Scaling first can turn a value just above or below a midpoint into an exact tie.
+    format!("{value:.4}").parse().expect("a formatted float parses as a float")
 }
 
 /// `computeOverlayIntersection`'s UV as a pixel of an overlay image (`uvToPixel`). The origin is
 /// the bottom left, and v is measured in widths from the centre (as measured on hardware).
+/// Both dimensions must be positive. An empty image has no pixel to hit.
 pub fn uv_to_pixel(u: f64, v: f64, width: u32, height: u32) -> (i64, i64) {
+    debug_assert!(width > 0 && height > 0);
     let (w, h) = (f64::from(width), f64::from(height));
     let x = u * w;
     let y = h / 2.0 - (v - 0.5) * w;
@@ -18,6 +21,15 @@ pub fn uv_to_pixel(u: f64, v: f64, width: u32, height: u32) -> (i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_positions_match_python_near_halfway_points() {
+        assert_eq!(round4(0.00025), 0.0003);
+        assert_eq!(round4(-0.00025), -0.0003);
+        assert_eq!(round4(0.00015), 0.0001);
+        assert_eq!(round4(0.03125), 0.0312);
+        assert_eq!(round4(0.09375), 0.0938);
+    }
 
     #[test]
     fn uv_is_clamped_to_the_image() {

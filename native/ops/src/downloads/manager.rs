@@ -951,7 +951,8 @@ impl Inner {
             }
         }
         if !published {
-            if (self.options.free_space)(&self.root)? < entry.total_bytes() + self.options.reserve_bytes {
+            let required = entry.total_bytes().checked_add(self.options.reserve_bytes).ok_or(Error::Code("insufficient_space"))?;
+            if (self.options.free_space)(&self.root)? < required {
                 return Err(Error::Code("insufficient_space").into());
             }
             let dir = self.root.join(format!(".partial-{}", uuid::Uuid::new_v4().simple()));

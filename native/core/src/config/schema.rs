@@ -160,7 +160,7 @@ fn overlay_log(name: &'static str) -> Check {
                 {
                     new.insert(key.clone(), float(v));
                 }
-                "display_duration" | "fadeout_duration" if is_int(v) => {
+                "display_duration" | "fadeout_duration" if v.is_u64() => {
                     new.insert(key.clone(), v.clone());
                 }
                 _ => {}

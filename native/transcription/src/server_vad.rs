@@ -476,7 +476,6 @@ impl Drop for ServerSegmenter {
 mod tests {
     use super::*;
     use crate::energy::EnergyListener;
-    use std::net::TcpListener;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::Sender;
@@ -514,7 +513,7 @@ mod tests {
 
     impl Server {
         fn start(regions: Vec<(f64, f64)>, mode: Mode) -> Server {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let listener = astarot_test_fakes::asr::loopback_listener();
             let port = listener.local_addr().unwrap().port();
             let clears = Arc::new(AtomicUsize::new(0));
             let configs = Arc::new(Mutex::new(Vec::new()));
@@ -861,7 +860,7 @@ mod tests {
 
     #[test]
     fn new_with_auth_sends_optional_bearer_header_on_handshake() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(std::sync::Mutex::new(None::<String>));
         let recorded = Arc::clone(&seen);

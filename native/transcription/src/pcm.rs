@@ -117,8 +117,10 @@ const TABLE_STEPS: f64 = 256.0;
 
 impl Resampler {
     pub fn new(from: u32, to: u32) -> Resampler {
-        let identity = from == to;
-        let ratio = f64::from(to) / f64::from(from.max(1));
+        // Match ratecv: without both rates there is no conversion to apply.
+        let identity = from == to || from == 0 || to == 0;
+        let (from, to) = if identity { (1, 1) } else { (from, to) };
+        let ratio = f64::from(to) / f64::from(from);
         let cutoff = ratio.min(1.0) * 0.95;
         let half = (ZERO_CROSSINGS / cutoff).ceil() as isize;
         // The kernel sinc(x) * Blackman(x / ZERO_CROSSINGS) for x in [0, ZERO_CROSSINGS].
@@ -136,7 +138,7 @@ impl Resampler {
             })
             .collect();
         Resampler {
-            step: f64::from(from) / f64::from(to.max(1)),
+            step: f64::from(from) / f64::from(to),
             cutoff,
             half,
             table,
@@ -230,6 +232,16 @@ mod tests {
         assert_eq!(&file[..4], b"RIFF");
         assert_eq!(file.len(), 44 + 6);
         assert_eq!(u32::from_le_bytes(file[24..28].try_into().unwrap()), 16000);
+    }
+
+    #[test]
+    fn zero_rates_pass_input_through_without_buffering() {
+        for (from, to) in [(0, 48000), (48000, 0), (0, 0)] {
+            let mut resampler = Resampler::new(from, to);
+            let input = [0.5; 8];
+            assert_eq!(resampler.process(&input), input);
+            assert_eq!(resampler.pending(), 0);
+        }
     }
 
     #[test]

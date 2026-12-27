@@ -24,14 +24,17 @@
 //!   found, and each later move or resize is reported through [`WindowChrome::sync`] so the
 //!   app can save it (`crate::window_geometry`).
 //!
-//! Everything is in the module `win32` (Windows only), behind [`astarot_platform::WindowChrome`].
-//! Other systems keep the system's decorations and get [`NoopWindowChrome`](astarot_platform::NoopWindowChrome).
+//! The Windows implementation is in `win32`, behind [`astarot_platform::WindowChrome`].
+//! Linux keeps system decorations. Plasma can also restore and raise the main window.
 //!
 //! # What it touches of winit and CPUI
 //!
 //! It subclasses the window (`SetWindowSubclass`), so it sees each message before winit. It
 //! answers only the messages listed in `win32::chrome_proc`; all others reach winit unchanged.
 //! CPUI is not told that the window is hidden; it draws again when the window is shown.
+
+#[cfg(target_os = "linux")]
+mod plasma;
 
 use std::sync::Arc;
 
@@ -40,8 +43,7 @@ use astarot_platform::{WindowChrome, WindowRect};
 /// Whether ASTAROT draws its own title bar here. Windows only: Linux keeps the system's.
 pub const CUSTOM_TITLE_BAR: bool = cfg!(windows);
 
-/// The chrome of the main window, found by its `title` among the windows of the UI thread the
-/// first time [`WindowChrome::sync`] runs. The window is then put at `opening`, if one is given.
+/// OS integration for the main window. Windows also applies `opening` at the first sync.
 pub fn main_window_chrome(title: &str, opening: Option<WindowRect>) -> Arc<dyn WindowChrome> {
     #[cfg(windows)]
     {
@@ -53,6 +55,10 @@ pub fn main_window_chrome(title: &str, opening: Option<WindowRect>) -> Arc<dyn W
     }
     #[cfg(not(windows))]
     {
+        #[cfg(target_os = "linux")]
+        if let Some(chrome) = plasma::Plasma::start(title) {
+            return Arc::new(chrome);
+        }
         let _ = (title, opening);
         Arc::new(astarot_platform::NoopWindowChrome)
     }

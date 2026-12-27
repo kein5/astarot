@@ -213,12 +213,16 @@ pub fn reclaim_published(root: &Path, destination: &Path, entry: &Model) -> Resu
         Err(error) => return Err(error),
     }
     let aside = root.join(&name);
-    if fs::symlink_metadata(&aside).is_ok() || fs::rename(destination, &aside).is_err() {
+    if !can_move_aside(fs::symlink_metadata(&aside)) || fs::rename(destination, &aside).is_err() {
         return Ok(false);
     }
     // A failure here leaves a staging folder the next owner of the root removes.
     let _ = recover_one(&aside, &name, entries, &[]);
     Ok(true)
+}
+
+fn can_move_aside(metadata: io::Result<fs::Metadata>) -> bool {
+    matches!(metadata, Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
 fn recover_one(path: &Path, name: &str, entries: &[Model], extra_files: &[&str]) -> Result<(), Error> {
@@ -268,6 +272,14 @@ fn check_owned(path: &Path, name: &str, entries: &[Model], extra_files: &[&str])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_missing_staging_path_allows_a_move() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!can_move_aside(fs::symlink_metadata(dir.path())));
+        assert!(!can_move_aside(Err(io::ErrorKind::PermissionDenied.into())));
+        assert!(can_move_aside(fs::symlink_metadata(dir.path().join("missing"))));
+    }
 
     #[test]
     fn a_failed_cleanup_keeps_the_marker_for_the_next_attempt() {

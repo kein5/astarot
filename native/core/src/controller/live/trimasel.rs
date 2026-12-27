@@ -138,12 +138,12 @@ mod tests {
         assert!(platform::connect_trimasel(&path).is_err());
         let socket = UnixListener::bind(&path).unwrap();
         let client = platform::connect_trimasel(&path).unwrap();
-        // Queue the whole greeting before exchange can reject an oversized line
-        // and close the socket between the body and the newline.
         let (mut stream, _) = socket.accept().unwrap();
+        // Queue the full greeting first. An oversized payload lets exchange close
+        // the socket before a separate write of the newline.
         writeln!(stream, "{hello}").unwrap();
         std::thread::scope(|s| {
-            let receiver = s.spawn(|| {
+            let receiver = s.spawn(move || {
                 let line = read_ndjson_line(&mut BufReader::new(&stream), 262144)
                     .unwrap()
                     .unwrap_or_default();

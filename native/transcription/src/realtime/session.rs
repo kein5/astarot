@@ -1642,7 +1642,7 @@ mod tests {
     /// from where it falls `silent`. Gives its base URL, how many connections it holds and how
     /// many asked for the model list.
     fn unanswering(silent: Silent) -> (String, Arc<AtomicU64>, Arc<AtomicU64>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let (held, listed) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let (holding, listing) = (held.clone(), listed.clone());
@@ -1735,7 +1735,7 @@ mod tests {
         // The start checked the language against the model it listed; the session checks it again
         // against the model it was given, and says which of the two refusals it is. Nothing listens
         // on the address: the session never gets as far as connecting.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         drop(listener);
         for (language, code) in [("en", Code::RealtimeLanguageUnsupported), ("auto", Code::RealtimeLanguageAutoUnsupported)] {
@@ -1763,7 +1763,7 @@ mod tests {
         // why, as fixed names. The server's own words never reach it.
         let lines = Arc::new(Lines::default());
         astarot_error_codes::set_cause_sink(lines.clone());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         std::thread::spawn(move || {
             let Some(stream) = listener.incoming().flatten().next() else { return };
@@ -1808,7 +1808,7 @@ mod tests {
 
     #[test]
     fn open_socket_supports_base_path_prefix_and_optional_bearer_auth() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let port = listener.local_addr().unwrap().port();
         let captured = Arc::new(Mutex::new(None::<(String, Option<String>)>));
         let seen = Arc::clone(&captured);

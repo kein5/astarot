@@ -237,9 +237,12 @@ impl Overlay {
     }
 
     /// Whether a subtitle has ink near the hit (`hasContentAt`).
-    fn has_content_at(state: &State, surface: Surface, hit: &Intersection) -> bool {
-        let Some((width, height, alpha)) = &state.input.images[surface.index()] else { return true };
-        let (x, y) = layout::uv_to_pixel(hit.uv.0, hit.uv.1, *width, *height);
+    fn has_content_at(input: &Interaction, surface: Surface, (u, v): (f64, f64)) -> bool {
+        let Some((width, height, alpha)) = &input.images[surface.index()] else { return true };
+        if *width == 0 || *height == 0 {
+            return false;
+        }
+        let (x, y) = layout::uv_to_pixel(u, v, *width, *height);
         let (w, h) = (i64::from(*width), i64::from(*height));
         for py in (y - HIT_MARGIN_PX).max(0)..=(y + HIT_MARGIN_PX).min(h - 1) {
             for px in (x - HIT_MARGIN_PX).max(0)..=(x + HIT_MARGIN_PX).min(w - 1) {
@@ -270,7 +273,7 @@ impl Overlay {
             }
             let Some(&handle) = state.handles.get(&surface) else { continue };
             let Some(hit) = Self::intersect_handle(state, handle, ray) else { continue };
-            if !Self::has_content_at(state, surface, &hit) {
+            if !Self::has_content_at(&state.input, surface, hit.uv) {
                 continue;
             }
             if best.as_ref().is_none_or(|(_, b)| hit.distance < b.distance) {
@@ -540,6 +543,20 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_subtitles_have_no_pixel_to_hit() {
+        let mut input = Interaction::default();
+        let surface = Surface::Small;
+        let hit = (0.5, 0.5);
+        assert!(Overlay::has_content_at(&input, surface, hit), "no image recorded yet");
+        for (width, height) in [(0, 1), (1, 0), (0, 0)] {
+            input.images[surface.index()] = Some((width, height, vec![]));
+            assert!(!Overlay::has_content_at(&input, surface, hit));
+        }
+        input.images[surface.index()] = Some((1, 1, vec![255]));
+        assert!(Overlay::has_content_at(&input, surface, hit));
+    }
 
     #[test]
     fn the_pointer_marks_differ_only_by_their_lines() {

@@ -1153,6 +1153,21 @@ mod tests {
     }
 
     #[test]
+    fn vr_log_durations_accept_zero_and_keep_the_previous_value_for_negative_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for key in [keys::OVERLAY_SMALL_LOG_SETTINGS, keys::OVERLAY_LARGE_LOG_SETTINGS] {
+            let mut log = config.read_json(key);
+            for field in ["display_duration", "fadeout_duration"] {
+                log[field] = json!(0);
+                assert_eq!(config.write_json(key, log.clone()).unwrap()[field], 0);
+                log[field] = json!(-1);
+                assert_eq!(config.write_json(key, log.clone()).unwrap()[field], 0);
+            }
+        }
+    }
+
+    #[test]
     fn typed_overlay_writes_keep_the_same_config_file_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());

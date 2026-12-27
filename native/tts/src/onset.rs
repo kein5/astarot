@@ -76,18 +76,19 @@ impl LeadingSilence {
         }
         self.format = Some(format);
         let keep = bytes_for(KEEP_MS, format);
+        let remaining = bytes_for(LIMIT_MS, format).saturating_sub(self.dropped);
         match first_sound(frame.pcm(), format.1) {
             Some(at) => {
                 let mut pcm = std::mem::take(&mut self.held);
                 pcm.extend_from_slice(frame.pcm());
                 let start = (pcm.len() - frame.pcm().len() + at).saturating_sub(keep);
-                let pcm = pcm.split_off(start);
+                let pcm = pcm.split_off(start.min(remaining));
                 self.pass(AudioFrame::new(pcm, format.0, format.1).ok());
             }
             None => {
                 self.held.extend_from_slice(frame.pcm());
                 let excess = self.held.len().saturating_sub(keep);
-                let excess = excess.min(bytes_for(LIMIT_MS, format).saturating_sub(self.dropped));
+                let excess = excess.min(remaining);
                 let excess = excess - excess % (2 * format.1 as usize);
                 self.held.drain(..excess);
                 self.dropped += excess;
@@ -172,6 +173,14 @@ mod tests {
         let chunks = vec![[vec![0; ms(5)], vec![900; ms(20)]].concat()];
         let expected = chunks[0].clone();
         assert_eq!(samples(skip_leading_silence(frames(chunks))), expected);
+    }
+
+    #[test]
+    fn the_frame_with_the_first_sound_respects_the_remaining_limit() {
+        let input = [vec![10; ms(1500)], vec![900; ms(10)]].concat();
+        for chunks in [vec![input.clone()], vec![input[..ms(990)].to_vec(), input[ms(990)..].to_vec()]] {
+            assert_eq!(samples(skip_leading_silence(frames(chunks))), input[ms(1000)..]);
+        }
     }
 
     #[test]
