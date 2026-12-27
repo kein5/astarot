@@ -185,7 +185,7 @@ Since 0.7.0, the executable, packages and release files have used the ASTAROT na
 
 - Executable: `astarot` (`astarot.exe` on Windows)
 - deb and rpm package: `astarot`
-- Release files: `ASTAROT.zip`, `ASTAROT_setup.exe` and `ASTAROT-<version>-linux-x64-release.*`
+- 0.11.0 release files: `ASTAROT-0.11.0-windows-x64.zip`, `ASTAROT-0.11.0-windows-x64-setup.exe` and `ASTAROT-0.11.0-linux-x64-release.*`
 - Application ID: `io.github.kein5.astarot`
 
 Through 0.6.x, the names were `vrct-vox`, `VRCT-VOX` and `io.github.kein5.vrct-vox`. We included copies of the release files under the old names throughout 0.7.x and stopped in 0.8.0.

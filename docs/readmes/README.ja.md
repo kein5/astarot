@@ -189,7 +189,7 @@ ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ
 
 - 実行ファイルは`astarot`（Windowsでは`astarot.exe`）です。
 - debとrpmのパッケージ名は`astarot`です。
-- リリースファイルは`ASTAROT.zip`、`ASTAROT_setup.exe`、`ASTAROT-<version>-linux-x64-release.*`です。
+- 0.11.0のリリースファイルは`ASTAROT-0.11.0-windows-x64.zip`、`ASTAROT-0.11.0-windows-x64-setup.exe`、`ASTAROT-0.11.0-linux-x64-release.*`です。
 - アプリIDは`io.github.kein5.astarot`です。
 
 0.6.xまでは`vrct-vox`、`VRCT-VOX`、`io.github.kein5.vrct-vox`でした。0.7.xでは旧名のファイルも一緒に配布していました。0.8.0で旧名での配布を終えました。
