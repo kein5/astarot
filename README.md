@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: node-based speech and translation">
+</p>
+
 <h1 align="center">
   <a name="astarot"></a>
   <picture>
