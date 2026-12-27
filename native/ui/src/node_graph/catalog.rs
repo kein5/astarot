@@ -154,6 +154,7 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
         "core.caption" => CardIconGlyph::Caption,
+        "core.trimasel" => CardIconGlyph::Trimasel,
         "core.chatbox" => CardIconGlyph::Chatbox,
         "core.output" => CardIconGlyph::VirtualMic,
         "core.speaker_output" => CardIconGlyph::SpeakerOut,
@@ -169,7 +170,7 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let glyph = kind_glyph(kind);
     let color = match glyph {
         CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
-        CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
+        CardIconGlyph::Trimasel | CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
@@ -246,6 +247,7 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
         "core.caption" => ng::stage2::KIND_CAPTION_OVERLAY.to_string(),
+        "core.trimasel" => ng::stage2::KIND_TRIMASEL.to_string(),
         "core.chatbox" => ng::stage2::KIND_VRCHAT_CHAT.to_string(),
         "core.output" => ng::stage2::KIND_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::KIND_SPEAKER_OUTPUT.to_string(),
@@ -314,6 +316,7 @@ pub fn kind_description(kind: &str) -> String {
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
         "core.caption" => ng::stage2::DESC_CAPTION.to_string(),
+        "core.trimasel" => ng::stage2::DESC_TRIMASEL.to_string(),
         "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
         "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::DESC_SPEAKER_OUTPUT.to_string(),
@@ -469,6 +472,7 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             let lines = if cfg.caption_multiline { stage2::SUMMARY_CAPTION_MULTILINE } else { stage2::SUMMARY_CAPTION_SINGLE };
             vec![(value::SHOWN_ON, place.to_string()), (value::LINES, lines.to_string())]
         }
+        "core.trimasel" => vec![(value::SENT_BY, stage2::KIND_TRIMASEL.to_string())],
         "core.chatbox" => vec![(value::SENT_BY, stage2::SUMMARY_CHATBOX_OSC.to_string())],
         "core.speaker_output" => vec![(value::OUTPUT, or(&cfg.speaker_output_device, stage2::SUMMARY_SYSTEM_DEFAULT))],
         "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
@@ -547,6 +551,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 /// file. The graph has no other place that says it.
 pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
     Some(match kind {
+        "core.trimasel" => ng::stage2::DESC_TRIMASEL,
         "core.chatbox" => ng::sidebar::CHAT,
         "core.output" => ng::sidebar::VOICE,
         "core.caption" => ng::sidebar::CAPTIONS,
@@ -1875,6 +1880,20 @@ mod tests {
     }
 
     #[test]
+    fn trimasel_is_searchable_in_outputs_and_accepts_text_only() {
+        for lang in ["en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(lang);
+            let mut dialog = AddNodeDialog::default();
+            dialog.open(AddDialogMode::Palette);
+            dialog.query = "trimasel".into();
+            assert_eq!(dialog.filtered_kinds(), ["core.trimasel"]);
+            assert_eq!(category_for_kind("core.trimasel"), NodeCategory::Output);
+            assert_eq!(display_kind_name("core.trimasel"), "TRIMASEL");
+            assert!(kind_description("core.trimasel").contains("VRChat"));
+        }
+    }
+
+    #[test]
     fn link_release_dialog_filters_to_matching_port_direction_and_type() {
         let mut dialog = AddNodeDialog::default();
         dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
@@ -1895,6 +1914,7 @@ mod tests {
         // Text-only nodes must NOT appear for Audio input Link Release.
         assert!(!kinds.contains(&"core.translate"));
         assert!(!kinds.contains(&"core.chatbox"));
+        assert!(!kinds.contains(&"core.trimasel"));
         assert!(!kinds.contains(&"core.mic"));
     }
 

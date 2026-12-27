@@ -384,6 +384,7 @@ main_page:
     message_log:
         all: "全て"
         sent: "送信"
+        trimasel_unconfirmed: "受領を確認できませんでした。再送する前にTRIMASELを開き、確認待ちの一覧を見てください。"
         sent_vrchat_off: "VRChatには未送信（設定でオフ）"
         # VRChat（OSCが有効なもの）が見つからない間に出たメッセージ（#1515）。受け取ったものはない。
         sending: "送信中…"
@@ -2604,6 +2605,7 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    trimasel: "TRIMASEL"
     osc: "VRChatのチャットボックス"
     overlay_small: "字幕（一行）"
     overlay_large: "字幕（複数行）"
@@ -5012,6 +5014,8 @@ node_graph:
         kind_text_input: "テキスト入力"
         kind_speaker_listen: "スピーカー聞き取り"
         kind_caption_overlay: "字幕オーバーレイ"
+        kind_trimasel: "TRIMASEL"
+        desc_trimasel: "マイクの音声認識かチャット入力を直接つなぎ、TRIMASELを起動してください。送信前に確認するにはVRChatへの直接送信をオフにします。"
         kind_vrchat_chat: "VRChatチャット送信"
         kind_srt_file: "SRT字幕ファイル"
         kind_asr_short: "音声認識"
