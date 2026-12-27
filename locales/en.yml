@@ -1483,6 +1483,18 @@ config_page:
             label: "Memory to leave for VRChat and the rest of the PC"
             desc: "ASTAROT subtracts this amount from both VRAM and RAM. Leave less to raise the limits or more to lower them. The default is 4 GiB."
             option: "{{gib}} GiB"
+        remote_server:
+            title: "LAN inference server (beta)"
+            warning: "Use only on a trusted LAN. Audio, text and the API key travel unencrypted. Other devices with the key can use your speech recognition, speech synthesis and local translation models."
+            address: "LAN IP address and port, e.g. 192.168.1.20:8080"
+            start: "Start server"
+            rotate: "Replace key and start"
+            starting: "Starting the server…"
+            running: "Listening at {{url}}. Add /asr for recognition, /tts/ja or /tts/multi for speech and /mt/v1 for translation."
+            copy_url: "Copy base URL"
+            copy_key: "Copy API key"
+            stop: "Stop server"
+            failed: "Could not start the server. Check the LAN address, port and OS credential store."
         # ADR-029: opt-in live CLI control.
         section_label_live_cli: "Live CLI control"
         live_cli_enabled:
