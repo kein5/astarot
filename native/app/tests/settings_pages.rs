@@ -2387,7 +2387,7 @@ fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
     // Saved before, and held by another program: binding them on leaving fails.
     let config = run.link.backend().core().config();
     run.link.request(&endpoint::set_data("hotkeys"), Some(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] })));
-    eventually("the core saves the keys", || config.hotkeys().hotkeys["stop_voice"] == serde_json::json!(["Ctrl", "Alt", "Q"]));
+    eventually("the core saves the keys", || config.hotkeys().hotkeys.keys("stop_voice") == Some(&["Ctrl".to_owned(), "Alt".to_owned(), "Q".to_owned()][..]));
     stage.app.frame.open_page(PageId::Translation);
     stage.frames(3);
     stage.app.frame.open_page(PageId::Hotkeys);

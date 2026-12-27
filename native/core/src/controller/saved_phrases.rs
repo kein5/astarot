@@ -115,13 +115,13 @@ impl Core {
 
     /// Whether `slot` has audio to play in place of its phrase while the feature is on.
     pub(crate) fn saved_phrase_has_audio(&self, slot: &str) -> bool {
-        self.saved_phrases_on() && self.config().read(keys::SAVED_PHRASES).get(slot).and_then(|phrase| phrase.get("audio")).is_some()
+        self.saved_phrases_on() && self.config().read(keys::SAVED_PHRASES).get(slot).is_some_and(|phrase| phrase.audio.is_some())
     }
 
     /// The audio of `slot`, read from the folder: `None` when the slot has none.
     pub(crate) fn saved_phrase_clip(&self, slot: &str) -> Option<Result<Clip, ClipError>> {
         let phrases = self.config().read(keys::SAVED_PHRASES);
-        let file = phrases.get(slot)?.get("audio")?.get("file")?.as_str()?;
+        let file = phrases.get(slot)?.audio.as_ref()?.file();
         // The settings were checked when they were read: the name is one of the folder's.
         Some(Clip::open(&self.saved_phrases_folder().join(file)))
     }
@@ -206,7 +206,7 @@ impl Core {
             return refused(409, FEATURE_OFF.as_str());
         }
         let phrases = self.config().read(keys::SAVED_PHRASES);
-        let text = phrases.get(slot).and_then(|phrase| phrase.get("text")).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let text = phrases.get(slot).map(|phrase| phrase.text.trim()).unwrap_or_default().to_owned();
         if text.is_empty() {
             return refused(409, UiErrorCode::SavedPhraseRecordingNoText.as_str());
         }
