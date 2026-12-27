@@ -5,14 +5,18 @@
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    compute_device, get, integer, integer_or_message, store, store_expected, store_object, switch, threshold, transcription_model,
-    vad_switch,
+    get, integer, integer_or_message, set_compute_device, store, store_expected, store_object, store_typed, switch,
+    threshold, transcription_model, vad_switch,
 };
 use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
 use crate::errors::UiErrorCode;
 use crate::dispatch::Routes;
 use crate::protocol::Reply;
+use crate::protocol::input::settings_objects::{
+    AvatarParametersChange, ComputeDeviceChoice, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
+    MessageFormatInput, RouteSwitchesChange, SavedPhrasesChange, ThemeInput, WindowGeometryInput, WordFilterList,
+};
 use crate::protocol::input::{
     DesktopCaptions, DesktopPlacement, EnginesChoice, FromRequest, Int, IoFlowOverlay, TargetLanguagesChoice, Text, YourLanguagesChoice,
 };
@@ -247,12 +251,14 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let ui_language = store(core, keys::UI_LANGUAGE, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/ui_language", OPEN, ui_language);
     b.get("/get/data/main_window_geometry", OPEN, keys::MAIN_WINDOW_GEOMETRY);
-    let geometry = store(core, keys::MAIN_WINDOW_GEOMETRY, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/main_window_geometry", OPEN, geometry);
+    b.command("/set/data/main_window_geometry", OPEN, |core, geometry: Option<WindowGeometryInput>| {
+        store_object(core, keys::MAIN_WINDOW_GEOMETRY, geometry)
+    });
     // The settings window's own (#1236), applied by the app before the window shows.
     b.get("/get/data/settings_window_geometry", OPEN, keys::SETTINGS_WINDOW_GEOMETRY);
-    let geometry = store(core, keys::SETTINGS_WINDOW_GEOMETRY, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/settings_window_geometry", OPEN, geometry);
+    b.command("/set/data/settings_window_geometry", OPEN, |core, geometry: Option<WindowGeometryInput>| {
+        store_object(core, keys::SETTINGS_WINDOW_GEOMETRY, geometry)
+    });
 
     // Compute device and the local translation
     b.get("/get/data/compute_mode", OPEN, keys::COMPUTE_MODE);
@@ -267,8 +273,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         ok(config.read_json(keys::SELECTABLE_COMPUTE_DEVICE_LIST))
     });
     b.get("/get/data/selected_translation_compute_device", OPEN, keys::SELECTED_TRANSLATION_COMPUTE_DEVICE);
-    let device = compute_device(core);
-    b.add("/set/data/selected_translation_compute_device", OPEN, device);
+    b.command("/set/data/selected_translation_compute_device", OPEN, |core, device: Option<ComputeDeviceChoice>| {
+        set_compute_device(core, device)
+    });
     b.get("/get/data/selectable_ctranslate2_weight_type_dict", OPEN, keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
     b.get("/get/data/selected_ctranslate2_weight_type", OPEN, keys::CTRANSLATE2_WEIGHT_TYPE);
     b.get("/get/data/selected_translation_compute_type", OPEN, keys::SELECTED_TRANSLATION_COMPUTE_TYPE);
@@ -305,34 +312,44 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let phrases = integer(core, keys::MIC_MAX_PHRASES, UiErrorCode::ValidationMicMaxPhrases, |v, _| v >= 0);
     b.add("/set/data/mic_max_phrases", OPEN, phrases);
     b.get("/get/data/hotkeys", OPEN, keys::HOTKEYS);
-    let hotkeys = store(core, keys::HOTKEYS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/hotkeys", OPEN, hotkeys);
+    b.command("/set/data/hotkeys", OPEN, |core, change: Option<HotkeysChange>| {
+        store_typed(core, keys::HOTKEYS, UiErrorCode::ValidationConfigValueInvalid, change.map(|c| c.to_value()))
+    });
     b.get("/get/data/hotkeys_extra", OPEN, keys::HOTKEYS_EXTRA);
-    b.add("/set/data/hotkeys_extra", OPEN, store(core, keys::HOTKEYS_EXTRA, UiErrorCode::ValidationConfigValueInvalid));
+    b.command("/set/data/hotkeys_extra", OPEN, |core, change: Option<HotkeysExtraChange>| {
+        store_typed(core, keys::HOTKEYS_EXTRA, UiErrorCode::ValidationConfigValueInvalid, change.map(|c| c.to_value()))
+    });
     // The avatar link (#382, controller/avatar.rs): it reads the setting as it runs.
     b.get("/get/data/avatar_parameters", OPEN, keys::AVATAR_PARAMETERS);
-    let avatar = store(core, keys::AVATAR_PARAMETERS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/avatar_parameters", OPEN, avatar);
+    b.command("/set/data/avatar_parameters", OPEN, |core, change: Option<AvatarParametersChange>| {
+        store_typed(core, keys::AVATAR_PARAMETERS, UiErrorCode::ValidationConfigValueInvalid, change.map(|c| c.to_value()))
+    });
     // The saved phrases (#445): the UI sends a slot's phrase as typed text when its hotkey or the
     // tray companion's control panel asks for it. A slot's audio (#1746) has its own endpoints
     // (controller/saved_phrases.rs).
     b.get("/get/data/saved_phrases", OPEN, keys::SAVED_PHRASES);
-    let saved_phrases = store(core, keys::SAVED_PHRASES, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/saved_phrases", OPEN, saved_phrases);
+    b.command("/set/data/saved_phrases", OPEN, |core, change: Option<SavedPhrasesChange>| {
+        store_typed(core, keys::SAVED_PHRASES, UiErrorCode::ValidationConfigValueInvalid, change.map(|c| c.to_value()))
+    });
     b.get("/get/data/experimental_features", OPEN, keys::EXPERIMENTAL_FEATURES);
-    let experimental = store(core, keys::EXPERIMENTAL_FEATURES, UiErrorCode::ValidationConfigValueInvalid);
     // Turning off Talk AI also ends an open proxy conversation.
-    b.with("/set/data/experimental_features", OPEN, move |core, data| {
-        let current = core.config().read_json(keys::EXPERIMENTAL_FEATURES);
-        let changing = crate::config::schema::normalize_experimental_features(
-            crate::config::schema::EXPERIMENTAL_FEATURE_IDS, data, &current,
-        ).is_some_and(|next| next["own_voice"] != current["own_voice"]);
+    b.command("/set/data/experimental_features", OPEN, |core, change: Option<ExperimentalFeaturesChange>| {
+        let current = core.config().read(keys::EXPERIMENTAL_FEATURES);
+        let changing = change
+            .as_ref()
+            .and_then(ExperimentalFeaturesChange::own_voice)
+            .is_some_and(|next| next != current.is_on("own_voice"));
         let pause = changing.then(|| core.microphone.pause_recognition());
         if changing {
             // Invalidate queued lines before a switch can lift the requirement to verify.
             core.stop_for_own_voice_change();
         }
-        let reply = experimental(data);
+        let reply = store_typed(
+            core,
+            keys::EXPERIMENTAL_FEATURES,
+            UiErrorCode::ValidationConfigValueInvalid,
+            change.map(|c| c.to_value()),
+        );
         drop(pause);
         if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
             core.stop_talk_proxy_unless_enabled();
@@ -345,11 +362,15 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // The route switches (#1077): which outputs take their input, and whether with the translation.
     // A request may give some routes and some fields; the rest keep theirs.
     b.get("/get/data/route_switches", OPEN, keys::ROUTE_SWITCHES);
-    let route_switches = store(core, keys::ROUTE_SWITCHES, UiErrorCode::ValidationConfigValueInvalid);
     // The other party's voice route to the subtitles turned off drops their captions still being
     // recognised from the large log, so that none stays until its utterance ends.
-    b.with("/set/data/route_switches", OPEN, move |core, data| {
-        let reply = route_switches(data);
+    b.command("/set/data/route_switches", OPEN, |core, change: Option<RouteSwitchesChange>| {
+        let reply = store_typed(
+            core,
+            keys::ROUTE_SWITCHES,
+            UiErrorCode::ValidationConfigValueInvalid,
+            change.map(|c| c.to_value()),
+        );
         if !core.config().read(keys::ROUTE_SWITCHES).get("speaker_caption").on {
             core.discard_overlay_source_captions("speaker");
         }
@@ -368,8 +389,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let layout = store(core, keys::CATALOG_LAYOUT, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/catalog_layout", OPEN, layout);
     b.get("/get/data/theme", OPEN, keys::THEME);
-    let theme = store(core, keys::THEME, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/theme", OPEN, theme);
+    b.command("/set/data/theme", OPEN, |core, theme: Option<ThemeInput>| {
+        store_typed(core, keys::THEME, UiErrorCode::ValidationConfigValueInvalid, theme.map(|t| t.to_value()))
+    });
     // What the AI translation providers are asked besides the text (#392).
     b.get("/get/data/llm_translation_temperature", OPEN, keys::LLM_TRANSLATION_TEMPERATURE);
     let temperature = store(core, keys::LLM_TRANSLATION_TEMPERATURE, UiErrorCode::ValidationConfigValueInvalid);
@@ -386,14 +408,11 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.vad_switch("mic_vad_filter", keys::MIC_ENABLE_VAD);
     b.get("/get/data/mic_word_filter", OPEN, keys::MIC_WORD_FILTER);
     // The filter is applied by the recognition, which reads the stored words when it starts.
-    b.with("/set/data/mic_word_filter", OPEN, |core, data| {
+    b.command("/set/data/mic_word_filter", OPEN, |core, words: Option<WordFilterList>| {
         // Python let anything but a list of words raise: 500.
-        if !data.is_array() {
-            return Reply::status(500, "Internal error");
-        }
-        match core.config().write_json(keys::MIC_WORD_FILTER, data.clone()) {
-            Ok(value) => ok(value),
-            Err(_) => Reply::status(500, "Internal error"),
+        match words.and_then(|WordFilterList(words)| core.config().write(keys::MIC_WORD_FILTER, words).ok()) {
+            Some(words) => ok(json!(words)),
+            None => Reply::status(500, "Internal error"),
         }
     });
     // Read as each line is recognized (#1622).
@@ -483,11 +502,23 @@ pub fn routes(core: &Arc<Core>) -> Routes {
 
     // Others
     b.get("/get/data/send_message_format_parts", OPEN, keys::SEND_MESSAGE_FORMAT_PARTS);
-    let send_format = store(core, keys::SEND_MESSAGE_FORMAT_PARTS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/send_message_format_parts", OPEN, send_format);
+    b.command("/set/data/send_message_format_parts", OPEN, |core, format: Option<MessageFormatInput>| {
+        store_typed(
+            core,
+            keys::SEND_MESSAGE_FORMAT_PARTS,
+            UiErrorCode::ValidationConfigValueInvalid,
+            format.map(|f| f.to_value()),
+        )
+    });
     b.get("/get/data/received_message_format_parts", OPEN, keys::RECEIVED_MESSAGE_FORMAT_PARTS);
-    let received_format = store(core, keys::RECEIVED_MESSAGE_FORMAT_PARTS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/received_message_format_parts", OPEN, received_format);
+    b.command("/set/data/received_message_format_parts", OPEN, |core, format: Option<MessageFormatInput>| {
+        store_typed(
+            core,
+            keys::RECEIVED_MESSAGE_FORMAT_PARTS,
+            UiErrorCode::ValidationConfigValueInvalid,
+            format.map(|f| f.to_value()),
+        )
+    });
     b.switch("auto_clear_message_box", keys::AUTO_CLEAR_MESSAGE_BOX, true);
     b.switch("send_only_translated_messages", keys::SEND_ONLY_TRANSLATED_MESSAGES, true);
     // The conversation log switch opens and closes the log file: `messages::add`.

@@ -503,6 +503,10 @@ const HOTKEY_ACTIONS: [&str; 10] = [
 /// first (ADR-018).
 pub const TALK_AI_HOTKEYS: [&str; 4] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"];
 
+pub(crate) fn is_known_hotkey(action: &str) -> bool {
+    HOTKEY_ACTIONS.contains(&action) || TALK_AI_HOTKEYS.contains(&action) || SAVED_PHRASE_IDS.contains(&action)
+}
+
 fn hotkeys_default() -> Value {
     Value::Object(
         HOTKEY_ACTIONS

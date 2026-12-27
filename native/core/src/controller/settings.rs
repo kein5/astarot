@@ -5,6 +5,7 @@ use super::{Core, error, ok};
 use crate::config::{Setting, keys};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::settings_objects::ComputeDeviceChoice;
 use crate::protocol::input::{ExpectedWrite, FromRequest, Int, Measure, ObjectSetting, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -81,11 +82,21 @@ pub fn store_expected<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErr
 /// input makes of the saved one, stored through the key's check. A refused input, or a value the
 /// check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with the saved value, as the check's
 /// refusal of the request's object did.
-pub fn store_object<T: ObjectSetting>(core: &Core, key: Setting<T>, input: Option<T>) -> Reply {
+pub fn store_object<K: 'static, T: ObjectSetting>(core: &Core, key: Setting<K>, input: Option<T>) -> Reply {
     let config = core.config();
     match input.and_then(|input| config.write_json(key, input.setting(&config.read_json(key))).ok()) {
         Some(value) => ok(value),
         None => error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key)),
+    }
+}
+
+/// A typed value or partial update stored directly through the key's check under the config lock.
+/// A refused input or a refusal of the check answers `code` with the saved value.
+pub fn store_typed<K: 'static>(core: &Core, key: Setting<K>, code: UiErrorCode, value: Option<Value>) -> Reply {
+    let config = core.config();
+    match value.and_then(|value| config.write_json(key, value).ok()) {
+        Some(value) => ok(value),
+        None => error(code, config.read_json(key)),
     }
 }
 
@@ -159,17 +170,17 @@ pub fn transcription_model(
     }
 }
 
-pub fn compute_device(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
-    let core = Arc::clone(core);
-    move |data| {
-        // Python let a refused device raise: 500.
-        if core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE, data.clone()).is_err() {
-            return Reply::status(500, "Internal error");
-        }
-        let _ = core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, json!("auto"));
-        core.notify("selected_translation_compute_type", core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE));
-        ok(core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE))
+pub fn set_compute_device(core: &Core, device: Option<ComputeDeviceChoice>) -> Reply {
+    // Python let a refused device raise: 500.
+    let Some(device) = device else {
+        return Reply::status(500, "Internal error");
+    };
+    if core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE, device.to_value()).is_err() {
+        return Reply::status(500, "Internal error");
     }
+    let _ = core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, json!("auto"));
+    core.notify("selected_translation_compute_type", core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE));
+    ok(core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE))
 }
 
 #[cfg(test)]
