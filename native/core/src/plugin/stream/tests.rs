@@ -124,6 +124,8 @@ fn two_missed_blocks_are_silent_then_worker_stops() {
         kind: "audio.post".into(),
         virtual_mic: false,
         started: std::time::Instant::now(),
+        namespace: "test".into(),
+        recognition: Default::default(),
         busy: Default::default(),
         missed: Default::default(),
         indicator: Arc::new(|| true),
@@ -159,4 +161,63 @@ fn microphone_effect_refuses_other_sources_and_mixed_edges() {
         g.nodes[0].kind = source.into();
         assert_eq!(route(&g, "worker", &e), Err(Refusal::Input));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_blocked_inference_reaps_group_and_rejects_late_results() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let exe = temp.path().join("blocked");
+    std::fs::write(&exe, "#!/bin/sh\nsleep 30 &\necho ready\nwait\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (child, mut tx, mut rx) =
+        text_runner::spawn_program(exe, temp.path().into(), None, false).unwrap();
+    let host = super::super::Host::default();
+    let key = (3, "inference".to_owned());
+    let token = Arc::new(());
+    let (jobs, requests) = mpsc::sync_channel::<Job>(1);
+    let io = std::thread::spawn(move || requests.recv().unwrap()(&mut tx, &mut rx));
+    let session = Arc::new(Session {
+        host: host.clone(),
+        key: key.clone(),
+        token: token.clone(),
+        jobs,
+        kind: "audio.recognize".into(),
+        virtual_mic: false,
+        started: std::time::Instant::now(),
+        namespace: "blocked".into(),
+        recognition: Default::default(),
+        busy: Default::default(),
+        missed: Default::default(),
+        indicator: Arc::new(|| true),
+    });
+    host.lock_state().media.insert(
+        key,
+        Running {
+            child,
+            token,
+            installation: "test".into(),
+            kind: "audio.recognize".into(),
+            session: Arc::downgrade(&session),
+        },
+    );
+    let (ready, wait) = mpsc::sync_channel(1);
+    let worker = session.clone();
+    let blocked = std::thread::spawn(move || {
+        worker.exchange(Duration::from_secs(5), move |_, rx| {
+            let mut marker = [0; 6];
+            rx.read_exact(&mut marker)?;
+            ready.send(marker).unwrap();
+            rx.read_exact(&mut [0; 1])
+        })
+    });
+    assert_eq!(
+        wait.recv_timeout(Duration::from_secs(3)).unwrap(),
+        *b"ready\n"
+    );
+    host.cancel_installation("test");
+    assert_eq!(blocked.join().unwrap(), Err(Fault::Stopped));
+    io.join().unwrap();
+    assert!(!session.active());
 }

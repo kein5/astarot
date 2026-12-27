@@ -4,7 +4,7 @@
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
-    category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
+    category_for_kind, is_server_kind, ports_for_kind, ports_for_plugin_role, requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::runtimes::{self, RECOGNITION, Runtime, SPEECH};
 use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag};
@@ -798,23 +798,19 @@ impl AddNodeDialog {
             })
             .collect();
 
-        // Check port compatibility for Link Release mode against `core.plugin`.
-        let plugin_port_compatible = match mode {
-            AddDialogMode::LinkRelease(filter) => {
-                let (in_ports, out_ports) = ports_for_kind("core.plugin");
-                let target_ports = match filter.dragged_from {
-                    PortDirection::Out => in_ports,
-                    PortDirection::In => out_ports,
-                };
-                target_ports.iter().any(|p| p.kind == filter.port_kind)
-            }
-            AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => true,
-        };
-
-        if plugin_port_compatible {
+        {
             let plugin_aliases = alias_words("core.plugin");
             let plugin_kind_name = display_kind_name("core.plugin");
             let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
+                if let AddDialogMode::LinkRelease(filter) = mode {
+                    let role = declared_node.as_deref().and_then(|id| entry.manifest.declared_node(id)).and_then(|d| d.plugin_role());
+                    let (inputs, outputs) = ports_for_plugin_role(role);
+                    let targets = match filter.dragged_from {
+                        PortDirection::Out => inputs,
+                        PortDirection::In => outputs,
+                    };
+                    if !targets.iter().any(|p| p.kind == filter.port_kind) { return; }
+                }
                 let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
                 let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
                 let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
@@ -1236,6 +1232,7 @@ pub fn show_plugin_consent_body(
             "post_speech" => ng::stage2::PLUGIN_GRANT_POST_SPEECH.to_string(),
             "live_voice" => ng::stage2::PLUGIN_GRANT_LIVE_VOICE.to_string(),
             "window_region" => ng::stage2::PLUGIN_GRANT_WINDOW_REGION.to_string(),
+            "audio_ai" => ng::stage2::PLUGIN_GRANT_AUDIO_AI.to_string(),
             _ => continue,
             });
         }

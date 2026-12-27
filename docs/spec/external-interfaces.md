@@ -20,6 +20,8 @@ The `audio.mic` node requires `live_voice`. Start voice conversion first. Only t
 
 The `screen.region` node requires `window_region`. At each start, confirm the region in physical pixels in the VRChat window on a composited X11 desktop. Each ASM1 RGBA8 frame contains only the cropped area, at most 1280 pixels per side and 4 MiB. The worker returns one text packet per frame. The core sends up to two frames per second and shows replies only as incoming captions.
 
+The `audio_ai` grant covers a single declared result. The `audio.convert` node returns one PCM frame per microphone frame before RVC. The `audio.recognize` node returns a byte (0 for partial or 1 for final) followed by one text packet per frame. Both kinds of transcript stay in captions. A full queue stops recognition.
+
 ## Final text plugins
 
 Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
@@ -623,6 +625,8 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 `audio.mic`には`live_voice`の許可が必要です。先に声質変換を開始します。変換処理からマイクの音声だけを加工用に渡します。マイク音声に置き換えて流す読み上げ音声は渡しません。ミュートすると処理が終了します。
 
 `screen.region`には`window_region`の許可が必要です。合成表示を使うX11環境で、開始のたびにVRChatウィンドウの範囲を物理ピクセルで確認します。中核は指定範囲を切り抜き、長辺1280ピクセル以下で4 MiB以内のASM1形式のRGBA8画像を毎秒2枚まで送ります。プラグインは画像ごとにテキストを1件返します。結果は受信字幕だけに表示します。
+
+`audio_ai`で許可する結果は1種類です。`audio.convert`はマイクの入力1フレームにつきPCMを1フレーム返し、声質変換に渡します。`audio.recognize`は入力ごとに途中なら0、確定なら1を1バイトで返し、テキストを1件続けます。どちらも字幕だけに表示します。待ち行列が満杯になると認識を停止します。
 
 ## 確定文のプラグイン
 

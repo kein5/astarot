@@ -17,11 +17,14 @@ pub(crate) fn capability(kind: &str) -> Option<Capability> {
         "audio.post" => Capability::PostSpeech,
         "audio.mic" => Capability::LiveVoice,
         "screen.region" => Capability::WindowRegion,
+        "audio.recognize" => Capability::AudioAi,
+        "audio.convert" => Capability::AudioAi,
         _ => return None,
     })
 }
 
 mod effect;
+mod inference;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod offline;
 mod screen;
@@ -102,6 +105,8 @@ pub(crate) fn route(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Route, Ref
     };
     let (port, approved) = match d.kind.as_str() {
         "screen.region" if input.is_none() => ("text", target == "core.caption"),
+        "audio.convert" if source("audio")? == "core.mic" => ("audio", target == "core.rvc"),
+        "audio.recognize" if source("audio")? == "core.mic" => ("text", target == "core.caption"),
         "audio.mic" if source("audio")? == "core.mic" => ("audio", target == "core.rvc"),
         "audio.post"
             if crate::controller::messages::plan::runtimes::is_speech(source("audio")?) =>
@@ -159,6 +164,8 @@ pub(crate) struct Session {
     host: super::Host,
     virtual_mic: bool,
     started: std::time::Instant,
+    namespace: String,
+    recognition: std::sync::OnceLock<mpsc::SyncSender<(std::time::Instant, Vec<u8>)>>,
     busy: std::sync::Mutex<()>,
     missed: std::sync::atomic::AtomicBool,
     key: (u64, String),
@@ -202,13 +209,21 @@ impl Core {
         {
             return Err(Fault::Stopped);
         }
+        if matches!(route.kind.as_str(), "audio.mic" | "audio.convert")
+            && state
+                .media
+                .values()
+                .any(|r| matches!(r.kind.as_str(), "audio.mic" | "audio.convert"))
+        {
+            return Err(Fault::Busy);
+        }
         if state.media.contains_key(&key) || state.media.values().any(|v| v.kind == route.kind) {
             return Err(Fault::Busy);
         }
         let (child, mut tx, mut rx) =
             text_runner::spawn_program(exe, root, None, !start.network && !start.gpu)?;
         let token = Arc::new(());
-        let mut running = Running {
+        let running = Running {
             session: std::sync::Weak::new(),
             kind: route.kind.clone(),
             installation: entry.installation.clone(),
@@ -224,9 +239,15 @@ impl Core {
                 }
             })
             .map_err(|_| Fault::Exit)?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let session = Arc::new(Session {
+            namespace: format!(
+                "media-{}",
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ),
             virtual_mic: route.virtual_mic,
             started: std::time::Instant::now(),
+            recognition: Default::default(),
             busy: Default::default(),
             missed: Default::default(),
             host: self.plugins.clone(),
@@ -236,7 +257,6 @@ impl Core {
             kind: route.kind,
             indicator: start.indicator,
         });
-        running.session = Arc::downgrade(&session);
         state.media_armed.insert(session.kind.clone());
         state.media.insert(session.key.clone(), running);
         drop(state);
@@ -244,6 +264,14 @@ impl Core {
         session.exchange(Duration::from_secs(2), move |tx, _| {
             packet(tx, &route.setup)
         })?;
+        // Reserve the slot before setup, but keep producers out until setup is flushed.
+        let mut state = self.plugins.lock_state();
+        let running = state
+            .media
+            .get_mut(&session.key)
+            .filter(|r| Arc::ptr_eq(&r.token, &session.token))
+            .ok_or(Fault::Stopped)?;
+        running.session = Arc::downgrade(&session);
         Ok(session)
     }
 }
@@ -436,7 +464,10 @@ impl Core {
         if !self.media_choices().contains(choice)
             || if choice.kind == "screen.region" {
                 false
-            } else if choice.kind == "audio.mic" {
+            } else if matches!(
+                choice.kind.as_str(),
+                "audio.mic" | "audio.recognize" | "audio.convert"
+            ) {
                 self.voice()
                     .is_none_or(|v| v.muted() || !v.conversion_hears_microphone())
             } else {
@@ -467,6 +498,9 @@ impl Core {
                 }
             })
             .map_err(|_| Fault::Exit)?;
+        if choice.kind == "audio.recognize" {
+            session.recognize(self)?;
+        }
         if let Some(capture) = capture {
             capture.run(self, &session)?;
         }

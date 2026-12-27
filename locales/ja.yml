@@ -5258,6 +5258,7 @@ node_graph:
         plugin_media_mic: "声質変換の前にマイクの音声を渡します。声を複製されるおそれがあります。"
         plugin_grant_window_region: "開始のたびに確認したVRChatウィンドウの指定範囲を渡します。"
         plugin_media_region: "X11のVRChatウィンドウで共有する範囲を指定します。左端と上端、幅と高さをピクセル単位で空白で区切って入力してください。"
+        plugin_grant_audio_ai: "音声AIに変換前のマイク音声を渡します。声を録音されたり複製されたりするおそれがあります。"
         plugin_kind_text_final: "確定文の変換"
         plugin_kind_text_sink: "確定文の出力専用シンク"
         plugin_manage_desc: "お使いのPCにある確定文プラグインの登録・更新・削除を行います。許可を確認するまで実行ファイルはコピーしません。"
