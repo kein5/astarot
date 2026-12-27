@@ -330,7 +330,7 @@ impl PluginsPage {
                         let running = self.media.contains_key(&choice.id);
                         let label = if running { t::PLUGIN_MEDIA_STOP } else { t::PLUGIN_MEDIA_START };
                         let access = if choice.network || choice.gpu { t::PLUGIN_MEDIA_OPEN } else { t::PLUGIN_MEDIA_OFFLINE };
-                        let route = if choice.kind == "audio.mic" { t::PLUGIN_MEDIA_MIC } else if choice.virtual_mic { t::PLUGIN_MEDIA_VIRTUAL } else { t::PLUGIN_MEDIA_LOCAL };
+                        let route = if matches!(choice.kind.as_str(),"audio.mic"|"audio.convert"|"audio.recognize") { t::PLUGIN_MEDIA_MIC } else if choice.virtual_mic { t::PLUGIN_MEDIA_VIRTUAL } else { t::PLUGIN_MEDIA_LOCAL };
                         let summary = format!("{} · {} · {} · {}", choice.name, choice.kind, access, route);
                         status_readout(ui, theme, ReadoutTone::Warning, &summary);
                         if choice.kind == "screen.region" {

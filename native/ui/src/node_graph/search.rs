@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::runtimes;
 use astarot_core::controller::messages::plan::free_graph::{
-    GraphNode, NodeConfigSummary, PortKind, ports_for_kind, requires_consent_kind,
+    GraphNode, NodeConfigSummary, PortKind, ports_for_node, requires_consent_kind,
 };
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
@@ -411,7 +411,7 @@ fn describe_node(
         format_card_status_line(&node.kind, card_state, &summary)
     };
 
-    let (in_ports, out_ports) = ports_for_kind(&node.kind);
+    let (in_ports, out_ports) = ports_for_node(node);
     let primary_port = out_ports
         .first()
         .or_else(|| in_ports.first())

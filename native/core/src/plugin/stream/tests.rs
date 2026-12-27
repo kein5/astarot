@@ -124,6 +124,7 @@ fn two_missed_blocks_are_silent_then_worker_stops() {
         kind: "audio.post".into(),
         virtual_mic: false,
         started: std::time::Instant::now(),
+        recognition: Default::default(),
         busy: Default::default(),
         missed: Default::default(),
         indicator: Arc::new(|| true),

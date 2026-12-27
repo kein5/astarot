@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
-    FreeGraph, GraphEdge, GraphNode, PortKind, ports_for_kind,
+    FreeGraph, GraphEdge, GraphNode, PortKind, ports_for_kind, ports_for_node,
 };
 use astarot_core::controller::messages::plan::view_state::{PAN_LIMIT, SavedViewport, ZOOM_FIT_MIN, ZOOM_MAX, ZOOM_MIN};
 use astarot_i18n::keys::node_graph as ng;
@@ -122,7 +122,7 @@ fn card_rect(node: &GraphNode, taller: f32) -> Rect {
 
 /// Returns the exact graph-space center `(gx, gy)` of port `(dir, port_id)` on `node`.
 pub fn port_graph_position(node: &GraphNode, dir: PortDirection, port_id: &str) -> Option<(f32, f32)> {
-    let (in_ports, out_ports) = ports_for_kind(&node.kind);
+    let (in_ports, out_ports) = ports_for_node(node);
     let ports = match dir {
         PortDirection::In => in_ports,
         PortDirection::Out => out_ports,
@@ -469,7 +469,7 @@ pub(super) fn classify_wire_preview(
         .nodes
         .iter()
         .find(|n| n.id == to_node)
-        .and_then(|n| ports_for_kind(&n.kind).0.iter().find(|p| p.id == to_port))
+        .and_then(|n| ports_for_node(n).0.iter().find(|p| p.id == to_port))
         .is_some_and(|p| p.allows_multiple_inputs());
     if allows_multi {
         WirePreviewMode::Add
@@ -663,7 +663,7 @@ impl GraphCanvas {
         let Some(from_node) = project.graph.nodes.iter().find(|n| n.id == from_node_id) else {
             return false;
         };
-        let (_, out_ports) = ports_for_kind(&from_node.kind);
+        let (_, out_ports) = ports_for_node(from_node);
         if out_ports.is_empty() {
             return false;
         }
@@ -675,7 +675,7 @@ impl GraphCanvas {
                     continue;
                 }
                 if let Some(target) = project.graph.nodes.iter().find(|n| &n.id == id) {
-                    let (in_ports, _) = ports_for_kind(&target.kind);
+                    let (in_ports, _) = ports_for_node(target);
                     for inp in in_ports {
                         if inp.kind == out_port.kind {
                             candidates.push(KeyboardWireCandidate {
@@ -1721,7 +1721,7 @@ impl GraphCanvas {
                     let (gx, gy) = self.camera.local_to_graph(ptr.0 - viewport.x, ptr.1 - viewport.y);
                     let card_x = gx - node.xy[0] as f32;
                     let card_y = gy - node.xy[1] as f32;
-                    let (in_ports, out_ports) = ports_for_kind(&node.kind);
+                    let (in_ports, out_ports) = ports_for_node(node);
                     let start = node.card_width();
                     let zone = hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len());
                     if can_edit_graph && (card_x - start as f32).abs() <= 9. && !matches!(zone, CardHitZone::Port { .. }) {
@@ -1885,7 +1885,7 @@ impl GraphCanvas {
                         let on_switch = pointer.zip(nodes_by_id.get(id.as_str())).is_some_and(|((px, py), node)| {
                             let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
                             let (card_x, card_y) = (gx - node.xy[0] as f32, gy - node.xy[1] as f32);
-                            let (in_ports, out_ports) = ports_for_kind(&node.kind);
+                            let (in_ports, out_ports) = ports_for_node(node);
                             hit_test_at(node.card_width() as f32, card_x, card_y, in_ports.len(), out_ports.len()) == CardHitZone::Toggle
                         });
                         if clicked && on_switch {
@@ -2065,7 +2065,7 @@ fn find_nearest_compatible_port_visible(
         if node.id == wire.from_node {
             continue;
         }
-        let (in_ports, out_ports) = ports_for_kind(&node.kind);
+        let (in_ports, out_ports) = ports_for_node(node);
         let ports = match target_dir {
             PortDirection::In => in_ports,
             PortDirection::Out => out_ports,
@@ -2159,7 +2159,7 @@ fn render_node_widget(
 ) -> (Response, RowsUse, bool) {
     let width = node.card_width() as f32;
     let aria = node_aria_label(meta, selected);
-    let (in_specs, out_specs) = ports_for_kind(&node.kind);
+    let (in_specs, out_specs) = ports_for_node(node);
     let card_h = card_height(in_specs.len(), out_specs.len());
     let (icon_glyph, icon_color) = kind_visual(&node.kind, theme);
 
@@ -2439,7 +2439,7 @@ fn build_painted_edges(
         .filter_map(|edge| {
             let from_node = nodes.get(edge.from[0].as_str())?;
             let to_node = nodes.get(edge.to[0].as_str())?;
-            let (_, out_ports) = ports_for_kind(&from_node.kind);
+            let (_, out_ports) = ports_for_node(from_node);
             let kind = out_ports
                 .iter()
                 .find(|p| p.id == edge.from[1])
@@ -2918,6 +2918,16 @@ mod tests {
         let saved = SavedViewport { zoom: cam.zoom, pan: [cam.pan_x, cam.pan_y] }.sanitized().unwrap();
         assert!((saved.pan[0] - cam.pan_x).abs() < 0.5);
         assert!((saved.pan[1] - cam.pan_y).abs() < 0.5);
+    }
+
+    #[test]
+    fn plugin_audio_ports_follow_the_bound_node() {
+        let mut n = node("voice", [0, 0]);
+        n.kind = "core.plugin".into();
+        n.settings.insert("pluginRole".into(), serde_json::json!("audio.recognize"));
+        assert!(port_graph_position(&n, PortDirection::In, "audio").is_some());
+        assert!(port_graph_position(&n, PortDirection::In, "text").is_none());
+        assert!(port_graph_position(&n, PortDirection::Out, "text").is_some());
     }
 
     fn node(id: &str, xy: [i32; 2]) -> GraphNode {

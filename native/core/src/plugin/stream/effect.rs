@@ -70,18 +70,33 @@ impl Session {
 
 impl Core {
     pub(crate) fn stop_microphone_plugins(&self) {
-        self.plugins
-            .lock_state()
-            .media
-            .retain(|_, r| r.kind != "audio.mic");
+        self.plugins.lock_state().media.retain(|_, r| {
+            !matches!(
+                r.kind.as_str(),
+                "audio.mic" | "audio.recognize" | "audio.convert"
+            )
+        });
     }
     pub(crate) fn filter_microphone(
         self: &Arc<Self>,
         pcm: &mut [u8],
         captured: std::time::Instant,
     ) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
-        let Some(session) = self.media_session("audio.mic") else {
-            if self.media_armed("audio.mic") {
+        if let Some(asr) = self.media_session("audio.recognize")
+            && captured >= asr.started
+            && pcm.len() == BLOCK
+            && asr.active()
+            && self.voice().is_some_and(|v| !v.muted())
+            && let Some(queue) = asr.recognition.get()
+            && queue.try_send((captured, pcm.to_vec())).is_err()
+        {
+            asr.stop();
+        }
+        let Some(session) = self
+            .media_session("audio.mic")
+            .or_else(|| self.media_session("audio.convert"))
+        else {
+            if self.media_armed("audio.mic") || self.media_armed("audio.convert") {
                 pcm.fill(0);
                 return Some(Arc::new(|| false));
             }

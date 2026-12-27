@@ -2275,7 +2275,10 @@ impl NodeGraphViewState {
         filter: &catalog::LinkReleaseFilter,
         projects: &Projects,
     ) {
-        let (in_ports, out_ports) = ports_for_kind(kind);
+        let (in_ports, out_ports) = if let Some(choice) = plugin {
+            let role = choice.declared_node.as_deref().and_then(|id| choice.entry.manifest.declared_node(id)).and_then(|d| d.plugin_role());
+            astarot_core::controller::messages::plan::free_graph::ports_for_plugin_role(role)
+        } else { ports_for_kind(kind) };
         let target_port = match filter.dragged_from {
             PortDirection::Out => in_ports.iter().find(|p| p.kind == filter.port_kind),
             PortDirection::In => out_ports.iter().find(|p| p.kind == filter.port_kind),

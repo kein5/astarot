@@ -17,11 +17,14 @@ pub(crate) fn capability(kind: &str) -> Option<Capability> {
         "audio.post" => Capability::PostSpeech,
         "audio.mic" => Capability::LiveVoice,
         "screen.region" => Capability::WindowRegion,
+        "audio.recognize" => Capability::AudioAi,
+        "audio.convert" => Capability::AudioAi,
         _ => return None,
     })
 }
 
 mod effect;
+mod inference;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod offline;
 mod screen;
@@ -94,6 +97,8 @@ pub(crate) fn route(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Route, Ref
     };
     let (port, approved) = match d.kind.as_str() {
         "screen.region" if input.is_none() => ("text", target == "core.caption"),
+        "audio.convert" if source("audio")? == "core.mic" => ("audio", target == "core.rvc"),
+        "audio.recognize" if source("audio")? == "core.mic" => ("text", target == "core.caption"),
         "audio.mic" if source("audio")? == "core.mic" => ("audio", target == "core.rvc"),
         "audio.post"
             if crate::controller::messages::plan::runtimes::is_speech(source("audio")?) =>
@@ -151,6 +156,7 @@ pub(crate) struct Session {
     host: super::Host,
     virtual_mic: bool,
     started: std::time::Instant,
+    recognition: std::sync::OnceLock<mpsc::SyncSender<(std::time::Instant, Vec<u8>)>>,
     busy: std::sync::Mutex<()>,
     missed: std::sync::atomic::AtomicBool,
     key: (u64, String),
@@ -190,6 +196,14 @@ impl Core {
         {
             return Err(Fault::Stopped);
         }
+        if matches!(route.kind.as_str(), "audio.mic" | "audio.convert")
+            && state
+                .media
+                .values()
+                .any(|r| matches!(r.kind.as_str(), "audio.mic" | "audio.convert"))
+        {
+            return Err(Fault::Busy);
+        }
         if state.media.contains_key(&key) || state.media.values().any(|v| v.kind == route.kind) {
             return Err(Fault::Busy);
         }
@@ -215,6 +229,7 @@ impl Core {
         let session = Arc::new(Session {
             virtual_mic: route.virtual_mic,
             started: std::time::Instant::now(),
+            recognition: Default::default(),
             busy: Default::default(),
             missed: Default::default(),
             host: self.plugins.clone(),
@@ -424,7 +439,10 @@ impl Core {
         if !self.media_choices().contains(choice)
             || if choice.kind == "screen.region" {
                 false
-            } else if choice.kind == "audio.mic" {
+            } else if matches!(
+                choice.kind.as_str(),
+                "audio.mic" | "audio.recognize" | "audio.convert"
+            ) {
                 self.voice()
                     .is_none_or(|v| v.muted() || !v.conversion_hears_microphone())
             } else {
@@ -455,6 +473,9 @@ impl Core {
                 }
             })
             .map_err(|_| Fault::Exit)?;
+        if choice.kind == "audio.recognize" {
+            session.recognize(self)?;
+        }
         if let Some(capture) = capture {
             capture.run(self, &session)?;
         }
