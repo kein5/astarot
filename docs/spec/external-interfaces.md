@@ -36,6 +36,12 @@ When a plugin chain runs before translation while translation is enabled, it exe
 
 The host checks transformed text against the current word filter before sending or recording it. Blank or filtered results trigger an output failure. Saving a disconnection, replacing the program or removing its registration cancels pending Chatbox and recording output from that installation. Before publishing a recording, the host checks the registration and permission again. If either check fails, the recording stays unfinished. Previously published files remain available. On normal shutdown, recording workers have up to two seconds to finish queued files. Stop All stops plugins immediately. After verifying the temporary file, the host checks the installation, stop state and workflow generation under the same lock used by Stop All. Passing this check commits the recording for publication. If Stop All or a workflow change wins, the recording stays unfinished. The host releases the lock before creating the final name. Stop All never waits for that operation, so a recording committed earlier may first appear after Stop All returns. Windows uses a job to stop helpers. On Linux, ASTAROT starts a new process group and uses no_new_privs and seccomp in the child before execution. The filter denies setsid and setpgid. The Linux x64 build requires the native syscall ABI. If the filter cannot be installed, the program does not start. The host stops the group on stop or when the parent exits. This does not isolate programs from other services running as the same user or cancel work they have already handed off.
 
+## TRIMASEL
+
+Add TRIMASEL under Outputs in a workflow. Connect its single text input directly to microphone recognition or typed chat. Turn the node on and apply the workflow. New and shared nodes start off. To review every line first, leave direct VRChat sending off.
+
+The core sends each final original line once to the local receiver. TRIMASEL handles conversion, review and sending. If the receiver is unavailable or fails to acknowledge the line, the core reports `MESSAGE_OUTPUT_FAILED` for `trimasel`. See [ADR-041](../adr/adr-041-trimasel.md) for the wire format and time limits.
+
 ## OSC to VRChat
 
 In a direct Gemini Live conversation, CPUI can request reviewed replies when the user shares the VRChat window. The screen request binds the source, destination, model, node, protocol and app version to the session. Silent scene changes need a separate opt-in. The first frame waits for speech. The core compares a 160-pixel-wide grayscale image with the last successful write. During silence, two consecutive samples must each differ by more than 24 levels in at least 15% of pixels. The minimum interval is the configured interval or one second, whichever is longer, and at least three seconds during silence. JPEGs keep their aspect ratio and have a maximum long side of 768 pixels.
@@ -605,6 +611,16 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 翻訳が有効なときに翻訳前へ配置したプラグインチェーンは翻訳の前に同期実行されるため（最大`MAX_CHAIN_TIMEOUT`）、翻訳の後に送出される出力（翻訳を使わない並列枝のVRChatチャットや字幕を含む）はその完了を待ちます。それ以外のVRChatチャット、字幕、出力専用シンク、読み上げ前のプラグインチェーンは自身の出力だけを止め、同じ文のほかの出力と非同期で並べて動かすため、独立した出力を待たせません。送信・字幕表示・読み上げ・録音の直前に変換後の文をワードフィルターと配信ガードで確認し、空結果・フィルター該当・失敗時は元の文を代わりに使わずその枝だけを止めます。VRChatチャットへはプラグインが返したあとに届いた順番を守って送り、同じ入力で認識した次の文はそのあとに処理します。
 
 送信や録音の前に変換後の文を現在の禁止語リストと照合します。空白だけの文や禁止語を含む文は出力せず、失敗を知らせます。配線を外して保存した場合やプログラムの登録を更新、解除した場合は、変換を終えて送信や録音を待っている文も出力しません。録音を完成ファイルにする直前にも登録と許可を確認します。どちらかを確認できない場合は録音を未完成のまま残します。完成済みのファイルは残ります。通常の終了時は、受け付けた録音をファイルに書き終えるまで最長2秒間待ちます。「すべて停止」ではプラグインをすぐに止めます。一時ファイルを確認した後、「すべて停止」と同じロックを取って登録の失効、停止状態、ワークフローの世代を確認します。この確認を通った時点で録音の公開が確定します。停止や切り替えが先なら録音は未完成のまま残ります。完成ファイル名を付ける前にロックを解放するため、「すべて停止」はこの処理を待ちません。停止前に公開が確定したファイルが、停止の完了後に初めて見えることがあります。Windowsではジョブを使って補助プロセスを停止します。Linuxでは新しいプロセスグループを作り、子プロセスで実行前にno_new_privsとseccompを設定します。setsidとsetpgidを拒否し、Linux x64版ではネイティブのシステムコールABIだけを許可します。設定に失敗した場合は起動しません。停止時と親の終了時にグループを終了します。同じ利用者の権限で動く別のサービスとの通信は制限しません。すでに別のサービスに依頼した処理は取り消せません。
+
+## TRIMASEL
+
+ワークフローの出力にTRIMASELを追加します。テキスト入力は1つで、マイクの音声認識かチャット入力を直接つなぎます。ノードをオンにしてワークフローを適用します。
+
+新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。毎回確認したいときはVRChatへの直接送信をオフにしておきます。
+
+中核は確定した原文を同じPCの受信側へ一度だけ渡します。変換と確認、その後の送信はTRIMASELが担当します。
+
+接続できないときや受領を確認できないときは、出力先 `trimasel` のエラー `MESSAGE_OUTPUT_FAILED` を知らせます。通信形式と制限時間は[ADR-041](../adr/adr-041-trimasel.md)にあります。
 
 ## VRChatへのOSC
 
