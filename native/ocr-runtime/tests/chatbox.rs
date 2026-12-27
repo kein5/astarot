@@ -83,3 +83,41 @@ fn suppression_skips_nan_scores_without_renumbering_boxes() {
     assert_eq!(non_max_suppression(&boxes, &[0.2, f32::NAN, 0.8], 0.5), [2]);
     assert!(non_max_suppression(&boxes, &[f32::NAN; 3], 0.5).is_empty());
 }
+
+#[test]
+fn suppression_keeps_exact_threshold_disjoint_vertical_boxes_and_uses_1e6_union_floor() {
+    // Exact IoU = 4 / 8 = 0.5 is kept when threshold is 0.5.
+    let exact = [[0.0, 0.0, 2.0, 2.0], [0.0, 0.0, 2.0, 4.0]];
+    assert_eq!(non_max_suppression(&exact, &[0.9, 0.8], 0.5), [0, 1]);
+
+    // Vertically disjoint boxes with overlapping x have zero overlap.
+    let vertical = [[0.0, 0.0, 10.0, 10.0], [0.0, 12.0, 10.0, 22.0]];
+    assert_eq!(non_max_suppression(&vertical, &[0.9, 0.8], 0.1), [0, 1]);
+
+    // Identical boxes of area 4e-6 exceed 1e-6 floor (IoU = 1.0 > 0.5), suppressing the second.
+    let tiny = [[0.0, 0.0, 0.002, 0.002], [0.0, 0.0, 0.002, 0.002]];
+    assert_eq!(non_max_suppression(&tiny, &[0.9, 0.8], 0.5), [0]);
+}
+
+#[test]
+fn letterbox_clamps_thin_strips_to_one_pixel_and_preserves_row_order() {
+    // Extreme aspect ratios clamp the shrunk side to at least 1 pixel instead of 0.
+    let (tensor, h, w, _) = detector(64).letterbox(&frame(1, 200));
+    assert_eq!((h, w), (64, 32));
+    assert_eq!(tensor[0], 10.0);
+
+    let (tensor, h, w, _) = detector(64).letterbox(&frame(200, 1));
+    assert_eq!((h, w), (32, 64));
+    assert_eq!(tensor[0], 10.0);
+
+    // Distinct rows stay on their own rows in every channel plane.
+    let mut data = vec![0u8; 64 * 32 * 3];
+    data[..64 * 3].copy_from_slice(&[1, 2, 3].repeat(64));
+    data[64 * 3..128 * 3].copy_from_slice(&[40, 50, 60].repeat(64));
+    let striped = BgrImage::new(64, 32, data).unwrap();
+    let (tensor, h, w, _) = detector(64).letterbox(&striped);
+    assert_eq!((h, w), (32, 64));
+    let plane = h * w;
+    assert_eq!([tensor[0], tensor[plane], tensor[2 * plane]], [1.0, 2.0, 3.0]);
+    assert_eq!([tensor[w], tensor[plane + w], tensor[2 * plane + w]], [40.0, 50.0, 60.0]);
+}
