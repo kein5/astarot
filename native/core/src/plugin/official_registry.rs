@@ -879,8 +879,11 @@ sys.stdout.write(
                 category: NodeCategoryTag::Transform,
                 kind: "text.final".into(),
                 params: Vec::new(),
+                events: Vec::new(),
             }],
             files: Vec::new(),
+            actions: Vec::new(),
+            capabilities: Vec::new(),
         };
         fs::write(src.join("plugin.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
         let archive_path = dir.join(format!("{id}-{version}.astarot-plugin"));

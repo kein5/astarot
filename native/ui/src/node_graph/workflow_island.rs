@@ -149,6 +149,7 @@ impl NodeGraphViewState {
         let room = name_room + if default { island_cell(theme) + GAP } else { 0. };
         let (mut pressed, mut menu) = (None, None);
         tool_island(ui, theme, |ui, tools| {
+            tools.lock(blocked);
             ui.row().pl(LEAD).items_center().gap(GAP).children(|ui| {
                 self.workflow_title(ui, cx, &standing, room);
                 for step in &standing.steps {
@@ -205,6 +206,9 @@ impl NodeGraphViewState {
     /// What the row of the workflow offers with a right click, and the way back to what is saved.
     /// Declared after what floats over the canvas, so that it opens over it.
     pub(super) fn workflow_menu(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, more: &Response, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
+        if blocked {
+            return;
+        }
         let dirty = self.has_unsaved_edits() || self.settings.has_draft();
         let can_discard = dirty && !cx.projects.busy && !self.file_missing();
         let mut command = None;

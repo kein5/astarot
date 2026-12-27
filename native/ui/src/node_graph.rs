@@ -49,7 +49,7 @@ use astarot_i18n::keys::voice_ui;
 use astarot_i18n::tr;
 use cpui::{Align, Font, FontWeight, IconName, Key, Place, Rect, Side, Sizing, Ui};
 use segal_cpui::{
-    ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, text_link, text_link_if, tool_island,
+    ReadoutTone, SegalTheme, ToolStrip, danger_theme, island_command, status_readout, text_link_if, tool_island,
 };
 
 use crate::areas::Area;
@@ -360,6 +360,8 @@ pub struct NodeGraphViewState {
     view_state: GraphViewState,
     view_state_loaded: bool,
     needs_initial_fit: bool,
+    /// Only the startup visit without a saved camera follows initial window growth.
+    startup_fit: Option<(f32, f32)>,
     view_state_dirty: bool,
     pub canvas: GraphCanvas,
     /// The main settings of the nodes, on their cards and in the detail panel.
@@ -423,6 +425,7 @@ impl Default for NodeGraphViewState {
             view_state: GraphViewState::default(),
             view_state_loaded: false,
             needs_initial_fit: true,
+            startup_fit: Some((0., 0.)),
             view_state_dirty: false,
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
@@ -493,6 +496,7 @@ impl NodeGraphViewState {
             self.needs_initial_fit = false;
         } else {
             self.needs_initial_fit = true;
+            self.startup_fit = Some((0., 0.));
         }
     }
 
@@ -714,6 +718,7 @@ impl NodeGraphViewState {
     }
 
     fn show_session(&mut self, session: Option<EditSession>) {
+        self.startup_fit = None;
         self.visit = self.visit.wrapping_add(1);
         self.session = session;
         self.retire_undo_toast();
@@ -1050,6 +1055,19 @@ impl NodeGraphViewState {
             }
         }
 
+        let input = ui.input();
+        if input.down || input.secondary || input.scroll != 0. || input.scroll_x != 0. || !input.keys.is_empty() || self.canvas.is_gliding() {
+            self.startup_fit = None;
+        }
+        // Use the measured canvas on the frame after resize. Fitting to the
+        // window here would include the sidebar and the workflow toolbar.
+        let view = self.canvas.viewport;
+        if let Some((w, h)) = self.startup_fit
+            && view.w > 1. && view.h > 1. && (view.w > w || view.h > h)
+        {
+            self.needs_initial_fit = true;
+            self.startup_fit = Some((view.w, view.h));
+        }
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
             self.canvas.camera = self.canvas.fitting(&project_snapshot.graph.nodes, self.fit_area(right_drawer));
@@ -1061,14 +1079,15 @@ impl NodeGraphViewState {
         let mut template_dialog_action = None;
         let mut consent_action = None;
 
+        let blocked = modal_open || discard_open;
         let full = cx;
         let workspace = NodeGraphContext { height: (cx.height - sidebar::bar_height(theme)).max(1.), ..*cx };
         let cx = &workspace;
         ui.column().fill().bg(theme.palette.rail).children(|ui| {
         ui.stack().fill().max_h(cx.height).children(|ui| {
             ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-                self.render_sidebar(ui, cx, compact, modal_open || discard_open, &mut actions);
-                if self.sidebar_page(ui, cx, compact, modal_open || discard_open, &mut actions) {
+                self.render_sidebar(ui, cx, compact, blocked, &mut actions);
+                if self.sidebar_page(ui, cx, compact, blocked, &mut actions) {
                     return;
                 }
                 // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
@@ -1101,12 +1120,12 @@ impl NodeGraphViewState {
                         let mut controls = |ui: &mut Ui<'_>| {
                             ui.flow().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
                                 let fit = Self::tools_fit(ui, theme, beside - 2. * inset, workflow_preset::NUMBER_WIDTH * scale);
-                                workflow_menu = self.workflow_island(ui, cx, fit.name, modal_open || discard_open, &mut actions);
-                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, fit.add_labelled);
+                                workflow_menu = self.workflow_island(ui, cx, fit.name, blocked, &mut actions);
+                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, blocked, fit.add_labelled);
                                 preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing));
                             });
                             if shallow && self.shows_stopped(cx) {
-                                self.stopped_line(ui, cx, &mut actions);
+                                self.stopped_line(ui, cx, blocked, &mut actions);
                             }
                         };
                         if shallow {
@@ -1116,7 +1135,7 @@ impl NodeGraphViewState {
                             controls(ui);
                         }
                         if !floats {
-                            self.selection_tools(ui, theme, cx.projects);
+                            self.selection_tools(ui, theme, cx.projects, blocked);
                         }
                         });
                     }
@@ -1124,7 +1143,7 @@ impl NodeGraphViewState {
                     let stopped = !shallow && !focus_drawer && self.shows_stopped(cx);
                     self.canvas.begin_lower(if stopped { STOPPED_LINE * scale } else { 0. });
                     if stopped {
-                        self.stopped_line(ui, cx, &mut actions);
+                        self.stopped_line(ui, cx, blocked, &mut actions);
                     }
 
                     let selected_id_owned = self.selected_node_id().map(str::to_owned);
@@ -1171,8 +1190,9 @@ impl NodeGraphViewState {
                                     .button(tr!(ng::PRESET_DEFAULT))
                                     .small()
                                     .primary()
+                                    .disabled(blocked)
                                     .response();
-                                if back_btn.clicked() {
+                                if back_btn.clicked() && !blocked {
                                     return_to_default = true;
                                 }
                             }));
@@ -1197,8 +1217,8 @@ impl NodeGraphViewState {
                                     !displayed_is_active,
                                     CardSettings {
                                         state: &mut view.settings,
-                                        can_edit: is_editable_copy && unlocked,
-                                        unlocked,
+                                        can_edit: is_editable_copy && unlocked && !blocked,
+                                        unlocked: unlocked && !blocked,
                                     },
                                 ));
                             });
@@ -1230,7 +1250,7 @@ impl NodeGraphViewState {
                             if self.canvas.multi_selected.len() >= 2 {
                                 let (_, tools) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
                                     .w((free.w - 2. * inset).max(120.))
-                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects));
+                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects, blocked));
                                 self.floating[0] = Some(tools.rect());
                             }
                             if let Some(guide) = self.guide(&project_snapshot, &catalog) {
@@ -1302,6 +1322,19 @@ impl NodeGraphViewState {
                             }
                         }
                         self.canvas.show_hint(ui);
+                        if project_snapshot.graph.nodes.is_empty() && !self.view_state.empty_workflow_hint_seen
+                            && !self.canvas.input_blocked && self.toast.is_none() && self.canvas.viewport.w > 1.0
+                        {
+                            self.tell(GraphToast {
+                                tone: ReadoutTone::Info,
+                                message: ng::settings::FIRST_EMPTY_HINT.to_string(),
+                                can_undo: false,
+                                undo_target: None,
+                            });
+                            self.view_state.empty_workflow_hint_seen = true;
+                            self.view_state_dirty = true;
+                            ui.request_repaint();
+                        }
                     }
 
                     if let Some(more) = workflow_menu {
@@ -1500,7 +1533,7 @@ impl NodeGraphViewState {
 
     /// Says in one line that a stop holds, and leads back to what ran before it. Where that way is
     /// gone, the line says why and leads to the switches.
-    fn stopped_line(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+    fn stopped_line(&self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let t = cx.theme;
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let live = cx.audience.any_live();
@@ -1525,17 +1558,18 @@ impl NodeGraphViewState {
                     let cut = shown.len() < all.len() || room > 0. && ui.font_system().measure(Font::ui(size), shown) > room;
                     let text = ui.text(shown).text_size(size).truncate()
                         .text_color(if failed { t.palette.state_warning } else { t.palette.secondary_text });
-                    let text = if cut { text.tooltip(&all) } else { text };
+                    let text = if cut && !blocked { text.tooltip(&all) } else { text };
                     if failed || changed {
                         text.aria_role(cpui::accesskit::Role::Status).aria_label(&all);
                     }
                 });
                 if changed {
-                    if text_link(ui, t, &tr!(astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL).to_string(), Some(&all)).clicked() {
+                    if text_link_if(ui, t, &tr!(astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL).to_string(), Some(&all), !blocked).clicked() && !blocked {
                         actions.push(NodeGraphAction::OpenControlPanel);
                     }
                 } else if self.recovery.available
-                    && text_link_if(ui, t, &tr!(ng::RESTORE_PREVIOUS).to_string(), None, !cx.projects.busy).clicked()
+                    && text_link_if(ui, t, &tr!(ng::RESTORE_PREVIOUS).to_string(), None, !cx.projects.busy && !blocked).clicked()
+                    && !blocked
                 {
                     actions.push(NodeGraphAction::RestorePrevious);
                 }
@@ -1544,29 +1578,32 @@ impl NodeGraphViewState {
 
     /// The tools beside the open workflow: adding a node stands alone, and what goes with the edits
     /// made so far shares one island. `labelled` is whether the first has room for its words.
-    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool, labelled: bool) {
+    fn render_canvas_toolbar(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, project: &Project, unlocked: bool, blocked: bool, labelled: bool) {
         let can_undo = self.session.as_ref().is_some_and(EditSession::can_undo);
         let can_redo = self.session.as_ref().is_some_and(EditSession::can_redo);
         let can_add = unlocked && project.unresolved.is_empty();
         ui.row().items_center().gap(theme.spacing.small).children(|ui| {
             let locked = ng::EDIT_LOCKED.to_string();
-            let add = island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!can_add).then_some(locked.as_str()));
-            if add.clicked() && can_add {
+            let add = ui.row().disabled(blocked).children(|ui| {
+                island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!blocked && !can_add).then_some(locked.as_str()))
+            });
+            if add.clicked() && can_add && !blocked {
                 self.add_dialog.open(AddDialogMode::Palette);
             }
             tool_island(ui, theme, |ui, tools| {
-                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo {
+                tools.lock(blocked);
+                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo && !blocked {
                     self.undo_current();
                 }
-                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo {
+                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo && !blocked {
                     self.redo_current();
                 }
                 let mut search_open = matches!(self.drawer, DetailDrawer::Search);
                 let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
-                if std::mem::take(&mut self.return_to_search) {
+                if !blocked && std::mem::take(&mut self.return_to_search) {
                     ui.focus(&search_btn);
                 }
-                if search_btn.changed() {
+                if search_btn.changed() && !blocked {
                     if search_open {
                         self.open_search();
                     } else {
@@ -1661,7 +1698,7 @@ impl NodeGraphViewState {
     }
 
     /// The commands for several selected nodes at once.
-    fn selection_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, projects: &Projects) {
+    fn selection_tools(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, projects: &Projects, blocked: bool) {
         if self.canvas.multi_selected.len() >= 2 {
             let count = self.canvas.multi_selected.len();
             let mut align_left = false;
@@ -1677,22 +1714,24 @@ impl NodeGraphViewState {
                 .py(4.0)
                 .gap(theme.spacing.small)
                 .items_center()
+                .disabled(blocked)
                 .children(|ui| {
                     ui.text(tr!(ng::stage2::SELECTION_COUNT, count = count))
                         .text_size(theme.typography.description)
                         .font_weight(FontWeight::SEMIBOLD);
-                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_LEFT)).small().outline().clicked() {
+                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_LEFT)).small().outline().clicked() && !blocked {
                         align_left = true;
                     }
-                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_TOP)).small().outline().clicked() {
+                    if ui.button(tr!(ng::stage2::SELECTION_ALIGN_TOP)).small().outline().clicked() && !blocked {
                         align_top = true;
                     }
-                    if ui.button(tr!(ng::stage2::SELECTION_DUPLICATE)).small().outline().clicked() {
+                    if ui.button(tr!(ng::stage2::SELECTION_DUPLICATE)).small().outline().clicked() && !blocked {
                         dup_multi = true;
                     }
                     if ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
                         ui.button(tr!(ng::stage2::SELECTION_DELETE)).small().outline().clicked()
-                    }) {
+                    }) && !blocked
+                    {
                         del_multi = true;
                     }
                 });
@@ -2753,6 +2792,7 @@ impl NodeGraphViewState {
         let camera = self.canvas.camera;
         let mut command = None;
         strip.show(ui, theme, |ui, tools| {
+            tools.lock(blocked);
             let largest = (camera.zoom >= ZOOM_MAX).then(|| ng::ZOOM_AT_MAX.to_string());
             if tools.repeat_command(ui, IconName::Plus, &ng::ZOOM_IN.to_string(), largest.as_deref()) {
                 command = Some(CanvasEvent::ZoomIn);
@@ -2776,6 +2816,9 @@ impl NodeGraphViewState {
             }
             strip.divider(ui, theme);
             let options = tools.command(ui, IconName::More, &ng::view::OPTIONS.to_string(), None);
+            if blocked {
+                return;
+            }
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
                 ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {
@@ -2989,8 +3032,18 @@ fn mic_recognition_on(project: &Project) -> bool {
 // The ASR page can capture independently of the graph. Never change
 // saved switches or light up an inactive wire to represent that capture.
 fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience: &LiveAudienceSummary) {
-    let path = project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, false);
-    let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
+    // Once a switched-on mic->recognition path accounts for capture, off sibling paths stay off
+    // instead of claiming capture outside the nodes (#2531).
+    let path = if mic_recognition_on(project) {
+        BTreeSet::new()
+    } else {
+        project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, false)
+    };
+    let captions = if !project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], true).is_empty() {
+        BTreeSet::new()
+    } else {
+        project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false)
+    };
     for card in cards {
         if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
             card.attention = Some(ng::OUTSIDE_CAPTURE.to_string());
@@ -3351,6 +3404,23 @@ pub(crate) mod tests {
         let _ = ctx.frame(&mut target, &mut host);
         let fitted = host.view.view_state.viewport_for(2).expect("fitted viewport persisted");
         assert!(fitted.pan[0] > -900.0, "saved viewport should be fitted, not stale -999: {fitted:?}");
+    }
+
+    #[test]
+    fn startup_resize_only_follows_an_unsaved_initial_view() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.restore_view_state(GraphViewState::default(), &projects);
+        assert!(view.startup_fit.is_some());
+        view.begin_visit(super::NodeGraphViewState::saved_session(1, &projects));
+        assert!(view.startup_fit.is_none());
+
+        let mut saved = GraphViewState::default();
+        saved.set_viewport(0, SavedViewport { zoom: 0.75, pan: [18., 42.] });
+        let mut view = NodeGraphView::new();
+        view.restore_view_state(saved, &projects);
+        assert!(view.startup_fit.is_none());
+        assert!(!view.needs_initial_fit);
     }
 
     #[test]
@@ -4060,6 +4130,49 @@ pub(crate) mod tests {
         assert!(compute_live_node_ids(&project, &LiveAudienceSummary::default()).is_empty());
         assert_eq!(compute_live_node_ids(&project, &audience),
             BTreeSet::from(["tpl.mic".into(), "tpl.asr".into(), "tpl.caption".into()]));
+    }
+
+    #[test]
+    fn off_mic_recognition_path_stays_off_when_another_path_accounts_for_capture() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let mic2 = project.graph.add_node("core.mic", [60, 260]).unwrap();
+        let asr2 = project.graph.add_node("core.asr", [340, 260]).unwrap();
+        let cap2 = project.graph.add_node("core.caption", [620, 260]).unwrap();
+        project.graph.connect_ports(&mic2, "audio", &asr2, "audio").unwrap();
+        project.graph.connect_ports(&asr2, "text", &cap2, "text").unwrap();
+        // Path 1 is on and accounts for capture and captions; path 2 stays off.
+        for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        for id in [mic2.as_str(), asr2.as_str(), cap2.as_str()] {
+            project.graph.set_node_enabled(id, false).unwrap();
+        }
+        let audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &audience);
+        let mut cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        mark_independent_capture(&project, &mut cards, &audience);
+        assert!(mic_recognition_on(&project));
+        assert_eq!(run_state::capture_detail(&project, &audience, live.len()), "収音中  3/7 ノードが動作中");
+        for id in [mic2.as_str(), asr2.as_str(), cap2.as_str()] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(card.card_state, catalog::NodeCardState::SelfOff, "{id}");
+            assert_eq!(card.attention, None, "{id} must not claim capture outside the nodes");
+            assert!(!card.status_line.contains(&ng::OUTSIDE_CAPTURE.to_string()), "{id}: {}", card.status_line);
+        }
+        // When only path 1's mic->asr is on and its caption is off, mic capture is accounted for
+        // while independent captions are still noted on caption nodes.
+        project.graph.set_node_enabled("tpl.caption", false).unwrap();
+        let live = compute_live_node_ids(&project, &audience);
+        let mut cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        mark_independent_capture(&project, &mut cards, &audience);
+        for id in [mic2.as_str(), asr2.as_str()] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(card.attention, None, "{id}");
+        }
+        let cap1 = cards.iter().find(|c| c.id == "tpl.caption").unwrap();
+        assert_eq!(cap1.attention, Some(ng::sidebar::CAPTIONS.to_string()));
     }
 
     #[test]

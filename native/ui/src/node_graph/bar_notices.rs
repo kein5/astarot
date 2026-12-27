@@ -386,6 +386,7 @@ impl NodeGraphViewState {
         graph: bool,
         room: f32,
         told: Option<Line>,
+        blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) -> Option<Line> {
         self.hear_answer(cx);
@@ -410,8 +411,10 @@ impl NodeGraphViewState {
         if natural > room && !state && (room < least || line.text.contains('\n') || needs_full) {
             return Some(line);
         }
-        let act = ui.row().max_w(room.max(0.)).justify_end().children(|ui| show_line(ui, cx.theme, &line, true));
-        self.act(ui, graph, act, actions);
+        let act = ui.row().max_w(room.max(0.)).justify_end().children(|ui| show_line(ui, cx.theme, &line, true, blocked));
+        if !blocked {
+            self.act(ui, graph, act, actions);
+        }
         over
     }
 
@@ -424,16 +427,17 @@ impl NodeGraphViewState {
         graph: bool,
         line: &Line,
         bar: Rect,
+        blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        if self.sidebar.notifications_open || self.sidebar.io_more_open {
+        if self.sidebar.notifications_open || self.sidebar.io_more_open || blocked {
             return;
         }
         let t = cx.theme;
         let width = self.line_width(ui, line).min(bar.w);
         let (act, response) = ui.overlay(Place::Anchored { anchor: bar, side: Side::Top, align: Align::End })
             .w(width).rounded(t.radii.control).bg(t.palette.surface_elevated).border(1., t.palette.field_border)
-            .children_with_response(|ui| show_line(ui, t, line, false));
+            .children_with_response(|ui| show_line(ui, t, line, false, blocked));
         self.sidebar.said.rect = Some(response.rect());
         self.act(ui, graph, act, actions);
     }
@@ -478,7 +482,7 @@ impl NodeGraphViewState {
 
 /// One line with its icon, its action and the button that puts it away. `inline` keeps it on one
 /// line of the bar; the hint has the rest.
-fn show_line(ui: &mut Ui<'_>, theme: &SegalTheme, line: &Line, inline: bool) -> Option<Act> {
+fn show_line(ui: &mut Ui<'_>, theme: &SegalTheme, line: &Line, inline: bool, blocked: bool) -> Option<Act> {
     let p = theme.palette;
     let bar = ui.theme();
     let small = line_theme(ui);
@@ -502,13 +506,16 @@ fn show_line(ui: &mut Ui<'_>, theme: &SegalTheme, line: &Line, inline: bool) -> 
         if inline { text.truncate(); } else { text.w_fill(); }
         ui.with_theme(small, |ui| {
             if let Some((label, does)) = &line.act
-                && ui.button(label).small().ghost().clicked()
+                && ui.button(label).small().ghost().disabled(blocked).clicked()
+                && !blocked
             {
                 act = Some(does.clone());
             }
             if let Some(does) = &line.close {
                 let label = tr!(ng::INSPECTOR_CLOSE).to_string();
-                if ui.button("").icon(IconName::Close).icon_only().small().ghost().aria_label(&label).tooltip(&label).clicked() {
+                if ui.button("").icon(IconName::Close).icon_only().small().ghost().disabled(blocked).aria_label(&label).tooltip(&label).clicked()
+                    && !blocked
+                {
                     act = Some(does.clone());
                 }
             }
@@ -548,7 +555,7 @@ impl NodeGraphViewState {
         self.sidebar.notice_rect = None;
         let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
         let bell = ui.with_theme(icons, |ui| {
-            segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open)
+            segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open, blocked)
         });
         if !blocked && std::mem::take(&mut self.sidebar.focus_bell) {
             ui.focus(&bell);

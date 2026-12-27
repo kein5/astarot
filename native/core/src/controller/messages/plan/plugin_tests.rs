@@ -1545,10 +1545,19 @@ fn output_only_sink_plugin_runs_and_enforces_safety_boundaries() {
     assert!(logged.contains("\"[X]heard\""), "sink received transformed text: {logged}");
     assert!(logged.contains("\"node\":\"audit_sink\""), "{logged}");
 
-    // Wiring an output edge out of a text.sink node is refused with Refusal::Output.
+    // Wiring an output edge out of a text.sink node is blocked at connect_ports (no output port)
+    // and also refused by Route with Refusal::Output as defense-in-depth.
     let mut bad_sink = p.clone();
     let srt = bad_sink.graph.add_node("core.file.srt", [750, 0]).unwrap();
-    bad_sink.graph.connect_ports(&sink, "text", &srt, "text").unwrap();
+    assert!(matches!(
+        bad_sink.graph.connect_ports(&sink, "text", &srt, "text"),
+        Err(super::free_graph::GraphEditError::UnknownPort { .. })
+    ));
+    bad_sink.graph.edges.push(super::free_graph::GraphEdge {
+        from: [sink.clone(), "text".into()],
+        to: [srt.clone(), "text".into()],
+        enabled: None,
+    });
     assert_eq!(bad_sink.plugin_refusal(&sink), Some(Refusal::Output));
 
     // Multi-hop safety: speaker -> p1 -> p2 -> confirmed chatbox is still refused with Refusal::Received,
@@ -2071,4 +2080,137 @@ exit 42
         c.enable_plugin(&mut p2.clone(), &ok_node),
         Err(Refusal::NotAllowed(Box::new(entry_v2)))
     );
+}
+
+#[test]
+fn stage4_capability_consent_input_isolation_and_event_routes() {
+    use crate::plugin::PluginCapability;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let src = tempfile::tempdir().unwrap();
+    let prog = if cfg!(windows) { "s4.exe" } else { "s4" };
+    fs::write(src.path().join(prog), b"#!/bin/sh\nexit 0\n").unwrap();
+    let manifest = json!({
+        "id": "org.example.stage4suite",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": prog,
+        "protocol": 3,
+        "kind": "resident",
+        "capabilities": ["resident", "input", "event", "actions"],
+        "nodes": [
+            { "id": "feed", "name": "Feed", "category": "input", "kind": "text.input" },
+            { "id": "xform", "name": "Transform", "category": "transform", "kind": "text.final" },
+            { "id": "ev_src", "name": "EvSrc", "kind": "event.source" },
+            { "id": "ev_sink", "name": "EvSink", "kind": "event.sink", "events": ["speech.start"] }
+        ],
+        "actions": [
+            { "id": "ping", "label": "Ping", "vr_menu": true }
+        ]
+    });
+    fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+
+    let candidate = Candidate::validate_folder(src.path()).unwrap();
+    // Core refuses installing without acknowledging declared capabilities.
+    assert_eq!(
+        c.install_plugin(&candidate, None).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let all_caps: BTreeSet<PluginCapability> = candidate.manifest.required_capabilities();
+    let entry = c
+        .install_plugin_with_consent(&candidate, None, &all_caps)
+        .unwrap()
+        .entry;
+
+    // 1. text.input -> caption works, uses receiver-side working dir, and is counted as resident.
+    let mut p = c.default_project().duplicate("s4-ok".into());
+    p.graph.nodes.clear();
+    p.graph.edges.clear();
+    let feed = p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let cap = p.graph.add_node("core.caption", [320, 0]).unwrap();
+    entry.bind_node(&mut p, &feed, Some("feed")).unwrap();
+    p.graph.connect_ports(&feed, "text", &cap, "text").unwrap();
+    c.enable_plugin(&mut p, &feed).unwrap();
+    let route = p.graph.plugin_route(&feed).unwrap().unwrap();
+    assert!(route.is_input() && route.is_resident());
+    assert!(
+        route
+            .work(&c.plugin_root(), p.id)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("-received")
+    );
+    assert_eq!(p.plugin_resource_summary().resident_nodes, 1);
+
+    // 2. text.input -> xform -> chatbox (even if edges were forced past connect_ports) is refused with Received.
+    let mut pub_p = c.default_project().duplicate("s4-pub".into());
+    pub_p.graph.nodes.clear();
+    pub_p.graph.edges.clear();
+    let f2 = pub_p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let x2 = pub_p.graph.add_node("core.plugin", [200, 0]).unwrap();
+    let cb = pub_p.graph.add_node("core.chatbox", [400, 0]).unwrap();
+    let cb_node = pub_p.graph.nodes.iter_mut().find(|n| n.id == cb).unwrap();
+    cb_node.confirm_consent();
+    cb_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    entry.bind_node(&mut pub_p, &f2, Some("feed")).unwrap();
+    entry.bind_node(&mut pub_p, &x2, Some("xform")).unwrap();
+    pub_p.graph.edges.push(super::free_graph::GraphEdge {
+        from: [f2.clone(), "text".into()],
+        to: [x2.clone(), "text".into()],
+        enabled: None,
+    });
+    pub_p.graph.edges.push(super::free_graph::GraphEdge {
+        from: [x2.clone(), "text".into()],
+        to: [cb.clone(), "text".into()],
+        enabled: None,
+    });
+    assert_eq!(c.enable_plugin(&mut pub_p, &f2), Err(Refusal::Received));
+    assert_eq!(c.enable_plugin(&mut pub_p, &x2), Err(Refusal::Received));
+
+    // 3. Same plugin on text.input -> caption AND chat -> xform -> confirmed chatbox triggers crossing warning.
+    let mut cross = c.default_project().duplicate("s4-cross".into());
+    cross.graph.nodes.clear();
+    cross.graph.edges.clear();
+    let f3 = cross.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let cap3 = cross.graph.add_node("core.caption", [320, 0]).unwrap();
+    let chat3 = cross.graph.add_node("core.chat", [0, 200]).unwrap();
+    let x3 = cross.graph.add_node("core.plugin", [200, 200]).unwrap();
+    let cb3 = cross.graph.add_node("core.chatbox", [400, 200]).unwrap();
+    let cb3_node = cross.graph.nodes.iter_mut().find(|n| n.id == cb3).unwrap();
+    cb3_node.confirm_consent();
+    cb3_node.settings.insert("guard".into(), json!("confirm_and_filter"));
+    entry.bind_node(&mut cross, &f3, Some("feed")).unwrap();
+    entry.bind_node(&mut cross, &x3, Some("xform")).unwrap();
+    cross.graph.connect_ports(&f3, "text", &cap3, "text").unwrap();
+    cross.graph.connect_ports(&chat3, "text", &x3, "text").unwrap();
+    cross.graph.connect_ports(&x3, "text", &cb3, "text").unwrap();
+    c.enable_plugin(&mut cross, &f3).unwrap();
+    c.enable_plugin(&mut cross, &x3).unwrap();
+    let crossings = cross.plugin_crossings();
+    assert!(crossings.contains(&f3) && crossings.contains(&x3), "{crossings:?}");
+
+    // 4. Event source -> event sink and standalone subscribed event sink both enable cleanly.
+    let mut ev_p = c.default_project().duplicate("s4-ev".into());
+    ev_p.graph.nodes.clear();
+    ev_p.graph.edges.clear();
+    let es = ev_p.graph.add_node("core.plugin", [0, 0]).unwrap();
+    let ek = ev_p.graph.add_node("core.plugin", [320, 0]).unwrap();
+    entry.bind_node(&mut ev_p, &es, Some("ev_src")).unwrap();
+    entry.bind_node(&mut ev_p, &ek, Some("ev_sink")).unwrap();
+    // Event sink with core event subscription works even before wiring event source.
+    c.enable_plugin(&mut ev_p, &ek).unwrap();
+    // Event source without outgoing wire is refused until connected.
+    assert_eq!(c.enable_plugin(&mut ev_p, &es), Err(Refusal::NoOutput));
+    ev_p.graph.connect_ports(&es, "event", &ek, "event").unwrap();
+    c.enable_plugin(&mut ev_p, &es).unwrap();
+    assert!(ev_p.graph.plugin_route(&es).unwrap().unwrap().is_event_source());
+    assert!(ev_p.graph.plugin_route(&ek).unwrap().unwrap().is_event_sink());
+    assert_eq!(ev_p.graph.resident_plugin_routes().len(), 2);
+    assert_eq!(ev_p.graph.plugin_route(&es).unwrap().unwrap().event_targets(), vec![ek.clone()]);
+    assert_eq!(ev_p.graph.plugin_route(&ek).unwrap().unwrap().subscribed_events(), &["speech.start"]);
 }

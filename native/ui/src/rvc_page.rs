@@ -693,11 +693,6 @@ impl RvcPage {
                 if self.picker_missing {
                     status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
                 }
-                // Pitch and blend. The blend's label already carries its range, and it is the
-                // one number here whose label does.
-                for (name, id, label, placeholder) in [("rvc_pitch", rows::PITCH, voice::VC_RVC_PITCH, Some(range_placeholder(-24, 24))), ("rvc_index_rate", rows::INDEX_RATE, voice::VC_RVC_INDEX_RATE, None)] {
-                    self.number_row(ui, theme, page, config, link, name, id, label, &saved, locked, saving, placeholder);
-                }
                 if !numbers_valid(&saved) {
                     status_readout(ui, theme, ReadoutTone::Failed, &voice_ui::INVALID_RVC_NUMBERS.to_string());
                 }
@@ -785,11 +780,21 @@ impl RvcPage {
                 said_under(ui, theme, None, self.refusal.as_deref().or(self.writes.refusal(SETTINGS_ROW)));
             });
         });
+        if saved["rvc_pitch"].as_f64().unwrap_or_default() != 0.0 || saved["rvc_index_rate"].as_f64().unwrap_or_default() != 0.0 {
+            let words = tr!(astarot_i18n::keys::config_page::common::RVC_VALUES,
+                pitch = saved["rvc_pitch"].to_string(), rate = saved["rvc_index_rate"].to_string()).to_string();
+            ui.text(words).w_fill().text_color(theme.palette.secondary_text);
+        }
         // How the worker converts: read at Start, tuned rarely.
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::RVC_WORKER, |ui, page| {
                 let worker_hint = voice_ui::RVC_WORKER_HINT.to_string();
                 setting_group_with_hint(ui, theme, &voice_ui::RVC_WORKER_TITLE.to_string(), Some(&worker_hint), |ui| {
+                    // Pitch and blend. The blend's label already carries its range, and it is the
+                    // one number here whose label does.
+                    for (name, id, label, placeholder) in [("rvc_pitch", rows::PITCH, voice::VC_RVC_PITCH, Some(range_placeholder(-24, 24))), ("rvc_index_rate", rows::INDEX_RATE, voice::VC_RVC_INDEX_RATE, None)] {
+                        self.number_row(ui, theme, page, config, link, name, id, label, &saved, locked, saving, placeholder);
+                    }
                     let device_words = Key::find(&format!("voice.vc_rvc_device_{}", saved["rvc_device"].as_str().unwrap_or("auto")))
                         .map_or_else(|| saved["rvc_device"].as_str().unwrap_or("auto").to_owned(), |key| key.to_string());
                     let threads = match saved["rvc_threads"].as_u64() {

@@ -308,3 +308,22 @@ fn an_audition_gives_up_on_a_worker_that_stops_answering() {
     assert!(began.elapsed() >= Duration::from_secs(2) && began.elapsed() < Duration::from_secs(10));
     assert!(written.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn end_gives_a_worker_a_brief_grace_to_exit_cleanly_on_eof() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("clean-eof");
+    let script = dir.path().join("eof-worker.sh");
+    common::script(
+        &script,
+        &format!(
+            "trap 'echo term > \"{}\"; exit 143' TERM\ncat >/dev/null\necho eof > \"{}\"\n",
+            marker.display(),
+            marker.display(),
+        ),
+    );
+    let mut pipe = WorkerPipe::start(&script, &[], None).unwrap();
+    assert!(pipe.end(), "EOF grace lets the worker exit cleanly");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "eof");
+}

@@ -1035,6 +1035,21 @@ impl NodeSettings {
     }
 
     /// Whose value a row shows, and what a change of it does.
+    /// Use the same source in the panel and its accessible descriptions.
+    fn with_source(&self, row: &NodeSetting, hint: Option<String>) -> Option<String> {
+        if row.id.is_of_route() {
+            return hint;
+        }
+        let source = if row.own {
+            ng::settings::SOURCE_NODE
+        } else if row.id == SettingId::LanguagePreset && self.plan != 0 {
+            ng::settings::SOURCE_WORKFLOW
+        } else {
+            ng::settings::SOURCE_COMMON
+        };
+        Some(hint.map_or_else(|| source.to_string(), |hint| format!("{source}\n{hint}")))
+    }
+
     fn whose(&self, row: &NodeSetting) -> astarot_i18n::Key {
         match (row.own, self.plan) {
             (true, _) => ng::settings::OWN,
@@ -1106,6 +1121,7 @@ impl NodeSettings {
                 }
                 // The field says that its list is being read: words under it would move the rows below.
                 let below = row.reason.clone().filter(|_| !row.reads()).or_else(|| row.hint.clone());
+                let below = self.with_source(row, below);
                 let mut show = |ui: &mut Ui<'_>| {
                     self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
                 };
@@ -1178,7 +1194,7 @@ impl NodeSettings {
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
                 }
-            } else {
+            } else if rows.iter().all(|row| self.whose(row) == self.whose(&rows[0])) {
                 ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
                     ui.text(self.whose(&rows[0]).to_string())
                         .w_fill()
@@ -1250,6 +1266,7 @@ impl NodeSettings {
         let place = Place { node: meta.id.clone(), id: row.id, panel };
         self.drew.text |= matches!(row.input, SettingInput::Number { .. } | SettingInput::Text { .. });
         let told = self.problem_of(row).or_else(|| row.reason.clone()).or_else(|| row.hint.clone());
+        let told = if panel { self.with_source(row, told) } else { told };
         let mut response = None;
         let mut changed = None;
         ui.key(("node-setting", place.node.as_str(), row.id as u8, place.panel), |ui| {
