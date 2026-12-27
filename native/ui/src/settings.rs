@@ -1357,6 +1357,8 @@ impl SettingsApp {
             .filter(|snap| snap.caption_overlay_available)
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
+            mic_level: None,
+            mic_chatbox: None,
             mic: mic.filter(|name| names_mic(name)),
             own_mic: self.recognition_has_own_input(crate::device_page::Source::Mic),
             speaker: self.listening_speaker(),
@@ -1516,6 +1518,16 @@ impl SettingsApp {
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let mut found = self.first_run_found();
         if self.first_run.is_open() {
+            if let Some(rt) = &self.realtime {
+                let snap = rt.snapshot();
+                let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+                found.mic_level = self.switches.view(Feature::MicInput, &inputs, Instant::now()).level;
+                let core = rt.backend().core();
+                let default = core.default_project();
+                let active = core.active_project();
+                found.mic_chatbox = Some(snap.send_to_chatbox
+                    && crate::node_graph::route_enabled(&default, active.as_ref().unwrap_or(&default), "mic_chatbox"));
+            }
             (found.mic_node, found.speaker_node) = (self.node_that_chose("core.mic"), self.node_that_chose("core.speaker"));
         }
         let progress = self.progress_for(&found);

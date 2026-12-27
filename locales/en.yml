@@ -4101,6 +4101,18 @@ cpui:
                 plugins: "{{count}} registered"
     # The first-run setup of this screen (native/ui/src/first_run.rs). It downloads nothing
     # itself: each feature's page asks for the consent.
+    mic_guide:
+        models: "Mic input model: {{model}} · Silero VAD: {{vad}}"
+        selected: "Selected"
+        missing: "Not selected"
+        acquire: "Under On your PC (speech.cpp), get the missing models. Choose Use for Mic input on a downloaded model."
+        reuse: "Your choices stay selected after restart. You can use the same files again."
+        level: "Mic level: {{percent}}%"
+        meter: "Turn on Mic input on the control panel and speak to check the level."
+        route_on: "Mic input is routed to the VRChat chatbox."
+        route_off: "Mic input is not routed to VRChat. Check the workflow and the chatbox switch."
+        verify: "Check your first caption. After sending, ask the other person whether they can see it in VRChat."
+        local: "Turn on Mic input and check that your words appear in the captions."
     first_run:
         prepare_lead: "Check each model's license and size on its page before downloading."
         done_hint: "You can reopen First-run setup at any time from the bottom of the settings menu."
