@@ -1046,13 +1046,20 @@ pub enum PluginConsent {
         turn_on: bool,
         declared_node: Option<String>,
     },
+    /// A remote catalog or official registry package download. Nothing is downloaded before the
+    /// user explicitly checks every required risk and license acknowledgement (stage 6b/6c).
+    Download {
+        offer: Box<astarot_core::plugin::PluginOffer>,
+        replace: Option<Entry>,
+    },
 }
 
 impl PluginConsent {
-    pub fn program(&self) -> (&Manifest, &str) {
+    pub fn program(&self) -> Option<(&Manifest, &str)> {
         match self {
-            Self::Register { program, .. } => (&program.manifest, &program.sha256),
-            Self::Allow { entry, .. } => (&entry.manifest, &entry.sha256),
+            Self::Register { program, .. } => Some((&program.manifest, &program.sha256)),
+            Self::Allow { entry, .. } => Some((&entry.manifest, &entry.sha256)),
+            Self::Download { .. } => None,
         }
     }
 }
@@ -1103,8 +1110,11 @@ pub fn show_plugin_consent_body(
     plugin: &PluginConsent,
     checks: &mut Vec<bool>,
 ) -> Option<bool> {
+    if let PluginConsent::Download { offer, replace } = plugin {
+        return show_plugin_download_consent_body(ui, theme, stops, offer, replace.as_ref(), checks);
+    }
     let mut decision = None;
-    let (info, sha256) = plugin.program();
+    let (info, sha256) = plugin.program().expect("local plugin consent has manifest");
     if matches!(plugin, PluginConsent::Register { replace: Some(_), .. }) {
         status_readout(
             ui,
@@ -1255,6 +1265,222 @@ pub fn show_plugin_consent_body(
         }
         let confirm = ui
             .button(ng::stage2::PLUGIN_ALLOW.to_string())
+            .small()
+            .when(all_checked, |b| b.primary())
+            .when(!all_checked, |b| b.outline())
+            .disabled(!all_checked)
+            .response();
+        if all_checked && let Some(stops) = stops.as_deref_mut() {
+            stops.add(&confirm);
+        }
+        if confirm.clicked() && all_checked {
+            decision = Some(true);
+        }
+    });
+    decision
+}
+
+fn show_plugin_download_consent_body(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    mut stops: Option<&mut TabStops>,
+    offer: &astarot_core::plugin::PluginOffer,
+    replace: Option<&Entry>,
+    checks: &mut Vec<bool>,
+) -> Option<bool> {
+    let mut decision = None;
+
+    let body_max_h = (ui.window_size().1 - 180.0).max(240.0);
+    ui.scroll()
+        .w_fill()
+        .max_h(body_max_h)
+        .gap(theme.spacing.small)
+        .children(|ui| {
+            status_readout(
+                ui,
+                theme,
+                ReadoutTone::Warning,
+                &ng::stage2::PLUGIN_CONSENT_SOURCE_EXTERNAL.to_string(),
+            );
+
+            if let Some(old) = replace {
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Info,
+                    &ng::stage2::PLUGIN_UPDATE_RECONSENT.to_string(),
+                );
+                ui.text(&tr!(
+                    ng::stage2::PLUGIN_CONSENT_VERSION_CHANGE,
+                    old = old.manifest.version.as_str(),
+                    new = offer.version.as_str()
+                ))
+                .w_fill()
+                .text_size(theme.typography.description)
+                .font_weight(FontWeight::SEMIBOLD);
+            }
+
+            if offer.different_package_host {
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Warning,
+                    &ng::stage2::PLUGIN_CONSENT_DIFFERENT_HOST.to_string(),
+                );
+            }
+
+            let (arch_first, arch_rest) = offer
+                .archive_sha256
+                .split_at_checked(32)
+                .unwrap_or((offer.archive_sha256.as_str(), ""));
+            let (prog_first, prog_rest) = offer
+                .program_sha256
+                .split_at_checked(32)
+                .unwrap_or((offer.program_sha256.as_str(), ""));
+            let caps_joined = offer.capabilities.join(", ");
+
+            let mut lines = vec![
+                format!("{} {} · {}", offer.plugin_id, offer.version, offer.license),
+                tr!(ng::stage2::PLUGIN_CONSENT_CATALOG_HOST, host = offer.catalog_host.as_str()).to_string(),
+                tr!(ng::stage2::PLUGIN_CONSENT_PACKAGE_HOST, host = offer.package_host.as_str()).to_string(),
+                tr!(
+                    ng::stage2::PLUGIN_CONSENT_SIZE_LABEL,
+                    archive = offer.archive_bytes,
+                    unpacked = offer.unpacked_bytes
+                )
+                .to_string(),
+                tr!(ng::stage2::PLUGIN_CONSENT_CAPABILITIES, capabilities = caps_joined.as_str()).to_string(),
+                format!("{}   {arch_first}", ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL),
+                arch_rest.to_owned(),
+                format!("SHA-256   {prog_first}"),
+                prog_rest.to_owned(),
+            ];
+            if !offer.publisher.is_empty() {
+                lines.insert(1, offer.publisher.clone());
+            }
+            if !offer.repository.is_empty() {
+                lines.push(offer.repository.clone());
+            }
+            for line in lines {
+                ui.text(&line).w_fill().text_size(theme.typography.description);
+            }
+
+            for tag in &offer.restrictions {
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Warning,
+                    &tr!(ng::stage2::PLUGIN_CONSENT_RESTRICTION_WARNING, tag = tag.as_str()).to_string(),
+                );
+            }
+
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
+                .children(|ui| {
+                    ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .font_weight(FontWeight::SEMIBOLD);
+                    let transform_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
+                    let sink_label = ng::stage2::PLUGIN_KIND_TEXT_SINK.to_string();
+                    for (idx, node) in offer.nodes.iter().enumerate() {
+                        ui.key(("plugin-download-consent-node", idx), |ui| {
+                            let kind_label = if node.kind == "text.sink" {
+                                &sink_label
+                            } else {
+                                &transform_label
+                            };
+                            ui.text(&format!("{} · {kind_label}", node.name))
+                                .w_fill()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text);
+                        });
+                    }
+                });
+
+            if !offer.files.is_empty() {
+                ui.column()
+                    .w_fill()
+                    .bg(theme.palette.surface)
+                    .rounded(theme.radii.control)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.small)
+                    .gap(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD);
+                        for (idx, file) in offer.files.iter().enumerate() {
+                            ui.key(("plugin-download-consent-file", idx), |ui| {
+                                let short = &file.sha256[..file.sha256.len().min(12)];
+                                ui.text(&format!("{} · {short}…", file.path))
+                                    .w_fill()
+                                    .mono()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text);
+                            });
+                        }
+                    });
+            }
+
+            let mut items = vec![
+                ng::stage2::PLUGIN_DATA.to_string(),
+                ng::stage2::PLUGIN_RIGHTS.to_string(),
+                ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
+                ng::stage2::PLUGIN_ONCE.to_string(),
+                ng::stage2::PLUGIN_CONSENT_CHECK_DOWNLOAD.to_string(),
+            ];
+            if offer.source_kind == astarot_core::plugin::OfferSourceKind::ExternalCatalog {
+                items.push(ng::stage2::PLUGIN_CONSENT_CHECK_EXTERNAL.to_string());
+            }
+            for tag in &offer.restrictions {
+                items.push(tr!(ng::stage2::PLUGIN_CONSENT_CHECK_RESTRICTION, tag = tag.as_str()).to_string());
+            }
+
+            checks.resize(items.len(), false);
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    for (i, label) in items.iter().enumerate() {
+                        ui.key(("ng-download-consent-check", i), |ui| {
+                            let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
+                            if let Some(stops) = stops.as_deref_mut() {
+                                stops.add(&resp);
+                            }
+                        });
+                    }
+                });
+
+            status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
+        });
+
+    let all_checked = !checks.is_empty() && checks.iter().all(|c| *c);
+    let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
+    buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+        let cancel = ui
+            .button(ng::stage2::PLUGIN_DENY.to_string())
+            .small()
+            .outline()
+            .response();
+        if let Some(stops) = stops.as_deref_mut() {
+            stops.add(&cancel);
+        }
+        if cancel.clicked() {
+            decision = Some(false);
+        }
+        let confirm = ui
+            .button(ng::stage2::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string())
             .small()
             .when(all_checked, |b| b.primary())
             .when(!all_checked, |b| b.outline())
