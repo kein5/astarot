@@ -1694,6 +1694,16 @@ fn main() {
         s.notices().iter().any(|row| row.says("Synced preset from VR"))
     });
 
+    // Bypass the menu filter to check that the VR worker still uses restricted dispatch.
+    let desktop = core.active_plugin_actions().into_iter()
+        .find(|action| action.action_id == "desk_only")
+        .unwrap();
+    let failed = tr!(companion::PLUGIN_ACTION_FAILED, label = desktop.label.as_str()).to_string();
+    stage.ui.pressed(Press::PluginAction(desktop), stage.now, &mut Turn::default());
+    stage.until("desktop-only press refused in VR", |s| {
+        s.notices().iter().any(|row| row.says(&failed))
+    });
+
     // Core plugin fault push also surfaces in VR Notices with unread flag.
     core.run(
         200,

@@ -49,6 +49,8 @@ pub enum NotifyLevel {
 /// Active safe action exposed by a running resident plugin node in the current workflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginActionInfo {
+    /// Changes when the workflow stops or is applied again, even if node IDs are reused.
+    pub generation: u64,
     pub node_id: String,
     pub plugin_id: String,
     pub plugin_name: String,
@@ -63,7 +65,7 @@ pub struct PluginActionInfo {
 pub enum PluginActionError {
     /// No active, running resident plugin node owns this action.
     NotActive,
-    /// The action ID is not declared on the plugin's manifest.
+    /// The manifest does not declare this action for the requesting surface.
     UnknownAction,
     /// Action invocations on this node exceeded the per-node rate limit.
     RateLimited,
@@ -736,6 +738,7 @@ impl Host {
                 .unwrap_or_else(|| manifest.id.clone());
             for action in &manifest.actions {
                 out.push(PluginActionInfo {
+                    generation: handle.generation,
                     node_id: node_id.clone(),
                     plugin_id: manifest.id.clone(),
                     plugin_name: plugin_name.clone(),
@@ -756,6 +759,7 @@ impl Host {
         plan: u64,
         node_id: &str,
         action_id: &str,
+        vr_generation: Option<u64>,
         log: &Arc<crate::log::Log>,
     ) -> Result<Option<String>, PluginActionError> {
         let (expected_gen, route, client) = {
@@ -770,12 +774,19 @@ impl Host {
             let Some(handle) = s.residents.get(&key) else {
                 return Err(PluginActionError::NotActive);
             };
-            if handle.generation != s.generation {
+            // A VR press can reach the worker after a workflow switch. Check the snapshot
+            // and the current declaration under the same lock that selects the child.
+            if handle.generation != s.generation
+                || vr_generation.is_some_and(|generation| generation != handle.generation)
+            {
                 return Err(PluginActionError::NotActive);
             }
             let manifest = &handle.route.entry().manifest;
+            let action = manifest
+                .declared_action(action_id)
+                .ok_or(PluginActionError::UnknownAction)?;
             if !manifest.has_capability(PluginCapability::Actions)
-                || manifest.declared_action(action_id).is_none()
+                || (vr_generation.is_some() && !action.vr_menu)
             {
                 return Err(PluginActionError::UnknownAction);
             }
