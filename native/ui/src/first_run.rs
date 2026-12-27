@@ -175,6 +175,7 @@ pub struct FirstRun {
     /// Whether the dialog was drawn open: one that is closed after that was closed by the user.
     shown: bool,
     step: Step,
+    back_to_uses: bool,
     display_ticked: bool,
     was_ready: bool,
     returning: bool,
@@ -204,6 +205,7 @@ impl FirstRun {
         self.shown = false;
         self.step = Step::Uses;
         self.returning = false;
+        self.back_to_uses = false;
         self.display_ticked = false;
     }
 
@@ -321,13 +323,14 @@ impl FirstRun {
         }
         let title = tr!(text::TITLE).to_string();
         let mut close = false;
-        dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
+        // Give each step its own scroll position, including the dialog title.
+        ui.key(("setup-step", self.step == Step::Prepare), |ui| dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
             // More room between the sections than within them.
             ui.column().w_fill().gap(1.5 * theme.spacing.small).children(|ui| match self.step {
                 Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
                 Step::Prepare => self.show_prepare(ui, theme, link, found, progress, &mut outcome, &mut close),
             });
-        });
+        }));
         let detour = outcome.open_page.is_some() || outcome.open_node.is_some() || outcome.open_virtual_mic_guide;
         if close || outcome.restore_setup_card || detour || outcome.open_control_panel {
             self.returning = detour;
@@ -349,6 +352,7 @@ impl FirstRun {
                 .clicked();
         }
 
+        let short = !self.back_to_uses && ui.window_size().1 < 640.0 * theme.ui_scaling_percent as f32 / 100.0;
         let ready = link.is_some_and(CoreLink::is_ready);
         // The language of the screen, in each language's own name: the label is in both on
         // purpose, so that it is found whichever language the screen is in.
@@ -361,7 +365,10 @@ impl FirstRun {
                 for (id, name) in LANGUAGES {
                     let words = (*name).to_owned();
                     let off = !ready || self.language.is_pending();
-                    ui.radio(&mut language, (*id).to_owned(), &words).disabled(off);
+                    let radio = ui.radio(&mut language, (*id).to_owned(), &words).disabled(off).response();
+                    if short && !off && id == LANGUAGES[0].0 {
+                        focus_when_shown(ui, &radio);
+                    }
                 }
             });
         });
@@ -379,7 +386,10 @@ impl FirstRun {
             ui.flow().w_fill().gap_x(theme.spacing.medium).gap_y(theme.spacing.xsmall).children(|ui| {
                 for choice in Environment::ALL {
                     let words = choice.label().to_string();
-                    ui.radio(&mut environment, choice, &words).tooltip(choice.description());
+                    let radio = ui.radio(&mut environment, choice, &words).tooltip(choice.description()).response();
+                    if short && !ready && choice == Environment::ALL[0] {
+                        focus_when_shown(ui, &radio);
+                    }
                 }
             });
         });
@@ -450,7 +460,11 @@ impl FirstRun {
                 *close = true;
             }
             let next = ui.button(tr!(text::uses::NEXT)).primary().response();
-            focus_when_shown(ui, &next);
+            // On a short first page, focusing Next would scroll past the title
+            // and the language choice. Let the dialog focus its first control.
+            if !short {
+                focus_when_shown(ui, &next);
+            }
             if next.clicked() {
                 if self.display_ticked {
                     self.turn_on(config, link, &offers);
@@ -654,6 +668,7 @@ impl FirstRun {
             let back = ui.button(tr!(own_text::BACK)).outline().response();
             if back.clicked() {
                 self.step = Step::Uses;
+                self.back_to_uses = true;
             }
             let later = ui.button(tr!(text::LATER)).outline().response();
             first_focus.get_or_insert(later);
@@ -801,7 +816,6 @@ fn feature_heading(feature: Feature) -> String {
 fn feature_action_label(feature: Feature) -> Option<String> {
     match feature {
         Feature::Rvc => Some(tr!(text::rvc::ACTION).to_string()),
-        Feature::ChatReading => Some(tr!(text::ocr::ACTION).to_string()),
         _ => None,
     }
 }
@@ -850,7 +864,11 @@ fn show_feature_row(
         if let Some(words) = feature_status_words(item) {
             ui.text(words).w_fill().text_size(small).text_color(theme.palette.secondary_text);
         }
-        let button = open_page_button(ui, item.target, feature_action_label(item.feature));
+        let button = if item.feature == Feature::ChatReading {
+            outline_button_in_room(ui, &tr!(text::ocr::ACTION).to_string())
+        } else {
+            open_page_button(ui, item.target, feature_action_label(item.feature))
+        };
         first_focus.get_or_insert(button);
         if button.clicked() {
             outcome.open_page = Some(item.target);

@@ -731,6 +731,16 @@ fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so
     desk.app.settings_frame_mut().open_page(PageId::Rvc);
     desk.frames(3);
     assert!(!desk.labels().iter().any(|words| words.starts_with(&start)), "the voice changer's values are the common ones");
+
+    desk.app.settings_frame_mut().open_page(PageId::Device);
+    desk.frames(4);
+    let open = astarot_i18n::tr!(ng::settings::OPEN_NODE, name = MIC).to_string();
+    desk.click_on(Role::Button, &open);
+    desk.frames(20);
+    assert!(desk.app.is_graph_workspace());
+    assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
+    let device = desk.get(Role::ComboBox, &device_text::LABEL_DEVICE.to_string());
+    assert!(device.description().unwrap_or_default().starts_with(&ng::settings::SOURCE_NODE.to_string()));
     desk.done();
 }
 

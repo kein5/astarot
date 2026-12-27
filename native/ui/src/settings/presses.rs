@@ -28,7 +28,12 @@ impl SettingsApp {
             "toggle_translation" => {
                 if let Some(realtime) = &self.realtime {
                     let now = Instant::now();
-                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, now);
+                    let snap = realtime.snapshot();
+                    let on = self.translation_hotkey.press_tracked(
+                        snap.translation_enabled,
+                        snap.translation_pending_target,
+                        now,
+                    );
                     realtime.set_translation_enabled(on);
                     // The panel's switch waits for the same answer.
                     self.switches.note_asked(Feature::Translation, on, now);
@@ -38,7 +43,9 @@ impl SettingsApp {
             "toggle_tts" => {
                 if let Some(realtime) = &self.realtime {
                     let now = Instant::now();
-                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, now);
+                    let snap = realtime.snapshot();
+                    let pending = snap.tts_pending_target.or(snap.tts_server_starting.then_some(true));
+                    let on = self.tts_hotkey.press_tracked(snap.tts_enabled, pending, now);
                     realtime.set_tts_enabled(on);
                     self.switches.note_asked(Feature::Tts, on, now);
                 }

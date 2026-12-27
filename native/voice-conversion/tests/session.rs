@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -576,4 +576,51 @@ fn a_close_gives_up_at_its_time_and_a_later_one_waits_for_the_end() {
     assert_eq!(process.health().state, "stopped");
     // Closed, a close only says how it ended.
     assert!(process.close(Duration::ZERO));
+}
+
+#[test]
+fn a_worker_slow_to_exit_settles_to_stopped_within_the_end_check_limit() {
+    clock_running();
+    let voice = Voice::new("gpu");
+    let route = Arc::new(Route::default());
+    let held = Arc::new(AtomicBool::new(true));
+    let process = VcProcess::rvc(&voice.options(Some(40)), &worker(), None, route, None)
+        .unwrap()
+        .with_end_check_for_test(Duration::from_secs(5), Some(held.clone()));
+    process.start(endpoint("microphone", "Audio/Source")).unwrap();
+    eventually("converting", || process.health().converted_blocks >= 1);
+
+    let began = Instant::now();
+    assert!(!process.close(Duration::from_millis(100)), "worker is still tearing down");
+    assert!(began.elapsed() < Duration::from_secs(2), "close must stay bounded by caller timeout");
+    let health = process.health();
+    assert!(health.stopping && !health.requested && health.error.is_none(), "{health:?}");
+    assert!(!process.cleanup_failed(), "waiting for late exit is not a cleanup failure");
+
+    held.store(false, Ordering::SeqCst);
+    assert!(process.close(common::TIMEOUT), "late exit within limit settles cleanly");
+    assert!(!process.cleanup_failed());
+    let health = process.health();
+    assert_eq!((health.state.as_str(), health.error.as_deref(), health.stopping), ("stopped", None, false));
+}
+
+#[test]
+fn a_worker_still_alive_past_the_end_check_limit_ends_with_vc_cleanup_failed() {
+    clock_running();
+    let voice = Voice::new("gpu");
+    let route = Arc::new(Route::default());
+    let held = Arc::new(AtomicBool::new(true));
+    let process = VcProcess::rvc(&voice.options(Some(40)), &worker(), None, route, None)
+        .unwrap()
+        .with_end_check_for_test(Duration::from_millis(200), Some(held));
+    process.start(endpoint("microphone", "Audio/Source")).unwrap();
+    eventually("converting", || process.health().converted_blocks >= 1);
+
+    assert!(!process.close(common::TIMEOUT), "still alive at limit fails cleanup");
+    assert!(process.cleanup_failed());
+    let health = process.health();
+    assert_eq!(
+        (health.state.as_str(), health.error.as_deref(), health.stopping),
+        ("failed", Some("vc_cleanup_failed"), false),
+    );
 }
