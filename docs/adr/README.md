@@ -160,6 +160,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-034: Unlock resident plugins, receiver-side input nodes, event ports and safe UI actions under capability-based registration consent](adr-034-resident-plugins-inputs-events-and-actions.md) — Adds an opt-in resident stdio protocol alongside v1/v2 one-shot plugins, unlocks receiver-side text input nodes with multi-layer input contamination prevention, activates `Event` ports, enforces capability-based registration consent in UI and core, and exposes bounded safe actions to Control Panel, System Tray and VR overlay menus (Issue #2793).
 
+[ADR-035: Support consent-gated external plugin catalogs and a signed static official plugin registry with revocation handling](adr-035-plugin-external-catalogs-and-official-registry.md) — Revises ADR-023 decision 1 to allow user-added HTTPS external catalogs (with SSRF blocking and dual-host disclosure) and a dedicated-key signed static official registry (`kein5/astarot-plugin-registry`) with opt-in startup update/revocation checks, automatic permission invalidation on `revoked` without deleting files, a 14-day third-party CI waiting gate, and a curated official-only launch in 0.11.0.
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -233,6 +235,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [032](adr-032-graph-text-execution-and-plugin-placement.md) | Generalize text graph execution and expand final-text plugin placement up to before speech | 2026-12-25 | 採用 | 一部 | 有効 | Rust の中核 |
 | [033](adr-033-llm-harness-translation.md) | Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider | 2026-12-26 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [034](adr-034-resident-plugins-inputs-events-and-actions.md) | Unlock resident plugins, receiver-side input nodes, event ports and safe UI actions under capability-based registration consent | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [035](adr-035-plugin-external-catalogs-and-official-registry.md) | Support consent-gated external plugin catalogs and a signed static official plugin registry with revocation handling | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -386,6 +389,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-032: テキストのグラフ実行を一般化し確定文プラグインの配置先を読み上げ前まで拡大する](adr-032-graph-text-execution-and-plugin-placement.md) — 単一段の射影をやめてグラフのトポロジーに沿ってテキストプラグインを実行し、出力専用シンク・字幕前・翻訳前後・読み上げ前の4段階へ配置先を広げ、4段・6秒の直列上限をリソース画面へ表示します。
 
 [ADR-034: 能力別の登録時同意のもとで常駐プラグイン・受信側扱いの入力ノード・イベントポート・安全な画面アクションを解禁する](adr-034-resident-plugins-inputs-events-and-actions.md) — 既存の v1・v2 単発プラグインとの互換を保ったままオプトインの常駐プロトコルを導入し、多層汚染防止付きの受信側入力ノード、`Event` ポート、UI・中核双方での能力別登録同意、コントロールパネル・システムトレイ・VR オーバーレイメニュー向けの安全な宣言アクション（Issue #2793）を定めます。
+
+[ADR-035: 同意付きの外部プラグインカタログと失効処理を備えた署名付き静的公式プラグインレジストリを導入する](adr-035-plugin-external-catalogs-and-official-registry.md) — ADR-023の決定1を改訂し、SSRF遮断と両ホスト明示を備えた利用者追加のHTTPS外部カタログ（段階6b）と、専用minisign鍵で署名する静的公式レジストリ（`kein5/astarot-plugin-registry`、段階6c）を導入します。オプトインの更新通知と失効確認、`revoked`時の許可自動無効化（ファイル保持）、サードパーティ向けの14日待機CIゲート、0.11.0公開時の公式厳選運用を定めます。
 
 ## 配置の移行（2026-11-18）
 

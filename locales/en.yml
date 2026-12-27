@@ -439,6 +439,8 @@ config_page:
         no_results: "No matching settings found"
     common:
         # The fold each settings page keeps its seldom-changed settings in (AdvancedSection.tsx).
+        instructions_set: "Additional instructions are set. Edit them in More settings."
+        rvc_values: "Shared pitch: {{pitch}} semitones. Index rate: {{rate}}. Edit them in More settings."
         advanced_section: "More settings"
         # What pressing a fold's bar does (_components/fold/Fold.tsx), for the eye only.
         # A part of a page the uses picked do not need, folded (OutOfScope.tsx, #1571).
@@ -2879,7 +2881,7 @@ first_run_setup:
     ocr:
         heading: "Chat reading"
         what: "Chat reading needs its models. Download them on its page."
-        action: "Download the models"
+        action: "Open OCR settings"
     # The model each section prepares (#955): one file per model, the recommended one marked, or none.
     choice:
         label: "Model"
@@ -4893,6 +4895,12 @@ node_graph:
         uses_other: "{{name}} is used instead"
         one_runs: "Only one node of each feature runs at a time. If several are on, ASTAROT uses the connected node you placed first."
         one_translates: "Each input is translated by one node. If several are connected to it, ASTAROT uses the language preset of the first one you placed that leads to an output."
+        source_node: "This node"
+        source_workflow: "Workflow"
+        source_common: "Common settings"
+        first_empty_hint: "Choose Add node to place your first node."
+        short_chat: "Chat"
+        short_audio: "Audio"
         page_notice: "The applied workflow \"{{name}}\" sets these in its nodes: {{items}}. Changing them here does not affect that workflow."
         mic_missing: "The microphone chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
         speaker_missing: "The speaker chosen in a node of the applied workflow \"{{name}}\" was not found. Reconnect it, or choose another one in that node."
@@ -5172,6 +5180,18 @@ node_graph:
         plugin_params_reset_hint: "This workflow overrides one or more parameter values."
         plugin_params_invalid_length: "Enter up to {{max}} characters without control characters."
         plugin_bundled_files: "Bundled files"
+        plugin_choose_package: "Choose package (.astarot-plugin)"
+        plugin_drop_hint: "Or drag and drop a .astarot-plugin file or plugin folder here. Nothing is copied until you confirm permission."
+        plugin_drop_active: "Drop a .astarot-plugin file or plugin folder to review and register."
+        plugin_drop_multiple: "Drop one .astarot-plugin file or plugin folder at a time."
+        plugin_replace_package: "Update (.astarot-plugin)"
+        plugin_replace_folder: "Update from folder"
+        plugin_invalid_package: "Could not verify the plugin package. Check the .astarot-plugin archive, plugin.json, hashes and OS target."
+        plugin_id_mismatch: "This package has a different plugin ID from the plugin you chose to update."
+        plugin_archive_sha_label: "Package SHA-256"
+        plugin_update_reconsent: "This update replaces the registered copy. Review the hashes and nodes below before allowing it."
+        plugin_declared_params_count: "{{count}} settings"
+        plugin_package_filter: "ASTAROT plugin package"
         inspector_duplicate_node: "Duplicate node"
         inspector_delete_node: "Delete node"
         inspector_status_disconnected: "Drag from a matching output port to this node."

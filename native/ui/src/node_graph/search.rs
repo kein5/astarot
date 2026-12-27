@@ -2,7 +2,7 @@
 //! for the C-plan node graph canvas.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::runtimes;
@@ -215,6 +215,38 @@ pub(crate) fn node_title(node: &GraphNode) -> String {
     node.custom_name().map(str::to_owned).unwrap_or_else(|| display_kind_name(&node.kind))
 }
 
+/// Put the distinguishing part first so it survives a narrow drawer.
+/// A stable ID is the last resort when even the upstream names coincide.
+pub(crate) fn distinct_titles<'a>(project: &Project, ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, String> {
+    let ids: BTreeSet<_> = ids.collect();
+    let titles: BTreeMap<_, _> = project.graph.nodes.iter().map(|n| (n.id.as_str(), node_title(n))).collect();
+    let mut upstream = BTreeMap::new();
+    for edge in &project.graph.edges {
+        if let Some(name) = titles.get(edge.from[0].as_str()) {
+            upstream.entry(edge.to[0].as_str()).or_insert(name);
+        }
+    }
+    let mut names = BTreeMap::new();
+    let mut pairs = BTreeMap::new();
+    for &id in &ids {
+        *names.entry(titles.get(id)).or_insert(0) += 1;
+        *pairs.entry((titles.get(id), upstream.get(id))).or_insert(0) += 1;
+    }
+    ids.into_iter().map(|id| {
+        let title = titles.get(id);
+        let source = upstream.get(id);
+        let name = title.map_or(id, String::as_str);
+        let label = if names[&title] == 1 {
+            name.to_owned()
+        } else if let Some(source) = source && pairs[&(title, Some(source))] == 1 {
+            format!("{source} → {name}")
+        } else {
+            format!("{id} · {name}")
+        };
+        (id, label)
+    }).collect()
+}
+
 /// A button that opens `node`. Words too long for the line are cut in the middle, where the name
 /// is; the hint and assistive technology have them whole.
 pub(crate) fn open_node_button(ui: &mut Ui<'_>, node: &GraphNode) -> cpui::Response {
@@ -223,7 +255,11 @@ pub(crate) fn open_node_button(ui: &mut Ui<'_>, node: &GraphNode) -> cpui::Respo
 
 /// [`open_node_button`] as the link under what is wrong with `node`.
 pub(crate) fn open_node_link(ui: &mut Ui<'_>, theme: &SegalTheme, node: &GraphNode) -> cpui::Response {
-    let whole = tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = node_title(node)).to_string();
+    named_node_link(ui, theme, &node_title(node))
+}
+
+pub(crate) fn named_node_link(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str) -> cpui::Response {
+    let whole = tr!(astarot_i18n::keys::node_graph::settings::OPEN_NODE, name = name).to_string();
     // The paddings of the link, and its arrow.
     let room = ui.available_width() - 40.0;
     let shown = segal_cpui::middle_ellipsis(&whole, room, |words| ui.font_system().measure(Font::ui(ui.theme().font_size_sm), words).ceil());
@@ -694,13 +730,21 @@ impl SearchPanel {
                                         ng::STATUS_OFF.to_string()
                                     };
                                     let separate = !meta.title.contains(&meta.destination);
-                                    let display_title = if !separate {
+                                    let short = if meta.destination == ng::dest::CHATBOX.to_string() {
+                                        ng::settings::SHORT_CHAT.to_string()
+                                    } else if meta.destination == ng::dest::VOICE_OUTPUT.to_string() {
+                                        ng::settings::SHORT_AUDIO.to_string()
+                                    } else {
+                                        meta.destination.clone()
+                                    };
+                                    let full_title = if !separate {
                                         meta.title.clone()
                                     } else {
                                         format!("{} → {}", meta.title, meta.destination)
                                     };
                                     let number_str = format!("{:02}", meta.number);
-                                    let aria = format!("{number_str}  {display_title} ({state_word})");
+                                    let aria = format!("{number_str}  {full_title} ({state_word})");
+                                    let display_title = if separate { format!("{} → {short}", meta.title) } else { meta.title.clone() };
                                     let palette = theme.palette;
                                     let body_sz = theme.typography.body;
                                     let desc_sz = theme.typography.description;
@@ -760,7 +804,7 @@ impl SearchPanel {
                                                 let fitted = if separate && p.measure(title_font,&display_title) > max_title_w {
                                                     let divider = " → ";
                                                     let space = max_title_w - p.measure(title_font,divider);
-                                                    let target = fit_single_line(p,title_font,&meta.destination,space * 0.36);
+                                                    let target = fit_single_line(p,title_font,&short,space * 0.36);
                                                     let name = fit_single_line(p,title_font,&meta.title,space - p.measure(title_font,&target));
                                                     if target.is_empty() || target == "…" || name == "…" || name.is_empty() {
                                                         fit_single_line(p,title_font,&meta.title,max_title_w)
@@ -780,9 +824,13 @@ impl SearchPanel {
                                             });
                                         r
                                     });
-                                    ui.tooltip(&resp, &aria);
+                                    if is_highlighted || is_selected || resp.focused() {
+                                        ui.text(&full_title).w_fill().text_size(desc_sz).text_color(palette.secondary_text);
+                                    } else {
+                                        ui.tooltip(&resp, &aria);
+                                    }
                                     if resp.focused() {
-                                        focused_row = Some(idx);
+                                        focused_row = Some(resp);
                                     }
                                     let activated = resp.clicked()
                                         || (resp.focused()
@@ -817,9 +865,10 @@ impl SearchPanel {
                         }
                     }
                     if resized || field.changed() || (field.focused() && self.highlight != previous) {
-                        // Each result is followed by a one-pixel divider.
-                        let target = focused_row.unwrap_or(self.highlight);
-                        ui.set_scroll_offset(&area, (row_height + 1.) * target as f32);
+                        // Account for expanded full names without assuming a fixed row height.
+                        if let Some(row) = focused_row.or(highlighted_row) {
+                            ui.scroll_into_view(&row);
+                        }
                     }
                 }
 
@@ -879,6 +928,19 @@ mod tests {
         };
         let config = Config::open_with(env, MemoryStore::new());
         Project::from_config(&config)
+    }
+
+    #[test]
+    fn same_named_sources_lead_with_their_inputs_or_a_distinct_id() {
+        let mut project = sample_project();
+        let ids = ["asr.mic", "asr.speaker"];
+        let titles = distinct_titles(&project, ids.into_iter());
+        assert_ne!(titles["asr.mic"], titles["asr.speaker"]);
+        assert!(titles["asr.mic"].contains(" → "));
+        project.graph.edges.clear();
+        let titles = distinct_titles(&project, ids.into_iter());
+        assert!(titles["asr.mic"].starts_with("asr.mic"));
+        assert!(titles["asr.speaker"].starts_with("asr.speaker"));
     }
 
     #[test]

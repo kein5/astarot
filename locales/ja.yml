@@ -439,6 +439,8 @@ config_page:
         no_results: "一致する設定が見つかりませんでした"
     common:
         # The fold each settings page keeps its seldom-changed settings in (AdvancedSection.tsx).
+        instructions_set: "追加の指示を設定済みです。詳細設定で変更できます。"
+        rvc_values: "共通のピッチは{{pitch}}半音、検索結果の混合率は{{rate}}です。詳細設定で変更できます。"
         advanced_section: "詳細設定"
         # What pressing a fold's bar does (_components/fold/Fold.tsx), for the eye only.
         # A part of a page the uses picked do not need, folded (OutOfScope.tsx, #1571).
@@ -2869,7 +2871,7 @@ first_run_setup:
     ocr:
         heading: "チャット読み取り"
         what: "チャット読み取りには、そのモデルが要ります。そのページでダウンロードしてください。"
-        action: "モデルをダウンロード"
+        action: "読み取り設定を開く"
     # The model each section prepares (#955): one file per model, the recommended one marked, or none.
     choice:
         label: "モデル"
@@ -4879,6 +4881,12 @@ node_graph:
         uses_other: "代わりに「{{name}}」を使います"
         one_runs: "同じ機能のノードは、同時に1つだけ動きます。オンのノードがいくつもあるときは、線がつながっているノードのうち、先に置いたノードを使います。"
         one_translates: "1つの入力の翻訳には、ノードを1つだけ使います。翻訳のノードがいくつもつながっているときは、出力先までつながっているノードのうち、先に置いたノードの言語プリセットを使います。"
+        source_node: "このノード"
+        source_workflow: "ワークフロー"
+        source_common: "共通設定"
+        first_empty_hint: "「ノードを追加」から最初のノードを選びます。"
+        short_chat: "チャット"
+        short_audio: "音声"
         page_notice: "適用中のワークフロー「{{name}}」は、次の項目をノードで決めています：{{items}}。ここで変えても、そのワークフローには反映されません。"
         mic_missing: "適用中のワークフロー「{{name}}」のノードで選んだマイクが見つかりません。つなぎ直すか、そのノードで選び直してください。"
         speaker_missing: "適用中のワークフロー「{{name}}」のノードで選んだスピーカーが見つかりません。つなぎ直すか、そのノードで選び直してください。"
@@ -5158,6 +5166,18 @@ node_graph:
         plugin_params_reset_hint: "このワークフローでは既定値から変更した設定があります。"
         plugin_params_invalid_length: "制御文字を含めず{{max}}文字以内で入力してください。"
         plugin_bundled_files: "付属ファイル"
+        plugin_choose_package: "パッケージを選ぶ（.astarot-plugin）"
+        plugin_drop_hint: "ここに.astarot-pluginファイルやプラグインフォルダーをドラッグして入れることもできます。許可を確認するまでコピーしません。"
+        plugin_drop_active: "ドロップすると中身を検証し、許可の確認画面を開きます。"
+        plugin_drop_multiple: ".astarot-pluginファイルまたはプラグインフォルダーを1つだけドロップしてください。"
+        plugin_replace_package: "パッケージで更新"
+        plugin_replace_folder: "フォルダーで更新"
+        plugin_invalid_package: "プラグインパッケージを検証できませんでした。.astarot-pluginアーカイブ・plugin.json・ハッシュ・対応OSを確認してください。"
+        plugin_id_mismatch: "選んだパッケージのプラグインIDが、更新対象のプラグインと一致しません。"
+        plugin_archive_sha_label: "パッケージSHA-256"
+        plugin_update_reconsent: "この更新で登録済みのコピーが入れ替わります。ハッシュとノード一覧を改めて確認してから許可してください。"
+        plugin_declared_params_count: "設定{{count}}件"
+        plugin_package_filter: "ASTAROTプラグインパッケージ"
         inspector_duplicate_node: "ノードを複製"
         inspector_delete_node: "ノードを削除"
         inspector_status_disconnected: "型が合う出力ポートからドラッグしてつないでください。"

@@ -1950,6 +1950,138 @@ fn pre_tts_plugin_blocks_received_sources_and_triggers_crossing_warning_for_virt
     assert!(crossings.contains(&p_recv) && crossings.contains(&p_tts), "{crossings:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn offline_archive_installs_runs_requires_reconsent_on_update_and_isolates_branch_faults() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_ok = tempfile::tempdir().unwrap();
+    let src_v2 = tempfile::tempdir().unwrap();
+    let src_fail = tempfile::tempdir().unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+
+    let dict = b"vrchat\tVRChat\n";
+    let dict_sha = crate::plugin::Candidate::validate_folder(src_ok.path()).err();
+    let _ = dict_sha;
+    let hex_sha = |bytes: &[u8]| -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+
+    // Build a real runnable protocol 2 plugin package (reads bundled dict + param) and pack it.
+    let write_pkg = |root: &Path, id: &str, version: &str, script: &[u8]| {
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(root.join("data/dict.tsv"), dict).unwrap();
+        fs::write(root.join("run_plugin"), script).unwrap();
+        let manifest = json!({
+            "id": id,
+            "version": version,
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": "run_plugin",
+            "program_sha256": hex_sha(script),
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{
+                "id": "tag",
+                "name": "Tag",
+                "category": "transform",
+                "kind": "text.final",
+                "params": [{"key": "prefix", "label": "Prefix", "type": "string", "default": "[V1] "}]
+            }],
+            "files": [{"path": "data/dict.tsv", "sha256": hex_sha(dict)}]
+        });
+        fs::write(root.join("plugin.json"), manifest.to_string()).unwrap();
+    };
+
+    let script_v1 = br#"#!/bin/sh
+cat >/dev/null
+dict=$(cat "$ASTAROT_PLUGIN_FILES_DIR/data/dict.tsv" | cut -f2)
+printf '{"text":"[V1] %s"}\n' "$dict"
+"#;
+    let script_v2 = br#"#!/bin/sh
+cat >/dev/null
+printf '{"text":"[V2] updated"}\n'
+"#;
+    let script_fail = br#"#!/bin/sh
+cat >/dev/null
+exit 42
+"#;
+
+    write_pkg(src_ok.path(), "org.example.offline_ok", "1", script_v1);
+    write_pkg(src_v2.path(), "org.example.offline_ok", "2", script_v2);
+    write_pkg(src_fail.path(), "org.example.offline_fail", "1", script_fail);
+
+    let archive_v1 = pkg_dir.path().join("ok-v1.astarot-plugin");
+    let archive_v2 = pkg_dir.path().join("ok-v2.astarot-plugin");
+    let archive_fail = pkg_dir.path().join("fail-v1.astarot-plugin");
+    crate::plugin::pack_archive(src_ok.path(), &archive_v1).unwrap();
+    crate::plugin::pack_archive(src_v2.path(), &archive_v2).unwrap();
+    crate::plugin::pack_archive(src_fail.path(), &archive_fail).unwrap();
+
+    let c = core(dir.path(), Services::default());
+    let cand_v1 = Candidate::validate_archive(&archive_v1).unwrap();
+    let cand_fail = Candidate::validate_archive(&archive_fail).unwrap();
+    // Validating alone installs nothing before consent.
+    assert!(c.plugins().unwrap().is_empty());
+
+    let entry_v1 = c.install_plugin(&cand_v1, None).unwrap().entry;
+    let entry_fail = c.install_plugin(&cand_fail, None).unwrap().entry;
+
+    // Wire two independent sibling branches from in.chat: one healthy archive plugin -> SRT,
+    // and one failing archive plugin -> TXT.
+    let mut p = c.default_project().duplicate("OfflineArchive".into());
+    let ok_node = p.graph.add_node("core.plugin", [100, 100]).unwrap();
+    let srt = p.graph.add_node("core.file.srt", [300, 100]).unwrap();
+    let bad_node = p.graph.add_node("core.plugin", [100, 260]).unwrap();
+    let txt = p.graph.add_node("core.file.txt", [300, 260]).unwrap();
+    p.graph.connect_ports("in.chat", "text", &ok_node, "text").unwrap();
+    p.graph.connect_ports(&ok_node, "text", &srt, "text").unwrap();
+    p.graph.connect_ports("in.chat", "text", &bad_node, "text").unwrap();
+    p.graph.connect_ports(&bad_node, "text", &txt, "text").unwrap();
+    entry_v1.bind_node(&mut p, &ok_node, Some("tag")).unwrap();
+    entry_fail.bind_node(&mut p, &bad_node, Some("tag")).unwrap();
+    c.enable_plugin(&mut p, &ok_node).unwrap();
+    c.enable_plugin(&mut p, &bad_node).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+
+    // Failing plugin stops ONLY its own branch; healthy sibling branch keeps producing output.
+    let bad_branch = c.plugin_branch(&p, "chat", "core.file.txt").unwrap();
+    let ok_branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(bad_branch.run("hello"), Err(Fault::Exit));
+    assert_eq!(c.plugin_fault(p.id, &bad_node), Some(Fault::Exit));
+    assert_eq!(c.plugin_fault(p.id, &ok_node), None);
+    assert_eq!(ok_branch.run("hello").unwrap(), "[V1] VRChat");
+
+    // Updating from v2 archive changes the copy: the retired v1 installation is immediately stopped
+    // and the old workflow binding cannot be selected until re-bound to the new v2 copy.
+    let cand_v2 = Candidate::validate_archive(&archive_v2).unwrap();
+    let entry_v2 = c.install_plugin(&cand_v2, Some(&entry_v1)).unwrap().entry;
+    assert_ne!(entry_v2.sha256, entry_v1.sha256);
+    assert!(!c.can_select_project(&p));
+    assert_eq!(ok_branch.run("hello"), Err(Fault::Stopped));
+    let mut p2 = p.clone();
+    entry_v2.bind_node(&mut p2, &ok_node, Some("tag")).unwrap();
+    c.enable_plugin(&mut p2, &ok_node).unwrap();
+    let p2 = c.save_project(p2).unwrap();
+    assert!(c.select_project(p2.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p2, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "[V2] updated"
+    );
+
+    // Removing the local permission file on the v2 copy blocks execution until re-consented.
+    fs::remove_file(allowed(&c, &entry_v2)).unwrap();
+    assert_eq!(
+        c.enable_plugin(&mut p2.clone(), &ok_node),
+        Err(Refusal::NotAllowed(Box::new(entry_v2)))
+    );
+}
+
 #[test]
 fn stage4_capability_consent_input_isolation_and_event_routes() {
     use crate::plugin::PluginCapability;

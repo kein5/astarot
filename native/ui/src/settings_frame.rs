@@ -659,7 +659,11 @@ impl SettingsFrame {
         let theme = cx.theme;
         let factor = scale(theme);
         let mut picked: Option<SearchResult> = None;
-        let (window, _) = ui.window_size();
+        let (window, height) = ui.window_size();
+        // Below flips above if that is the only side that fits. Leave the
+        // placement gap and the window inset free on either side.
+        let room = anchor.y.max(height - anchor.y - anchor.h) - 4.0 - theme.spacing.medium;
+        let limit = (RESULTS_HEIGHT_BASE * factor).min(room.max(0.0));
         let width = anchor.w.max((RESULTS_WIDTH_BASE * factor).min(window - 2.0 * theme.spacing.medium)).max(0.0);
         let query = self.query.clone();
         let selected = self.selected;
@@ -680,7 +684,7 @@ impl SettingsFrame {
                 }
                 let name = tr!(search_text::RESULTS).to_string();
                 block(ui, Style::column().w_fill(), Role::ListBox, &name, |ui| {
-                    ui.scroll().w_fill().max_h(RESULTS_HEIGHT_BASE * factor).p(theme.spacing.xsmall).children(|ui| {
+                    ui.scroll().w_fill().max_h(limit).p(theme.spacing.xsmall).children(|ui| {
                         for entry in results {
                             let is_selected = selected == Some(entry.id());
                             let row = ui.key(entry.id(), |ui| result_row(ui, theme, entry, &query, is_selected));
@@ -1461,6 +1465,17 @@ impl<'f> PageUi<'f> {
         let waits_at_the_head = std::mem::take(&mut reveal.landing);
         if std::mem::take(&mut reveal.focus) || waits_at_the_head {
             ui.focus(control);
+        }
+        // An accordion may spend several passes at the same clipped height
+        // before it starts growing. Keep its focused result visible through
+        // the opening, but yield as soon as the user scrolls or tabs away.
+        if reveal.entry.advanced && reveal.marked && control.focused() {
+            let input = ui.input();
+            if input.scroll != 0.0 || input.touch_scroll || input.down || !input.keys.is_empty() {
+                reveal.marked = false;
+            } else {
+                ui.scroll_into_view(control);
+            }
         }
         if std::mem::take(&mut reveal.scroll) {
             self.anchors.reveal(control);

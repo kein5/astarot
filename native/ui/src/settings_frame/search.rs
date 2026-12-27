@@ -294,14 +294,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             None,
             &[model_downloads::REVIEW],
         )
-    },    entry(
-        "translation.instructions",
-        PageId::Translation,
-        sections::TRANSLATION,
-        config_page::translation::llm_translation_instructions::LABEL,
-        Some(text::translation::INSTRUCTIONS_DESCRIPTION),
-        &[text::translation::INSTRUCTIONS_PLACEHOLDER],
-    ),
+    },
     entry(
         "translation.compute_device",
         PageId::Translation,
@@ -439,8 +432,8 @@ pub const SETTINGS: &[SettingEntry] = &[
             PageId::Translation,
             sections::TRANSLATION_LLM,
             config_page::translation::llm_translation_instructions::LABEL,
-            Some(config_page::translation::llm_translation_instructions::DESC),
-            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS],
+            Some(text::translation::INSTRUCTIONS_DESCRIPTION),
+            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS, config_page::translation::llm_translation_instructions::DESC, text::translation::INSTRUCTIONS_PLACEHOLDER],
         )
     },
     entry(
@@ -1225,8 +1218,8 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("rvc.rvc_runtime", PageId::Rvc, sections::RVC, voice::VC_RVC_RUNTIME, None, &[voice_ui::SETUP_RVC]),
     entry("rvc.rvc_model", PageId::Rvc, sections::RVC, voice::VC_RVC_MODEL, None, &[voice_ui::SETUP_RVC]),
     entry("rvc.rvc_index", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX, None, &[]),
-    entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC, voice::VC_RVC_PITCH, None, &[]),
-    entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX_RATE, None, &[]),
+    SettingEntry { advanced: true, ..entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_PITCH, None, &[]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_INDEX_RATE, None, &[]) },
     entry("rvc.source", PageId::Rvc, sections::RVC, voice::INPUT_SOURCE, Some(voice::INPUT_SELECTION_HINT), &[voice::INPUT_START]),
     SettingEntry { advanced: true, ..entry("rvc.rvc_device", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_DEVICE, None, &[voice_ui::RVC_WORKER_TITLE]) },
     SettingEntry { advanced: true, ..entry("rvc.rvc_threads", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_THREADS, None, &[voice_ui::RVC_WORKER_TITLE]) },
@@ -1663,6 +1656,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTER_SECTION,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTERED_SECTION,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE_PACKAGE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_EXAMPLE,
         ],
@@ -1807,6 +1801,7 @@ pub const SETTINGS: &[SettingEntry] = &[
 impl SettingEntry {
     /// The setting of an id.
     pub fn find(id: &str) -> Option<&'static SettingEntry> {
+        let id = if id == "translation.instructions" { "translation.llm_translation_instructions" } else { id };
         SETTINGS.iter().find(|entry| entry.id == id)
     }
 
@@ -1953,6 +1948,17 @@ mod tests {
 
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
+    }
+
+    #[test]
+    fn shared_overrides_have_one_advanced_destination_even_for_old_links() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let id = "translation.llm_translation_instructions";
+        assert_eq!(found("追加の指示", "ja"), [id]);
+        assert_eq!(SettingEntry::find("translation.instructions").unwrap().id, id);
+        for key in [id, "rvc.rvc_pitch", "rvc.rvc_index_rate"] {
+            assert!(SettingEntry::find(key).unwrap().advanced);
+        }
     }
 
     #[test]
