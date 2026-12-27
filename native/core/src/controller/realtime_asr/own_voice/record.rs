@@ -95,7 +95,8 @@ pub struct VoiceEnrollment {
 
 impl VoiceEnrollment {
     pub fn cancel(&self) {
-        if !*self.committed.lock().unwrap() {
+        let committed = self.committed.lock().unwrap();
+        if !*committed {
             self.cancelled.store(true, Ordering::Release);
         }
     }

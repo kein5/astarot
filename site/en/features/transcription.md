@@ -77,7 +77,9 @@ In Settings, open Experimental features and turn on "Only my voice". Changing th
 
 ASTAROT keeps 192 numbers on your PC. They can identify your voice in another recording. ASTAROT keeps no copy of the recording. Shared settings exclude the numbers, but a folder backup can include them. You can delete the data on the same page.
 
-Without a match, check the line in the message box before translation or sending. This also applies after deletion, to speech shorter than two seconds and when ASTAROT detects overlapping voices. Focus helps follow your voice, but a match cannot guarantee that every word is yours. Similar voices can mix and quiet speech can be missed. The large VR log skips microphone previews and lines without a match. In [one test with four speakers](https://github.com/kein5/astarot/issues/2489), a threshold of 0.72 accepted all 48 same-speaker pairs and rejected all 144 different-speaker pairs after 10 seconds of enrollment. Results with other microphones or speakers may differ. Keep "Check recognized lines before sending" on to review every line.
+With "Allow for captions only", you see microphone captions only on the desktop. To restore VR captions, turn off "Only my voice" and restart Mic input.
+
+With regular Mic input, check quiet lines even if your voice matches. Without a match, check the line in the message box before translation or sending. This also applies after deletion, to speech shorter than two seconds and when ASTAROT detects overlapping voices. Focus helps follow your voice, but a match cannot guarantee that every word is yours. Similar voices can mix and quiet speech can be missed. The large VR log skips microphone previews and lines without a match. In [one test with four speakers](https://github.com/kein5/astarot/issues/2489), a threshold of 0.72 accepted all 48 same-speaker pairs and rejected all 144 different-speaker pairs after 10 seconds of enrollment. Results with other microphones or speakers may differ. Keep "Check recognized lines before sending" on to review every line.
 
 ### Tell speakers apart
 

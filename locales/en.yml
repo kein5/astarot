@@ -1321,7 +1321,7 @@ config_page:
             own_voice:
                 label: "Only my voice (experimental)"
                 lead: "Review lines unless your voice matches."
-                desc: "Changing this switch stops Mic input. Automatic sending needs local Haas-ja v1.5 with GPU speaker diarization. Short, uncertain or overlapping speech goes to the message box before translation. Focus helps follow you, but similar voices can still mix and quiet speech can disappear. A match does not prove every word is yours. The threshold of 0.72 was tested with only four people in one setting."
+                desc: "Changing this switch stops Mic input. Automatic sending needs local Haas-ja v1.5 with GPU speaker diarization. Review short, quiet, uncertain or overlapping speech before translation. With permission for captions only, microphone captions appear only on the desktop. Focus helps follow you, but similar voices can still mix and quiet speech can disappear. A match does not prove every word is yours. The threshold of 0.72 was tested with only four people in one setting."
                 consent: "Stop recognition. When recording starts, speak alone into the selected microphone for 10 seconds. Recording stops automatically. ASTAROT saves 192 numbers only on your PC. It does not keep a recording. These numbers can identify you in other recordings. You can delete them at any time. Shared files exclude them, but a full folder backup may include them. Without enrollment, review each line. Windows support has not been tested."
                 enroll: "I agree. Record my voice"
                 starting: "Opening the microphone…"

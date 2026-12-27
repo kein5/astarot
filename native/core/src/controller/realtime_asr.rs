@@ -1933,8 +1933,9 @@ impl Core {
     fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
         let Some(RealtimeStart { source, generation }) = start else { return refused(400, UiErrorCode::RealtimeStartInvalid.as_str()) };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
-        let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE.as_str());
+        let microphone = match self.microphone.recognition(source) {
+            Ok(ticket) => ticket,
+            Err(reason) => return Reply::conflict(reason.as_str()),
         };
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
@@ -2328,8 +2329,16 @@ impl Core {
                 });
                 // Decide once, before either the VR log or delivery can use this final.
                 let protected = source == Source::Mic && core.as_ref().is_some_and(|core| core.own_voice_on());
-                let review = protected && (session.uses_caption_child()
-                    || !session.verified(update.namespace(), update.item_id(), update.text()));
+                let below_threshold = source == Source::Mic
+                    && !update.levels().is_empty()
+                    && core.as_ref().is_some_and(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
+                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
+                    });
+                let quiet = below_threshold && !protected;
+                let review = protected && own_voice::requires_review(below_threshold, || {
+                    !session.uses_caption_child() && session.verified(update.namespace(), update.item_id(), update.text())
+                });
                 // Both sinks must belong to the same admission. Take the lock only once.
                 let (caption, ticket) = plan.as_ref().map_or((None, None), |p| {
                     let runtime = p.lock().unwrap_or_else(|e| e.into_inner());
@@ -2359,19 +2368,10 @@ impl Core {
                 // The voice settings when the final arrived (`snapshot_voice`): its speech is
                 // refused if they change before the translation is done.
                 let voice_snapshot = if source == Source::Mic { core.as_ref().and_then(|core| core.mic_voice_snapshot()) } else { None };
-                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
-                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
-                // shown and not sent. A final the server did not place has no levels to tell.
-                let quiet = source == Source::Mic && !protected
-                    && !update.levels().is_empty()
-                    && core.as_ref().is_some_and(|core| {
-                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
-                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
-                    });
                 // While the user checks each line before it is sent (#1622), a microphone's final
                 // waits in the message box, from which it is sent as typed text: it is shown and
-                // not processed. Noise is not held, nor a line the word filter takes, which is
-                // filtered as before. Both are decided here, once, as the recorder's line is: the
+                // not processed. With voice verification even quiet lines go to review.
+                // The word filter still takes precedence. Both are decided here, once: the
                 // pipeline reads the filter again, and a line it no longer took would go out
                 // unchecked.
                 let check = if source == Source::Mic && !quiet {

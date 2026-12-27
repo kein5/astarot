@@ -2061,6 +2061,21 @@ fn caption_child_publishes_only_captions_and_revocation_stops_capture() {
 }
 
 #[test]
+fn own_voice_keeps_the_caption_child_out_of_the_message_box() {
+    let run = caption_child_run();
+    run.ui.ok("/set/data/experimental_features", Some(json!({"own_voice":true})));
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("mic ready", || run.capture.running(Source::Mic) == 1);
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    run.caption(mark, "final");
+    assert_eq!(run.caption(mark, "outcome")["reason"], "captions_only");
+    assert!(run.ui.on(mark, "/run/transcription_send_mic_message").is_empty());
+    assert!(run.chatbox_text(Duration::from_millis(50)).is_none());
+    run.ui.stop();
+}
+
+#[test]
 fn caption_child_reports_a_microphone_open_failure_separately() {
     let run = caption_child_run();
     run.capture.refuse_with("alsa.mic", astarot_audio_routing::Error::new(astarot_audio_routing::Code::AsrCaptureStreamCreateFailed));
@@ -3007,14 +3022,25 @@ fn speaker_node_app_target_lists_apps_opens_app_capture_and_reports_waiting_stat
 
 #[test]
 fn own_voice_without_local_evidence_holds_the_final_before_translation() {
+    check_own_voice_review(speech(2000));
+}
+
+#[test]
+fn own_voice_holds_quiet_finals_instead_of_dropping_them() {
+    check_own_voice_review(Sound { level: 600, duration: Duration::from_millis(1500) });
+}
+
+fn check_own_voice_review(sound: Sound) {
     let fake = FakeVr::running();
     let run = start_with_vr(Platform::Linux, json!({"EXPERIMENTAL_FEATURES":{"own_voice":true}, "OVERLAY_LARGE_LOG":true}), true, Some(fake.clone()));
     eventually("overlays built", || fake.built());
     let large = fake.handle("ASTAROT1").unwrap();
+    run.capture.set_format(Source::Mic, 16000, 1);
+    run.asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
     let mark = run.ui.lines().len();
     assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
     eventually("the capture opened", || !run.capture.opened().is_empty());
-    run.capture.hear(Source::Mic, &[speech(2000)]);
+    run.capture.hear(Source::Mic, &[sound]);
     assert_eq!(run.caption(mark, "outcome")["reason"], "held");
     assert!(!run.caption(mark, "final")["text"].as_str().unwrap().is_empty());
     assert!(run.ui.on(mark, "/run/realtime_caption").iter().all(|l| l["result"]["state"] != "translated"));

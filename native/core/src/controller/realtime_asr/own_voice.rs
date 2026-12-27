@@ -18,6 +18,11 @@ pub use record::VoiceEnrollment;
 
 const THRESHOLD: f32 = 0.72;
 
+/// A speaker match cannot override the user's volume threshold.
+pub(super) fn requires_review(below_threshold: bool, verified: impl FnOnce() -> bool) -> bool {
+    below_threshold || !verified()
+}
+
 struct Print {
     seconds: f32,
     values: [f32; 192],
@@ -336,7 +341,31 @@ fn files(dir: &Path) -> Option<Vec<PathBuf>> {
     Some(paths)
 }
 
+const DELETING: &str = ".deleting";
+
+fn deleting(dir: &Path) -> bool {
+    !matches!(dir.join(DELETING).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn mark_deleting(dir: &Path) -> bool {
+    let marker = dir.join(DELETING);
+    match fs::File::create_new(&marker) {
+        Ok(file) => file.sync_all().is_ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => marker.symlink_metadata().is_ok_and(|m| m.is_file()),
+        Err(_) => false,
+    }
+}
+
+// Remove the marker last. A failed or interrupted deletion must never reactivate a print.
+fn finish_deletion(dir: &Path) -> bool {
+    files(dir).is_some_and(|paths| paths.iter().all(|p| fs::remove_file(p).is_ok()))
+        && fs::remove_file(dir.join(DELETING)).is_ok()
+}
+
 fn registered(dir: &Path) -> Option<PathBuf> {
+    if deleting(dir) {
+        return None;
+    }
     let mut paths = files(dir)?;
     paths.retain(|p| p.file_stem().is_some_and(|s| Uuid::try_parse(&s.to_string_lossy()).is_ok()));
     if paths.len() != 1 {
@@ -363,7 +392,12 @@ fn folder(env: &crate::config::Environment) -> Option<PathBuf> {
 }
 
 pub(super) fn cleanup(env: &crate::config::Environment) {
-    if let Some(paths) = folder(env).and_then(|dir| files(&dir)) {
+    let Some(dir) = folder(env) else { return };
+    if dir.join(DELETING).symlink_metadata().is_ok_and(|m| m.is_file()) {
+        finish_deletion(&dir);
+        return;
+    }
+    if let Some(paths) = files(&dir) {
         for path in paths {
             if path.file_name().is_some_and(|s| s.to_string_lossy().ends_with(".work.gguf")) {
                 let _ = fs::remove_file(path);
@@ -396,8 +430,7 @@ impl Core {
 
     pub fn has_own_voice_data(&self) -> bool {
         self.voice_folder()
-            .and_then(|dir| files(&dir))
-            .is_some_and(|paths| !paths.is_empty())
+            .is_some_and(|dir| deleting(&dir) || files(&dir).is_some_and(|paths| !paths.is_empty()))
     }
 
     pub(crate) fn stop_for_own_voice_change(self: &Arc<Self>) {
@@ -446,6 +479,8 @@ impl Core {
         self.transcription().revoke(Source::Mic);
         let _guard = self.realtime().voice_edit.lock().unwrap();
         let Some(dir) = self.voice_folder() else { return false };
+        let _pause = self.microphone.pause_recognition();
+        let marked = mark_deleting(&dir);
         let old = {
             let mut state = self.realtime().state();
             let old = self.realtime().private.lock().unwrap().take();
@@ -462,7 +497,7 @@ impl Core {
         if !self.drain_realtime(Source::Mic) {
             return false;
         }
-        files(&dir).is_some_and(|paths| paths.iter().all(|p| fs::remove_file(p).is_ok()))
+        marked && finish_deletion(&dir)
     }
 
     pub(super) fn verifier(&self, choice: &AsrSelection, vocabulary: &[String]) -> Option<Arc<dyn Verification>> {
@@ -521,6 +556,13 @@ mod tests {
     }
 
     #[test]
+    fn quiet_speech_requires_review_even_with_a_match() {
+        assert!(requires_review(true, || true));
+        assert!(requires_review(false, || false));
+        assert!(!requires_review(false, || true));
+    }
+
+    #[test]
     fn threshold_and_duration_are_independent() {
         let owner = sample(10., 1.);
         assert!(owner.accepts(&sample(2., 0.72)));
@@ -528,6 +570,25 @@ mod tests {
         assert!(!owner.accepts(&sample(1., 1.)));
         assert!(!sample(4., 1.).accepts(&sample(3., 1.)));
         assert!(Print::parse(&[0; 1152]).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn startup_retries_interrupted_deletion_before_allowing_a_new_registration() {
+        use crate::controller::{Services, test_support::core};
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path(), Services::default());
+        let dir = core.voice_folder().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let voice = dir.join(format!("{}.gguf", Uuid::new_v4()));
+        fs::create_dir(&voice).unwrap();
+        assert!(mark_deleting(&dir));
+        cleanup(core.config().environment());
+        assert!(deleting(&dir) && core.has_own_voice_data());
+        fs::remove_dir(&voice).unwrap();
+        fs::write(&voice, []).unwrap();
+        cleanup(core.config().environment());
+        assert!(!voice.exists() && !core.has_own_voice_data());
     }
 
     #[cfg(target_os = "linux")]
