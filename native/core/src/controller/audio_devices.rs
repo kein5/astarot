@@ -965,11 +965,10 @@ impl AudioDevices {
     }
 
     /// `runVirtualMicTest`: the tone into one cable, its level sent as `/run/virtual_mic_level`.
-    fn virtual_mic_test(&self, data: &Value) -> Reply {
+    fn virtual_mic_test(&self, request: crate::protocol::input::actions::VirtualMicTestRequest) -> Reply {
         let Some(devices) = self.platform.cables() else { return Reply::conflict(UiErrorCode::VirtualMicUnsupported.as_str()) };
-        let playback = data.get("playback").filter(|_| data.is_object());
         let Ok(cables) = devices.find_cables() else { return Reply::conflict(UiErrorCode::AudioDevicesUnavailable.as_str()) };
-        let Some(pair) = cables.into_iter().find(|c| playback.and_then(Value::as_str) == Some(c.playback.as_str())) else {
+        let Some(pair) = cables.into_iter().find(|c| request.playback.as_deref() == Some(c.playback.as_str())) else {
             return Reply::conflict(UiErrorCode::VirtualMicMissing.as_str());
         };
         if self.voice_muted() {
@@ -1019,5 +1018,5 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     }
     b.with("/set/data/selected_mic_host", OPEN, |core, data| core.audio_devices().set_mic_host(data));
     b.with("/get/data/virtual_mic_status", OPEN, |core, _| ok(core.audio_devices().virtual_mic_status()));
-    b.with("/run/virtual_mic_test", OPEN, |core, data| core.audio_devices().virtual_mic_test(data));
+    b.command("/run/virtual_mic_test", OPEN, |core, request| core.audio_devices().virtual_mic_test(request));
 }

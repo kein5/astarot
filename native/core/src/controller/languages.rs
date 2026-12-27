@@ -505,16 +505,17 @@ pub(super) fn swap_first(own: &mut crate::config::YourLanguages, targets: &mut c
 }
 
 /// A shortcut must never silently select a fallback translator or rewrite another target.
-pub(super) fn language_hotkey(core: &Core, next: bool, expected: &Value) -> Reply {
+pub(super) fn language_hotkey(core: &Core, next: bool, expected: Option<crate::protocol::input::actions::LanguageHotkeyRequest>) -> Reply {
     let refused = || super::error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
+    let Some(expected) = expected else { return refused() };
     // Read Talk AI before taking the language lock. A start or stop invalidates the generation.
-    if expected != &core.language_hotkey_context() { return refused() }
-    let (Some(epoch), Some(generation)) = (expected["epoch"].as_u64(), expected["generation"].as_u64()) else { return refused() };
+    if expected.to_value() != core.language_hotkey_context() { return refused() }
+    let (epoch, generation) = (expected.epoch, expected.generation);
     let guard = core.language_lock.lock().unwrap();
     if epoch != core.delivery_epoch() { return refused() }
     let config = core.config();
     let (_, selected, mut own, mut targets, engines) = config.delivery_settings();
-    if expected["tab"] != selected { return refused() }
+    if expected.tab != selected { return refused() }
     let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
     let before = [
         (keys::SELECTED_TAB_NO.name(), json!(selected)),
@@ -533,7 +534,7 @@ pub(super) fn language_hotkey(core: &Core, next: bool, expected: &Value) -> Repl
         let languages = format!("{} → {}", enabled(from).join(", "), enabled(to).join(", "));
         Some((json!({"tab": tab, "languages": languages, "engine": engine}), selectable))
     };
-    let (result, notify) = if expected["running"] == true && let Some(mut project) = core.language_project() {
+    let (result, notify) = if expected.running && let Some(mut project) = core.language_project() {
         if project.change_run_languages(next).is_none() { return refused() }
         let mut presets = Vec::new();
         for tab in project.presets_in_use() {
@@ -645,7 +646,7 @@ mod tests {
         let press = |next, tab: &str| {
             let mut request = core.language_hotkey_context();
             request["tab"] = json!(tab);
-            super::language_hotkey(&core, next, &request)
+            super::language_hotkey(&core, next, crate::protocol::input::FromRequest::from_request(&request))
         };
         let before = config.delivery_settings();
         core.set_engine_status("DeepL_API", false);
