@@ -2063,10 +2063,13 @@ impl App for SettingsApp {
             }
             return;
         }
+        let settings_sidebar_blocked = self.node_graph.workflow_dialog_open()
+            || self.has_page_dialog_open(ui)
+            || self.has_global_dialog_open(ui);
         ui.column().fill().bg(backdrop).children(|ui| {
         ui.stack().fill().children(|ui| {
         ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-        self.node_graph.settings_sidebar(ui, &workspace_cx, &mut graph_actions);
+        self.node_graph.settings_sidebar(ui, &workspace_cx, settings_sidebar_blocked, &mut graph_actions);
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.first_run.return_button(ui);
@@ -2208,7 +2211,9 @@ impl App for SettingsApp {
         }
         });
         });
-        let settings_bar_blocked = self.node_graph.workflow_dialog_open();
+        let settings_bar_blocked = self.node_graph.workflow_dialog_open()
+            || self.has_page_dialog_open(ui)
+            || self.has_global_dialog_open(ui);
         for event in self.plugins.take_events() {
             self.node_graph.sync_plugin_event(&event, &projects);
         }
@@ -5407,8 +5412,11 @@ mod tests {
             phase: RealtimePhase::Idle,
             mic_active: false,
             translation_enabled: false,
+            translation_pending_target: None,
             send_to_chatbox: false,
             tts_enabled: false,
+            tts_server_starting: false,
+            tts_pending_target: None,
             tts_generation: 0,
             tts_start_error: None,
             tts_start_refusals: 0,
@@ -5594,8 +5602,11 @@ mod tests {
             phase: RealtimePhase::Error,
             mic_active: false,
             translation_enabled: false,
+            translation_pending_target: None,
             send_to_chatbox: false,
             tts_enabled: false,
+            tts_server_starting: false,
+            tts_pending_target: None,
             tts_generation: 0,
             tts_start_error: None,
             tts_start_refusals: 0,
