@@ -57,14 +57,14 @@ pub fn wav_pcm(wav: &[u8]) -> Result<&[u8], &'static str> {
     while position + 8 <= wav.len() {
         let size = u32::from_le_bytes(wav[position + 4..position + 8].try_into().expect("four bytes")) as usize;
         let body = position + 8;
-        let chunk = wav.get(body..body.saturating_add(size).min(wav.len())).ok_or(FAILED)?;
+        let chunk = wav.get(body..body.checked_add(size).ok_or(FAILED)?).ok_or(FAILED)?;
         match &wav[position..position + 4] {
             b"fmt " => {
                 let word = |at: usize| chunk.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
                 let rate = chunk.get(4..8).map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")));
                 format_ok = word(0) == Some(1) && word(2) == Some(1) && rate == Some(RATE) && word(14) == Some(16);
             }
-            b"data" if format_ok => return Ok(&chunk[..chunk.len() / 2 * 2]),
+            b"data" if format_ok && !chunk.is_empty() && chunk.len().is_multiple_of(2) => return Ok(chunk),
             b"data" => return Err(FAILED),
             _ => {}
         }
@@ -452,6 +452,12 @@ mod tests {
 
     #[test]
     fn only_a_24_khz_mono_wav_is_read() {
+        let complete = wav(&[1, 0, 2, 0]);
+        for missing in 1..=4 {
+            assert_eq!(wav_pcm(&complete[..complete.len() - missing]), Err(codes::SYNTHESIS_FAILED));
+        }
+        assert!(wav_pcm(&wav(&[])).is_err());
+        assert!(wav_pcm(&wav(&[1, 0, 2])).is_err());
         assert_eq!(wav_pcm(&wav(&[1, 0, 2, 0])).unwrap(), &[1, 0, 2, 0]);
         let mut stereo = wav(&[1, 0, 2, 0]);
         stereo[22] = 2;

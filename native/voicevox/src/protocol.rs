@@ -327,6 +327,24 @@ pub fn read_packet(reader: &mut dyn Read) -> Result<(Map<String, Value>, Vec<u8>
     Ok((header, read_exact(size)?))
 }
 
+fn blank(value: &str) -> bool {
+    value.chars().all(|c| c.is_whitespace() || c == '\u{200b}')
+}
+
+/// Display names must fit in the pipe and contain more than spaces.
+pub fn valid_name(name: &str) -> bool {
+    !blank(name) && name.chars().count() <= 128 && !name.chars().any(char::is_control)
+}
+
+/// VOICEVOX writes speaker UUIDs as 8-4-4-4-12 hexadecimal digits.
+pub fn valid_speaker_uuid(uuid: &str) -> bool {
+    uuid.len() == 36
+        && uuid.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 fn text<'a>(header: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     header.get(key).and_then(Value::as_str)
 }
@@ -373,7 +391,7 @@ impl Request {
                 };
                 let style = header.get("style").and_then(Value::as_u64).and_then(|style| u32::try_from(style).ok()).ok_or(INVALID)?;
                 let words = text(header, "text").ok_or(INVALID)?;
-                if !scales.valid() || words.trim().is_empty() || words.chars().count() > MAX_TEXT_CHARS || words.contains('\0') {
+                if !scales.valid() || blank(words) || words.chars().count() > MAX_TEXT_CHARS || words.contains('\0') {
                     return Err(INVALID);
                 }
                 Ok(Request::Speak(Speak { id: id(header, "id").ok_or(INVALID)?, style, text: words.to_owned(), scales }))
@@ -424,7 +442,7 @@ impl Event {
     /// An event from its packet. Names and versions longer than 128 characters, or with
     /// control characters, are refused: they go to the screen.
     pub fn parse(header: &Map<String, Value>, pcm: Vec<u8>) -> Result<Self, ProtocolError> {
-        let name = |value: Option<&Value>| value.and_then(Value::as_str).filter(|name| (1..=128).contains(&name.chars().count()) && !name.chars().any(char::is_control)).map(str::to_owned);
+        let name = |value: Option<&Value>| value.and_then(Value::as_str).filter(|name| valid_name(name)).map(str::to_owned);
         let flag = |key: &str| header.get(key).and_then(Value::as_bool);
         let kind = text(header, "type").ok_or(INVALID)?;
         if kind != "audio" && !pcm.is_empty() {
@@ -440,8 +458,7 @@ impl Event {
                 }
                 let mut voices = Vec::new();
                 for voice in header.get("voices").and_then(Value::as_array).ok_or(INVALID)? {
-                    let speaker_uuid =
-                        voice.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| (1..=64).contains(&uuid.len()) && uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).ok_or(INVALID)?;
+                    let speaker_uuid = voice.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| valid_speaker_uuid(uuid)).ok_or(INVALID)?;
                     let mut styles = Vec::new();
                     for style in voice.get("styles").and_then(Value::as_array).ok_or(INVALID)? {
                         let id = style.get("id").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok()).ok_or(INVALID)?;
@@ -530,6 +547,21 @@ mod tests {
         assert_eq!(invalid(json!({"type": "error", "id": 1, "code": codes::GPU_UNAVAILABLE}), &[]).1, Some(INVALID), "a start code is not a request's");
         assert_eq!(invalid(json!({"type": "audio", "id": 1, "rate": 48000}), &[1, 0]).1, Some(INVALID));
         let ready = Event::Ready(Ready { version: "0.17.1".into(), gpu: false, threads: 8, synthesis: Synthesis::Parts, voices: Vec::new() }).header();
+        assert_eq!(speak(&|h| h["text"] = json!(" \u{200b}　")), Some(INVALID));
+        let mut voice = ready.clone();
+        voice["voices"] = json!([{"speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9", "name": "A", "styles": [{"name": "B", "id": 1}]}]);
+        assert_eq!(invalid(voice.clone(), &[]).1, None);
+        for field in ["/voices/0/name", "/voices/0/styles/0/name"] {
+            for spaces in [" ", "　"] {
+                let mut bad = voice.clone();
+                *bad.pointer_mut(field).unwrap() = json!(spaces);
+                assert_eq!(invalid(bad, &[]).1, Some(INVALID));
+            }
+        }
+        for uuid in ["-", "-ab--CD-", "388f246b08c41-4ac1-8e2d-5d79f3ff56d9", "388f246b-8c41-4ac1-8e2d-5d79f3ff56dz"] {
+            voice["voices"][0]["speaker_uuid"] = json!(uuid);
+            assert_eq!(invalid(voice.clone(), &[]).1, Some(INVALID));
+        }
         let mut zero = ready.clone();
         zero["threads"] = json!(0);
         assert_eq!(invalid(zero, &[]).1, Some(INVALID), "never VOICEVOX's automatic threads");
