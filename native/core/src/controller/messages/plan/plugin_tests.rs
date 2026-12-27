@@ -2367,7 +2367,9 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
         .unwrap();
     let ev_file = work(&c, &p, &n_ev).join("last_event.json");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline && !ev_file.exists() {
+    while Instant::now() < deadline
+        && !fs::read_to_string(&ev_file).is_ok_and(|s| s.contains("\"speech.start\""))
+    {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(fs::read_to_string(&ev_file).unwrap().contains("\"speech.start\""));
@@ -2509,4 +2511,75 @@ fn resident_stop_and_capability_violation_kill_process_group_and_grandchild() {
     assert_eq!(branch2.run("oversize"), Err(Fault::Size));
     assert_eq!(c.plugin_fault(p.id, &n), Some(Fault::Size));
     assert!(c.plugins.resident_pids().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn plugin_tts_requires_independent_grants_and_explicit_start() {
+    use crate::plugin::stream::Start;
+    use std::sync::Arc;
+    use crate::{
+        controller::{Services, test_support::core},
+        plugin::Candidate,
+    };
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(
+        folder.path().join("worker"),
+        r#"#!/usr/bin/python3
+import sys,struct
+def packet():
+    n,=struct.unpack('<I',sys.stdin.buffer.read(4))
+    return sys.stdin.buffer.read(n)
+packet()
+assert packet()==b'hello'
+sys.stdout.buffer.write(struct.pack('<I4sBBHHHI',1,b'ASM1',1,0,48000,960,0,1920)+bytes([9])*1920)
+sys.stdout.buffer.flush()
+packet()
+"#,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({"id":"org.example.tts","version":"1","license":"MIT","os":"linux","arch":std::env::consts::ARCH,"program":"worker","protocol":3,"kind":"media","capabilities":["synthesis","network"],"nodes":[{"id":"say","name":"Say","kind":"audio.tts"}]});
+    fs::write(folder.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let pkg = Candidate::validate_folder(folder.path()).unwrap();
+    assert!(c.install_plugin(&pkg, None).is_err());
+    let entry = c
+        .install_plugin_with_consent(&pkg, None, &pkg.manifest.required_capabilities())
+        .unwrap()
+        .entry;
+    let mut p = c.default_project().duplicate("Synthesis".into());
+    let id = p.graph.add_node("core.plugin", [40, 40]).unwrap();
+    let out = p.graph.add_node("core.speaker_output", [600, 40]).unwrap();
+    entry.bind(&mut p, &id).unwrap();
+    p.graph
+        .connect_ports("in.chat", "text", &id, "text")
+        .unwrap();
+    p.graph.connect_ports(&id, "audio", &out, "audio").unwrap();
+    let mut received = p.clone();
+    received
+        .graph
+        .edges
+        .iter_mut()
+        .find(|e| e.to[0] == id)
+        .unwrap()
+        .from[0] = "in.ocr".into();
+    assert!(c.enable_plugin(&mut received, &id).is_err());
+    c.enable_plugin(&mut p, &id).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p, c.delivery_epoch()));
+    assert_eq!(c.plugin_resource_summary().active_nodes, 0);
+    let grant = |network| Start {
+        virtual_mic: false,
+        network,
+        gpu: false,
+        indicator: Arc::new(|| true),
+    };
+    assert!(c.start_media_plugin(&id, grant(false)).is_err());
+    let session = c.start_media_plugin(&id, grant(true)).unwrap();
+    assert_eq!(c.plugin_resource_summary().active_nodes, 1);
+    assert_eq!(session.synthesize("hello").unwrap(), vec![9; 1920]);
+    c.stop_plugins();
+    assert_eq!(session.synthesize("late"), Err(Fault::Stopped));
 }

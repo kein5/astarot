@@ -6,6 +6,14 @@
 
 The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
+## Media plugins
+
+Protocol 3 accepts a `media` package with one node, no files or actions and one matching capability. Optional `network` and `gpu` grants each allow execution outside the offline sandbox. The user starts the node on the Plugins page after applying the workflow. Leaving the page stops it. Offline execution requires a static Linux x86-64 program and Landlock ABI 3 or later. Other platforms refuse offline starts.
+
+The core sends a little-endian u32 byte count and a JSON object with `node` and `params`. Each text packet has the same prefix and at most 65536 UTF-8 bytes. Audio uses ASM1 mono PCM16LE at 48 kHz with 960 samples per frame.
+
+The `audio.tts` node requires `synthesis`. It takes one final text packet from local chat and returns a little-endian u32 count of 1 to 1500 audio frames followed by those frames within six seconds. The core checks the entire reply before playback.
+
 ## Final text plugins
 
 Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
@@ -571,6 +579,14 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 > **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
 ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
+
+## メディアプラグイン
+
+プロトコル3の`media`パッケージにはノードを1つだけ指定し、用途に合う権限を宣言します。付属ファイルや操作は指定できません。`network`と`gpu`のどちらかを許可すると、プログラムは隔離の外で動きます。ワークフローを適用した後にプラグイン画面で開始します。画面を離れると停止します。オフラインでの実行にはLinux x86-64の静的リンク版とLandlock ABI 3以上が必要です。ほかの環境では起動を拒否します。
+
+中核はバイト数をリトルエンディアンの符号なし32ビット整数で送り、続けて`node`と`params`を含むJSONを送ります。テキストにも同じ形式の長さを付けます。上限はUTF-8で65536バイトです。音声には48 kHzのモノラルPCM16LEを使い、960サンプルずつASM1形式で送ります。
+
+`audio.tts`には`synthesis`の許可が必要です。本人がチャットで確定した文を1件受け取ると、6秒以内に音声のフレーム数とその分の音声を返します。フレーム数は1から1500までで、長さと同じ形式で送ります。中核は応答全体を確認してから再生します。
 
 ## 確定文のプラグイン
 

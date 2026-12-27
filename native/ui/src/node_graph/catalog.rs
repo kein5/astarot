@@ -771,7 +771,7 @@ impl AddNodeDialog {
             .collect();
 
         let plugin_tiles_exist = self.plugins.iter().any(|entry| {
-            entry.manifest.protocol == 1 || (entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty())
+            entry.manifest.protocol == 1 || ((entry.manifest.protocol == 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty())
         });
 
         let mut entries: Vec<CatalogEntry> = self
@@ -835,7 +835,7 @@ impl AddNodeDialog {
             };
 
             for entry in &self.plugins {
-                if entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty() {
+                if (entry.manifest.protocol == 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty() {
                     for node in &entry.manifest.nodes {
                         push_plugin(entry, Some(node.id.clone()));
                     }
@@ -1062,6 +1062,9 @@ impl PluginConsent {
 pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
     let transform_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
     let sink_label = ng::stage2::PLUGIN_KIND_TEXT_SINK.to_string();
+    if manifest.kind == "media" {
+        return manifest.nodes.iter().map(|n| (n.name.clone(), n.kind.clone())).collect();
+    }
     if manifest.protocol == 2 && !manifest.nodes.is_empty() {
         manifest
             .nodes
@@ -1195,12 +1198,24 @@ pub fn show_plugin_consent_body(
             });
     }
 
-    let items = [
+    let mut items = vec![
         ng::stage2::PLUGIN_DATA.to_string(),
         ng::stage2::PLUGIN_RIGHTS.to_string(),
         ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
         ng::stage2::PLUGIN_ONCE.to_string(),
     ];
+    if info.kind == "media" {
+        items.clear();
+        items.push(ng::stage2::PLUGIN_RIGHTS.to_string());
+        for grant in &info.capabilities {
+            items.push(match grant.as_str() {
+            "network" => ng::stage2::PLUGIN_GRANT_NETWORK.to_string(),
+            "gpu" => ng::stage2::PLUGIN_GRANT_GPU.to_string(),
+            "synthesis" => ng::stage2::PLUGIN_GRANT_SYNTHESIS.to_string(),
+            _ => continue,
+            });
+        }
+    }
     checks.resize(items.len(), false);
     ui.column()
         .w_fill()

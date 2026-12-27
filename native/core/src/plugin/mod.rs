@@ -1,5 +1,6 @@
 //! Device-local final-text extensions.
 pub mod media;
+pub mod stream;
 pub mod params;
 mod archive;
 mod registry;
@@ -277,9 +278,10 @@ impl Core {
     }
     /// Summarizes active plugins and serial execution limits for the active workflow.
     pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
-        self.active_project()
-            .map(|p| p.plugin_resource_summary())
-            .unwrap_or_default()
+        let Some(project) = self.active_project() else { return PluginResourceSummary::default() };
+        let mut summary = project.plugin_resource_summary();
+        summary.active_nodes += self.plugins.lock_state().media.keys().filter(|(plan, _)| *plan == project.id).count();
+        summary
     }
     fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {
         let guard_routes = p.graph.stage_guard_routes(&chain);

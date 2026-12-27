@@ -54,6 +54,7 @@ struct SinkResponseFrame {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) media: BTreeMap<(u64, String), super::stream::Running>,
     pub(super) generation: u64,
     pub(super) stopped: bool,
     pub(super) closing: bool,
@@ -205,7 +206,14 @@ pub(super) fn spawn_isolated(
     if !exe.is_file() {
         return Err(Fault::Permission);
     }
+    spawn_program(exe, work, files_dir, false)
+}
+
+pub(super) fn spawn_program(exe: PathBuf, work: PathBuf, files_dir: Option<PathBuf>, offline: bool) -> Result<(Child, ChildStdin, ChildStdout), Fault> {
     let mut command = Command::new(&exe);
+    if offline {
+        super::stream::isolate(&mut command, &exe)?;
+    }
     command
         .current_dir(work)
         .env_clear()
@@ -366,6 +374,9 @@ impl Host {
         draft: &super::Project,
         save: impl FnOnce() -> std::io::Result<()>,
     ) -> std::io::Result<()> {
+        if previous.graph != draft.graph {
+            self.lock_state().media.retain(|(plan, _), _| *plan != previous.id);
+        }
         let rewired: Vec<_> = previous
             .graph
             .plugin_routes()
@@ -400,6 +411,7 @@ impl Host {
     pub(crate) fn begin_shutdown(&self) {
         let mut state = self.state.lock().unwrap();
         state.closing = true;
+        state.media.clear();
         state.children.retain(|_, (_, route, child)| {
             if route.is_recording_only() {
                 return true;
@@ -421,6 +433,7 @@ impl Host {
         }
         s.generation = s.generation.wrapping_add(1);
         s.stopped = stopped;
+        s.media.clear();
         for (_, _, child) in s.children.values_mut() {
             terminate(child)
         }
@@ -446,6 +459,7 @@ impl Host {
         let _recording = self.recording.write().unwrap();
         let mut s = self.state.lock().unwrap();
         s.retired.insert(installation.into());
+        s.media.retain(|_, v| v.installation != installation);
         s.children.retain(|_, (_, owner, child)| {
             if owner.entry().installation != installation {
                 return true;
