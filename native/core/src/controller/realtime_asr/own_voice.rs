@@ -12,6 +12,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod record;
+
 const THRESHOLD: f32 = 0.72;
 
 struct Print {
@@ -74,6 +76,7 @@ struct Tools {
 }
 
 // Do not leave a hung worker behind. No child diagnostics or recognized text in logs.
+#[cfg(target_os = "linux")]
 fn run(command: &mut Command, until: Instant, cancelled: &std::sync::atomic::AtomicBool) -> Option<Vec<u8>> {
     run_with_input(command, until, cancelled, |_| true)
 }
@@ -129,18 +132,30 @@ fn anonymous() -> Option<(fs::File, PathBuf)> {
 }
 
 impl Tools {
-    fn extract(&self, wave: &Path, until: Instant, cancel: &std::sync::atomic::AtomicBool) -> Option<(Work, Print)> {
+    #[cfg(not(any(windows, target_os = "linux")))]
+    fn extract(&self, _: &[i16], _: Instant, _: &std::sync::atomic::AtomicBool) -> Option<(Work, Print)> {
+        None
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn extract(&self, audio: &[i16], until: Instant, cancel: &std::sync::atomic::AtomicBool) -> Option<(Work, Print)> {
         let work = Work(self.folder.join(format!("{}.work.gguf", Uuid::new_v4())));
-        run(
-            Command::new(&self.binary)
-                .arg("voice")
-                .arg(&self.model)
-                .arg(wave)
-                .arg(&work.0)
-                .args(["--threads", "4"]),
-            until,
-            cancel,
-        )?;
+        let bytes = astarot_transcription::pcm::wav(audio, RATE, 1);
+        let mut voice = Command::new(&self.binary);
+        voice.arg("voice").arg(&self.model);
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::Write;
+            let (mut file, path) = anonymous()?;
+            file.write_all(&bytes).ok()?;
+            run(voice.arg(path).arg(&work.0).args(["--threads", "4"]), until, cancel)?;
+        }
+        #[cfg(windows)]
+        {
+            let pipe = windows::Wave::new(&bytes)?;
+            voice.arg(&pipe.path).arg(&work.0).args(["--threads", "4"]);
+            run_with_input(&mut voice, until, cancel, |pid| pipe.send(pid, until, cancel))?;
+        }
         let print = Print::read(&work.0)?;
         Some((work, print))
     }
@@ -279,8 +294,14 @@ impl Verification for Matcher {
     }
 
     fn single_speaker(&self, namespace: &str, item: &str) {
-        if let Some(job) = self.state.jobs.lock().unwrap().iter_mut()
-            .find(|j| j.namespace == namespace && j.item == item) {
+        if let Some(job) = self
+            .state
+            .jobs
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|j| j.namespace == namespace && j.item == item)
+        {
             job.single = true;
         }
     }
@@ -393,20 +414,13 @@ impl Core {
         self.voice_folder().and_then(|dir| registered(&dir)).is_some()
     }
 
-    pub fn enroll_own_voice(&self, wave: &Path) -> bool {
-        let Some(tools) = self.voice_tools(&self.asr_selection(Source::Mic).model) else {
-            return false;
-        };
-        let _guard = self.realtime().voice_edit.lock().unwrap();
-        if !cfg!(any(windows, target_os = "linux"))
-            || !self.own_voice_on()
-            || !self.recognition_stopped()
-            || !wave.is_absolute()
-            || !wave.is_file()
-            || !wave.extension().is_some_and(|s| s.eq_ignore_ascii_case("wav"))
-        {
-            return false;
-        }
+    fn save_enrollment(
+        &self,
+        tools: Tools,
+        audio: &[i16],
+        cancel: &std::sync::atomic::AtomicBool,
+        current: &dyn Fn() -> bool,
+    ) -> bool {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -421,11 +435,11 @@ impl Core {
         if fs::set_permissions(&tools.folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).is_err() {
             return false;
         }
-        let Some((work, print)) = tools.extract(wave, Instant::now() + Duration::from_secs(30), &Default::default()) else {
+        let Some((work, print)) = tools.extract(audio, Instant::now() + Duration::from_secs(30), cancel) else {
             return false;
         };
         let saved = print.seconds >= 5.
-            && self.own_voice_on()
+            && current()
             && fs::rename(&work.0, tools.folder.join(format!("{}.gguf", Uuid::new_v4()))).is_ok();
         if saved {
             *self.realtime().private.lock().unwrap() = Some(Arc::default());
@@ -434,6 +448,7 @@ impl Core {
     }
 
     pub fn delete_own_voice(self: &Arc<Self>) -> bool {
+        self.transcription().revoke(Source::Mic);
         let _guard = self.realtime().voice_edit.lock().unwrap();
         let Some(dir) = self.voice_folder() else { return false };
         let old = {
@@ -482,21 +497,18 @@ mod tests {
     #[test]
     #[ignore = "requires local speech.cpp and Haas-ja v1.5 files"]
     fn synthetic_pcm_through_voice_and_focus_without_a_microphone() {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let tools = Tools {
             binary: std::env::var_os("SPEECH_BINARY").unwrap().into(),
             model: std::env::var_os("HAAS_MODEL").unwrap().into(),
             folder: dir.path().into(),
         };
-        let (mut file, path) = anonymous().unwrap();
-        let audio: Vec<_> = (0..5 * RATE).map(|i| (2000. * (i as f64 / 30.).sin()) as i16).collect();
-        file.write_all(&astarot_transcription::pcm::wav(&audio, RATE, 1)).unwrap();
+        let audio: Vec<_> = (0..10 * RATE).map(|i| (2000. * (i as f64 / 30.).sin()) as i16).collect();
         let cancel = Default::default();
         let (work, print) = tools
-            .extract(&path, Instant::now() + Duration::from_secs(30), &cancel)
+            .extract(&audio, Instant::now() + Duration::from_secs(30), &cancel)
             .unwrap();
-        assert_eq!(print.seconds, 5.);
+        assert_eq!(print.seconds, 10.);
         assert!(tools.verify(&work.0, audio, &cancel).is_some());
         drop(work);
         assert!(files(dir.path()).unwrap().is_empty());

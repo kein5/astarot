@@ -17,6 +17,7 @@
 //!
 //! The page changes nothing by being shown.
 
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, Ordering}};
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
@@ -209,12 +210,24 @@ pub fn avatar_name_problem(name: &str, others: &[&str]) -> Option<Key> {
     None
 }
 
+struct Recording {
+    cancel: Arc<AtomicBool>,
+    seconds: Arc<AtomicU32>,
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct ExperimentalPage {
     writes: Writes,
     texts: Texts,
     voice_task: Option<std::thread::JoinHandle<bool>>,
+    recording: Option<Recording>,
     voice_error: bool,
 }
 
@@ -237,6 +250,9 @@ impl ExperimentalPage {
     /// The page is no longer shown: a name typed and not saved yet is saved now, as when the
     /// keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        if let Some(recording) = &self.recording {
+            recording.cancel.store(true, Ordering::Release);
+        }
         let left = self.texts.take_left();
         if left.is_empty() {
             return;
@@ -319,44 +335,49 @@ impl ExperimentalPage {
         if let Some(task) = self.voice_task.take() {
             if !task.is_finished() {
                 self.voice_task = Some(task);
-                status_readout(ui, theme, ReadoutTone::Info, &words::WORKING.to_string());
+                let mut message = words::WORKING.to_string();
+                if let Some(recording) = &self.recording {
+                    if !on || ui.button(&words::CANCEL.to_string()).outline().response().clicked() {
+                        recording.cancel.store(true, Ordering::Release);
+                    }
+                    let seconds = recording.seconds.load(Ordering::Acquire);
+                    if seconds < 10 {
+                        message = tr!(words::RECORDING, seconds = seconds).to_string();
+                    } else if seconds == u32::MAX {
+                        message = words::STARTING.to_string();
+                    }
+                }
+                status_readout(ui, theme, ReadoutTone::Info, &message);
                 ui.request_repaint();
                 return;
             }
-            self.voice_error = !task.join().unwrap_or(false);
+            let cancelled = self.recording.take().is_some_and(|recording| recording.cancel.load(Ordering::Acquire));
+            self.voice_error = !task.join().unwrap_or(false) && !cancelled;
         }
         let registered = core.has_own_voice_data();
-        if !on && !registered && !self.voice_error { return; }
-        let mut action = None;
-        if on {
+        if on && !registered && cfg!(any(windows, target_os = "linux")) {
             status_readout(ui, theme, ReadoutTone::Info, &words::CONSENT.to_string());
-            if !registered && cfg!(any(windows, target_os = "linux")) {
-                let key = "own_voice_wave";
-                if ui.button(&words::ENROLL.to_string()).outline().disabled(!core.recognition_stopped()).response().clicked() {
-                    ui.show_file_dialog(key, cpui::FileDialog::open_file().filter("WAV", &["wav"]));
-                }
-                if let Some(cpui::FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome(key)
-                    && let Some(wave) = paths.first() {
-                    action = Some(Some(wave.clone()));
-                }
+            if ui.button(&words::ENROLL.to_string()).outline().disabled(!core.recognition_stopped()).response().clicked() {
+                let recording = Recording { cancel: Arc::default(), seconds: Arc::new(AtomicU32::new(u32::MAX)) };
+                self.voice_task = core.start_voice_enrollment(recording.cancel.clone(), recording.seconds.clone());
+                self.voice_error = self.voice_task.is_none();
+                self.recording = self.voice_task.as_ref().map(|_| recording);
+                ui.request_repaint();
             }
         }
-        if registered || self.voice_error {
+        if registered {
+            if core.own_voice_registered() {
+                status_readout(ui, theme, ReadoutTone::Info, &words::REGISTERED.to_string());
+            }
             if ui.button(&words::DELETE.to_string()).outline().response().clicked() {
-                action = Some(None);
+                let core = core.clone();
+                self.voice_task = std::thread::Builder::new().spawn(move || core.delete_own_voice()).ok();
+                self.voice_error = self.voice_task.is_none();
+                ui.request_repaint();
             }
         }
         if self.voice_error {
             status_readout(ui, theme, ReadoutTone::Warning, &words::FAILED.to_string());
-        }
-        if let Some(wave) = action {
-            let core = core.clone();
-            self.voice_task = std::thread::Builder::new().spawn(move || match wave {
-                Some(path) => core.enroll_own_voice(&path),
-                None => core.delete_own_voice(),
-            }).ok();
-            self.voice_error = self.voice_task.is_none();
-            ui.request_repaint();
         }
     }
 
@@ -458,6 +479,18 @@ impl ExperimentalPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_the_page_cancels_pending_enrollment() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let page = ExperimentalPage {
+            recording: Some(Recording { cancel: cancel.clone(), seconds: Arc::default() }),
+            ..Default::default()
+        };
+        assert!(!cancel.load(Ordering::Acquire));
+        drop(page);
+        assert!(cancel.load(Ordering::Acquire));
+    }
 
     #[test]
     fn switches_match_the_core() {
