@@ -385,3 +385,39 @@ fn reordered_workflow_rows_slide_one_row_and_snap_when_motion_is_reduced() {
     }
     run.shutdown();
 }
+
+#[test]
+fn row_and_cards_agree_when_one_of_two_mic_recognition_paths_is_off() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut stage = Stage::new(&run, WorkflowTemplate::CaptionOnly, 100, true);
+    let mut extra = Vec::new();
+    for project in [&mut stage.host.projects.saved[0], stage.host.projects.active.as_mut().unwrap()] {
+        for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        let mic2 = project.graph.add_node("core.mic", [80, 320]).unwrap();
+        let asr2 = project.graph.add_node("core.asr", [380, 320]).unwrap();
+        project.graph.connect_ports(&mic2, "audio", &asr2, "audio").unwrap();
+        project.graph.set_node_enabled(&mic2, false).unwrap();
+        project.graph.set_node_enabled(&asr2, false).unwrap();
+        if extra.is_empty() {
+            extra.extend([mic2, asr2]);
+        }
+    }
+    stage.host.audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+    stage.frames(6, 60);
+    save_offscreen_png(&stage.target, "2531-two-mic-paths.png");
+    let row = stage.applied();
+    let expected = format!("{}  {}", ng::CAPTURING, astarot_i18n::tr!(ng::sidebar::LIVE, live = 3, count = 6));
+    starts(&row, &expected);
+    assert_eq!(row.mark, ItemMark::Running);
+    let outside = ng::OUTSIDE_CAPTURE.to_string();
+    let tree = stage.ctx.accessibility();
+    let outside_cards: Vec<_> = tree.nodes.iter().filter_map(|(_, n)| {
+        let label = n.label()?;
+        label.contains(&outside).then(|| label.to_owned())
+    }).collect();
+    assert!(outside_cards.is_empty(), "off mic->asr path must not claim outside capture: {outside_cards:?}");
+    run.shutdown();
+}

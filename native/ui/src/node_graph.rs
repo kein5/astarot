@@ -3001,8 +3001,18 @@ fn mic_recognition_on(project: &Project) -> bool {
 // The ASR page can capture independently of the graph. Never change
 // saved switches or light up an inactive wire to represent that capture.
 fn mark_independent_capture(project: &Project, cards: &mut [NodeMeta], audience: &LiveAudienceSummary) {
-    let path = project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, false);
-    let captions = project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false);
+    // Once a switched-on mic->recognition path accounts for capture, off sibling paths stay off
+    // instead of claiming capture outside the nodes (#2531).
+    let path = if mic_recognition_on(project) {
+        BTreeSet::new()
+    } else {
+        project.graph.nodes_between_kinds(&["core.mic"], runtimes::RECOGNITION_KINDS, false)
+    };
+    let captions = if !project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], true).is_empty() {
+        BTreeSet::new()
+    } else {
+        project.graph.nodes_between_kinds(&["core.mic"], &["core.caption"], false)
+    };
     for card in cards {
         if path.contains(&card.id) && matches!(card.card_state, catalog::NodeCardState::SelfOff | catalog::NodeCardState::StoppedByWorkflow) {
             card.attention = Some(ng::OUTSIDE_CAPTURE.to_string());
@@ -4072,6 +4082,49 @@ pub(crate) mod tests {
         assert!(compute_live_node_ids(&project, &LiveAudienceSummary::default()).is_empty());
         assert_eq!(compute_live_node_ids(&project, &audience),
             BTreeSet::from(["tpl.mic".into(), "tpl.asr".into(), "tpl.caption".into()]));
+    }
+
+    #[test]
+    fn off_mic_recognition_path_stays_off_when_another_path_accounts_for_capture() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut project = sample_projects().default;
+        project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+        let mic2 = project.graph.add_node("core.mic", [60, 260]).unwrap();
+        let asr2 = project.graph.add_node("core.asr", [340, 260]).unwrap();
+        let cap2 = project.graph.add_node("core.caption", [620, 260]).unwrap();
+        project.graph.connect_ports(&mic2, "audio", &asr2, "audio").unwrap();
+        project.graph.connect_ports(&asr2, "text", &cap2, "text").unwrap();
+        // Path 1 is on and accounts for capture and captions; path 2 stays off.
+        for id in ["tpl.mic", "tpl.asr", "tpl.caption"] {
+            project.graph.set_node_enabled(id, true).unwrap();
+        }
+        for id in [mic2.as_str(), asr2.as_str(), cap2.as_str()] {
+            project.graph.set_node_enabled(id, false).unwrap();
+        }
+        let audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        let live = compute_live_node_ids(&project, &audience);
+        let mut cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        mark_independent_capture(&project, &mut cards, &audience);
+        assert!(mic_recognition_on(&project));
+        assert_eq!(run_state::capture_detail(&project, &audience, live.len()), "収音中  3/7 ノードが動作中");
+        for id in [mic2.as_str(), asr2.as_str(), cap2.as_str()] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(card.card_state, catalog::NodeCardState::SelfOff, "{id}");
+            assert_eq!(card.attention, None, "{id} must not claim capture outside the nodes");
+            assert!(!card.status_line.contains(&ng::OUTSIDE_CAPTURE.to_string()), "{id}: {}", card.status_line);
+        }
+        // When only path 1's mic->asr is on and its caption is off, mic capture is accounted for
+        // while independent captions are still noted on caption nodes.
+        project.graph.set_node_enabled("tpl.caption", false).unwrap();
+        let live = compute_live_node_ids(&project, &audience);
+        let mut cards = search::build_node_catalog_with_state(&project, &project.config_summary, false, &BTreeSet::new(), &live);
+        mark_independent_capture(&project, &mut cards, &audience);
+        for id in [mic2.as_str(), asr2.as_str()] {
+            let card = cards.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(card.attention, None, "{id}");
+        }
+        let cap1 = cards.iter().find(|c| c.id == "tpl.caption").unwrap();
+        assert_eq!(cap1.attention, Some(ng::sidebar::CAPTIONS.to_string()));
     }
 
     #[test]
