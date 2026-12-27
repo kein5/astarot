@@ -74,6 +74,8 @@ ${StrLoc}
 ; ($main_binary), and the binary under the other name is removed once the shortcuts lead to it.
 ; native/app-identity's tests keep it in step with EXECUTABLE there.
 !define OTHERBINARYNAME "vrct-vox"
+; The bundled CLI companion binary shipped alongside the desktop app from 0.11.0 (ADR-029).
+!define CLIBINARYNAME "astarot-cli"
 ; The SteamVR application manifest a package ships beside the binary from 0.7.0 (#1384). SteamVR
 ; lists the install among its applications by it and may start the binary with itself. The binary
 ; takes the install out of SteamVR's list when it is started with --steamvr-unregister (Section
@@ -1052,6 +1054,8 @@ Var upd_entry
 Var stale_sidecar
 ; 1 when the staged package has no SteamVR manifest (a version before it, /VERSION).
 Var stale_steamvr_manifest
+; 1 when the staged package has no astarot-cli.exe (downgrading to a version before 0.11.0).
+Var stale_cli
 Var upd_find
 Var upd_failed
 ; "1" when this install moves to $MoveTo once its files are in (Section Install).
@@ -1710,6 +1714,10 @@ Section Install
   ${IfNot} ${FileExists} "$INSTDIR\.upd\new\${STEAMVRMANIFEST}"
     StrCpy $stale_steamvr_manifest "1"
   ${EndIf}
+  StrCpy $stale_cli "0"
+  ${IfNot} ${FileExists} "$INSTDIR\.upd\new\${CLIBINARYNAME}.exe"
+    StrCpy $stale_cli "1"
+  ${EndIf}
 
   ClearErrors
   CreateDirectory "$INSTDIR\.upd\old"
@@ -1774,6 +1782,9 @@ Section Install
   ; does not know --steamvr-unregister, and the uninstaller runs the binary only beside a manifest.
   ${If} $stale_steamvr_manifest == "1"
     Delete "$INSTDIR\${STEAMVRMANIFEST}"
+  ${EndIf}
+  ${If} $stale_cli == "1"
+    Delete "$INSTDIR\${CLIBINARYNAME}.exe"
   ${EndIf}
   ; ADR-014, 2.5, 7 and 8: the commit above replaced only what the package has, so the main
   ; binary under the other name (vrct-vox.exe of an install up to 0.6.x) is still there. It goes
@@ -2354,6 +2365,7 @@ Section Uninstall
   ; package (/VERSION) has it under the other one.
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
   Delete "$INSTDIR\${OTHERBINARYNAME}.exe"
+  Delete "$INSTDIR\${CLIBINARYNAME}.exe"
 
   ; Delete resources
   {{#each resources}}

@@ -2033,7 +2033,14 @@ fn clearing_a_hotkey_leaves_the_keyboard_on_the_hotkey() {
     let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "stop_voice": ["Ctrl", "1"] }));
     run.ready();
     let mut stage = stage_on(&run, PageId::Hotkeys);
-    press_away(&mut stage, "Clear shortcut: Stop speech");
+    stage.tab_to(Role::Button, "Clear shortcut: Stop speech");
+    press_space(&mut stage);
+    // Wait for the core's reply without advancing the frame clock past REPEAT_GAP, so the button
+    // is re-enabled and still inside the held-key suppression window.
+    eventually("the hotkey clear is answered", || !stage.app.hotkeys.waits(&run.link));
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_none());
+    assert!(!stage.node(Role::Button, "Stop speech: Not set").is_disabled());
     assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
     assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Not set".to_owned())));
     for _ in 0..3 {
@@ -3386,7 +3393,15 @@ fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav]));
     let remove = "Remove the audio of saved phrase 2";
     stage.frames_until("the audio can be removed", |stage| stage.find(Role::Button, remove).is_some_and(|button| !button.is_disabled()));
-    press_away(&mut stage, remove);
+    stage.tab_to(Role::Button, remove);
+    press_space(&mut stage);
+    // The core clears the saved setting before pruning the old file and replying. Wait for the
+    // page to receive that reply without advancing the frame clock past REPEAT_GAP, so "Choose
+    // file" is re-enabled (and back in TabStops) before testing held Space and Tab navigation.
+    eventually("the audio removal is answered", || !stage.app.saved_phrases.waits(&run.link));
+    stage.frames(3);
+    assert!(stage.find(Role::Button, remove).is_none());
+    assert!(!stage.node(Role::Button, choose).is_disabled());
     assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
     press_space(&mut stage);
     assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_none(), "a Space still held does not open the picker");

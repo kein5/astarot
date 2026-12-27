@@ -1,7 +1,9 @@
 //! Device-local final-text extensions.
+pub mod media;
 pub mod params;
 mod archive;
 mod registry;
+pub mod resident;
 mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
@@ -15,6 +17,9 @@ pub use registry::{
     MAX_ACTIONS, MAX_BUNDLED_FILES, MAX_PACKAGE_BYTES, MAX_PROGRAM_BYTES, Manifest,
     NodeCategoryTag, PackageError, PluginCapability,
 };
+pub use resident::{NotifyLevel, PluginActionError, PluginActionInfo};
+#[allow(unused_imports)]
+pub(crate) use resident::{ResidentSignal, SignalCallback};
 pub(crate) use route::Route;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -230,6 +235,45 @@ impl Core {
     }
     pub fn plugin_fault(&self, plan: u64, node: &str) -> Option<Fault> {
         self.plugins.fault(plan, node)
+    }
+    /// Lists safe actions declared by currently active, non-faulted resident plugin nodes in the
+    /// applied workflow (ADR-034, Issue #2793).
+    pub fn active_plugin_actions(&self) -> Vec<PluginActionInfo> {
+        let Some(project) = self.active_project() else {
+            return Vec::new();
+        };
+        self.plugins.active_actions(project.id)
+    }
+    /// Triggers one declared safe action on an active resident plugin node within
+    /// [`STAGE_TIMEOUT`].
+    pub fn trigger_plugin_action(
+        &self,
+        node_id: &str,
+        action_id: &str,
+    ) -> Result<Option<String>, PluginActionError> {
+        let Some(project) = self.active_project() else {
+            return Err(PluginActionError::NotActive);
+        };
+        self.plugins.trigger_action(
+            &self.plugin_root(),
+            project.id,
+            node_id,
+            action_id,
+            self.log(),
+        )
+    }
+    /// Starts all enabled resident plugin nodes in `project` (called when a workflow is applied).
+    pub(crate) fn start_resident_plugins(&self, project: &Project) {
+        let routes = project.graph.resident_plugin_routes();
+        if routes.is_empty() {
+            return;
+        }
+        self.plugins.start_resident_workflow(
+            &self.plugin_root(),
+            project.id,
+            routes,
+            self.log().clone(),
+        );
     }
     /// Summarizes active plugins and serial execution limits for the active workflow.
     pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
