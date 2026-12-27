@@ -721,9 +721,11 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-net-transport",
+ "astarot-onnx-runtime",
  "astarot-ops",
  "astarot-test-fakes",
  "astarot-translation",
+ "ort",
  "serde_json",
  "tungstenite",
 ]

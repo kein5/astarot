@@ -538,6 +538,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
         }
         // Held back when it came or now.
         if came_paused || shared.hold.paused.load(Ordering::SeqCst) {
+            sounds.reset();
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();
                 times = Default::default();
@@ -796,23 +797,25 @@ mod tests {
 
     #[test]
     fn sound_events_only_use_received_audio_before_the_speech_detector() {
-        use crate::sound_events::{Observer, Sound};
+        use crate::sound_events::{Observer, Sound, WINDOW_SAMPLES};
         for (source, transcribing) in [(Source::Mic, true), (Source::Speaker, false), (Source::Speaker, true)] {
             let heard = Arc::new(Mutex::new(Vec::new()));
             let out = heard.clone();
             let hold = Hold {
-                sounds: Some(Observer {
-                    enabled: Arc::new(|| true),
-                    show: Arc::new(move |sound| out.lock().unwrap().push(sound)),
-                }),
+                sounds: Some(Observer::with_classifier(
+                    Arc::new(|| true),
+                    Arc::new(move |sound| out.lock().unwrap().push(sound)),
+                    Arc::new(|_| Some(Sound::Applause)),
+                )),
                 ..Default::default()
             };
             let shared = Arc::new(Shared::new(source, None, hold, Arc::new(|_| {})));
             let (sender, receiver) = sync_channel(8);
-            let burst: Vec<i16> = [3000, 3000, -3000, -3000].repeat(120);
-            for _ in 0..3 {
-                sender.send(shared.chunk(&burst, 16000, 1)).unwrap();
-                sender.send(shared.chunk(&[0; 1600], 16000, 1)).unwrap();
+            let tone: Vec<i16> = (0..WINDOW_SAMPLES)
+                .map(|i| (4000.0 * (std::f64::consts::TAU * 440.0 * i as f64 / 16000.0).sin()) as i16)
+                .collect();
+            for chunk in tone.chunks(4000) {
+                sender.send(shared.chunk(chunk, 16000, 1)).unwrap();
             }
             drop(sender);
             listen(shared, receiver, settings(Some(Vad(Arc::new(Fed::default())))), true, transcribing);

@@ -23,7 +23,9 @@ NATIVE = ROOT / "native"
 SHARED = "onnx-runtime"
 SETTER = "astarot_onnx_runtime::disable_telemetry_for_process"
 # The crates that run ONNX graphs through `ort`, with the library and environment of SHARED.
-ORT_CRATES = ("ocr-runtime", "translate-onnx", "rvc-runtime")
+ORT_CRATES = ("ocr-runtime", "translate-onnx", "rvc-runtime", "transcription")
+# Library-only ORT crates (no standalone binaries; run inside the app, which disables telemetry first).
+ORT_LIB_ONLY_CRATES = frozenset({"transcription"})
 
 
 def _sources(crate: str):
@@ -69,6 +71,9 @@ def test_the_one_environment_turns_telemetry_off():
 @pytest.mark.parametrize("crate", ORT_CRATES)
 def test_every_binary_sets_the_variable_first(crate):
     bins = sorted((NATIVE / crate / "src" / "bin").glob("*.rs"))
+    if crate in ORT_LIB_ONLY_CRATES:
+        assert not bins, f"{crate}: unexpected binary found; remove from ORT_LIB_ONLY_CRATES"
+        return
     assert bins, f"{crate}: no binaries found; update this test"
     for path in bins:
         first_statement = _first_statement(path.read_text(encoding="utf-8"), "fn main()")
