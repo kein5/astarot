@@ -17,7 +17,7 @@ This page specifies the target contract of `astarot-cli` (`native/graph-cli`) an
 
 Enable live control in ASTAROT. Configure the local MCP client to launch `astarot-cli --mode live live mcp` without `--json`. The client owns the standard streams, so this adapter runs as its child. Registering it as a resident ASTAROT node would give those streams to the app instead.
 
-The adapter speaks MCP `2025-11-25` over standard input and output. After `initialize` and `notifications/initialized`, use `tools/list` or `tools/call`. Both tools take no arguments.
+The adapter speaks MCP `2025-11-25` over standard input and output. After `initialize` and `notifications/initialized`, the client can list and call the tools. Both tools take no arguments.
 
 - `astarot_pipeline_activity` reports which features are active.
 - `astarot_pipeline_readiness` reports whether each feature meets the static conditions to start. It cannot guarantee that startup will succeed.
@@ -208,7 +208,7 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 ASTAROTでライブ操作を有効にします。同じPCのMCPクライアントから `astarot-cli --mode live live mcp` を起動するように設定します。`--json` は付けません。MCPクライアントが子プロセスの標準入出力を使って通信します。ASTAROTの常駐ノードとして登録すると、アプリが標準入出力を使うため通信できません。
 
-アダプターはMCPの `2025-11-25` 版に対応します。`initialize` と `notifications/initialized` のあとに `tools/list` で一覧を取得し、`tools/call` で呼び出します。どちらのツールも引数は不要です。
+アダプターはMCPの `2025-11-25` 版に対応します。`initialize` と `notifications/initialized` のあとにツールの一覧を取得して呼び出せます。どちらのツールも引数は不要です。
 
 - `astarot_pipeline_activity` は各機能が動作中かどうかを返します。
 - `astarot_pipeline_readiness` は各機能が起動前に確認できる条件を満たすかどうかを返します。実際に起動できるとは限りません。
