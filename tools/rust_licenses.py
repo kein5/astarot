@@ -33,6 +33,7 @@ APPS = {
     'cpui': ('astarot-app', 'native/app/Cargo.toml', ('--features', 'pipewire')),
 }
 WORKERS = (
+    ('astarot-cli', 'native/graph-cli/Cargo.toml', ()),
     ('astarot-rvc-worker', 'native/rvc-runtime/Cargo.toml', ('--no-default-features', '--features', 'worker')),
     ('astarot-voicevox-worker', 'native/voicevox/Cargo.toml', ('--features', 'worker')),
 )

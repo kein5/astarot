@@ -229,13 +229,18 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [026](adr-026-bevy-avatar-renderer.md) | Draw the AI's avatar with Bevy in a separate process | 2026-12-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [027](adr-027-remove-vr-ui-until-rebuilt.md) | Remove the VR UI until it is rebuilt to fit the node graph | 2026-12-23 | 採用 | 一部 | 有効 | Rust の中核 |
 | [028](adr-028-node-kinds-by-runtime.md) | Give speech recognition and text to speech one kind of node for each runtime | 2026-12-24 | 採用 | 実装済み | 有効 | Rust の中核 |
-| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [029](adr-029-live-graph-cli-and-shipping-contract.md) | Ship astarot-cli with a stable Schema 3 contract and opt-in live control over OS-native IPC | 2026-12-26 | 採用 | 一部 | 有効 | Rust の中核 |
 | [030](adr-030-lan-remote-speech-and-translation.md) | Allow LAN remote inference for speech and translation under the shared network policy, with optional client API keys and a later server mode | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [031](adr-031-irodori-cpu-tts-runtime-exception.md) | Add irodori-cpu as a Linux-only TTS runtime driven over its worker protocol (an exception to ADR-012) | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [032](adr-032-graph-text-execution-and-plugin-placement.md) | Generalize text graph execution and expand final-text plugin placement up to before speech | 2026-12-25 | 採用 | 一部 | 有効 | Rust の中核 |
 | [033](adr-033-llm-harness-translation.md) | Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider | 2026-12-26 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [034](adr-034-resident-plugins-inputs-events-and-actions.md) | Unlock resident plugins, receiver-side input nodes, event ports and safe UI actions under capability-based registration consent | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [035](adr-035-plugin-external-catalogs-and-official-registry.md) | Support consent-gated external plugin catalogs and a signed static official plugin registry with revocation handling | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [036](adr-036-plugin-tts.md) | Let registered synthesizers return PCM | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [037](adr-037-plugin-tts-dsp.md) | Process only synthesized audio after TTS | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [038](adr-038-plugin-mic-dsp.md) | Require separate consent for live microphone effects | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [039](adr-039-plugin-screen-region.md) | Send only a consented window region | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [040](adr-040-plugin-audio-ai.md) | Limit audio AI plugins to the user's microphone | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 

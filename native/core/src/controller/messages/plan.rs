@@ -1389,6 +1389,9 @@ impl Core {
         if voice && let Some(voice) = self.voice() {
             voice.apply_nodes();
         }
+        if let Some(active) = self.active_project() {
+            self.start_resident_plugins(&active);
+        }
         self.readiness_watch().poke();
         true
     }

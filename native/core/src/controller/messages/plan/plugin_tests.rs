@@ -2214,3 +2214,299 @@ fn stage4_capability_consent_input_isolation_and_event_routes() {
     assert_eq!(ev_p.graph.plugin_route(&es).unwrap().unwrap().event_targets(), vec![ek.clone()]);
     assert_eq!(ev_p.graph.plugin_route(&ek).unwrap().unwrap().subscribed_events(), &["speech.start"]);
 }
+
+#[test]
+fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_and_crash() {
+    use crate::plugin::{PluginActionError, PluginCapability, ResidentSignal};
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let build_dir = tempfile::tempdir().unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+
+    fs::write(
+        build_dir.path().join("resident.rs"),
+        r##"
+        use std::io::{self, BufRead, Write};
+        fn main() {
+            let stdin = io::stdin();
+            let mut stdout = io::stdout();
+            let mut lines = stdin.lock().lines();
+            let init = match lines.next() {
+                Some(Ok(l)) => l,
+                _ => return,
+            };
+            let is_input = init.contains("\"node\":\"feed\"");
+            let is_ev_sink = init.contains("\"node\":\"ev_sink\"");
+            writeln!(stdout, "{{\"type\":\"ready\"}}").unwrap();
+            stdout.flush().unwrap();
+            if is_input {
+                writeln!(stdout, "{{\"type\":\"input\",\"text\":\"  hello\\u0007 stream  \"}}").unwrap();
+                stdout.flush().unwrap();
+            }
+            let mut count: u64 = 0;
+            for line in lines.map_while(Result::ok) {
+                if is_ev_sink && line.contains("\"type\":\"event\"") {
+                    let _ = std::fs::write("last_event.json", &line);
+                    continue;
+                }
+                let id: u64 = line
+                    .split("\"id\":")
+                    .nth(1)
+                    .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                if line.contains("\"type\":\"text\"") {
+                    count += 1;
+                    let text = line
+                        .split("\"text\":\"")
+                        .nth(1)
+                        .and_then(|s| s.split('"').next())
+                        .unwrap_or("");
+                    writeln!(stdout, "{{\"type\":\"result\",\"id\":{id},\"text\":\"#{count}:{text}\"}}").unwrap();
+                    stdout.flush().unwrap();
+                } else if line.contains("\"type\":\"action\"") {
+                    if line.contains("\"action\":\"crash\"") {
+                        std::process::exit(2);
+                    }
+                    writeln!(stdout, "{{\"type\":\"action_result\",\"id\":{id},\"ok\":true,\"notice\":\"reloaded\\nnow\"}}").unwrap();
+                    stdout.flush().unwrap();
+                }
+            }
+        }
+        "##,
+    )
+    .unwrap();
+    let exe_name = if cfg!(windows) { "resident.exe" } else { "resident" };
+    let built_exe = build_dir.path().join(exe_name);
+    assert!(
+        std::process::Command::new("rustc")
+            .current_dir(build_dir.path())
+            .args(["--edition=2024", "-C", "debuginfo=0", "-C", "strip=symbols", "resident.rs", "-o"])
+            .arg(&built_exe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::copy(&built_exe, pkg_dir.path().join(exe_name)).unwrap();
+    let manifest = json!({
+        "id": "org.example.resident",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": exe_name,
+        "protocol": 3,
+        "kind": "resident",
+        "capabilities": ["resident", "input", "event", "actions"],
+        "nodes": [
+            { "id": "counter", "name": "Counter", "category": "transform", "kind": "text.final" },
+            { "id": "feed", "name": "Feed", "category": "input", "kind": "text.input" },
+            { "id": "ev_sink", "name": "EvSink", "kind": "event.sink", "events": ["speech.start"] }
+        ],
+        "actions": [
+            { "id": "reload", "label": "Reload", "description": "Reloads state", "vr_menu": true },
+            { "id": "crash", "label": "Crash", "vr_menu": false }
+        ]
+    });
+    fs::write(pkg_dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let candidate = Candidate::validate_folder(pkg_dir.path()).unwrap();
+    let caps: BTreeSet<PluginCapability> = candidate.manifest.required_capabilities();
+    let entry = c.install_plugin_with_consent(&candidate, None, &caps).unwrap().entry;
+
+    let signals = Arc::new(Mutex::new(Vec::<ResidentSignal>::new()));
+    let signals_cb = Arc::clone(&signals);
+    c.plugins.set_resident_callback(Some(Arc::new(move |sig| {
+        signals_cb.lock().unwrap().push(sig);
+    })));
+
+    let mut p = c.default_project().duplicate("Resident".into());
+    let n_counter = p.graph.add_node("core.plugin", [100, 200]).unwrap();
+    let n_srt = p.graph.add_node("core.file.srt", [400, 200]).unwrap();
+    let n_feed = p.graph.add_node("core.plugin", [100, 340]).unwrap();
+    let n_cap = p.graph.add_node("core.caption", [400, 340]).unwrap();
+    let n_ev = p.graph.add_node("core.plugin", [100, 480]).unwrap();
+    entry.bind_node(&mut p, &n_counter, Some("counter")).unwrap();
+    entry.bind_node(&mut p, &n_feed, Some("feed")).unwrap();
+    entry.bind_node(&mut p, &n_ev, Some("ev_sink")).unwrap();
+    p.graph.connect_ports("in.chat", "text", &n_counter, "text").unwrap();
+    p.graph.connect_ports(&n_counter, "text", &n_srt, "text").unwrap();
+    p.graph.connect_ports(&n_feed, "text", &n_cap, "text").unwrap();
+    c.enable_plugin(&mut p, &n_counter).unwrap();
+    c.enable_plugin(&mut p, &n_feed).unwrap();
+    c.enable_plugin(&mut p, &n_ev).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+
+    // All three resident children started on workflow apply.
+    assert_eq!(c.plugins.resident_pids().len(), 3);
+
+    // Stateful resident transform persists counter across sentences without respawning.
+    let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(branch.run("first").unwrap(), "#1:first");
+    assert_eq!(branch.run("second").unwrap(), "#2:second");
+
+    // Sanitized unsolicited input arrived from the `feed` input node.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if signals.lock().unwrap().iter().any(|s| matches!(s, ResidentSignal::Input { .. })) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(signals.lock().unwrap().iter().any(|s| matches!(
+        s,
+        ResidentSignal::Input { node, text, .. } if node == &n_feed && text == "hello stream"
+    )));
+
+    // Event delivery to event.sink reaches its working directory.
+    c.plugins
+        .send_resident_event(p.id, &n_ev, "speech.start", "core", None, &json!({"speaking": true}))
+        .unwrap();
+    let ev_file = work(&c, &p, &n_ev).join("last_event.json");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !ev_file.exists() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(fs::read_to_string(&ev_file).unwrap().contains("\"speech.start\""));
+
+    // Declared safe action runs and sanitizes control chars from its notice; unknown action refused.
+    let actions = c.active_plugin_actions();
+    assert!(actions.iter().any(|a| a.node_id == n_counter && a.action_id == "reload" && a.vr_menu));
+    assert_eq!(
+        c.trigger_plugin_action(&n_counter, "reload"),
+        Ok(Some("reloadednow".to_owned()))
+    );
+    assert_eq!(
+        c.trigger_plugin_action(&n_counter, "nonexistent"),
+        Err(PluginActionError::UnknownAction)
+    );
+
+    // Abnormal exit latches Fault::Exit, removes the resident child, and never auto-restarts.
+    assert!(matches!(
+        c.trigger_plugin_action(&n_counter, "crash"),
+        Err(PluginActionError::Fault(Fault::Exit))
+    ));
+    assert_eq!(c.plugin_fault(p.id, &n_counter), Some(Fault::Exit));
+    assert_eq!(c.plugins.resident_pids().len(), 2);
+    assert_eq!(branch.run("after-crash"), Err(Fault::Exit));
+    assert_eq!(c.plugins.resident_pids().len(), 2);
+
+    // Stop All terminates every remaining resident child immediately.
+    c.stop_plugins();
+    assert!(c.plugins.resident_pids().is_empty());
+    assert!(c.active_plugin_actions().is_empty());
+
+    // Reapplying the workflow clears the latched fault and starts fresh resident children.
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    assert_eq!(c.plugin_fault(p.id, &n_counter), None);
+    assert_eq!(c.plugins.resident_pids().len(), 3);
+    let fresh = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(fresh.run("fresh").unwrap(), "#1:fresh");
+
+    // Switching back to the default workflow (no resident plugins) stops all resident children.
+    assert!(c.select_project(c.default_project(), c.delivery_epoch()));
+    assert!(c.plugins.resident_pids().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn resident_stop_and_capability_violation_kill_process_group_and_grandchild() {
+    use crate::plugin::{PluginCapability, ResidentSignal};
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let script_path = pkg_dir.path().join("resident.sh");
+    fs::write(
+        &script_path,
+        "#!/bin/sh\nread _init\necho '{\"type\":\"ready\"}'\nsleep 30 &\necho $! > helper.pid\nwhile read line; do\n  case \"$line\" in\n    *spoof*) echo '{\"type\":\"input\",\"text\":\"forged\"}' ;;\n    *oversize*) printf '{\"type\":\"result\",\"id\":1,\"text\":\"%70000s\"}\\n' '' ;;\n    *) echo '{\"type\":\"result\",\"id\":1,\"text\":\"ok\"}' ;;\n  esac\ndone\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let manifest = json!({
+        "id": "org.example.resgroup",
+        "version": "1",
+        "license": "MIT",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "program": "resident.sh",
+        "protocol": 3,
+        "kind": "resident",
+        "capabilities": ["resident"],
+        "nodes": [{ "id": "t", "name": "T", "kind": "text.final" }]
+    });
+    fs::write(pkg_dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let cand = Candidate::validate_folder(pkg_dir.path()).unwrap();
+    let caps = BTreeSet::from([PluginCapability::Resident]);
+    let entry = c.install_plugin_with_consent(&cand, None, &caps).unwrap().entry;
+
+    let signals = Arc::new(Mutex::new(Vec::<ResidentSignal>::new()));
+    let signals_cb = Arc::clone(&signals);
+    c.plugins.set_resident_callback(Some(Arc::new(move |sig| {
+        signals_cb.lock().unwrap().push(sig);
+    })));
+
+    let mut p = c.default_project().duplicate("Group".into());
+    let n = p.graph.add_node("core.plugin", [100, 200]).unwrap();
+    let srt = p.graph.add_node("core.file.srt", [400, 200]).unwrap();
+    entry.bind_node(&mut p, &n, Some("t")).unwrap();
+    p.graph.connect_ports("in.chat", "text", &n, "text").unwrap();
+    p.graph.connect_ports(&n, "text", &srt, "text").unwrap();
+    c.enable_plugin(&mut p, &n).unwrap();
+    let p = c.save_project(p).unwrap();
+
+    // 1. Stop All kills both the resident child and its background grandchild.
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let helper_pid_file = work(&c, &p, &n).join("helper.pid");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !helper_pid_file.exists() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let helper_pid: i32 = fs::read_to_string(&helper_pid_file).unwrap().trim().parse().unwrap();
+    c.stop_plugins();
+    assert!(c.plugins.resident_pids().is_empty());
+    let wait_dead = |pid: i32| {
+        let dl = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < dl {
+            // SAFETY: signal 0 only probes process existence.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    assert!(wait_dead(helper_pid), "grandchild {helper_pid} must not survive Stop All");
+
+    // 2. Capability violation (emitting `input` without `input` capability) latches Fault::Output,
+    //    kills the process group, and never emits ResidentSignal::Input.
+    let _ = fs::remove_file(&helper_pid_file);
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !helper_pid_file.exists() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let helper_pid2: i32 = fs::read_to_string(&helper_pid_file).unwrap().trim().parse().unwrap();
+    let branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(branch.run("spoof"), Err(Fault::Output));
+    assert_eq!(c.plugin_fault(p.id, &n), Some(Fault::Output));
+    assert!(c.plugins.resident_pids().is_empty());
+    assert!(wait_dead(helper_pid2), "grandchild {helper_pid2} must not survive capability fault");
+    assert!(!signals.lock().unwrap().iter().any(|s| matches!(s, ResidentSignal::Input { .. })));
+
+    // 3. Oversized NDJSON frame (> 65,536 bytes) latches Fault::Size and kills the process.
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+    let branch2 = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(branch2.run("oversize"), Err(Fault::Size));
+    assert_eq!(c.plugin_fault(p.id, &n), Some(Fault::Size));
+    assert!(c.plugins.resident_pids().is_empty());
+}

@@ -28,11 +28,15 @@
 //! it takes its turn with [`testing::use_language`].
 
 pub mod errors;
+#[cfg(feature = "cpui")]
 pub mod testing;
 
+#[cfg(feature = "cpui")]
 use std::fmt;
+#[cfg(feature = "cpui")]
 use std::sync::Once;
 
+#[cfg(feature = "cpui")]
 use cpui::i18n::{Message, Translations};
 
 /// The constants of the texts, generated from `locales/en.yml`: a module for each group of keys
@@ -51,8 +55,12 @@ pub mod keys {
 include!(concat!(env!("OUT_DIR"), "/index.rs"));
 // `REFERENCE_TEXTS`: the English text of every key, in the order of `INDEX`.
 include!(concat!(env!("OUT_DIR"), "/reference_texts.rs"));
+// `JAPANESE_TEXTS`: the Japanese text of every key, in the order of `INDEX`.
+include!(concat!(env!("OUT_DIR"), "/japanese_texts.rs"));
 
+#[cfg(feature = "cpui")]
 const EN: &str = include_str!(concat!(env!("OUT_DIR"), "/en.ftl"));
+#[cfg(feature = "cpui")]
 const JA: &str = include_str!(concat!(env!("OUT_DIR"), "/ja.ftl"));
 
 /// The languages of the UI: the values of the `UI_LANGUAGE` setting.
@@ -61,20 +69,27 @@ pub const LANGUAGES: [&str; 2] = ["en", "ja"];
 /// from another language is taken from (the `fallbackLng` of 0.8.x's Tauri UI).
 pub const DEFAULT_LANGUAGE: &str = "en";
 
+#[cfg(feature = "cpui")]
 static INSTALLED: Once = Once::new();
 
 /// The translations of every language, the default language first. [`install`] installs them;
 /// a test checks them with [`Translations::check`].
+#[cfg(feature = "cpui")]
 pub fn translations() -> Translations {
     Translations::new().add("en", EN).add("ja", JA)
 }
 
 /// The language of the UI that `language` names, or the default language.
-fn known(language: &str) -> &'static str {
+pub fn known_language(language: &str) -> &'static str {
     LANGUAGES
         .into_iter()
         .find(|known| *known == language)
         .unwrap_or(DEFAULT_LANGUAGE)
+}
+
+#[cfg(feature = "cpui")]
+fn known(language: &str) -> &'static str {
+    known_language(language)
 }
 
 /// Makes the translations the text of the process and shows `language` (the `UI_LANGUAGE`
@@ -82,12 +97,14 @@ fn known(language: &str) -> &'static str {
 /// now shown. cpui's own text, such as the buttons of its dialogs, follows.
 ///
 /// Call it before the first window opens. cpui alone would choose the system's language.
+#[cfg(feature = "cpui")]
 pub fn install(language: &str) -> &'static str {
     set_language(language)
 }
 
 /// Shows `language` from now on, or the default language when it is not a language of the UI.
 /// Returns the language now shown. Inside a view, use [`switch_language`], which also redraws.
+#[cfg(feature = "cpui")]
 pub fn set_language(language: &str) -> &'static str {
     INSTALLED.call_once(|| translations().install());
     let language = known(language);
@@ -97,6 +114,7 @@ pub fn set_language(language: &str) -> &'static str {
 
 /// Shows `language` from now on and redraws every window with it, cpui's own text included.
 /// Returns the language now shown.
+#[cfg(feature = "cpui")]
 pub fn switch_language(ui: &mut cpui::Ui<'_>, language: &str) -> &'static str {
     INSTALLED.call_once(|| translations().install());
     let language = known(language);
@@ -105,6 +123,7 @@ pub fn switch_language(ui: &mut cpui::Ui<'_>, language: &str) -> &'static str {
 }
 
 /// The language shown now, or the default language before [`install`].
+#[cfg(feature = "cpui")]
 pub fn language() -> &'static str {
     cpui::i18n::language().map_or(DEFAULT_LANGUAGE, |tag| known(&tag))
 }
@@ -180,8 +199,31 @@ impl Key {
     /// let text = key.message().arg("code", "E42").to_string();
     /// assert!(text.contains("(E42)"));
     /// ```
+    #[cfg(feature = "cpui")]
     pub fn message<'a>(&self) -> Message<'a> {
         Message::new(self.id)
+    }
+
+    /// The text in `language` (`"en"` or `"ja"`, falling back to English) without requiring `cpui`.
+    pub fn text_for(&self, language: &str) -> &'static str {
+        let Ok(index) = INDEX.binary_search_by(|key| key.name.cmp(self.name)) else {
+            return "";
+        };
+        if known_language(language) == "ja" {
+            JAPANESE_TEXTS[index]
+        } else {
+            REFERENCE_TEXTS[index]
+        }
+    }
+
+    /// Formats the text in `language` by substituting `{{name}}` placeholders without requiring `cpui`.
+    pub fn format_for(&self, language: &str, args: &[(&str, &str)]) -> String {
+        let mut out = self.text_for(language).to_owned();
+        for (name, value) in args {
+            let placeholder = format!("{{{{{name}}}}}");
+            out = out.replace(&placeholder, value);
+        }
+        out
     }
 
     /// The text in the default language (English), whatever language is shown, as the locale
@@ -226,6 +268,7 @@ impl Key {
 }
 
 /// The text in the current language, for a key without variables.
+#[cfg(feature = "cpui")]
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.message().fmt(f)
@@ -285,6 +328,7 @@ pub const fn check_arguments(key: &Key, names: &[&str]) {
 /// ```
 ///
 /// The key must be a constant. For a key found at run time, use [`Key::message`].
+#[cfg(feature = "cpui")]
 #[macro_export]
 macro_rules! tr {
     ($key:expr $(, $name:ident = $value:expr)* $(,)?) => {{

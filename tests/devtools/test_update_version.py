@@ -29,6 +29,14 @@ edition = "2024"
 [dependencies]
 app-core = { path = "../core" }
 """
+CLI_MANIFEST = """[package]
+name = "app-cli"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+app-core = { path = "../core" }
+"""
 LOCK = """version = 4
 
 [[package]]
@@ -46,6 +54,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-cli"
+version = "0.0.0"
+dependencies = [
+ "app-core",
+]
+
+[[package]]
 name = "app-core"
 version = "0.0.0"
 """
@@ -57,13 +72,17 @@ class UpdateVersionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["native/app"]\n', encoding="utf-8")
+        (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["native/app", "native/graph-cli"]\n', encoding="utf-8")
         (self.root / "native/app").mkdir(parents=True)
         (self.root / "native/app/Cargo.toml").write_text(CPUI_MANIFEST, encoding="utf-8")
+        (self.root / "native/graph-cli").mkdir(parents=True)
+        (self.root / "native/graph-cli/Cargo.toml").write_text(CLI_MANIFEST, encoding="utf-8")
         (self.root / "Cargo.lock").write_text(LOCK, encoding="utf-8")
         (self.root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
         self.files = [self.root / name for name in (
-                                                    "native/app/Cargo.toml", "Cargo.lock",
+                                                    "native/app/Cargo.toml",
+                                                    "native/graph-cli/Cargo.toml",
+                                                    "Cargo.lock",
                                                     "pyproject.toml")]
 
     def tearDown(self):
@@ -79,11 +98,13 @@ class UpdateVersionTest(unittest.TestCase):
         self.update("0.8.0-beta.1")
         cpui_manifest = (self.root / "native/app/Cargo.toml").read_text(encoding="utf-8")
         self.assertEqual(cpui_manifest, CPUI_MANIFEST.replace('version = "0.0.0"', 'version = "0.8.0-beta.1"'))
+        cli_manifest = (self.root / "native/graph-cli/Cargo.toml").read_text(encoding="utf-8")
+        self.assertEqual(cli_manifest, CLI_MANIFEST.replace('version = "0.0.0"', 'version = "0.8.0-beta.1"'))
         lock = (self.root / "Cargo.lock").read_text(encoding="utf-8")
-        # Only the native app takes the version.
         expected_lock = (
             LOCK
                 .replace('name = "app-cpui"\nversion = "0.0.0"', 'name = "app-cpui"\nversion = "0.8.0-beta.1"')
+                .replace('name = "app-cli"\nversion = "0.0.0"', 'name = "app-cli"\nversion = "0.8.0-beta.1"')
         )
         self.assertEqual(lock, expected_lock)
         self.assertIn('version = "0.8.0-beta.1"', (self.root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -95,7 +116,7 @@ class UpdateVersionTest(unittest.TestCase):
         self.assertEqual((self.root / "Cargo.lock").read_text(encoding="utf-8"), LOCK)
 
     def test_files_that_already_hold_the_version_are_not_written(self):
-        self.assertEqual(len(self.update("0.7.0")), 3)
+        self.assertEqual(len(self.update("0.7.0")), 4)
         for path in self.files:
             os.utime(path, ns=(0, 0))
         # An unchanged Cargo.toml keeps its time, so a build after a version sync compiles nothing again.
@@ -103,7 +124,7 @@ class UpdateVersionTest(unittest.TestCase):
         self.assertEqual([path.stat().st_mtime_ns for path in self.files], [0] * len(self.files))
 
     def test_a_lock_without_the_app_entry_stops_the_update_before_any_write(self):
-        for missing in ("app-cpui",):
+        for missing in ("app-cpui", "app-cli"):
             with self.subTest(missing=missing):
                 (self.root / "Cargo.lock").write_text(
                     LOCK.replace(f'name = "{missing}"\n', 'name = "other"\n'), encoding="utf-8"
