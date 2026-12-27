@@ -4,11 +4,11 @@
 
 This is the list of records behind the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)). Every cell of the matrix rests on one of the records in this list. A cell with no record says "Not verified".
 
-This matrix covers ASTAROT 0.10.0. The dates and versions below identify the builds tested. A result for an earlier build does not verify 0.10.0.
+This matrix covers ASTAROT 0.11.0. The dates and versions below identify the builds tested. A result for an earlier build does not verify 0.11.0.
 
-Wayland hotkey tests use a private D-Bus desktop to check partial grants, changes and reconnection. Key delivery with another app in front and permission persistence across logins still need checks on KWin and Mutter.
+The private D-Bus tests cover partial grants, changes and reconnection. The [Linux desktop checks](#linux-desktop-checks-for-0110) cover delivery while another app has focus and permission reuse after restarting the app and the virtual desktop.
 
-The [CPUI source review](../records/cpui-feature-gaps-2026-12-15.md) records an earlier plan. In 0.10.0, check the desktop “Log” page in the sidebar and switch saved workflows from the wrist launcher in SteamVR. A test of the old VR routes window does not cover the launcher. Sharing a native Wayland window for chat reading remains a [known limitation](../spec/external-interfaces.md#window-sharing-linux).
+The [CPUI source review](../records/cpui-feature-gaps-2026-12-15.md) records an earlier plan. In 0.11.0, check the desktop “Log” page in the sidebar and switch saved workflows from the wrist launcher in SteamVR. A test of the old VR routes window does not cover the launcher. Sharing a native Wayland window for chat reading remains a [known limitation](../spec/external-interfaces.md#window-sharing-linux).
 
 0.7.0 (published on 2026-11-28) was skipped by the decision of 2026-12-03, and the list below includes the pre-release records for both 0.7.0 and 0.8.0. Where the OS version or package format was not recorded in a pre-release note, or where a real-PC check was not run, the corresponding matrix cell keeps its earlier verified version or says "Not verified".
 
@@ -71,6 +71,23 @@ Before publication, copy this block under the relevant series in [Records on rea
 ```
 
 List every package, including the installer and ZIP separately. Repeat the environment and results for each test setup. Give each check one result (pass, fail, unchecked or not applicable). Mark missing evidence as unchecked and state the impact and plan for each gap. Follow the [publication criteria](release-candidates.md#decide-whether-to-publish).
+
+## Linux desktop checks for 0.11.0
+
+On 2026-12-28, the checks for [#2794](https://github.com/kein5/astarot/issues/2794) used the [published Linux x64 tar.gz](https://github.com/kein5/astarot/releases/tag/v0.11.0) (`51dcd741b`, SHA-256 verified) on CachyOS. The virtual Wayland sessions used separate settings, D-Bus and PipeWire instances, with no hardware audio devices. Both used xdg-desktop-portal 1.22.2, PipeWire 1.6.12 and WirePlumber 0.5.21.
+
+| Session | What passed |
+|---|---|
+| KWin 6.8.4 with XWayland and the KDE portal 6.8.4 | VRM 0.x and 1.0 used Wayland layer shell. ScreenCast, GlobalShortcuts and the Talk AI settings worked in this session. |
+| Mutter 51.2 | With no layer shell, both VRM formats fell back to XWayland. With XWayland disabled too, the avatar process reported a display error and exited with code 16. |
+| GNOME Shell 51.2 without X11, GNOME portal 51.0 | ScreenCast, GlobalShortcuts and the Talk AI settings worked. The avatar ran separately under Mutter. The checks did not cover simultaneous use in a logged-in GNOME session. |
+
+- **Avatars.** Both formats had transparent backgrounds and let clicks through. Speech and expression cues moved the mouth, eyes and head. The foreground window kept focus and the avatar disappeared on exit.
+- **ScreenCast.** On both desktops the bundled capture helper received frames from the selected monitor or window. Closing the session removed the frame file. Cancelling the picker opened no PipeWire connection and started no helper. This checks local capture for Talk AI, not OCR or delivery to a service.
+- **GlobalShortcuts.** Both portals registered Quick Chat and four Talk AI shortcuts. With another app in front, all four Talk AI shortcuts produced activation events. The other app kept focus and received none of those keys. The shortcuts still worked without another prompt after an app restart and after restarting the compositor and D-Bus with the same settings to simulate a new login.
+- **Talk AI.** Both desktops showed the sharing, avatar and proxy conversation settings and the missing prerequisites. Neither startup nor opening the page connected to the local test listeners. On GNOME Shell, "Check connection" made one Talk AI connection and none for proxy conversation. The KWin records disagree on the manual check, so its result is unverified.
+
+All 321 automated checks on `083063f49` passed. They covered the overlay, portals, Talk AI and a simulated proxy conversation. The desktop checks did not cover real OpenAI Realtime, Gemini Live or vLLM-Omni sessions, proxy conversation through VRChat, or the conversation indicator and controls with a running tray host.
 
 ## Records on real PCs
 
@@ -137,11 +154,11 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）の根拠にした記録の一覧です。マトリクスのどの欄もこの一覧のどれかの記録に基づきます。記録がない欄は「未検証」と書きます。
 
-この表の対象はASTAROT 0.10.0です。下の記録には実際に確認した日付と版を載せています。以前の版での結果は0.10.0の確認には含めません。
+この表の対象はASTAROT 0.11.0です。下の記録には実際に確認した日付と版を載せています。以前の版での結果は0.11.0の確認には含めません。
 
-Waylandのホットキーは専用の模擬D-Busで一部の許可、割り当ての変更、再接続を確認した。ほかのアプリを操作中にキーが届くか、再ログイン後も許可が残るかはKWinとMutterで実機確認が必要である。
+専用の模擬D-Busでホットキーの一部だけを許可する場合や割り当ての変更、再接続を確認しました。[Linuxのデスクトップの検証](#0110のlinuxデスクトップの検証)では、別のアプリを操作中のキー入力とアプリや仮想デスクトップの再起動後の許可を確認しました。
 
-[CPUIのソースの確認記録](../records/cpui-feature-gaps-2026-12-15.md)は当時の計画です。0.10.0ではデスクトップのサイドバーで「ログ」を開き、SteamVRでは手首のランチャーから保存したワークフローを切り替えて確認します。以前のVRの経路画面の試験ではランチャーの動作を確認できません。
+[CPUIのソースの確認記録](../records/cpui-feature-gaps-2026-12-15.md)は当時の計画です。0.11.0ではデスクトップのサイドバーで「ログ」を開き、SteamVRでは手首のランチャーから保存したワークフローを切り替えて確認します。以前のVRの経路画面の試験ではランチャーの動作を確認できません。
 
 チャット読み取りでWaylandネイティブのウィンドウを共有できない点は[既知の制限](../spec/external-interfaces.md#ウィンドウの共有linux)です。
 
@@ -206,6 +223,23 @@ Waylandのホットキーは専用の模擬D-Busで一部の許可、割り当�
 ```
 
 配布物はすべて列挙し、インストーラーとZIPも別の行に書きます。環境ごとに条件と結果を分けます。各項目の結果は合格、不合格、未確認、対象外のいずれかです。根拠がなければ未確認とし、項目ごとに影響と対応方針を書きます。[公開の条件](release-candidates.md#公開の条件)に従って判断します。
+
+## 0.11.0のLinuxデスクトップの検証
+
+2026-12-28に[#2794](https://github.com/kein5/astarot/issues/2794)の検証で[公開したLinux x64のtar.gz](https://github.com/kein5/astarot/releases/tag/v0.11.0)（`51dcd741b`、SHA-256照合済み）をCachyOSで使いました。Waylandの仮想セッションごとに設定とD-BusとPipeWireを分け、実際の音声デバイスには接続していません。共通の構成はxdg-desktop-portal 1.22.2、PipeWire 1.6.12、WirePlumber 0.5.21です。
+
+| セッション | 確認できたこと |
+|---|---|
+| KWin 6.8.4（XWaylandあり）、KDEポータル6.8.4 | VRM 0.xと1.0をWaylandのレイヤーシェルで表示。同じ環境でScreenCastとGlobalShortcuts、おしゃべりAIの設定画面を確認 |
+| Mutter 51.2 | レイヤーシェルがないため両形式ともXWaylandに自動で切り替えて表示。XWaylandも無効にするとアバターのプロセスが表示エラーを報告して終了（コード16） |
+| GNOME Shell 51.2（X11なし）、GNOMEポータル51.0 | ScreenCastとGlobalShortcuts、おしゃべりAIの設定画面を確認。アバターはMutterで別に検証。実際にログインしたGNOME環境での同時利用は未確認 |
+
+- **アバター**：両形式で背景とクリックが透過しました。発話と表情の指示に合わせて口や視線、頭が動きました。前面のウィンドウはフォーカスを保ち、終了時にアバターが消えました。
+- **ScreenCast**：両環境で選んだモニターとウィンドウの映像を同梱のヘルパーで取得しました。終了時にフレームのファイルが消えました。選択を取り消すとPipeWireには接続せず、ヘルパーも起動しませんでした。対象はおしゃべりAI用の映像の取得までです。OCRやサービスへの送信は試していません。
+- **GlobalShortcuts**：両環境でQuick ChatとおしゃべりAIの4件の計5件を登録しました。別のアプリを操作中もおしゃべりAIの4件すべてで通知が届きました。前面のアプリはフォーカスを保ち、キー入力を受け取りませんでした。アプリを再起動しても再許可は不要でした。同じ設定でコンポジターとD-Busを再起動して再ログインを模擬した後も、再許可なしでキーが使えました。
+- **おしゃべりAI**：両環境で画面共有とアバターと代理会話の設定、開始に足りない条件の表示を確認しました。起動時も画面を開いたときも試験用のローカルサーバーに接続しませんでした。GNOME Shellでは接続確認のボタンを押すとおしゃべりAI用に1回だけ接続し、代理会話用には接続しませんでした。KWinでの手動接続は記録が一致しないため未確認です。
+
+`083063f49`での自動試験321件はオーバーレイとポータル、おしゃべりAI、模擬した代理会話を対象とし、全件合格しました。実際のOpenAI Realtime・Gemini Live・vLLM-Omniとの対話やVRChatを使った代理会話は未確認です。トレイが動いている環境での対話中の小窓やトレイからの操作も確認していません。
 
 ## 実機の記録
 
