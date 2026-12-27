@@ -92,15 +92,20 @@ fn file_status(record: &Value) -> &'static str {
     }
 }
 
+fn file_total(files: &Map<String, Value>) -> Option<u64> {
+    files.values().try_fold(0_u64, |sum, file| sum.checked_add(file["size"].as_u64()?))
+}
+
 fn valid_row(row: &Value) -> bool {
     let Some(target) = row["target"].as_str().filter(|t| registrable(t)) else { return false };
     let Some(files) = row["files"].as_object() else { return false };
     let roles = suffixes(target);
-    row["id"].is_string()
+    row["id"].as_str().is_some_and(|id| !id.trim().is_empty())
         && row["name"].as_str().is_some_and(valid_name)
         && files.contains_key("model")
         && files.keys().all(|k| roles.iter().any(|(r, _)| r == k))
-        && files.values().all(|f| f["path"].is_string() && f["size"].is_u64() && f["mtime_ns"].is_i64())
+        && files.values().all(|f| f["path"].as_str().is_some_and(|path| !path.trim().is_empty()) && f["mtime_ns"].is_i64())
+        && file_total(files).is_some()
 }
 
 /// Writes a whole file through a temporary file in the same folder and a rename, so that a
@@ -158,7 +163,7 @@ impl UserModels {
         let statuses: Vec<&str> = files.values().map(file_status).collect();
         let status = if statuses.contains(&"missing") { "missing" } else if statuses.contains(&"changed") { "changed" } else { "ok" };
         let paths: Map<String, Value> = files.iter().map(|(role, f)| (role.clone(), f["path"].clone())).collect();
-        let total: u64 = files.values().filter_map(|f| f["size"].as_u64()).sum();
+        let total = file_total(&files);
         json!({
             "id": row["id"], "target": row["target"], "name": row["name"], "paths": paths,
             "total_bytes": total, "registered_at": row.get("registered_at").cloned().unwrap_or(Value::Null), "status": status,
@@ -339,16 +344,24 @@ mod tests {
         write(json!(FORMAT_VERSION), vec![stored(&file)]);
         assert_eq!(models.state()["models"].as_array().unwrap().len(), 1, "the file as written is read");
         let mut broken: Vec<(String, Value)> = Vec::new();
-        for (field, value) in [("id", json!(1)), ("name", json!("")), ("target", json!("ocr")), ("files", json!([]))] {
+        for (field, value) in [("id", json!(1)), ("id", json!("")), ("name", json!("")), ("target", json!("ocr")), ("files", json!([]))] {
             let mut row = stored(&file);
             row[field] = value.clone();
             broken.push((format!("{field}={value}"), row));
         }
-        for (field, value) in [("path", json!(1)), ("size", json!(-1)), ("size", json!("4")), ("mtime_ns", json!(1.5))] {
+        for (field, value) in [("path", json!(1)), ("path", json!("")), ("size", json!(-1)), ("size", json!("4")), ("mtime_ns", json!(1.5))] {
             let mut row = stored(&file);
             row["files"]["model"][field] = value.clone();
             broken.push((format!("model {field}={value}"), row));
         }
+        let mut large = stored(&file);
+        large["target"] = json!("rvc");
+        large["files"]["model"]["size"] = json!(u64::MAX - 1);
+        large["files"]["index"] = json!({"path": "voice.index", "size": 1, "mtime_ns": 1});
+        assert!(valid_row(&large));
+        assert_eq!(UserModels::view(&large)["total_bytes"], u64::MAX);
+        large["files"]["model"]["size"] = json!(u64::MAX);
+        broken.push(("overflowing file total".into(), large));
         let mut no_model = stored(&file);
         no_model["files"] = json!({ "index": no_model["files"]["model"].clone() });
         broken.push(("no model".into(), no_model));

@@ -61,7 +61,11 @@ pub struct Model {
 
 impl Model {
     pub fn total_bytes(&self) -> u64 {
-        self.artifacts.iter().map(|a| a.size).sum()
+        self.checked_total_bytes().unwrap_or(u64::MAX)
+    }
+
+    fn checked_total_bytes(&self) -> Option<u64> {
+        self.artifacts.iter().try_fold(0_u64, |sum, a| sum.checked_add(a.size))
     }
 
     /// What the user acknowledges for this entry apart from the general consent
@@ -346,6 +350,7 @@ pub fn validate_catalog(catalog: &[Model]) -> Result<(), &'static str> {
             || !hex(&model.revision, 40)
             || !known_target(&model.target)
             || model.artifacts.is_empty()
+            || model.checked_total_bytes().is_none()
         {
             return Err("catalog_invalid");
         }
@@ -547,6 +552,15 @@ mod validation_tests {
     #[track_caller]
     fn refused(model: Model, why: &str) {
         assert_eq!(validate_catalog(&[model]), Err("catalog_invalid"), "{why}");
+    }
+
+    #[test]
+    fn the_artifact_total_must_fit_in_the_catalog() {
+        let mut model = speech(vec![Artifact { size: u64::MAX - 1, ..gguf() }, Artifact { filename: "voice.index".into(), role: "index".into(), size: 1, ..gguf() }]);
+        assert_eq!(validate_catalog(std::slice::from_ref(&model)), Ok(()));
+        assert_eq!(model.total_bytes(), u64::MAX);
+        model.artifacts[0].size = u64::MAX;
+        refused(model, "artifact sizes overflow");
     }
 
     #[test]
