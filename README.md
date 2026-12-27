@@ -169,6 +169,14 @@ We measured these times on December 13, 2026, on one Windows 11 PC with a Core i
 
 **Translation.** ASTAROT and VRCT both ran NLLB-200 distilled 600M int8 locally with four CPU threads.
 
+### Idle memory on Windows
+
+On December 26, 2026, we measured six idle apps on one Windows 11 PC with a Core i7-1255U, 32 GB of RAM and a GeForce RTX 3060 Ti. ASTAROT 0.10.0 had the smallest median working set at 113.17 MiB.
+
+![Median idle working set · ASTAROT 113.17 MiB · VRCLT 141.89 MiB · TTS Voice Wizard 167.28 MiB · Kikitan Translator 578.65 MiB · VRCTextboxSTT 652.29 MiB · VRCT 678.77 MiB](docs/readmes/images/idle-memory-en.svg)
+
+We counted each app and its child processes. VRCTextboxSTT loads a speech recognition model at startup and keeps it in memory while idle. See [the app versions and measurement method](docs/records/readme-performance-2026-12-26.md).
+
 ### UI prototypes on Linux
 
 We [compared CPUI and Tauri versions of the same settings screen](docs/records/ui-base-prototypes-2026-12-05.md) when choosing a framework for ASTAROT. ASTAROT uses CPUI for its native interface.

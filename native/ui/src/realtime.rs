@@ -67,7 +67,7 @@ impl Default for DesktopCaptionLook {
 impl DesktopCaptionLook {
     /// The look the settings give; a part they do not hold keeps the default.
     pub fn from_config(config: &Config) -> Self {
-        let saved: Value = config.read(keys::OVERLAY_DESKTOP_SETTINGS);
+        let saved: Value = config.read_json(keys::OVERLAY_DESKTOP_SETTINGS);
         let default = Self::default();
         Self {
             top: saved.get("position").and_then(Value::as_str) == Some("top"),
@@ -302,6 +302,7 @@ struct SharedState {
     /// Whether the workflow leads the microphone's lines to the captions, as the core said with
     /// the last of them.
     mic_to_captions: bool,
+    names: crate::conversation::Names,
     /// The last caption that is not the microphone's, its order, and the epoch of those that may
     /// show (`others`).
     other: Option<others::Line>,
@@ -350,6 +351,7 @@ impl SharedState {
             session_epoch: 0,
             accepting_speech: false,
             mic_to_captions: true,
+            names: Default::default(),
             other: None,
             other_order: order::Order::default(),
             other_epoch: 0,
@@ -1701,6 +1703,17 @@ impl RealtimeController {
         };
         // The caption on screen is drawn again in the new look, without a new display time; one
         // that was taken away stays away.
+        if let Some(push) = on_screen {
+            push.send(&self.caption_overlay, &self.shutting_down, false, true);
+        }
+    }
+
+    pub(crate) fn rename_speakers(&self, names: crate::conversation::Names) {
+        let on_screen = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.names = names;
+            guard.caption_now(Instant::now()).filter(|push| push.side == Side::Other)
+        };
         if let Some(push) = on_screen {
             push.send(&self.caption_overlay, &self.shutting_down, false, true);
         }

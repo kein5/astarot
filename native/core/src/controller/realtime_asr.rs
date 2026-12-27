@@ -33,6 +33,7 @@ use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::selection::{self, Saved};
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
 use astarot_transcription::capture::{CaptureError, CapturePlatform, Code as CaptureCode};
+use astarot_speech_server::settings::Settings as ServerSettings;
 use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_transcription::realtime::{Admission, AuthKey, Code, Delivery, Options, Session};
 use astarot_transcription::realtime::delivery::{Display, FinalTranscript, Current};
@@ -120,6 +121,7 @@ struct FollowedPreset {
 
 #[derive(Clone, PartialEq, Eq)]
 struct AsrSelection {
+    fallback: bool,
     profile: Profile,
     model: String,
 }
@@ -406,11 +408,64 @@ impl Core {
         &self.transcription().realtime
     }
 
-    /// The bundled recognition server a source uses (#1242): Listening's own while Listening has a
-    /// model of its own, another file than Mic input's; else Mic input's, for both.
+    /// Resolve both inputs from their original paths before deciding whether they share
+    /// a server. Listening inherits the saved primary, never the microphone's fallback.
+    pub(crate) fn recognition_servers(&self) -> ServerSettings {
+        self.resolve_recognition(self.config().read(keys::SPEECH_SERVER_SETTINGS))
+    }
+
+    fn resolve_recognition(&self, mut servers: ServerSettings) -> ServerSettings {
+        let realtime = self.config().read(SETTINGS_KEY);
+        if !realtime.bundled() || (realtime.mic.fallback_model.is_none() && realtime.speaker.fallback_model.is_none()) {
+            return servers;
+        }
+        let row = servers.profile(Profile::Asr);
+        let mic = self.recognition_path(Source::Mic, &realtime.mic, &row.model);
+        let speaker = self.recognition_path(Source::Speaker, &realtime.speaker, row.listening_model());
+        *servers.file_mut(Profile::Asr, "model").unwrap() = mic;
+        *servers.file_mut(Profile::Asr, "listening_model").unwrap() = speaker;
+        servers
+    }
+
+    fn recognition_path(&self, source: Source, input: &RealtimeInput, primary: &str) -> String {
+        let Some(id) = &input.fallback_model else { return primary.into() };
+        let downloads = &self.ops().downloads;
+        let path = |entry: &astarot_ops::downloads::catalog::Model| {
+            let file = entry.artifacts.iter().find(|a| a.role == "model")?;
+            Some(downloads.destination(entry).join(&file.filename))
+        };
+        let mut models = downloads.entries().iter().filter(|m| m.target == "asr");
+        let original = super::speech::expand_model_path(primary);
+        let Some(first) = models.clone().find(|m| path(m).as_ref() == Some(&original)) else { return primary.into() };
+        let Some(other) = models.find(|m| m.id == *id) else { return primary.into() };
+        let preset = matches!(input.language, InputLanguage::Preset).then(|| self.preset_languages(source));
+        let accepts = |id: &str| {
+            let languages = astarot_ops::downloads::speechcpp::recognition_languages(id)?;
+            let detects = languages.len() > 1;
+            Some(match &input.language {
+                InputLanguage::Preset => preset_language(preset.as_ref()?, languages, detects).is_some(),
+                InputLanguage::Chosen(code) if code == "auto" => detects,
+                InputLanguage::Chosen(code) => languages.contains(code),
+            })
+        };
+        if accepts(&first.id) == Some(false) && accepts(&other.id) == Some(true)
+            && let Some(file) = path(other)
+        {
+            return file.to_string_lossy().into_owned();
+        }
+        primary.into()
+    }
+
+    /// The file a live session actually opened. A later settings edit cannot relabel it.
+    pub fn active_recognition_model(&self, source: Source) -> Option<(String, bool)> {
+        let state = self.realtime().state();
+        if !Self::realtime_active(&state, source) { return None; }
+        let choice = state.owners[index(source)].as_ref()?.bundled.as_ref()?;
+        Some((choice.model.clone(), choice.fallback))
+    }
+
     pub(crate) fn recognition_profile(&self, source: Source) -> Profile {
-        let apart = || self.config().read(keys::SPEECH_SERVER_SETTINGS).profile(Profile::Asr).listening_apart();
-        if source == Source::Speaker && apart() { Profile::AsrListening } else { Profile::Asr }
+        self.asr_selection(source).profile
     }
 
     /// Why the recorder's VAD cannot be turned on, or `None` (decision 13). Silero VAD runs on
@@ -583,11 +638,14 @@ impl Core {
 
     /// The running session, if it listens for another language than its preset asks of its model.
     fn preset_moved(&self, source: Source) -> Option<Observed> {
-        let (running, preset) = {
+        let (running, preset, bundled) = {
             let state = self.realtime().state();
             let owner = state.owners[index(source)].as_ref().filter(|_| !state.closed && Self::realtime_active(&state, source))?;
-            (Observed { owner: owner.id, endpoint: owner.endpoint.clone() }, owner.preset.clone()?)
+            (Observed { owner: owner.id, endpoint: owner.endpoint.clone() }, owner.preset.clone()?, owner.bundled.clone())
         };
+        if bundled.is_some_and(|choice| choice.model != self.asr_selection(source).model) {
+            return Some(running);
+        }
         (preset_language(&self.preset_languages(source), &preset.listed, preset.detects).as_ref() != Some(&preset.heard)).then_some(running)
     }
 
@@ -1140,13 +1198,17 @@ impl Core {
     }
 
     fn asr_selection(&self, source: Source) -> AsrSelection {
-        let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let saved = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let row = saved.profile(Profile::Asr);
+        let primary = if source == Source::Speaker { row.listening_model() } else { &row.model }.to_owned();
+        let settings = self.resolve_recognition(saved);
         let asr = settings.profile(Profile::Asr);
-        if source == Source::Speaker && asr.listening_apart() {
-            AsrSelection { profile: Profile::AsrListening, model: asr.listening_model.clone() }
+        let (profile, model) = if source == Source::Speaker && asr.listening_apart() {
+            (Profile::AsrListening, &asr.listening_model)
         } else {
-            AsrSelection { profile: Profile::Asr, model: asr.model.clone() }
-        }
+            (Profile::Asr, &asr.model)
+        };
+        AsrSelection { profile, model: model.clone(), fallback: *model != primary }
     }
 
     fn select_asr_server(&self, source: Source, blocked: [bool; 2]) -> Option<(AsrSelection, MutexGuard<'_, ()>)> {
@@ -1166,7 +1228,48 @@ impl Core {
             state.awaiting[index(source)] = Some((expected, Some(choice.profile)));
         }
         let current = || self.realtime_start_current(source, expected) && self.asr_selection(source) == *choice;
+        // A launch or a previous preset may have left a different model on this slot.
+        // Release only our own unused run. Another input or recorder keeps its server.
+        let hub = self.speech_servers().hub();
+        if !self.server_matches(choice) {
+            if !current() {
+                return Some(UiErrorCode::RealtimeStaleStart.to_string());
+            }
+            let slot = server_slot(choice.profile);
+            {
+                let mut toggle = self.realtime().toggle();
+                let state = self.realtime().state();
+                let occupied = state.server_runs.iter().flatten().any(|(_, profile, _)| *profile == choice.profile);
+                let held = choice.profile == Profile::Asr && state.talk_owner.is_some();
+                if occupied || held || toggle.starting > 1 || toggle.vad_users[slot] > 0 {
+                    return Some(SpeechCode::SpeechServerBusy.as_str().into());
+                }
+                let Some(AsrHold::Launch(run) | AsrHold::Switch(run)) = toggle.asr_owned[slot] else {
+                    return Some(SpeechCode::SpeechServerBusy.as_str().into());
+                };
+                if !hub.stop(choice.profile, Some(run), None) {
+                    return Some(SpeechCode::SpeechServerBusy.as_str().into());
+                }
+                toggle.asr_owned[slot] = None;
+            }
+            let deadline = Instant::now() + self.services().transcription.realtime_limits.drain;
+            while hub.placed(choice.profile).is_some() {
+                if !current() || self.shutdown_requested() {
+                    return Some(UiErrorCode::RealtimeStaleStart.to_string());
+                }
+                if Instant::now() >= deadline {
+                    return Some(SpeechCode::SpeechServerBusy.as_str().into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         self.ensure_asr_server(choice.profile, &current, settings)
+    }
+
+    fn server_matches(&self, choice: &AsrSelection) -> bool {
+        self.speech_servers().hub().placed(choice.profile).is_none_or(|placed| {
+            std::fs::canonicalize(super::speech::expand_model_path(&choice.model)).ok().as_deref() == Some(std::path::Path::new(&placed.model))
+        })
     }
 
     /// Starts the bundled ASR server `profile` when it is not up and waits until it is ready,
@@ -1243,7 +1346,7 @@ impl Core {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
         // Listening's own model is there whenever its server is the one to start.
-        let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let settings = self.recognition_servers();
         let asr = settings.profile(Profile::Asr);
         if profile == Profile::Asr && asr.model.trim().is_empty() {
             return Err(UiErrorCode::RealtimeAsrModelMissing.as_str().into());
@@ -1434,6 +1537,11 @@ impl Core {
                 return Err(code.into());
             }
             let url = self.speech_servers().hub().binding(choice.profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
+            // A server started before a preset change may still be serving the other input.
+            // Never attach to a different file just because the server lists a single model.
+            if !self.server_matches(&choice) {
+                return Err(SpeechCode::SpeechServerBusy.as_str().into());
+            }
             (url, Some(choice))
         } else {
             (settings.base_url.clone(), None)
@@ -3752,6 +3860,66 @@ mod tests {
         };
         let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
         Core::new(config, Arc::new(crate::log::Log::disabled()), Arc::new(Silent), super::super::Services::default())
+    }
+
+    #[test]
+    fn the_active_route_belongs_to_the_session_and_disappears_on_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let source = Source::Mic;
+        let session = place_session(&core, source);
+        assert_eq!(core.active_recognition_model(source), None);
+        let route = AsrSelection { profile: Profile::Asr, model: "chosen.gguf".into(), fallback: true };
+        core.realtime().state().owners[index(source)].as_mut().unwrap().bundled = Some(route);
+        assert_eq!(core.active_recognition_model(source), Some(("chosen.gguf".into(), true)));
+        assert_eq!(core.active_recognition_model(Source::Speaker), None);
+        assert!(session.close(Duration::from_secs(3)));
+        assert_eq!(core.active_recognition_model(source), None);
+    }
+
+    #[test]
+    fn only_an_explicit_compatible_fallback_changes_the_server_for_that_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let downloads = &core.ops().downloads;
+        let model = |prefix: &str| {
+            let entry = downloads.entries().iter().find(|m| m.target == "asr" && m.id.starts_with(prefix)).unwrap();
+            let file = entry.artifacts.iter().find(|a| a.role == "model").unwrap();
+            (entry.id.clone(), downloads.destination(entry).join(&file.filename).to_string_lossy().into_owned())
+        };
+        let (_, primary) = model("reazonspeech");
+        let (id, fallback) = model("qwen3-asr");
+        let mut servers = core.config().read(keys::SPEECH_SERVER_SETTINGS);
+        *servers.file_mut(Profile::Asr, "model").unwrap() = primary.clone();
+        core.config().write(keys::SPEECH_SERVER_SETTINGS, servers).unwrap();
+        let mut settings = core.config().read(SETTINGS_KEY);
+        settings.server = RealtimeServer::Bundled;
+        settings.mic.language = InputLanguage::Chosen("en".into());
+        settings.speaker.language = InputLanguage::Chosen("en".into());
+        let save = |settings: &RealtimeAsrSettings| core.config().write(SETTINGS_KEY, settings.clone()).unwrap();
+        save(&settings);
+        assert_eq!(core.asr_selection(Source::Mic).model, primary);
+        settings.mic.fallback_model = Some(id.clone());
+        save(&settings);
+        assert_eq!(core.asr_selection(Source::Mic).model, fallback);
+        assert!(core.asr_selection(Source::Mic).fallback);
+        assert_eq!(core.asr_selection(Source::Speaker).model, primary);
+        assert_eq!(core.recognition_profile(Source::Speaker), Profile::AsrListening);
+        settings.speaker.fallback_model = Some(id);
+        settings.speaker.language = InputLanguage::Chosen("auto".into());
+        save(&settings);
+        assert_eq!(core.recognition_profile(Source::Speaker), Profile::Asr);
+        settings.mic.language = InputLanguage::Chosen("ja".into());
+        save(&settings);
+        assert_eq!(core.asr_selection(Source::Mic).model, primary);
+        assert_eq!(core.asr_selection(Source::Speaker).model, fallback);
+        settings.speaker.language = InputLanguage::Chosen("xx".into());
+        save(&settings);
+        assert_eq!(core.asr_selection(Source::Speaker).model, primary);
+        settings.speaker.language = InputLanguage::Chosen("en".into());
+        settings.server = RealtimeServer::External;
+        save(&settings);
+        assert_eq!(core.asr_selection(Source::Speaker).model, primary);
     }
 
     /// What a start of `source`'s realtime session does under the state's lock, before it lets

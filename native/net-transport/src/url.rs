@@ -64,6 +64,73 @@ fn is_mdns_name(host: &str) -> bool {
         })
 }
 
+/// Whether an address is a globally routable public IP (SSRF protection for external catalogs and
+/// downloads, plugin stage 6b). Rejects loopback, RFC 1918, link-local, CGNAT (`100.64.0.0/10`),
+/// unspecified, documentation, benchmarking, multicast, reserved/broadcast, IPv6 ULA, IPv4-mapped
+/// IPv6 addresses wrapping non-public IPv4, and NAT64 (`64:ff9b::/96`) wrapping non-public IPv4.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let non_public = o[0] == 0
+                || o[0] == 10
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || o[0] == 127
+                || (o[0] == 169 && o[1] == 254)
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 198 && (18..=19).contains(&o[1]))
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+                || o[0] >= 224;
+            !non_public
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(mapped));
+            }
+            let s = v6.segments();
+            // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052) embeds an IPv4 address in the low 32 bits.
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+                let embedded = std::net::Ipv4Addr::new(
+                    (s[6] >> 8) as u8,
+                    (s[6] & 0xff) as u8,
+                    (s[7] >> 8) as u8,
+                    (s[7] & 0xff) as u8,
+                );
+                return is_public_ip(IpAddr::V4(embedded));
+            }
+            let non_public = v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (s[0] & 0xffc0) == 0xfe80 // Link-local fe80::/10
+                || (s[0] & 0xffc0) == 0xfec0 // Deprecated site-local fec0::/10
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // Documentation 2001:db8::/32
+                || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0); // Discard 100::/64
+            !non_public
+        }
+    }
+}
+
+/// Whether `url` is eligible for public HTTPS SSRF-safe fetching: `https` on port 443, with a
+/// non-local host and (if the host is an IP literal) a globally routable public IP address.
+pub fn is_public_https_url(url: &Url) -> bool {
+    if !url.tls || url.port != 443 || url.host.is_empty() {
+        return false;
+    }
+    let normalized = url.host.trim_end_matches('.');
+    if normalized.is_empty() || is_local_host(&url.host) || normalized.to_ascii_lowercase().ends_with(".local") {
+        return false;
+    }
+    if let Ok(ip) = normalized.parse::<IpAddr>() {
+        return is_public_ip(ip);
+    }
+    true
+}
+
 /// Whether a host is this PC or the LAN (`network_policy.is_local_host`, plus `.local` names):
 /// `localhost`, an address of [`is_local_ip`], or a `.local` name. Plain HTTP goes only to these.
 /// A `.local` name is checked again when it is looked up: [`open_url`](crate::open_url) connects
@@ -219,6 +286,84 @@ mod tests {
         assert!(Url::parse("http://studio.local./").is_ok());
         assert_eq!(Url::parse("http://localhost../"), Err(InvalidUrl));
         assert_eq!(Url::parse("http://studio.local.../"), Err(InvalidUrl));
+    }
+
+    #[test]
+    fn public_ip_and_https_url_block_ssrf_targets() {
+        for blocked in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.0.0.1",
+            "192.0.2.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "ff02::1",
+            "2001:db8::1",
+            "100::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:10.0.0.1",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::127.0.0.1",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(!is_public_ip(ip), "expected non-public IP: {blocked}");
+        }
+        for allowed in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "93.184.216.34",
+            "100.63.255.255",
+            "100.128.0.1",
+            "172.32.0.1",
+            "2606:2800:220:1:248:1893:25c8:1946",
+            "::ffff:93.184.216.34",
+            "64:ff9b::93.184.216.34",
+        ] {
+            let ip: IpAddr = allowed.parse().unwrap();
+            assert!(is_public_ip(ip), "expected public IP: {allowed}");
+        }
+
+        for ok in [
+            "https://example.org/catalog.json",
+            "https://github.com/kein5/astarot/releases/download/v0.11.0/p.astarot-plugin",
+            "https://example.org:443/index.json",
+            "https://93.184.216.34/index.json",
+        ] {
+            let parsed = Url::parse(ok).unwrap();
+            assert!(is_public_https_url(&parsed), "expected allowed URL: {ok}");
+        }
+        for bad in [
+            "http://localhost/index.json",
+            "http://127.0.0.1/index.json",
+            "https://localhost/index.json",
+            "https://127.0.0.1/index.json",
+            "https://10.0.0.1/index.json",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://100.64.0.1/index.json",
+            "https://[::1]/index.json",
+            "https://[::ffff:127.0.0.1]/index.json",
+            "https://printer.local/index.json",
+            "https://example.org:8443/index.json",
+        ] {
+            let parsed = Url::parse(bad).unwrap();
+            assert!(!is_public_https_url(&parsed), "expected blocked URL: {bad}");
+        }
     }
 
     mod properties {

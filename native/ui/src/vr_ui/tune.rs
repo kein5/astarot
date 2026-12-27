@@ -73,7 +73,7 @@ fn is_on(config: &Config, log: Log) -> bool {
 /// The look as it will be once the core took the changes that are on their way. The next step goes
 /// on from there.
 fn look_of(config: &Config, log: Log, writes: &Writes) -> Value {
-    let mut look = config.read(match log {
+    let mut look = config.read_json(match log {
         Log::Small => keys::OVERLAY_SMALL_LOG_SETTINGS,
         Log::Large => keys::OVERLAY_LARGE_LOG_SETTINGS,
     });

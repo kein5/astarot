@@ -903,7 +903,7 @@ impl Core {
     /// [`Feature::ALL`] order, for the resources breakdown display.
     pub fn configured_model_labels(&self) -> [Option<String>; 6] {
         let config = self.config();
-        let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
+        let speech_servers = self.recognition_servers();
         let (voice, direct) = self.voice_settings_in_use();
         let realtime = config.read(keys::REALTIME_ASR_SETTINGS);
         let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
@@ -1041,7 +1041,7 @@ impl Core {
         let config = self.config();
         let machine = self.machine()?;
         let (vram_limit, ram_limit) = Budget::limits(machine, config.read(keys::RESOURCE_BUDGET_DEDUCTION_GIB));
-        let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
+        let speech_servers = self.recognition_servers();
         let translation_on = config.read(keys::ENABLE_TRANSLATION);
         let retained = self.local_translation_on_cpu();
         let (weight, local_translation_off_cpu) = if translation_on {
