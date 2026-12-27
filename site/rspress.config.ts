@@ -73,6 +73,7 @@ const sidebarGroups = [
       { path: 'features/integrations', en: 'OBS and WebSocket', ja: 'OBSとWebSocket' },
       { path: 'features/cli', en: 'Command-line control (CLI)', ja: 'コマンドライン操作（CLI）' },
       { path: 'features/avatar-parameters', en: 'Avatar parameters', ja: 'アバターのパラメーター' },
+      { path: 'features/avatar-link', en: 'Avatar Link', ja: 'Avatar Link' },
     ],
   },
   {
