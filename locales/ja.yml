@@ -3011,6 +3011,7 @@ companion:
     menu_main: "ASTAROTを開く"
     menu_settings: "設定を開く"
     menu_quit: "終了"
+    menu_confirm_quit: "本当に終了しますか？"
     # 開いているおしゃべりAIの対話を終えるトレイメニューの項目。対話が開いている間だけある（#1501）。
     menu_talk_ai_stop: "おしゃべりAIを終える"
     # The tray menu's item while a proxy conversation is on (#1565).

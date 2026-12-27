@@ -3021,6 +3021,7 @@ companion:
     menu_main: "Open ASTAROT"
     menu_settings: "Open settings"
     menu_quit: "Quit"
+    menu_confirm_quit: "Confirm quit"
     # The tray menu's item that ends an open Talk AI conversation, there only while one is open (#1501).
     menu_talk_ai_stop: "End Talk AI"
     # The tray menu's item while a proxy conversation is on (#1565).

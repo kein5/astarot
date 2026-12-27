@@ -12,10 +12,10 @@ use astarot_i18n::keys::cpui::safeguard;
 use astarot_i18n::keys::{io_flow as words, node_graph::sidebar};
 
 /// How long an armed inline Stop all / Quit confirmation button stays active before reverting.
-pub(crate) const CONFIRM_WINDOW: Duration = Duration::from_secs(5);
+pub const CONFIRM_WINDOW: Duration = Duration::from_secs(5);
 
 /// Brief guard after arming so an accidental double-click cannot confirm immediately.
-pub(crate) const CONFIRM_GUARD: Duration = Duration::from_millis(400);
+pub const CONFIRM_GUARD: Duration = Duration::from_millis(400);
 
 /// Repaint interval while the button's visual countdown indicator is animating.
 const COUNTDOWN_TICK: Duration = Duration::from_millis(33);
@@ -178,7 +178,7 @@ impl SettingsApp {
         }
     }
 
-    /// The tray menu's Quit. A confirmation already armed in the control panel stays there.
+    /// An unconfirmed request to quit. A confirmation already armed in the control panel stays there.
     pub(super) fn ask_to_quit_from_outside(&mut self) -> CommandEffect {
         self.ask_to_quit(self.stop_question.as_ref().map_or(AskedIn::Main, |asked| asked.place))
     }

@@ -28,7 +28,7 @@ pub fn command_for(action: TrayAction) -> AppCommand {
         TrayAction::TurnOffMic => AppCommand::SetMicInput(false),
         // One workflow runs at a time, and turning it off stops all there is, as its switch does.
         TrayAction::TurnOffWorkflow(_) | TrayAction::StopAll => AppCommand::StopAll,
-        TrayAction::Quit => AppCommand::Quit,
+        TrayAction::Quit => AppCommand::TrayQuitConfirmed,
     }
 }
 
@@ -70,6 +70,37 @@ pub fn install_tray(
     }
 }
 
+/// TrackPopupMenu closes on selection. Keep the same anchor and snapshot for the
+/// second popup. Closing either popup or choosing another line ends this invocation.
+#[cfg(any(windows, test))]
+fn pick_in_place(
+    mut menu: Vec<astarot_platform::TrayMenuEntry>,
+    confirmation: String,
+    mut pick: impl FnMut(&[astarot_platform::TrayMenuEntry], bool) -> Option<TrayAction>,
+    now: impl Fn() -> std::time::Instant,
+) -> Option<TrayAction> {
+    use astarot_platform::TrayMenuEntry;
+    use astarot_ui::settings::{CONFIRM_GUARD, CONFIRM_WINDOW};
+
+    match pick(&menu, false) {
+        Some(TrayAction::Quit) => {}
+        other => return other,
+    }
+    let line = menu.iter_mut().find_map(|entry| match entry {
+        TrayMenuEntry::Item { action: TrayAction::Quit, label, .. } => Some(label),
+        _ => None,
+    })?;
+    *line = confirmation;
+    let start = now();
+    let answer = pick(&menu, true);
+    if answer == Some(TrayAction::Quit)
+        && !(CONFIRM_GUARD..CONFIRM_WINDOW).contains(&now().saturating_duration_since(start))
+    {
+        return None;
+    }
+    answer
+}
+
 #[cfg(windows)]
 pub mod win32 {
     use std::cell::Cell;
@@ -89,7 +120,7 @@ pub mod win32 {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CREATESTRUCTW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
+        DestroyIcon, DestroyMenu, DestroyWindow, EndMenu, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
         GetSystemMetrics, GetWindowLongPtrW, HICON, KillTimer, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
         PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, SM_CXSMICON, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
@@ -110,6 +141,7 @@ pub mod win32 {
     pub const NIN_KEYSELECT: u32 = WM_USER + 1;
     /// The timer that tries again to add an icon the shell did not take.
     const RETRY_TIMER: usize = 1;
+    const QUIT_TIMER: usize = 2;
     const RETRY_EVERY_MS: u32 = 2000;
     /// A tooltip holds this many UTF-16 units, the terminator included.
     const TIP_UNITS: usize = 128;
@@ -371,10 +403,26 @@ pub mod win32 {
 
     /// Opens the menu at the pointer and answers what was picked.
     fn show_menu(hwnd: HWND, shared: &Shared) -> Option<TrayAction> {
-        let menu = {
+        let (menu, confirmation) = {
             let state = shared.state();
-            tray_menu(&state.labels, state.voice, state.run.as_ref())
+            (tray_menu(&state.labels, state.voice, state.run.as_ref()), state.labels.confirm_quit.clone())
         };
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: point lives through both calls and the timer belongs to this tray window.
+        unsafe { GetCursorPos(&mut point) };
+        super::pick_in_place(menu, confirmation, |lines, confirming| {
+            if confirming && unsafe { SetTimer(hwnd, QUIT_TIMER, astarot_ui::settings::CONFIRM_WINDOW.as_millis() as u32, None) } == 0 {
+                return None;
+            }
+            let action = popup_at(hwnd, &point, lines);
+            if confirming {
+                unsafe { KillTimer(hwnd, QUIT_TIMER) };
+            }
+            action
+        }, std::time::Instant::now)
+    }
+
+    fn popup_at(hwnd: HWND, point: &POINT, menu: &[TrayMenuEntry]) -> Option<TrayAction> {
         // SAFETY: the menu handle is used only here and destroyed before returning; the strings
         // outlive the calls that read them.
         unsafe {
@@ -404,8 +452,6 @@ pub mod win32 {
                     }
                 }
             }
-            let mut point = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut point);
             // Without the foreground the menu would stay open when the user clicks elsewhere.
             SetForegroundWindow(hwnd);
             let command = TrackPopupMenu(
@@ -420,7 +466,7 @@ pub mod win32 {
             // The documented way to let the menu close for good.
             PostMessageW(hwnd, WM_NULL, 0, 0);
             DestroyMenu(popup);
-            action_for_command(&menu, command as u32)
+            action_for_command(menu, command as u32)
         }
     }
 
@@ -488,6 +534,13 @@ pub mod win32 {
                     // and keep trying to add the icon.
                     (window.shared.handler)(TrayAction::OpenMainWindow);
                     unsafe { SetTimer(hwnd, RETRY_TIMER, RETRY_EVERY_MS, None) };
+                }
+                0
+            }
+            WM_TIMER if wparam == QUIT_TIMER => {
+                // SAFETY: dismiss only a still-active confirmation on this menu thread.
+                if unsafe { KillTimer(hwnd, QUIT_TIMER) } != 0 {
+                    unsafe { EndMenu() };
                 }
                 0
             }
@@ -600,10 +653,38 @@ mod tests {
                 ("menu_settings", &labels.open_settings),
                 ("menu_panel", &labels.open_panel),
                 ("menu_quit", &labels.quit),
+                ("menu_confirm_quit", &labels.confirm_quit),
             ]
         {
             assert!(ja.contains(&format!("    {key}: \"{word}\"")), "companion.{key} is not {word:?}");
         }
+    }
+
+    #[test]
+    fn only_a_second_pick_in_the_same_menu_quits() {
+        use astarot_platform::{TrayMenuEntry, tray_menu};
+        use std::time::{Duration, Instant};
+        let labels = default_labels();
+        let original = tray_menu(&labels, None, None);
+        let pick = |answer, ms| {
+            let start = Instant::now();
+            let elapsed = std::cell::Cell::new(Duration::ZERO);
+            pick_in_place(original.clone(), labels.confirm_quit.clone(), |menu, confirming| {
+                if !confirming {
+                    assert_eq!(menu, original);
+                    return Some(TrayAction::Quit);
+                }
+                assert_eq!(&menu[..menu.len() - 1], &original[..original.len()-1]);
+                assert!(matches!(menu.last(), Some(TrayMenuEntry::Item { label, .. }) if label == &labels.confirm_quit));
+                elapsed.set(Duration::from_millis(ms));
+                answer
+            }, || start + elapsed.get())
+        };
+        assert_eq!(pick(None, 600), None);
+        assert_eq!(pick(Some(TrayAction::OpenSettings), 600), Some(TrayAction::OpenSettings));
+        assert_eq!(pick(Some(TrayAction::Quit), 399), None);
+        assert_eq!(pick(Some(TrayAction::Quit), 400), Some(TrayAction::Quit));
+        assert_eq!(pick(Some(TrayAction::Quit), 5000), None);
     }
 
     #[test]
@@ -617,7 +698,7 @@ mod tests {
         assert_eq!(command_for(TrayAction::TurnOffMic), AppCommand::SetMicInput(false));
         assert_eq!(command_for(TrayAction::TurnOffWorkflow(3)), AppCommand::StopAll);
         assert_eq!(command_for(TrayAction::StopAll), AppCommand::StopAll);
-        assert_eq!(command_for(TrayAction::Quit), AppCommand::Quit);
+        assert_eq!(command_for(TrayAction::Quit), AppCommand::TrayQuitConfirmed);
     }
 
     #[cfg(windows)]

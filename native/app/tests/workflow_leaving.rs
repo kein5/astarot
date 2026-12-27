@@ -601,7 +601,11 @@ fn a_window_closed_to_the_tray_keeps_the_edits_open_and_quitting_there_asks() {
     desk.stage.frames(3);
     assert!(!desk.asks("Talk") && !desk.shows_changer() && desk.can_undo());
 
-    for (command, discard) in [(AppCommand::Quit, ng::leave::discard::QUIT), (AppCommand::Restart, ng::leave::discard::RESTART)] {
+    for (command, discard) in [
+        (AppCommand::Quit, ng::leave::discard::QUIT),
+        (AppCommand::TrayQuitConfirmed, ng::leave::discard::QUIT),
+        (AppCommand::Restart, ng::leave::discard::RESTART),
+    ] {
         assert_ne!(desk.stage.app.apply_command(command.clone()), CommandEffect::Quit);
         desk.stage.frames(3);
         desk.go_back("Talk");
