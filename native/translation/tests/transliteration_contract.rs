@@ -2,7 +2,8 @@
 //! from the Python transliteration with SudachiPy and the full SudachiDict.
 //!
 //! The recorded morphemes of each text go into the Rust readings ([`analyze`]), which must give
-//! the readings Python gave, with and without macrons; every kana string must give Python's
+//! the readings Python gave with and without macrons, except for the literal symbols and spaces
+//! listed in the test below (#2916). Every kana string must still give Python's
 //! Hepburn. This needs no dictionary. The last test is ignored, because it needs one: with the path
 //! of a SudachiDict `system.dic` (the version the file names), sudachi.rs must also give the
 //! recorded morphemes.
@@ -52,18 +53,43 @@ fn recorded_rows(value: &Value) -> Vec<[String; 4]> {
 #[test]
 fn the_readings_of_every_text_are_python_s() {
     let document = document();
+    // Decision 614 (#2916): 記号, 補助記号 and 空白 keep their surface spelling.
+    // These five sentences differ in both macron modes. Only the listed Hepburn cells
+    // change, including the standalone long-vowel mark and the space after ˘.
+    let exceptions: [(&str, &[usize]); 5] = [
+        ("すっごーい", &[2]),
+        ("I'm fine, thank you.", &[3, 6]),
+        ("日本 語", &[1]),
+        ("  空白  ", &[0, 1, 3, 4]),
+        ("( ˘ω˘ )", &[1, 4]),
+    ];
+    let mut remaining = std::collections::BTreeMap::from(exceptions);
     let mut broken = Vec::new();
     for sentence in document["sentences"].as_array().expect("sentences") {
         let tokenizer = Recorded(morphemes(sentence));
         let input = sentence["text"].as_str().unwrap();
+        let literal_rows = remaining.remove(input).unwrap_or_default();
+        if !literal_rows.is_empty() {
+            // In these five fixtures each morpheme has exactly one reading.
+            assert_eq!(tokenizer.0.len(), sentence["readings"].as_array().unwrap().len());
+        }
         for (macron, key) in [(false, "readings"), (true, "readings_macron")] {
             let got = rows(&analyze(&tokenizer, input, macron).expect("fixed morphemes"));
-            if got != recorded_rows(&sentence[key]) {
+            let mut expected = recorded_rows(&sentence[key]);
+            for &index in literal_rows {
+                let word = &tokenizer.0[index];
+                assert!(matches!(word.part_of_speech.as_str(), "記号" | "補助記号" | "空白"));
+                assert_eq!(expected[index][0], word.surface);
+                assert_ne!(expected[index][3], word.surface);
+                expected[index][3].clone_from(&word.surface);
+            }
+            if got != expected {
                 broken.push(format!("{input:?} ({key}): {got:?}"));
             }
         }
     }
-    assert!(broken.is_empty(), "{} reading(s) differ from Python:\n{}", broken.len(), broken.join("\n"));
+    assert!(remaining.is_empty(), "missing sentences: {remaining:?}");
+    assert!(broken.is_empty(), "{} reading(s) differ from the contract:\n{}", broken.len(), broken.join("\n"));
 }
 
 #[test]
