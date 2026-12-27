@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: ノードベースの音声と翻訳">
+</p>
+
 <h1 align="center">
   <a name="astarot"></a>
   <picture>
