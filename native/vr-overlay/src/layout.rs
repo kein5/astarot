@@ -7,7 +7,9 @@ pub fn round4(value: f64) -> f64 {
 
 /// `computeOverlayIntersection`'s UV as a pixel of an overlay image (`uvToPixel`). The origin is
 /// the bottom left, and v is measured in widths from the centre (as measured on hardware).
+/// Both dimensions must be positive. An empty image has no pixel to hit.
 pub fn uv_to_pixel(u: f64, v: f64, width: u32, height: u32) -> (i64, i64) {
+    debug_assert!(width > 0 && height > 0);
     let (w, h) = (f64::from(width), f64::from(height));
     let x = u * w;
     let y = h / 2.0 - (v - 0.5) * w;
