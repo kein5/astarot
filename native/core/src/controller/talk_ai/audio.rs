@@ -9,7 +9,7 @@ use astarot_transcription::{
     capture::{CapturePlatform, Source, Target},
     pcm,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
@@ -133,7 +133,8 @@ impl Audio {
 /// recognition stops on it (#1344): the stop may wait for a realtime session to end, and neither
 /// the end of the run nor another request waits behind it. The audio is placed under the session
 /// lock again, if the session is still the one that asked.
-pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
+pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiAudioStartRequest) -> Reply {
+    use crate::protocol::input::talk_ai::TalkAudioOutput;
     // The microphone the conversation would record, resolved once and outside the session lock:
     // the system's default may have to be read from the device.
     let capture = (core.services().transcription.capture)(core.config().environment());
@@ -146,13 +147,13 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
         };
         let answers = {
             let state = state.lock().unwrap();
-            if state.phase != "ready" || data["session_id"].as_u64() != Some(state.id) {
+            if state.phase != "ready" || request.session_id != Some(state.id) {
                 return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
             }
             if state.audio.is_some() {
                 return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
             }
-            if data["indicator_visible"] != true {
+            if !request.indicator_visible {
                 return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
             }
             if let Some(expected) = &state.reviewed_mic {
@@ -168,7 +169,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
         };
         let epoch = answers.as_ref().map(|plan| plan.epoch);
         let destination = if let Some(plan) = answers {
-            if plan.epoch != core.delivery_epoch() || data.get("output").is_some() || data.get("share_output").is_some() {
+            if plan.epoch != core.delivery_epoch() || request.has_output_fields {
                 return invalid(UiErrorCode::TalkOutputConsentRequired.as_str());
             }
             plan.devices()
@@ -182,19 +183,19 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
                 })
                 .collect::<Vec<_>>()
         } else {
-            vec![match &data["output"] {
-                Value::Null => Destination::Headphones(String::new(), None),
-                Value::String(device) if device.len() <= 1024 && !device.chars().any(char::is_control) => {
-                    if shared_device(device, &local) {
-                        if data["share_output"] != true {
+            vec![match request.output {
+                TalkAudioOutput::Default => Destination::Headphones(String::new(), None),
+                TalkAudioOutput::Device(device) => {
+                    if shared_device(&device, &local) {
+                        if !request.share_output {
                             return invalid(UiErrorCode::TalkOutputConsentRequired.as_str());
                         }
-                        Destination::Virtual(device.clone(), None)
+                        Destination::Virtual(device, None)
                     } else {
-                        Destination::Headphones(device.clone(), None)
+                        Destination::Headphones(device, None)
                     }
                 }
-                _ => return invalid(UiErrorCode::TalkOutputInvalid.as_str()),
+                TalkAudioOutput::Invalid => return invalid(UiErrorCode::TalkOutputInvalid.as_str()),
             }]
         };
         // The microphone is checked against where the answer goes before anything is taken or
@@ -286,7 +287,7 @@ fn fail(state: &Mutex<State>, code: &'static str) {
     state.error = Some(code);
 }
 
-pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
+pub(super) fn control(core: &Core, session_id: crate::protocol::input::talk_ai::TalkSessionId, end_turn: bool) -> Reply {
     let session = core.talk_ai.lock().unwrap();
     let (Some(state), Some(talk)) = (&session.state, &session.talk) else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
@@ -299,7 +300,7 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
     else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
-    if data["session_id"].as_u64() != Some(state.id) {
+    if session_id.0 != Some(state.id) {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     if end_turn {
