@@ -1,5 +1,5 @@
 {
- "version": "0.20.1",
+ "version": "0.20.3",
  "models": [
   {
    "name": "qwen3-tts-0.6b",
