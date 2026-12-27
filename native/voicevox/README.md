@@ -23,6 +23,8 @@ VOICEVOX's ONNX Runtime is a build of its own and cannot share a process with th
 
 ## The worker
 
+A worker option such as `--check` cannot serve as the path after `--runtime` or `--model`. Use `./--check` for a file with that name. An out-of-range JSON number such as `1e999` invalidates all model metadata, even in an unused field.
+
 ```text
 astarot-voicevox-worker --runtime <dir> --model <vvm> --device cpu|gpu [--threads N] [--synthesis parts|whole]
 astarot-voicevox-worker --measure --runtime <dir> --model <vvm> --device cpu|gpu [--threads N] [--style ID]
@@ -92,6 +94,8 @@ VOICEVOXのONNX Runtimeは独自のビルドで、アプリのONNX Runtime 1.31.
 | `src/bin/voicevox_worker.rs` | ワーカー（`--features worker`）。`libloading`でつないだC APIと、3つのモード |
 
 ## ワーカー
+
+`--runtime` と `--model` のパスに `--check` などのオプション名は指定できません。同名のファイルには `./--check` と指定します。モデルのメタデータに `1e999` などの範囲外の数値があると、未使用の項目でもメタデータ全体を拒否します。
 
 ```text
 astarot-voicevox-worker --runtime <dir> --model <vvm> --device cpu|gpu [--threads N] [--synthesis parts|whole]
