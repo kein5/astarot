@@ -36,7 +36,7 @@ The host checks transformed text against the current word filter before sending 
 
 Add TRIMASEL under Outputs in a workflow. Connect its single text input directly to microphone recognition or typed chat. Turn the node on and apply the workflow. New and shared nodes start off. To review every line first, leave direct VRChat sending off.
 
-The core sends each final original line once to the local receiver. TRIMASEL handles conversion, review and sending. If the receiver is unavailable or fails to acknowledge the line, the core reports `MESSAGE_OUTPUT_FAILED` for `trimasel`. See [ADR-036](../adr/adr-036-trimasel.md) for the wire format and time limits.
+The core sends each final original line once to the local receiver. TRIMASEL handles conversion, review and sending. If the receiver is unavailable or fails to acknowledge the line, the core reports `MESSAGE_OUTPUT_FAILED` for `trimasel`. See [ADR-041](../adr/adr-041-trimasel.md) for the wire format and time limits.
 
 ## OSC to VRChat
 
@@ -612,7 +612,7 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 中核は確定した原文を同じPCの受信側へ一度だけ渡します。変換と確認、その後の送信はTRIMASELが担当します。
 
-接続できないときや受領を確認できないときは、出力先 `trimasel` のエラー `MESSAGE_OUTPUT_FAILED` を知らせます。通信形式と制限時間は[ADR-036](../adr/adr-036-trimasel.md)にあります。
+接続できないときや受領を確認できないときは、出力先 `trimasel` のエラー `MESSAGE_OUTPUT_FAILED` を知らせます。通信形式と制限時間は[ADR-041](../adr/adr-041-trimasel.md)にあります。
 
 ## VRChatへのOSC
 
