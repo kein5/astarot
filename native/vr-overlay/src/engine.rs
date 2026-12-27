@@ -640,10 +640,22 @@ impl Overlay {
         Ok(self.upload_image(surface, rgba, width, height, token, current)?.unwrap_or(false))
     }
 
+    /// Keep the settings sample above the panel, below the launcher and pointer.
+    pub fn show_sample(&self, surface: Surface, picture: &crate::canvas::Canvas, token: Token, current: &dyn Fn() -> bool)
+    -> Result<bool, VrError> {
+        let order = crate::panes::Pane::Panel.sort_order() + 1;
+        Ok(self.upload_at_order(surface, &picture.pixels, (picture.width, picture.height), token, current, order)?.unwrap_or(false))
+    }
+
     /// None if cancelled before upload. Some records that SteamVR received the
     /// picture and whether it was still current when the upload finished.
     pub fn upload_image(&self, surface: Surface, rgba: &[u8], width: u32, height: u32, token: Token, current: &dyn Fn() -> bool)
     -> Result<Option<bool>, VrError> {
+        self.upload_at_order(surface, rgba, (width, height), token, current, 0)
+    }
+
+    fn upload_at_order(&self, surface: Surface, rgba: &[u8], (width, height): (u32, u32), token: Token,
+        current: &dyn Fn() -> bool, order: u32) -> Result<Option<bool>, VrError> {
         let valid = |state: &State| {
             !state.start_cancelled
                 && Token(state.publication_generation, state.output_generations[surface.index()]) == token
@@ -656,7 +668,9 @@ impl Overlay {
                     return Ok(None);
                 }
                 let handle = state.handles[&surface];
-                let result = state.session.as_mut().expect("initialized").set_caption(handle, rgba, width, height);
+                // The order belongs to this picture. A stale sample must not raise a newer caption.
+                let result = self.submit(&mut state, handle, "sort", order.to_string(), |s| s.set_sort_order(handle, order))
+                    .and_then(|()| state.session.as_mut().expect("initialized").set_caption(handle, rgba, width, height));
                 match result {
                     Ok(()) => {
                         input::remember_image(&mut state, surface, rgba, width, height);

@@ -421,12 +421,19 @@ fn a_sent_message_is_drawn_on_the_running_large_log() {
     // made on a slow runner, and counted as the message (#861).
     wait("the overlays built", || fake.built());
     let large = fake.handle("ASTAROT1").unwrap();
+    let panel = fake.handle("ASTAROT_panel").unwrap();
+    let order = |handle| fake.calls_on(handle, "sort").last()
+        .map_or(0, |call| call.split_whitespace().last().unwrap().parse::<u32>().unwrap());
+    assert!(order(panel) > 0);
+    ui.ok("/run/send_text_overlay", Some(json!("sample")));
+    assert!(order(large) > order(panel), "the settings sample covers the panel");
     let before = fake.calls_on(large, "raw").len();
     let small = fake.handle("ASTAROT0").unwrap();
     let small_before = fake.calls_on(small, "raw").len();
     let answer = ui.ok("/run/send_message_box", Some(json!({ "id": "m1", "message": "hello" })));
     assert_eq!(answer["id"], "m1", "{answer}");
     wait("the message drawn on the large log", || fake.calls_on(large, "raw").len() > before);
+    assert_eq!(order(large), 0, "ordinary captions return to SteamVR's default order");
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(fake.calls_on(small, "raw").len(), small_before, "a sent message stays off the small log");
     ui.stop();

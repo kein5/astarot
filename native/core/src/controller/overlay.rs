@@ -451,7 +451,7 @@ impl Core {
             if let Ok(picture) = vr.subtitles.renderer.small_sample(&text) {
                 let current = || config.read(keys::OVERLAY_SMALL_LOG);
                 if current() && vr.engine.publication_current(Surface::Small, token) {
-                    let _ = vr.engine.update_image(Surface::Small, &picture.pixels, picture.width, picture.height, token, &current);
+                    let _ = vr.engine.show_sample(Surface::Small, &picture, token, &current);
                 }
             }
         }
@@ -460,7 +460,7 @@ impl Core {
             if let Ok(picture) = vr.subtitles.renderer.large_sample(&text, &astarot_vr_overlay::subtitle::local_time()) {
                 let current = || config.read(keys::OVERLAY_LARGE_LOG);
                 if current() && vr.engine.publication_current(Surface::Large, token) {
-                    let _ = vr.engine.update_image(Surface::Large, &picture.pixels, picture.width, picture.height, token, &current);
+                    let _ = vr.engine.show_sample(Surface::Large, &picture, token, &current);
                 }
             }
         }
