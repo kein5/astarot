@@ -17,10 +17,9 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     path::Path,
-    process::ChildStdin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -78,6 +77,7 @@ pub enum PluginActionError {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ResidentSignal {
     Input {
+        generation: u64,
         plan: u64,
         node: String,
         text: String,
@@ -148,7 +148,9 @@ pub(crate) struct ResidentHandle {
     pub(crate) generation: u64,
     pub(crate) route: Route,
     child: Child,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    pub(super) live: Arc<AtomicBool>,
+    pub(super) inputs: Option<mpsc::SyncSender<Box<dyn FnOnce() + Send>>>,
+    writer: mpsc::SyncSender<(Instant, Vec<u8>)>,
     pending: Arc<Mutex<BTreeMap<u64, mpsc::Sender<Result<PendingReply, Fault>>>>>,
     next_id: Arc<AtomicU64>,
     action_limiter: Arc<Mutex<RateLimiter>>,
@@ -163,9 +165,7 @@ impl ResidentHandle {
     /// Immediately terminates the child process group / Job Object, closes stdin, and fails every
     /// in-flight request with `fault`.
     pub(crate) fn kill_with_fault(&mut self, fault: Fault) {
-        if let Ok(mut guard) = self.stdin.lock() {
-            guard.take();
-        }
+        self.live.store(false, Ordering::Release);
         terminate(&mut self.child);
         if let Ok(mut pending) = self.pending.lock() {
             for (_, tx) in std::mem::take(&mut *pending) {
@@ -176,7 +176,7 @@ impl ResidentHandle {
 
     pub(crate) fn write_handle(&self) -> ResidentClient {
         ResidentClient {
-            stdin: Arc::clone(&self.stdin),
+            writer: self.writer.clone(),
             pending: Arc::clone(&self.pending),
             next_id: Arc::clone(&self.next_id),
             action_limiter: Arc::clone(&self.action_limiter),
@@ -187,24 +187,21 @@ impl ResidentHandle {
 /// Lock-free handle cloned out of `Host::state` before doing pipe I/O or waiting for replies.
 #[derive(Clone)]
 pub(crate) struct ResidentClient {
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    writer: mpsc::SyncSender<(Instant, Vec<u8>)>,
     pending: Arc<Mutex<BTreeMap<u64, mpsc::Sender<Result<PendingReply, Fault>>>>>,
     next_id: Arc<AtomicU64>,
     action_limiter: Arc<Mutex<RateLimiter>>,
 }
 
 impl ResidentClient {
-    fn write_frame(&self, bytes: &[u8]) -> Result<(), Fault> {
+    fn write_frame(&self, bytes: Vec<u8>, deadline: Instant) -> Result<(), Fault> {
         if bytes.len() > LIMIT {
             return Err(Fault::Size);
         }
-        let mut guard = self.stdin.lock().unwrap();
-        let Some(stdin) = guard.as_mut() else {
-            return Err(Fault::Stopped);
-        };
-        stdin.write_all(bytes).map_err(|_| Fault::Exit)?;
-        stdin.flush().map_err(|_| Fault::Exit)?;
-        Ok(())
+        self.writer.try_send((deadline, bytes)).map_err(|err| match err {
+            mpsc::TrySendError::Full(_) => Fault::Busy,
+            mpsc::TrySendError::Disconnected(_) => Fault::Stopped,
+        })
     }
 
     fn send_request(
@@ -218,7 +215,7 @@ impl ResidentClient {
             let mut pending = self.pending.lock().unwrap();
             pending.insert(id, tx);
         }
-        if let Err(err) = self.write_frame(&frame_bytes) {
+        if let Err(err) = self.write_frame(frame_bytes, deadline) {
             self.pending.lock().unwrap().remove(&id);
             return Err(err);
         }
@@ -282,7 +279,6 @@ impl ResidentClient {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn send_event(
         &self,
         event: &str,
@@ -299,7 +295,7 @@ impl ResidentClient {
         })
         .map_err(|_| Fault::Output)?;
         bytes.push(b'\n');
-        self.write_frame(&bytes)
+        self.write_frame(bytes, Instant::now() + STAGE_TIMEOUT)
     }
 }
 
@@ -329,7 +325,6 @@ struct HostActionFrame<'a> {
     action: &'a str,
 }
 
-#[allow(dead_code)]
 #[derive(Serialize)]
 struct HostEventFrame<'a> {
     #[serde(rename = "type")]
@@ -450,7 +445,6 @@ fn read_bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, Fault
 impl Host {
     /// Registers the signal sink invoked when resident plugins emit inputs, events, notices,
     /// or asynchronous faults.
-    #[allow(dead_code)]
     pub(crate) fn set_resident_callback(&self, cb: Option<SignalCallback>) {
         self.set_resident_callback_inner(cb);
     }
@@ -533,21 +527,20 @@ impl Host {
 
         // Send init frame and wait for `{"type":"ready"}` within RESIDENT_INIT_TIMEOUT.
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), Fault>>();
-        let stdin_arc = Arc::new(Mutex::new(Some({
-            if stdin.write_all(&init_bytes).is_err() || stdin.flush().is_err() {
+        let (writer, frames) = mpsc::sync_channel::<(Instant, Vec<u8>)>(32);
+        let (watch, deadlines) = mpsc::sync_channel::<(Instant, mpsc::Receiver<()>)>(0);
+        let inputs = if route.is_input() {
+            let (tx, rx) = mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(10);
+            if thread::Builder::new().name("plugin-input".into()).spawn(move || {
+                for deliver in rx { deliver(); }
+            }).is_err() {
                 terminate(&mut child);
-                self.latch_resident_fault(
-                    expected_gen,
-                    plan,
-                    route.node(),
-                    &route.entry().manifest.id,
-                    Fault::Exit,
-                    log,
-                );
                 return Err(Fault::Exit);
             }
-            stdin
-        })));
+            Some(tx)
+        } else {
+            None
+        };
         let pending = Arc::new(Mutex::new(BTreeMap::new()));
         let next_id = Arc::new(AtomicU64::new(1));
         let action_limiter = Arc::new(Mutex::new(RateLimiter::new(4.0, 2.0)));
@@ -556,13 +549,21 @@ impl Host {
             generation: expected_gen,
             route: route.clone(),
             child,
-            stdin: Arc::clone(&stdin_arc),
+            writer,
+            live: Arc::new(AtomicBool::new(true)),
+            inputs,
             pending: Arc::clone(&pending),
             next_id: Arc::clone(&next_id),
             action_limiter: Arc::clone(&action_limiter),
         };
         let client = handle.write_handle();
 
+        // Queue init before exposing the client to concurrent event senders.
+        if client.write_frame(init_bytes, Instant::now() + RESIDENT_INIT_TIMEOUT).is_err() {
+            let mut doomed = handle;
+            doomed.kill_with_fault(Fault::Exit);
+            return Err(Fault::Exit);
+        }
         {
             let mut s = self.lock_state();
             if s.generation != expected_gen
@@ -584,6 +585,40 @@ impl Host {
                 return Ok(existing_client);
             }
             s.residents.insert(key.clone(), handle);
+        }
+
+        // Only the writer owns stdin. A blocked write cannot hold a lock needed by Stop.
+        // Monitor each frame from enqueue time, including time spent behind other frames.
+        let host = self.clone();
+        let node = route.node().to_owned();
+        let plugin_id = route.entry().manifest.id.clone();
+        let writer_log = Arc::clone(log);
+        let monitor = thread::Builder::new().name("plugin-write-deadline".into()).spawn(move || {
+            for (deadline, done) in deadlines {
+                let fault = match done.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(()) => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => Fault::Timeout,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => Fault::Exit,
+                };
+                host.latch_resident_fault(expected_gen, plan, &node, &plugin_id, fault, &writer_log);
+                break;
+            }
+        });
+        let write = thread::Builder::new().name("plugin-writer".into()).spawn(move || {
+            for (deadline, bytes) in frames {
+                let (done, completion) = mpsc::channel();
+                if watch.send((deadline, completion)).is_err()
+                    || Instant::now() >= deadline
+                    || stdin.write_all(&bytes).and_then(|()| stdin.flush()).is_err()
+                    || done.send(()).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        if monitor.is_err() || write.is_err() {
+            self.latch_resident_fault(expected_gen, plan, route.node(), &route.entry().manifest.id, Fault::Exit, log);
+            return Err(Fault::Exit);
         }
 
         // Spawn reader thread for NDJSON frames from this resident process.
@@ -645,7 +680,6 @@ impl Host {
     }
 
     /// Sends a workflow or core event to a running `event.sink` resident plugin node.
-    #[allow(dead_code)]
     pub(crate) fn send_resident_event(
         &self,
         plan: u64,
@@ -914,6 +948,7 @@ fn resident_reader_loop(
                     &node_id,
                     &route.entry().installation,
                     ResidentSignal::Input {
+                        generation,
                         plan,
                         node: node_id.clone(),
                         text: clean,

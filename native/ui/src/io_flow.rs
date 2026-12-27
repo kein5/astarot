@@ -403,9 +403,14 @@ pub(crate) fn saved_files(project: &Project) -> Vec<String> {
         (files::TRANSLATED, text::FILE_TRANSLATION),
         (files::WAV, text::FILE_WAV),
     ];
-    sources.into_iter().zip(project.files).flat_map(|(source, flags)| {
+    let builtins = sources.into_iter().map(|source| source.to_string()).zip(project.files);
+    let plugins = project.plugin_recordings().map(|(node, label, flags)| {
+        let name = node.custom_name().or_else(|| node.settings.get("pluginId")?.as_str());
+        (name.map_or_else(|| label.clone(), |name| format!("{name} ({label})")), flags)
+    });
+    builtins.chain(plugins).flat_map(|(source, flags)| {
         formats.into_iter().filter(move |(flag, _)| flags & flag != 0)
-            .map(move |(_, format)| tr!(text::FILE_LABEL, source = source.to_string(), format = format.to_string()).to_string())
+            .map(move |(_, format)| tr!(text::FILE_LABEL, source = source.as_str(), format = format.to_string()).to_string())
     }).collect()
 }
 

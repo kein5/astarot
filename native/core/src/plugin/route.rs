@@ -146,6 +146,23 @@ impl Route {
             && self.after_translate == other.after_translate
             && self.feeds_translate == other.feeds_translate
     }
+    // Public messages retain the receiver kind. Internal routing distinguishes each producer.
+    fn matches_source(&self, source: &str) -> bool {
+        if self.source == "plugin_input" {
+            source.strip_prefix("plugin_input:") == self.upstream_path.last().map(String::as_str)
+                && !self.upstream_path.is_empty()
+        } else {
+            self.source == source
+        }
+    }
+
+    pub(crate) fn enabled_destinations<'a>(&'a self, graph: &'a FreeGraph) -> impl Iterator<Item = &'a RouteDestination> {
+        self.destinations.iter().filter(|dest| {
+            graph.node_is_enabled_in_graph(&dest.target)
+                && dest.downstream_plugins.iter().all(|id| graph.node_is_enabled_in_graph(id))
+        })
+    }
+
     pub(crate) fn source(&self) -> &str {
         self.source
     }
@@ -694,6 +711,9 @@ impl Route {
             .last()
             .and_then(|nid| node(nid))
             .map_or("", |n| n.kind.as_str());
+        let same_origin = |n: &GraphNode| {
+            n.kind == source_kind && (source != "plugin_input" || upstream_path.last() == Some(&n.id))
+        };
         if feeds_translate {
             for edge in g.edges.iter().filter(|e| e.from[0] == id && e.is_enabled()) {
                 if let Some(tx) = node(&edge.to[0]).filter(|n| n.kind == "core.translate") {
@@ -703,7 +723,7 @@ impl Route {
                         .filter(|e| e.to[0] == tx.id && e.from[0] != id)
                         .any(|e| {
                             g.nodes.iter().any(|n| {
-                                n.kind == source_kind && g.is_reachable(&n.id, &e.from[0])
+                                same_origin(n) && g.is_reachable(&n.id, &e.from[0])
                             })
                         });
                     if same_source_competes {
@@ -718,7 +738,7 @@ impl Route {
                         .filter(|n| n.kind == "core.translate" && n.id != tx.id)
                         .any(|other| {
                             g.nodes.iter().any(|src| {
-                                src.kind == source_kind && g.is_reachable(&src.id, &other.id)
+                                same_origin(src) && g.is_reachable(&src.id, &other.id)
                             })
                         });
                     if other_translate_for_source {
@@ -743,7 +763,7 @@ impl Route {
                 let same_source_competes = other_inputs.into_iter().any(|e| {
                     g.nodes
                         .iter()
-                        .any(|n| n.kind == source_kind && g.is_reachable(&n.id, &e.from[0]))
+                        .any(|n| same_origin(n) && g.is_reachable(&n.id, &e.from[0]))
                 });
                 if same_source_competes {
                     return Err(Refusal::SharedOutput);
@@ -757,7 +777,7 @@ impl Route {
                 .any(|other| {
                     g.nodes
                         .iter()
-                        .any(|n| n.kind == source_kind && g.is_reachable(&n.id, &other.id))
+                        .any(|n| same_origin(n) && g.is_reachable(&n.id, &other.id))
                 })
             {
                 return Err(Refusal::SameOutput);
@@ -909,9 +929,10 @@ impl FreeGraph {
     /// (`core.chatbox` or `core.file.*`) directly (not through `core.translate`) from `source`.
     /// Every plugin stage on the chain and the destination node itself must be enabled.
     pub(crate) fn plugin_chain_for_sink(&self, source: &str, sink: &str) -> Option<Vec<Route>> {
-        // Find the terminal plugin directly feeding the enabled sink node (post-translate or direct).
+        // Find the terminal transform plugin directly feeding the enabled sink node.
         let leaf = self.plugin_routes().find(|r| {
-            r.source == source
+            r.role == PluginNodeRole::Transform
+                && r.matches_source(source)
                 && r.destinations.iter().any(|d| {
                     d.sink == sink
                         && !d.via_translate
@@ -926,7 +947,8 @@ impl FreeGraph {
     /// `core.translate`.
     pub(crate) fn plugin_caption_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
         let leaf = self.plugin_routes().find(|r| {
-            r.source == source
+            r.role == PluginNodeRole::Transform
+                && r.matches_source(source)
                 && r.destinations.iter().any(|d| {
                     d.sink == "core.caption"
                         && !d.via_translate
@@ -943,7 +965,8 @@ impl FreeGraph {
     /// `core.translate`.
     pub(crate) fn plugin_tts_chain(&self, source: &str) -> Option<(Vec<Route>, bool)> {
         let leaf = self.plugin_routes().find(|r| {
-            r.source == source
+            r.role == PluginNodeRole::Transform
+                && r.matches_source(source)
                 && r.destinations.iter().any(|d| {
                     runtimes::is_speech(&d.sink)
                         && !d.via_translate
@@ -958,9 +981,12 @@ impl FreeGraph {
     /// Resolves the ordered chain of enabled plugin [`Route`]s sitting immediately before
     /// `core.translate` for `source`.
     pub(crate) fn plugin_pre_translate_chain(&self, source: &str) -> Option<Vec<Route>> {
-        let leaf = self
-            .plugin_routes()
-            .find(|r| r.source == source && r.feeds_translate && !r.after_translate)?;
+        let leaf = self.plugin_routes().find(|r| {
+            r.role == PluginNodeRole::Transform
+                && r.matches_source(source)
+                && r.feeds_translate
+                && !r.after_translate
+        })?;
         self.assemble_stage_chain(leaf)
     }
     /// Resolves all enabled output-only sink plugin chains reachable from `source`,
@@ -968,7 +994,7 @@ impl FreeGraph {
     pub(crate) fn plugin_sink_chains(&self, source: &str) -> Vec<(Vec<Route>, bool)> {
         let mut leaves: Vec<Route> = self
             .plugin_routes()
-            .filter(|r| r.source == source && r.is_sink())
+            .filter(|r| r.matches_source(source) && r.is_sink())
             .collect();
         leaves.sort_by(|a, b| a.node.cmp(&b.node));
         leaves
@@ -987,7 +1013,17 @@ impl FreeGraph {
             .plugin_routes()
             .filter(|r| r.is_resident())
             .collect();
-        routes.sort_by(|a, b| a.node.cmp(&b.node));
+        // Start downstream consumers (`event.sink`, `text.sink`, `text.final`) before active
+        // producers (`text.input`, `event.source`) so immediate startup events or inputs from a
+        // producer are never dropped while its wired sink is still handshaking.
+        let startup_rank = |r: &Route| match r.role {
+            PluginNodeRole::EventSink => 0u8,
+            PluginNodeRole::Sink => 1,
+            PluginNodeRole::Transform => 2,
+            PluginNodeRole::Input => 3,
+            PluginNodeRole::EventSource => 4,
+        };
+        routes.sort_by(|a, b| startup_rank(a).cmp(&startup_rank(b)).then_with(|| a.node.cmp(&b.node)));
         routes
     }
     pub(crate) fn assemble_stage_chain(&self, leaf: Route) -> Option<Vec<Route>> {
@@ -1024,6 +1060,11 @@ impl FreeGraph {
     /// Whether every enabled path from `source` to `core.caption` goes through `core.translate`
     /// (at least one translated caption path exists and no direct untranslated caption path exists).
     pub(crate) fn caption_only_via_translate(&self, source: &str) -> bool {
+        if let Some(node) = source.strip_prefix("plugin_input:") {
+            let Some(Ok(input)) = self.plugin_route(node) else { return false };
+            let mut captions = input.enabled_destinations(self).filter(|d| d.sink == "core.caption").peekable();
+            return captions.peek().is_some() && captions.all(|d| d.via_translate);
+        }
         let source_kind = match source {
             "chat" => "core.chat",
             "mic" => "core.mic",

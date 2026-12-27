@@ -663,10 +663,23 @@ impl Voice {
             if let Some(core) = started.upgrade() {
                 // The avatar link (#382): speech is heard now.
                 core.avatar_speech_heard();
+                core.emit_core_plugin_event(
+                    "speech.start",
+                    json!({ "event_id": event.event_id, "converted": start.converted }),
+                );
                 if let Some(voice) = core.voice().cloned() {
                     let conversion = if start.converted { voice.direct.health().round_trip_ms } else { None };
                     voice.traces.speech_started(&event.event_id, start, conversion);
                 }
+            }
+        }));
+        let ended = weak.clone();
+        options.on_speech_end = Some(Arc::new(move |event| {
+            if let Some(core) = ended.upgrade() {
+                core.emit_core_plugin_event(
+                    "speech.end",
+                    json!({ "event_id": event.event_id }),
+                );
             }
         }));
         let bus = Arc::new(VoiceEventBus::new(settings.clone(), options));

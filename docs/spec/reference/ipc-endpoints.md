@@ -645,7 +645,7 @@ The core's side of features that the CPUI app does not show.
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volume of the converted voice (#1837). It plays at the saved value, which no screen changes. The panel inside VR changes the volume of speech | judged from the code |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | Starting and stopping one bundled server and the devices it can run on. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
-## Notifications (core to UI, 92)
+## Notifications (core to UI, 95)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -665,6 +665,9 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `transcription_mic` | `/run/transcription_send_mic_message` |
 | `transcription_speaker` | `/run/transcription_receive_speaker_message` |
 | `transcription_ocr` | `/run/transcription_ocr_message` |
+| `transcription_plugin` | `/run/transcription_plugin_message` |
+| `plugin_notice` | `/run/plugin_notice` |
+| `plugin_fault` | `/run/plugin_fault` |
 | `enable_ocr_capture` | `/run/enable_ocr_capture` |
 | `check_mic_volume` | `/run/check_mic_volume` |
 | `check_speaker_volume` | `/run/check_speaker_volume` |
@@ -1389,7 +1392,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない。読み上げの音量はVRの中のパネルで変える | コードからの判断 |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | 同梱サーバーを1つずつ起動し停止する操作と、動かせる装置。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
-## 通知（中核からUIへ、92件）
+## 通知（中核からUIへ、95件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1409,6 +1412,9 @@ CPUIの画面に出ていない機能の、中核の側。
 | `transcription_mic` | `/run/transcription_send_mic_message` |
 | `transcription_speaker` | `/run/transcription_receive_speaker_message` |
 | `transcription_ocr` | `/run/transcription_ocr_message` |
+| `transcription_plugin` | `/run/transcription_plugin_message` |
+| `plugin_notice` | `/run/plugin_notice` |
+| `plugin_fault` | `/run/plugin_fault` |
 | `enable_ocr_capture` | `/run/enable_ocr_capture` |
 | `check_mic_volume` | `/run/check_mic_volume` |
 | `check_speaker_volume` | `/run/check_speaker_volume` |

@@ -296,6 +296,7 @@ impl AvatarLink {
                 state.heard.clear();
                 state.avatars += 1;
             }
+            core.emit_core_plugin_event("vrchat.avatar_change", json!({}));
             // Told before the new avatar's toggles, which come after on this thread.
             if let Some(notice) = avatar_change_notice(&self.settings(&core)) {
                 core.notify("avatar_parameter_control", notice);
@@ -303,6 +304,11 @@ impl AvatarLink {
             return;
         }
         let Some(name) = address.strip_prefix(AVATAR_PARAMETERS) else { return };
+        if name == "MuteSelf"
+            && let Some(OscArg::Bool(muted)) = args.first()
+        {
+            core.emit_core_plugin_event("vrchat.mute_change", json!({ "muted": muted }));
+        }
         let Some(control) = control_for(&self.settings(&core), name) else { return };
         let Some(on) = toggled(args.first()) else { return };
         // A toggle that says again what it said (a float that moves within on or off) asks for

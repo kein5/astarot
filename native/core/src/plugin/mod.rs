@@ -37,13 +37,13 @@ pub use registry::{
     NodeCategoryTag, PackageError, PluginCapability,
 };
 pub use resident::{NotifyLevel, PluginActionError, PluginActionInfo};
-#[allow(unused_imports)]
-pub(crate) use resident::{ResidentSignal, SignalCallback};
+pub(crate) use resident::ResidentSignal;
 pub(crate) use route::Route;
 use std::{
     collections::{BTreeSet, HashMap},
     io,
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 pub use text_runner::Fault;
@@ -63,7 +63,7 @@ pub struct PluginResourceSummary {
     pub total_nodes: usize,
     /// Enabled `core.plugin` nodes with a valid route in the workflow.
     pub active_nodes: usize,
-    /// Enabled resident `protocol: 3` plugin nodes in the workflow (ADR-034).
+    /// Resident nodes enabled in a project preview, or running in the core forecast (ADR-034).
     pub resident_nodes: usize,
     /// Longest serial plugin chain depth in the workflow.
     pub max_serial_depth: usize,
@@ -409,11 +409,149 @@ impl Core {
             self.log().clone(),
         );
     }
+    /// A token belongs to exactly one child. Termination revokes it before killing the process.
+    pub(crate) fn plugin_input_token(&self, plan: u64, node: &str) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        let state = self.plugins.lock_state();
+        let key = (plan, node.to_owned());
+        let handle = state.residents.get(&key)?;
+        (handle.route.is_input() && handle.generation == state.generation
+            && !state.stopped && !state.closing && !state.failures.contains_key(&key))
+            .then(|| Arc::clone(&handle.live))
+    }
+
+    /// Wires asynchronous signals from resident plugin processes (`input`, `event`, `notify`,
+    /// `fault`) into the core message pipeline, event bus, and notification channel (ADR-034).
+    pub(crate) fn install_resident_signal_router(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        self.plugins.set_resident_callback(Some(Arc::new(move |signal| {
+            let Some(core) = weak.upgrade() else { return };
+            match signal {
+                ResidentSignal::Input { generation, plan, node, text } => {
+                    let received_at = std::time::Instant::now();
+                    let epoch = core.delivery_epoch();
+                    let inputs = core.plugins.lock_state().residents.get(&(plan, node.clone()))
+                        .filter(|handle| handle.generation == generation)
+                        .and_then(|handle| Some((handle.inputs.clone()?, Arc::clone(&handle.live))));
+                    if let Some((inputs, live)) = inputs {
+                        // Drop overflow like the per-node rate limiter. Never stall the reader.
+                        let owner = weak.clone();
+                        let _ = inputs.try_send(Box::new(move || {
+                            if let Some(core) = owner.upgrade() {
+                                core.deliver_queued_input(plan, &node, &text, epoch, live, received_at);
+                            }
+                        }));
+                    }
+                }
+                ResidentSignal::Event {
+                    plan,
+                    node,
+                    event,
+                    payload,
+                } => {
+                    core.route_plugin_event(plan, &node, &event, payload);
+                }
+                ResidentSignal::Notify {
+                    plan,
+                    node,
+                    plugin_id,
+                    level,
+                    message,
+                } => {
+                    core.notify(
+                        "plugin_notice",
+                        serde_json::json!({
+                            "plan": plan,
+                            "node": node,
+                            "plugin_id": plugin_id,
+                            "level": level,
+                            "message": message,
+                        }),
+                    );
+                }
+                ResidentSignal::Fault {
+                    plan,
+                    node,
+                    plugin_id,
+                    fault,
+                } => {
+                    core.notify(
+                        "plugin_fault",
+                        serde_json::json!({
+                            "plan": plan,
+                            "node": node,
+                            "plugin_id": plugin_id,
+                            "reason": format!("{fault:?}"),
+                        }),
+                    );
+                }
+            }
+        })));
+    }
+    /// Emits a core lifecycle event (`CORE_EVENT_TOPICS`) to every subscribed `event.sink` resident
+    /// plugin node in the active workflow.
+    pub(crate) fn emit_core_plugin_event(&self, topic: &str, payload: serde_json::Value) {
+        let Some(project) = self.active_project() else {
+            return;
+        };
+        for route in project.graph.resident_plugin_routes() {
+            if route.is_event_sink() && route.subscribed_events().iter().any(|t| t == topic) {
+                let _ = self.plugins.send_resident_event(
+                    project.id,
+                    route.node(),
+                    topic,
+                    "core",
+                    None,
+                    &payload,
+                );
+            }
+        }
+    }
+    /// Routes a plugin-originated event from an enabled `event.source` node along its wired
+    /// `PortKind::Event` edges to enabled `event.sink` nodes. Always tags `source = "plugin"` so
+    /// plugin events can never spoof core lifecycle events.
+    pub(crate) fn route_plugin_event(
+        &self,
+        plan: u64,
+        from_node: &str,
+        event: &str,
+        payload: serde_json::Value,
+    ) {
+        let Some(project) = self.active_project() else {
+            return;
+        };
+        if project.id != plan {
+            return;
+        }
+        let Some(Ok(route)) = project.graph.plugin_route(from_node) else {
+            return;
+        };
+        if !route.is_event_source() {
+            return;
+        }
+        for target_id in route.event_targets() {
+            if project
+                .graph
+                .plugin_route(&target_id)
+                .is_some_and(|res| res.is_ok_and(|r| r.is_event_sink()))
+            {
+                let _ = self.plugins.send_resident_event(
+                    plan,
+                    &target_id,
+                    event,
+                    "plugin",
+                    Some(from_node),
+                    &payload,
+                );
+            }
+        }
+    }
     /// Summarizes active plugins and serial execution limits for the active workflow.
     pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
         let Some(project) = self.active_project() else { return PluginResourceSummary::default() };
         let mut summary = project.plugin_resource_summary();
-        summary.active_nodes += self.plugins.lock_state().media.keys().filter(|(plan, _)| *plan == project.id).count();
+        let state = self.plugins.lock_state();
+        summary.resident_nodes = state.residents.keys().filter(|(plan, _)| *plan == project.id).count();
+        summary.active_nodes += state.media.keys().filter(|(plan, _)| *plan == project.id).count();
         summary
     }
     fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {

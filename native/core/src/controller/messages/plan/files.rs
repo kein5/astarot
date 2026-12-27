@@ -143,7 +143,7 @@ struct Run {
     outputs: Vec<Output>,
 }
 struct Output {
-    source: &'static str,
+    source: String,
     kind: u8,
     tx: SyncSender<Packet>,
     progress: Arc<Progress>,
@@ -207,6 +207,29 @@ pub struct FileStartHold(Arc<Core>);
 impl Drop for FileStartHold {
     fn drop(&mut self) {
         self.0.delivery.files.state.lock().unwrap().stops -= 1;
+    }
+}
+
+impl Project {
+    // Keep the four legacy settings slots unchanged. Use a graph index in filenames so an
+    // imported node ID can never be interpreted as part of a path.
+    /// Each recording input, its filename label and its text format flags, for the save dialog
+    /// and the workers it starts.
+    pub fn plugin_recordings(&self) -> impl Iterator<Item = (&super::free_graph::GraphNode, String, u8)> {
+        self.graph.nodes.iter().enumerate().filter_map(|(index, node)| {
+            let route = self.graph.plugin_route(&node.id)?.ok()?;
+            if !route.is_input() { return None; }
+            let mut bits = 0;
+            for dest in route.enabled_destinations(&self.graph) {
+                bits |= match dest.sink.as_str() {
+                    "core.file.txt" => TXT,
+                    "core.file.srt" => SRT,
+                    "core.file.translated_srt" if dest.via_translate => TRANSLATED,
+                    _ => 0,
+                };
+            }
+            (bits != 0).then(|| (node, format!("plugin-{index}"), bits))
+        })
     }
 }
 
@@ -314,12 +337,16 @@ impl Core {
         state.sequence += 1;
         let sequence = state.sequence;
         let mut batch = Batch { id: sequence, workers: Vec::new(), results: Vec::new() };
-        for (source, bits) in SOURCES.into_iter().zip(project.files) {
+        let builtins = SOURCES.into_iter().zip(project.files)
+            .map(|(source, bits)| (source.to_owned(), source.to_owned(), bits));
+        let plugins = project.plugin_recordings()
+            .map(|(node, label, bits)| (format!("plugin_input:{}", node.id), label, bits));
+        for (source, label, bits) in builtins.chain(plugins) {
             for (kind, ext) in [(TXT, "txt"), (SRT, "srt"), (WAV, "wav"), (TRANSLATED, "translated.srt")] {
                 if bits & kind == 0 {
                     continue;
                 }
-                let name = format!("astarot-{id}-{source}.{ext}");
+                let name = format!("astarot-{id}-{label}.{ext}");
                 let path = PathBuf::from(&name);
                 let folder = folder.clone();
                 let (tx, rx) = sync_channel(256);
@@ -327,9 +354,9 @@ impl Core {
                 batch.results.push((name, progress.missing.clone()));
                 let worker = progress.clone();
                 let branch = match kind {
-                    SRT => self.plugin_branch(project, source, "core.file.srt"),
-                    TXT => self.plugin_branch(project, source, "core.file.txt"),
-                    TRANSLATED => self.plugin_branch(project, source, "core.file.translated_srt"),
+                    SRT => self.plugin_branch(project, &source, "core.file.srt"),
+                    TXT => self.plugin_branch(project, &source, "core.file.txt"),
+                    TRANSLATED => self.plugin_branch(project, &source, "core.file.translated_srt"),
                     _ => None,
                 };
                 match std::thread::Builder::new().name("plan-file".into()).spawn(move || {
@@ -353,7 +380,7 @@ impl Core {
                     Ok(job) => batch.workers.push((job, progress.clone())),
                     Err(_) => progress.fail(0),
                 }
-                run.outputs.push(Output { source, kind, tx, progress });
+                run.outputs.push(Output { source: source.clone(), kind, tx, progress });
             }
         }
         state.batches.push(batch);
@@ -1037,7 +1064,7 @@ mod tests {
         for dead in [false, true] {
             let (tx, rx) = sync_channel(1);
             let out = Output {
-                source: "mic",
+                source: "mic".into(),
                 kind: TXT,
                 tx,
                 progress: Arc::new(Progress::new()),

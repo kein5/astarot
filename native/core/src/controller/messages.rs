@@ -180,6 +180,22 @@ pub const OCR: Spec = Spec {
     ..SPEAKER
 };
 
+/// Active text emitted by a resident `text.input` plugin node (ADR-034, Decision 9).
+/// Strictly receiver-side: word-filtered, never routed to Chatbox or speech synthesis.
+pub const PLUGIN_INPUT: Spec = Spec {
+    kind: "plugin_input",
+    word_filter: true,
+    repeat_of_sent: None,
+    feature: None,
+    chatbox: None,
+    small_log: false,
+    large_log: true,
+    log_prefix: "[PLUGIN]",
+    push: Some("transcription_plugin"),
+    payload_source: Some("plugin_input"),
+    ..SPEAKER
+};
+
 pub const CHAT: Spec = Spec {
     kind: "chat",
     word_filter: false,
@@ -211,7 +227,7 @@ impl Spec {
         match self.kind {
             "mic" => TextSource::Mic,
             "speaker" => TextSource::Speaker,
-            "ocr" => TextSource::Ocr,
+            "ocr" | "plugin_input" => TextSource::Ocr,
             _ => TextSource::Chat,
         }
     }
@@ -724,13 +740,17 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     pub(crate) fn capture(core: &Core, spec: &Spec, language: Option<&str>) -> Snapshot {
+        Self::capture_for(core, spec, language, None)
+    }
+
+    fn capture_for(core: &Core, spec: &Spec, language: Option<&str>, input: Option<&str>) -> Snapshot {
         // Read the epoch before any switches. A disable during admission must
         // invalidate this partial even if the log reopens before publication.
         let partial_log_epoch = spec.realtime.then(|| core.partial_log_epoch());
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available, custom_instructions } = core.delivery_inputs(spec.source());
+        let plan::DeliveryInputs { epoch: delivery_epoch, routes, tab, your, target, engine, available, custom_instructions } = core.delivery_inputs_for(spec.source(), input);
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
@@ -791,6 +811,7 @@ impl Snapshot {
 /// `docs/records/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
+    plugin_input: Option<String>,
     pub interval: Option<(Instant, Instant)>,
     admitted_at: Instant,
     pub snapshot: Arc<Snapshot>,
@@ -1025,6 +1046,66 @@ impl Core {
         );
     }
 
+    /// Delivers sanitized receiver-side text emitted by an active `text.input` resident plugin
+    /// node (ADR-034, Decision 9). Never routes to VRChat Chatbox or speech synthesis, and stops
+    /// immediately if the workflow switches, stops, or the node faults.
+    pub fn deliver_plugin_input(self: &Arc<Self>, plan: u64, node_id: &str, text: &str) -> bool {
+        let epoch = self.delivery_epoch();
+        let Some(live) = self.plugin_input_token(plan, node_id) else { return false };
+        self.deliver_queued_input(plan, node_id, text, epoch, live, Instant::now())
+    }
+
+    pub(crate) fn deliver_queued_input(
+        self: &Arc<Self>,
+        plan: u64,
+        node_id: &str,
+        text: &str,
+        epoch: u64,
+        live: Arc<AtomicBool>,
+        received_at: Instant,
+    ) -> bool {
+        if self.shutdown_requested() || text.trim().is_empty() {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        if project.id != plan {
+            return false;
+        }
+        let Some(Ok(route)) = project.graph.plugin_route(node_id) else {
+            return false;
+        };
+        if !route.is_input() || !self.plugin_input_token(plan, node_id).is_some_and(|token| Arc::ptr_eq(&token, &live)) {
+            return false;
+        }
+        let owner = Arc::clone(self);
+        // The per-process token is revoked on every termination, even on same-plan reapply.
+        // Caption delivery can already hold the host lock when it checks this guard.
+        let guard: Guard = Arc::new(move || {
+            !owner.shutdown_requested()
+                && owner.delivery.current(epoch)
+                && live.load(Ordering::Acquire)
+        });
+        if !guard() {
+            return false;
+        }
+        let admitted = Admitted {
+            plugin_input: Some(node_id.to_owned()),
+            snapshot: Arc::new(Snapshot::capture_for(self, &PLUGIN_INPUT, None, Some(node_id))),
+            sequence: None,
+            plan: None,
+            // A recording started while this input waited in the queue must not receive it.
+            admitted_at: received_at,
+            interval: None,
+        };
+        self.process_message_stamped(
+            &PLUGIN_INPUT, text, None, Some(format!("plugin-input-{node_id}")), Upstream::Unknown,
+            Some(Arc::clone(&guard)), None, Some(admitted), None, None, None, None,
+        );
+        guard()
+    }
+
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
     /// direction (chat, realtime); a pushing one answers `None`.
     pub fn process_message(
@@ -1092,7 +1173,7 @@ impl Core {
             self.received_by("reserve");
             self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1
         });
-        Admitted { snapshot: Arc::new(snapshot), sequence, plan, admitted_at: Instant::now(), interval: None }
+        Admitted { plugin_input: None, snapshot: Arc::new(snapshot), sequence, plan, admitted_at: Instant::now(), interval: None }
     }
 
     /// A realtime final with what it was admitted with when it arrived (`settings_snapshot` and
@@ -1172,8 +1253,10 @@ impl Core {
         }
         let config = self.config();
         let feature_enabled = spec.feature.is_none_or(|key| config.read(key));
-        let Admitted { snapshot, sequence, plan, admitted_at, interval } =
+        let Admitted { plugin_input, snapshot, sequence, plan, admitted_at, interval } =
             admitted.unwrap_or_else(|| self.admit_message(spec, language, true));
+        let route_key = plugin_input.as_ref().map(|id| format!("plugin_input:{id}"));
+        let source = route_key.as_deref().unwrap_or(spec.kind);
         let interval = interval.or(recorded);
         let voice_generation = voice_generation.or_else(|| self.voice_generation());
         let owner = Arc::clone(self);
@@ -1229,7 +1312,7 @@ impl Core {
         let sink_alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(session_current.clone());
         let file_run = if feature_enabled && current() {
             self.file_text_with_cache(
-                spec.kind,
+                source,
                 admitted_at,
                 interval,
                 Some(message),
@@ -1244,7 +1327,7 @@ impl Core {
         let mut pre_sink_tasks: Vec<SinkTask> = Vec::new();
         let mut post_sinks: Vec<Branch> = Vec::new();
         if let Some(project) = active_project.as_ref().filter(|_| current()) {
-            for sink in self.plugin_sinks(project, spec.kind) {
+            for sink in self.plugin_sinks(project, source) {
                 let branch = sink.branch.with_cache(Arc::clone(&stage_cache));
                 if sink.after_translate {
                     post_sinks.push(branch);
@@ -1326,7 +1409,7 @@ impl Core {
         if translate && feature_enabled && current()
             && let Some(pre_branch) = active_project
                 .as_ref()
-                .and_then(|p| self.plugin_pre_translate_branch(p, spec.kind))
+                .and_then(|p| self.plugin_pre_translate_branch(p, source))
         {
             let pre_branch = pre_branch
                 .with_cache(Arc::clone(&stage_cache))
@@ -1381,7 +1464,7 @@ impl Core {
                 }
                 Err(vram) => {
                     if feature_enabled {
-                        self.file_text(spec.kind, admitted_at, interval, None, true);
+                        self.file_text(source, admitted_at, interval, None, true);
                     }
                     self.step("Translation: the GPU ran out of memory; translation was turned off");
                     self.notify_error(
@@ -1417,7 +1500,7 @@ impl Core {
         if feature_enabled {
             let first = outcomes.first().filter(|o| o.success && o.provenance == "translated").map(|o| o.text.as_str());
             self.file_text_with_cache(
-                spec.kind,
+                source,
                 admitted_at,
                 interval,
                 first,
@@ -1679,14 +1762,18 @@ impl Core {
 
         // Caption plugin (Tier 2, ADR-032): starts concurrently with chatbox and other outputs
         // so slow caption plugins never block chatbox, TTS, WebSocket or files.
-        let mut caption_suppressed_by_pre_translate = false;
+        let caption_wired = plugin_input.as_ref().is_none_or(|id| active_project.as_ref().is_some_and(|p| {
+            p.graph.plugin_route(id).is_some_and(|route| route.is_ok_and(|route|
+                route.enabled_destinations(&p.graph).any(|dest| dest.sink == "core.caption")))
+        }));
+        let mut caption_suppressed = !caption_wired;
         let caption_task = if feature_enabled && current() {
             active_project
                 .as_ref()
-                .and_then(|p| self.plugin_caption_branch(p, spec.kind))
+                .and_then(|p| self.plugin_caption_branch(p, source))
                 .and_then(|cap| {
                     if cap.after_translate && pre_translate_failed {
-                        caption_suppressed_by_pre_translate = true;
+                        caption_suppressed = true;
                         return None;
                     }
                     let transforms_translation =
@@ -1714,14 +1801,14 @@ impl Core {
         };
         let caption_only_via_translate = active_project
             .as_ref()
-            .is_some_and(|p| p.graph.caption_only_via_translate(spec.kind));
+            .is_some_and(|p| p.graph.caption_only_via_translate(source));
         if pre_translate_failed
-            && !caption_suppressed_by_pre_translate
+            && !caption_suppressed
             && caption_only_via_translate
         {
-            caption_suppressed_by_pre_translate = true;
+            caption_suppressed = true;
         }
-        if caption_suppressed_by_pre_translate {
+        if caption_suppressed {
             payload.insert("desktop_caption".into(), json!(false));
         }
 
@@ -1776,7 +1863,7 @@ impl Core {
             if let Some(name) = spec.push.filter(|_| current()) {
                 let mut row = payload.clone();
                 if row.get("desktop_caption") != Some(&json!(false)) {
-                    row.insert("desktop_caption".into(), json!(self.captions_take(spec.source())));
+                    row.insert("desktop_caption".into(), json!(if plugin_input.is_some() { caption_wired } else { self.captions_take(spec.source()) }));
                 }
                 self.notify(name, Value::Object(row));
             }
@@ -1858,7 +1945,7 @@ impl Core {
         };
         if feature_enabled {
             // The VR overlay (runs synchronously when no caption plugin is attached)
-            if caption_task.is_none() && !caption_suppressed_by_pre_translate {
+            if caption_task.is_none() && !caption_suppressed {
                 let overlay_guard = pre_translate_guard
                     .as_ref()
                     .filter(|_| caption_only_via_translate)
