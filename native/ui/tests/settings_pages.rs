@@ -1600,7 +1600,7 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Hotkeys);
     let mut saved = stage.app.config.hotkeys().hotkeys;
-    saved["toggle_voice_mute"] = serde_json::json!(["Ctrl", "Shift", "M"]);
+    saved.set_keys("toggle_voice_mute", Some(vec!["Ctrl".into(), "Shift".into(), "M".into()]));
     stage.app.config.write(keys::HOTKEYS, saved).expect("hotkeys");
     stage.frames(3);
     assert!(stage.says("Hotkeys pause while this page has focus."));
