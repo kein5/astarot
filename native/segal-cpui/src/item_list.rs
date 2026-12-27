@@ -79,12 +79,19 @@ pub struct ItemRow<'a, Id, Action> {
 /// writes a pending request on its second line.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ItemFace<'a> {
+    /// Replaces the switch while the caller waits for a second press.
+    pub confirmation: Option<&'a dyn ItemConfirmation>,
     pub mark: Option<ItemMark>,
     pub note: Option<&'a str>,
     /// Drawn in place of the note. What it shows belongs in the detail too, in words.
     pub line: Option<&'a dyn ItemLine>,
     /// The item has changes that no file holds: a dot follows its name.
     pub unsaved: bool,
+}
+
+/// An inline confirmation for a row toggle. A click repeats the toggle request.
+pub trait ItemConfirmation: std::fmt::Debug {
+    fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme) -> cpui::Response;
 }
 
 /// What a row draws under its name in place of words, such as a line of small icons.
@@ -433,6 +440,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     busy,
                     keyed: self.keyed.filter(|&(row, _)| row == id).map(|(_, part)| part),
                     face: RowFace {
+                        confirmation: face.confirmation.filter(|_| !disabled),
                         picked: picked || dragging,
                         visible,
                         line: face.line,
@@ -442,7 +450,8 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     },
                 };
                 let (name, switch, menu) = view.controls(ui, theme, labels, i, rows.len());
-                if switch.changed() && !disabled {
+                let toggled = if face.confirmation.is_some() { switch.clicked() } else { switch.changed() };
+                if toggled && !disabled {
                     self.pending.push(id);
                     event = Some(ItemEvent::Toggle { id, on: !row.on });
                 }
@@ -600,6 +609,7 @@ struct RowView<'a, Id, Action> {
 /// What is painted of a row beside its name.
 #[derive(Clone, Copy)]
 struct RowFace<'a> {
+    confirmation: Option<&'a dyn ItemConfirmation>,
     picked: bool,
     /// The second line.
     visible: Option<&'a str>,
@@ -708,20 +718,24 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
                 // CPUI settles input with a second pass before drawing.
                 // Discard the proposal and pass the committed value again.
                 let buttons = |ui: &mut Ui| {
-                    let mut value = row.on;
-                    let switch = scaled_switch(
-                        ui,
-                        theme,
-                        &mut value,
-                        "",
-                        SwitchOptions {
-                            disabled,
-                            name: Some(row.name),
-                            description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
-                            at_row_end: true,
-                            ..SwitchOptions::default()
-                        },
-                    );
+                    let switch = if let Some(confirmation) = face.confirmation {
+                        confirmation.show(ui, theme)
+                    } else {
+                        let mut value = row.on;
+                        scaled_switch(
+                            ui,
+                            theme,
+                            &mut value,
+                            "",
+                            SwitchOptions {
+                                disabled,
+                                name: Some(row.name),
+                                description: Some(row.toggle_disabled_reason.unwrap_or(detail)),
+                                at_row_end: true,
+                                ..SwitchOptions::default()
+                            },
+                        )
+                    };
                     let menu = (!context).then(|| {
                         ui.button("")
                             .small()
