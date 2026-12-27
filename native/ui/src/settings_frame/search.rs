@@ -2080,6 +2080,7 @@ mod tests {
                 "device.mic_check_volume",
                 "device.mic_threshold",
                 "device.voice_route",
+                "experimental_features.own_voice",
                 "experimental_features.external_cli_translation",
                 "rvc.source",
                 "advanced.rvc_block_ms",
