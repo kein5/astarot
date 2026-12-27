@@ -201,7 +201,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OCR_POLL_INTERVAL_MS` | `i64` | int (100 to 5000) | `750` | batched after 2 seconds |  |
 | `OCR_MIN_CONFIDENCE` | `f64` | number (0.1 to 0.99) | `0.85` | batched after 2 seconds |  |
 | `OCR_BUBBLE_MIN_TEXT_LENGTH` | `i64` | int (1 to 50) | `2` | batched after 2 seconds |  |
-| `OCR_CAPTURE_REGION` | `Value` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | `x`, `y`, `width` and `height` as parts of the window. |
+| `OCR_CAPTURE_REGION` | `CaptureRegion` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | `x`, `y`, `width` and `height` as parts of the window. |
 | `OCR_VR_CAPTURE_REGION` | `Value` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | The same in the headset's view. |
 | `OCR_CHATBOX_FILTER` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | batched after 2 seconds |  |
@@ -470,7 +470,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OCR_POLL_INTERVAL_MS` | `i64` | int（100〜5000） | `750` | 2秒後にまとめて |  |
 | `OCR_MIN_CONFIDENCE` | `f64` | number（0.1〜0.99） | `0.85` | 2秒後にまとめて |  |
 | `OCR_BUBBLE_MIN_TEXT_LENGTH` | `i64` | int（1〜50） | `2` | 2秒後にまとめて |  |
-| `OCR_CAPTURE_REGION` | `Value` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | `x`, `y`, `width` and `height` as parts of the window. |
+| `OCR_CAPTURE_REGION` | `CaptureRegion` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | `x`, `y`, `width` and `height` as parts of the window. |
 | `OCR_VR_CAPTURE_REGION` | `Value` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | The same in the headset's view. |
 | `OCR_CHATBOX_FILTER` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | 2秒後にまとめて |  |
