@@ -102,7 +102,7 @@ fn show_id(log: Log) -> &'static str {
 impl Tune {
     pub fn read(core: &Core, log: Log, writes: &Writes) -> Self {
         let config = core.config();
-        let saved = core.active_project();
+        let saved = core.language_project();
         let fixed = saved.as_ref().map(|project| project.name.clone());
         let project = saved.unwrap_or_else(|| core.default_project());
         let refusal = |id: &str| writes.refusal(id).map(str::to_owned);

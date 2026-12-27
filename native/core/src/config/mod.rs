@@ -306,10 +306,17 @@ impl Config {
 
     /// Stores several values only if every one passes (`setSelectedLanguages`).
     pub fn set_many(&self, pairs: &[(&str, Value)]) -> Result<(), Invalid> {
+        self.set_many_if(pairs, &[])
+    }
+
+    pub(crate) fn set_many_if(&self, pairs: &[(&str, Value)], expected: &[(&str, Value)]) -> Result<(), Invalid> {
         let mut immediate = false;
         let mut serialize = false;
         {
             let mut state = self.state.lock().unwrap();
+            if let Some((name, _)) = expected.iter().find(|(name, value)| state.values.get(*name) != Some(value)) {
+                return Err(Invalid { key: name.to_string() });
+            }
             let mut checked = Vec::new();
             for (name, value) in pairs {
                 checked.push((*name, self.check(&state, name, value)?));

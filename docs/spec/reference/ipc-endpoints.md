@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (588: get 260, set 150, delete 16, enable 50, disable 53, run 59)
+## Requests (592: get 261, set 151, delete 16, enable 50, disable 53, run 61)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -63,6 +63,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_budget_deduction_gib` | get | accepted |  |
 | `/set/data/resource_budget_deduction_gib` | set | accepted |  |
 | `/run/shutdown` | run | accepted |  |
+| `/run/swap_translation_languages` | run | waits |  |
+| `/run/next_language_preset` | run | waits |  |
 | `/run/swap_your_language_and_target_language` | run | accepted |  |
 | `/set/disable/translation` | disable | waits |  |
 | `/get/data/auto_mic_select` | get | accepted |  |
@@ -128,6 +130,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/mic_max_phrases` | set | accepted |  |
 | `/get/data/hotkeys` | get | accepted |  |
 | `/set/data/hotkeys` | set | accepted |  |
+| `/get/data/hotkeys_extra` | get | accepted |  |
+| `/set/data/hotkeys_extra` | set | accepted |  |
 | `/get/data/avatar_parameters` | get | accepted |  |
 | `/set/data/avatar_parameters` | set | accepted |  |
 | `/get/data/saved_phrases` | get | accepted | masked in the log |
@@ -752,7 +756,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（588件: 取得 260、設定 150、削除 16、有効化 50、無効化 53、実行 59）
+## 要求（592件: 取得 261、設定 151、削除 16、有効化 50、無効化 53、実行 61）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -803,6 +807,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_budget_deduction_gib` | 取得 | 可 |  |
 | `/set/data/resource_budget_deduction_gib` | 設定 | 可 |  |
 | `/run/shutdown` | 実行 | 可 |  |
+| `/run/swap_translation_languages` | 実行 | 待つ |  |
+| `/run/next_language_preset` | 実行 | 待つ |  |
 | `/run/swap_your_language_and_target_language` | 実行 | 可 |  |
 | `/set/disable/translation` | 無効化 | 待つ |  |
 | `/get/data/auto_mic_select` | 取得 | 可 |  |
@@ -868,6 +874,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 |  |
 | `/get/data/hotkeys` | 取得 | 可 |  |
 | `/set/data/hotkeys` | 設定 | 可 |  |
+| `/get/data/hotkeys_extra` | 取得 | 可 |  |
+| `/set/data/hotkeys_extra` | 設定 | 可 |  |
 | `/get/data/avatar_parameters` | 取得 | 可 |  |
 | `/set/data/avatar_parameters` | 設定 | 可 |  |
 | `/get/data/saved_phrases` | 取得 | 可 | ログで伏せる |

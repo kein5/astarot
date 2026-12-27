@@ -1207,7 +1207,7 @@ impl Config {
                 return;
             }
         }
-        let keys = self.read(super::keys::HOTKEYS);
+        let keys = self.hotkey_bindings();
         if keys["open_quick_chat"].is_null() && let Some(chord) = default(&keys) {
             self.set_loading("HOTKEYS", json!({ "open_quick_chat": chord }));
         }

@@ -170,6 +170,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         core.shutdown();
         ok_true()
     });
+    b.with("/run/swap_translation_languages", WAIT, |core, expected| languages::language_hotkey(core, false, expected));
+    b.with("/run/next_language_preset", WAIT, |core, expected| languages::language_hotkey(core, true, expected));
     b.with("/run/swap_your_language_and_target_language", OPEN, |core, _| languages::swap_languages(core));
     // Turning translation on loads the local model and waits for the translation pipeline;
     // turning it off clears the switch and the microphone's queued speech of translations.
@@ -305,6 +307,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/hotkeys", OPEN, keys::HOTKEYS);
     let hotkeys = store(core, keys::HOTKEYS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/hotkeys", OPEN, hotkeys);
+    b.get("/get/data/hotkeys_extra", OPEN, keys::HOTKEYS_EXTRA);
+    b.add("/set/data/hotkeys_extra", OPEN, store(core, keys::HOTKEYS_EXTRA, UiErrorCode::ValidationConfigValueInvalid));
     // The avatar link (#382, controller/avatar.rs): it reads the setting as it runs.
     b.get("/get/data/avatar_parameters", OPEN, keys::AVATAR_PARAMETERS);
     let avatar = store(core, keys::AVATAR_PARAMETERS, UiErrorCode::ValidationConfigValueInvalid);

@@ -210,7 +210,7 @@ fn main() -> Result<(), cpui::Error> {
     platform.hotkeys = install_hotkeys(Arc::clone(&platform.commands), Arc::downgrade(realtime.link()));
     let mut unbound_hotkeys = Vec::new();
     if platform.hotkeys.is_supported() {
-        let saved = config.hotkeys().hotkeys;
+        let saved = config.hotkey_bindings();
         unbound_hotkeys = bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &astarot_ui::hotkeys_page::served_actions(&config));
         for (action, error) in &unbound_hotkeys {
             // The action's name and the kind of failure: neither names a key the user typed.

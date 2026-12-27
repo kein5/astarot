@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (187)
+## Keys saved in config.json (188)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -41,6 +41,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `MIC_AVG_LOGPROB` | `f64` | number (-2.0 to 0.0) | `-0.8` | batched after 2 seconds |  |
 | `MIC_NO_SPEECH_PROB` | `f64` | number (0.0 to 1.0) | `0.6` | batched after 2 seconds |  |
 | `HOTKEYS` | `Value` | validated by `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | immediately | Each action's key combination, or `null`. |
+| `HOTKEYS_EXTRA` | `Value` | validated by `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | immediately |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | immediately | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `Value` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately | `{slot: {"text": phrase}}` for the eight slots (#445). |
 | `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
@@ -282,7 +283,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（187件）
+## config.jsonに保存するキー（188件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -309,6 +310,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `MIC_AVG_LOGPROB` | `f64` | number（-2.0〜0.0） | `-0.8` | 2秒後にまとめて |  |
 | `MIC_NO_SPEECH_PROB` | `f64` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |  |
 | `HOTKEYS` | `Value` | 検証 `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 | Each action's key combination, or `null`. |
+| `HOTKEYS_EXTRA` | `Value` | 検証 `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | 即時 |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | 即時 | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `Value` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 | `{slot: {"text": phrase}}` for the eight slots (#445). |
 | `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |

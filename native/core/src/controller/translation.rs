@@ -1576,7 +1576,7 @@ impl Core {
             return;
         }
         let selected_tab = config.read(keys::SELECTED_TAB_NO);
-        let active_saved = self.active_project();
+        let active_saved = self.language_project();
         let matches = match &active_saved {
             Some(project) => {
                 let (own, targets, _) = project.shared_preset(tab);

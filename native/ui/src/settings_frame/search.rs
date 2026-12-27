@@ -1059,6 +1059,10 @@ pub const SETTINGS: &[SettingEntry] = &[
         advanced: true,
         ..entry("device.voice_mute", PageId::Device, sections::DEVICE_ROUTE, voice_ui::MUTE_ROW, None, &[voice::MUTE, voice::RESUME])
     },
+    SettingEntry { advanced: true, ..entry("hotkeys.swap_translation_languages", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::swap_translation_languages::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
+    SettingEntry { advanced: true, ..entry("hotkeys.next_language_preset", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::next_language_preset::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
+    entry("hotkeys.stop_recognition_translation_tts", PageId::Hotkeys, sections::HOTKEYS_STOP, config_page::hotkeys::stop_recognition_translation_tts::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_STOP]),
+    SettingEntry { advanced: true, ..entry("hotkeys.hold_mic_input", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::hold_mic_input::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
     entry(
         "hotkeys.stop_voice",
         PageId::Hotkeys,

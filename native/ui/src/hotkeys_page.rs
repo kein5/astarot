@@ -17,7 +17,7 @@
 
 use std::cell::Cell;
 
-use astarot_core::config::{Config, keys, schema::TALK_AI_HOTKEYS};
+use astarot_core::config::{Config, keys, schema::{EXTRA_HOTKEYS, TALK_AI_HOTKEYS}};
 use astarot_i18n::keys::config_page::hotkeys as text;
 use astarot_i18n::keys::cpui::settings::hotkeys as own_text;
 use astarot_i18n::keys::config_page::saved_phrases as phrase_text;
@@ -35,9 +35,12 @@ use crate::drawn_button::{HotkeyFace, drawn_button};
 use crate::setting_rows::{Writes, land, said_under};
 use crate::settings_frame::{PageUi, REPEAT_GAP, sections};
 
-/// The hotkey actions (the names in `HOTKEYS`) this app carries out. Only these are bound and
+/// The hotkey actions (the names in both hotkey tables) this app carries out. Only these are bound and
 /// shown: a key bound for nothing would be taken from every other program for no effect.
-pub const SERVED: [&str; 14] = [
+pub const SERVED: [&str; 17] = [
+    "swap_translation_languages",
+    "next_language_preset",
+    "stop_recognition_translation_tts",
     "stop_all",
     "stop_voice",
     "toggle_voice_mute",
@@ -66,11 +69,12 @@ pub fn served_actions(config: &Config) -> Vec<&'static str> {
     if crate::saved_phrases_page::is_on(config) {
         served.extend(crate::saved_phrases_page::SLOTS);
     }
+    served.sort_by_key(|id| EXTRA_HOTKEYS.contains(id));
     served
 }
 
 /// The actions of the "Stop and mute" part, first on the page.
-const STOP: [&str; 3] = ["stop_voice", "toggle_voice_mute", "stop_all"];
+const STOP: [&str; 4] = ["stop_voice", "stop_recognition_translation_tts", "toggle_voice_mute", "stop_all"];
 /// The action of the "Quick Chat" part, shown on the Hotkeys page alongside "Stop and mute"
 /// because Quick Chat carries the default shortcut.
 const QUICK_CHAT: &str = "open_quick_chat";
@@ -85,7 +89,7 @@ pub(crate) fn quick_chat_default(saved: &Value) -> Option<Value> {
     quick_chat_conflict(saved).is_none().then(|| json!(QUICK_CHAT_KEYS))
 }
 /// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
-const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
+const TOGGLES: [&str; 9] = ["toggle_vrct_visibility", "toggle_translation", "swap_translation_languages", "next_language_preset", "toggle_transcription_send", "hold_mic_input", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
 
 /// Whether `key` presses a button: the key that may have started a wait for keys.
 fn is_starter_key(key: KeyCode) -> bool {
@@ -98,6 +102,10 @@ const TRIAL: &str = "hotkeys_page.trial";
 /// The row of an action, by its id among the settings the search finds.
 pub fn row_id(action: &str) -> &'static str {
     match action {
+        "swap_translation_languages" => "hotkeys.swap_translation_languages",
+        "next_language_preset" => "hotkeys.next_language_preset",
+        "stop_recognition_translation_tts" => "hotkeys.stop_recognition_translation_tts",
+        "hold_mic_input" => "hotkeys.hold_mic_input",
         "stop_all" => "hotkeys.stop_all",
         "stop_voice" => "hotkeys.stop_voice",
         "toggle_voice_mute" => "hotkeys.toggle_voice_mute",
@@ -128,6 +136,10 @@ pub fn row_id(action: &str) -> &'static str {
 pub fn action_label(action: &str) -> String {
     match action {
         "stop_all" => astarot_i18n::keys::io_flow::STOP_ALL.to_string(),
+        "swap_translation_languages" => text::swap_translation_languages::LABEL.to_string(),
+        "next_language_preset" => text::next_language_preset::LABEL.to_string(),
+        "stop_recognition_translation_tts" => text::stop_recognition_translation_tts::LABEL.to_string(),
+        "hold_mic_input" => text::hold_mic_input::LABEL.to_string(),
         "stop_voice" => text::stop_voice::LABEL.to_string(),
         "toggle_voice_mute" => text::toggle_voice_mute::LABEL.to_string(),
         "open_quick_chat" => quick_chat::LABEL.to_string(),
@@ -254,6 +266,8 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
     }
     let mut failed = Vec::new();
     for action in served {
+        // No desktop backend proves uninterrupted key-down through capture yet.
+        if *action == "hold_mic_input" { continue }
         // `null`, or an action this version of the settings does not have: no key.
         let Some(names) = saved.get(action).and_then(Value::as_array) else { continue };
         // Every part has to be a key name. Leaving out one that is not would bind what is left
@@ -266,6 +280,9 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
         // what Shift typed for a symbol) become the chord they meant; joining them with `+`
         // would not read back.
         let bound = Chord::from_keys(&names).and_then(|chord| {
+            if EXTRA_HOTKEYS.contains(action) && taken_by(saved, action, &chord).is_some_and(|id| !EXTRA_HOTKEYS.contains(&id.as_str())) {
+                return Err(HotkeyError::AlreadyRegistered(chord.accelerator()));
+            }
             let binding = HotkeyBinding { id: HotkeyId((*action).to_owned()), accelerator: chord.accelerator() };
             if desktop.is_none() {
                 return service.register(binding);
@@ -404,13 +421,13 @@ impl HotkeysPage {
     }
 
     fn bind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
-        let failed = bind_saved_hotkeys(hotkeys, &config.hotkeys().hotkeys, &served_actions(config));
+        let failed = bind_saved_hotkeys(hotkeys, &config.hotkey_bindings(), &served_actions(config));
         self.could_not_bind(config, failed);
     }
 
     /// Keeps which actions [`bind_saved_hotkeys`] could not bind, to say so under their rows.
     pub fn could_not_bind(&mut self, config: &Config, failed: Vec<(String, HotkeyError)>) {
-        let saved = config.hotkeys().hotkeys;
+        let saved = config.hotkey_bindings();
         let mut unbound = Vec::new();
         for (action, error) in failed {
             // No key works in this session: the page says that once, over the rows.
@@ -464,7 +481,7 @@ impl HotkeysPage {
             self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string())));
             return;
         };
-        if let Some(owner) = taken_by(&config.hotkeys().hotkeys, action, &chord) {
+        if let Some(owner) = taken_by(&config.hotkey_bindings(), action, &chord) {
             self.said = Some((action, Said::Refused(taken_words(&owner, &keys, config))));
             return;
         }
@@ -490,7 +507,7 @@ impl HotkeysPage {
         let Some(link) = link.filter(|link| link.is_ready()) else { return };
         let mut change = serde_json::Map::new();
         change.insert(action.to_owned(), keys);
-        if self.writes.send(link, row_id(action), &endpoint::set_data("hotkeys"), Some(&Value::Object(change))) {
+        if self.writes.send(link, row_id(action), &endpoint::set_data(if EXTRA_HOTKEYS.contains(&action) { "hotkeys_extra" } else { "hotkeys" }), Some(&Value::Object(change))) {
             self.said = None;
             self.unbound.retain(|(unbound, _)| unbound != action);
         }
@@ -582,13 +599,19 @@ impl HotkeysPage {
         ready: bool,
         busy: bool,
     ) {
-        let saved = &config.hotkeys().hotkeys;
+        let saved = &config.hotkey_bindings();
         let label = action_label(action);
         let keys = saved_keys(saved, action);
         let id = row_id(action);
         let recording = self.recording == Some(action);
-        let disabled = !ready || busy;
-        let description = (action == QUICK_CHAT).then(|| quick_chat::SHORTCUT_HINT.to_string());
+        let unsupported = action == "hold_mic_input";
+        let disabled = !ready || busy || unsupported;
+        let cannot_clear = !ready || busy;
+        let description = match action {
+            "hold_mic_input" => Some(text::HOLD_UNAVAILABLE.to_string()),
+            QUICK_CHAT => Some(quick_chat::SHORTCUT_HINT.to_string()),
+            _ => None,
+        };
         // The button of the keys, and whether the ✕ beside it was pressed.
         let pressed: Cell<Option<cpui::Response>> = Cell::new(None);
         let cleared = Cell::new(false);
@@ -624,16 +647,16 @@ impl HotkeysPage {
                         .icon_only()
                         .small()
                         .ghost()
-                        .disabled(disabled)
+                        .disabled(cannot_clear)
                         .aria_label(&clear_words)
                         .row_description(description.as_deref())
                         .tooltip(&clear_words)
                         .response();
-                    if !disabled {
+                    if !cannot_clear {
                         page.tab_stop(&clear);
                     }
                     focused |= clear.focused();
-                    if clear.clicked() && !disabled {
+                    if clear.clicked() && !cannot_clear {
                         cleared.set(true);
                         // The ✕ goes away with the keys.
                         page.hand_over(ui, &field);
@@ -786,7 +809,8 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), SERVED.len());
         assert!(!ids.contains(&"hotkeys.other"));
-        assert_eq!(STOP.len() + 1 + TOGGLES.len() + TALK_AI_HOTKEYS.len(), SERVED.len());
+        assert_eq!(STOP.len() + 1 + TOGGLES.len() + TALK_AI_HOTKEYS.len(), SERVED.len() + 1);
+        assert!(!SERVED.contains(&"hold_mic_input"));
         assert!(STOP.contains(&"stop_all"));
         assert_eq!(action_label("stop_all"), "Stop all");
         assert!(SERVED.contains(&QUICK_CHAT));
