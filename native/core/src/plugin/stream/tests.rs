@@ -123,6 +123,7 @@ fn two_missed_blocks_are_silent_then_worker_stops() {
         jobs,
         kind: "audio.post".into(),
         virtual_mic: false,
+        started: std::time::Instant::now(),
         busy: Default::default(),
         missed: Default::default(),
         indicator: Arc::new(|| true),
@@ -145,4 +146,17 @@ fn two_missed_blocks_are_silent_then_worker_stops() {
     release.send(()).unwrap();
     drop(session);
     worker.join().unwrap();
+}
+
+#[test]
+fn microphone_effect_refuses_other_sources_and_mixed_edges() {
+    let (mut g, e) = wired("audio.mic", "core.mic", "core.rvc");
+    assert!(route(&g, "worker", &e).is_ok());
+    g.edges.push(g.edges[0].clone());
+    assert_eq!(route(&g, "worker", &e), Err(Refusal::ManyInputs));
+    g.edges.pop();
+    for source in ["core.speaker", "core.tts", "core.rvc"] {
+        g.nodes[0].kind = source.into();
+        assert_eq!(route(&g, "worker", &e), Err(Refusal::Input));
+    }
 }

@@ -67,6 +67,7 @@ pub enum PluginCapability {
     Actions,
     /// Declares outbound or local network communication beyond local file processing.
     Network,
+    LiveVoice,
     PostSpeech,
     Synthesis,
     Gpu,
@@ -81,6 +82,7 @@ impl PluginCapability {
             Self::Event => "event",
             Self::Actions => "actions",
             Self::Network => "network",
+            Self::LiveVoice => "live_voice",
             Self::PostSpeech => "post_speech",
             Self::Synthesis => "synthesis",
             Self::Gpu => "gpu",
@@ -232,6 +234,7 @@ impl DeclaredNode {
             "text.input" => Some("input"),
             "event.source" => Some("event_source"),
             "event.sink" => Some("event_sink"),
+            "audio.mic" => Some("audio.mic"),
             "audio.post" => Some("audio.post"),
             "audio.tts" => Some("audio.tts"),
             _ => None,

@@ -5242,6 +5242,8 @@ node_graph:
         plugin_media_local: "端末内の出力のみ"
         plugin_media_refused: "プラグインを開始できません。許可と隔離の条件、出力先を確認してください。"
         plugin_grant_post_speech: "読み上げで合成した音声の加工を許可します。"
+        plugin_grant_live_voice: "変換前のマイク音声を渡します。声を録音されたり複製されたりするおそれがあります。"
+        plugin_media_mic: "声質変換の前にマイクの音声を渡します。声を複製されるおそれがあります。"
         plugin_kind_text_final: "確定文の変換"
         plugin_kind_text_sink: "確定文の出力専用シンク"
         plugin_manage_desc: "お使いのPCにある確定文プラグインの登録・更新・削除を行います。許可を確認するまで実行ファイルはコピーしません。"

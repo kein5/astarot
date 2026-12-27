@@ -15,6 +15,7 @@ pub(crate) fn capability(kind: &str) -> Option<Capability> {
     Some(match kind {
         "audio.tts" => Capability::Synthesis,
         "audio.post" => Capability::PostSpeech,
+        "audio.mic" => Capability::LiveVoice,
         _ => return None,
     })
 }
@@ -98,6 +99,7 @@ pub(crate) fn route(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Route, Ref
         Ok(upstream.kind.as_str())
     };
     let (port, approved) = match d.kind.as_str() {
+        "audio.mic" if source("audio")? == "core.mic" => ("audio", target == "core.rvc"),
         "audio.post"
             if crate::controller::messages::plan::runtimes::is_speech(source("audio")?) =>
         {
@@ -153,6 +155,7 @@ type Job = Box<dyn FnOnce(&mut std::process::ChildStdin, &mut std::process::Chil
 pub(crate) struct Session {
     host: super::Host,
     virtual_mic: bool,
+    started: std::time::Instant,
     busy: std::sync::Mutex<()>,
     missed: std::sync::atomic::AtomicBool,
     key: (u64, String),
@@ -220,6 +223,7 @@ impl Core {
             .map_err(|_| Fault::Exit)?;
         let session = Arc::new(Session {
             virtual_mic: route.virtual_mic,
+            started: std::time::Instant::now(),
             busy: Default::default(),
             missed: Default::default(),
             host: self.plugins.clone(),
@@ -418,7 +422,12 @@ impl Core {
     pub fn start_display_session(&self, choice: &Choice) -> Result<DisplaySession, Fault> {
         let _workflow = self.lock_workflow_op();
         if !self.media_choices().contains(choice)
-            || self.speaks_into_virtual_mic() != choice.virtual_mic
+            || if choice.kind == "audio.mic" {
+                self.voice()
+                    .is_none_or(|v| v.muted() || !v.conversion_hears_microphone())
+            } else {
+                self.speaks_into_virtual_mic() != choice.virtual_mic
+            }
         {
             return Err(Fault::Permission);
         }

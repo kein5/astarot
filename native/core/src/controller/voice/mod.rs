@@ -519,6 +519,11 @@ impl Voice {
                 let process = VcProcess::rvc(&options, &worker, directml.as_deref(), route, monitor)?;
                 // The converted voice at its own volume (#1835), speech through it too.
                 process.set_output_volume(volume.clone());
+                let owner = settings.clone();
+                process.set_microphone_filter(Arc::new(move |pcm, captured| {
+                    let Some(core) = owner.upgrade() else { pcm.fill(0); return None };
+                    core.filter_microphone(pcm, captured)
+                }));
                 // Whoever holds the microphone's hearing now hears what this conversion captures.
                 let taps = taps.clone();
                 process.set_microphone_tap(Some(Arc::new(move |pcm: &[u8]| {
@@ -1769,6 +1774,7 @@ impl Voice {
     /// Output-only mute for live CLI: blocks the voice output route without cancelling audition,
     /// Talk AI replies, or virtual microphone checks.
     pub(crate) fn mute_output_only(&self) -> Result<Value, &'static str> {
+        if let Some(core) = self.core.upgrade() { core.stop_microphone_plugins(); }
         let status = self.route.status();
         if status.closed {
             return Err(RouteCode::VoiceRouteClosed.as_str());
@@ -2304,6 +2310,7 @@ impl Voice {
     }
 
     fn stop_direct(&self) -> Reply {
+        if let Some(core) = self.core.upgrade() { core.stop_microphone_plugins(); }
         // Answered as it arrives: no settings lock, device query or join.
         self.direct.stop();
         ok(self.direct_state())
