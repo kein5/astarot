@@ -52,3 +52,9 @@ fn nothing_to_look_at_is_not_a_chatbox() {
     assert!(!looks_like_chatbox(&panel, &[word("outside", Some((50.0, 60.0, 0.0, 10.0)))]));
     assert!(!looks_like_chatbox(&panel, &[word("no box", None)]));
 }
+
+#[test]
+fn block_bounds_cover_fractional_edges() {
+    let line = word("line", Some((0.75, 10.75, -0.25, 2.25)));
+    assert_eq!(block_bounds(&[line]), Some((0, -1, 11, 4)));
+}
