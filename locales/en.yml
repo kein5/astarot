@@ -1364,6 +1364,13 @@ config_page:
                     characters: "A name may have letters, digits, _, -, . and / only."
                     slash: "A name cannot start or end with /, or have two / in a row."
                     taken: "Another value already uses this name. Give each value a name of its own."
+            sound_events:
+                label: "Sound captions"
+                lead: "Show sounds in Listening captions."
+                desc: "While Listening is on, ASTAROT looks for applause, knocks and chimes offline. It may miss sounds or label them incorrectly."
+                applause: "[Applause]"
+                knock: "[Knock]"
+                chime: "[Chime]"
             external_cli_translation:
                 label: "External CLI translation"
                 lead: "Translate your own speech with a local CLI tool."

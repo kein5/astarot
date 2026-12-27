@@ -2383,7 +2383,7 @@ fn handle_backend_line(
                     }
                 }
             }
-            "/run/transcription_receive_speaker_message" | "/run/transcription_ocr_message" | "/run/send_message_box"
+            "/run/sound_event" | "/run/transcription_receive_speaker_message" | "/run/transcription_ocr_message" | "/run/send_message_box"
             | "/run/talk_ai_answer" => {
                 if status == 200 {
                     other_to_push = guard.hear(endpoint, result, caption_overlay, display(), now);

@@ -799,6 +799,7 @@ pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &[
     "talk_ai_proxy",
     "avatar_parameters",
     "external_cli_translation",
+    "sound_events",
 ];
 
 fn experimental_features_default() -> Value {

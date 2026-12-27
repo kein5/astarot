@@ -219,6 +219,7 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
         features.shift_remove("talk_ai_proxy");
         features.shift_remove("avatar_parameters");
         features.shift_remove("external_cli_translation");
+        assert_eq!(features.shift_remove("sound_events"), Some(Value::Bool(false)));
     }
     if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {

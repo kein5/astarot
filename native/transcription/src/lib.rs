@@ -26,6 +26,7 @@ pub mod phrases;
 pub mod providers;
 pub mod realtime;
 pub mod recorder;
+pub mod sound_events;
 pub mod server_vad;
 pub mod speechcpp;
 pub mod terms;
