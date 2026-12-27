@@ -82,3 +82,33 @@ pub fn merge_words(words: &[Word]) -> String {
     }
     py_strip(&merged).to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(text: &str, top: Option<f64>) -> Word {
+        Word { text: text.to_string(), confidence: 0.9, bounds: top.map(|t| (0.0, 10.0, t, t + 10.0)) }
+    }
+
+    #[test]
+    fn similar_counts_characters_and_accepts_length_differences_at_the_limit() {
+        // Length difference equal to the 20% limit (5 / 5 = 1) is accepted.
+        assert!(similar("abcdef", "abcde", 2));
+        // Three multibyte characters (9 UTF-8 bytes) are under 5 chars, so edits are refused.
+        assert!(!similar("あいう", "あいえ", 2));
+    }
+
+    #[test]
+    fn line_joiner_inserts_space_when_either_side_is_latin_and_breaks_after_ellipsis() {
+        assert_eq!(line_joiner("日本語", "abc"), " ");
+        assert_eq!(line_joiner("abc", "日本語"), " ");
+        assert_eq!(line_joiner("待って…", "次"), "\n");
+    }
+
+    #[test]
+    fn merge_words_places_unboxed_lines_at_top_zero_and_skips_blank_lines() {
+        let words = [word("placed", Some(1.0)), word("  ", Some(0.5)), word("unplaced", None)];
+        assert_eq!(merge_words(&words), "unplaced placed");
+    }
+}
