@@ -20,7 +20,7 @@ use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::GraphNode;
 use astarot_i18n::keys::config_page::page_link;
 use astarot_i18n::keys::cpui::first_run as own_text;
-use astarot_i18n::keys::cpui::safeguard;
+use astarot_i18n::keys::cpui::{mic_guide, safeguard};
 use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::keys::node_graph::settings as node_text;
 use astarot_i18n::tr;
@@ -117,6 +117,10 @@ pub fn larger_desktop_change(saved: &Value) -> Value {
 /// [`crate::setup_progress::SetupMonitor`].
 #[derive(Debug, Clone, Default)]
 pub struct Found {
+    /// The same normalized level as the control panel, when available.
+    pub mic_level: Option<f32>,
+    /// Whether the applied workflow and the send switch allow microphone text to reach chat.
+    pub mic_chatbox: Option<bool>,
     /// The microphone the settings name; none when there is none.
     pub mic: Option<String>,
     /// Whether speech recognition hears a microphone of its own instead.
@@ -328,7 +332,7 @@ impl FirstRun {
             // More room between the sections than within them.
             ui.column().w_fill().gap(1.5 * theme.spacing.small).children(|ui| match self.step {
                 Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
-                Step::Prepare => self.show_prepare(ui, theme, link, found, progress, &mut outcome, &mut close),
+                Step::Prepare => self.show_prepare(ui, theme, config, link, found, progress, &mut outcome, &mut close),
             });
         }));
         let detour = outcome.open_page.is_some() || outcome.open_node.is_some() || outcome.open_virtual_mic_guide;
@@ -495,6 +499,7 @@ impl FirstRun {
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        config: &Config,
         link: Option<&CoreLink>,
         found: &Found,
         progress: &SetupProgress,
@@ -538,6 +543,8 @@ impl FirstRun {
             StepStatus::Ready | StepStatus::NeedsSetup => {}
         }
 
+        let microphone = progress.feature(Feature::MicInput).is_some();
+        let sends = progress.step(SetupStepId::Vrchat).needed;
         // Step 1: Models (all features evaluated from core's feature_readiness).
         let models = progress.step(SetupStepId::Models);
         let title = tr!(own_text::STEP_MODELS).to_string();
@@ -546,6 +553,20 @@ impl FirstRun {
             for item in &progress.features {
                 separator(ui, theme);
                 show_feature_row(ui, theme, item, &mut first_focus, outcome);
+                if item.feature == Feature::MicInput
+                    && config.transcription().engine.as_deref().is_none_or(|id| id == crate::transcription_page::LOCAL_ENGINE)
+                    && config.get("REALTIME_ASR_SETTINGS")["server"] != "external"
+                {
+                    let settings = config.get("SPEECH_SERVER_SETTINGS");
+                    let asr = &settings["profiles"]["asr"];
+                    let selected = |key: &str| asr[key].as_str().is_some_and(|path| !path.trim().is_empty());
+                    let state = |key| if selected(key) { mic_guide::SELECTED } else { mic_guide::MISSING }.to_string();
+                    ui.text(tr!(mic_guide::MODELS, model = state("model"), vad = state("vad_model"))).w_fill().text_size(small);
+                    if !selected("model") || !selected("vad_model") {
+                        ui.text(mic_guide::ACQUIRE).w_fill().text_size(small);
+                    }
+                    ui.text(mic_guide::REUSE).w_fill().text_size(small);
+                }
             }
         });
 
@@ -563,6 +584,16 @@ impl FirstRun {
                         }.to_string()),
                     };
                     found_line(ui, theme, tone, &format!("{}: {words}", tr!(text::found::MIC)));
+                }
+                if microphone {
+                    if let Some(level) = found.mic_level {
+                        ui.text(tr!(mic_guide::LEVEL, percent = (level * 100.0).round() as u32)).w_fill().text_size(small);
+                    } else {
+                        ui.text(mic_guide::METER).w_fill().text_size(small);
+                    }
+                    if sends && let Some(on) = found.mic_chatbox {
+                        ui.text(if on { mic_guide::ROUTE_ON } else { mic_guide::ROUTE_OFF }).w_fill().text_size(small);
+                    }
                 }
                 let heard = match speaker {
                     Speaker::Unknown => None,
@@ -639,6 +670,9 @@ impl FirstRun {
             Section { number: progress.total + 1, title: &start_title, status: None, role: Role::Group, beside: false }
         };
         section(ui, theme, start, |ui| {
+            if microphone {
+                ui.text(if sends { mic_guide::VERIFY } else { mic_guide::LOCAL }).w_fill().text_size(small);
+            }
             if captions.needed {
                 let (tone, words) = if captions.status == StepStatus::Ready {
                     (ReadoutTone::Active, tr!(own_text::CAPTIONS_READY).to_string())
