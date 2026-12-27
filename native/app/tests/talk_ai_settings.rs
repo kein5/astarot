@@ -647,3 +647,28 @@ fn missing_keys_model_and_blank_address_explain_the_disabled_start() {
     assert!(stage.node(Role::Button, start).is_disabled());
     assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
 }
+
+#[test]
+fn chatgpt_plan_requires_consent_before_sign_in_and_blocks_start_until_signed_in() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        settings["TALK_AI_PROVIDER"] = "chatgpt_plan".into();
+        services.audio = Arc::new(Headset);
+    });
+    let mut stage = mount(&run, 720.);
+    stage.frames_until("signed out", |s| {
+        s.says("Sign in with ChatGPT before starting a ChatGPT Plan conversation.")
+    });
+    assert!(stage.node(Role::Button, "Start conversation").is_disabled());
+    assert!(stage.node(Role::Button, "Sign in with ChatGPT").is_disabled());
+    assert!(stage.node(Role::Button, "Sign out").is_disabled());
+
+    stage.click(Role::CheckBox, "Allow ChatGPT Plan in Talk AI");
+    stage.frames_until("sign in enabled", |s| !s.node(Role::Button, "Sign in with ChatGPT").is_disabled());
+    assert!(stage.node(Role::Button, "Start conversation").is_disabled());
+    assert!(stage.find(Role::ComboBox, "Time between screenshots").is_none());
+
+    stage.click(Role::Button, "ChatGPT usage settings");
+    assert_eq!(stage.app.urls.opened(), vec!["https://chatgpt.com/settings/usage"]);
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
+}

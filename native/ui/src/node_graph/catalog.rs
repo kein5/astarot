@@ -461,6 +461,7 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             let partner = match cfg.talk_ai_provider.as_str() {
                 "gemini" => stage2::SUMMARY_TALK_AI_GEMINI,
                 "vllm_omni" => stage2::SUMMARY_TALK_AI_LOCAL,
+                "chatgpt_plan" => stage2::SUMMARY_TALK_AI_CHATGPT_PLAN,
                 _ => stage2::SUMMARY_TALK_AI_OPENAI,
             };
             let avatar = cfg.talk_ai_avatar_model.rsplit(['/', '\\']).next().map(str::trim).filter(|name| !name.is_empty());

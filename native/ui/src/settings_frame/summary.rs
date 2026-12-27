@@ -108,6 +108,7 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
         PageId::TalkAi => match config.read(keys::TALK_AI_PROVIDER).as_str() {
             "gemini" => node_text::SUMMARY_TALK_AI_GEMINI,
             "vllm_omni" => node_text::SUMMARY_TALK_AI_LOCAL,
+            "chatgpt_plan" => node_text::SUMMARY_TALK_AI_CHATGPT_PLAN,
             _ => node_text::SUMMARY_TALK_AI_OPENAI,
         }
         .to_string(),

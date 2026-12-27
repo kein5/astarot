@@ -1922,6 +1922,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/talk_ai_capture_screen_once",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/disable/talk_ai_screen",
       "wait_for_init": false,
       "immediate": false
@@ -1948,6 +1953,46 @@
     },
     {
       "endpoint": "/set/disable/talk_ai",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_chatgpt_plan_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_chatgpt_plan_consent",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_chatgpt_plan_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_chatgpt_plan_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/talk_ai_chatgpt_plan_sign_in",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/talk_ai_chatgpt_plan_sign_out",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/talk_ai_chatgpt_plan_reset_limit",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_turn",
       "wait_for_init": false,
       "immediate": false
     },
@@ -4812,6 +4857,16 @@
     },
     {
       "key": "TALK_AI_GEMINI_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_CHATGPT_PLAN_CONSENT",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "TALK_AI_CHATGPT_PLAN_MODEL",
       "kind": "saved",
       "default": ""
     },
