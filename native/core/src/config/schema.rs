@@ -1080,6 +1080,10 @@ fn window_geometry(name: &'static str) -> Check {
 const OCR_REGION_MIN_SIDE: f64 = 0.02;
 
 fn ocr_region(value: &Value, _: &Ctx) -> bool {
+    valid_ocr_region(value)
+}
+
+pub(super) fn valid_ocr_region(value: &Value) -> bool {
     let Some(region) = value.as_object() else { return false };
     if region.len() != 4 || !["x", "y", "width", "height"].iter().all(|k| region.contains_key(*k)) {
         return false;

@@ -250,7 +250,8 @@ impl Core {
     }
 
     fn ocr_regions(&self) -> (RegionValue, RegionValue) {
-        (region_value(&self.config().read_json(keys::OCR_CAPTURE_REGION)), region_value(&self.config().read_json(keys::OCR_VR_CAPTURE_REGION)))
+        let desktop = self.config().read(keys::OCR_CAPTURE_REGION);
+        (desktop.coordinates().map_or(RegionValue::Invalid, RegionValue::Values), region_value(&self.config().read_json(keys::OCR_VR_CAPTURE_REGION)))
     }
 
     /// Whether a line read now may still be published: true while the run of chat reading it
@@ -320,7 +321,7 @@ impl Core {
             min_confidence: saved.min_confidence,
             min_text_length: saved.bubble_min_text_length,
             model_root: Some(self.ocr_model_root().to_string_lossy().into_owned()),
-            region: region_value(&saved.capture_region),
+            region: saved.capture_region.coordinates().map_or(RegionValue::Invalid, RegionValue::Values),
             chatbox_filter: saved.chatbox_filter,
         };
         let weak = Arc::downgrade(self);
@@ -535,7 +536,7 @@ fn then_update(core: &Arc<Core>, handler: impl Fn(&Value) -> Reply + Send + Sync
 }
 
 /// A capture region: its floats rounded so slider jitter does not reach `config.json`.
-fn region(core: &Arc<Core>, key: Setting<Value>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+fn region<T: 'static>(core: &Arc<Core>, key: Setting<T>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
         let Region(value) = Region::from_request(data);
