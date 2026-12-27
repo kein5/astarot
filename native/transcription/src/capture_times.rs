@@ -25,7 +25,7 @@ impl CaptureTimes {
     }
 
     pub fn interval(&self, start: u64, end: u64, rate: u32) -> Option<(Instant, Instant)> {
-        if start >= end || end > self.frames {
+        if rate == 0 || start >= end || end > self.frames {
             return None;
         }
         // At a discontinuity the start belongs to the next block and the
@@ -48,6 +48,14 @@ impl CaptureTimes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_rate_has_no_capture_interval() {
+        let mut times = CaptureTimes::default();
+        times.push(10, Instant::now(), 10);
+        assert_eq!(times.interval(0, 10, 0), None);
+        assert_eq!(times.from_end((10, 0), 0), None);
+    }
 
     #[test]
     fn silence_after_a_playback_gap_does_not_move_the_earlier_phrase() {
