@@ -146,6 +146,7 @@ sequenceDiagram
   else No speech recognition engine is selected
     S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_NOT_SELECTED, data: false}
   else No microphone is available and the volume meter is off
+    S-->>UI: /set/disable/transcription_send = false
     S-->>UI: 200 /set/enable/transcription_send = false
   else The engine or microphone fails to start
     S-->>UI: /set/disable/transcription_send = false
@@ -391,6 +392,7 @@ sequenceDiagram
   else 音声認識エンジンを選んでいない
     S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_NOT_SELECTED, data: false}
   else 音量計がオフで対象のマイクが見つからない
+    S-->>UI: /set/disable/transcription_send = false
     S-->>UI: 200 /set/enable/transcription_send = false
   else エンジンを作れないか、マイクを開けない
     S-->>UI: /set/disable/transcription_send = false
