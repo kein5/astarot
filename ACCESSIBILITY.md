@@ -14,7 +14,7 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 - **Captions in VR.** Captions appear inside SteamVR. "Show captions (single line)" shows what other people say, from the game's audio. "Show captions (multiple lines)" also shows your own words and the text that chat reading found. You can change where the captions appear (the headset or either hand), their size, how long they stay and how see-through they are.
 - **Captions on a stream.** The OBS browser source shows the same lines in OBS. Turn it on under Settings → Advanced.
-- **Captions on the desktop.** "Show captions on the desktop" shows the words that the active workflow connects to its captions, with their translation, above other windows, including VRChat played without a headset. While no workflow is on, it shows what Listening hears and Chat reading reads. Clicks pass through to the window below.
+- **Captions on the desktop.** Turn on "Show captions on the desktop" to see text and translations above other windows, including VRChat without a headset. The active workflow determines which text reaches the captions. When no workflow is running, the built-in workflow uses Listening and Chat reading. In either case, each source needs its own caption route turned on. Clicks pass through to the window below.
 - **Telling speakers apart.** With a diarization model, the captions from the game's audio carry a letter for each voice (A, B, …).
 - **Notes for sounds (experimental).** Turn on sound events under Settings → Experimental to add notes such as [Applause], knocks and chimes for sounds that are not speech while Listening is on ([#386](https://github.com/kein5/astarot/issues/386)).
 
@@ -29,7 +29,7 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 ### Seeing
 
-- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, translates it, and shows it in the captions in VR (multiple lines), in desktop captions and in the OBS browser source, at the size you choose. It does not read this text aloud.
+- **Chat reading (OCR).** The app reads text in VRChat’s chat bubbles. Turn on the caption route for Chat reading to see the text in desktop captions. You can also show it in multi-line VR captions or the OBS browser source, translate it and adjust its size. The app does not read it aloud.
 - **Text size and font.**
   - The app's windows: the UI size (40% to 200%) and the font, under Settings → Appearance.
   - Captions on the desktop: the text size and how dark the background is.
@@ -89,7 +89,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 - VRの字幕：SteamVRの中に字幕を出します。「字幕（一行）を表示する」ではゲームの音声から認識した相手の発言が出ます。「字幕（複数行）を表示する」では自分の発言とチャット読み取りで読んだ文も出ます。出す位置（ヘッドセットか左右の手）、大きさ、表示時間、透明度を変えられます。
 - 配信の字幕：OBSブラウザソースで、同じ文をOBSに出せます。「設定」→「高度な設定」でオンにします。
-- デスクトップの字幕：「デスクトップに字幕を表示する」をオンにすると、実行中のワークフローが字幕につないでいる文とその訳文を、ほかのウィンドウの上に重ねて出します。ワークフローがオフの間は、聞き取りとチャット読み取りの文を出します。ヘッドセットを使わないVRChatの画面にも出ます。クリックは字幕を通り抜けて下のウィンドウに届きます。
+- デスクトップの字幕：「デスクトップに字幕を表示する」をオンにすると、ほかのウィンドウの上に文と訳文を重ねて表示します。ヘッドセットを使わないVRChatの画面にも表示できます。どの文を出すかは実行中のワークフローで決まります。ワークフローが動いていないときは、既定のワークフローが聞き取りとチャット読み取りの文を字幕に送ります。どちらの場合も聞き取りとチャット読み取りはそれぞれの字幕経路がオンのときだけ表示されます。クリックは字幕を通り抜けて下のウィンドウに届きます。
 - 声の区別：話者分離のモデルを使うと、ゲームの音声の字幕に声ごとの印（A、B…）が付きます。
 - 音の注記（実験的機能）：「設定」→「実験的機能」でオンにすると、聞き取りがオンの間に話し声でない音に[拍手]やノック、チャイムなどの注記を字幕で付けられます（[#386](https://github.com/kein5/astarot/issues/386)）。
 
@@ -104,7 +104,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
 
 #### 見えの支援
 
-- チャット読み取り（OCR）：VRChatのチャットの吹き出しの文字を読み取り、翻訳して、VRの字幕（複数行）、デスクトップの字幕、OBSブラウザソースに出します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げはできません。
+- チャット読み取り（OCR）：VRChatのチャットの吹き出しから文字を読み取ります。デスクトップの字幕に出すにはチャット読み取りの字幕経路もオンにします。VRの複数行の字幕やOBSブラウザソースにも表示でき、翻訳や文字の大きさの調整もできます。読み取った文の読み上げはできません。
 - 文字の大きさと書体
   - アプリのウィンドウ：「設定」→「デザイン」で、UIサイズ（40〜200%）と使用フォントを選べます。
   - デスクトップの字幕：文字の大きさと、背景の濃さを変えられます。
