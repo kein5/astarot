@@ -42,10 +42,14 @@ pub(crate) fn verify_file_chunked<E: From<Error>>(path: &Path, size: u64, sha256
     if !meta.file_type().is_file() {
         return Err(Error::Code("unsafe_destination").into());
     }
-    let mut file = open_regular(path).map_err(Error::Io)?;
+    let file = open_regular(path).map_err(Error::Io)?;
     if file.metadata().map_err(Error::Io)?.len() != size {
         return Err(Error::Code("size_mismatch").into());
     }
+    verify_reader_chunked(file, sha256, checkpoint, read, chunk)
+}
+
+fn verify_reader_chunked<E: From<Error>>(mut file: impl Read, sha256: &str, checkpoint: &mut impl FnMut() -> Result<(), E>, read: &mut impl FnMut(u64), chunk: usize) -> Result<(), E> {
     let mut digest = Sha256::new();
     let mut block = vec![0u8; chunk];
     loop {
@@ -127,5 +131,91 @@ mod tests {
         assert_eq!(code(stopped), "cancelled");
         assert_eq!(calls, 3);
         assert_eq!(blocks, [4], "a block the cancel stopped is not told");
+    }
+
+    #[test]
+    fn empty_file_and_boundary_checkpoints_stop_before_opening_or_finalizing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.gguf");
+        fs::write(&path, b"").unwrap();
+
+        let (mut calls, mut blocks) = (0, Vec::new());
+        verify_file_chunked(&path, 0, &sha(b""), &mut || {
+            calls += 1;
+            Ok::<(), Error>(())
+        }, &mut |n| blocks.push(n), 4)
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert!(blocks.is_empty());
+
+        // Cancelling at the initial checkpoint stops before touching the path.
+        let missing = dir.path().join("missing.gguf");
+        let (mut calls, mut blocks) = (0, Vec::new());
+        let stopped = verify_file_chunked(&missing, 0, &sha(b""), &mut || {
+            calls += 1;
+            Err(Error::Code("cancelled"))
+        }, &mut |n| blocks.push(n), 4);
+        assert_eq!(code(stopped), "cancelled");
+        assert_eq!(calls, 1);
+        assert!(blocks.is_empty());
+
+        // Cancelling at the final checkpoint stops before reporting success.
+        let data = b"abcdefg";
+        let full = dir.path().join("full.gguf");
+        fs::write(&full, data).unwrap();
+        let (mut calls, mut blocks) = (0, Vec::new());
+        let stopped = verify_file_chunked(&full, data.len() as u64, &sha(data), &mut || {
+            calls += 1;
+            if calls == 3 { Err(Error::Code("cancelled")) } else { Ok(()) }
+        }, &mut |n| blocks.push(n), 16);
+        assert_eq!(code(stopped), "cancelled");
+        assert_eq!(calls, 3);
+        assert_eq!(blocks, [7]);
+    }
+
+    struct ScriptedReader {
+        steps: std::collections::VecDeque<std::io::Result<Vec<u8>>>,
+    }
+
+    impl Read for ScriptedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.steps.pop_front() {
+                Some(Ok(bytes)) => {
+                    let n = bytes.len().min(buf.len());
+                    buf[..n].copy_from_slice(&bytes[..n]);
+                    Ok(n)
+                }
+                Some(Err(err)) => Err(err),
+                None => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn read_errors_return_io_error_and_eof_stops_further_reads() {
+        let failing = ScriptedReader {
+            steps: vec![Ok(b"hello".to_vec()), Err(std::io::Error::other("disk error"))].into(),
+        };
+        let (mut calls, mut blocks) = (0, Vec::new());
+        let err = verify_reader_chunked(failing, &sha(b"hello"), &mut || {
+            calls += 1;
+            Ok::<(), Error>(())
+        }, &mut |n| blocks.push(n), 8)
+        .unwrap_err();
+        assert!(matches!(err, Error::Io(_)), "expected Error::Io, got {err:?}");
+        assert_eq!(calls, 1);
+        assert_eq!(blocks, [5]);
+
+        let eof_before_error = ScriptedReader {
+            steps: vec![Ok(b"ok".to_vec()), Ok(Vec::new()), Err(std::io::Error::other("unreachable"))].into(),
+        };
+        let (mut calls, mut blocks) = (0, Vec::new());
+        verify_reader_chunked(eof_before_error, &sha(b"ok"), &mut || {
+            calls += 1;
+            Ok::<(), Error>(())
+        }, &mut |n| blocks.push(n), 8)
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(blocks, [2]);
     }
 }
