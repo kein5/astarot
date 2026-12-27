@@ -258,10 +258,15 @@ impl SwitchView {
             && !self.on && !self.pending && self.block.is_none()
     }
 
+    /// A second press during startup asks for off even before the core reports on.
+    fn toggle_target(&self) -> bool {
+        !(self.on || (self.pending && self.starting))
+    }
+
     /// Whether a press does something now: turns it on or off, takes a start back, or says why
     /// it cannot be turned on. A request on its way that cannot be taken back takes no press.
     pub fn pressable(&self) -> bool {
-        !self.pending || self.waiting || (self.starting && matches!(self.feature, Feature::MicInput | Feature::Tts | Feature::Rvc))
+        !self.pending || self.waiting || (self.starting && matches!(self.feature, Feature::MicInput | Feature::Listening | Feature::Tts | Feature::Rvc))
     }
 }
 
@@ -804,7 +809,7 @@ impl FeatureSwitches {
             Feature::Tts => {
                 let Some(realtime) = realtime else { return false };
                 // A press while an "on" is on its way takes it back.
-                let target = !(view.on || (view.pending && view.starting));
+                let target = view.toggle_target();
                 self.tts = Asked(Some((target, now)));
                 realtime.set_tts_enabled(target);
             }
@@ -814,8 +819,9 @@ impl FeatureSwitches {
                 } else {
                     (&mut self.chat_reading, "ocr_capture")
                 };
-                switch.asked = Some(!view.on);
-                switch.slot.send(link, &endpoint::set_enabled(name, !view.on), None);
+                let target = view.toggle_target();
+                switch.asked = Some(target);
+                switch.slot.send(link, &endpoint::set_enabled(name, target), None);
             }
             Feature::Rvc => {
                 if view.on || view.pending {
@@ -1231,7 +1237,12 @@ mod tests {
         assert!(view(Feature::MicInput, false, true, true).pressable());
         assert!(view(Feature::Tts, false, true, true).pressable());
         assert!(!view(Feature::Tts, true, true, false).pressable(), "a stop on its way takes no second press");
-        assert!(!view(Feature::Listening, false, true, true).pressable(), "Listening's start cannot be taken back");
+        let starting = view(Feature::Listening, false, true, true);
+        assert!(starting.pressable());
+        assert!(!starting.toggle_target());
+        assert!(view(Feature::Listening, false, false, false).toggle_target());
+        assert!(!view(Feature::Listening, false, true, false).pressable());
+        assert!(!view(Feature::ChatReading, false, true, true).pressable());
         // A press that still waits was not sent: any switch takes it back.
         assert!(SwitchView { waiting: true, ..view(Feature::Listening, false, true, true) }.pressable());
         assert!(view(Feature::Listening, true, false, false).pressable());
