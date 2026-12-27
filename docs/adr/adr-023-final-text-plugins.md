@@ -32,6 +32,14 @@ Decision owners: the repository maintainers
 Related: [ADR-022](adr-022-route-graph-main-window.md) (the route graph), [ADR-032](adr-032-graph-text-execution-and-plugin-placement.md) (graph text execution and plugin placement), [ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md) (external plugin catalogs and signed official registry), PR #2481 (the implementation), PR #2278 (the prototype), Issue #1930 (exposing the pipelines to agents over MCP), Issue #1926 (plugins and the screens), [Final text plugins](../spec/external-interfaces.md#final-text-plugins), CT-35 in [Contracts](../spec/contracts.md)
 Status: Accepted. The decision entered `main` on 2026-12-20 (PR #2481) and first shipped in 0.10.0-beta.2. On 2026-12-23 the maintainers decided to record it as an ADR.
 
+> Final-text plugins keep this contract. The five media uses planned for 0.11.0 are pending.
+>
+> - Speech synthesis [ADR-036](adr-036-plugin-tts.md)
+> - Post-TTS effects [ADR-037](adr-037-plugin-tts-dsp.md)
+> - Live microphone effects [ADR-038](adr-038-plugin-mic-dsp.md)
+> - Window region [ADR-039](adr-039-plugin-screen-region.md)
+> - Audio AI [ADR-040](adr-040-plugin-audio-ai.md)
+
 > **Current decision** (as of 2026-12-27): The decision notes below changed these parts of the body.
 >
 > - Decision 1: ASTAROT bundles one example, supports directory-type and `.astarot-plugin` archive packages with SHA-256 pinned for every file, allows user-added external static catalogs (stage 6b), and offers an official signed static plugin registry with opt-in update notifications and a signed revocation list (stage 6c; full specification in [ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)). No plugin package is ever downloaded without explicit user consent after showing its origin, license, size, SHA-256 and declared capabilities.
@@ -115,6 +123,14 @@ A plugin runs code that this project did not write, on a PC where a microphone i
 Decision owners: リポジトリの保守担当者
 Related: [ADR-022](adr-022-route-graph-main-window.md)（経路のグラフ）、[ADR-032](adr-032-graph-text-execution-and-plugin-placement.md)（テキストのグラフ実行とプラグイン配置）、[ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)（外部プラグインカタログと署名付き公式レジストリ）、PR #2481（実装）、PR #2278（試作）、Issue #1930（MCPで処理をエージェントに公開する案）、Issue #1926（プラグインと画面）、[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[契約](../spec/contracts.md)のCT-35
 Status: 採用。この決定は2026-12-20に`main`に入り（PR #2481）、0.10.0-beta.2で初めて配布した。2026-12-23に、保守担当者がADRとして記録すると決めた。
+
+> 確定文の契約は維持する。0.11.0で予定する次の5用途は未実装。
+>
+> - 読み上げ [ADR-036](adr-036-plugin-tts.md)
+> - 読み上げ後の加工 [ADR-037](adr-037-plugin-tts-dsp.md)
+> - 生マイクの加工 [ADR-038](adr-038-plugin-mic-dsp.md)
+> - 画面の指定領域 [ADR-039](adr-039-plugin-screen-region.md)
+> - 音声AI [ADR-040](adr-040-plugin-audio-ai.md)
 
 > **いまの決定**（2026-12-27の時点）：下の決定の注記が、本文の次の部分を変えた。
 >
