@@ -151,6 +151,16 @@ pub fn arguments(options: &RvcOptions, rate_text: &str, session: &str) -> Vec<St
     args
 }
 
+/// How long [`WorkerPipe::end`] waits after closing stdin for a clean EOF exit before
+/// terminating and killing the worker.
+const EOF_GRACE: Duration = Duration::from_millis(250);
+/// How long after worker cleanup begins a slow-exiting worker (for example ONNX Runtime DirectML
+/// tearing down DX12 handles on Windows, #1949) may take to exit before reporting
+/// `vc_cleanup_failed` (matching `speech_server::END_CHECK_LIMIT`, #1786).
+pub const END_CHECK_LIMIT: Duration = Duration::from_secs(30);
+/// How often [`WorkerPipe::wait_until_gone`] polls `try_wait` while waiting for a late exit.
+pub(crate) const END_CHECK_EVERY: Duration = Duration::from_millis(50);
+
 type Packet = Result<(Info, Vec<u8>), Error>;
 
 /// A started worker with its pipes.
@@ -159,6 +169,7 @@ pub struct WorkerPipe {
     packets: Receiver<Packet>,
     writes: Option<Sender<Vec<u8>>>,
     write_failed: Arc<AtomicBool>,
+    ended: bool,
 }
 
 impl WorkerPipe {
@@ -194,7 +205,7 @@ impl WorkerPipe {
             }
             // The queue closed: dropping stdin is the worker's end of input.
         })?;
-        Ok(Self { owned, packets, writes: Some(writes), write_failed })
+        Ok(Self { owned, packets, writes: Some(writes), write_failed, ended: false })
     }
 
     /// The next packet within `timeout`, calling `check` about every 20 ms. `check`'s failure is
@@ -234,17 +245,45 @@ impl WorkerPipe {
         !self.owned.running()
     }
 
-    /// End the worker: close its input, then terminate and kill. False when its end could not
-    /// be confirmed.
+    /// End the worker: close its input, give it a brief grace window to exit cleanly on EOF, then
+    /// terminate and kill. False when its end could not be confirmed yet (it may still exit during
+    /// a later wait, see [`Self::wait_until_gone`]).
     pub fn end(&mut self) -> bool {
         self.writes = None;
+        self.ended = true;
+        if matches!(self.owned.wait_timeout(EOF_GRACE), Ok(Some(_))) {
+            return true;
+        }
         self.owned.end(Duration::from_millis(500))
+    }
+
+    /// Polls until the worker has exited or `deadline` passes. Returns true once reaped.
+    pub fn wait_until_gone(&mut self, deadline: Instant) -> bool {
+        loop {
+            if self.exited() {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            thread::sleep(END_CHECK_EVERY.min(left));
+        }
+    }
+
+    /// Ends the worker and, if its exit is not yet confirmed, waits up to `limit` from the start
+    /// of cleanup for the OS to finish reaping it (#1949).
+    pub fn end_within(&mut self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        self.end() || self.wait_until_gone(deadline)
     }
 }
 
 impl Drop for WorkerPipe {
     fn drop(&mut self) {
-        self.end();
+        if !self.ended {
+            self.end();
+        }
     }
 }
 
