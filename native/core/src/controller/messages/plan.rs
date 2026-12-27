@@ -882,7 +882,7 @@ impl Project {
     }
 
     pub fn has_files(&self) -> bool {
-        self.files != [0; 4]
+        self.files != [0; 4] || self.plugin_recordings().next().is_some()
     }
     fn valid_files(&self) -> bool {
         let text = files::TXT | files::SRT | files::TRANSLATED;
@@ -1709,6 +1709,10 @@ impl Core {
         if voice && let Some(voice) = self.voice() {
             voice.apply_nodes();
         }
+        self.start_resident_plugins(&committed_project);
+        self.emit_core_plugin_event("workflow.applied", json!({
+            "plan": committed_project.id, "name": committed_project.name,
+        }));
         self.readiness_watch().poke();
         Ok(committed_project)
     }
@@ -1753,6 +1757,10 @@ impl Core {
     /// What a message of `source` is admitted with. Its languages and its translator are those of
     /// the preset that the applied workflow gives the source.
     pub(crate) fn delivery_inputs(&self, source: TextSource) -> DeliveryInputs {
+        self.delivery_inputs_for(source, None)
+    }
+
+    pub(super) fn delivery_inputs_for(&self, source: TextSource, input: Option<&str>) -> DeliveryInputs {
         let selected = self.delivery.selected.read().unwrap();
         let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let epoch = self.delivery_epoch();
@@ -1762,14 +1770,19 @@ impl Core {
             routes.limit_to(&project.routes);
         }
         let saved = live.as_deref().or_else(|| saved(&selected));
+        let translation = saved.and_then(|project| match input {
+            Some(id) => project.graph.plugin_translation(id),
+            None => project.graph.translation_of(source),
+        });
         if let Some(project) = saved {
-            project.preset_of(source).clone_into(&mut tab);
+            translation.map_or(project.tab.as_str(), |node| project.preset_of_node(node)).clone_into(&mut tab);
             own.clone_from(&project.own);
             targets.clone_from(&project.targets);
         }
         let engine = engines.engine(&tab).to_owned();
-        let available = saved.is_none_or(|project| self.translates_with(project, &tab, &engine));
-        let custom_instructions = saved.and_then(|project| project.translation_instructions_of(source)).map(str::to_owned);
+        let available = (input.is_none() || translation.is_some())
+            && saved.is_none_or(|project| self.translates_with(project, &tab, &engine));
+        let custom_instructions = translation.and_then(|node| node.own_translation_instructions()).map(str::to_owned);
         DeliveryInputs { epoch, routes, your: own.tab(&tab).clone(), target: targets.tab(&tab).clone(), tab, engine, available, custom_instructions }
     }
 
