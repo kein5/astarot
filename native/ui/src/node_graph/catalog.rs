@@ -154,6 +154,7 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
         "core.caption" => CardIconGlyph::Caption,
+        "core.avatar_link" => CardIconGlyph::AvatarLink,
         "core.chatbox" => CardIconGlyph::Chatbox,
         "core.output" => CardIconGlyph::VirtualMic,
         "core.speaker_output" => CardIconGlyph::SpeakerOut,
@@ -173,7 +174,7 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
-        CardIconGlyph::TalkAi | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
+        CardIconGlyph::TalkAi | CardIconGlyph::AvatarLink | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
     };
     (glyph, color)
 }
@@ -246,6 +247,7 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
         "core.caption" => ng::stage2::KIND_CAPTION_OVERLAY.to_string(),
+        "core.avatar_link" => ng::stage2::KIND_AVATAR_LINK.to_string(),
         "core.chatbox" => ng::stage2::KIND_VRCHAT_CHAT.to_string(),
         "core.output" => ng::stage2::KIND_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::KIND_SPEAKER_OUTPUT.to_string(),
@@ -285,6 +287,7 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
         "core.caption" => short::CAPTION,
+        "core.avatar_link" => ng::stage2::KIND_AVATAR_LINK,
         "core.chatbox" => short::CHATBOX,
         "core.output" => short::OUTPUT,
         "core.speaker_output" => short::SPEAKER_OUTPUT,
@@ -314,6 +317,7 @@ pub fn kind_description(kind: &str) -> String {
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
         "core.caption" => ng::stage2::DESC_CAPTION.to_string(),
+        "core.avatar_link" => ng::stage2::DESC_AVATAR_LINK.to_string(),
         "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
         "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::DESC_SPEAKER_OUTPUT.to_string(),
@@ -357,6 +361,7 @@ pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> Option<astar
     }
     let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
     let (missing, words) = match kind {
+        "core.avatar_link" => (!cfg.avatar_link, ng::stage2::AVATAR_LINK_OFF),
         "core.mic" => (!cfg.auto_mic_select && unset(&cfg.mic_device), ng::stage2::SUMMARY_DEVICE_UNSET),
         "core.speaker" => (!cfg.auto_speaker_select && unset(&cfg.speaker_device), ng::stage2::SUMMARY_DEVICE_UNSET),
         _ => return None,
@@ -469,6 +474,7 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             let lines = if cfg.caption_multiline { stage2::SUMMARY_CAPTION_MULTILINE } else { stage2::SUMMARY_CAPTION_SINGLE };
             vec![(value::SHOWN_ON, place.to_string()), (value::LINES, lines.to_string())]
         }
+        "core.avatar_link" => vec![(value::SENT_BY, stage2::AVATAR_LINK_OSC.to_string())],
         "core.chatbox" => vec![(value::SENT_BY, stage2::SUMMARY_CHATBOX_OSC.to_string())],
         "core.speaker_output" => vec![(value::OUTPUT, or(&cfg.speaker_output_device, stage2::SUMMARY_SYSTEM_DEFAULT))],
         "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
@@ -1253,7 +1259,7 @@ pub fn show_plugin_consent_body(
     decision
 }
 
-/// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
+/// Active first-time confirmation dialog state for a consent-requiring node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConsent {
     pub plugin: Option<PluginConsent>,
@@ -1342,7 +1348,15 @@ pub fn show_consent_dialog(
                             None => {}
                         }
                     } else {
-                        let (items, note) = if pending.node_kind == "core.talk_ai" {
+                        let (items, note) = if pending.node_kind == "core.avatar_link" {
+                            (
+                                vec![
+                                    ng::stage2::CONSENT_AVATAR_SEND.to_string(),
+                                    ng::stage2::CONSENT_AVATAR_CONTROL.to_string(),
+                                ],
+                                ng::stage2::DESC_AVATAR_LINK.to_string(),
+                            )
+                        } else if pending.node_kind == "core.talk_ai" {
                             (
                                 vec![
                                     ng::stage2::CONSENT_TALK_AI_C1.to_string(),

@@ -1396,6 +1396,16 @@ impl Core {
         true
     }
 
+    /// Both UI and live activation must reopen OSC after Stop all, including a workflow
+    /// with avatar controls but no chatbox route.
+    fn commit_with_osc(&self, chatbox: bool, avatar: bool, commit: impl FnOnce() -> bool) -> bool {
+        let needs_osc = chatbox || (avatar && self.config().experimental().features.is_on(super::super::avatar::FEATURE_ID));
+        match self.adapters().filter(|_| needs_osc) {
+            Some(adapters) => adapters.with_workflow_osc(commit),
+            None => commit(),
+        }
+    }
+
     /// Makes `candidate` the running workflow. Answers what its nodes change, or `None` when it was
     /// refused.
     fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<Changed> {
@@ -1423,6 +1433,7 @@ impl Core {
         if !candidate.provider_matches(&default) || (candidate.id == 0 && candidate != default) {
             return None;
         }
+        let avatar = candidate.graph.allows_avatar_link();
         let send = workflow && candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
             && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
         if workflow && candidate.id == 0 {
@@ -1445,15 +1456,15 @@ impl Core {
             let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
+            if let Some(adapters) = self.adapters() {
+                adapters.avatar.allow(avatar);
+            }
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.running = true;
             changed = Some(Changed { devices, voice });
             true
         };
-        let done = match self.adapters().filter(|_| send) {
-            Some(adapters) => adapters.with_workflow_osc(commit),
-            None => commit(),
-        };
+        let done = self.commit_with_osc(send, avatar, commit);
         changed.filter(|_| done)
     }
 
@@ -1577,6 +1588,7 @@ impl Core {
         if !self.delivery.current(epoch) || !self.can_select_project(&candidate) {
             return Err(RevisionConflict);
         }
+        let avatar = candidate.graph.allows_avatar_link();
         let send = candidate.id != 0
             && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
             && ["mic_chatbox", "chat_chatbox"]
@@ -1618,15 +1630,15 @@ impl Core {
                 .set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
+            if let Some(adapters) = self.adapters() {
+                adapters.avatar.allow(avatar);
+            }
             *selected = Some(candidate);
             state.running = true;
             changed = Some(Changed { devices, voice });
             true
         };
-        let done = match self.adapters().filter(|_| send) {
-            Some(adapters) => adapters.with_workflow_osc(commit),
-            None => commit(),
-        };
+        let done = self.commit_with_osc(send, avatar, commit);
         drop(editor_guard);
         drop(selected);
         drop(_languages);

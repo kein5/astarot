@@ -231,8 +231,6 @@ pub struct Core {
     pub(crate) vr: std::sync::OnceLock<overlay::VrOverlay>,
     /// SteamVR's auto-launch of ASTAROT: the watch and its lock ([`steamvr`]).
     steamvr: steamvr::SteamVr,
-    /// The avatar parameters sent to VRChat and heard from it ([`avatar`], #382).
-    avatar: avatar::AvatarLink,
     /// Chat reading's pipeline and switch.
     ocr: Arc<ocr::Ocr>,
     /// Speech recognition: the recorders and realtime recognition ([`transcription`]).
@@ -302,7 +300,6 @@ impl Core {
             audio,
             vr: std::sync::OnceLock::new(),
             steamvr: steamvr::SteamVr::default(),
-            avatar: avatar::AvatarLink::default(),
             ocr: Arc::default(),
             transcription,
             voice: std::sync::OnceLock::new(),

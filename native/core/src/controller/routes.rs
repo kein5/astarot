@@ -551,7 +551,6 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::ocr::add,
     super::overlay::add,
     super::steamvr::add,
-    super::avatar::add,
     super::speakers::add,
     super::files::add,
     super::gpu_check::add,

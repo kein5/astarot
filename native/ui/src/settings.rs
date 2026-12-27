@@ -2995,7 +2995,8 @@ impl SettingsApp {
     /// switch and the single-line captions to their toggles' values with the same presses as the
     /// control panel's, once each has settled, and chooses the languages asked for.
     fn follow_avatar(&mut self, link: &CoreLink) {
-        self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        let allowed = self.realtime.as_ref().is_none_or(|rt| rt.backend().core().avatar_link_enabled());
+        self.avatar_controls.hear(link, allowed && crate::avatar_controls::controls_on(&self.config));
         // Dropped languages (another avatar, the controls turned off) take their read with them,
         // also when nothing else waits.
         if !self.avatar_controls.has_language() {

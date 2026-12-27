@@ -3,6 +3,9 @@
 //! the user turns it on; each part has its own switch and each value its own parameter name
 //! (`AVATAR_PARAMETERS`, [`crate::config::schema::AVATAR_PARAMETER_NAMES`]).
 //!
+//! A workflow with Avatar Link nodes also requires one enabled, confirmed node.
+//! All nodes share the OSC adapter and its parameter state.
+//!
 //! - State (`state`): `speaking` is true while text to speech is heard; `translating` follows the
 //!   translation switch; `rvc` is true while the voice changer runs.
 //! - The proxy's badge (`proxy`, #1566): true while the talk AI's proxy conversation answers for
@@ -33,7 +36,7 @@ use crate::config::{AvatarParameters, ExperimentalFeatures, keys};
 use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -206,6 +209,8 @@ fn destination_of(ip: String, port: Value) -> (String, Value) {
 /// What the link keeps between looks.
 #[derive(Default)]
 struct LinkState {
+    /// No workflow restriction until a workflow with an explicit node is applied.
+    blocked: bool,
     /// What the avatar was last sent, by parameter name.
     sent: HashMap<String, OscArg>,
     /// What the avatar's toggles last said, by parameter name, while the controls work.
@@ -225,36 +230,66 @@ struct Watch {
     thread: JoinHandle<()>,
 }
 
-#[derive(Default)]
 pub(crate) struct AvatarLink {
-    /// The core the link works for, set with the routes ([`add`]).
-    core: OnceLock<Weak<Core>>,
+    core: Weak<Core>,
+    // Serialize a final reset with sends, without blocking the OSC receive thread.
+    sending: Mutex<()>,
     state: Mutex<LinkState>,
     watch: Mutex<Option<Watch>>,
 }
 
 impl AvatarLink {
+    pub(super) fn new(core: &Arc<Core>) -> Self {
+        Self {
+            core: Arc::downgrade(core),
+            sending: Mutex::new(()),
+            state: Mutex::default(),
+            watch: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn allow(&self, allowed: bool) {
+        let mut state = self.state();
+        state.blocked = !allowed;
+        if !allowed {
+            state.heard.clear();
+        }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, LinkState> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 impl Core {
-    fn avatar_settings(&self) -> LinkSettings {
-        let experimental = self.config().experimental();
-        LinkSettings::new(experimental.avatar_parameters, &experimental.features)
+    /// Whether the applied workflow and the experimental switch both allow avatar controls
+    /// and state updates. The UI drops pending controls when this becomes false.
+    pub fn avatar_link_enabled(&self) -> bool {
+        self.adapters().is_some_and(|a| a.avatar.settings(self).enabled)
     }
 
     /// Text to speech became audible (the voice's first audio).
     pub(crate) fn avatar_speech_heard(&self) {
-        self.avatar.state().audible = true;
+        if let Some(adapters) = self.adapters() {
+            adapters.avatar.state().audible = true;
+        }
+    }
+}
+
+impl AvatarLink {
+    fn settings(&self, core: &Core) -> LinkSettings {
+        let experimental = core.config().experimental();
+        let mut settings = LinkSettings::new(experimental.avatar_parameters, &experimental.features);
+        settings.enabled &= !self.state().blocked;
+        settings
     }
 
     /// VRChat sent an avatar parameter, or changed the avatar (OSC's receive thread).
-    fn avatar_heard(&self, address: &str, args: &[OscArg]) {
+    pub(super) fn hear(&self, address: &str, args: &[OscArg]) {
+        let Some(core) = self.core.upgrade() else { return };
         if address == AVATAR_CHANGE {
             {
-                let mut state = self.avatar.state();
+                let mut state = self.state();
                 // The new avatar starts at its defaults: everything is sent again, and each of its
                 // toggles sets its switch as it loads.
                 state.sent.clear();
@@ -262,42 +297,46 @@ impl Core {
                 state.avatars += 1;
             }
             // Told before the new avatar's toggles, which come after on this thread.
-            if let Some(notice) = avatar_change_notice(&self.avatar_settings()) {
-                self.notify("avatar_parameter_control", notice);
+            if let Some(notice) = avatar_change_notice(&self.settings(&core)) {
+                core.notify("avatar_parameter_control", notice);
             }
             return;
         }
         let Some(name) = address.strip_prefix(AVATAR_PARAMETERS) else { return };
-        let Some(control) = control_for(&self.avatar_settings(), name) else { return };
+        let Some(control) = control_for(&self.settings(&core), name) else { return };
         let Some(on) = toggled(args.first()) else { return };
         // A toggle that says again what it said (a float that moves within on or off) asks for
         // nothing more.
-        if self.avatar.state().heard.insert(name.to_string(), on) == Some(on) {
-            return;
+        {
+            let mut state = self.state();
+            if state.blocked || state.heard.insert(name.to_string(), on) == Some(on) {
+                return;
+            }
         }
         if let Some(request) = control.request(on) {
-            self.notify("avatar_parameter_control", request);
+            core.notify("avatar_parameter_control", request);
         }
     }
 
     /// The OSC destination messages go to, as the settings name it.
-    fn avatar_destination(&self) -> (String, Value) {
-        destination_of(self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT))
+    fn avatar_destination(core: &Core) -> (String, Value) {
+        destination_of(core.config().read(keys::OSC_IP_ADDRESS), core.config().read_json(keys::OSC_PORT))
     }
 
     /// One look: what the avatar should have now, sent where it changed. What to send is decided
     /// under the state's lock and sent without it: a send waits while the OSC handler changes its
     /// destination, and that change waits for VRChat's receive thread, which may be waiting for
-    /// this lock to hear a toggle (`avatar_heard`).
-    fn avatar_look(&self) {
-        let settings = self.avatar_settings();
-        let Some(adapters) = self.adapters() else { return };
-        let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
-        let translating = self.config().read(keys::ENABLE_TRANSLATION);
-        let proxy = self.talk_proxy_active();
-        let destination = self.avatar_destination();
+    /// this lock to hear a toggle (`hear`).
+    fn look(&self, core: &Core) {
+        let _sending = self.sending.lock().unwrap_or_else(|e| e.into_inner());
+        let settings = self.settings(core);
+        let Some(adapters) = core.adapters() else { return };
+        let (active, rvc) = core.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
+        let translating = core.config().read(keys::ENABLE_TRANSLATION);
+        let proxy = core.talk_proxy_active();
+        let destination = Self::avatar_destination(core);
         let (avatars, wanted, sends) = {
-            let mut state = self.avatar.state();
+            let mut state = self.state();
             // A new destination has none of the values: every one goes again.
             if state.destination.as_ref() != Some(&destination) {
                 state.sent.clear();
@@ -321,7 +360,7 @@ impl Core {
         }
         let delivered: Vec<(String, OscArg)> =
             sends.into_iter().filter(|(name, value)| adapters.send_avatar_parameter(name, value.clone())).collect();
-        let mut state = self.avatar.state();
+        let mut state = self.state();
         // The avatar changed while sending: the next look sends everything to the new one. A new
         // destination is seen by the next look, which sends everything there. A send that failed
         // is not recorded, so the next look tries it again.
@@ -339,19 +378,11 @@ impl Core {
 
     /// Starts the link: it hears VRChat through the adapters and looks at the app's state. Once
     /// per run.
-    pub(crate) fn start_avatar_link(&self) {
-        let Some(core) = self.avatar.core.get().cloned() else { return };
-        let mut watch = self.avatar.watch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    pub(super) fn start(&self) {
+        let core = self.core.clone();
+        let mut watch = self.watch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if watch.is_some() {
             return;
-        }
-        if let Some(adapters) = self.adapters() {
-            let ear = core.clone();
-            adapters.set_avatar_hook(Arc::new(move |address: &str, args: &[OscArg]| {
-                if let Some(core) = ear.upgrade() {
-                    core.avatar_heard(address, args);
-                }
-            }));
         }
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let stopping = Arc::clone(&stop);
@@ -361,8 +392,9 @@ impl Core {
                 if *stopping.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
                     return;
                 }
-                core.avatar_look();
-                let wait = if core.avatar_settings().enabled { TICK } else { IDLE_TICK };
+                let Some(adapters) = core.adapters() else { return };
+                adapters.avatar.look(&core);
+                let wait = if adapters.avatar.settings(&core).enabled { TICK } else { IDLE_TICK };
                 drop(core);
                 let stopped = stopping.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let (stopped, _) = stopping.1.wait_timeout_while(stopped, wait, |stopped| !*stopped).unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -378,8 +410,8 @@ impl Core {
 
     /// Stops the link and waits for its thread. What it had sent is reset first, so the avatar
     /// does not keep showing the app's state after it has quit.
-    pub(crate) fn stop_avatar_link(&self) {
-        let watch = self.avatar.watch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    pub(super) fn stop(&self, core: &Core) {
+        let watch = self.watch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(watch) = watch {
             *watch.stop.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
             watch.stop.1.notify_all();
@@ -387,19 +419,24 @@ impl Core {
                 let _ = watch.thread.join();
             }
         }
-        let Some(adapters) = self.adapters() else { return };
+        self.pause(core, &|| true);
+    }
+
+    pub(super) fn pause(&self, core: &Core, current: &impl Fn() -> bool) {
+        let _sending = self.sending.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(adapters) = core.adapters() else { return };
+        let sent = {
+            let mut state = self.state();
+            if !current() { return; }
+            state.blocked = true;
+            state.heard.clear();
+            std::mem::take(&mut state.sent)
+        };
         // Sent without the state's lock, as a look sends.
-        let sent = std::mem::take(&mut self.avatar.state().sent);
         for (name, value) in plan(&sent, &[]) {
             adapters.send_avatar_parameter(&name, value);
         }
     }
-}
-
-/// Makes the link know its core (an entry of `routes::AREAS`). The setting's endpoints are plain
-/// ones ([`mod@super::routes`]).
-pub(crate) fn add(b: &mut super::routes::Builder<'_>) {
-    let _ = b.core.avatar.core.set(Arc::downgrade(b.core));
 }
 
 #[cfg(test)]

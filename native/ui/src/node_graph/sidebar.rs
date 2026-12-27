@@ -1116,6 +1116,8 @@ impl LiveAudienceSummary {
         };
         summary.translation_live = active[0];
         summary.talk_live = core.talk_ai_active();
+        summary.avatar_link_live = project.graph.nodes.iter().any(|node| node.kind == "core.avatar_link")
+            && core.avatar_link_enabled();
         summary.manual_chat_live =
             core.manual_chat_active() && send_to_chatbox && enabled("chat_chatbox");
         let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;

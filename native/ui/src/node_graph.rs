@@ -124,6 +124,7 @@ pub struct LiveAudienceSummary {
     pub translation_live: bool,
     pub manual_chat_live: bool,
     pub talk_live: bool,
+    pub avatar_link_live: bool,
     pub mic_level: Option<f32>,
     pub speaker_level: Option<f32>,
     pub budget_holds: Vec<crate::feature_switches::Feature>,
@@ -172,6 +173,7 @@ impl LiveAudienceSummary {
             || self.recording_phrase
             || self.mic_chatbox_live
             || self.mic_live || self.translation_live || self.manual_chat_live || self.talk_live
+            || self.avatar_link_live
             || self.listening_live
             || self.ocr_live
             || self.tts_live
@@ -401,7 +403,7 @@ pub struct NodeGraphViewState {
     pub template_dialog: TemplateDialog,
     /// The controls Tab goes round among while one of those two dialogs is open.
     dialog_stops: TabStops,
-    /// First-time confirmation modal for consent-requiring nodes (`core.talk_ai`, `core.chatbox`, `core.plugin`).
+    /// First-time confirmation modal for consent-requiring nodes.
     pub pending_consent: Option<PendingConsent>,
     /// Workspace toast (single-input replacement, delete+Undo, safety boundary refusal).
     pub toast: Option<GraphToast>,
@@ -2922,6 +2924,7 @@ fn compute_live_node_ids(project: &Project, audience: &LiveAudienceSummary) -> B
     }
     for node in &project.graph.nodes {
         if ((audience.talk_live && node.kind == "core.talk_ai")
+            || (audience.avatar_link_live && node.kind == "core.avatar_link" && node.consent_confirmed())
             || (audience.mic_live && node.kind == "core.mic")
             || (audience.translation_live && node.kind == "core.translate"))
             && project.graph.node_is_enabled_in_graph(&node.id) {
@@ -4014,6 +4017,24 @@ pub(crate) mod tests {
         let mut cut = project(WorkflowTemplate::CaptionOnly, &[]);
         cut.graph.edges.retain(|edge| edge.from[0] != "tpl.mic");
         assert_eq!(recorded_inputs(&cut), []);
+    }
+
+    #[test]
+    fn avatar_link_needs_consent_and_no_wire_to_show_as_running() {
+        let mut project = sample_projects().default;
+        let id = project.graph.add_node("core.avatar_link", [20, 30]).unwrap();
+        let audience = LiveAudienceSummary { avatar_link_live: true, ..Default::default() };
+        assert!(audience.any_live());
+        assert!(compute_live_node_ids(&project, &audience).is_empty());
+        let pending = catalog::PendingConsent {
+            node_id: id.clone(), node_kind: "core.avatar_link".into(),
+            node_name: String::new(), plan_name: String::new(), route: None,
+            plugin: None, checks: vec![true; 2],
+        };
+        assert!(pending.approve(&mut project).unwrap());
+        assert!(!project.graph.node_has_missing_input(&id));
+        assert_eq!(compute_live_node_ids(&project, &audience), BTreeSet::from([id]));
+        assert!(compute_live_node_ids(&project, &LiveAudienceSummary::default()).is_empty());
     }
 
     #[test]

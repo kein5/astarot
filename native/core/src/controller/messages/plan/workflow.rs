@@ -515,9 +515,6 @@ impl Core {
         if current() {
             self.stop_talk_proxy();
         }
-        if current() {
-            self.stop_avatar_link();
-        }
         let connections = current() && self.disconnect_workflow_clients(&current);
         let translation = if current() {
             self.unload_workflow_translation(&current)
