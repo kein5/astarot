@@ -61,6 +61,7 @@ pub mod tab_stops;
 pub mod talk_ai_page;
 pub mod telemetry;
 pub mod transcription_page;
+mod glossary;
 pub mod translation_page;
 pub mod tts_page;
 pub mod updater_page;
