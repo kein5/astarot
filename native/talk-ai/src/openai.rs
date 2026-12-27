@@ -527,6 +527,34 @@ mod tests {
     }
 
     #[test]
+    fn error_code_enforces_empty_and_64_byte_boundaries() {
+        let len64 = "a0_.-12345678901234567890123456789012345678901234567890123456789";
+        let len65 = "a0_.-123456789012345678901234567890123456789012345678901234567890";
+        assert_eq!(len64.len(), 64);
+        assert_eq!(len65.len(), 65);
+        assert_eq!(
+            parse(&format!(r#"{{"type":"error","error":{{"code":"{len64}"}}}}"#)),
+            Ok(ServerEvent::Error { code: Some(len64.into()) })
+        );
+        assert_eq!(
+            parse(&format!(r#"{{"type":"error","error":{{"code":"{len65}"}}}}"#)),
+            Ok(ServerEvent::Error { code: None })
+        );
+        assert_eq!(parse(r#"{"type":"error","error":{"code":""}}"#), Ok(ServerEvent::Error { code: None }));
+    }
+
+    #[test]
+    fn session_update_and_image_include_protocol_fields() {
+        let update = session_update(&SessionSettings { instructions: "Be brief.".into(), voice: None, turns: Turns::server_vad() });
+        assert_eq!(update["session"]["instructions"], "Be brief.");
+        let td = &update["session"]["audio"]["input"]["turn_detection"];
+        assert_eq!(td["threshold"], 0.5);
+        assert_eq!(td["prefix_padding_ms"], 300);
+        let picture = image("img_1", &[0xff, 0xd8]);
+        assert_eq!(picture["item"]["type"], "message");
+    }
+
+    #[test]
     fn broken_events_are_refused_by_kind() {
         assert_eq!(parse("not json"), Err(ParseError::NotJson));
         assert_eq!(parse(r#"{"no":"type"}"#), Err(ParseError::NoType));
