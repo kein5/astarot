@@ -361,6 +361,16 @@ impl SharedState {
         }
     }
 
+    fn cancel_pending_outputs(&mut self) {
+        self.tts_request_seq += 1;
+        self.pending_tts_request = None;
+        self.snapshot.tts_pending_target = None;
+        self.snapshot.tts_server_starting = false;
+        self.translation_request_seq += 1;
+        self.pending_translation_request = None;
+        self.snapshot.translation_pending_target = None;
+    }
+
     fn compose(&self, normal: String) -> String {
         if self.stream_text.is_empty() {
             normal
@@ -1480,16 +1490,22 @@ impl RealtimeController {
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.take_down_others(&self.caption_overlay, |_| true);
-            guard.tts_request_seq += 1;
-            guard.pending_tts_request = None;
-            guard.snapshot.tts_pending_target = None;
-            guard.snapshot.tts_server_starting = false;
-            guard.translation_request_seq += 1;
-            guard.pending_translation_request = None;
-            guard.snapshot.translation_pending_target = None;
+            guard.cancel_pending_outputs();
         }
         self.stop_mic_pipeline();
         Some(stop)
+    }
+
+    pub(crate) fn stop_recognition_translation_tts(&self) -> crate::core_link::project::ProjectStop {
+        let _hold = self.hold_stops();
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.pending_start = false;
+            guard.cancel_pending_outputs();
+        }
+        let stop = self.link.stop_recognition_translation_tts();
+        self.stop_mic_pipeline();
+        stop
     }
 
     /// No stop begins while this is held. For a check of the epoch and the start that relies on

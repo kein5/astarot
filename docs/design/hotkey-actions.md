@@ -2,7 +2,13 @@
 
 [日本語版](#言語切り替えと一括停止と長押しのホットキー日本語版)
 
-A design for CPUI, written on 2026-12-13. The points at the end were decided on the same day. None of the four actions is in the app yet, and [#2592](https://github.com/kein5/astarot/issues/2592) tracks building them. Start with the language controls already on the panel. Add group stop and hold to speak once the app can confirm that input has stopped.
+A design for CPUI, written on 2026-12-13. The points at the end were decided on the same day. At that point none of the four actions was in the app. [#2592](https://github.com/kein5/astarot/issues/2592) tracks building them. Start with the language controls already on the panel. Add group stop and hold to speak once the app can confirm that input has stopped.
+
+## Workflow scope for 0.11.0
+
+With the built-in workflow or none running, both language keys act on the preset selected in Settings. A saved workflow keeps its own languages and may use different presets at different translation nodes. As in the VR settings, refuse both keys while it runs and explain why. Choosing a node by screen focus would change the meaning of a global key when the window is hidden.
+
+Group stop turns off the four features of the current session. Leave the workflow applied, its graph intact and its other features running. A desktop that reports only presses cannot offer hold to speak. Show the saved key and the reason, and leave it unregistered until the release and cancellation checks below pass.
 
 ## What appears in Settings → Hotkeys
 
@@ -45,7 +51,13 @@ A design for CPUI, written on 2026-12-13. The points at the end were decided on 
 
 # 言語切り替えと一括停止と長押しのホットキー（日本語版）
 
-2026年12月13日に書いたCPUI向けの設計です。末尾の判断は同じ日に決まりました。4つの操作はまだアプリに入っておらず、実装は[#2592](https://github.com/kein5/astarot/issues/2592)で追っています。まずコントロールパネルの言語操作をキーから使えるようにし、一括停止と長押しは停止を確かめられるようになってから加えます。
+2026年12月13日に書いたCPUI向けの設計です。末尾の判断は同じ日に決まりました。当時は4つとも未実装でした。実装は[#2592](https://github.com/kein5/astarot/issues/2592)で追っています。まずコントロールパネルの言語操作をキーから使えるようにし、一括停止と長押しは停止を確かめられるようになってから加えます。
+
+## 0.11.0で操作するワークフロー
+
+既定のワークフローを使っているときと何も実行していないときは、設定で選んだ言語プリセットを操作する。保存したワークフローでは翻訳ノードごとに異なるプリセットを使える。実行中はVRの設定と同じく言語のキーを2つとも受け付けず、理由を表示する。画面で選んだノードを対象にすると、ウィンドウを隠したときに操作先が分からなくなるためだ。
+
+一括停止は実行中の4機能をオフにする。ワークフローの適用状態とグラフはそのままにし、ほかの機能は止めない。キーを押したことしか分からない環境では長押しを使えない。保存したキーと理由を表示し、以下の解除と取り消しの試験に通るまで登録しない。
 
 ## 設定の「ホットキー」に加える操作
 

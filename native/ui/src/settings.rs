@@ -213,6 +213,8 @@ pub struct SettingsApp {
     /// The visibility hotkey: what it asked for and has not happened yet.
     visibility_hotkey: crate::hotkey_state::VisibilityToggle,
     /// What the translation and reading-aloud hotkeys last asked for, until the core answers.
+    language_hotkey: crate::core_link::RequestSlot,
+    group_stop: Option<(crate::core_link::project::ProjectStop, Instant)>,
     translation_hotkey: crate::hotkey_state::PendingSwitch,
     tts_hotkey: crate::hotkey_state::PendingSwitch,
     /// What the main window opens with, kept to open it again after it closed to the tray.
@@ -596,6 +598,8 @@ impl SettingsApp {
             appearance_initialized: false,
             commands_waker_set: false,
             visibility_hotkey: Default::default(),
+            language_hotkey: Default::default(),
+            group_stop: None,
             translation_hotkey: Default::default(),
             tts_hotkey: Default::default(),
             main_window_options: None,
@@ -2969,6 +2973,7 @@ impl SettingsApp {
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.poll_hotkey_actions(link);
         self.phrase_sender.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);

@@ -3187,6 +3187,7 @@ mod tests {
         // Three slots each, as a tab's target languages have them.
         let slots = |slots: Value| TargetLanguages::from_stored(&json!({ "1": slots })).tab("1").clone();
         Snapshot {
+            language_revision: 0,
             delivery_epoch: 0,
             partial_log_epoch: Some(0),
             tab: "1".into(),

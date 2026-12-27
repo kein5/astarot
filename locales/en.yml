@@ -1172,6 +1172,19 @@ config_page:
         # Talk AI's hotkeys (#1501): none starts a conversation, which always asks for consent first.
         error_in_use: "The hotkey ({{hotkey}}) for \"{{action_name}}\" cannot be registered because it is already in use elsewhere."
         error_failed_to_register_at_launch: "The hotkey ({{hotkey}}) for \"{{action_name}}\" is unavailable because it is in use by another application."
+        swap_translation_languages:
+            label: "Swap my language and the first target"
+        next_language_preset:
+            label: "Next language preset and translator"
+        stop_recognition_translation_tts:
+            label: "Stop mic input, listening, translation and speech"
+        hold_mic_input:
+            label: "Recognize speech while holding the keys"
+        hold_unavailable: "This desktop cannot verify that the keys stayed down."
+        workflow_fixed: "The running workflow keeps its own language presets."
+        language_refused: "The translator is unavailable or does not support all the languages. No preset changed."
+        stop_unconfirmed: "Could not confirm that mic input, listening, translation and speech stopped."
+        group_stopped: "Listening stopped. A proxy conversation may end. Voice conversion and Talk AI can still use the microphone."
         toggle_vrct_visibility:
             label: "Toggle ASTAROT visibility"
         toggle_translation:

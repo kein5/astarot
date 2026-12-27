@@ -680,6 +680,7 @@ pub(crate) struct Messages {
     pub(super) receivers: Mutex<Vec<&'static str>>,
     hooks: RwLock<MessageHooks>,
     log: Mutex<ConversationLog>,
+    language_revision: AtomicU64,
     manual_chat: AtomicU64,
     admitted: AtomicU64,
     chatbox: Mutex<ChatboxOrder>,
@@ -697,6 +698,7 @@ pub(crate) struct Messages {
 /// its translation, its outputs and, for a realtime final, its caption rows all use them.
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshot {
+    pub(crate) language_revision: u64,
     pub(crate) delivery_epoch: u64,
     /// Only partials require the same enabled log and an open route at admission.
     pub(crate) partial_log_epoch: Option<u64>,
@@ -741,6 +743,7 @@ impl Snapshot {
             if spec.format == "SEND" { keys::SEND_MESSAGE_FORMAT_PARTS } else { keys::RECEIVED_MESSAGE_FORMAT_PARTS };
         Snapshot {
             source_language,
+            language_revision: core.messages.language_revision.load(Ordering::Acquire),
             delivery_epoch,
             partial_log_epoch: partial_log_epoch.filter(|_| {
                 spec.caption_route().is_none_or(|route| routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG)
@@ -877,6 +880,22 @@ impl Core {
     #[cfg(test)]
     pub(super) fn received_by(&self, receiver: &'static str) {
         self.messages.receivers.lock().unwrap().push(receiver);
+    }
+
+    /// Cut off recognition and translation before the per-switch stop requests
+    /// wait behind starts. Keep independent chat and OCR inputs available.
+    pub fn begin_recognition_translation_stop(&self) {
+        use super::audio_devices::Source;
+        for source in [Source::Mic, Source::Speaker] {
+            self.transcription().revoke(source);
+        }
+        let _ = self.config().write(keys::ENABLE_TRANSLATION, false);
+        self.invalidate_language_results();
+    }
+
+    /// Discard earlier admissions without stopping workflow files or plugins.
+    pub(super) fn invalidate_language_results(&self) {
+        self.messages.language_revision.fetch_add(1, Ordering::AcqRel);
     }
 
     fn messages(&self) -> &Messages {
@@ -1159,7 +1178,10 @@ impl Core {
         let voice_generation = voice_generation.or_else(|| self.voice_generation());
         let owner = Arc::clone(self);
         let epoch = snapshot.delivery_epoch;
-        let session_current = move || current() && owner.delivery.current(epoch);
+        let follows_language = snapshot.translation_enabled || matches!(spec.kind, "mic" | "speaker");
+        let revision = snapshot.language_revision;
+        let session_current = move || current() && owner.delivery.current(epoch)
+            && (!follows_language || owner.messages.language_revision.load(Ordering::Acquire) == revision);
         let (output, valid) = match output {
             Some(output) => (Some(output.send), Some(output.valid)),
             None => (None, None),
@@ -1333,6 +1355,7 @@ impl Core {
         let mut outcomes: Vec<super::translation::Translated> = Vec::new();
         let mut translate_ms = 0;
         if translate && !pre_translate_failed {
+            if !current() { return None }
             let translate_started = Instant::now();
             let input_for_translate = translate_input.as_deref().unwrap_or(message);
             let result = self.translate_message(spec, &snapshot, input_for_translate, voices);

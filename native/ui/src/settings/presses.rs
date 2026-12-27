@@ -4,9 +4,9 @@ use super::*;
 use crate::realtime::CaptureHold;
 
 impl SettingsApp {
-    /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
+    /// The hotkey actions (the names in both hotkey tables) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 14] = crate::hotkeys_page::SERVED;
+    pub const SERVED_HOTKEYS: [&'static str; 17] = crate::hotkeys_page::SERVED;
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     pub(super) fn press_hotkey(&mut self, action: &str) -> CommandEffect {
@@ -23,6 +23,19 @@ impl SettingsApp {
                 VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
                 VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
             },
+            "swap_translation_languages" | "next_language_preset" => {
+                if let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready())
+                    && !self.language_hotkey.is_pending()
+                {
+                    let tab = self.config.read_json(keys::SELECTED_TAB_NO);
+                    self.language_hotkey.send(link, &format!("/run/{action}"), Some(&tab));
+                }
+                CommandEffect::None
+            }
+            "stop_recognition_translation_tts" => {
+                self.stop_recognition_translation_tts();
+                CommandEffect::None
+            }
             // The core answers a switch a moment later: a press in between starts from what
             // the press before it asked for, so two presses flip the switch twice.
             "toggle_translation" => {
@@ -81,6 +94,65 @@ impl SettingsApp {
             // An action this screen does not serve is never bound; one that arrives anyway does
             // nothing.
             _ => CommandEffect::None,
+        }
+    }
+
+    fn hotkey_notice(&mut self, key: &str, text: String, success: bool) {
+        self.notices.add(Notice {
+            tone: if success { NoticeTone::Info } else { NoticeTone::Warning },
+            text, key: key.into(), sticky: false, replaces: None,
+        });
+    }
+
+    fn stop_recognition_translation_tts(&mut self) {
+        use crate::core_link::project::ProjectStop;
+        use astarot_i18n::keys::config_page::hotkeys;
+        let now = Instant::now();
+        let affected = [Feature::MicInput, Feature::Listening, Feature::Translation, Feature::Tts];
+        if let Some(starts) = &mut self.input_starts {
+            starts.inputs.retain(|feature| !affected.contains(feature));
+        }
+        for feature in affected {
+            self.switches.forget_queued(feature);
+            self.switches.note_asked(feature, false, now);
+        }
+        self.translation_hotkey.ask(false, now);
+        self.tts_hotkey.ask(false, now);
+        let Some(controller) = &self.realtime else {
+            self.hotkey_notice("group_stop", hotkeys::STOP_UNCONFIRMED.to_string(), false);
+            return;
+        };
+        let stop = controller.stop_recognition_translation_tts();
+        self.group_stop = Some((stop, now + ProjectStop::TIMEOUT));
+    }
+
+    pub(super) fn poll_hotkey_actions(&mut self, link: &CoreLink) {
+        use crate::core_link::project::StopProgress;
+        use astarot_i18n::keys::config_page::hotkeys;
+        if let Some(reply) = self.language_hotkey.poll(link) {
+            let (text, success) = match reply.outcome {
+                Ok(value) if value["fixed"] == true => (hotkeys::WORKFLOW_FIXED.to_string(), false),
+                Ok(value) => match (value["tab"].as_str(), value["languages"].as_str(), value["engine"].as_str()) {
+                    (Some(tab), Some(languages), Some(engine)) => {
+                        let pair = crate::language_names::preset(languages);
+                        let name = crate::language_settings::engine_label(engine);
+                        (format!("{tab} · {pair} · {name}"), true)
+                    }
+                    _ => (hotkeys::LANGUAGE_REFUSED.to_string(), false),
+                },
+                _ => (hotkeys::LANGUAGE_REFUSED.to_string(), false),
+            };
+            if success { self.languages.refresh(); }
+            self.hotkey_notice("language_hotkey", text, success);
+        }
+        if let Some((stop, deadline)) = &mut self.group_stop {
+            let mic = self.realtime.as_ref().is_some_and(|controller| controller.mic_stopped());
+            let progress = stop.poll_group(link, *deadline, mic);
+            if progress == StopProgress::Waiting { return }
+            self.group_stop = None;
+            let success = matches!(progress, StopProgress::Confirmed(_));
+            let text = if success { hotkeys::GROUP_STOPPED } else { hotkeys::STOP_UNCONFIRMED };
+            self.hotkey_notice("group_stop", text.to_string(), success);
         }
     }
 

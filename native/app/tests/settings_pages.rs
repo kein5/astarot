@@ -2008,7 +2008,7 @@ fn press_keys(stage: &mut Stage<Host>, key: impl Into<cpui::KeyCode>, ctrl: bool
 }
 
 fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
-    stage.app.config().hotkeys().hotkeys[action].clone()
+    stage.app.config().hotkey_bindings()[action].clone()
 }
 
 /// Presses, with the keyboard, a button that goes away with what it removes, and waits until it
@@ -4148,4 +4148,24 @@ fn lan_remote_settings_show_plaintext_warning_and_optional_auth_without_auto_pro
     assert!(!check_btn.is_disabled(), "Keyless LAN OpenAI-compatible Connection check button must be enabled");
 
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+
+#[test]
+fn extra_hotkeys_register_on_leave_and_never_turn_a_hold_into_a_toggle() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    stage.click(Role::Button, "More settings");
+    assert!(stage.find(Role::Button, "Recognize speech while holding the keys: Not set").unwrap().is_disabled());
+    stage.click(Role::Button, "Next language preset and translator: Not set");
+    press_keys(&mut stage, cpui::Key::F7, false, false, false);
+    stage.frames_until("the new table saves the key", |stage| saved_hotkey(stage, "next_language_preset") == serde_json::json!(["F7"]));
+    assert!(stage.app.config().hotkeys().hotkeys.get("next_language_preset").is_none());
+    stage.app.keys.forget();
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the preset has its own binding", |stage| {
+        stage.app.keys.calls().contains(&"register next_language_preset F7".to_owned())
+    });
 }

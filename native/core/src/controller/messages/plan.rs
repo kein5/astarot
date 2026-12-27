@@ -1766,6 +1766,25 @@ mod tests {
     }
 
     #[test]
+    fn language_hotkeys_do_not_retarget_the_nodes_of_a_saved_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut project = approved(&core, "conversation");
+        let receive = project.graph.nodes.iter_mut().find(|node| node.id == "tx.receive").unwrap();
+        assert!(receive.set_own(&node_values::NodeValue::Languages("2".into())));
+        let saved = core.save_project(project).unwrap();
+        assert!(core.select_project(saved, core.delivery_epoch()));
+        let before = core.config().delivery_settings();
+        for next in [true, false] {
+            let reply = crate::controller::languages::language_hotkey(&core, next, &json!("1"));
+            assert_eq!(reply.result["fixed"], true);
+            assert_eq!(core.delivery_inputs(TextSource::Mic).tab, "1");
+            assert_eq!(core.delivery_inputs(TextSource::Speaker).tab, "2");
+            assert_eq!(core.config().delivery_settings(), before);
+        }
+    }
+
+    #[test]
     fn the_captions_take_what_the_running_workflow_leads_there() {
         use free_graph::WorkflowTemplate;
         let dir = tempfile::tempdir().unwrap();

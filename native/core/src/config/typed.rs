@@ -253,6 +253,16 @@ fn stored<T: SettingValue>(values: &Map<String, Value>, setting: Setting<T>) -> 
 }
 
 impl Config {
+    /// Only known extra actions participate in registration and conflict checks.
+    pub fn hotkey_bindings(&self) -> Value {
+        let saved = self.hotkeys();
+        let mut bindings = saved.hotkeys;
+        for id in super::schema::EXTRA_HOTKEYS {
+            bindings[id] = saved.extra[id].clone();
+        }
+        bindings
+    }
+
     /// Capture only the graph settings, under one lock. Never copy credentials or devices.
     pub(crate) fn delivery_settings(&self) -> (RouteSwitches, String, YourLanguages, TargetLanguages, TabEngines) {
         let state = self.state.lock().unwrap();
@@ -401,6 +411,7 @@ groups! {
     Saved HotkeyConfig, fn hotkeys {
         /// Each action's key combination, or `null`.
         hotkeys: Value = HOTKEYS,
+        extra: Value = HOTKEYS_EXTRA,
         /// CPUI has offered its default once, even if another action already had the keys.
         quick_chat_hotkey_migrated: bool = QUICK_CHAT_HOTKEY_MIGRATED,
         /// `{slot: {"text": phrase}}` for the eight slots (#445).

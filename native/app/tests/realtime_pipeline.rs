@@ -1782,6 +1782,15 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
 
 #[test]
 fn stop_cancels_inflight_speechcpp_start_without_error() {
+    cancel_inflight_start(false);
+}
+
+#[test]
+fn group_hotkey_cancels_inflight_speechcpp_start_without_error() {
+    cancel_inflight_start(true);
+}
+
+fn cancel_inflight_start(group: bool) {
     let dir = tempfile::tempdir().expect("tempdir");
 
     // Hold `GET /v1/models` inside `prepare_realtime` (which holds `/lock/set/transcription_send`)
@@ -1895,7 +1904,19 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
     // keeping the `/v1/models` HTTP response held: immediate `/run/stop_realtime_asr` must cancel
     // the probe and allow the queued Stop request to settle cleanly to `Stopped` before the
     // server ever responds.
-    realtime.stop_mic_pipeline();
+    let mut app = SettingsApp::new(realtime.config(), Platform::noop("test", true), FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    if group {
+        let epoch = realtime.backend().core().delivery_epoch();
+        for _ in 0..2 {
+            app.apply_command(astarot_platform::AppCommand::Hotkey(astarot_platform::HotkeyId("stop_recognition_translation_tts".into())));
+        }
+        assert_eq!(epoch, realtime.backend().core().delivery_epoch());
+    } else {
+        realtime.stop_mic_pipeline();
+    }
 
     wait_until_dbg(
         Duration::from_secs(2),
