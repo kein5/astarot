@@ -257,4 +257,82 @@ mod tests {
         assert_eq!(quote_redirect("https://h/日本"), None);
         assert_eq!(quote("dir/rec file.onnx", "/"), "dir/rec%20file.onnx");
     }
+
+    #[test]
+    fn quote_and_quote_redirect_cover_boundaries_and_safe_chars() {
+        assert_eq!(quote_redirect(""), Some(String::new()));
+        assert_eq!(quote_redirect("https://h/\u{00ff}"), Some("https://h/%FF".to_string()));
+        assert_eq!(quote_redirect("https://h/\u{0100}"), None);
+        assert_eq!(quote_redirect("https://h/%20"), Some("https://h/%20".to_string()));
+        assert_eq!(quote("a_b-c.d~e/f", ""), "a_b-c.d~e%2Ff");
+        assert_eq!(quote("a:b/c?d", ":/"), "a:b/c%3Fd");
+        assert_eq!(quote("あ", "あ"), "%E3%81%82");
+    }
+
+    #[test]
+    fn remove_dot_segments_keeps_trailing_and_empty_segments() {
+        assert_eq!(remove_dot_segments("/a/b/."), "/a/b/");
+        assert_eq!(remove_dot_segments("/a/b/.."), "/a/");
+        assert_eq!(remove_dot_segments("/../a"), "/a");
+        assert_eq!(remove_dot_segments("/."), "/");
+        assert_eq!(remove_dot_segments("/a//b/./c"), "/a//b/c");
+        assert_eq!(remove_dot_segments("/a/.../b/%2e/./c"), "/a/.../b/%2e/c");
+    }
+
+    #[test]
+    fn urlsplit_handles_schemes_delimiters_and_user_host_parts() {
+        let plus = urlsplit("git+https://h\t.\rco/a\tb\rc").unwrap();
+        assert_eq!((plus.scheme.as_str(), plus.netloc.as_str(), plus.path.as_str()), ("git+https", "h.co", "/abc"));
+        assert_eq!(urlsplit("a-b.c+1://h/p").unwrap().scheme, "a-b.c+1");
+        let digit = urlsplit("1http://h/p").unwrap();
+        assert_eq!((digit.scheme.as_str(), digit.path.as_str()), ("", "1http://h/p"));
+
+        let q = urlsplit("https://example.com?a=1").unwrap();
+        assert_eq!((q.netloc.as_str(), q.path.as_str(), q.query.as_str()), ("example.com", "", "a=1"));
+        let f = urlsplit("https://example.com#frag").unwrap();
+        assert_eq!((f.netloc.as_str(), f.path.as_str(), f.fragment.as_str()), ("example.com", "", "frag"));
+        assert_eq!(urlsplit("http://::1]/v1"), Err(BadUrl));
+
+        assert_eq!(urlsplit("https://h:0/").unwrap().port(), Ok(Some(0)));
+        assert_eq!(urlsplit("https://h:65535/").unwrap().port(), Ok(Some(65535)));
+        assert_eq!(urlsplit("https://h:65536/").unwrap().port(), Err(BadPort));
+        assert_eq!(urlsplit("https://h:+80/").unwrap().port(), Err(BadPort));
+        assert_eq!(urlsplit("https://h:８０/").unwrap().port(), Err(BadPort));
+
+        let multi_at = urlsplit("https://u@1:p@example.com:8443/p").unwrap();
+        assert_eq!(multi_at.hostinfo(), "example.com:8443");
+        assert_eq!((multi_at.username(), multi_at.password()), (Some("u@1"), Some("p")));
+        assert_eq!((multi_at.hostname().as_deref(), multi_at.port()), (Some("example.com"), Ok(Some(8443))));
+        let multi_colon = urlsplit("https://u:p:q@example.com/").unwrap();
+        assert_eq!((multi_colon.username(), multi_colon.password()), (Some("u"), Some("p:q")));
+        assert_eq!(urlsplit("http://[::1]junk/").unwrap().port(), Ok(None));
+        assert_eq!(urlsplit("http://[::1]:80:90/").unwrap().port(), Err(BadPort));
+
+        let empty_pw = urlsplit("https://user:@example.com/").unwrap();
+        assert_eq!((empty_pw.username(), empty_pw.password()), (Some("user"), Some("")));
+        let both_empty = urlsplit("https://:@example.com/").unwrap();
+        assert_eq!((both_empty.username(), both_empty.password()), (Some(""), Some("")));
+        let no_user = urlsplit("https://example.com/").unwrap();
+        assert_eq!((no_user.username(), no_user.password()), (None, None));
+    }
+
+    #[test]
+    fn selector_unsplit_and_urljoin_cover_empty_parts() {
+        assert_eq!(urlsplit("https://h").unwrap().selector(), "/");
+        assert_eq!(urlsplit("https://h?k=v#f").unwrap().selector(), "/?k=v");
+        assert_eq!(urlsplit("https://h/p?k=v#f").unwrap().selector(), "/p?k=v");
+
+        assert_eq!(urlsplit("//cdn.example.com/p?q=1#f").unwrap().unsplit(), "//cdn.example.com/p?q=1#f");
+        assert_eq!(urlsplit("/a/b?q=1#f").unwrap().unsplit(), "/a/b?q=1#f");
+        assert_eq!(urlsplit("https:///p").unwrap().unsplit(), "https:///p");
+        assert_eq!(urlsplit("mailto:user@example.com").unwrap().unsplit(), "mailto:user@example.com");
+
+        assert_eq!(urljoin("https://h/a/b?x=1#old", "").unwrap(), "https://h/a/b?x=1#old");
+        assert_eq!(urljoin("https://h/a/b?x=1#old", "#new").unwrap(), "https://h/a/b?x=1#new");
+        assert_eq!(urljoin("https://h/a/b?x=1#old", "?y=2").unwrap(), "https://h/a/b?y=2");
+        assert_eq!(urljoin("https://h", "file.bin").unwrap(), "https://h/file.bin");
+        assert_eq!(urljoin("https://h/a/b", "http://other/x").unwrap(), "http://other/x");
+        assert_eq!(urljoin("https://h/a", "//cdn.h/x/../y").unwrap(), "https://cdn.h/y");
+        assert_eq!(urljoin("https://h/a", "https://[::1/x"), Err(BadUrl));
+    }
 }

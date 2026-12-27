@@ -18,7 +18,7 @@ fn fake(mode: &str) -> PathBuf {
     static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
-        for mode in ["ok", "sleep", "invalid", "fail", "stubborn"] {
+        for mode in ["ok", "sleep", "invalid", "truncated", "fail", "stubborn"] {
             std::fs::copy(env!("CARGO_BIN_EXE_fake-speech-devices"), path_of(dir.path(), mode)).unwrap();
         }
         dir
@@ -75,7 +75,7 @@ fn refresh_is_async_fixed_command_and_never_loads_model() {
 
 #[test]
 fn bad_or_stalled_probe_is_not_cpu_only_or_ready() {
-    for (mode, error, timeout) in [("sleep", "hardware_timeout", 100), ("invalid", "hardware_invalid", 5000), ("fail", "hardware_failed", 5000)] {
+    for (mode, error, timeout) in [("sleep", "hardware_timeout", 100), ("invalid", "hardware_invalid", 5000), ("truncated", "hardware_invalid", 5000), ("fail", "hardware_failed", 5000)] {
         let probe = probe(fake(mode), Duration::from_millis(timeout), Arc::new(AtomicUsize::new(0)));
         probe.refresh().unwrap();
         let state = wait_done(&probe);

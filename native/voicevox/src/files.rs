@@ -72,4 +72,40 @@ mod tests {
         std::fs::remove_file(lib.join("matrix.bin")).unwrap();
         assert!(!runtime_complete(dir.path()), "a dictionary file is missing");
     }
+
+    #[test]
+    fn runtime_complete_requires_every_expected_file_and_rejects_directories() {
+        let required: Vec<&str> = [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY).collect();
+        for missing in &required {
+            let dir = tempfile::tempdir().unwrap();
+            let lib = dir.path().join(LIB);
+            std::fs::create_dir_all(&lib).unwrap();
+            for name in &required {
+                if name != missing {
+                    std::fs::write(lib.join(name), b"x").unwrap();
+                }
+            }
+            assert!(!runtime_complete(dir.path()), "{missing} is missing");
+            std::fs::create_dir(lib.join(missing)).unwrap();
+            assert!(!runtime_complete(dir.path()), "{missing} is a directory, not a file");
+        }
+    }
+
+    #[test]
+    fn library_names_match_each_platform_and_exact_filenames() {
+        assert_eq!(core_library_on(true), "voicevox_core.dll");
+        assert_eq!(core_library_on(false), "libvoicevox_core.so");
+        assert_eq!(onnxruntime_library_on(true), "voicevox_onnxruntime.dll");
+        assert_eq!(onnxruntime_library_on(false), "libvoicevox_onnxruntime.so.1.17.3");
+
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join(LIB);
+        std::fs::create_dir_all(&lib).unwrap();
+        for name in [core_library()].into_iter().chain(DICTIONARY) {
+            std::fs::write(lib.join(name), b"x").unwrap();
+        }
+        let prefix = &onnxruntime_library()[..onnxruntime_library().len() - 2];
+        std::fs::write(lib.join(prefix), b"x").unwrap();
+        assert!(!runtime_complete(dir.path()), "a prefix match must not satisfy runtime_complete");
+    }
 }

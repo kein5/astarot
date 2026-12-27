@@ -219,12 +219,8 @@ fn stopped() -> RuntimeStatus {
 
 /// A region as the settings hold it (`{"x", "y", "width", "height"}`, numbers after their
 /// check); anything else reads the whole view, as `normalizeRegion` did.
-fn region_value(value: &Value) -> RegionValue {
-    let part = |key: &str| value.get(key).and_then(Value::as_f64);
-    match (part("x"), part("y"), part("width"), part("height")) {
-        (Some(x), Some(y), Some(w), Some(h)) => RegionValue::Values([x, y, w, h]),
-        _ => RegionValue::Invalid,
-    }
+fn region_value(region: &crate::config::CaptureRegion) -> RegionValue {
+    region.coordinates().map_or(RegionValue::Invalid, RegionValue::Values)
 }
 
 impl Core {
@@ -250,8 +246,8 @@ impl Core {
     }
 
     fn ocr_regions(&self) -> (RegionValue, RegionValue) {
-        let desktop = self.config().read(keys::OCR_CAPTURE_REGION);
-        (desktop.coordinates().map_or(RegionValue::Invalid, RegionValue::Values), region_value(&self.config().read_json(keys::OCR_VR_CAPTURE_REGION)))
+        let saved = self.config().ocr();
+        (region_value(&saved.capture_region), region_value(&saved.vr_capture_region))
     }
 
     /// Whether a line read now may still be published: true while the run of chat reading it
@@ -321,7 +317,7 @@ impl Core {
             min_confidence: saved.min_confidence,
             min_text_length: saved.bubble_min_text_length,
             model_root: Some(self.ocr_model_root().to_string_lossy().into_owned()),
-            region: saved.capture_region.coordinates().map_or(RegionValue::Invalid, RegionValue::Values),
+            region: region_value(&saved.capture_region),
             chatbox_filter: saved.chatbox_filter,
         };
         let weak = Arc::downgrade(self);
@@ -624,14 +620,15 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::region_value;
+    use crate::config::{CaptureRegion, SettingValue};
     use astarot_ocr_runtime::detection::RegionValue;
     use serde_json::json;
 
     #[test]
     fn regions_are_read_from_the_settings_shape() {
         // A saved region passed its check (`ocr_region`), which takes numbers only.
-        assert_eq!(region_value(&json!({ "x": 0.1, "y": 0, "width": 0.5, "height": 1 })), RegionValue::Values([0.1, 0.0, 0.5, 1.0]));
-        assert_eq!(region_value(&json!({ "x": 0.1 })), RegionValue::Invalid);
-        assert_eq!(region_value(&json!([0, 0, 1, 1])), RegionValue::Invalid);
+        assert_eq!(region_value(&CaptureRegion::from_stored(&json!({ "x": 0.1, "y": 0, "width": 0.5, "height": 1 }))), RegionValue::Values([0.1, 0.0, 0.5, 1.0]));
+        assert_eq!(region_value(&CaptureRegion::from_stored(&json!({ "x": 0.1 }))), RegionValue::Invalid);
+        assert_eq!(region_value(&CaptureRegion::from_stored(&json!([0, 0, 1, 1]))), RegionValue::Invalid);
     }
 }
