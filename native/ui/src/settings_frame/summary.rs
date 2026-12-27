@@ -114,7 +114,7 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
         PageId::SavedPhrases => {
             let saved = config.read(keys::SAVED_PHRASES);
             let slots = saved_phrases_page::SLOTS;
-            let written = slots.iter().filter(|slot| saved[**slot]["text"].as_str().is_some_and(|words| !words.trim().is_empty())).count();
+            let written = slots.iter().filter(|slot| saved.get(slot).is_some_and(|phrase| !phrase.text.trim().is_empty())).count();
             tr!(text::PHRASES, count = written, all = slots.len()).to_string()
         }
         PageId::Device => {

@@ -257,21 +257,17 @@ impl NodeConfigSummary {
         let quick_chat_hotkey = hotkeys
             .hotkeys
             .get("open_quick_chat")
-            .and_then(|val| {
-                if let Some(arr) = val.as_array() {
-                    let parts: Vec<&str> = arr
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect();
+            .and_then(|entry| match entry {
+                crate::config::HotkeyEntry::Keys(keys) => {
+                    let parts: Vec<&str> = keys.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
                     (!parts.is_empty()).then(|| parts.join("+"))
-                } else {
-                    val.as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
                 }
+                crate::config::HotkeyEntry::Other(val) => val
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                crate::config::HotkeyEntry::Unbound => None,
             });
 
         let builtin_total = astarot_transcription::speechcpp::vrchat_terms().len();

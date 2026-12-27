@@ -311,7 +311,7 @@ fn cpui_defers_quick_chat_while_preserving_newer_hotkeys() {
         let run = Run::start(settings);
         run.ready();
         let live = run.link.backend().core().config().hotkeys();
-        assert_eq!(live.hotkeys.get("open_quick_chat"), Some(&Value::Null));
+        assert_eq!(live.hotkeys.get("open_quick_chat"), Some(&astarot_core::config::HotkeyEntry::Unbound));
         assert!(!live.quick_chat_hotkey_migrated);
         assert!(run.link.shutdown(TIMEOUT));
         settings = run.saved();
@@ -342,7 +342,7 @@ fn cpui_defers_quick_chat_while_preserving_a_newer_marker() {
         let run = Run::start(settings);
         run.ready();
         let live = run.link.backend().core().config().hotkeys();
-        assert_eq!(live.hotkeys["open_quick_chat"], Value::Null);
+        assert_eq!(live.hotkeys.get("open_quick_chat"), Some(&astarot_core::config::HotkeyEntry::Unbound));
         assert!(!live.quick_chat_hotkey_migrated);
         assert!(run.link.shutdown(TIMEOUT));
         settings = run.saved();
@@ -371,7 +371,7 @@ fn cpui_keeps_quick_chat_cleared_after_editing_a_newer_hotkey_table() {
     assert!(run.link.shutdown(TIMEOUT));
     let again = Run::start(run.saved());
     again.ready();
-    assert_eq!(again.link.backend().core().config().hotkeys().hotkeys["open_quick_chat"], Value::Null);
+    assert_eq!(again.link.backend().core().config().hotkeys().hotkeys.get("open_quick_chat"), Some(&astarot_core::config::HotkeyEntry::Unbound));
     assert!(again.link.shutdown(TIMEOUT));
 }
 

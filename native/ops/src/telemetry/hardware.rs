@@ -375,4 +375,95 @@ mod tests {
         assert_eq!(ascii_text("日本", 64), "");
         assert_eq!(ascii_text(&format!("{} y", "x".repeat(63)), 64), "x".repeat(63));
     }
+
+    #[test]
+    fn memory_step_handles_midpoints_unsigned_range_and_common_steps() {
+        assert_eq!(memory_step(0), 1);
+        assert_eq!(memory_step(3 * (GIB / 2)), 1);
+        assert_eq!(memory_step(3 * (GIB / 2) + 1), 2);
+        assert_eq!(memory_step(u64::MAX), 1024);
+        for step in [6u64, 48, 192, 768] {
+            assert_eq!(memory_step(step * GIB), step, "{step}");
+        }
+    }
+
+    #[test]
+    fn plain_version_enforces_length_and_character_rules() {
+        assert!(!plain_version(""));
+        assert!(plain_version("1"));
+        assert!(plain_version(&"1".repeat(32)));
+        assert!(!plain_version(&"1".repeat(33)));
+        assert!(plain_version("A9._+-z"));
+        for bad in [".1", "_1", "1/2", "1.0β"] {
+            assert!(!plain_version(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn driver_matching_breaks_ties_by_order_and_compares_char_length() {
+        let rows = [device("Vulkan0", "Wrapper (ABCD EFGH)", "gpu", Some(8 * GIB))];
+        let tied = [("ABCD", "1.0"), ("EFGH", "2.0")];
+        assert_eq!(summarize(&rows, drivers_of(&tied), None).gpus.unwrap()[0].driver.as_deref(), Some("1.0"));
+
+        let unicode_rows = [device("Vulkan0", "Wrapper (あいう / ABCD)", "gpu", Some(8 * GIB))];
+        let mixed = [("あいう", "1.0"), ("ABCD", "2.0")];
+        assert_eq!(summarize(&unicode_rows, drivers_of(&mixed), None).gpus.unwrap()[0].driver.as_deref(), Some("2.0"));
+
+        let empty_driver = [("", "9.9")];
+        assert_eq!(summarize(&rows, drivers_of(&empty_driver), None).gpus.unwrap()[0].driver, None);
+    }
+
+    #[test]
+    fn gpu_vram_uses_ties_even_and_clamps_nonzero_bytes() {
+        let rows = [
+            device("Vulkan0", "GPU A", "gpu", Some(5 * (GIB / 2))),
+            device("Vulkan1", "GPU B", "gpu", Some(7 * (GIB / 2))),
+            device("Vulkan2", "GPU C", "gpu", Some(0)),
+            device("Vulkan3", "GPU D", "gpu", Some(1)),
+        ];
+        let vrams: Vec<Option<u64>> = summarize(&rows, drivers_of(&[]), None).gpus.unwrap().into_iter().map(|g| g.vram_gb).collect();
+        assert_eq!(vrams, [Some(2), Some(4), None, Some(1)]);
+
+        let huge = [device("Vulkan0", "GPU Huge", "gpu", Some(2048 * GIB))];
+        assert_eq!(summarize(&huge, drivers_of(&[]), None).gpus.unwrap()[0].vram_gb, Some(1024));
+    }
+
+    #[test]
+    fn ascii_text_and_adapter_selection_cover_boundaries() {
+        assert_eq!(ascii_text("a\u{1f}b~c\u{7f}d", 64), "a b~cd");
+        assert_eq!(ascii_text("abc", 0), "");
+
+        let rows = [
+            device("CPU", "My CPU", "cpu", Some(16 * GIB)),
+            device("Other0", "Uppercase Kind", "GPU", Some(8 * GIB)),
+            device("Other1", "Unknown Kind", "npu", Some(8 * GIB)),
+            device("Vulkan0", "日本語", "gpu", Some(8 * GIB)),
+            device("Vulkan1", "~", "gpu", Some(8 * GIB)),
+        ];
+        let gpus = summarize(&rows, drivers_of(&[]), None).gpus.unwrap();
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].name, "~");
+    }
+
+    #[test]
+    fn linux_drivers_matches_substring_and_trims_both_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("version");
+        std::fs::write(&file, "  550.120  \n").unwrap();
+        let names = vec!["Direct3D12 (NVIDIA RTX 4070)".to_string(), "Wrapper nvidia RTX 4090".to_string()];
+        assert_eq!(linux_drivers(&names, &file).unwrap(), [("Direct3D12 (NVIDIA RTX 4070)".to_string(), "550.120".to_string()), ("Wrapper nvidia RTX 4090".to_string(), "550.120".to_string())]);
+
+        std::fs::write(&file, "   \n").unwrap();
+        assert_eq!(linux_drivers(&names[..1], &file).unwrap(), [("Direct3D12 (NVIDIA RTX 4070)".to_string(), String::new())]);
+    }
+
+    #[test]
+    fn cores_enforces_bounds_without_narrowing() {
+        assert_eq!(summarize(&[], drivers_of(&[]), Some(0)).cores, None);
+        assert_eq!(summarize(&[], drivers_of(&[]), Some(1)).cores, Some(1));
+        assert_eq!(summarize(&[], drivers_of(&[]), Some(4096)).cores, Some(4096));
+        assert_eq!(summarize(&[], drivers_of(&[]), Some(4097)).cores, None);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(summarize(&[], drivers_of(&[]), Some((1usize << 32) + 1)).cores, None);
+    }
 }

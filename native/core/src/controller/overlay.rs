@@ -671,7 +671,9 @@ impl Core {
     fn on_overlay_event(&self, event: Event) {
         match event {
             Event::Failure(reason) => {
-                self.stop_overlay();
+                // The overlay engine stops its failed session and worker before delivering
+                // `Event::Failure`; avoid `stop_overlay()` here so a stale failure event cannot
+                // cancel a fresh session started concurrently on another thread.
                 let error = ErrorReply::new(UiErrorCode::OverlayRuntimeFailed, json!({ "reason": reason }));
                 self.run(400, super::run_endpoint("message_output_error"), error.into_body());
             }

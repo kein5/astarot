@@ -31,7 +31,7 @@ pub use persistence::{
 };
 pub use bootstrap::{Theme, ThemeColors};
 pub use objects::{
-    AvatarParameters, CaptureRegion, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, SavedWindowGeometry, TranslationAffixes,
+    AvatarParameters, CaptureRegion, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, HotkeyEntry, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, SavedPhrase, SavedPhraseAudio, SavedPhrases, SavedWindowGeometry, TranslationAffixes,
 };
 pub use astarot_tts::settings::EngineVoice;
 pub use service_keys::{
