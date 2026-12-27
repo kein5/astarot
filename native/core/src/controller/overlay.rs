@@ -377,10 +377,10 @@ impl Core {
     fn enable_in_vr(&self, key: Setting<bool>) -> Reply {
         if !self.config().read(key) {
             let _ = self.config().write(key, true);
-            if !self.sync_overlay_running() || !self.config().read(key) {
-                let _ = self.config().write(key, false);
-                return error(UiErrorCode::OverlayRuntimeFailed, json!(false));
-            }
+        }
+        // An explicit enable also retries a stopped session with the same saved switches.
+        if !self.sync_overlay_running() || !self.config().read(key) {
+            return error(UiErrorCode::OverlayRuntimeFailed, json!(false));
         }
         ok(self.config().read_json(key))
     }
@@ -671,13 +671,7 @@ impl Core {
     fn on_overlay_event(&self, event: Event) {
         match event {
             Event::Failure(reason) => {
-                let config = self.config();
-                let _ = config.write(keys::OVERLAY_SMALL_LOG, false);
-                let _ = config.write(keys::OVERLAY_LARGE_LOG, false);
-                let _ = config.write(keys::VR_LAUNCHER, false);
-                if let Some(vr) = self.vr() {
-                    vr.engine.shutdown();
-                }
+                self.stop_overlay();
                 let error = ErrorReply::new(UiErrorCode::OverlayRuntimeFailed, json!({ "reason": reason }));
                 self.run(400, super::run_endpoint("message_output_error"), error.into_body());
             }

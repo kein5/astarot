@@ -104,7 +104,7 @@ codes! {
     // The full error body (`ErrorReply` in the core), in the order of
     // docs/spec/reference/error-codes.md: reply(category, severity, whether the user must act,
     // whether it is a usage event, default message).
-    OverlayRuntimeFailed = "OVERLAY_RUNTIME_FAILED" => reply(General, Error, action: true, reported: true, "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again."),
+    OverlayRuntimeFailed = "OVERLAY_RUNTIME_FAILED" => reply(General, Error, action: true, reported: true, "The VR overlay stopped. Your settings are unchanged. Check SteamVR, then turn the overlay off and back on."),
     SteamvrAutoLaunchUnavailable = "STEAMVR_AUTO_LAUNCH_UNAVAILABLE" => reply(General, Warning, action: true, reported: false, "Starting with SteamVR can be changed only while SteamVR is running, in the installed app."),
     SteamvrAutoLaunchFailed = "STEAMVR_AUTO_LAUNCH_FAILED" => reply(General, Error, action: false, reported: true, "SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now."),
     MessageOutputFailed = "MESSAGE_OUTPUT_FAILED" => reply(General, Warning, action: false, reported: true, "One message output failed; other outputs continued. Resending may duplicate delivery."),

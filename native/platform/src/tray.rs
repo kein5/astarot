@@ -140,6 +140,7 @@ pub struct TrayLabels {
     /// Stands over active resident plugin actions when present.
     pub plugin_actions: String,
     pub quit: String,
+    pub confirm_quit: String,
 }
 
 /// One line of the tray menu.
@@ -252,6 +253,7 @@ pub(crate) mod tests {
             workflow: "Workflow".into(),
             plugin_actions: "Plugin actions".into(),
             quit: "Quit".into(),
+            confirm_quit: "Confirm quit".into(),
         }
     }
 

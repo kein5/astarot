@@ -133,33 +133,23 @@ fn settings_reach_the_running_overlay() {
 }
 
 #[test]
-fn a_failure_turns_the_overlays_off_and_is_reported() {
-    // SteamVR runs but OpenVR cannot be loaded.
-    let ui = with_vr(Arc::new(NoLibrary), None);
+fn a_missing_library_stops_the_overlay_but_keeps_the_requested_switch() {
+    let ui = with_vr(Arc::new(NoLibrary), Some(json!({ "VR_LAUNCHER": false })));
     ui.ready();
-    // A switch is on until the start fails. When the failure comes first, the answer carries it and
-    // no notification follows (as in Python).
-    let fails = |switch: &str| {
-        let path = format!("/set/enable/{switch}");
-        let mark = ui.send(&path, None);
-        let answer = ui.wait_endpoint(mark, &path);
-        if answer["result"] == true {
-            let failure = ui.wait_endpoint(mark, "/run/message_output_error");
-            assert_eq!(failure["status"], 400);
-            assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
-            assert_eq!(failure["result"]["data"], json!({ "reason": "runtime" }));
-        } else {
-            assert_eq!(error_code(&answer), "OVERLAY_RUNTIME_FAILED", "{answer}");
-        }
-        wait("turned off", || ui.ok(&format!("/get/data/{switch}"), None) == false);
-    };
-    fails("overlay_small_log");
-    // The launcher needs the same library, so its switch does not stay on either.
-    fails("vr_launcher");
-    // Turning it on again tries again.
-    fails("overlay_small_log");
+    let mark = ui.send("/set/enable/overlay_small_log", None);
+    let failure = ui.wait_endpoint(mark, "/run/message_output_error");
+    assert_eq!(failure["status"], 400);
+    assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
+    assert_eq!(failure["result"]["data"], json!({ "reason": "runtime" }));
+    assert_eq!(ui.ok("/get/data/overlay_small_log", None), true);
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["OVERLAY_SMALL_LOG"], true);
+    assert_eq!(ui.saved()["VR_LAUNCHER"], false);
     ui.stop();
+}
 
+#[test]
+fn a_failed_upload_keeps_the_saved_switches_and_allows_a_retry() {
     // An upload that keeps failing after the reconnect.
     let fake = FakeVr::running();
     let ui = with_vr(Arc::new(fake.clone()), None);
@@ -172,9 +162,20 @@ fn a_failure_turns_the_overlays_off_and_is_reported() {
     assert_eq!(ui.wait_endpoint(mark, "/run/send_text_overlay")["status"], 200);
     let failure = ui.wait_endpoint(mark, "/run/message_output_error");
     assert_eq!(failure["result"]["data"], json!({ "reason": "runtime" }));
-    wait("both logs off", || {
-        ui.ok("/get/data/overlay_small_log", None) == false && ui.ok("/get/data/overlay_large_log", None) == false
-    });
+    assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
+    wait("failed session closed", || fake.with(|s| s.sessions_open) == 0);
+    for switch in ["overlay_small_log", "overlay_large_log", "vr_launcher"] {
+        assert_eq!(ui.ok(&format!("/get/data/{switch}"), None), true, "{switch}");
+    }
+
+    fake.with(|s| s.fail_raw = false);
+    assert_eq!(ui.ok("/set/enable/overlay_large_log", None), true);
+    wait("reconnected", || fake.with(|s| s.sessions_open) == 1 && fake.built());
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    for key in ["OVERLAY_SMALL_LOG", "OVERLAY_LARGE_LOG", "VR_LAUNCHER"] {
+        assert_eq!(saved[key], true, "{key}");
+    }
     ui.stop();
 }
 

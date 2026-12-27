@@ -48,6 +48,7 @@ pub fn tray_labels() -> TrayLabels {
         workflow: companion::TRAY_WORKFLOW.to_string(),
         plugin_actions: companion::TRAY_PLUGIN_ACTIONS.to_string(),
         quit: companion::MENU_QUIT.to_string(),
+        confirm_quit: companion::MENU_CONFIRM_QUIT.to_string(),
     }
 }
 

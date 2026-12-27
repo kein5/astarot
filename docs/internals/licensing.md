@@ -11,7 +11,7 @@ On 2026-10-31, `v0.1.0-beta.1` (a prerelease) was published. The Linux release p
 |---|---|---|
 | VRCT code | [LICENSE](../../LICENSE), [NOTICE](../../NOTICE.md) | Keep the MIT attribution |
 | Upstream OCR detection weights | [Model license](https://github.com/kein5/astarot/blob/250cec9681752c2f897d9a15a38e647c38561842/src-python/models/ocr/onnx/LICENSE.txt) | Excluded from the fork's artifacts. Also deleted from the repository in 0.2.0 (it remains in commits up to 0.1.0) |
-| speech.cpp | [MIT of the verified v0.20.1](https://github.com/nyosegawa/speech.cpp/blob/v0.20.1/LICENSE) | After approval on 2026-10-29, the release component with the pinned CPU/Vulkan executables and the dependency notices was built and verified. It is bundled in the Linux release packages and was published in 0.1.0-beta.1. Updated to 0.11.0 on 2026-11-15, to 0.11.2 on 2026-11-22, to 0.11.4 on 2026-12-03, to 0.15.0 on 2026-12-09, to 0.16.0 on 2026-12-11, to 0.18.0 on 2026-12-14, to 0.18.1 on 2026-12-15, to 0.19.0 on 2026-12-18, to 0.20.0 on 2026-12-20 and to 0.20.1 on 2026-12-27. See the additions below |
+| speech.cpp | [MIT of the verified v0.20.3](https://github.com/nyosegawa/speech.cpp/blob/v0.20.3/LICENSE) | After approval on 2026-10-29, the release component with the pinned CPU/Vulkan executables and the dependency notices was built and verified. It is bundled in the Linux release packages and was published in 0.1.0-beta.1. Updated to 0.11.0 on 2026-11-15, to 0.11.2 on 2026-11-22, to 0.11.4 on 2026-12-03, to 0.15.0 on 2026-12-09, to 0.16.0 on 2026-12-11, to 0.18.0 on 2026-12-14, to 0.18.1 on 2026-12-15, to 0.19.0 on 2026-12-18, to 0.20.0 on 2026-12-20 and to 0.20.1 and 0.20.3 on 2026-12-27. See the additions below |
 | Irodori-TTS v4.1 Small MF | [Model card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | Japanese only. Besides the MIT notice, checked the statements that the person whose voice is used must give explicit consent and that impersonation and misinformation are prohibited. Only voices that the user manages are used |
 | Irodori-TTS Large | [Model description](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Do not confuse its conditions with those of Small. Not bundled or verified this time |
 | Qwen3-TTS | [Model description](https://github.com/nyosegawa/speech.cpp/tree/main/docs/models) | Record the conditions and hash of the weights the user chooses when they are installed on a real machine. No models downloaded |
@@ -665,6 +665,10 @@ By the decision on 2026-12-26 ([ADR-031](../adr/adr-031-irodori-cpu-tts-runtime-
 
 Aratako's [Semantic-DACVAE-Japanese-32dim-Fast-Decoder](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/blob/07a777cadedefe89c69a542abf3299b9f90e98c0/README.md) (`fast-24k`, MIT) is offered by consent-gated download only (`irodori-fast-24k` in `native/model-catalog/src/entries.rs`, `weights.pth` at revision `07a777ca…`, 146,453,769 bytes, SHA-256 `32a47bc0…`). ASTAROT extracts the 24 kHz decoder tensors locally into `fast-24k.gguf` (SHA-256 `028131a0…`) so `irodori-cpu` never downloads weights on its own. The repository is not gated and requires no login.
 
+## speech.cpp 0.20.3 (2026-12-27)
+
+The maintainer waived the 14-day wait for [speech.cpp 0.20.3](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.3) (commit `5397d2bc8bd61063ac279468cf1a88ce381746e6`). All three ZIPs matched the published SHA-256 checksums. The license texts and twelve Windows GGML DLLs are unchanged from 0.20.1. The app omits both ZONOS3-Small models pending review of their download sizes.
+
 ## speech.cpp 0.20.1 (2026-12-27)
 
 The maintainer waived the 14-day wait for [speech.cpp 0.20.1](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.1), published on 2026-12-24 (commit `780b1c32a06b094d4085ed9bee25951651f50a84`). All three ZIPs matched the published SHA-256 checksums. The MIT license, vendored libraries, GGML revision and twelve Windows GGML DLLs are unchanged from 0.20.0. The app excludes the five new turn-taking models.
@@ -1013,7 +1017,7 @@ Maintenance of 0.8.x ended, and the tests that drove its Tauri app were deleted.
 |---|---|---|
 | VRCTコード | [LICENSE](../../LICENSE), [NOTICE](../../NOTICE.md) | MIT帰属を維持 |
 | upstream OCR検出重み | [モデルライセンス](https://github.com/kein5/astarot/blob/250cec9681752c2f897d9a15a38e647c38561842/src-python/models/ocr/onnx/LICENSE.txt) | fork成果物から除外。0.2.0でリポジトリからも削除（0.1.0までのコミットには残る） |
-| speech.cpp | [検証済みv0.20.1のMIT](https://github.com/nyosegawa/speech.cpp/blob/v0.20.1/LICENSE) | 2026-10-29承認後、固定CPU/Vulkan実行ファイルと依存通知の配布部品を作成・検証。Linux配布物に同梱し、0.1.0-beta.1で公開。2026-11-15に0.11.0、2026-11-22に0.11.2へ、2026-12-03に0.11.4へ、2026-12-09に0.15.0へ、2026-12-11に0.16.0へ、2026-12-14に0.18.0へ、2026-12-15に0.18.1へ、2026-12-18に0.19.0へ、2026-12-20に0.20.0へ、2026-12-27に0.20.1へ更新。下記追記参照 |
+| speech.cpp | [検証済みv0.20.3のMIT](https://github.com/nyosegawa/speech.cpp/blob/v0.20.3/LICENSE) | 2026-10-29承認後、固定CPU/Vulkan実行ファイルと依存通知の配布部品を作成・検証。Linux配布物に同梱し、0.1.0-beta.1で公開。2026-11-15に0.11.0、2026-11-22に0.11.2へ、2026-12-03に0.11.4へ、2026-12-09に0.15.0へ、2026-12-11に0.16.0へ、2026-12-14に0.18.0へ、2026-12-15に0.18.1へ、2026-12-18に0.19.0へ、2026-12-20に0.20.0へ、2026-12-27に0.20.1と0.20.3へ更新。下記追記参照 |
 | Irodori-TTS v4.1 Small MF | [モデルカード](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | 日本語のみ。MIT表示に加え、声の本人の明示同意・なりすまし/誤情報禁止の記載を確認。ユーザー管理のvoiceだけ利用 |
 | Irodori-TTS Large | [モデル説明](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Smallと条件を混同しない。今回は同梱・検証なし |
 | Qwen3-TTS | [モデル説明](https://github.com/nyosegawa/speech.cpp/tree/main/docs/models) | ユーザーが選んだ重みの条件・hashを実機導入時に記録。モデル取得なし |
@@ -1665,6 +1669,10 @@ Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き�
 2026-12-26の決定（[ADR-031](../adr/adr-031-irodori-cpu-tts-runtime-exception.md)）により、[nyosegawa/irodori-cpu 0.2.1](https://github.com/nyosegawa/irodori-cpu/releases/tag/v0.2.1)（コミット`471bd7beacfff0463167534748e69a544b528e4b`、2026-12-20公開、Apache-2.0）に限り14日ルールの1回限りの例外としてLinux配布物へ導入した。上流はWindowsに非対応である。Linux向けアーカイブ2種（`linux-x64`・`linux-arm64`）は`SHA256SUMS`と一致し、`SHA256SUMS.sig`は上流のECDSA公開鍵で検証した。Linux配布物には`_internal/build/irodori-cpu/irodori-cpu`、`bundle.json`、`irodori-cpu-LICENSE`、`GCC-COPYING3`、`GCC-COPYING.RUNTIME`、`NOTICE.md`（`licenses/irodori-cpu/`）を同梱する。
 
 Aratakoの[Semantic-DACVAE-Japanese-32dim-Fast-Decoder](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/blob/07a777cadedefe89c69a542abf3299b9f90e98c0/README.md)（`fast-24k`、MIT）は同意付きの取得のみで提供する（`native/model-catalog/src/entries.rs`の`irodori-fast-24k`、リビジョン`07a777ca…`の`weights.pth`、146,453,769バイト、SHA-256 `32a47bc0…`）。ASTAROTがローカルで24 kHzデコーダーのテンソルから`fast-24k.gguf`（SHA-256 `028131a0…`）を生成するため、`irodori-cpu`が自前で重みを取得することはない。リポジトリにアクセス制限やログイン要件はない。
+
+## speech.cpp 0.20.3（2026-12-27）
+
+保守担当者は[speech.cpp 0.20.3](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.20.3)（コミット`5397d2bc8bd61063ac279468cf1a88ce381746e6`）に限り、公開から14日を待たずに採用することを承認した。3種類のZIPのSHA-256は公式のチェックサムと一致した。ライセンス原文とWindows用のGGMLのDLL 12本は0.20.1と同じ。ZONOS3-Smallの2件はダウンロード容量が大きいため、採否が決まるまで一覧から除く。
 
 ## speech.cpp 0.20.1（2026-12-27）
 

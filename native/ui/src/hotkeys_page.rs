@@ -559,9 +559,8 @@ impl HotkeysPage {
 
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
             ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                if self.paused {
-                    status_readout(ui, theme, ReadoutTone::Info, &text::DISABLED_NOTICE.to_string());
-                }
+                // Keep the rows under the pointer when the window regains focus.
+                status_readout(ui, theme, ReadoutTone::Info, &text::FOCUS_NOTICE.to_string());
                 desktop_controls(ui, theme, page, hotkeys);
                 if !hotkeys.is_supported() {
                     status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
