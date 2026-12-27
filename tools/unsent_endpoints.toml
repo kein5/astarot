@@ -169,15 +169,6 @@ basis = "#2438, #2049"
 [[group]]
 class = "planned"
 endpoints = [
-    "/set/data/speaker_names",
-]
-reason = "Names for the speakers in the conversation log"
-reason_ja = "会話ログの話者の名前付け"
-basis = "#2439"
-
-[[group]]
-class = "planned"
-endpoints = [
     "/get/data/ocr_portal_restore_token",
     "/set/data/ocr_portal_restore_token",
 ]

@@ -335,7 +335,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
             Some(Value::Object(row)) => row,
             Some(_) => return Err(Invalid::SourceSettings),
         };
-        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices" | "follow_preset")) {
+        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices" | "follow_preset" | "fallback_model")) {
             return Err(Invalid::SourceSettings);
         }
         let follow = match row.get("follow_default") {
@@ -368,6 +368,14 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
         let preset = follows_preset(row, default_language);
         let language = if preset { default_language } else { language.as_str() };
         let mut normalized = json!({ "language": language, "endpoint": endpoint, "follow_default": follow });
+        match row.get("fallback_model") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(id)) if id.is_empty() => {}
+            Some(Value::String(id)) if id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) => {
+                normalized["fallback_model"] = json!(id);
+            }
+            _ => return Err(Invalid::SourceSettings),
+        }
         if devices != endpoint.is_null() {
             normalized["follow_devices"] = json!(devices);
         }
@@ -483,6 +491,8 @@ pub enum InputLanguage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RealtimeInput {
     pub language: InputLanguage,
+    /// Explicit local catalog choice. An absent choice never authorizes a substitution.
+    pub fallback_model: Option<String>,
     /// The device chosen here, or none.
     pub endpoint: Option<Endpoint>,
     /// Without a device chosen here, the system's default device; with neither, a start is refused.
@@ -496,6 +506,7 @@ impl RealtimeInput {
     fn read(row: &Value, default_language: &str) -> Self {
         let chosen = row.as_object().filter(|row| !follows_preset(row, default_language));
         Self {
+            fallback_model: row.get("fallback_model").and_then(Value::as_str).map(str::to_owned),
             language: chosen.map_or(InputLanguage::Preset, |row| InputLanguage::Chosen(row.get("language").and_then(Value::as_str).unwrap_or(default_language).to_owned())),
             endpoint: row.get("endpoint").and_then(read_endpoint),
             follow_default: row.get("follow_default").and_then(Value::as_bool).unwrap_or(true),
@@ -509,6 +520,9 @@ impl RealtimeInput {
             InputLanguage::Chosen(language) => (language.as_str(), true),
         };
         let mut row = json!({ "language": language, "endpoint": self.endpoint.as_ref().map_or(Value::Null, endpoint_value), "follow_default": self.follow_default });
+        if let Some(id) = &self.fallback_model {
+            row["fallback_model"] = json!(id);
+        }
         if self.follow_devices != self.endpoint.is_none() {
             row["follow_devices"] = json!(self.follow_devices);
         }

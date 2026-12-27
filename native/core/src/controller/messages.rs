@@ -2098,6 +2098,14 @@ impl Core {
             };
             push_row(&payload);
         }
+        if let Some(project) = &active_project
+            && project.graph.sends_to_trimasel(spec.kind)
+            && current()
+            && !super::live::transport::trimasel::deliver(message, &current)
+            && current()
+        {
+            self.output_failed("trimasel", spec, id.as_ref(), &current, &mut failures);
+        }
         for task in pre_sink_tasks.into_iter().chain(post_sink_tasks) {
             if task.finish().is_err() && current() {
                 self.output_failed("plugin_sink", spec, id.as_ref(), &current, &mut failures);

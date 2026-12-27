@@ -8,7 +8,9 @@ Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", dow
 
 ![Download options for Silero VAD and speech recognition models](/screenshots/en/asr-models.webp)
 
-You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model". At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". A model that recognizes one language only does not let you choose another.
+You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model".
+
+At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". If you [choose a fallback model](../guide/models), you can also choose the languages it recognizes.
 
 When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
 
@@ -77,7 +79,7 @@ To use it, download and apply the diarization model under "On your PC (speech.cp
 
 - The conversation log shows "Speaker A". In the VR caption overlay, "Multiple lines" shows it after "Receive" and "Single line" above the words.
 - The OBS browser source shows the letter above the words, and WebSocket messages carry it too ([OBS and WebSocket](./integrations#who-spoke)).
-- When the same person keeps talking, the conversation log shows who it is on the first line only, so their lines read as one run.
+- Open a line in Log and press the pencil beside a speaker to name them for this Listening session. The log and captions use the name. Clear the field and confirm to return to the letter.
 - Speakers are told apart by the sound of their voices, so their names are not known. People with similar voices can be taken for one person.
 - When two people speak with little pause, their words end up in one caption. It then shows both, as "Speaker A, B".
 - Each time you turn on "Listening", the letters are handed out again, so "Speaker A" may not be the same person as last time.

@@ -234,6 +234,13 @@ pub fn model_profile(id: &str) -> Json {
     Json::from(None::<Json>)
 }
 
+/// The same language list used by the download cards, before a server starts.
+pub fn recognition_languages(id: &str) -> Option<&'static [String]> {
+    offered().into_iter().find_map(|(_, model)| {
+        model.files.iter().any(|file| entry_id(&model.name, &file.kind) == id).then_some(model.languages.as_slice())
+    })
+}
+
 /// What speech.cpp's catalog says of an entry (its name, type, languages), or null.
 pub fn speech_model(id: &str) -> Json {
     for (offer, model) in offered() {

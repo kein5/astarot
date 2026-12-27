@@ -396,6 +396,7 @@ main_page:
     message_log:
         all: "All"
         sent: "Sent"
+        trimasel_unconfirmed: "Could not confirm receipt. Open TRIMASEL and check the review queue before resending."
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
         # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
         sending: "Sending…"
@@ -1542,6 +1543,14 @@ realtime:
   refresh_devices: "Refresh audio devices"
   mic: "Mic input captions"
   speaker: "Listening captions"
+  mic_fallback: "Mic input fallback model"
+  listening_fallback: "Listening fallback model"
+  no_fallback: "None"
+  fallback_help: "Choose a downloaded model to use only when the main model cannot recognize the selected language."
+  fallback_needed: "Choose a fallback model for this input. You can review a download below."
+  active_primary: "Recognizing with speech.cpp · {{model}}"
+  active_fallback: "Recognizing with speech.cpp · {{model}} (fallback)"
+  missing_fallback: "{{model}} (unavailable)"
   mic_language: "Mic input language"
   speaker_language: "Listening language"
   # #1242: Listening's own model on the bundled server.
@@ -1629,7 +1638,7 @@ realtime_toggle:
   realtime_settings_invalid: "Could not save the speech recognition settings. Check Settings → Speech recognition (ASR) and try again."
   realtime_model_required: "No model is selected for the external ASR server. Choose a model or switch to the bundled server in Settings → Speech recognition (ASR)."
   realtime_model_unavailable: "The selected ASR model is not loaded on the server. In Settings → Speech recognition (ASR), enter the ID of a model the server has loaded under \"ASR model ID\"."
-  realtime_language_unsupported: "The selected language is not supported. In Speech recognition (ASR), change the language or the model of that input."
+  realtime_language_unsupported: "The selected language is not supported. In Speech recognition (ASR), change the language or choose a fallback model for that input."
   realtime_language_auto_unsupported: "The model cannot detect the language. In Speech recognition (ASR), choose the language, or a model that detects it, such as Qwen3-ASR."
   realtime_capture_failed: "Audio capture stopped. The device may have been unplugged or changed; check it and turn this on again."
   realtime_session_failed: "Realtime recognition stopped unexpectedly. Check the server in Settings → Speech recognition (ASR), then turn this on again."
@@ -2626,6 +2635,7 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    trimasel: "TRIMASEL"
     osc: "VRChat chatbox"
     overlay_small: "Captions (single line)"
     overlay_large: "Captions (multiple lines)"
@@ -4113,6 +4123,18 @@ cpui:
                 plugins: "{{count}} registered"
     # The first-run setup of this screen (native/ui/src/first_run.rs). It downloads nothing
     # itself: each feature's page asks for the consent.
+    mic_guide:
+        models: "Mic input model: {{model}} · Silero VAD: {{vad}}"
+        selected: "Selected"
+        missing: "Not selected"
+        acquire: "Under On your PC (speech.cpp), get the missing models. Choose Use for Mic input on a downloaded model."
+        reuse: "Your choices stay selected after restart. You can use the same files again."
+        level: "Mic level: {{percent}}%"
+        meter: "Turn on Mic input on the control panel and speak to check the level."
+        route_on: "Mic input is routed to the VRChat chatbox."
+        route_off: "Mic input is not routed to VRChat. Check the workflow and the chatbox switch."
+        verify: "Check your first caption. After sending, ask the other person whether they can see it in VRChat."
+        local: "Turn on Mic input and check that your words appear in the captions."
     first_run:
         prepare_lead: "Check each model's license and size on its page before downloading."
         done_hint: "You can reopen First-run setup at any time from the bottom of the settings menu."
@@ -4178,6 +4200,14 @@ cpui:
         mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."
         mute_sync_disabled: "VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start."
     # The Resources and safe-mode budget graph page (native/ui/src/resources_page.rs).
+    conversation:
+        speaker: "Speaker {{label}}"
+        rename: "Name speaker {{label}}"
+        name: "Name for this session (up to 32 characters)"
+        save: "Apply name"
+        cancel: "Cancel"
+        remove: "Clear the field to use the speaker letter again."
+        failed: "Could not change the speaker name. Use up to 32 characters."
     resources:
         section_safe_mode: "Safe mode and budget"
         gpu_unknown: "GPU usage unavailable"
@@ -5060,6 +5090,8 @@ node_graph:
         kind_text_input: "Text input"
         kind_speaker_listen: "Speaker listening"
         kind_caption_overlay: "Caption overlay"
+        kind_trimasel: "TRIMASEL"
+        desc_trimasel: "Connect microphone recognition or typed chat directly. Open TRIMASEL to review the text. Turn off direct VRChat sends to review first."
         kind_vrchat_chat: "VRChat chat send"
         kind_srt_file: "SRT subtitle file"
         kind_asr_short: "Speech recognition"

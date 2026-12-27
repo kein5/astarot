@@ -36,6 +36,8 @@
 //! boolean, keeps the saved slot, and the setting's check keeps the saved engine of a tab whose
 //! engine cannot be selected now.
 
+pub(crate) mod catalog;
+
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
 use crate::languages::known_language;
@@ -260,7 +262,7 @@ impl LogTracker {
 /// of its type is `None` here and keeps the saved value: the tracker is one of [`LogTracker`], the
 /// place, the turn, the opacity and the scale are any number (saved as decimals), and the two
 /// durations are any whole number.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LogWindow {
     pub tracker: Option<LogTracker>,
     pub x_pos: Option<f64>,
@@ -345,7 +347,7 @@ impl CaptionPosition {
 /// saved value: the position is "bottom" or "top", the font size a whole number of px from 16 to 72,
 /// the display duration a whole number of seconds from 1 to 60, and the opacity a number from 0 to
 /// 1 (saved as a decimal).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DesktopCaptions {
     pub position: Option<CaptionPosition>,
     pub font_size: Option<i64>,
