@@ -810,7 +810,7 @@ fn experimental_features_default() -> Value {
 /// `experimental_features.normalize`: a feature left out keeps its value, an unlisted id is
 /// dropped (a saved file may still name a feature that graduated), and a value that is not a
 /// bool refuses the whole request.
-fn normalize_experimental_features(ids: &[&str], value: &Value, current: &Value) -> Option<Value> {
+pub(crate) fn normalize_experimental_features(ids: &[&str], value: &Value, current: &Value) -> Option<Value> {
     let value = value.as_object()?;
     let mut new = Map::new();
     for id in ids {

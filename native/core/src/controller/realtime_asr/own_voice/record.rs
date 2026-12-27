@@ -86,10 +86,38 @@ fn record(
     result?.finish()
 }
 
+/// A single registration. Cancellation and the final rename share one decision.
+#[derive(Default)]
+pub struct VoiceEnrollment {
+    pub(super) cancelled: AtomicBool,
+    committed: Mutex<bool>,
+}
+
+impl VoiceEnrollment {
+    pub fn cancel(&self) {
+        if !*self.committed.lock().unwrap() {
+            self.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub(super) fn commit(&self, save: impl FnOnce() -> bool) -> bool {
+        let mut committed = self.committed.lock().unwrap();
+        if *committed || self.is_cancelled() {
+            return false;
+        }
+        *committed = save();
+        *committed
+    }
+}
+
 impl Core {
     pub fn start_voice_enrollment(
         self: &Arc<Self>,
-        cancel: Arc<AtomicBool>,
+        enrollment: Arc<VoiceEnrollment>,
         progress: Arc<AtomicU32>,
     ) -> Option<thread::JoinHandle<bool>> {
         let epoch = self.delivery_epoch();
@@ -98,7 +126,7 @@ impl Core {
         thread::Builder::new()
             .spawn(move || {
                 let current = || {
-                    !cancel.load(Ordering::Acquire)
+                    !enrollment.is_cancelled()
                         && guard()
                         && core.delivery_epoch() == epoch
                         && !core.shutdown_requested()
@@ -130,7 +158,7 @@ impl Core {
                     return false;
                 };
                 drop(lease);
-                current() && core.save_enrollment(tools, &audio, &cancel, &current)
+                current() && core.save_enrollment(tools, &audio, &enrollment, &current)
             })
             .ok()
     }
@@ -139,6 +167,18 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_and_commit_are_mutually_exclusive() {
+        let cancelled = VoiceEnrollment::default();
+        cancelled.cancel();
+        assert!(!cancelled.commit(|| panic!("must not rename")));
+        let saved = VoiceEnrollment::default();
+        assert!(saved.commit(|| true));
+        saved.cancel();
+        assert!(!saved.is_cancelled());
+        assert!(!saved.commit(|| panic!("must not save twice")));
+    }
 
     #[test]
     fn trim_last_stereo_chunk_and_convert_once() {

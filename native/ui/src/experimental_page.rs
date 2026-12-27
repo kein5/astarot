@@ -17,7 +17,8 @@
 //!
 //! The page changes nothing by being shown.
 
-use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, Ordering}};
+use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+use astarot_core::controller::VoiceEnrollment;
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
@@ -211,13 +212,13 @@ pub fn avatar_name_problem(name: &str, others: &[&str]) -> Option<Key> {
 }
 
 struct Recording {
-    cancel: Arc<AtomicBool>,
+    enrollment: Arc<VoiceEnrollment>,
     seconds: Arc<AtomicU32>,
 }
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        self.enrollment.cancel();
     }
 }
 
@@ -251,7 +252,7 @@ impl ExperimentalPage {
     /// keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
         if let Some(recording) = &self.recording {
-            recording.cancel.store(true, Ordering::Release);
+            recording.enrollment.cancel();
         }
         let left = self.texts.take_left();
         if left.is_empty() {
@@ -338,7 +339,7 @@ impl ExperimentalPage {
                 let mut message = words::WORKING.to_string();
                 if let Some(recording) = &self.recording {
                     if !on || ui.button(&words::CANCEL.to_string()).outline().response().clicked() {
-                        recording.cancel.store(true, Ordering::Release);
+                        recording.enrollment.cancel();
                     }
                     let seconds = recording.seconds.load(Ordering::Acquire);
                     if seconds < 10 {
@@ -351,15 +352,15 @@ impl ExperimentalPage {
                 ui.request_repaint();
                 return;
             }
-            let cancelled = self.recording.take().is_some_and(|recording| recording.cancel.load(Ordering::Acquire));
+            let cancelled = self.recording.take().is_some_and(|recording| recording.enrollment.is_cancelled());
             self.voice_error = !task.join().unwrap_or(false) && !cancelled;
         }
         let registered = core.has_own_voice_data();
         if on && !registered && cfg!(any(windows, target_os = "linux")) {
             status_readout(ui, theme, ReadoutTone::Info, &words::CONSENT.to_string());
             if ui.button(&words::ENROLL.to_string()).outline().disabled(!core.recognition_stopped()).response().clicked() {
-                let recording = Recording { cancel: Arc::default(), seconds: Arc::new(AtomicU32::new(u32::MAX)) };
-                self.voice_task = core.start_voice_enrollment(recording.cancel.clone(), recording.seconds.clone());
+                let recording = Recording { enrollment: Arc::default(), seconds: Arc::new(AtomicU32::new(u32::MAX)) };
+                self.voice_task = core.start_voice_enrollment(recording.enrollment.clone(), recording.seconds.clone());
                 self.voice_error = self.voice_task.is_none();
                 self.recording = self.voice_task.as_ref().map(|_| recording);
                 ui.request_repaint();
@@ -482,14 +483,14 @@ mod tests {
 
     #[test]
     fn dropping_the_page_cancels_pending_enrollment() {
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(VoiceEnrollment::default());
         let page = ExperimentalPage {
-            recording: Some(Recording { cancel: cancel.clone(), seconds: Arc::default() }),
+            recording: Some(Recording { enrollment: cancel.clone(), seconds: Arc::default() }),
             ..Default::default()
         };
-        assert!(!cancel.load(Ordering::Acquire));
+        assert!(!cancel.is_cancelled());
         drop(page);
-        assert!(cancel.load(Ordering::Acquire));
+        assert!(cancel.is_cancelled());
     }
 
     #[test]

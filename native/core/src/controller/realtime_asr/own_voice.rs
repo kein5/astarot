@@ -13,6 +13,8 @@ use std::{
 use uuid::Uuid;
 
 mod record;
+use astarot_transcription::terms::Dictionary;
+pub use record::VoiceEnrollment;
 
 const THRESHOLD: f32 = 0.72;
 
@@ -261,6 +263,7 @@ impl Private {
 }
 
 struct Matcher {
+    terms: Dictionary,
     tools: Tools,
     owner: PathBuf,
     state: Arc<Private>,
@@ -317,7 +320,7 @@ impl Verification for Matcher {
             .and_then(|job| job.result.take());
         let Some(result) = result else { return false };
         matches!(result.recv_timeout(Duration::from_millis(900)), Ok(Some(focus))
-            if !self.state.cancel.load(Ordering::Acquire) && !text.is_empty() && focus.trim() == text)
+            if !self.state.cancel.load(Ordering::Acquire) && !text.is_empty() && self.terms.corrected(focus.trim()) == text)
     }
 }
 
@@ -414,13 +417,7 @@ impl Core {
         self.voice_folder().and_then(|dir| registered(&dir)).is_some()
     }
 
-    fn save_enrollment(
-        &self,
-        tools: Tools,
-        audio: &[i16],
-        cancel: &std::sync::atomic::AtomicBool,
-        current: &dyn Fn() -> bool,
-    ) -> bool {
+    fn save_enrollment(&self, tools: Tools, audio: &[i16], enrollment: &VoiceEnrollment, current: &dyn Fn() -> bool) -> bool {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -435,12 +432,12 @@ impl Core {
         if fs::set_permissions(&tools.folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).is_err() {
             return false;
         }
-        let Some((work, print)) = tools.extract(audio, Instant::now() + Duration::from_secs(30), cancel) else {
+        let Some((work, print)) = tools.extract(audio, Instant::now() + Duration::from_secs(30), &enrollment.cancelled) else {
             return false;
         };
         let saved = print.seconds >= 5.
-            && current()
-            && fs::rename(&work.0, tools.folder.join(format!("{}.gguf", Uuid::new_v4()))).is_ok();
+            && enrollment
+                .commit(|| current() && fs::rename(&work.0, tools.folder.join(format!("{}.gguf", Uuid::new_v4()))).is_ok());
         if saved {
             *self.realtime().private.lock().unwrap() = Some(Arc::default());
         }
@@ -470,7 +467,7 @@ impl Core {
         files(&dir).is_some_and(|paths| paths.iter().all(|p| fs::remove_file(p).is_ok()))
     }
 
-    pub(super) fn verifier(&self, choice: &AsrSelection) -> Option<Arc<dyn Verification>> {
+    pub(super) fn verifier(&self, choice: &AsrSelection, vocabulary: &[String]) -> Option<Arc<dyn Verification>> {
         if !cfg!(any(windows, target_os = "linux")) {
             return None;
         }
@@ -478,7 +475,12 @@ impl Core {
         let tools = self.voice_tools(&choice.model)?;
         let owner = registered(&tools.folder)?;
         let state = slot.as_ref()?.clone();
-        Some(Arc::new(Matcher { tools, owner, state }))
+        Some(Arc::new(Matcher {
+            tools,
+            owner,
+            state,
+            terms: Dictionary::new(vocabulary),
+        }))
     }
 }
 
@@ -570,6 +572,7 @@ mod tests {
     fn a_match_is_single_use_and_scoped_to_one_utterance() {
         let state = Arc::new(Private::default());
         let matcher = Matcher {
+            terms: Dictionary::new(&["猫=ねこ".into()]),
             state: state.clone(),
             owner: PathBuf::new(),
             tools: Tools {
@@ -579,7 +582,7 @@ mod tests {
             },
         };
         let (tx, rx) = mpsc::channel();
-        let worker = thread::spawn(move || tx.send(Some("test".into())).unwrap());
+        let worker = thread::spawn(move || tx.send(Some("ねこが鳴く".into())).unwrap());
         state.jobs.lock().unwrap().push(Job {
             namespace: "one".into(),
             item: "a".into(),
@@ -587,12 +590,12 @@ mod tests {
             result: Some(rx),
             worker,
         });
-        assert!(!matcher.matches("one", "a", "test"));
+        assert!(!matcher.matches("one", "a", "猫が鳴く"));
         matcher.single_speaker("one", "a");
-        assert!(!matcher.matches("two", "a", "test"));
-        assert!(!matcher.matches("one", "b", "test"));
-        assert!(matcher.matches("one", "a", "test"));
-        assert!(!matcher.matches("one", "a", "test"));
+        assert!(!matcher.matches("two", "a", "猫が鳴く"));
+        assert!(!matcher.matches("one", "b", "猫が鳴く"));
+        assert!(matcher.matches("one", "a", "猫が鳴く"));
+        assert!(!matcher.matches("one", "a", "猫が鳴く"));
         state.stop();
     }
 }

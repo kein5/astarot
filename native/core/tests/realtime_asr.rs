@@ -3007,7 +3007,10 @@ fn speaker_node_app_target_lists_apps_opens_app_capture_and_reports_waiting_stat
 
 #[test]
 fn own_voice_without_local_evidence_holds_the_final_before_translation() {
-    let run = start(Platform::Linux, json!({"EXPERIMENTAL_FEATURES":{"own_voice":true}}), true);
+    let fake = FakeVr::running();
+    let run = start_with_vr(Platform::Linux, json!({"EXPERIMENTAL_FEATURES":{"own_voice":true}, "OVERLAY_LARGE_LOG":true}), true, Some(fake.clone()));
+    eventually("overlays built", || fake.built());
+    let large = fake.handle("ASTAROT1").unwrap();
     let mark = run.ui.lines().len();
     assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
     eventually("the capture opened", || !run.capture.opened().is_empty());
@@ -3016,5 +3019,12 @@ fn own_voice_without_local_evidence_holds_the_final_before_translation() {
     assert!(!run.caption(mark, "final")["text"].as_str().unwrap().is_empty());
     assert!(run.ui.on(mark, "/run/realtime_caption").iter().all(|l| l["result"]["state"] != "translated"));
     assert_eq!(run.chatbox_text(Duration::from_millis(300)), None);
+    let core = run.ui.backend.core();
+    let queued = core.overlay_captions_queued();
+    eventually("captions drained", || core.overlay_captions_drawn(queued));
+    assert!(fake.calls_on(large, "raw").iter().all(|call| call.ends_with(" 1x1")));
+    run.ui.ok("/set/data/experimental_features", Some(json!({"own_voice":false,"retired_trial":null})));
+    eventually("switch releases the microphone", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(run.ui.ok("/get/data/experimental_features", None)["own_voice"], false);
     run.ui.stop();
 }
