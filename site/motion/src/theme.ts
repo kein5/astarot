@@ -1,23 +1,21 @@
-// Dark Studio (DESIGN.md), the same tokens as the guide's custom.css. Blue carries what you
-// send and purple what comes back, as in the how-it-works diagram and the route strip.
+// Graphite dark roles from tools/site_tokens.mjs. Signal colors come from
+// node_card.rs (audio and text ports) and node_graph/catalog.rs (Speech).
 export const C = {
-  bg: '#111b2c',
-  rail: '#0d1625',
-  surface: '#18253b',
-  raised: '#213049',
-  border: '#344662',
-  hairline: '#2b3b55',
-  text: '#edf3ff',
-  text2: '#adbed6',
-  text3: '#8d9fb9',
-  mine: '#6ea8ff',
-  theirs: '#b48cff',
-  bubble: '#edf3ff',
-  bubbleText: '#111b2c',
+  bg: '#1e1e20',
+  rail: '#161618',
+  surface: '#2b2b2d',
+  border: '#808083',
+  hairline: '#454547',
+  text: '#fafafa',
+  text2: '#c8c8ca',
+  text3: '#a5a5a7',
+  active: '#9ca8e1',
+  voice: '#2dd4bf',
+  chat: '#a78bfa',
+  speech: '#34d399',
 }
 
-// Rendered on the maintainer's PC with its local fonts; nothing is fetched.
-export const FONT = "'Noto Sans JP', 'Segoe UI', 'Yu Gothic UI', sans-serif"
+export type Signal = 'voice' | 'chat' | 'speech'
 
-export type Side = 'mine' | 'theirs'
-export const laneColor = (side: Side) => (side === 'mine' ? C.mine : C.theirs)
+// Rendered with local fonts.
+export const FONT = "'Noto Sans JP', 'Segoe UI', 'Yu Gothic UI', sans-serif"
