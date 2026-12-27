@@ -193,4 +193,22 @@ mod registered_at_tests {
         let at: jiff::Timestamp = "2027-01-02T03:04:05Z".parse().unwrap();
         assert_eq!(registered_at(at), "2027-01-02T03:04:05+00:00");
     }
+
+    #[test]
+    fn registration_time_handles_epoch_subsecond_floor_and_calendar_boundaries() {
+        let epoch = jiff::Timestamp::from_second(0).unwrap();
+        assert_eq!(registered_at(epoch), "1970-01-01T00:00:00+00:00");
+        let before_epoch = jiff::Timestamp::from_nanosecond(-1).unwrap();
+        assert_eq!(registered_at(before_epoch), "1969-12-31T23:59:59+00:00");
+
+        for (input, expected) in [
+            ("1900-02-28T23:59:59Z", "1900-02-28T23:59:59+00:00"),
+            ("1900-03-01T00:00:00Z", "1900-03-01T00:00:00+00:00"),
+            ("2000-02-29T23:59:59Z", "2000-02-29T23:59:59+00:00"),
+            ("2000-03-01T00:00:00Z", "2000-03-01T00:00:00+00:00"),
+        ] {
+            let at: jiff::Timestamp = input.parse().unwrap();
+            assert_eq!(registered_at(at), expected, "{input}");
+        }
+    }
 }
