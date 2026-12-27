@@ -42,6 +42,10 @@ struct Setup {
 }
 
 fn setup_with(entry: Model, free: Option<u64>) -> Setup {
+    setup_with_reserve(entry, free, 0)
+}
+
+fn setup_with_reserve(entry: Model, free: Option<u64>, reserve_bytes: u64) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("models");
     let opened = Arc::new(Mutex::new(Vec::new()));
@@ -50,7 +54,7 @@ fn setup_with(entry: Model, free: Option<u64>) -> Setup {
         seen.lock().unwrap().push(url.to_string());
         body(CONTENT)
     };
-    let mut options = Options { reserve_bytes: 0, ..Options::default() };
+    let mut options = Options { reserve_bytes, ..Options::default() };
     if let Some(free) = free {
         options.free_space = Arc::new(move |_| Ok(free));
     }
@@ -414,6 +418,16 @@ fn cancel_keeps_no_partial_path_and_old_job_cannot_cancel_retry() {
     assert_eq!(phase(&retry), "ready");
     assert_eq!(code(s.manager.cancel("test-model", &old).unwrap_err()), "stale_job");
     assert_eq!(text(&job(&s.manager), "job_id"), text(&retry, "job_id"));
+}
+
+#[test]
+fn the_reserve_cannot_wrap_the_required_space_to_zero() {
+    let mut model = entry();
+    model.artifacts[0].size = u64::MAX;
+    let s = setup_with_reserve(model, Some(u64::MAX), 1);
+    start(&s.manager).unwrap();
+    assert_eq!(text(&finish(&s.manager), "error_code"), "insufficient_space");
+    assert!(s.opened.lock().unwrap().is_empty());
 }
 
 #[test]

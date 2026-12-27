@@ -160,7 +160,7 @@ fn overlay_log(name: &'static str) -> Check {
                 {
                     new.insert(key.clone(), float(v));
                 }
-                "display_duration" | "fadeout_duration" if is_int(v) => {
+                "display_duration" | "fadeout_duration" if v.is_u64() => {
                     new.insert(key.clone(), v.clone());
                 }
                 _ => {}
@@ -798,6 +798,7 @@ pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &[
     "talk_ai_conversation",
     "talk_ai_proxy",
     "avatar_parameters",
+    "own_voice",
     "external_cli_translation",
     "sound_events",
 ];
@@ -809,7 +810,7 @@ fn experimental_features_default() -> Value {
 /// `experimental_features.normalize`: a feature left out keeps its value, an unlisted id is
 /// dropped (a saved file may still name a feature that graduated), and a value that is not a
 /// bool refuses the whole request.
-fn normalize_experimental_features(ids: &[&str], value: &Value, current: &Value) -> Option<Value> {
+pub(crate) fn normalize_experimental_features(ids: &[&str], value: &Value, current: &Value) -> Option<Value> {
     let value = value.as_object()?;
     let mut new = Map::new();
     for id in ids {

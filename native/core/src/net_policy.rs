@@ -162,7 +162,7 @@ pub fn validate_api_url(url: &str, allow_empty: bool) -> Result<(), InvalidUrl> 
 pub fn is_loopback_url(url: &str) -> bool {
     let Some(parts) = urlsplit(url) else { return false };
     let Ok((host, _)) = host_and_port(parts.netloc) else { return false };
-    let host = host.trim_end_matches('.');
+    let host = host.strip_suffix('.').unwrap_or(&host);
     if host == "localhost" {
         return true;
     }
@@ -245,7 +245,10 @@ mod tests {
         for local in ["http://127.0.0.1:1234/v1", "http://localhost:11434", "http://LOCALHOST./v1", "http://[::1]:8080/v1", "http://127.8.0.1"] {
             assert!(is_loopback_url(local), "{local}");
         }
-        for remote in ["http://192.168.1.20:1234/v1", "https://api.openai.com/v1", "http://studio.local:1234", "", "localhost"] {
+        for remote in [
+            "http://localhost../", "http://LOCALHOST...:8080", "http://127.0.0.1../",
+            "http://192.168.1.20:1234/v1", "https://api.openai.com/v1", "http://studio.local:1234", "", "localhost",
+        ] {
             assert!(!is_loopback_url(remote), "{remote}");
         }
     }

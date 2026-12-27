@@ -3,7 +3,7 @@ import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } fr
 import gsap from 'gsap'
 import { DrawSVGPlugin } from 'gsap/DrawSVGPlugin'
 import { SplitText } from 'gsap/SplitText'
-import { C, FONT, Side, laneColor } from './theme'
+import { C, FONT, Signal } from './theme'
 
 gsap.registerPlugin(DrawSVGPlugin, SplitText)
 
@@ -62,11 +62,11 @@ export const draw = (tl: Timeline, id: string, at: number, duration = 0.45) => {
   tl.fromTo(`#${id} .head`, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.15 }, at + duration - 0.1)
 }
 
-/** A step lights in its lane's colour when the signal reaches it. */
-export const light = (tl: Timeline, id: string, side: Side, at: number) =>
+/** A step lights in the active color when the signal reaches it. */
+export const light = (tl: Timeline, id: string, at: number) =>
   tl.to(
     `#${id}`,
-    { borderColor: laneColor(side), backgroundColor: side === 'mine' ? '#1d3157' : '#2a2650', color: C.text, duration: 0.3, ease: 'power2.out' },
+    { borderColor: C.active, backgroundColor: C.active, color: C.bg, duration: 0.3, ease: 'power2.out' },
     at,
   )
 
@@ -103,8 +103,8 @@ export const Stage = React.forwardRef<HTMLDivElement, { children: React.ReactNod
   </AbsoluteFill>
 ))
 
-export const LaneLabel: React.FC<{ side: Side; text: string }> = ({ side, text }) => (
-  <div style={{ position: 'absolute', left: 60, top: 176, fontSize: 26, fontWeight: 600, color: laneColor(side) }}>{text}</div>
+export const LaneLabel: React.FC<{ text: string }> = ({ text }) => (
+  <div style={{ position: 'absolute', left: 60, top: 176, fontSize: 26, fontWeight: 600, color: C.active }}>{text}</div>
 )
 
 /** A step of the route; `light()` colours it while it works. */
@@ -138,11 +138,11 @@ export const Step: React.FC<{ id: string; x: number; y: number; w: number; label
 )
 
 /** A wire from x1 to x2 at height y; `draw()` animates it. */
-export const Wire: React.FC<{ id: string; x1: number; x2: number; y: number; side: Side }> = ({ id, x1, x2, y, side }) => {
-  const lane = laneColor(side)
+export const Wire: React.FC<{ id: string; x1: number; x2: number; y: number; signal: Signal }> = ({ id, x1, x2, y, signal }) => {
+  const lane = C[signal]
   return (
     <svg id={id} className="part" style={{ position: 'absolute', inset: 0, overflow: 'visible' }} width={1280} height={800}>
-      <line className="line" x1={x1} y1={y} x2={x2 - 10} y2={y} stroke={lane} strokeOpacity={0.6} strokeWidth={3} strokeLinecap="round" />
+      <line className="line" x1={x1} y1={y} x2={x2 - 10} y2={y} stroke={lane} strokeWidth={3} strokeLinecap="round" />
       <path className="head" d={`M${x2 - 14},${y - 8} L${x2},${y} L${x2 - 14},${y + 8} z`} fill={lane} />
       <circle className="dot" cx={x1} cy={y} r={8} fill={lane} data-distance={x2 - 12 - x1} />
     </svg>
@@ -163,11 +163,11 @@ const seconds = (frame: number, fps: number, from: number, to: number) =>
  * Bars of a voice while it sounds, from `start` to `end` seconds. 'rough' is a speaking voice,
  * 'smooth' a changed or synthetic one. The bars move with the frame: a voice is live.
  */
-export const Waveform: React.FC<{ x: number; y: number; w: number; side: Side; start: number; end?: number; shape?: 'rough' | 'smooth' }> = ({
+export const Waveform: React.FC<{ x: number; y: number; w: number; signal: Signal; start: number; end?: number; shape?: 'rough' | 'smooth' }> = ({
   x,
   y,
   w,
-  side,
+  signal,
   start,
   end = LEAVE_AT,
   shape = 'rough',
@@ -185,7 +185,7 @@ export const Waveform: React.FC<{ x: number; y: number; w: number; side: Side; s
             ? Math.abs(Math.sin(i * 1.7 + frame * 0.37) * Math.sin(i * 0.63 + frame * 0.13))
             : 0.55 + 0.45 * Math.sin(i * 0.55 - frame * 0.28)
         const h = 8 + 88 * amp * wave
-        return <rect key={i} x={x + i * gap} y={y - h / 2} width={gap * 0.55} height={h} rx={gap * 0.27} fill={laneColor(side)} />
+        return <rect key={i} x={x + i * gap} y={y - h / 2} width={gap * 0.55} height={h} rx={gap * 0.27} fill={C[signal]} />
       })}
     </svg>
   )
@@ -195,18 +195,18 @@ export const Waveform: React.FC<{ x: number; y: number; w: number; side: Side; s
 export const FIGURE_Y = 440
 
 /** A plain figure standing for a player; its sound arcs (`.arc`) show it speaking. */
-export const Figure: React.FC<{ id: string; x: number; y: number; side: Side; scale?: number }> = ({ id, x, y, side, scale = 1 }) => (
+export const Figure: React.FC<{ id: string; x: number; y: number; signal: Signal; scale?: number }> = ({ id, x, y, signal, scale = 1 }) => (
   <svg id={id} className="part" style={{ position: 'absolute', inset: 0, overflow: 'visible' }} width={1280} height={800}>
     <g transform={`translate(${x} ${y}) scale(${scale})`}>
-      <circle cx={0} cy={-62} r={40} fill={C.raised} stroke={C.border} strokeWidth={2} />
-      <path d="M-74,64 C-74,6 -40,-12 0,-12 C40,-12 74,6 74,64 Z" fill={C.raised} stroke={C.border} strokeWidth={2} />
+      <circle cx={0} cy={-62} r={40} fill={C.surface} stroke={C.border} strokeWidth={2} />
+      <path d="M-74,64 C-74,6 -40,-12 0,-12 C40,-12 74,6 74,64 Z" fill={C.surface} stroke={C.border} strokeWidth={2} />
       {[0, 1, 2].map((i) => (
         <path
           key={i}
           className="arc"
           d={`M${52 + i * 16},${-86 - i * 6} Q${66 + i * 22},${-62} ${52 + i * 16},${-38 + i * 6}`}
           fill="none"
-          stroke={laneColor(side)}
+          stroke={C[signal]}
           strokeWidth={4}
           strokeLinecap="round"
           opacity={0}
@@ -223,7 +223,7 @@ export const speak = (tl: Timeline, id: string, at: number) =>
 /** A chatbox bubble as players see it in the world. */
 export const Bubble: React.FC<{ id: string; x: number; y: number; text: string; size?: number }> = ({ id, x, y, text, size = 32 }) => (
   <div id={id} className="part" style={{ position: 'absolute', left: x, top: y, translate: '-50% 0' }}>
-    <div style={{ position: 'relative', padding: '14px 24px', borderRadius: 16, background: C.bubble, color: C.bubbleText, fontSize: size, fontWeight: 600, whiteSpace: 'nowrap' }}>
+    <div style={{ position: 'relative', padding: '14px 24px', borderRadius: 16, background: C.text, color: C.bg, fontSize: size, fontWeight: 600, whiteSpace: 'nowrap' }}>
       {text}
       <div
         style={{
@@ -233,7 +233,7 @@ export const Bubble: React.FC<{ id: string; x: number; y: number; text: string; 
           marginLeft: -12,
           borderLeft: '12px solid transparent',
           borderRight: '12px solid transparent',
-          borderTop: `12px solid ${C.bubble}`,
+          borderTop: `12px solid ${C.text}`,
         }}
       />
     </div>

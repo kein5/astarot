@@ -164,13 +164,10 @@ pub fn analyze(tokenizer: &dyn Tokenizer, text: &str, use_macron: bool) -> Resul
     let mut results = Vec::new();
     for morpheme in tokenizer.tokenize(text)? {
         let surface = morpheme.surface;
-        let mut kana = morpheme.reading;
+        let kana = morpheme.reading;
         if ["記号", "補助記号", "空白"].contains(&morpheme.part_of_speech.as_str()) {
-            kana = surface.clone();
-        }
-        if surface == kana {
-            results.push(Reading { orig: surface.clone(), kana, hira: surface.clone(), hepburn: surface });
-        } else if surface.chars().count() == 1 {
+            results.push(Reading { orig: surface.clone(), kana: surface.clone(), hira: surface.clone(), hepburn: surface });
+        } else if surface == kana || surface.chars().count() == 1 {
             results.push(reading(surface, kana, use_macron));
         } else {
             results.extend(split_kanji_okurigana(&surface, &kana, use_macron));
@@ -178,7 +175,8 @@ pub fn analyze(tokenizer: &dyn Tokenizer, text: &str, use_macron: bool) -> Resul
     }
     apply_context_rules(&mut results);
     for entry in &mut results {
-        if !entry.kana.is_empty() {
+        // Only context rules clear a completed reading. Keep literal symbols and spaces intact.
+        if entry.hira.is_empty() && !entry.kana.is_empty() {
             entry.hira = kata_to_hira(&entry.kana);
             entry.hepburn = katakana_to_hepburn(&entry.kana, use_macron);
         }
@@ -327,6 +325,15 @@ mod tests {
         assert_eq!(row(&readings[1]), ("！", "！", "！"));
         // A surface that is its own reading still goes through the conversion (lower-cased).
         assert_eq!(row(&readings[2]), ("ID", "ID", "id"));
+    }
+
+    #[test]
+    fn spaces_and_hyphens_keep_their_spelling_between_words() {
+        let tokenizer = Fixed(vec![(" ", "スペース", "空白"), ("-", "ハイフン", "記号"), ("カ", "カ", "名詞")]);
+        let readings = analyze(&tokenizer, "", false).unwrap();
+        assert_eq!(row(&readings[0]), (" ", " ", " "));
+        assert_eq!(row(&readings[1]), ("-", "-", "-"));
+        assert_eq!(row(&readings[2]), ("カ", "か", "ka"));
     }
 
     #[test]

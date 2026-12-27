@@ -76,6 +76,10 @@ pub trait WindowChrome: Send + Sync {
     /// whether there is a window that was asked. Never waits for the window: it may be called
     /// from any thread, also while the window's own thread is busy.
     fn show_window(&self) -> bool;
+    /// Supplement CPUI focus when the desktop needs a separate activation request.
+    fn request_focus(&self) {}
+    /// Supplement CPUI on desktops where its window level request has no effect.
+    fn set_always_on_top(&self, _enabled: bool) {}
     /// Whether the window is minimized now. `None` where this cannot be told.
     fn is_minimized(&self) -> Option<bool> {
         None

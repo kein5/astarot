@@ -1,14 +1,8 @@
-<h1 align="center">
-  <a name="astarot"></a>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../brand/astarot/logo-horizontal-dark.png">
-    <img src="../brand/astarot/logo-horizontal-light.png" width="600" alt="ASTAROT: Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit">
-  </picture>
-</h1>
-
 <p align="center">
-  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
+  <img src="../brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: ノードベースの音声と翻訳">
 </p>
+
+<a name="astarot"></a>
 
 <p align="center">
   <strong>音声認識、翻訳、字幕、読み上げをノードグラフで組み立てられます。</strong>
@@ -34,6 +28,10 @@ ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ�
 
 [VRCT](https://github.com/misyaguziya/VRCT)をもとに[kein5](https://github.com/kein5)が開発しています。**VRCTの公式版ではなく、VRCTの開発者やVRChatが承認したものでもありません。**
 
+<p align="center">
+  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
+</p>
+
 ## 使い始めるには
 
 1. [動作環境](https://kein5.github.io/astarot/ja/guide/requirements)を確認し、[GitHub Releases](https://github.com/kein5/astarot/releases/latest)からお使いのOSに合うファイルをダウンロードします。
@@ -41,7 +39,7 @@ ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ�
 3. 訳文を送るには、[初期設定](https://kein5.github.io/astarot/ja/guide/first-setup)に沿って翻訳モデルを用意し、VRChatでOSCを有効にします。ASTAROTの「設定」→「VRChat」で「VRChatにメッセージを送信する」をオンにします。初めはオフです。
 4. 「設定」→「翻訳」で自分と相手の言語を選びます。サイドバーの「既定のワークフロー」を開き、「複製して編集」を押します。「VRC送信」をオンにして確認事項を読み、使わない入力をオフにします。
 
-   ![「設定」→「翻訳」で自分と相手の言語を選ぶ欄](images/translation-ja.webp)
+   <img src="images/translation-ja.webp" width="440" alt="「設定」→「翻訳」で自分と相手の言語を選ぶ欄">
 
 5. 「ワークフローを保存」を押し、サイドバーで複製したワークフローをオンにします。マイクも有効にしている場合は、音声入力が始まります。
 6. トレイからコントロールパネルを開いて「翻訳」をオンにし、短い文を送ります。送信結果はサイドバーの「ログ」で確認できます。

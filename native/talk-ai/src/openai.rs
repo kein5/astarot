@@ -264,7 +264,7 @@ pub fn parse(text: &str) -> Result<ServerEvent, ParseError> {
         "input_audio_buffer.speech_stopped" => ServerEvent::SpeechStopped,
         "response.created" => ServerEvent::ResponseCreated { response_id: event["response"]["id"].as_str().unwrap_or_default().to_string() },
         "response.output_audio.delta" => {
-            let pcm = STANDARD.decode(event["delta"].as_str().unwrap_or_default()).map_err(|_| ParseError::BadAudio)?;
+            let pcm = STANDARD.decode(event["delta"].as_str().ok_or(ParseError::BadAudio)?).map_err(|_| ParseError::BadAudio)?;
             if pcm.len() % 2 != 0 {
                 return Err(ParseError::BadAudio);
             }
@@ -530,6 +530,8 @@ mod tests {
     fn broken_events_are_refused_by_kind() {
         assert_eq!(parse("not json"), Err(ParseError::NotJson));
         assert_eq!(parse(r#"{"no":"type"}"#), Err(ParseError::NoType));
+        assert_eq!(parse(r#"{"type":"response.output_audio.delta"}"#), Err(ParseError::BadAudio));
+        assert_eq!(parse(r#"{"type":"response.output_audio.delta","delta":42}"#), Err(ParseError::BadAudio));
         assert_eq!(parse(r#"{"type":"response.output_audio.delta","delta":"%%%"}"#), Err(ParseError::BadAudio));
         assert_eq!(parse(r#"{"type":"response.output_audio.delta","delta":"AQD/"}"#), Err(ParseError::BadAudio), "three bytes are not whole samples");
     }

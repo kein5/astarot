@@ -151,7 +151,7 @@ pub(crate) fn proxy_options(value: &Value, current: &Value, loading: bool) -> Op
 }
 
 /// `TALK_AI_PROXY_OPTIONS` as its check ([`proxy_options`]) keeps it (#1477): the fields of
-/// [`INT_OPTIONS`], then those of [`BOOL_OPTIONS`]. A number that is missing reads as its default,
+/// [`INT_OPTIONS`], then those of [`BOOL_OPTIONS`]. A missing or out-of-range number reads as its default,
 /// and a switch is on only for a `true`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProxyOptions {
@@ -182,7 +182,10 @@ impl ProxyOptions {
 
 impl SettingValue for ProxyOptions {
     fn from_stored(value: &Value) -> Self {
-        let int = |name: &str| value[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
+        let int = |name: &str| {
+            let &(_, default, low, high) = INT_OPTIONS.iter().find(|(n, ..)| *n == name).expect("known proxy option");
+            value[name].as_i64().filter(|v| (low..=high).contains(v)).unwrap_or(default)
+        };
         Self {
             resume_seconds: int("resume_seconds"),
             per_minute: int("per_minute"),
@@ -262,11 +265,25 @@ mod tests {
         let read = ProxyOptions::from_stored(&changed);
         assert_eq!((read.auto_stop_minutes, read.chatbox, read.quiet_greeting), (0, true, false));
         assert_eq!(proxy_options(&read.to_stored(), &default, false), Some(read.to_stored()), "the check keeps the type's form");
-        // A number that is missing reads as its default, and a switch is on only for a true.
+        // A missing or out-of-range number reads as its default, and a switch is on only for a true.
         let part = ProxyOptions::from_stored(&json!({ "per_minute": 3, "chatbox": "true" }));
         assert_eq!((part.per_minute, part.per_ten_minutes, part.chatbox), (3, 30, false));
         assert!(!ProxyOptions::holds(&json!({ "per_minute": 3 })), "a part of the options");
         assert!(!ProxyOptions::holds(&json!([])));
+    }
+
+    #[test]
+    fn stored_proxy_numbers_must_be_in_range() {
+        for (name, default, low, high) in INT_OPTIONS {
+            let mut stored = proxy_options_default();
+            for number in [i64::MIN, -1, low - 1, low, high, high + 1, i64::MAX] {
+                stored[name] = json!(number);
+                let valid = (low..=high).contains(&number);
+                assert_eq!(ProxyOptions::holds(&stored), valid, "{name} = {number}");
+                let read = ProxyOptions::from_stored(&stored);
+                assert_eq!(read.to_stored()[name], if valid { number } else { default });
+            }
+        }
     }
 
     #[test]

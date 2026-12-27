@@ -183,10 +183,10 @@ pub fn term_line(term: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// The terms of a vocabulary file: one `written=reading,reading` a line, without the blank lines
-/// and the comments (`#`), each line trimmed. A line of `\` before a `#` loses its first `\`
+/// and the comments (`#`), each line trimmed. Skip one initial UTF-8 BOM. A line of `\` before a `#` loses its first `\`
 /// ([`term_line`]). A file written before #2134 reads as it did, except for such a line.
 pub fn terms_in(text: &str) -> Vec<String> {
-    text.lines()
+    text.strip_prefix('\u{feff}').unwrap_or(text).lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| if hash_after_backslashes(line) { &line[1..] } else { line })
@@ -256,10 +256,14 @@ const LIST_SEPARATORS: &[char] = &['、', ',', '，', '・', ':', '：', ';', '�
 /// `echoes_vocabulary` (#1508): whether a transcript is the vocabulary hint read back instead of
 /// speech. With nothing to hear, a model given the hint as its prompt (Qwen3-ASR on speech.cpp)
 /// can write the hint itself: "VRChat用語: VRChat、VRC、インスタンス、…". Such a transcript is
-/// a list of at least three pieces between its commas and colons, at least four in five of them
+/// an exact copy of the generated hint or a list of at least three pieces between its commas and colons, at least four in five of them
 /// the hint's prefix or one of its `terms` (letter case and spaces aside). A sentence that uses a
 /// term or two is speech, and so is a list of other words.
 pub fn echoes_vocabulary(text: &str, terms: &[String]) -> bool {
+    // A written form may itself contain a list separator.
+    if text.starts_with(PROMPT_PREFIX) && text == prompt_text(terms) {
+        return true;
+    }
     let key = |piece: &str| piece.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect::<String>();
     let pieces: Vec<String> = text.split(LIST_SEPARATORS).map(key).filter(|piece| !piece.is_empty()).collect();
     if pieces.len() < 3 {
@@ -288,6 +292,21 @@ pub fn request_options(model_options: &[String], terms: &[String]) -> serde_json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_bom_of_a_vocabulary_file_is_skipped() {
+        assert_eq!(terms_in("\u{feff}# comment\nA\n\u{feff}B"), ["A", "\u{feff}B"]);
+        assert_eq!(terms_in("\u{feff}\u{feff}A"), ["\u{feff}A"]);
+    }
+
+    #[test]
+    fn the_exact_hint_can_contain_punctuation_inside_a_term() {
+        for terms in [vec!["A.B".into()], vec!["A.B".into(), "X".into()]] {
+            assert!(echoes_vocabulary(&prompt_text(&terms), &terms));
+            assert!(!echoes_vocabulary("A.B", &terms));
+        }
+        assert!(!echoes_vocabulary("", &[]));
+    }
 
     #[test]
     fn user_terms_come_first_and_the_cap_holds() {
@@ -532,7 +551,7 @@ mod tests {
     fn a_cancel_ends_a_list_request_the_server_never_answers() {
         // Decision 81: a server that takes the connection and says nothing (one going away)
         // held the request for 5 s for each read; Python's `CancelToken` ended it at once.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         std::thread::spawn(move || {
             let mut held = Vec::new();
@@ -576,7 +595,7 @@ mod tests {
     #[test]
     fn probe_enforces_overall_deadline_on_slow_drip_tls_handshake() {
         use std::io::Write;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = astarot_test_fakes::asr::loopback_listener();
         let port = listener.local_addr().unwrap().port();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let server = std::thread::spawn(move || {

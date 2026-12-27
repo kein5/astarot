@@ -11,7 +11,7 @@ export const Captions: React.FC<{ lang: Lang }> = ({ lang }) => {
     speak(tl, 'them', 0.6)
     draw(tl, 'w1', 1.2)
     arrive(tl, '#step', 1.45)
-    light(tl, 'step', 'theirs', 1.6)
+    light(tl, 'step', 1.6)
     draw(tl, 'w2', 1.9)
     arrive(tl, '#panel, #panel-label', 2.15)
     textIn(tl, q, '#heard', 2.35)
@@ -20,13 +20,13 @@ export const Captions: React.FC<{ lang: Lang }> = ({ lang }) => {
   })
   return (
     <Stage ref={scope}>
-      <LaneLabel side="theirs" text={say(copy.laneTheirs, lang)} />
-      <Figure id="them" x={190} y={FIGURE_Y} side="theirs" />
+      <LaneLabel text={say(copy.laneTheirs, lang)} />
+      <Figure id="them" x={190} y={FIGURE_Y} signal="voice" />
       <Caption id="them-label" x={90} y={FIGURE_Y + 76} w={200} text={say(copy.vrchat, lang)} />
-      <Waveform x={300} y={420} w={170} side="theirs" start={0.6} />
-      <Wire id="w1" x1={490} x2={560} y={420} side="theirs" />
+      <Waveform x={300} y={420} w={170} signal="voice" start={0.6} />
+      <Wire id="w1" x1={490} x2={560} y={420} signal="voice" />
       <Step id="step" x={560} y={420} w={220} label={say(t.node, lang)} />
-      <Wire id="w2" x1={788} x2={860} y={420} side="theirs" />
+      <Wire id="w2" x1={788} x2={860} y={420} signal="chat" />
       {/* The panel and its label stack in one column, so a caption that wraps never covers the label. */}
       <div style={{ position: 'absolute', left: 860, top: 350, width: 390 }}>
         <div

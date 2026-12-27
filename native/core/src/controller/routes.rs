@@ -323,7 +323,17 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let experimental = store(core, keys::EXPERIMENTAL_FEATURES, UiErrorCode::ValidationConfigValueInvalid);
     // Turning off Talk AI also ends an open proxy conversation.
     b.with("/set/data/experimental_features", OPEN, move |core, data| {
+        let current = core.config().read_json(keys::EXPERIMENTAL_FEATURES);
+        let changing = crate::config::schema::normalize_experimental_features(
+            crate::config::schema::EXPERIMENTAL_FEATURE_IDS, data, &current,
+        ).is_some_and(|next| next["own_voice"] != current["own_voice"]);
+        let pause = changing.then(|| core.microphone.pause_recognition());
+        if changing {
+            // Invalidate queued lines before a switch can lift the requirement to verify.
+            core.stop_for_own_voice_change();
+        }
         let reply = experimental(data);
+        drop(pause);
         if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
             core.stop_talk_proxy_unless_enabled();
         } else {

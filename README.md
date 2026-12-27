@@ -1,14 +1,8 @@
-<h1 align="center">
-  <a name="astarot"></a>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/astarot/logo-horizontal-dark.png">
-    <img src="docs/brand/astarot/logo-horizontal-light.png" width="600" alt="ASTAROT: Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit">
-  </picture>
-</h1>
-
 <p align="center">
-  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
+  <img src="docs/brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: node-based speech and translation">
 </p>
+
+<a name="astarot"></a>
 
 <p align="center">
   <strong>Compose speech recognition, translation, captions and read-aloud as a node graph — and extend it with plugins.</strong>
@@ -34,6 +28,10 @@ ASTAROT (formerly VRCT-VOX) is a desktop app that composes speech recognition (A
 
 ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
 
+<p align="center">
+  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
+</p>
+
 ## Getting started
 
 1. Check the [system requirements](https://kein5.github.io/astarot/en/guide/requirements) and [download ASTAROT](https://github.com/kein5/astarot/releases/latest) for Windows or Linux.
@@ -41,7 +39,7 @@ ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained b
 3. To send a translation, follow [First setup](https://kein5.github.io/astarot/en/guide/first-setup) to prepare a translation model and enable OSC in VRChat. In ASTAROT, turn on "Send message to VRChat" under Settings → "VRChat". A new installation leaves it off.
 4. Choose your languages under Settings → "Translation". Open "Default workflow" in the sidebar and select "Edit a copy". Turn on "VRC chat", review the confirmation and turn off any inputs you do not need.
 
-   ![Your language and Target language under Settings → Translation](docs/readmes/images/translation-en.webp)
+   <img src="docs/readmes/images/translation-en.webp" width="440" alt="Your language and Target language under Settings → Translation">
 
 5. Select "Save workflow" and turn on the copy in the sidebar. This starts any enabled microphone input.
 6. Open the control panel from the tray menu, turn on "Translation" and send a short message. Check the result in "Log" in the sidebar.

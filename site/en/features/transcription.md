@@ -71,6 +71,16 @@ After that, captions stop if a result takes more than 15 seconds. ASTAROT does n
 What ASTAROT transcribes from game audio is never sent to your chatbox or played into your microphone.
 :::
 
+### Only my voice (experimental)
+
+In Settings, open Experimental features and turn on "Only my voice". Changing the switch stops Mic input. Stop Listening too before you enroll. Choose local Haas-ja v1.5 and set up [speaker diarization](#tell-speakers-apart) on a GPU. Read the notice and select "I agree. Record my voice". When recording starts, speak alone into the selected microphone. Recording stops after 10 seconds. You can cancel registration or leave the page to discard the recording. Start Mic input when you are ready.
+
+ASTAROT keeps 192 numbers on your PC. They can identify your voice in another recording. ASTAROT keeps no copy of the recording. Shared settings exclude the numbers, but a folder backup can include them. You can delete the data on the same page.
+
+With "Allow for captions only", you see microphone captions only on the desktop. To restore VR captions, turn off "Only my voice" and restart Mic input.
+
+With regular Mic input, check quiet lines even if your voice matches. Without a match, check the line in the message box before translation or sending. This also applies after deletion, to speech shorter than two seconds and when ASTAROT detects overlapping voices. Focus helps follow your voice, but a match cannot guarantee that every word is yours. Similar voices can mix and quiet speech can be missed. The large VR log skips microphone previews and lines without a match. In [one test with four speakers](https://github.com/kein5/astarot/issues/2489), a threshold of 0.72 accepted all 48 same-speaker pairs and rejected all 144 different-speaker pairs after 10 seconds of enrollment. Results with other microphones or speakers may differ. Keep "Check recognized lines before sending" on to review every line.
+
 ### Tell speakers apart
 
 Listening captions can show who is speaking. ASTAROT tells the voices apart and marks them "Speaker A", "Speaker B" and so on.

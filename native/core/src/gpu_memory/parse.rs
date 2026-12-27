@@ -4,8 +4,15 @@
 /// An adapter's LUID as the performance counters write it: `(high, low)`.
 pub type Luid = (u32, u32);
 
+fn unsigned_hex(digits: &str) -> Option<u32> {
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
+}
+
 fn hex(text: &str) -> Option<u32> {
-    u32::from_str_radix(text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))?, 16).ok()
+    unsigned_hex(text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))?)
 }
 
 /// `luid_0x00000000_0x0000D1A3_phys_0` (a `GPU Adapter Memory` instance).
@@ -21,6 +28,9 @@ pub fn pdh_adapter(instance: &str) -> Option<Luid> {
 pub fn pdh_process(instance: &str) -> Option<(u32, Luid)> {
     let rest = instance.strip_prefix("pid_")?;
     let (pid, rest) = rest.split_once('_')?;
+    if !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     Some((pid.parse().ok()?, pdh_adapter(rest)?))
 }
 
@@ -41,12 +51,9 @@ pub fn proc_stat(text: &str) -> Option<(u32, String, u32)> {
 /// eight digits).
 pub fn pci_address(text: &str) -> Option<String> {
     let text = text.trim().to_ascii_lowercase();
-    let (domain, rest) = text.rsplit_once(':').and_then(|(head, function)| {
-        let (domain, bus) = head.split_once(':')?;
-        Some((domain, format!("{bus}:{function}")))
-    })?;
+    let (domain, rest) = text.split_once(':')?;
     let domain = u32::from_str_radix(domain, 16).ok()?;
-    let valid = rest.len() == 7 && rest.chars().all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+    let valid = matches!(rest.as_bytes(), [a, b, b':', c, d, b'.', e] if [a, b, c, d, e].iter().all(|v| v.is_ascii_hexdigit()));
     valid.then(|| format!("{domain:04x}:{rest}"))
 }
 
@@ -58,7 +65,7 @@ pub fn sysfs_hex(text: &str) -> Option<u32> {
 /// A GPU's name as it may be shown: without control characters, at most 128 characters, and
 /// `None` when nothing is left.
 pub fn device_name(text: &str) -> Option<String> {
-    let name: String = text.chars().filter(|c| !c.is_control()).take(128).collect();
+    let name: String = text.chars().filter(|c| !c.is_control()).skip_while(|c| c.is_whitespace()).take(128).collect();
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
@@ -70,7 +77,7 @@ pub fn amdgpu_ids_name(text: &str, device: u32, revision: u32) -> Option<String>
     text.lines().find_map(|line| {
         let mut fields = line.splitn(3, ',');
         let (row_device, row_revision, name) = (fields.next()?, fields.next()?, fields.next()?);
-        let matches = u32::from_str_radix(row_device.trim(), 16).ok()? == device && u32::from_str_radix(row_revision.trim(), 16).ok()? == revision;
+        let matches = unsigned_hex(row_device.trim())? == device && unsigned_hex(row_revision.trim())? == revision;
         matches.then(|| device_name(name)).flatten()
     })
 }
@@ -80,15 +87,18 @@ pub fn amdgpu_ids_name(text: &str, device: u32, revision: u32) -> Option<String>
 /// indented by one tab (`\t13c0  Granite Ridge [Radeon 610M]`).
 pub fn pci_ids_name(text: &str, vendor: u32, device: u32) -> Option<String> {
     let (vendor, device) = (format!("{vendor:04x}"), format!("{device:04x}"));
-    let mut lines = text.lines().skip_while(|line| line.split_once("  ").is_none_or(|(id, _)| id != vendor)).skip(1);
-    lines.find_map(|line| {
+    let lines = text.lines().skip_while(|line| line.split_once("  ").is_none_or(|(id, _)| !id.eq_ignore_ascii_case(&vendor))).skip(1);
+    for line in lines {
         // The next vendor, or the list of device classes at the end, ends the vendor's devices.
         if !line.starts_with('\t') && !line.starts_with('#') && !line.trim().is_empty() {
-            return Some(None);
+            return None;
         }
-        let (id, name) = line.strip_prefix('\t').filter(|row| !row.starts_with('\t'))?.split_once("  ")?;
-        (id.eq_ignore_ascii_case(&device)).then(|| device_name(name))
-    })?
+        let Some((id, name)) = line.strip_prefix('\t').and_then(|row| row.split_once("  ")) else { continue };
+        if id.eq_ignore_ascii_case(&device) && let Some(name) = device_name(name) {
+            return Some(name);
+        }
+    }
+    None
 }
 
 /// One DRM client of a process (`/proc/<pid>/fdinfo/<fd>`): which GPU, which client (one
@@ -137,8 +147,9 @@ pub fn nvidia_gpus(csv: &str) -> Vec<(String, String, Option<u64>, Option<u64>)>
             let fields: Vec<&str> = line.split(',').map(str::trim).collect();
             let [bus, name, total, used] = fields.as_slice() else { return None };
             let name = name.chars().filter(|c| !c.is_control()).take(128).collect::<String>();
+            let name = name.trim();
             (!name.is_empty()).then_some(())?;
-            Some((pci_address(bus)?, name, mib(total), mib(used)))
+            Some((pci_address(bus)?, name.to_owned(), mib(total), mib(used)))
         })
         .collect()
 }
@@ -163,6 +174,40 @@ fn mib(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pci_suffix_has_fixed_separators_and_hex_digits() {
+        for bad in ["0:::::::0", "0:00.11:2", "0:0:011.2", "0:00:11.x", "0:00:11.00"] {
+            assert_eq!(pci_address(bad), None, "{bad}");
+        }
+        assert_eq!(pci_address("0:AB:CD.E").as_deref(), Some("0000:ab:cd.e"));
+    }
+
+    #[test]
+    fn device_names_ignore_controls_and_padding() {
+        assert!(nvidia_gpus("0:00:00.0,\0  \0,2,1").is_empty());
+        assert_eq!(nvidia_gpus("0:00:00.0,\0 GPU \0,2,1")[0].1, "GPU");
+        assert_eq!(device_name(&format!("\0{}{}", " ".repeat(128), "猫".repeat(129))), Some("猫".repeat(128)));
+    }
+
+    #[test]
+    fn device_and_performance_counter_ids_do_not_accept_signs() {
+        for sign in ["+", "-"] {
+            assert_eq!(sysfs_hex(&format!("0x{sign}a")), None);
+            assert_eq!(amdgpu_ids_name(&format!("{sign}A,1,GPU"), 10, 1), None);
+            assert_eq!(amdgpu_ids_name(&format!("A,{sign}1,GPU"), 10, 1), None);
+            assert_eq!(pdh_process(&format!("pid_{sign}1_luid_0x2_0X3")), None);
+            assert_eq!(pdh_process(&format!("pid_1_luid_0x{sign}2_0X3")), None);
+            assert_eq!(pdh_process(&format!("pid_1_luid_0x2_0X{sign}3")), None);
+        }
+    }
+
+    #[test]
+    fn pci_names_skip_empty_matches_but_stop_at_the_next_vendor() {
+        let rows = "ABCD  Vendor\n\t00AF  \0 \n\t00af  GPU\n1234  Other\n\t00be  Wrong";
+        assert_eq!(pci_ids_name(rows, 0xabcd, 0xaf).as_deref(), Some("GPU"));
+        assert_eq!(pci_ids_name(rows, 0xabcd, 0xbe), None);
+    }
 
     #[test]
     fn performance_counter_instances() {
