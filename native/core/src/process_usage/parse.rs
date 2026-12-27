@@ -55,6 +55,21 @@ mod tests {
     }
 
     #[test]
+    fn processor_time_requires_a_valid_system_time_and_a_sum_that_fits() {
+        let prefix = "1 (init) S 1 2 3 4 5 6 7 8 9 10";
+        let stat = |user, system| format!("{prefix} {user} {system} 0 0 0 0 0 0 22");
+        assert_eq!(proc_stat_times(&stat(u64::MAX - 1, "1")), Some((u64::MAX, 22)));
+        assert_eq!(proc_stat_times(&stat(u64::MAX, "1")), None);
+        assert_eq!(proc_stat_times(&stat(11, "bad")), None);
+    }
+
+    #[test]
+    fn whitespace_between_processor_times_can_be_non_ascii() {
+        let stat = "1 (init) S 1 2 3 4 5 6 7 8 9 10 11\u{3000}12 16 17 18 19 20 21 22";
+        assert_eq!(proc_stat_times(stat), Some((23, 22)));
+    }
+
+    #[test]
     fn sizes_are_read_from_their_lines_in_kib() {
         let rollup = "55de-7fff ---p 00000000 00:00 0 [rollup]\nRss:  6288 kB\nPss:  1074 kB\nPss_Dirty: 396 kB\n";
         assert_eq!(pss(rollup), Some(1074 * 1024), "Pss, not Pss_Dirty");
@@ -64,9 +79,24 @@ mod tests {
     }
 
     #[test]
+    fn sizes_use_the_first_matching_line_and_ignore_words_after_the_unit() {
+        assert_eq!(pss("Pss: 1 kB\nPss: 2 kB"), Some(1024));
+        assert_eq!(rss("VmRSS: 3 kB extra"), Some(3072));
+        assert_eq!(pss("Pss:\u{3000}2\u{3000}kB"), Some(2048));
+    }
+
+    #[test]
+    fn sizes_must_fit_in_bytes() {
+        let largest_kib = u64::MAX / 1024;
+        assert_eq!(pss(&format!("Pss: {largest_kib} kB")), Some(largest_kib * 1024));
+        assert_eq!(pss(&format!("Pss: {} kB", largest_kib + 1)), None);
+    }
+
+    #[test]
     fn the_main_memory_in_use_is_its_size_less_what_is_available() {
         let text = "MemTotal:       32622180 kB\nMemFree:  1 kB\nMemAvailable:   22622180 kB\n";
         assert_eq!(meminfo(text), (Some(32_622_180 * 1024), Some(10_000_000 * 1024)));
+        assert_eq!(meminfo("MemTotal: 1 kB\nMemAvailable: 2 kB"), (Some(1024), Some(0)));
         assert_eq!(meminfo("MemTotal: 100 kB\n"), (Some(100 * 1024), None));
         assert_eq!(meminfo("MemTotal: 0 kB\nMemAvailable: 0 kB\n"), (None, None));
     }
