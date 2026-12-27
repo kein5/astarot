@@ -34,7 +34,12 @@ impl PlaceSaver {
                     while let Ok(newer) = receiver.try_recv() {
                         rect = newer;
                     }
-                    let place = json!({ "x_pos": rect.x, "y_pos": rect.y, "width": rect.width, "height": rect.height });
+                    let place = astarot_core::config::SavedWindowGeometry {
+                        x_pos: i64::from(rect.x),
+                        y_pos: i64::from(rect.y),
+                        width: i64::from(rect.width),
+                        height: i64::from(rect.height),
+                    };
                     // Refused only for a value that is no rectangle, which this one is.
                     let _ = config.write(keys::MAIN_WINDOW_GEOMETRY, place);
                 }

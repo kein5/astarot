@@ -1687,7 +1687,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
         let config = open_config(dir.path());
         show_every_page(&config);
         config
-            .write(keys::THEME, json!({ "preset": "custom", "custom": { "base": "#142736", "accent": "#4fd1c5" } }))
+            .write_json(keys::THEME, json!({ "preset": "custom", "custom": { "base": "#142736", "accent": "#4fd1c5" } }))
             .expect("custom theme");
         config.write(keys::UI_SCALING, 120).expect("scaling");
         let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });

@@ -1547,19 +1547,19 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     assert!(!stage.app.restart);
 
     // The user's own theme: its two colors, as they are saved.
-    stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
+    stage.app.config.write_json(keys::THEME, serde_json::json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
     stage.frames(3);
     assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::TextInput, "Base").value(), Some("#14203a"));
     assert_eq!(stage.node(Role::TextInput, "Accent").value(), Some("#6ea8fe"));
     // A theme saved while Lilac was the default shows as Lilac.
-    stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })).expect("saved");
+    stage.app.config.write_json(keys::THEME, serde_json::json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })).expect("saved");
     stage.frames(3);
     assert_eq!(stage.node(Role::Button, "Lilac").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
     // A preset this version does not know shows as the default one.
-    stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "neon", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
+    stage.app.config.write_json(keys::THEME, serde_json::json!({ "preset": "neon", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
     stage.frames(3);
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::False));

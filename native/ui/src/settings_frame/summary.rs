@@ -150,8 +150,8 @@ fn switched(name: Key, on: bool) -> String {
     words.message().arg("name", name.to_string()).to_string()
 }
 
-fn theme_name(saved: &Value) -> String {
-    match appearance_page::preset_choice(saved["preset"].as_str().unwrap_or_default()) {
+fn theme_name(saved: &astarot_core::config::Theme) -> String {
+    match appearance_page::preset_choice(&saved.preset) {
         CUSTOM_PRESET => theme_text::CUSTOM.to_string(),
         preset => Key::find(&format!("config_page.appearance.theme.presets.{preset}")).map_or_else(|| preset.to_owned(), |key| key.to_string()),
     }

@@ -395,7 +395,7 @@ pub struct SettingsApp {
     /// The rows of the Appearance page the core keeps, and the font of the headset's captions.
     appearance: AppearancePage,
     /// The saved theme the screen is drawn with: another one saved is taken at the next frame.
-    applied_theme: Value,
+    applied_theme: astarot_core::config::Theme,
     /// The saved UI language last applied: another one saved switches the screen at once.
     applied_language: String,
     /// The last stop of the speech told in the bottom bar (`VoiceState::stops`).
@@ -5266,16 +5266,14 @@ pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
 
 /// [`theme_from_config`], and the `THEME` it was built from: both from one read, so that what is
 /// drawn and what it is compared with are the same.
-fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, Value) {
+fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, astarot_core::config::Theme) {
     let appearance = config.appearance();
     (theme_of(&appearance, reduced_motion), appearance.theme)
 }
 
 /// The theme of the appearance settings that were read.
 fn theme_of(appearance: &astarot_core::config::AppearanceConfig, reduced_motion: bool) -> SegalTheme {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let custom = &appearance.theme["custom"];
-    SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
+    SegalTheme::for_setting(&appearance.theme.preset, &appearance.theme.custom.base, &appearance.theme.custom.accent)
         .with_ui_scaling(appearance.ui_scaling)
         .with_reduced_motion(reduced_motion)
 }
