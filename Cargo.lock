@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "astarot-cli"
-version = "0.10.0-beta.1"
+version = "0.11.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-core",
