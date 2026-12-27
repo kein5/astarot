@@ -1102,13 +1102,34 @@ pub fn show_plugin_consent_body(
 ) -> Option<bool> {
     let mut decision = None;
     let (info, sha256) = plugin.program();
+    if matches!(plugin, PluginConsent::Register { replace: Some(_), .. }) {
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Info,
+            &ng::stage2::PLUGIN_UPDATE_RECONSENT.to_string(),
+        );
+    }
     let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
-    for line in [
+    let mut lines = vec![
         format!("{} {} · {}", info.id, info.version, info.license),
         info.program.clone(),
         format!("SHA-256   {first}"),
         rest.to_owned(),
-    ] {
+    ];
+    if let PluginConsent::Register { program, .. } = plugin
+        && let Some(archive_sha) = &program.archive_sha256
+    {
+        let (a_first, a_rest) = archive_sha
+            .split_at_checked(32)
+            .unwrap_or((archive_sha.as_str(), ""));
+        lines.push(format!(
+            "{}   {a_first}",
+            ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL
+        ));
+        lines.push(a_rest.to_owned());
+    }
+    for line in lines {
         ui.text(&line).w_fill().text_size(theme.typography.description);
     }
 
@@ -1128,7 +1149,19 @@ pub fn show_plugin_consent_body(
                 .font_weight(FontWeight::SEMIBOLD);
             for (idx, (name, kind)) in declared.iter().enumerate() {
                 ui.key(("plugin-consent-node", idx), |ui| {
-                    ui.text(&format!("{name} · {kind}"))
+                    let param_count = info
+                        .nodes
+                        .get(idx)
+                        .map_or(0, |n| n.params.len());
+                    let summary = if param_count > 0 {
+                        format!(
+                            "{name} · {kind} · {}",
+                            tr!(ng::stage2::PLUGIN_DECLARED_PARAMS_COUNT, count = param_count)
+                        )
+                    } else {
+                        format!("{name} · {kind}")
+                    };
+                    ui.text(&summary)
                         .w_fill()
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);

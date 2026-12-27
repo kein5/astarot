@@ -10,14 +10,15 @@
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use astarot_core::controller::Core;
-use astarot_core::plugin::{Candidate, Entry, Refusal};
+use astarot_core::plugin::{ARCHIVE_EXTENSION, Candidate, Entry, Refusal};
 use astarot_i18n::keys::node_graph::stage2 as t;
 use astarot_i18n::tr;
-use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest};
+use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::{FontWeight, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, status_readout};
 
@@ -42,6 +43,12 @@ pub enum PluginsEvent {
     },
     Allowed(Entry),
     Removed(Entry),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickerMode {
+    Package,
+    Folder,
 }
 
 #[derive(Debug, Clone)]
@@ -74,7 +81,7 @@ pub struct PluginsPage {
     /// one fresh reload on the next visit.
     in_page: bool,
     needs_revisit_reload: bool,
-    picker: Option<Option<Entry>>,
+    picker: Option<(PickerMode, Option<Entry>)>,
     pending_consent: Option<PendingPluginConsent>,
     deleting: Option<Entry>,
     notice: Option<(ReadoutTone, String)>,
@@ -179,26 +186,59 @@ impl PluginsPage {
             .map(|handle| (job_gen, handle));
     }
 
-    fn poll_picker(&mut self, ui: &mut Ui<'_>, dialogs: &dyn DialogService) {
+    fn find_existing_entry(&self, core: Option<&Arc<Core>>, id: &str) -> Option<Entry> {
+        match &self.state {
+            ListState::Loaded { entries, .. } => {
+                entries.iter().find(|entry| entry.manifest.id == id).cloned()
+            }
+            ListState::Unloaded | ListState::Failed { .. } => core
+                .and_then(|c| c.plugins().ok())
+                .and_then(|entries| entries.into_iter().find(|entry| entry.manifest.id == id)),
+        }
+    }
+
+    fn inspect_and_open_consent(
+        &mut self,
+        ui: &mut Ui<'_>,
+        core: Option<&Arc<Core>>,
+        path: &Path,
+        explicit_replace: Option<Entry>,
+    ) {
+        let Ok(program) = Candidate::validate_path(path) else {
+            self.notice = Some((ReadoutTone::Warning, t::PLUGIN_INVALID_PACKAGE.to_string()));
+            ui.request_repaint();
+            return;
+        };
+        let replace = match explicit_replace {
+            Some(old) => {
+                if old.manifest.id != program.manifest.id {
+                    self.notice = Some((ReadoutTone::Warning, t::PLUGIN_ID_MISMATCH.to_string()));
+                    ui.request_repaint();
+                    return;
+                }
+                Some(old)
+            }
+            None => self.find_existing_entry(core, &program.manifest.id),
+        };
+        self.notice = None;
+        self.open_consent(ui, PluginConsent::Register { program, replace });
+    }
+
+    fn poll_picker(&mut self, ui: &mut Ui<'_>, core: Option<&Arc<Core>>, dialogs: &dyn DialogService) {
         let key = DialogKey::new(PICKER_KEY);
         let Some(outcome) = dialogs.take_outcome(&key) else {
             return;
         };
-        let Some(replace) = self.picker.take() else {
+        let Some((_mode, replace)) = self.picker.take() else {
             return;
         };
-        let candidate = match outcome {
-            DialogOutcome::Cancelled => return,
-            DialogOutcome::Picked(paths) if paths.len() == 1 => Candidate::read(&paths[0]).ok(),
-            _ => None,
-        };
-        match candidate {
-            Some(program) if replace.as_ref().is_none_or(|old| old.manifest.id == program.manifest.id) => {
-                self.notice = None;
-                self.open_consent(ui, PluginConsent::Register { program, replace });
+        match outcome {
+            DialogOutcome::Cancelled => {}
+            DialogOutcome::Picked(paths) if paths.len() == 1 => {
+                self.inspect_and_open_consent(ui, core, &paths[0], replace);
             }
             _ => {
-                self.notice = Some((ReadoutTone::Warning, t::PLUGIN_INVALID.to_string()));
+                self.notice = Some((ReadoutTone::Warning, t::PLUGIN_INVALID_PACKAGE.to_string()));
             }
         }
     }
@@ -222,7 +262,7 @@ impl PluginsPage {
         dialogs: &dyn DialogService,
     ) {
         let entered = !std::mem::replace(&mut self.in_page, true);
-        self.poll_picker(ui, dialogs);
+        self.poll_picker(ui, core, dialogs);
         if self.poll_load() {
             ui.request_repaint();
         }
@@ -241,6 +281,18 @@ impl PluginsPage {
         }
 
         let locked = core.is_none() || self.picker.is_some();
+        let can_drop = !locked && !self.has_pending_consent() && !ui.is_dialog_open(CONSENT_DIALOG);
+        let file_hover = can_drop && ui.input().file_hover;
+        if can_drop && !ui.input().dropped.is_empty() {
+            let dropped = ui.input().dropped.clone();
+            if dropped.len() > 1 {
+                self.notice = Some((ReadoutTone::Warning, t::PLUGIN_DROP_MULTIPLE.to_string()));
+                ui.request_repaint();
+            } else {
+                self.inspect_and_open_consent(ui, core, &dropped[0], None);
+            }
+        }
+
         let checking = self.loading.is_some();
         let load_failed = matches!(self.state, ListState::Failed { .. });
         let (entries, statuses) = match &self.state {
@@ -249,7 +301,7 @@ impl PluginsPage {
         };
         let deleting = self.deleting.clone();
 
-        let mut pick: Option<Option<Entry>> = None;
+        let mut pick: Option<(PickerMode, Option<Entry>)> = None;
         let mut register_example = false;
         let mut retry_load = false;
         let mut allow_existing: Option<Entry> = None;
@@ -275,8 +327,16 @@ impl PluginsPage {
                         .gap(theme.spacing.small)
                         .items_center()
                         .children(|ui| {
-                            // i18n-exempt: the manifest file name
-                            ui.text("plugin.json").mono().text_size(theme.typography.description);
+                            let choose_pkg = ui
+                                .button(t::PLUGIN_CHOOSE_PACKAGE.to_string())
+                                .small()
+                                .primary()
+                                .disabled(locked)
+                                .response();
+                            page.tab_stop(&choose_pkg);
+                            if choose_pkg.clicked() && !locked {
+                                pick = Some((PickerMode::Package, None));
+                            }
                             let choose = ui
                                 .button(t::PLUGIN_CHOOSE.to_string())
                                 .small()
@@ -285,8 +345,35 @@ impl PluginsPage {
                                 .response();
                             page.tab_stop(&choose);
                             if choose.clicked() && !locked {
-                                pick = Some(None);
+                                pick = Some((PickerMode::Folder, None));
                             }
+                        });
+
+                    let drop_border = if file_hover {
+                        theme.palette.primary
+                    } else {
+                        theme.palette.border
+                    };
+                    let drop_text = if file_hover {
+                        t::PLUGIN_DROP_ACTIVE.to_string()
+                    } else {
+                        t::PLUGIN_DROP_HINT.to_string()
+                    };
+                    ui.column()
+                        .w_fill()
+                        .bg(theme.palette.surface)
+                        .rounded(theme.radii.control)
+                        .border(if file_hover { 2.0 } else { 1.0 }, drop_border)
+                        .p(theme.spacing.small)
+                        .children(|ui| {
+                            ui.text(&drop_text)
+                                .w_fill()
+                                .text_size(theme.typography.description)
+                                .text_color(if file_hover {
+                                    theme.palette.text
+                                } else {
+                                    theme.palette.description_text
+                                });
                         });
 
                     let example_registered = entries
@@ -448,15 +535,25 @@ impl PluginsPage {
                                                         }
                                                     }
                                                     if entry.manifest.id != EXAMPLE_ID {
-                                                        let update = ui
-                                                            .button(t::PLUGIN_REPLACE.to_string())
+                                                        let update_pkg = ui
+                                                            .button(t::PLUGIN_REPLACE_PACKAGE.to_string())
                                                             .small()
                                                             .outline()
                                                             .disabled(locked)
                                                             .response();
-                                                        page.tab_stop(&update);
-                                                        if update.clicked() && !locked {
-                                                            pick = Some(Some(entry.clone()));
+                                                        page.tab_stop(&update_pkg);
+                                                        if update_pkg.clicked() && !locked {
+                                                            pick = Some((PickerMode::Package, Some(entry.clone())));
+                                                        }
+                                                        let update_dir = ui
+                                                            .button(t::PLUGIN_REPLACE_FOLDER.to_string())
+                                                            .small()
+                                                            .outline()
+                                                            .disabled(locked)
+                                                            .response();
+                                                        page.tab_stop(&update_dir);
+                                                        if update_dir.clicked() && !locked {
+                                                            pick = Some((PickerMode::Folder, Some(entry.clone())));
                                                         }
                                                     }
                                                     let remove = ui
@@ -506,14 +603,24 @@ impl PluginsPage {
             self.start_load(core);
             ui.request_repaint();
         }
-        if let Some(replace) = pick {
+        if let Some((mode, replace)) = pick {
+            let request = match mode {
+                PickerMode::Package => PickRequest::new(PickKind::File)
+                    .title(t::PLUGIN_CHOOSE_PACKAGE.to_string())
+                    .filter(FileFilter::new(
+                        t::PLUGIN_PACKAGE_FILTER.to_string(),
+                        &[ARCHIVE_EXTENSION],
+                    )),
+                PickerMode::Folder => PickRequest::new(PickKind::Folder)
+                    .title(t::PLUGIN_CHOOSE.to_string()),
+            };
             if dialogs
-                .request(DialogKey::new(PICKER_KEY), PickRequest::new(PickKind::Folder))
+                .request(DialogKey::new(PICKER_KEY), request)
                 .is_ok()
             {
-                self.picker = Some(replace);
+                self.picker = Some((mode, replace));
             } else {
-                self.notice = Some((ReadoutTone::Warning, t::PLUGIN_INVALID.to_string()));
+                self.notice = Some((ReadoutTone::Warning, t::PLUGIN_INVALID_PACKAGE.to_string()));
             }
             ui.request_repaint();
         }
@@ -1026,6 +1133,266 @@ mod tests {
         }
         assert_eq!(page.registered_count(Some(&core)), 1);
         assert!(!page.is_loading());
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    fn make_test_archive(
+        out_dir: &Path,
+        id: &str,
+        version: &str,
+        body: &[u8],
+    ) -> (std::path::PathBuf, astarot_core::plugin::ArchivePackage) {
+        let src = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "demo.exe" } else { "demo" };
+        let dict = b"vrchat\tVRChat\n";
+        let dict_sha = "57099702c35dd85cd1039eaf42fac7a0227a27052fcece97606a19766cbaefda";
+        std::fs::create_dir_all(src.path().join("data")).unwrap();
+        std::fs::write(src.path().join("data/dict.tsv"), dict).unwrap();
+        std::fs::write(src.path().join(prog), body).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "version": version,
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [
+                {
+                    "id": "transform",
+                    "name": "Archive Transform",
+                    "category": "transform",
+                    "kind": "text.final",
+                    "params": [{"key": "tag", "label": "Tag", "type": "string", "default": "[A] "}]
+                },
+                {
+                    "id": "sink",
+                    "name": "Archive Sink",
+                    "category": "sink",
+                    "kind": "text.sink"
+                }
+            ],
+            "files": [{"path": "data/dict.tsv", "sha256": dict_sha}]
+        });
+        std::fs::write(src.path().join("plugin.json"), manifest.to_string()).unwrap();
+        let out_path = out_dir.join(format!("{id}-{version}.astarot-plugin"));
+        let packed = astarot_core::plugin::pack_archive(src.path(), &out_path).unwrap();
+        (out_path, packed)
+    }
+
+    fn check_all_consent_boxes(ctx: &mut Context, target: &mut Offscreen, app: &mut Harness) {
+        for label in [t::PLUGIN_DATA, t::PLUGIN_RIGHTS, t::PLUGIN_BOTH_SIDES, t::PLUGIN_ONCE] {
+            let bounds = ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    (n.label() == Some(label.to_string().as_str()))
+                        .then(|| n.bounds())
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("missing checkbox {label}"));
+            let pos = ((bounds.x0 + 8.0) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+            ctx.input.pointer = Some(pos);
+            let _ = ctx.frame(target, app);
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            let _ = ctx.frame(target, app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(target, app);
+            ctx.input.released = false;
+            let _ = ctx.frame(target, app);
+        }
+    }
+
+    #[test]
+    fn plugins_page_imports_astarot_plugin_archive_via_file_picker_with_hashes_and_capabilities() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let pkg_dir = tempfile::tempdir().unwrap();
+        let (archive_path, packed) = make_test_archive(
+            pkg_dir.path(),
+            "org.example.pkg_pick",
+            "1",
+            b"#!/bin/sh\necho '{\"text\":\"v1\"}'\n",
+        );
+
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 900.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CHOOSE_PACKAGE.to_string());
+        let (key, req) = dialogs.next_request(MAIN_WINDOW_SCOPE).expect("package picker requested");
+        assert_eq!(req.kind, PickKind::File);
+        assert!(req.filters.iter().any(|f| f.extensions.iter().any(|e| e == ARCHIVE_EXTENSION)));
+
+        dialogs.finish(&key, DialogOutcome::Picked(vec![archive_path]));
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        // Nothing is installed before the user consents.
+        assert!(core.plugins().unwrap().is_empty());
+        assert!(app.page.has_pending_consent());
+
+        let labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        let archive_prefix = &packed.archive_sha256[..16];
+        let program_prefix = &packed.candidate.sha256[..16];
+        assert!(labels.iter().any(|l| l.contains(archive_prefix)), "missing archive SHA-256: {labels:?}");
+        assert!(labels.iter().any(|l| l.contains(program_prefix)), "missing program SHA-256: {labels:?}");
+        assert!(
+            labels.iter().any(|l| l.contains("Archive Transform") && l.contains(&t::PLUGIN_KIND_TEXT_FINAL.to_string())),
+            "missing transform capability: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l.contains("Archive Sink") && l.contains(&t::PLUGIN_KIND_TEXT_SINK.to_string())),
+            "missing sink capability: {labels:?}"
+        );
+        assert!(labels.iter().any(|l| l.contains("data/dict.tsv")), "missing bundled file: {labels:?}");
+
+        // Denying installs nothing.
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_DENY.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(core.plugins().unwrap().is_empty());
+
+        // Picking again and approving all 4 boxes installs the copy.
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CHOOSE_PACKAGE.to_string());
+        let (key, _) = dialogs.next_request(MAIN_WINDOW_SCOPE).unwrap();
+        dialogs.finish(&key, DialogOutcome::Picked(vec![pkg_dir.path().join("org.example.pkg_pick-1.astarot-plugin")]));
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        check_all_consent_boxes(&mut ctx, &mut target, &mut app);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_ALLOW.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        let installed = core.plugins().unwrap();
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].sha256, packed.candidate.sha256);
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn plugins_page_drag_and_drop_installs_requires_reconsent_on_update_and_rejects_bad_drops() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let pkg_dir = tempfile::tempdir().unwrap();
+        let (v1_path, v1_pkg) = make_test_archive(
+            pkg_dir.path(),
+            "org.example.drop_demo",
+            "1",
+            b"#!/bin/sh\necho '{\"text\":\"v1\"}'\n",
+        );
+        let (v2_path, v2_pkg) = make_test_archive(
+            pkg_dir.path(),
+            "org.example.drop_demo",
+            "2",
+            b"#!/bin/sh\necho '{\"text\":\"v2\"}'\n",
+        );
+        let corrupt_path = pkg_dir.path().join("broken.astarot-plugin");
+        std::fs::write(&corrupt_path, b"not a valid archive").unwrap();
+
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 900.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+
+        // 1. Multiple dropped files -> warning, no consent dialog, nothing installed.
+        ctx.input.dropped = vec![v1_path.clone(), v2_path.clone()];
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.dropped.clear();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(!app.page.has_pending_consent());
+        assert!(core.plugins().unwrap().is_empty());
+
+        // 2. Corrupt archive dropped -> warning, no consent dialog, nothing installed.
+        ctx.input.dropped = vec![corrupt_path];
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.dropped.clear();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(!app.page.has_pending_consent());
+        assert!(core.plugins().unwrap().is_empty());
+
+        // 3. Valid v1 archive dropped -> opens consent modal; approving installs v1.
+        ctx.input.dropped = vec![v1_path];
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.dropped.clear();
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.page.has_pending_consent());
+        assert!(core.plugins().unwrap().is_empty());
+        check_all_consent_boxes(&mut ctx, &mut target, &mut app);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_ALLOW.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(core.plugins().unwrap()[0].sha256, v1_pkg.candidate.sha256);
+
+        // 4. Dropping updated v2 archive with matching ID requires fresh re-consent.
+        ctx.input.dropped = vec![v2_path.clone()];
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.dropped.clear();
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.page.has_pending_consent());
+        let labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        assert!(
+            labels.iter().any(|l| l.contains(&t::PLUGIN_UPDATE_RECONSENT.to_string())),
+            "update re-consent banner must appear: {labels:?}"
+        );
+        // Declining keeps v1 intact.
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_DENY.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(core.plugins().unwrap()[0].sha256, v1_pkg.candidate.sha256);
+
+        // Dropping v2 again and approving replaces v1 with v2.
+        ctx.input.dropped = vec![v2_path];
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.dropped.clear();
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        check_all_consent_boxes(&mut ctx, &mut target, &mut app);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_ALLOW.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        let updated = core.plugins().unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].sha256, v2_pkg.candidate.sha256);
+        assert!(matches!(app.page.take_events().last(), Some(PluginsEvent::Updated { .. })));
+
         let _ = link.shutdown(std::time::Duration::from_secs(5));
     }
 }
