@@ -494,6 +494,11 @@ impl NodeGraphViewState {
             });
     }
 
+    pub(crate) fn poll_speaker_names(&mut self, link: &crate::core_link::CoreLink, rt: Option<&crate::RealtimeController>, notices: &mut crate::notices::Notices) {
+        let page = &mut self.sidebar.log;
+        page.editor.poll(link, rt, notices, &page.log);
+    }
+
     /// Reads what went in and out into the log, whether its page is open or not, up to the core's
     /// line `read`, and takes the notices that came until then, each with the line it came after.
     /// `talk_ai`: whether Talk AI is on, whose answers the log then says it has.

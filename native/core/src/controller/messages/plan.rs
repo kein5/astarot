@@ -786,7 +786,8 @@ impl Project {
             } else {
                 node.consent_confirmed()
             };
-            if free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed) {
+            if (reset && node.kind == "core.trimasel")
+                || (free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed)) {
                 node.settings.remove("consentConfirmed");
                 node.settings.remove("consentVersion");
                 node.settings.insert("enabled".into(), json!(false));

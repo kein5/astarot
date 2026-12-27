@@ -27,6 +27,7 @@ use crate::config::Kept;
 use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
+use crate::protocol::input::catalog::{CatalogId, TranslationEntry};
 use crate::protocol::input::WeightChoice;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -217,40 +218,25 @@ impl Core {
     /// protocol, url, model, auth_key}`; the key goes to the secret store. When the store does
     /// not take it, the entry is added all the same and its key is held in memory for this run
     /// (reported through `/run/secret_store_failed` and tried again, as a setting's key is).
-    fn register_translation_entry(&self, data: &Value) -> Reply {
-        let Some(mut request) = data.as_object().cloned() else { return failure(codes::INVALID) };
-        let api = request.get("group") == Some(&json!("api"));
-        let key = if api {
-            match request.remove("auth_key") {
-                Some(Value::String(key)) => Some(key.trim().to_string()).filter(|k| !k.is_empty()),
-                None | Some(Value::Null) => None,
-                Some(_) => return failure(codes::INVALID),
+    fn register_translation_entry(&self, input: Result<TranslationEntry, &'static str>) -> Reply {
+        let (row, key, api) = match input {
+            Err(code) => return failure(code),
+            Ok(TranslationEntry::Api(entry)) => {
+                if validate_api_url(&entry.url, false).is_err() {
+                    return failure(codes::URL_INVALID);
+                }
+                if entry.key.is_none() && !openai_compatible::is_local(&entry.url) {
+                    return failure(UiErrorCode::TranslationCatalogKeyRequired.as_str());
+                }
+                (entry.row, entry.key, true)
             }
-        } else {
-            None
+            Ok(TranslationEntry::Engine(row)) => {
+                if let Err(code) = inspect_engine(&row) {
+                    return failure(code);
+                }
+                (row, None, false)
+            }
         };
-        if api {
-            // Whether the store holds the key: set once it does (below).
-            request.insert("key".into(), json!(false));
-            if key.is_none() {
-                request.insert("key_optional".into(), json!(true));
-            }
-        }
-        let row = match TranslationCatalog::normalize(&Value::Object(request)) {
-            Ok(row) => row,
-            Err(error) => return failure(code_of(error)),
-        };
-        if api {
-            let url = row["url"].as_str().unwrap_or_default();
-            if validate_api_url(url, false).is_err() {
-                return failure(codes::URL_INVALID);
-            }
-            if key.is_none() && !openai_compatible::is_local(url) {
-                return failure(UiErrorCode::TranslationCatalogKeyRequired.as_str());
-            }
-        } else if let Err(code) = inspect_engine(&row) {
-            return failure(code);
-        }
         let catalog = self.translation_catalog();
         let id = match catalog.add(row) {
             Ok((id, _)) => id,
@@ -276,14 +262,12 @@ impl Core {
     }
 
     /// Forgets `{id}`, and an API entry's key. The selected local model cannot be removed.
-    fn remove_translation_entry(&self, data: &Value) -> Reply {
-        let Some(id) = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("id")).and_then(Value::as_str) else {
-            return failure(codes::INVALID);
-        };
+    fn remove_translation_entry(&self, input: Option<CatalogId>) -> Reply {
+        let Some(CatalogId(ref id)) = input else { return failure(codes::INVALID) };
         if self.config().read(keys::CTRANSLATE2_WEIGHT_TYPE) == entry_weight(id) {
             return failure(UiErrorCode::TranslationCatalogInUse.as_str());
         }
-        let removed = match self.translation_catalog().remove(data) {
+        let removed = match self.translation_catalog().remove(&json!({"id":id})) {
             Ok((removed, _)) => removed,
             Err(error) => return failure(code_of(error)),
         };
@@ -299,10 +283,8 @@ impl Core {
 
     /// Uses `{id}`: an engine entry becomes the local model; an API entry becomes the address,
     /// key and model of the OpenAI-compatible engine, once the address answers with the key.
-    fn use_translation_entry(&self, data: &Value) -> Reply {
-        let Some(id) = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("id")).and_then(Value::as_str) else {
-            return failure(codes::INVALID);
-        };
+    fn use_translation_entry(&self, input: Option<CatalogId>) -> Reply {
+        let Some(CatalogId(ref id)) = input else { return failure(codes::INVALID) };
         let entry = match self.translation_catalog().entry(id) {
             Ok(entry) => entry,
             Err(error) => return failure(code_of(error)),
@@ -361,9 +343,9 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         core.refresh_translation_weights();
         ok(core.translation_catalog_view())
     });
-    b.with("/run/register_translation_catalog_entry", WAIT, |core, data| core.register_translation_entry(data));
-    b.with("/run/remove_translation_catalog_entry", WAIT, |core, data| core.remove_translation_entry(data));
-    b.with("/run/use_translation_catalog_entry", WAIT, |core, data| core.use_translation_entry(data));
+    b.command("/run/register_translation_catalog_entry", WAIT, |core, data| core.register_translation_entry(data));
+    b.command("/run/remove_translation_catalog_entry", WAIT, |core, data| core.remove_translation_entry(data));
+    b.command("/run/use_translation_catalog_entry", WAIT, |core, data| core.use_translation_entry(data));
 }
 
 #[cfg(test)]

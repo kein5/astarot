@@ -99,6 +99,12 @@ class KeepRevisions(unittest.TestCase):
             "nemotron-3.5-asr-streaming-0.6b", "nemotron-3.5-asr-streaming-0.6b-ja-dialogue",
         })
 
+    def test_a_refresh_leaves_turn_taking_out_of_the_snapshot(self):
+        recognizer = model("haas-ja-v1.5", OLD)
+        vap = dict(model("vap-large-jp-kyoto", NEW), task="turn_taking")
+        data = snapshot(recognizer, vap)
+        self.assertEqual(speechcpp_models.normalize(data, data["version"]), snapshot(recognizer))
+
     def test_the_snapshot_is_the_one_of_the_bundled_release(self):
         # A new speech.cpp release needs its own `speech models --json` (tools/speechcpp_models.py).
         self.assertEqual(speechcpp_models.current()["version"], speechcpp_models.bundled_version())

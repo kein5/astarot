@@ -40,7 +40,7 @@ pub mod steamvr;
 mod telemetry;
 mod terms;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 pub mod translation;
 mod translation_catalog;
 mod translation_cli;

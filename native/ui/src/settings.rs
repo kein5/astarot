@@ -368,6 +368,7 @@ pub struct SettingsApp {
     ocr: OcrPage,
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
+    glossary: crate::glossary::Editor,
     tts_page: TtsPage,
     /// The Voice changer (RVC) page.
     rvc: RvcPage,
@@ -711,6 +712,7 @@ impl SettingsApp {
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
+            glossary: Default::default(),
             tts_page: TtsPage::new(),
             rvc: RvcPage::new(),
             saved_phrases: SavedPhrasesPage::new(),
@@ -1355,6 +1357,8 @@ impl SettingsApp {
             .filter(|snap| snap.caption_overlay_available)
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
+            mic_level: None,
+            mic_chatbox: None,
             mic: mic.filter(|name| names_mic(name)),
             own_mic: self.recognition_has_own_input(crate::device_page::Source::Mic),
             speaker: self.listening_speaker(),
@@ -1514,6 +1518,16 @@ impl SettingsApp {
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let mut found = self.first_run_found();
         if self.first_run.is_open() {
+            if let Some(rt) = &self.realtime {
+                let snap = rt.snapshot();
+                let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+                found.mic_level = self.switches.view(Feature::MicInput, &inputs, Instant::now()).level;
+                let core = rt.backend().core();
+                let default = core.default_project();
+                let active = core.active_project();
+                found.mic_chatbox = Some(snap.send_to_chatbox
+                    && crate::node_graph::route_enabled(&default, active.as_ref().unwrap_or(&default), "mic_chatbox"));
+            }
             (found.mic_node, found.speaker_node) = (self.node_that_chose("core.mic"), self.node_that_chose("core.speaker"));
         }
         let progress = self.progress_for(&found);
@@ -2969,7 +2983,9 @@ impl SettingsApp {
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.node_graph.poll_speaker_names(link, self.realtime.as_deref(), &mut self.notices);
         self.phrase_sender.poll(link, &mut self.notices);
+        self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);
         if self.served_bound != served {
@@ -4099,6 +4115,7 @@ impl SettingsApp {
             }
             self.transcription_page.vad_comes_from_node = self.downloads.coming("vad");
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+            self.glossary.show(ui, theme, page, &self.config, link.as_deref());
         } else {
             // Another page is shown: a key or an address that was typed is saved, and any
             // in-flight download/apply workflow keeps progressing in the background.

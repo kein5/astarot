@@ -13,6 +13,8 @@ To use a model that is already on your PC, press "Use this model". Its files are
 
 Speech recognition models are chosen for each input instead, under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)". Their cards download them and say which input uses each ("In use (Mic input)", "In use (Listening)"). You can also choose with "Use for Mic input" and "Use for Listening" on the card. Some models recognize one language only, so if the other person speaks another language, download a second model for listening. A downloaded speech recognition model is put in the settings by itself only while Mic input has none; it then becomes Mic input's model, and speech.cpp is selected as the speech recognition engine if none was.
 
+Under "Speech recognition (ASR)", choose "Mic input fallback model" and "Listening fallback model" separately. Choose a downloaded model, or leave the choice at "None". ASTAROT uses the fallback only when the main model cannot recognize the selected language and the fallback can. While recognition runs, open the ASR node to see which model it uses.
+
 ![The review of a model download and its terms](/screenshots/en/model-consent.webp)
 
 Downloading or applying does not start a server, speech or the microphone.
