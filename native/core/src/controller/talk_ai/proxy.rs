@@ -404,7 +404,7 @@ fn disabled() -> Reply {
 }
 
 /// `/set/enable/talk_ai_proxy`: a new session, with the user's consent given now.
-fn start(core: &Arc<Core>, data: &Value) -> Reply {
+fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiProxyStartRequest) -> Reply {
     let _admission = core.delivery.begin_start();
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() {
@@ -420,15 +420,15 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let destination = backend.destination(core);
     // Consent is tied to the actual destination and is given anew for every start (ADR-018), with
     // the answers going into the virtual microphone, where others hear them.
-    if data["backend"] != backend.id()
-        || data["destination"] != destination.as_str()
-        || data["consent"]["proxy"] != true
-        || data["virtual_mic_ack"] != true
+    if request.backend != backend.id()
+        || request.destination != destination.as_str()
+        || !request.consent_proxy
+        || !request.virtual_mic_ack
     {
         return invalid(UiErrorCode::TalkProxyConsentRequired.as_str());
     }
     // Nothing leaves the PC before the sending band shows (ADR-018).
-    if data["indicator_visible"] != true {
+    if !request.indicator_visible {
         return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
     if core.config().read(keys::TALK_AI_PROXY_NOTICE_ACK) < NOTICE_VERSION {
@@ -492,12 +492,12 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
 }
 
 /// A request on the open session: "Stop the answer" or "Resume".
-fn control(core: &Core, data: &Value, input: Input) -> Reply {
+fn control(core: &Core, session_id: crate::protocol::input::talk_ai::TalkSessionId, input: Input) -> Reply {
     if !core.proxy_enabled() {
         return disabled();
     }
     let Some(runtime) = core.talk_proxy.open() else { return refused(UiErrorCode::TalkNotReady.as_str()) };
-    if data["session_id"].as_u64() != Some(runtime.id) {
+    if session_id.0 != Some(runtime.id) {
         return refused(UiErrorCode::TalkNotReady.as_str());
     }
     runtime.send(input);
@@ -573,13 +573,13 @@ pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
         }
         ok(core.proxy_readiness())
     });
-    b.with("/set/enable/talk_ai_proxy", OPEN, start);
+    b.command("/set/enable/talk_ai_proxy", OPEN, start);
     b.with("/set/disable/talk_ai_proxy", OPEN, |core, _| {
         core.stop_talk_proxy();
         ok(core.talk_proxy_status().unwrap_or_else(|| core.talk_ai.lock().unwrap().idle_status()))
     });
-    b.with("/set/data/talk_ai_proxy_stop_answer", OPEN, |core, data| control(core, data, Input::StopAnswer));
-    b.with("/set/data/talk_ai_proxy_resume", OPEN, |core, data| control(core, data, Input::Resume));
+    b.command("/set/data/talk_ai_proxy_stop_answer", OPEN, |core, session| control(core, session, Input::StopAnswer));
+    b.command("/set/data/talk_ai_proxy_resume", OPEN, |core, session| control(core, session, Input::Resume));
     b.with("/get/data/talk_ai_proxy_transcript", OPEN, |core, _| {
         if !core.proxy_enabled() {
             return disabled();

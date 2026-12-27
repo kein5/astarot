@@ -244,3 +244,28 @@ pub fn warp_perspective_cubic_replicate(src: &[u8], sw: usize, sh: usize, cn: us
     }
     dst
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lu_solve_accepts_a_pivot_equal_to_epsilon_cutoff() {
+        let mut a = [[0.0f64; 8]; 8];
+        let mut b = [1.0f64; 8];
+        for (i, row) in a.iter_mut().enumerate() {
+            row[i] = 1.0;
+        }
+        a[0][0] = f64::EPSILON * 100.0;
+        assert!(lu_solve(&mut a, &mut b));
+        assert!((b[0] * (f64::EPSILON * 100.0) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bicubic_table_weights_sum_to_remap_scale_for_every_subpixel() {
+        for (idx, weights) in bicubic_table().iter().enumerate() {
+            let sum: i32 = weights.iter().map(|&w| w as i32).sum();
+            assert_eq!(sum, REMAP_COEF_SCALE, "subpixel entry {idx} sum mismatch");
+        }
+    }
+}

@@ -596,4 +596,74 @@ mod tests {
         assert_eq!(request_code(ANALYZE_TEXT), codes::TEXT_INVALID);
         assert_eq!(request_code(8), codes::SYNTHESIS_FAILED);
     }
+
+    #[test]
+    fn arguments_check_thread_bounds_device_case_and_mode_combinations() {
+        assert_eq!(parse("--runtime /r --model /m.vvm --device cpu --threads 1").unwrap().threads, 1);
+        assert_eq!(parse("--runtime /r --model /m.vvm --device cpu --threads 64").unwrap().threads, 64);
+        assert_eq!(parse("--runtime /r --model /m.vvm --device cpu --synthesis whole").unwrap().synthesis, Synthesis::Whole);
+        for invalid in [
+            "--runtime /r --model /m.vvm --device GPU",
+            "--runtime /r --model /m.vvm --device CPU",
+            "--runtime /r --model /m.vvm --device cpu --threads 65536",
+            "--check --check --runtime /r --device cpu",
+            "--check --runtime /r --device cpu --style 3",
+            "--model /m.vvm --device cpu",
+        ] {
+            assert_eq!(parse(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn arguments_keep_the_last_value_and_exact_paths() {
+        for path in ["", "a b", "辞書/声", "--check", "./a//b", "../m", "C:\\voice", "é", "e\u{0301}", " "] {
+            for device in ["cpu", "gpu"] {
+                let opposite = if device == "gpu" { "cpu" } else { "gpu" };
+                let expected_device = Device::parse(device).unwrap();
+                let serve =
+                    arguments(["--runtime", "old", "--model", "old", "--device", opposite, "--runtime", path, "--model", path, "--device", device, "--threads", "3"].map(OsString::from)).unwrap();
+                assert_eq!(serve.mode, Mode::Serve);
+                assert_eq!(serve.device, expected_device);
+                assert_eq!(serve.runtime.as_os_str(), path);
+                assert_eq!(serve.model.as_deref().map(Path::as_os_str), Some(std::ffi::OsStr::new(path)));
+
+                let check = arguments(["--check", "--runtime", "old", "--device", opposite, "--runtime", path, "--device", device].map(OsString::from)).unwrap();
+                assert_eq!(check.mode, Mode::Check);
+                assert_eq!(check.device, expected_device);
+                assert_eq!(check.runtime.as_os_str(), path);
+                assert_eq!(check.model, None);
+            }
+        }
+    }
+
+    #[test]
+    fn request_code_maps_aliases_and_falls_back_on_other_codes() {
+        assert_eq!(request_code(MODEL_NOT_FOUND), codes::STYLE_MISSING);
+        assert_eq!(request_code(INVALID_UTF8), codes::TEXT_INVALID);
+        for code in [0, 5, 8, 10, 13, -1, i32::MIN, i32::MAX] {
+            assert_eq!(request_code(code), codes::SYNTHESIS_FAILED, "code {code}");
+        }
+    }
+
+    #[test]
+    fn voices_of_filters_styles_and_checks_each_speaker_field_separately() {
+        let valid_uuid = "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9";
+        let metas = format!(
+            r#"[
+                {{"name": "話者A", "speaker_uuid": "{valid_uuid}", "styles": [
+                    {{"name": "ストリーミング", "id": 0, "type": "streaming_talk"}},
+                    {{"name": "上限", "id": 4294967295, "type": "talk"}},
+                    {{"name": "超過", "id": 4294967296, "type": "talk"}},
+                    {{"name": "", "id": 1, "type": "talk"}},
+                    {{"name": "制御\u0007", "id": 2, "type": "talk"}}
+                ]}},
+                {{"name": "bad\u0007", "speaker_uuid": "{valid_uuid}", "styles": [{{"name": "ok", "id": 1}}]}},
+                {{"name": "正常名", "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56dx", "styles": [{{"name": "ok", "id": 1}}]}}
+            ]"#
+        );
+        let voices = voices_of(&metas);
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].name, "話者A");
+        assert_eq!(voices[0].styles, vec![Style { id: 0, name: "ストリーミング".into() }, Style { id: u32::MAX, name: "上限".into() }]);
+    }
 }

@@ -113,6 +113,14 @@ mod tests {
     fn strip_matches_python() {
         assert_eq!(py_strip("\u{1c} a b\u{3000}"), "a b");
         assert_eq!(py_strip("\u{200b}x"), "\u{200b}x");
+        // ASCII control separators U+001C–U+001F are whitespace in Python, U+001B is not.
+        for c in ['\u{1c}', '\u{1d}', '\u{1e}', '\u{1f}', '\u{85}', '\u{202f}'] {
+            assert!(py_isspace(c), "expected U+{:04X} to be whitespace", c as u32);
+        }
+        for c in ['\u{1b}', '\u{86}'] {
+            assert!(!py_isspace(c), "expected U+{:04X} not to be whitespace", c as u32);
+        }
+        assert_eq!(py_strip("\u{1f}\u{85}\u{202f}x\u{1b}\u{86}"), "x\u{1b}\u{86}");
     }
 
     #[test]
@@ -130,8 +138,12 @@ mod tests {
 
     #[test]
     fn float32_sums_are_pairwise_like_numpy() {
-        // Fewer than eight values are added in order.
+        // Fewer than eight values are added in order, starting from -0.0 so all -0.0 stays -0.0.
         assert_eq!(pairwise_sum_f32(&[0.1; 5]), 0.5);
+        assert!(pairwise_sum_f32(&[-0.0f32, -0.0f32]).is_sign_negative());
+        // Exactly eight values already use the 8-lane tree (sequential sum loses both 1.0s at 2^24).
+        let eight = [16_777_216.0f32, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+        assert_eq!(pairwise_sum_f32(&eight), 16_777_218.0f32);
         // From eight on there are eight running sums, so many small values are not lost
         // against a large one as they are when added one by one.
         let mut values = vec![1e-8f32; 101];
@@ -151,6 +163,13 @@ mod tests {
         assert_eq!(values.iter().sum::<f64>() / 300.0, 0.2989999999999999); // in order
         assert_eq!(np_mean(&[0.1, 0.2, 0.3]), 0.20000000000000004);
         assert!(np_mean(&[]).is_nan());
+        // Fewer than eight -0.0 values keep a negative zero mean.
+        let neg_zero = np_mean(&[-0.0, -0.0]);
+        assert_eq!(neg_zero, 0.0);
+        assert!(neg_zero.is_sign_negative());
+        // Exactly eight values use the 8-lane tree (sequential sum loses both 1.0s at 1e16).
+        let eight = [1e16, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+        assert_eq!(np_mean(&eight), 10_000_000_000_000_002.0 / 8.0);
     }
 
     #[test]
@@ -160,5 +179,10 @@ mod tests {
         // Python's round() gives 2.67: it rounds the exact binary value, just below 2.675.
         assert_eq!(np_round(2.675, 2), 2.68);
         assert_eq!(np_round(0.123455, 5), 0.12346);
+        // Negative decimal places round to powers of ten, and extreme scales are not clamped.
+        assert_eq!(np_round(1234.0, -2), 1200.0);
+        assert!(np_round(-0.1, 0).is_sign_negative());
+        assert!(np_round(1.0, 309).is_nan());
+        assert_eq!(np_round(1e308, -309), 0.0);
     }
 }

@@ -38,6 +38,7 @@
 
 pub(crate) mod catalog;
 pub(crate) mod settings_objects;
+pub(crate) mod talk_ai;
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
