@@ -123,8 +123,12 @@ pub type FirstAudioHook = Arc<dyn Fn(&SpeechMessageEvent, SpeechStart) + Send + 
 /// Synthesized PCM before volume and conversion. None marks a missing utterance.
 pub type AudioTap = Arc<dyn Fn(&SpeechMessageEvent, Option<&crate::events::AudioFrame>) + Send + Sync>;
 
+/// Runs only on fresh synthesis, before recording, conversion and playback.
+pub type SpeechEffect = Arc<dyn Fn(Frames) -> Frames + Send + Sync>;
+
 /// Construction options. The defaults are the application's.
 pub struct BusOptions {
+    pub speech_effect: Option<SpeechEffect>,
     pub audio_tap: Option<AudioTap>,
     pub provider_factory: ProviderFactory,
     pub warm_up: WarmUp,
@@ -155,6 +159,7 @@ impl BusOptions {
     /// Speech through `router`, from speech.cpp servers.
     pub fn new(router: Arc<dyn SpeechRouter>) -> Self {
         Self {
+            speech_effect: None,
             audio_tap: None,
             provider_factory: Arc::new(|url: &str| -> Result<Box<dyn Synthesizer>, TtsError> { Ok(Box::new(SpeechCppTts::new(url)?)) }),
             warm_up: Arc::new(|url: &str, voice: &str, language: &str, token: &CancelToken| -> Result<(), TtsError> { Ok(SpeechCppTts::new(url)?.warm_up(voice, language, token)?) }),
@@ -296,6 +301,7 @@ struct State {
 }
 
 struct Inner {
+    speech_effect: Option<SpeechEffect>,
     audio_tap: Option<AudioTap>,
     state: Mutex<State>,
     changed: Condvar,
@@ -387,6 +393,7 @@ impl VoiceEventBus {
                 provider_factory: options.provider_factory,
                 warm_up: options.warm_up,
                 engine_factory: options.engine_factory,
+                speech_effect: options.speech_effect,
                 audio_tap: options.audio_tap,
                 router: options.router,
                 capacity: options.capacity,
@@ -1040,7 +1047,12 @@ fn utterance(inner: &Arc<Inner>, job: &Job, token: &CancelToken) -> Result<(Fram
         // Played as it is: a converted voice is kept converted in the file (#1746).
         return Ok((clip.frames_iter(), false));
     }
-    synthesize(inner, &job.settings, &job.event, token)
+    let (frames, convertible) = synthesize(inner, &job.settings, &job.event, token)?;
+    let frames = match &inner.speech_effect {
+        Some(effect) => effect(frames),
+        None => frames,
+    };
+    Ok((frames, convertible))
 }
 
 /// The speech of `event` by `settings`, and whether its voice may go through the conversion.

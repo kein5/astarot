@@ -5156,6 +5156,7 @@ node_graph:
         plugin_media_virtual: "仮想マイクへの出力を許可します"
         plugin_media_local: "端末内の出力のみ"
         plugin_media_refused: "プラグインを開始できません。許可と隔離の条件、出力先を確認してください。"
+        plugin_grant_post_speech: "読み上げで合成した音声の加工を許可します。"
         plugin_kind_text_final: "確定文の変換"
         plugin_kind_text_sink: "確定文の出力専用シンク"
         plugin_manage_desc: "お使いのPCにある確定文プラグインの登録・更新・削除を行います。許可を確認するまで実行ファイルはコピーしません。"

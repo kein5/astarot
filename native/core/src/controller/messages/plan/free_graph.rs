@@ -577,6 +577,7 @@ pub fn ports_for_plugin_role(role: Option<&str>) -> (&'static [PortSpec], &'stat
     const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
     const EVENT_OUT: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
 
+    const AUDIO_IN: &[PortSpec] = &[PortSpec::single("audio", PortKind::Audio)];
     const AUDIO_OUT: &[PortSpec] = &[PortSpec::multi("audio", PortKind::Audio)];
     match role {
         None | Some("transform") => (TEXT_IN_SINGLE, TEXT_OUT),
@@ -584,6 +585,7 @@ pub fn ports_for_plugin_role(role: Option<&str>) -> (&'static [PortSpec], &'stat
         Some("input") => (EMPTY, TEXT_OUT),
         Some("event_source") => (EMPTY, EVENT_OUT),
         Some("event_sink") => (EVENT_IN_MULTI, EMPTY),
+        Some("audio.post") => (AUDIO_IN, AUDIO_OUT),
         Some("audio.tts") => (TEXT_IN_SINGLE, AUDIO_OUT),
         Some(_) => (EMPTY, EMPTY),
     }

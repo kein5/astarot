@@ -54,6 +54,7 @@ struct SinkResponseFrame {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) media_armed: BTreeSet<String>,
     pub(super) media: BTreeMap<(u64, String), super::stream::Running>,
     pub(super) generation: u64,
     pub(super) stopped: bool,
@@ -433,6 +434,7 @@ impl Host {
         }
         s.generation = s.generation.wrapping_add(1);
         s.stopped = stopped;
+        if !stopped { s.media_armed.clear(); }
         s.media.clear();
         for (_, _, child) in s.children.values_mut() {
             terminate(child)

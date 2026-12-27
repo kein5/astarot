@@ -14,6 +14,8 @@ The core sends a little-endian u32 byte count and a JSON object with `node` and 
 
 The `audio.tts` node requires `synthesis`. It takes one final text packet from local chat and returns a little-endian u32 count of 1 to 1500 audio frames followed by those frames within six seconds. The core checks the entire reply before playback.
 
+The `audio.post` node needs `post_speech`. For each frame of synthesized speech it returns one frame of the same format within 20 ms. A timeout replaces the block with silence. Two consecutive timeouts stop the effect.
+
 ## Final text plugins
 
 Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
@@ -587,6 +589,8 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 中核はバイト数をリトルエンディアンの符号なし32ビット整数で送り、続けて`node`と`params`を含むJSONを送ります。テキストにも同じ形式の長さを付けます。上限はUTF-8で65536バイトです。音声には48 kHzのモノラルPCM16LEを使い、960サンプルずつASM1形式で送ります。
 
 `audio.tts`には`synthesis`の許可が必要です。本人がチャットで確定した文を1件受け取ると、6秒以内に音声のフレーム数とその分の音声を返します。フレーム数は1から1500までで、長さと同じ形式で送ります。中核は応答全体を確認してから再生します。
+
+`audio.post`には`post_speech`の許可が必要です。合成音声を1フレーム受け取るごとに、20ミリ秒以内に同じ形式で1フレーム返します。応答が遅れると無音に置き換えます。2回続けて遅れると加工を停止します。
 
 ## 確定文のプラグイン
 

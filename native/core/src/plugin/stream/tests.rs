@@ -61,3 +61,88 @@ int main(void){
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"ASM1");
 }
+
+fn wired(kind: &str, source: &str, target: &str) -> (FreeGraph, Entry) {
+    use serde_json::json;
+    let mut manifest = crate::plugin::Candidate::example().manifest;
+    manifest.protocol = 3;
+    manifest.kind = "media".into();
+    manifest.nodes.truncate(1);
+    manifest.nodes[0].kind = kind.into();
+    manifest.capabilities = vec![capability(kind).unwrap()];
+    let entry = Entry {
+        manifest,
+        sha256: "a".repeat(64),
+        installation: "fixture".into(),
+    };
+    let mut g:FreeGraph=serde_json::from_value(json!({"nodes":[
+        {"id":"source","kind":source,"version":1,"xy":[0,0]},
+        {"id":"worker","kind":"core.plugin","version":1,"xy":[1,0],"settings":{"pluginId":entry.manifest.id,"command":entry.manifest.program,"pluginRole":kind,"pluginNodeId":entry.manifest.nodes[0].id}},
+        {"id":"output","kind":target,"version":1,"xy":[2,0]}],
+        "edges":[{"from":["source","audio"],"to":["worker","audio"]},{"from":["worker","audio"],"to":["output","audio"]}]})).unwrap();
+    g.requires.plugins.push(entry.requirement());
+    (g, entry)
+}
+
+#[test]
+fn only_synthesized_audio_enters_post_effect() {
+    for source in ["core.mic", "core.speaker", "core.rvc", "core.tts.voicevox"] {
+        let (g, e) = wired("audio.post", source, "core.output");
+        assert_eq!(
+            route(&g, "worker", &e).is_ok(),
+            source == "core.tts.voicevox"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn two_missed_blocks_are_silent_then_worker_stops() {
+    let temp = tempfile::tempdir().unwrap();
+    let (child, mut tx, mut rx) =
+        text_runner::spawn_program("/bin/cat".into(), temp.path().into(), None, false).unwrap();
+    let host = super::super::Host::default();
+    let key = (1, "effect".to_owned());
+    let token = Arc::new(());
+    let (jobs, requests) = mpsc::sync_channel::<Job>(1);
+    let (release, wait) = mpsc::channel();
+    let (taken, ack) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let first = requests.recv().unwrap();
+        taken.send(()).unwrap();
+        wait.recv().unwrap();
+        first(&mut tx, &mut rx);
+        while let Ok(job) = requests.recv() {
+            job(&mut tx, &mut rx)
+        }
+    });
+    let session = Session {
+        host: host.clone(),
+        key: key.clone(),
+        token: token.clone(),
+        jobs,
+        kind: "audio.post".into(),
+        virtual_mic: false,
+        busy: Default::default(),
+        missed: Default::default(),
+        indicator: Arc::new(|| true),
+    };
+    host.lock_state().media.insert(
+        key,
+        Running {
+            child,
+            token,
+            installation: "test".into(),
+            kind: "audio.post".into(),
+            session: Default::default(),
+        },
+    );
+    assert_eq!(session.effect_block(vec![1; 1920]).unwrap(), vec![0; 1920]);
+    assert!(session.active());
+    ack.recv().unwrap();
+    assert_eq!(session.effect_block(vec![2; 1920]).unwrap(), vec![0; 1920]);
+    assert!(!session.active());
+    release.send(()).unwrap();
+    drop(session);
+    worker.join().unwrap();
+}
