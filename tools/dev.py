@@ -34,7 +34,7 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/graph-cli", "native/model-catalog",
                  "native/llama-server", "native/voicevox",
-                 "native/platform", "native/i18n", "native/segal-cpui", "native/ui",
+                 "native/platform", "native/plugin-sdk", "native/i18n", "native/segal-cpui", "native/ui",
                  "native/overlay", "native/app")
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
 CARGO_MEMBERS = ("tools/text-gates", *NATIVE_CRATES, "native/test-fakes")
@@ -64,7 +64,8 @@ C_HELPERS = ("native/screen-capture/", "native/source-bridge/", "native/voice-ga
 # The files outside native/ that the crates and their tests read, so a change to one is a change to
 # them. tests/devtools/test_dev_changed.py fails when a path in the Rust sources is missing here.
 RUST_READS = ("NOTICE.md", "config/pipewire/", "distribution/icons/", "distribution/nsis/", "distribution/product.json",
-              "distribution/steamvr/", "docs/brand/astarot/", "docs/records/core-integration.md",
+              "distribution/steamvr/", "docs/brand/astarot/", "docs/internals/plugin-templates/",
+              "docs/records/core-integration.md",
               "docs/records/rvc-base-artifacts.proposal.json",
               "docs/spec/reference/error-codes.md", "docs/spec/reference/ipc-endpoints.md", "fonts/", "locales/",
               "tests/contracts/", "tools/appimage/astarot.desktop", "tools/spec_core_catalog.json", "tools/state_machines/")

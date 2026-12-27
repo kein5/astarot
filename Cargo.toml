@@ -27,6 +27,7 @@ members = [
     "native/ops",
     "native/overlay",
     "native/platform",
+    "native/plugin-sdk",
     "native/rvc-runtime",
     "native/server-runner",
     "native/speech-server",
