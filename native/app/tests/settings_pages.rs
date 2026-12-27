@@ -229,7 +229,7 @@ impl App for Host {
                     self.languages.poll(&link, now);
                     self.languages.show(ui, &theme, page, Some(&link));
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
-                    self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
+                    self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now, |_, _| {});
                 }
                 PageId::Tts => {
                     let now = Instant::now();
@@ -3498,6 +3498,8 @@ fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
 
     // A field saved before RVC is chosen keeps the mode as it was.
     let pitch = voice::VC_RVC_PITCH.to_string();
+    assert!(stage.app.frame.open_setting("rvc.rvc_pitch"));
+    stage.frames_until("the pitch is visible", |stage| stage.focused() == Some((Role::TextInput, pitch.clone())));
     stage.click(Role::TextInput, &pitch);
     stage.key(Key::SelectAll);
     stage.type_text("7");

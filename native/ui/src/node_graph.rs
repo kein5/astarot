@@ -360,6 +360,8 @@ pub struct NodeGraphViewState {
     view_state: GraphViewState,
     view_state_loaded: bool,
     needs_initial_fit: bool,
+    /// Only the startup visit without a saved camera follows initial window growth.
+    startup_fit: Option<(f32, f32)>,
     view_state_dirty: bool,
     pub canvas: GraphCanvas,
     /// The main settings of the nodes, on their cards and in the detail panel.
@@ -423,6 +425,7 @@ impl Default for NodeGraphViewState {
             view_state: GraphViewState::default(),
             view_state_loaded: false,
             needs_initial_fit: true,
+            startup_fit: Some((0., 0.)),
             view_state_dirty: false,
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
@@ -493,6 +496,7 @@ impl NodeGraphViewState {
             self.needs_initial_fit = false;
         } else {
             self.needs_initial_fit = true;
+            self.startup_fit = Some((0., 0.));
         }
     }
 
@@ -714,6 +718,7 @@ impl NodeGraphViewState {
     }
 
     fn show_session(&mut self, session: Option<EditSession>) {
+        self.startup_fit = None;
         self.visit = self.visit.wrapping_add(1);
         self.session = session;
         self.retire_undo_toast();
@@ -1050,6 +1055,19 @@ impl NodeGraphViewState {
             }
         }
 
+        let input = ui.input();
+        if input.down || input.secondary || input.scroll != 0. || input.scroll_x != 0. || !input.keys.is_empty() || self.canvas.is_gliding() {
+            self.startup_fit = None;
+        }
+        // Use the measured canvas on the frame after resize. Fitting to the
+        // window here would include the sidebar and the workflow toolbar.
+        let view = self.canvas.viewport;
+        if let Some((w, h)) = self.startup_fit
+            && view.w > 1. && view.h > 1. && (view.w > w || view.h > h)
+        {
+            self.needs_initial_fit = true;
+            self.startup_fit = Some((view.w, view.h));
+        }
         // Initial Fit View once viewport dimensions are known.
         if self.needs_initial_fit && self.canvas.viewport.w > 1.0 && self.canvas.viewport.h > 1.0 {
             self.canvas.camera = self.canvas.fitting(&project_snapshot.graph.nodes, self.fit_area(right_drawer));
@@ -1304,6 +1322,19 @@ impl NodeGraphViewState {
                             }
                         }
                         self.canvas.show_hint(ui);
+                        if project_snapshot.graph.nodes.is_empty() && !self.view_state.empty_workflow_hint_seen
+                            && !self.canvas.input_blocked && self.toast.is_none() && self.canvas.viewport.w > 1.0
+                        {
+                            self.tell(GraphToast {
+                                tone: ReadoutTone::Info,
+                                message: ng::settings::FIRST_EMPTY_HINT.to_string(),
+                                can_undo: false,
+                                undo_target: None,
+                            });
+                            self.view_state.empty_workflow_hint_seen = true;
+                            self.view_state_dirty = true;
+                            ui.request_repaint();
+                        }
                     }
 
                     if let Some(more) = workflow_menu {
@@ -3373,6 +3404,23 @@ pub(crate) mod tests {
         let _ = ctx.frame(&mut target, &mut host);
         let fitted = host.view.view_state.viewport_for(2).expect("fitted viewport persisted");
         assert!(fitted.pan[0] > -900.0, "saved viewport should be fitted, not stale -999: {fitted:?}");
+    }
+
+    #[test]
+    fn startup_resize_only_follows_an_unsaved_initial_view() {
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.restore_view_state(GraphViewState::default(), &projects);
+        assert!(view.startup_fit.is_some());
+        view.begin_visit(super::NodeGraphViewState::saved_session(1, &projects));
+        assert!(view.startup_fit.is_none());
+
+        let mut saved = GraphViewState::default();
+        saved.set_viewport(0, SavedViewport { zoom: 0.75, pan: [18., 42.] });
+        let mut view = NodeGraphView::new();
+        view.restore_view_state(saved, &projects);
+        assert!(view.startup_fit.is_none());
+        assert!(!view.needs_initial_fit);
     }
 
     #[test]
