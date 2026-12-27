@@ -136,10 +136,11 @@ impl TalkProvider for Gemini {
             events.push(ProviderEvent::SessionReady);
         }
         let Some(content) = message.get("serverContent") else { return Ok(events) };
-        if content["interrupted"].as_bool() == Some(true) {
+        let interrupted = content["interrupted"] == true;
+        if interrupted {
             // The service dropped the rest of the answer: what comes next is another one. The audio
             // of a message that tells the cut belongs to the cut answer, and is left.
-            self.observe(Observation::Discard);
+            if !self.cancelled { self.observe(Observation::Discard); }
             events.push(ProviderEvent::Interrupted);
             self.cut = Some(self.turn);
             self.turn += 1;
@@ -148,15 +149,18 @@ impl TalkProvider for Gemini {
             for pcm in parts.iter().filter_map(|part| decode_audio(&part["inlineData"])) {
                 // The next answer began: the cut one's end is not waited for any more.
                 self.cut = None;
-                self.observe(Observation::Audio(self.turn));
+                if !self.cancelled { self.observe(Observation::Audio(self.turn)); }
                 events.push(ProviderEvent::AudioDelta { response_id: answer_id(self.turn), item_id: answer_id(self.turn), pcm });
             }
         }
-        if let Some(part) = content.get("outputTranscription") {
-            if self.cut.is_some() || self.cancelled || part["text"].as_str().is_none() {
-                self.observe(Observation::Discard);
+        // A cancellation already discarded the review. Late fragments must not touch a new request.
+        if !interrupted && !self.cancelled && let Some(part) = content.get("outputTranscription") {
+            if let Some(text) = part["text"].as_str() {
+                // The next answer can start with text before its first audio.
+                self.cut = None;
+                self.observe(Observation::Text(self.turn, text));
             } else {
-                self.observe(Observation::Text(self.turn, part["text"].as_str().unwrap_or_default()));
+                self.observe(Observation::Discard);
             }
         }
         if content["generationComplete"] == true && self.cut.is_none() && !self.cancelled {
@@ -165,7 +169,9 @@ impl TalkProvider for Gemini {
         if content["turnComplete"].as_bool() == Some(true) {
             if self.cut.is_none() && !self.cancelled && content["interactionStatus"] != "IN_PROGRESS" && content.get("turnCompleteReason").is_none_or(|r| r == "TURN_COMPLETE" || r == "NORMAL") {
                 self.observe(Observation::Complete(self.turn));
-            } else { self.observe(Observation::Discard); }
+            } else if self.cut.is_none() && !self.cancelled {
+                self.observe(Observation::Discard);
+            }
             events.push(self.turn_complete());
         }
         Ok(events)
@@ -313,6 +319,29 @@ mod tests {
         let cut = json!({ "serverContent": { "interrupted": true, "turnComplete": true, "modelTurn": { "parts": [{ "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": "AQI=" } }] } } });
         assert_eq!(gemini.read(&cut.to_string()), Ok(vec![ProviderEvent::Interrupted, done(4, Status::Cancelled)]));
         assert_eq!(gemini.read(&audio(20)), Ok(vec![delta(5, 20)]));
+    }
+
+    #[test]
+    fn reviews_ignore_cancelled_fragments_and_accept_text_before_audio_after_a_cut() {
+        let mut gemini = Gemini::new(settings());
+        let (send, seen) = mpsc::channel();
+        gemini.observer = Some(Box::new(move |event| send.send(match event {
+            Observation::Discard => None,
+            Observation::Text(turn, "next") => Some(("text", turn)),
+            Observation::Audio(turn) => Some(("audio", turn)),
+            _ => panic!("unexpected review event"),
+        }).unwrap()));
+        gemini.write(ProviderCommand::CancelResponse { response_id: answer_id(0) });
+        let text = r#"{"serverContent":{"outputTranscription":{"text":"next"}}}"#;
+        gemini.read(&audio(20)).unwrap();
+        gemini.read(text).unwrap();
+        gemini.read(TURN_COMPLETE).unwrap();
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), [None]);
+
+        gemini.read(INTERRUPTED).unwrap();
+        gemini.read(text).unwrap();
+        gemini.read(&audio(20)).unwrap();
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), [None, Some(("text", 2)), Some(("audio", 2))]);
     }
 
     #[test]
