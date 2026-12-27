@@ -236,6 +236,8 @@ pub(crate) struct TestHooks {
     pub held_open: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Waits this long for them instead of [`HELD_OPEN_LIMIT`].
     pub held_open_limit: Option<Duration>,
+    /// Called just before `verify_for_apply` checks the destination files.
+    pub before_apply_verify: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 struct Inner {
@@ -811,6 +813,13 @@ impl Inner {
     }
 
     fn verify_for_apply(&self, entry: &Model, cancel: &AtomicBool) -> Result<(), Stop> {
+        #[cfg(test)]
+        {
+            let hook = self.hooks.lock().unwrap().before_apply_verify.clone();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
         let destination = self.destination(entry);
         super::check_directory(&destination, false)?;
         for artifact in &entry.artifacts {
@@ -1023,7 +1032,7 @@ impl Inner {
                     break state;
                 }
                 // Failing here would remove the finished download.
-                Err(error) if held_open(&error) && finished.elapsed() < self.held_open_limit() => {
+                Err(error) if held_open(&error) && within_held_open_limit(finished.elapsed(), self.held_open_limit()) => {
                     // Between two tries the lock is free, so a cancellation is taken.
                     drop(state);
                     #[cfg(test)]
@@ -1090,6 +1099,10 @@ fn acknowledgement(value: &serde_json::Value) -> Option<Vec<&'static str>> {
 /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`).
 fn held_open(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+fn within_held_open_limit(elapsed: Duration, limit: Duration) -> bool {
+    elapsed < limit
 }
 
 /// A check that found the published files changed or gone, rather than one that could not run.

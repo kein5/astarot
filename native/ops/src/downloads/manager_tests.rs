@@ -1657,3 +1657,503 @@ fn on_settle_reports_every_terminal_phase_with_state_unlocked() {
     assert!(!ignored.load(Ordering::SeqCst));
     assert_eq!(*phases.lock().unwrap(), vec!["failed", "cancelled", "ready", "verified", "ready"]);
 }
+
+fn dummy_job(job_id: &str, phase: &'static str, received_bytes: u64, total_bytes: u64, paths: Paths) -> Job {
+    Job { on_download: None, job_id: job_id.into(), action: Action::Download, phase, received_bytes, total_bytes, paths, error_code: None }
+}
+
+#[test]
+fn failure_code_is_damage_and_acknowledgement_check_exact_known_sets() {
+    // 134-A / 134-B: every known code passes through; unknown or altered codes become download_failed.
+    for known in KNOWN {
+        assert_eq!(failure_code(&Error::Code(known)), known, "{known}");
+    }
+    for unknown in ["", "other", "HASH_MISMATCH", "size_mismatch ", "partial_cleanup_failed", "stale_job"] {
+        assert_eq!(failure_code(&Error::Code(unknown)), "download_failed", "{unknown:?}");
+    }
+    assert_eq!(failure_code(&Error::Other("hash_mismatch".into())), "download_failed");
+
+    // 136-A / 136-B: only size_mismatch, hash_mismatch, and NotFound count as damage.
+    assert!(is_damage(&Error::Code("size_mismatch")));
+    assert!(is_damage(&Error::Code("hash_mismatch")));
+    assert!(is_damage(&Error::Io(io::ErrorKind::NotFound.into())));
+    assert!(!is_damage(&Error::Io(io::ErrorKind::PermissionDenied.into())));
+    assert!(!is_damage(&Error::Io(io::ErrorKind::Other.into())));
+    for non_damage in ["model_files_changed", "unsafe_destination", "HASH_MISMATCH", "size_mismatch ", "not_found", ""] {
+        assert!(!is_damage(&Error::Code(non_damage)), "{non_damage:?}");
+    }
+    assert!(!is_damage(&Error::Other("hash_mismatch".into())));
+
+    // 137-A / 137-B: all 7 restrictions in arbitrary order pass; non-adjacent duplicates and bad spellings fail.
+    let reversed: Vec<&str> = catalog::RESTRICTIONS.iter().rev().copied().collect();
+    assert_eq!(acknowledgement(&json!(reversed)), Some(reversed));
+    assert_eq!(acknowledgement(&json!(["non_commercial", "gemma_terms", "non_commercial"])), None);
+    for bad in [
+        json!(["non_commercial", null]),
+        json!(["gemma_terms", "other"]),
+        json!(["GEMMA_TERMS"]),
+        json!(["non_commercial "]),
+    ] {
+        assert_eq!(acknowledgement(&bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn start_and_check_requests_enforce_validation_priority_and_exact_catalog_matching() {
+    let s = setup();
+    let version = s.manager.catalog_version();
+
+    // 138-A: malformed acknowledged fails with download_request_invalid even when consent is false.
+    let bad_ack = json!({"id": "test-model", "consent": false, "catalog_version": version, "acknowledged": ["unknown_kind"]});
+    assert_eq!(code(s.manager.start(&bad_ack).unwrap_err()), "download_request_invalid");
+
+    // 138-B: acknowledging all 7 restrictions for an unrestricted model is refused.
+    let all_seven: Vec<&str> = catalog::RESTRICTIONS.to_vec();
+    let extra_ack = json!({"id": "test-model", "consent": true, "catalog_version": version, "acknowledged": all_seven});
+    assert_eq!(code(s.manager.start(&extra_ack).unwrap_err()), "download_request_invalid");
+
+    // 147-A: check requires the exact keys id and catalog_version, not merely 2 keys.
+    assert_eq!(code(s.manager.check(&json!({"foo": "test-model", "bar": version})).unwrap_err()), "download_request_invalid");
+
+    // 147-B: check matches catalog ids case-sensitively.
+    assert_eq!(code(s.manager.check(&json!({"id": "TEST-MODEL", "catalog_version": version})).unwrap_err()), "catalog_changed");
+}
+
+#[test]
+fn marks_tracks_monotonic_order_and_unreadable_merges_damaged_entries() {
+    // 139-A / 139-B: next increments by 1 and clear does not reset next.
+    let mut marks = Marks::default();
+    assert!(marks.mark("a"));
+    assert!(marks.mark("A"));
+    assert!(!marks.mark("a"));
+    assert_eq!(marks.next, 3);
+    assert_eq!(marks.ids, vec![("a".into(), 2), ("A".into(), 1)]);
+    marks.clear("a", None);
+    assert!(marks.mark("a"));
+    assert_eq!(marks.next, 4);
+    assert_eq!(marks.ids, vec![("A".into(), 1), ("a".into(), 3)]);
+    marks.clear("A", Some(1));
+    assert_eq!(marks.ids.len(), 2, "marks at or after since stay");
+
+    // 149-A / 149-B: unreadable preserves mark order and appends distinct damaged ids even when non-empty.
+    let s = setup();
+    {
+        let mut unreadable_marks = s.manager.inner.unreadable.lock().unwrap();
+        unreadable_marks.mark("first");
+        unreadable_marks.mark("second");
+    }
+    {
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.damaged.insert("second".into());
+        state.damaged.insert("third".into());
+    }
+    assert_eq!(unreadable(&s.manager), vec!["first", "second", "third"]);
+}
+
+#[test]
+fn idle_cancel_cancel_active_and_begin_failure_preserve_state_invariants() {
+    let s = setup();
+
+    // 140-A: an unfinished worker keeps idle() false even when no job is active.
+    let worker_done = Arc::new(Flag::default());
+    {
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.jobs.push(("done".into(), dummy_job("j0", "verified", 0, 1, vec![])));
+        state.worker = Some(Worker { handle: thread::spawn(|| {}), done: worker_done.clone() });
+    }
+    assert_eq!(s.manager.idle(), Some(false));
+    worker_done.set();
+    assert_eq!(s.manager.idle(), Some(true));
+
+    // 140-B: an active job after a non-active job still makes idle() false.
+    {
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.jobs.push(("busy".into(), dummy_job("j1", "verifying", 0, 1, vec![])));
+    }
+    assert_eq!(s.manager.idle(), Some(false));
+
+    // 141-A: cancel checks both model id and job_id.
+    assert_eq!(code(s.manager.cancel("wrong-id", "j1").unwrap_err()), "stale_job");
+
+    // 141-B: cancel on an already-cancelling job still signals cancel and aborts the active response.
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let aborted = Arc::new(AtomicBool::new(false));
+    let aborted_spy = aborted.clone();
+    {
+        *s.manager.inner.cancel.lock().unwrap() = Some(cancel_flag.clone());
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.job("busy").unwrap().phase = "cancelling";
+        state.response = Some(Aborter::new(move || aborted_spy.store(true, Ordering::SeqCst)));
+    }
+    s.manager.cancel("busy", "j1").unwrap();
+    assert!(cancel_flag.load(Ordering::SeqCst));
+    assert!(aborted.load(Ordering::SeqCst));
+
+    // 145-B: cancel_active moves a verifying job to cancelling.
+    {
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.job("busy").unwrap().phase = "verifying";
+        state.response = None;
+    }
+    let gen1 = s.manager.generation();
+    assert!(!s.manager.cancel_active(gen1, || true));
+    assert_eq!(s.manager.inner.state.lock().unwrap().job("busy").unwrap().phase, "cancelling");
+
+    // 145-A: cancel_active returns false if generation advances while waiting for the worker.
+    let wait_done = Arc::new(Flag::default());
+    {
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.jobs.clear();
+        state.worker = Some(Worker { handle: thread::spawn(|| {}), done: wait_done.clone() });
+    }
+    let gen2 = s.manager.generation();
+    let inner_clone = s.manager.inner.clone();
+    let done_clone = wait_done.clone();
+    let bumper = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(20));
+        inner_clone.generation.fetch_add(1, Ordering::Release);
+        done_clone.set();
+    });
+    assert!(!s.manager.cancel_active(gen2, || true));
+    bumper.join().unwrap();
+
+    // 144-A / 144-B: failed thread spawn restores previous worker; successful start increments generation by 1.
+    let s2 = setup();
+    let gen_before = s2.manager.generation();
+    start(&s2.manager).unwrap();
+    assert_eq!(s2.manager.generation(), gen_before + 1);
+    assert_eq!(phase(&finish(&s2.manager)), "ready");
+    s2.manager.hooks().thread_unavailable = true;
+    assert!(matches!(start(&s2.manager), Err(Error::Io(_))));
+    assert!(s2.manager.inner.state.lock().unwrap().worker.is_some());
+}
+
+#[test]
+fn apply_guards_closing_queued_jobs_and_cancelling_transitions() {
+    // 142-A: request_close (closing=true, closed=false) blocks apply with downloads_closed without modifying the job or generation.
+    let s = setup();
+    start(&s.manager).unwrap();
+    let done = finish(&s.manager);
+    let jid = text(&done, "job_id").to_string();
+    let gen_before = s.manager.generation();
+    s.manager.request_close();
+    assert_eq!(code(s.manager.apply("test-model", &jid, |_, _| Ok(())).unwrap_err()), "downloads_closed");
+    assert_eq!(phase(&job(&s.manager)), "ready");
+    assert_eq!(s.manager.generation(), gen_before);
+
+    // 142-B: another job in queued phase blocks apply with download_busy.
+    let s2 = setup();
+    start(&s2.manager).unwrap();
+    let done2 = finish(&s2.manager);
+    let jid2 = text(&done2, "job_id").to_string();
+    s2.manager.inner.state.lock().unwrap().jobs.push(("other".into(), dummy_job("q1", "queued", 0, 1, vec![])));
+    assert_eq!(code(s2.manager.apply("test-model", &jid2, |_, _| Ok(())).unwrap_err()), "download_busy");
+    s2.manager.inner.state.lock().unwrap().jobs.retain(|(k, _)| k != "other");
+
+    // 143-A: closing set during callback without cancel flag turns callback failure into downloads_closed + cancelled.
+    let inner_ref = s2.manager.inner.clone();
+    let err = s2.manager.apply("test-model", &jid2, move |_, _| {
+        inner_ref.closing.store(true, Ordering::SeqCst);
+        Err(Error::Code("other"))
+    }).unwrap_err();
+    assert_eq!(code(err), "downloads_closed");
+    assert_eq!(phase(&job(&s2.manager)), "cancelled");
+    assert!(s2.manager.inner.state.lock().unwrap().job("test-model").unwrap().paths.is_empty());
+
+    // 143-B: cancel called during apply verification moves phase from cancelling to cancelled and clears paths.
+    let s3 = Arc::new(setup());
+    start(&s3.manager).unwrap();
+    let done3 = finish(&s3.manager);
+    let jid3 = text(&done3, "job_id").to_string();
+    let s3_hook = Arc::clone(&s3);
+    let jid3_hook = jid3.clone();
+    s3.manager.hooks().before_apply_verify = Some(Arc::new(move || {
+        s3_hook.manager.cancel("test-model", &jid3_hook).unwrap();
+    }));
+    let err = s3.manager.apply("test-model", &jid3, |_, _| Ok(())).unwrap_err();
+    assert_eq!(code(err), "download_not_ready");
+    assert_eq!(phase(&job(&s3.manager)), "cancelled");
+    assert!(s3.manager.inner.state.lock().unwrap().job("test-model").unwrap().paths.is_empty());
+}
+
+#[test]
+fn close_shares_deadline_between_worker_and_apply_and_requires_both() {
+    // 146-B: worker_done=true with apply_done=false returns false.
+    let s = setup();
+    let w_done = Arc::new(Flag::default());
+    w_done.set();
+    let a_done = Arc::new(Flag::default());
+    {
+        let mut state = s.manager.inner.state.lock().unwrap();
+        state.worker = Some(Worker { handle: thread::spawn(|| {}), done: w_done });
+        state.apply_done = Some(a_done);
+    }
+    assert!(!s.manager.close(Duration::from_millis(10)));
+
+    // 146-A: worker_done and apply_done share the same deadline budget with waiting on the state lock.
+    let s2 = setup();
+    let w_done2 = Arc::new(Flag::default());
+    let a_done2 = Arc::new(Flag::default());
+    {
+        let mut state = s2.manager.inner.state.lock().unwrap();
+        state.worker = Some(Worker { handle: thread::spawn(|| {}), done: w_done2.clone() });
+        state.apply_done = Some(a_done2.clone());
+    }
+    let driver = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(140));
+        w_done2.set();
+        thread::sleep(Duration::from_millis(120));
+        a_done2.set();
+    });
+    assert!(!s2.manager.close(Duration::from_millis(200)));
+    driver.join().unwrap();
+
+    let s3 = setup();
+    let w_done3 = Arc::new(Flag::default());
+    {
+        let mut state = s3.manager.inner.state.lock().unwrap();
+        state.worker = Some(Worker { handle: thread::spawn(|| {}), done: w_done3.clone() });
+    }
+    let held_lock = Arc::new(Flag::default());
+    let held_signal = held_lock.clone();
+    let inner3 = s3.manager.inner.clone();
+    let lock_holder = thread::spawn(move || {
+        let _guard = inner3.state.lock().unwrap();
+        held_signal.set();
+        thread::sleep(Duration::from_millis(140));
+        drop(_guard);
+        thread::sleep(Duration::from_millis(120));
+        w_done3.set();
+    });
+    assert!(held_lock.wait(STUCK));
+    assert!(!s3.manager.close(Duration::from_millis(200)));
+    lock_holder.join().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn present_rejects_symlinked_parent_directory_and_symlinked_artifact_of_matching_len() {
+    let s = setup();
+    let e = entry();
+    let real_parent = s._dir.path().join("real-parent");
+    let real_rev = real_parent.join(&e.revision);
+    fs::create_dir_all(&real_rev).unwrap();
+    fs::write(real_rev.join("model.gguf"), CONTENT).unwrap();
+
+    // 148-A: parent folder <root>/<id> is a symlink -> present must return None.
+    fs::create_dir_all(&s.root).unwrap();
+    std::os::unix::fs::symlink(&real_parent, s.root.join(&e.id)).unwrap();
+    assert!(s.manager.inner.present(&e).is_none());
+    fs::remove_file(s.root.join(&e.id)).unwrap();
+
+    // 148-B: artifact is a symlink whose target string length equals artifact.size -> present must return None.
+    let final_dir = s.manager.destination(&e);
+    fs::create_dir_all(&final_dir).unwrap();
+    let link_target = "x".repeat(CONTENT.len());
+    std::os::unix::fs::symlink(&link_target, final_dir.join("model.gguf")).unwrap();
+    assert_eq!(fs::symlink_metadata(final_dir.join("model.gguf")).unwrap().len(), CONTENT.len() as u64);
+    assert!(s.manager.inner.present(&e).is_none());
+}
+
+#[test]
+fn job_progress_completion_failure_reclaim_and_receive_boundaries() {
+    // 150-A / 150-B: add_received ignores stale job_id and accumulates across calls.
+    let s = setup();
+    s.manager.inner.state.lock().unwrap().jobs.push(("test-model".into(), dummy_job("j2", "downloading", 10, 100, vec![])));
+    s.manager.inner.add_received("j1", "test-model", 5);
+    assert_eq!(s.manager.inner.state.lock().unwrap().job("test-model").unwrap().received_bytes, 10);
+    s.manager.inner.add_received("j2", "test-model", 5);
+    s.manager.inner.add_received("j2", "test-model", 7);
+    assert_eq!(s.manager.inner.state.lock().unwrap().job("test-model").unwrap().received_bytes, 22);
+
+    // 135-A: cancel flag set after publication commits does not overwrite ready with cancelled.
+    let s_ok = setup();
+    let cancel_after = Arc::new(AtomicBool::new(false));
+    let cancel_hook = cancel_after.clone();
+    {
+        let mut job = dummy_job("ok-job", "queued", 0, CONTENT.len() as u64, vec![]);
+        job.on_download = Some(Box::new(move |_| cancel_hook.store(true, Ordering::SeqCst)));
+        s_ok.manager.inner.state.lock().unwrap().jobs.push(("test-model".into(), job));
+    }
+    s_ok.manager.inner.run(entry(), "ok-job".into(), cancel_after, None, Action::Download, 0);
+    assert_eq!(phase(&job(&s_ok.manager)), "ready");
+
+    // 135-B: cleanup failure on a cancelled download reports partial_cleanup_failed.
+    let s_clean = setup();
+    let root_for_tx = s_clean.root.clone();
+    let cancel_clean = Arc::new(AtomicBool::new(false));
+    let cancel_tx = cancel_clean.clone();
+    s_clean.manager.set_transport(Arc::new(move |_: &str| {
+        for partial in partials(&root_for_tx) {
+            fs::create_dir(partial.join("nested")).unwrap();
+        }
+        cancel_tx.store(true, Ordering::SeqCst);
+        Err(Error::Code("download_http_error"))
+    }));
+    s_clean.manager.inner.state.lock().unwrap().jobs.push(("test-model".into(), dummy_job("c-job", "queued", 0, CONTENT.len() as u64, vec![])));
+    s_clean.manager.inner.run(entry(), "c-job".into(), cancel_clean, None, Action::Download, 0);
+    assert_eq!((phase(&job(&s_clean.manager)), text(&job(&s_clean.manager), "error_code")), ("failed", "partial_cleanup_failed"));
+
+    // 151-A / 151-B: download completion checks job_id and normalizes received_bytes to total_bytes.
+    let s_pub = setup();
+    start(&s_pub.manager).unwrap();
+    assert_eq!(phase(&finish(&s_pub.manager)), "ready");
+    {
+        let mut state = s_pub.manager.inner.state.lock().unwrap();
+        *state.job("test-model").unwrap() = dummy_job("newer-job", "verifying", 5, 100, vec![]);
+    }
+    let mut lease = RootLease::new(&s_pub.root);
+    let mut staging = None;
+    assert!(s_pub.manager.inner.download(&entry(), "stale-job", &AtomicBool::new(false), &mut staging, &mut lease, Action::Download, 0).is_ok());
+    lease.close();
+    {
+        let mut state = s_pub.manager.inner.state.lock().unwrap();
+        let j = state.job("test-model").unwrap();
+        assert_eq!(j.phase, "verifying");
+        assert_eq!(j.received_bytes, 5);
+        *j = dummy_job("exact-job", "verifying", 999, CONTENT.len() as u64, vec![]);
+    }
+    let mut lease2 = RootLease::new(&s_pub.root);
+    let mut staging2 = None;
+    assert!(s_pub.manager.inner.download(&entry(), "exact-job", &AtomicBool::new(false), &mut staging2, &mut lease2, Action::Download, 0).is_ok());
+    lease2.close();
+    assert_eq!(s_pub.manager.inner.state.lock().unwrap().job("test-model").unwrap().received_bytes, CONTENT.len() as u64);
+
+    // 152-A / 152-B: terminal update ignores stale job_id and clears paths on failure/cancel.
+    let s_term = setup();
+    let existing_paths = vec![("model".into(), "/old/path".into())];
+    s_term.manager.inner.state.lock().unwrap().jobs.push(("test-model".into(), dummy_job("live", "downloading", 0, 10, existing_paths.clone())));
+    s_term.manager.inner.run(entry(), "old".into(), Arc::new(AtomicBool::new(true)), None, Action::Download, 0);
+    {
+        let mut state = s_term.manager.inner.state.lock().unwrap();
+        let j = state.job("test-model").unwrap();
+        assert_eq!(j.phase, "downloading");
+        assert_eq!(j.paths, existing_paths);
+    }
+    s_term.manager.inner.run(entry(), "live".into(), Arc::new(AtomicBool::new(true)), None, Action::Download, 0);
+    {
+        let mut state = s_term.manager.inner.state.lock().unwrap();
+        let j = state.job("test-model").unwrap();
+        assert_eq!(j.phase, "cancelled");
+        assert!(j.paths.is_empty());
+    }
+
+    // 153-A: Action::Check on a damaged published file marks it damaged.
+    let s_dmg = setup();
+    start(&s_dmg.manager).unwrap();
+    let dmg_job = finish(&s_dmg.manager);
+    let dmg_path = model_path(&dmg_job);
+    let mut corrupt = CONTENT.to_vec();
+    corrupt[0] ^= 0xff;
+    fs::write(&dmg_path, &corrupt).unwrap();
+    check(&s_dmg.manager).unwrap();
+    assert_eq!(text(&finish(&s_dmg.manager), "error_code"), "model_files_changed");
+    assert_eq!(unreadable(&s_dmg.manager), vec!["test-model"]);
+
+    // 153-B: reclaiming a damaged published file resets received_bytes only for the matching job_id.
+    s_dmg.manager.set_transport(Arc::new(|_: &str| Err(Error::Code("download_http_error"))));
+    {
+        let mut state = s_dmg.manager.inner.state.lock().unwrap();
+        *state.job("test-model").unwrap() = dummy_job("other-job", "verifying", 55, CONTENT.len() as u64, vec![]);
+    }
+    let mut lease3 = RootLease::new(&s_dmg.root);
+    let mut staging3 = None;
+    let _ = s_dmg.manager.inner.download(&entry(), "reclaim-job", &AtomicBool::new(false), &mut staging3, &mut lease3, Action::Download, 0);
+    lease3.close();
+    if let Some(dir) = staging3 {
+        let _ = discard(&dir);
+    }
+    assert_eq!(s_dmg.manager.inner.state.lock().unwrap().job("test-model").unwrap().received_bytes, 55);
+}
+
+struct ChunkedBody {
+    chunks: std::collections::VecDeque<Vec<u8>>,
+}
+
+impl Read for ChunkedBody {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.chunks.pop_front() {
+            Some(bytes) => {
+                let n = bytes.len().min(buf.len());
+                buf[..n].copy_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            None => Ok(0),
+        }
+    }
+}
+
+impl Body for ChunkedBody {
+    fn aborter(&self) -> Option<Aborter> {
+        None
+    }
+}
+
+#[test]
+fn receive_size_overflow_sync_cancel_held_open_and_free_space_boundaries() {
+    // 154-A: overflowing chunk is not added to received_bytes.
+    let s_over = setup();
+    s_over.manager.set_transport(Arc::new(|_: &str| {
+        Ok(Box::new(ChunkedBody { chunks: vec![vec![1u8; 30], vec![2u8; CONTENT.len()]].into() }) as Box<dyn Body>)
+    }));
+    start(&s_over.manager).unwrap();
+    let over_job = finish(&s_over.manager);
+    assert_eq!(text(&over_job, "error_code"), "size_mismatch");
+    assert_eq!(over_job.get("received_bytes"), Some(&Json::from(30_u64)));
+
+    // 154-B: cancel signalled during sync stops at the post-sync checkpoint before size_mismatch.
+    let s_sync = setup();
+    let cancel_sync = Arc::new(AtomicBool::new(false));
+    let cancel_in_hook = cancel_sync.clone();
+    s_sync.manager.set_transport(Arc::new(|_: &str| body(b"short")));
+    s_sync.manager.hooks().sync = Some(Box::new(move |_| {
+        cancel_in_hook.store(true, Ordering::SeqCst);
+        Ok(())
+    }));
+    s_sync.manager.inner.state.lock().unwrap().jobs.push(("test-model".into(), dummy_job("sync-job", "queued", 0, CONTENT.len() as u64, vec![])));
+    let mut lease = RootLease::new(&s_sync.root);
+    let mut staging = None;
+    let res = s_sync.manager.inner.download(&entry(), "sync-job", &cancel_sync, &mut staging, &mut lease, Action::Download, 0);
+    lease.close();
+    if let Some(dir) = staging {
+        let _ = discard(&dir);
+    }
+    assert!(matches!(res, Err(Stop::Cancelled)));
+
+    // 155-A / 155-B: held_open is Windows-only and retries strictly before the limit.
+    #[cfg(not(windows))]
+    for raw in [5, 32, 33] {
+        assert!(!held_open(&io::Error::from_raw_os_error(raw)), "raw={raw}");
+    }
+    #[cfg(windows)]
+    {
+        for raw in [5, 32, 33] {
+            assert!(held_open(&io::Error::from_raw_os_error(raw)), "raw={raw}");
+        }
+        assert!(!held_open(&io::Error::from_raw_os_error(34)));
+    }
+    assert!(within_held_open_limit(Duration::from_millis(199), Duration::from_millis(200)));
+    assert!(!within_held_open_limit(Duration::from_millis(200), Duration::from_millis(200)));
+
+    // 156-B: free space equal to total_bytes + reserve_bytes succeeds.
+    let exact_free = CONTENT.len() as u64 + 100;
+    let s_exact = setup_with_reserve(entry(), Some(exact_free), 100);
+    start(&s_exact.manager).unwrap();
+    assert_eq!(phase(&finish(&s_exact.manager)), "ready");
+
+    // 156-C: verifying and reusing an already-published model does not depend on free_space succeeding.
+    let failing_opts = Options {
+        free_space: Arc::new(|_| Err(io::Error::other("statvfs unavailable"))),
+        ..Options::default()
+    };
+    let reuse_mgr = Downloads::with(&s_exact.root, vec![entry()], Arc::new(|_: &str| panic!("should not fetch")), failing_opts).unwrap();
+    start(&reuse_mgr).unwrap();
+    assert_eq!(phase(&finish(&reuse_mgr)), "ready");
+    let pub_file = reuse_mgr.destination(&entry()).join("model.gguf");
+    let mut bad = CONTENT.to_vec();
+    bad[0] ^= 0xff;
+    fs::write(&pub_file, &bad).unwrap();
+    check(&reuse_mgr).unwrap();
+    assert_eq!(text(&finish(&reuse_mgr), "error_code"), "model_files_changed");
+    assert!(reuse_mgr.close(STUCK));
+}
