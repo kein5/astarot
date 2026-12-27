@@ -67,7 +67,7 @@ impl Default for DesktopCaptionLook {
 impl DesktopCaptionLook {
     /// The look the settings give; a part they do not hold keeps the default.
     pub fn from_config(config: &Config) -> Self {
-        let saved: Value = config.read(keys::OVERLAY_DESKTOP_SETTINGS);
+        let saved: Value = config.read_json(keys::OVERLAY_DESKTOP_SETTINGS);
         let default = Self::default();
         Self {
             top: saved.get("position").and_then(Value::as_str) == Some("top"),
@@ -302,6 +302,7 @@ struct SharedState {
     /// Whether the workflow leads the microphone's lines to the captions, as the core said with
     /// the last of them.
     mic_to_captions: bool,
+    names: crate::conversation::Names,
     /// The last caption that is not the microphone's, its order, and the epoch of those that may
     /// show (`others`).
     other: Option<others::Line>,
@@ -350,6 +351,7 @@ impl SharedState {
             session_epoch: 0,
             accepting_speech: false,
             mic_to_captions: true,
+            names: Default::default(),
             other: None,
             other_order: order::Order::default(),
             other_epoch: 0,
@@ -359,6 +361,16 @@ impl SharedState {
             last_error_source: None,
             waker: None,
         }
+    }
+
+    fn cancel_pending_outputs(&mut self) {
+        self.tts_request_seq += 1;
+        self.pending_tts_request = None;
+        self.snapshot.tts_pending_target = None;
+        self.snapshot.tts_server_starting = false;
+        self.translation_request_seq += 1;
+        self.pending_translation_request = None;
+        self.snapshot.translation_pending_target = None;
     }
 
     fn compose(&self, normal: String) -> String {
@@ -1480,16 +1492,22 @@ impl RealtimeController {
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.take_down_others(&self.caption_overlay, |_| true);
-            guard.tts_request_seq += 1;
-            guard.pending_tts_request = None;
-            guard.snapshot.tts_pending_target = None;
-            guard.snapshot.tts_server_starting = false;
-            guard.translation_request_seq += 1;
-            guard.pending_translation_request = None;
-            guard.snapshot.translation_pending_target = None;
+            guard.cancel_pending_outputs();
         }
         self.stop_mic_pipeline();
         Some(stop)
+    }
+
+    pub(crate) fn stop_recognition_translation_tts(&self) -> crate::core_link::project::ProjectStop {
+        let _hold = self.hold_stops();
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.pending_start = false;
+            guard.cancel_pending_outputs();
+        }
+        let stop = self.link.stop_recognition_translation_tts();
+        self.stop_mic_pipeline();
+        stop
     }
 
     /// No stop begins while this is held. For a check of the epoch and the start that relies on
@@ -1685,6 +1703,17 @@ impl RealtimeController {
         };
         // The caption on screen is drawn again in the new look, without a new display time; one
         // that was taken away stays away.
+        if let Some(push) = on_screen {
+            push.send(&self.caption_overlay, &self.shutting_down, false, true);
+        }
+    }
+
+    pub(crate) fn rename_speakers(&self, names: crate::conversation::Names) {
+        let on_screen = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.names = names;
+            guard.caption_now(Instant::now()).filter(|push| push.side == Side::Other)
+        };
         if let Some(push) = on_screen {
             push.send(&self.caption_overlay, &self.shutting_down, false, true);
         }

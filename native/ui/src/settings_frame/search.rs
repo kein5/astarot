@@ -482,6 +482,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
+    entry("transcription.glossary", PageId::Transcription, "glossary", astarot_i18n::keys::cpui::glossary::TITLE, None, &[astarot_i18n::keys::cpui::glossary::URL]),
     entry("transcription.server", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, text::transcription::SERVER, Some(text::transcription::SERVER_HELP), &[]),
     entry(
         "transcription.mic_model",
@@ -499,6 +500,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::MIC_LANGUAGE_DESC),
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry("transcription.mic_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::MIC_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     entry(
         "transcription.listening_model",
         PageId::Transcription,
@@ -515,6 +517,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::LISTENING_LANGUAGE_DESC),
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry("transcription.listening_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::LISTENING_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     SettingEntry {
         names: RECOGNITION_NAMES,
         ..entry(
@@ -1056,6 +1059,10 @@ pub const SETTINGS: &[SettingEntry] = &[
         advanced: true,
         ..entry("device.voice_mute", PageId::Device, sections::DEVICE_ROUTE, voice_ui::MUTE_ROW, None, &[voice::MUTE, voice::RESUME])
     },
+    SettingEntry { advanced: true, ..entry("hotkeys.swap_translation_languages", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::swap_translation_languages::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
+    SettingEntry { advanced: true, ..entry("hotkeys.next_language_preset", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::next_language_preset::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
+    entry("hotkeys.stop_recognition_translation_tts", PageId::Hotkeys, sections::HOTKEYS_STOP, config_page::hotkeys::stop_recognition_translation_tts::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_STOP]),
+    SettingEntry { advanced: true, ..entry("hotkeys.hold_mic_input", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::hold_mic_input::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
     entry(
         "hotkeys.stop_voice",
         PageId::Hotkeys,

@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (588: get 260, set 150, delete 16, enable 50, disable 53, run 59)
+## Requests (592: get 261, set 151, delete 16, enable 50, disable 53, run 61)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -63,6 +63,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_budget_deduction_gib` | get | accepted |  |
 | `/set/data/resource_budget_deduction_gib` | set | accepted |  |
 | `/run/shutdown` | run | accepted |  |
+| `/run/swap_translation_languages` | run | waits |  |
+| `/run/next_language_preset` | run | waits |  |
 | `/run/swap_your_language_and_target_language` | run | accepted |  |
 | `/set/disable/translation` | disable | waits |  |
 | `/get/data/auto_mic_select` | get | accepted |  |
@@ -128,6 +130,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/mic_max_phrases` | set | accepted |  |
 | `/get/data/hotkeys` | get | accepted |  |
 | `/set/data/hotkeys` | set | accepted |  |
+| `/get/data/hotkeys_extra` | get | accepted |  |
+| `/set/data/hotkeys_extra` | set | accepted |  |
 | `/get/data/avatar_parameters` | get | accepted |  |
 | `/set/data/avatar_parameters` | set | accepted |  |
 | `/get/data/saved_phrases` | get | accepted | masked in the log |
@@ -607,7 +611,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_forecast` | get | accepted |  |
 | `/get/data/feature_readiness` | get | accepted |  |
 
-## Requests that no CPUI screen sends (82)
+## Requests that no CPUI screen sends (80)
 
 The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
 
@@ -627,14 +631,13 @@ The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
 | `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls | judged from the code |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | The route switches, the route display over the desktop and the place a dragged caption window was left at. In the CPUI app a plan holds the routes, and the captions stand at the top or the bottom | judged from the code |
 
-### CPUI screens are to send these (22)
+### CPUI screens are to send these (20)
 
 The core's side of features that the CPUI app does not show.
 
 | Endpoints | Why | Written in |
 |---|---|---|
-| `/get/data/builtin_vocabulary`<br>`/run/export_vocabulary`<br>`/run/fetch_vocabulary`<br>`/run/open_filepath_vocabulary_exports` | The dictionary editor, with its files and its import from a URL | #2438, #2049 |
-| `/set/data/speaker_names` | Names for the speakers in the conversation log | #2439 |
+| `/get/data/builtin_vocabulary`<br>`/run/export_vocabulary`<br>`/run/open_filepath_vocabulary_exports` | Built-in dictionary queries and dictionary file exports | #2438, #2049 |
 | `/get/data/ocr_portal_restore_token`<br>`/set/data/ocr_portal_restore_token` | The window the user shared for chat reading on Wayland. The chat reader of the CPUI app has no portal chooser | judged from the code |
 | `/run/register_translation_catalog_entry`<br>`/run/remove_translation_catalog_entry`<br>`/run/use_translation_catalog_entry`<br>`/get/data/transcription_catalog`<br>`/run/register_transcription_catalog_entry`<br>`/run/remove_transcription_catalog_entry`<br>`/run/use_transcription_catalog_entry` | The user's own entries in the translation catalog (#413) and the speech recognition catalog (#414) | judged from the code |
 | `/run/start_voice_audition`<br>`/run/stop_voice_audition` | Samples of the text-to-speech and voice changer voices (UC-19 and UC-20, #415). Stop speech ends one already | judged from the code |
@@ -753,7 +756,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（588件: 取得 260、設定 150、削除 16、有効化 50、無効化 53、実行 59）
+## 要求（592件: 取得 261、設定 151、削除 16、有効化 50、無効化 53、実行 61）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -804,6 +807,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_budget_deduction_gib` | 取得 | 可 |  |
 | `/set/data/resource_budget_deduction_gib` | 設定 | 可 |  |
 | `/run/shutdown` | 実行 | 可 |  |
+| `/run/swap_translation_languages` | 実行 | 待つ |  |
+| `/run/next_language_preset` | 実行 | 待つ |  |
 | `/run/swap_your_language_and_target_language` | 実行 | 可 |  |
 | `/set/disable/translation` | 無効化 | 待つ |  |
 | `/get/data/auto_mic_select` | 取得 | 可 |  |
@@ -869,6 +874,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 |  |
 | `/get/data/hotkeys` | 取得 | 可 |  |
 | `/set/data/hotkeys` | 設定 | 可 |  |
+| `/get/data/hotkeys_extra` | 取得 | 可 |  |
+| `/set/data/hotkeys_extra` | 設定 | 可 |  |
 | `/get/data/avatar_parameters` | 取得 | 可 |  |
 | `/set/data/avatar_parameters` | 設定 | 可 |  |
 | `/get/data/saved_phrases` | 取得 | 可 | ログで伏せる |
@@ -1348,7 +1355,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_forecast` | 取得 | 可 |  |
 | `/get/data/feature_readiness` | 取得 | 可 |  |
 
-## CPUIの画面が送らない要求（82件）
+## CPUIの画面が送らない要求（80件）
 
 中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
 
@@ -1368,14 +1375,13 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない | コードからの判断 |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | 経路のスイッチ、デスクトップに重ねる経路の表示、ドラッグした字幕のウィンドウの位置。CPUIでは経路を計画が持ち、字幕は画面の上か下に出る | コードからの判断 |
 
-### CPUIの画面がこれから送るもの（22件）
+### CPUIの画面がこれから送るもの（20件）
 
 CPUIの画面に出ていない機能の、中核の側。
 
 | エンドポイント | 理由 | 書いてある場所 |
 |---|---|---|
-| `/get/data/builtin_vocabulary`<br>`/run/export_vocabulary`<br>`/run/fetch_vocabulary`<br>`/run/open_filepath_vocabulary_exports` | 用語辞書の編集画面と、そのファイルの書き出し、URLからの読み込み | #2438, #2049 |
-| `/set/data/speaker_names` | 会話ログの話者の名前付け | #2439 |
+| `/get/data/builtin_vocabulary`<br>`/run/export_vocabulary`<br>`/run/open_filepath_vocabulary_exports` | 組み込みの用語の取得と辞書ファイルの書き出し | #2438, #2049 |
 | `/get/data/ocr_portal_restore_token`<br>`/set/data/ocr_portal_restore_token` | Waylandでチャット読み取りに共有したウィンドウ。CPUIのチャット読み取りにポータルの選択画面はない | コードからの判断 |
 | `/run/register_translation_catalog_entry`<br>`/run/remove_translation_catalog_entry`<br>`/run/use_translation_catalog_entry`<br>`/get/data/transcription_catalog`<br>`/run/register_transcription_catalog_entry`<br>`/run/remove_transcription_catalog_entry`<br>`/run/use_transcription_catalog_entry` | 翻訳のカタログ（#413）と音声認識のカタログ（#414）に利用者が足す項目 | コードからの判断 |
 | `/run/start_voice_audition`<br>`/run/stop_voice_audition` | 読み上げとボイスチェンジャーの声の試聴（UC-19とUC-20、#415）。読み上げの停止は、いまも試聴を止める | コードからの判断 |

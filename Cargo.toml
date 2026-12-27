@@ -67,6 +67,8 @@ httparse = "=1.10.1"
 hound = "=3.5.1"
 jiff = "=1.1.1"
 libc = "=0.2.191"
+# The verifier used by both the app updater and the official plugin registry.
+minisign-verify = "=0.3.2"
 # The version `ort` loads ONNX Runtime with.
 libloading = "=0.9.1"
 # Every crate that runs ONNX graphs uses the same binding and version. It is a release candidate

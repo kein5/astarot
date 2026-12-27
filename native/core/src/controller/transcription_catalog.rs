@@ -18,6 +18,7 @@ use crate::config::Kept;
 use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
+use crate::protocol::input::catalog::{CatalogId, ApiEntry};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
@@ -93,20 +94,12 @@ impl Core {
     /// store does not take it, the entry is added all the same and its key is held in memory for
     /// this run (reported through `/run/secret_store_failed` and tried again). Nothing is sent to
     /// the address: it is checked when the entry is used.
-    fn register_transcription_entry(&self, data: &Value) -> Reply {
-        let Some(mut request) = data.as_object().cloned() else { return failure(codes::INVALID) };
-        let key = match request.remove("auth_key") {
-            Some(Value::String(key)) => Some(key.trim().to_string()).filter(|k| !k.is_empty()),
-            None | Some(Value::Null) => None,
-            Some(_) => return failure(codes::INVALID),
+    fn register_transcription_entry(&self, input: Result<ApiEntry, &'static str>) -> Reply {
+        let ApiEntry { url, key, row } = match input {
+            Ok(entry) => entry,
+            Err(code) => return failure(code),
         };
-        // Whether the store holds the key: set once it does (below).
-        request.insert("key".into(), json!(false));
-        let row = match TranscriptionCatalog::normalize(&Value::Object(request)) {
-            Ok(row) => row,
-            Err(error) => return failure(code_of(error)),
-        };
-        if validate_api_url(row["url"].as_str().unwrap_or_default(), false).is_err() {
+        if validate_api_url(&url, false).is_err() {
             return failure(codes::URL_INVALID);
         }
         let Some(key) = key else { return failure(UiErrorCode::TranscriptionCatalogKeyRequired.as_str()) };
@@ -130,11 +123,9 @@ impl Core {
     }
 
     /// Forgets `{id}` and its key. The custom Whisper server keeps what it points at.
-    fn remove_transcription_entry(&self, data: &Value) -> Reply {
-        let Some(id) = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("id")).and_then(Value::as_str) else {
-            return failure(codes::INVALID);
-        };
-        if let Err(error) = self.transcription_catalog().remove(data) {
+    fn remove_transcription_entry(&self, input: Option<CatalogId>) -> Reply {
+        let Some(CatalogId(ref id)) = input else { return failure(codes::INVALID) };
+        if let Err(error) = self.transcription_catalog().remove(&json!({"id":id})) {
             return failure(code_of(error));
         }
         // Gone from memory now; from the store now or with the tries a deleted setting's key gets
@@ -145,10 +136,8 @@ impl Core {
 
     /// Uses `{id}`: the entry becomes the address, key and model of the custom Whisper server
     /// engine, once the address answers with the key. The engine selected does not change.
-    fn use_transcription_entry(self: &Arc<Self>, data: &Value) -> Reply {
-        let Some(id) = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("id")).and_then(Value::as_str) else {
-            return failure(codes::INVALID);
-        };
+    fn use_transcription_entry(self: &Arc<Self>, input: Option<CatalogId>) -> Reply {
+        let Some(CatalogId(ref id)) = input else { return failure(codes::INVALID) };
         let entry = match self.transcription_catalog().entry(id) {
             Ok(entry) => entry,
             Err(error) => return failure(code_of(error)),
@@ -209,9 +198,9 @@ impl Core {
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/transcription_catalog", OPEN, |core, _| ok(core.transcription_catalog_view()));
-    b.with("/run/register_transcription_catalog_entry", WAIT, |core, data| core.register_transcription_entry(data));
-    b.with("/run/remove_transcription_catalog_entry", WAIT, |core, data| core.remove_transcription_entry(data));
-    b.with("/run/use_transcription_catalog_entry", WAIT, |core, data| core.use_transcription_entry(data));
+    b.command("/run/register_transcription_catalog_entry", WAIT, |core, data| core.register_transcription_entry(data));
+    b.command("/run/remove_transcription_catalog_entry", WAIT, |core, data| core.remove_transcription_entry(data));
+    b.command("/run/use_transcription_catalog_entry", WAIT, |core, data| core.use_transcription_entry(data));
 }
 
 #[cfg(test)]

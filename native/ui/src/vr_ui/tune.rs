@@ -73,7 +73,7 @@ fn is_on(config: &Config, log: Log) -> bool {
 /// The look as it will be once the core took the changes that are on their way. The next step goes
 /// on from there.
 fn look_of(config: &Config, log: Log, writes: &Writes) -> Value {
-    let mut look = config.read(match log {
+    let mut look = config.read_json(match log {
         Log::Small => keys::OVERLAY_SMALL_LOG_SETTINGS,
         Log::Large => keys::OVERLAY_LARGE_LOG_SETTINGS,
     });
@@ -102,7 +102,7 @@ fn show_id(log: Log) -> &'static str {
 impl Tune {
     pub fn read(core: &Core, log: Log, writes: &Writes) -> Self {
         let config = core.config();
-        let saved = core.active_project();
+        let saved = core.language_project();
         let fixed = saved.as_ref().map(|project| project.name.clone());
         let project = saved.unwrap_or_else(|| core.default_project());
         let refusal = |id: &str| writes.refusal(id).map(str::to_owned);

@@ -278,6 +278,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - In a hotkey field, Tab and Shift+Tab move focus, and Escape cancels a combination that is only partly entered and goes back to the saved display. These keys are not saved. Losing focus also cancels a combination that is only partly entered. CPUI saves the first other key combination it receives.
 - On Wayland, CPUI pauses actions while the Hotkeys or Saved phrases page holds focus and submits changed keys together after the last hotkey save completes and focus leaves the window, another page is shown, or the window closes. The settings show the desktop's assignment separately from the saved preference. The following rule applies to Tauri 0.8.x.
 - On Wayland, hotkeys are registered through the desktop's shortcut feature (the GlobalShortcuts portal). Elsewhere the app registers them with the OS itself: `RegisterHotKey` on Windows and key grabs on X11 ([External interfaces](external-interfaces.md#hotkeys)).
+- On X11, if two shortcuts map to the same keycode with the same modifiers, the first registered shortcut wins. This also applies after a layout change, even if the later shortcut stayed on its original key. ASTAROT names the unavailable action and keys in a warning and on the Hotkeys page. It keeps the saved settings and retries displaced shortcuts on the next layout change.
 - From 0.10.0, when another program holds a saved hotkey's keys on Windows or X11, CPUI shows a warning notice that names the action and its keys. The Hotkeys page says the same under the action's row. CPUI checks at launch and every time it registers the hotkeys again, and does not repeat the notice while the same action and keys keep failing. The saved keys are not changed.
 
 ## Usage presets
@@ -646,6 +647,7 @@ VAD の取得開始を再試行するのは、ほかの取得が終わったこ�
 - ホットキー欄ではTab／Shift+Tabでフォーカスを移動し、Escapeで入力途中の組み合わせを取り消して保存済みの表示に戻す。これらのキーは保存しない。フォーカスが外れた場合も入力途中の組み合わせを取り消す。CPUIはそれ以外の組み合わせを最初に受け取った時点で保存する。
 - WaylandではCPUIがホットキーまたは定型文のページにフォーカスがある間だけホットキー操作を止める。フォーカスが外れるか別のページへ移るかウィンドウを閉じ、保存待ちのホットキー変更が終わると、変更したキーをまとめて登録する。設定画面には保存した希望キーとデスクトップが割り当てたキーを別々に表示する。以下の登録方法は0.8.xのTauri版に限る。
 - Waylandではデスクトップのショートカット機能（GlobalShortcuts portal）で登録する。それ以外ではアプリがOSに直接登録する。Windowsは`RegisterHotKey`、X11はキーのグラブを使う（[外部インターフェース](external-interfaces.md#ホットキー)）。
+- X11で複数のホットキーが同じキーコードと修飾キーに対応するときは、先に登録した操作を優先する。配列の変更で先の操作が後の操作と同じキーに移った場合も、登録順で決める。使えなくなった操作の名前とキーは、警告の通知とホットキーのページに表示する。設定は変えず、配列が次に変わったときに外れたホットキーの取得を再度試す。
 - 0.10.0からは、WindowsとX11で保存済みのホットキーのキーをほかのアプリが使っていると、CPUIは操作の名前とキーを挙げて警告の通知を出す。ホットキーのページでも、その操作の行の下に同じことを示す。起動時と、ホットキーを登録し直すたびに確かめる。同じ操作とキーが続けて登録できない間は、通知を繰り返さない。保存済みのキーは変えない。
 
 ## 用途別プリセット

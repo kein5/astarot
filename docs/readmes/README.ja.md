@@ -173,6 +173,14 @@ ASTAROTは起動時に更新を確認できます。各サービスに送るデ�
 
 **日英翻訳**ではASTAROTとVRCTのどちらも同じPC上でNLLB-200 distilled 600M int8をCPUの4スレッドで実行しました。
 
+### Windowsでの待機時のメモリ使用量
+
+2026年12月26日にWindows 11のPC 1台（Core i7-1255U、メモリ32 GB、GeForce RTX 3060 Ti）で6本のアプリの待機時のメモリ使用量を測りました。ワーキングセットの中央値が最も小さかったのはASTAROT 0.10.0の113.17 MiBでした。
+
+![待機時のワーキングセットの中央値 · ASTAROT 113.17 MiB · VRCLT 141.89 MiB · TTS Voice Wizard 167.28 MiB · Kikitan Translator 578.65 MiB · VRCTextboxSTT 652.29 MiB · VRCT 678.77 MiB](images/idle-memory-ja.svg)
+
+各アプリの子プロセスも含めて測りました。VRCTextboxSTTは起動時に音声認識モデルを自動で読み込み、待機中もメモリに保持します。[計測記録](../records/readme-performance-2026-12-26.md)に各アプリの版と測り方をまとめました。
+
 ### Linuxでの画面の試作
 
 ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ設定画面を試作して比べました](../records/ui-base-prototypes-2026-12-05.md)。ASTAROTはCPUIを使っています。

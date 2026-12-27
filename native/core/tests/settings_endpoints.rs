@@ -914,3 +914,36 @@ fn old_hotkey_collisions_can_be_repaired_one_action_at_a_time() {
     assert_eq!(keys["saved_phrase_3"], Value::Null);
     ui.stop();
 }
+
+#[test]
+fn extra_hotkeys_preserve_future_actions_and_share_chords_with_the_old_table() {
+    let saved = json!({
+        "HOTKEYS": {"stop_voice": ["F7"]},
+        "HOTKEYS_EXTRA": {"future_key": ["F8"], "next_language_preset": ["F7"]}
+    });
+    let ui = Ui::with(Setup { saved: Some(saved), ..Setup::default() });
+    ui.ready();
+    let save = "/set/data/hotkeys_extra";
+    let config = ui.backend.core().config();
+    assert!(config.hotkey_bindings().get("future_key").is_none());
+    assert_eq!(config.hotkey_bindings()["next_language_preset"], json!(["F7"]));
+    for change in [json!({"future_key": null}), json!({"hold_mic_input": ["F7"]})] {
+        assert_eq!(error_code(&ui.request(save, Some(change))), "VALIDATION_CONFIG_VALUE_INVALID");
+    }
+    let extra = ui.ok(save, Some(json!({"next_language_preset": ["Ctrl", "L"]})));
+    assert_eq!(extra["future_key"], json!(["F8"]));
+    let old = "/set/data/hotkeys";
+    let failed = ui.request(old, Some(json!({"stop_voice": ["Control", "l"]})));
+    assert_eq!(error_code(&failed), "VALIDATION_CONFIG_VALUE_INVALID");
+    ui.ok(old, Some(json!({"toggle_tts": ["F9"]})));
+    let disk = ui.saved_changes();
+    assert_eq!(disk["HOTKEYS_EXTRA"], extra);
+    assert_eq!(disk["HOTKEYS"]["stop_voice"], json!(["F7"]));
+    assert!(disk["HOTKEYS"].get("next_language_preset").is_none());
+    ui.stop();
+    let again = Ui::with(Setup { saved: Some(disk), ..Setup::default() });
+    again.ready();
+    assert_eq!(again.ok("/get/data/hotkeys_extra", None), extra);
+    assert_eq!(again.ok("/get/data/hotkeys", None)["toggle_tts"], json!(["F9"]));
+    again.stop();
+}

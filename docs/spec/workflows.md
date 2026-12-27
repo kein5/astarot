@@ -274,9 +274,11 @@ A node of VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX reads with one of the voi
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns on Talk AI or the chatbox, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin the question comes when its program is registered ([Plugins](#plugins)), and the node then turns on without one. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
+Talk AI, the chatbox, Avatar Link and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns on Talk AI, Avatar Link or the chatbox, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin the question comes when its program is registered ([Plugins](#plugins)), and the node then turns on without one. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
 
-The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
+Avatar Link (`core.avatar_link`) has no ports. It uses the [avatar parameters](external-interfaces.md) in Experimental settings. A workflow without this node follows those settings alone. With one or more such nodes, at least one must also be on and confirmed. All share one OSC link. Stop all resets the values before closing OSC. Applying a workflow that allows the link opens OSC again if the experimental switch is on.
+
+The consent for Talk AI, Avatar Link and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
 ## Applying and starting
 
@@ -360,7 +362,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 
 | What | Where | Shared by export |
 |---|---|---|
-| Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Yes, apart from the consent and what belongs to this PC, such as the devices ([The file of an export](data-and-persistence.md#the-file-of-an-export)). Also the languages and engines of all three presets |
+| Nodes, wires, names, positions, widths, consent for Talk AI, Avatar Link and the chatbox | `<id>.astarot-graph.json` | Yes, apart from the consent and what belongs to this PC, such as the devices ([The file of an export](data-and-persistence.md#the-file-of-an-export)). Also the languages and engines of all three presets |
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
 | Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation, whether the wiring hint has appeared | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
@@ -648,9 +650,11 @@ VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXのノードは、そのエンジ�
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。おしゃべりAIとチャットボックスは、初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインはプログラムを登録するときに聞き（[プラグイン](#プラグイン)）、そのあとノードをオンにするときには聞かない。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
+おしゃべりAI、チャットボックス、アバター連携、プラグイン（`requires_consent_kind`）は、追加したときはオフである。おしゃべりAI、アバター連携、チャットボックスは、初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインはプログラムを登録するときに聞き（[プラグイン](#プラグイン)）、そのあとノードをオンにするときには聞かない。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
 
-おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
+アバター連携（`core.avatar_link`）にはポートがない。実験的機能の[アバターパラメーター](external-interfaces.md)を使う。ノードがないワークフローでは従来の設定に従う。ノードがある場合は確認済みのノードが少なくとも1つオンのときだけ連携する。複数のノードでもOSCの接続は共有する。すべて停止すると送信済みの値を戻してからOSCの接続を閉じる。実験的機能がオンなら、連携を許可するワークフローを適用するとOSCに再接続する。
+
+おしゃべりAI、アバター連携、チャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
 ## 適用と開始
 
@@ -734,7 +738,7 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 
 | 内容 | 場所 | 書き出しに含めるか |
 |---|---|---|
-| ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 含める。同意と、デバイスのようにこのPCだけのものは除く（[書き出したファイルの形式](data-and-persistence.md#書き出したファイルの形式)）。3つのプリセットの言語とエンジンも入る |
+| ノード、線、名前、位置、幅、おしゃべりAI、アバター連携、チャットボックスの同意 | `<id>.astarot-graph.json` | 含める。同意と、デバイスのようにこのPCだけのものは除く（[書き出したファイルの形式](data-and-persistence.md#書き出したファイルの形式)）。3つのプリセットの言語とエンジンも入る |
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
 | 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示、配線の案内を表示したかどうか | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |

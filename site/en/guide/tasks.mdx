@@ -140,6 +140,18 @@ See [Use your own models](./custom-models).
 
 ASTAROT can connect to speech and translation servers running on another PC on your local network while keeping your microphone, virtual microphone, voice changer (RVC), and VRChat chatbox on your VR PC.
 
+To use ASTAROT on both PCs, prepare the models on the server PC first. In Advanced settings, enter its LAN address and a free port, such as `192.168.1.20:8080`. Choose **Start server**. Use a trusted network only. Anyone who can observe traffic can read the API key, audio and text.
+
+Copy the base URL and API key. On the VR PC, add the path below to the URL and enter the same key for each service you want to use.
+
+- External speech.cpp recognition uses `/asr`.
+- External speech.cpp synthesis uses `/tts/ja` for Japanese and `/tts/multi` for other languages.
+- OpenAI-compatible translation uses `/mt/v1`. Select the model the server lists. It translates the current message without conversation history, glossary or extra instructions.
+
+The first connection may take longer while the model loads. If it times out, check the connection again. Choose **Stop server** to disconnect clients. The server stays off when you reopen ASTAROT.
+
+For other servers, follow these steps.
+
 1. On the remote PC, start the server so it listens on the LAN (for example, `speech serve --host 0.0.0.0 --port 8080 --model <model> --vad-model <vad>` for speech.cpp ASR, `speech serve --host 0.0.0.0 --port 8081 --model <model>` for speech.cpp TTS, VOICEVOX/COEIROINK/AivisSpeech/SHAREVOX listening on the LAN, or LM Studio / Ollama / an OpenAI-compatible server on the LAN).
 2. In ASTAROT Settings, choose **External server** on **Speech recognition (ASR)** or **Text to speech (TTS)**, or open the **Translation** page, and enter the remote PC's URL (for example, `http://192.168.1.20:8080` or an HTTPS URL with a reverse proxy).
 3. If your server or proxy requires authentication, enter the optional API key and press Enter. Keyless servers on the LAN work without an API key; for OpenAI-compatible translation, press **Connection check** to fetch models without a key.

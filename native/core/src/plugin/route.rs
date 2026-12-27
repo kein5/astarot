@@ -790,6 +790,9 @@ impl Route {
 impl Entry {
     /// Whether the program can run on this device, apart from the workflow that uses it.
     pub(super) fn check(&self, root: &Path) -> Result<(), Refusal> {
+        if let Some(reason) = self.revocation_reason(root) {
+            return Err(Refusal::Revoked(reason));
+        }
         match self.permitted(root) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == PermissionDenied => Err(Refusal::NotAllowed(Box::new(self.clone()))),

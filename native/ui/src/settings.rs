@@ -213,6 +213,8 @@ pub struct SettingsApp {
     /// The visibility hotkey: what it asked for and has not happened yet.
     visibility_hotkey: crate::hotkey_state::VisibilityToggle,
     /// What the translation and reading-aloud hotkeys last asked for, until the core answers.
+    language_hotkey: crate::core_link::RequestSlot,
+    group_stop: Option<(crate::core_link::project::ProjectStop, Instant)>,
     translation_hotkey: crate::hotkey_state::PendingSwitch,
     tts_hotkey: crate::hotkey_state::PendingSwitch,
     /// What the main window opens with, kept to open it again after it closed to the tray.
@@ -368,6 +370,7 @@ pub struct SettingsApp {
     ocr: OcrPage,
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
+    glossary: crate::glossary::Editor,
     tts_page: TtsPage,
     /// The Voice changer (RVC) page.
     rvc: RvcPage,
@@ -596,6 +599,8 @@ impl SettingsApp {
             appearance_initialized: false,
             commands_waker_set: false,
             visibility_hotkey: Default::default(),
+            language_hotkey: Default::default(),
+            group_stop: None,
             translation_hotkey: Default::default(),
             tts_hotkey: Default::default(),
             main_window_options: None,
@@ -711,6 +716,7 @@ impl SettingsApp {
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
+            glossary: Default::default(),
             tts_page: TtsPage::new(),
             rvc: RvcPage::new(),
             saved_phrases: SavedPhrasesPage::new(),
@@ -940,7 +946,7 @@ impl SettingsApp {
         });
         self.platform.chrome.sync(
             ChromeMetrics {
-                bar_bottom: metrics.bar_bottom(),
+                bar_bottom: metrics.bar_bottom() + EDGE,
                 button_width: metrics.button_width,
                 frame_inset: metrics.frame_inset,
                 scale_factor: ui.scale_factor(),
@@ -1355,6 +1361,8 @@ impl SettingsApp {
             .filter(|snap| snap.caption_overlay_available)
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
+            mic_level: None,
+            mic_chatbox: None,
             mic: mic.filter(|name| names_mic(name)),
             own_mic: self.recognition_has_own_input(crate::device_page::Source::Mic),
             speaker: self.listening_speaker(),
@@ -1514,6 +1522,16 @@ impl SettingsApp {
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let mut found = self.first_run_found();
         if self.first_run.is_open() {
+            if let Some(rt) = &self.realtime {
+                let snap = rt.snapshot();
+                let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+                found.mic_level = self.switches.view(Feature::MicInput, &inputs, Instant::now()).level;
+                let core = rt.backend().core();
+                let default = core.default_project();
+                let active = core.active_project();
+                found.mic_chatbox = Some(snap.send_to_chatbox
+                    && crate::node_graph::route_enabled(&default, active.as_ref().unwrap_or(&default), "mic_chatbox"));
+            }
             (found.mic_node, found.speaker_node) = (self.node_that_chose("core.mic"), self.node_that_chose("core.speaker"));
         }
         let progress = self.progress_for(&found);
@@ -2070,10 +2088,12 @@ impl App for SettingsApp {
         let mut notices = |ui: &mut Ui<'_>| {
             render_settings_notices(ui, &theme, current_page, waits_for_restart, narrow);
         };
+        // The custom title bar already includes the workspace's top margin.
+        let top = if title_bar.is_some() { 0.0 } else { EDGE };
         let mut content = |ui: &mut Ui<'_>| {
         // The three screens stand at the same depth, so that the sidebar keeps its list's place
         // and the keyboard's from one to the next.
-        ui.column().fill().px(EDGE).pt(EDGE).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
+        ui.column().fill().px(EDGE).pt(top).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
         self.render_live_unmute_banner(ui, &theme);
         self.talk_frame(ui, false);
         if graph_workspace {
@@ -2284,6 +2304,7 @@ impl App for SettingsApp {
                 let close = title_bar_close_label(close_hides_to_tray).to_string();
                 let config = TitleBarConfig {
                     title: &host.title,
+                    workspace_top_padding: EDGE,
                     icon: title_icon.as_ref(),
                     labels: TitleBarLabels { minimize: &minimize, maximize: &maximize, close: &close },
                     native_pointer: input.native_pointer.then(|| TitleBarPointer {
@@ -2969,7 +2990,10 @@ impl SettingsApp {
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.poll_hotkey_actions(link);
+        self.node_graph.poll_speaker_names(link, self.realtime.as_deref(), &mut self.notices);
         self.phrase_sender.poll(link, &mut self.notices);
+        self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);
         if self.served_bound != served {
@@ -2978,8 +3002,8 @@ impl SettingsApp {
             }
             self.served_bound = served;
         }
-        for (action, keys) in self.hotkeys_page.take_newly_unbound() {
-            self.notices.add(crate::notices::unbound_hotkey_notice(&action, &keys));
+        for failed in self.hotkeys_page.take_newly_unbound() {
+            self.notices.add(crate::notices::unbound_hotkey_notice(&failed));
         }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
@@ -2995,7 +3019,8 @@ impl SettingsApp {
     /// switch and the single-line captions to their toggles' values with the same presses as the
     /// control panel's, once each has settled, and chooses the languages asked for.
     fn follow_avatar(&mut self, link: &CoreLink) {
-        self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        let allowed = self.realtime.as_ref().is_none_or(|rt| rt.backend().core().avatar_link_enabled());
+        self.avatar_controls.hear(link, allowed && crate::avatar_controls::controls_on(&self.config));
         // Dropped languages (another avatar, the controls turned off) take their read with them,
         // also when nothing else waits.
         if !self.avatar_controls.has_language() {
@@ -3693,6 +3718,10 @@ impl SettingsApp {
             }
             AppCommand::SetMicInput(on) => self.set_mic_from_tray(on),
             AppCommand::StopAll => self.ask_stop_from_outside(),
+            AppCommand::HotkeyConflict { binding, conflicted } => {
+                self.hotkeys_page.keymap_changed(&self.config, binding, conflicted);
+                CommandEffect::None
+            }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
             AppCommand::LiveCli(cmd) => {
                 match cmd {
@@ -4098,6 +4127,7 @@ impl SettingsApp {
             }
             self.transcription_page.vad_comes_from_node = self.downloads.coming("vad");
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+            self.glossary.show(ui, theme, page, &self.config, link.as_deref());
         } else {
             // Another page is shown: a key or an address that was typed is saved, and any
             // in-flight download/apply workflow keeps progressing in the background.
