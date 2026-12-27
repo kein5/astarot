@@ -38,6 +38,7 @@ struct Holder {
     /// The claim of Talk AI that holds the microphone, if one does.
     talk: Option<u64>,
     claims: u64,
+    recognition_pauses: usize,
 }
 
 /// Talk AI holds the microphone.
@@ -75,20 +76,38 @@ impl Drop for TalkLease {
     }
 }
 
+/// Stops new recognition starts until a change of voice policy has been saved.
+pub(crate) struct RecognitionPause<'a>(&'a MicrophoneArbiter);
+
+impl Drop for RecognitionPause<'_> {
+    fn drop(&mut self) {
+        self.0.holder().recognition_pauses -= 1;
+    }
+}
+
 impl MicrophoneArbiter {
+    pub(crate) fn pause_recognition(&self) -> RecognitionPause<'_> {
+        let mut holder = self.holder();
+        holder.epoch += 1;
+        holder.recognition_pauses += 1;
+        RecognitionPause(self)
+    }
+
     fn holder(&self) -> MutexGuard<'_, Holder> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A ticket for a recognition start on `source`; [`InUse`] while Talk AI holds the
-    /// microphone and `source` is the microphone.
-    pub(crate) fn recognition(&self, source: Source) -> Result<Ticket<'_>, InUse> {
+    /// A voice policy change makes a new microphone start stale until the save finishes.
+    pub(crate) fn recognition(&self, source: Source) -> Result<Ticket<'_>, UiErrorCode> {
         if source != Source::Mic {
             return Ok(Ticket { arbiter: None, epoch: 0 });
         }
         let holder = self.holder();
+        if holder.recognition_pauses != 0 {
+            return Err(UiErrorCode::RealtimeStaleStart);
+        }
         if holder.talk.is_some() {
-            return Err(InUse);
+            return Err(IN_USE);
         }
         Ok(Ticket { arbiter: Some(self), epoch: holder.epoch })
     }
@@ -119,12 +138,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_voice_policy_change_invalidates_pending_starts_and_excludes_new_ones() {
+        let arbiter = MicrophoneArbiter::default();
+        let old = arbiter.recognition(Source::Mic).unwrap();
+        let pause = arbiter.pause_recognition();
+        assert!(!old.current());
+        assert_eq!(arbiter.recognition(Source::Mic).err(), Some(UiErrorCode::RealtimeStaleStart));
+        assert!(arbiter.recognition(Source::Speaker).is_ok());
+        drop(pause);
+        assert!(!old.current());
+        assert!(arbiter.recognition(Source::Mic).unwrap().current());
+    }
+
+    #[test]
     fn talk_holds_the_microphone_until_its_lease_is_dropped() {
         let arbiter = Arc::new(MicrophoneArbiter::default());
         assert!(!arbiter.talk_holds());
         let lease = arbiter.claim_for_talk().unwrap();
         assert!(arbiter.talk_holds());
-        assert_eq!(arbiter.recognition(Source::Mic).err(), Some(InUse));
+        assert_eq!(arbiter.recognition(Source::Mic).err(), Some(IN_USE));
         assert_eq!(arbiter.claim_for_talk().err(), Some(InUse), "one conversation at a time");
         drop(lease);
         assert!(!arbiter.talk_holds());

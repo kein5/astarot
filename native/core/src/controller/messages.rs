@@ -1015,11 +1015,11 @@ impl Core {
     /// (`MIC_CONFIRM_BEFORE_SEND`, #1622), whether a line waits in the message box, to be sent from
     /// there as typed text, or the word filter takes it, as before. `None` while lines are not
     /// checked.
-    pub(crate) fn mic_line_check(&self, text: &str) -> Option<MicLineCheck> {
+    pub(crate) fn mic_line_check(&self, text: &str, review: bool) -> Option<MicLineCheck> {
         #[cfg(test)]
         self.received_by("confirm_check");
         let config = self.config();
-        if !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+        if !review && !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
             return None;
         }
         Some(if self.matches_word_filter(text) {
@@ -1288,7 +1288,7 @@ impl Core {
         // before it is sent (#1622): its row says so, and nothing else is done with it here. A
         // realtime final was held or filtered when it arrived (`Core::mic_line_check`).
         let check_line = plan.map_or(mic && spec.push.is_some(), |p| p.confirm);
-        if check_line && config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+        if check_line && (config.read(keys::MIC_CONFIRM_BEFORE_SEND) || self.own_voice_on()) {
             if let Some(name) = spec.push.filter(|_| current()) {
                 self.notify(name, held_line(message, id.as_deref()));
             }

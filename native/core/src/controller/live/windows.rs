@@ -142,6 +142,18 @@ fn security_descriptor_from_sddl(sddl: &str) -> io::Result<SecurityDescriptorGua
     Ok(SecurityDescriptorGuard { ptr: sd })
 }
 
+/// Protect the directory and let only the current account inherit access to new files.
+pub(crate) fn protect_directory(path: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION};
+    let sid = current_user_sid_string()?;
+    let sd = security_descriptor_from_sddl(&format!("D:P(A;OICI;FA;;;{sid})"))?;
+    // SAFETY: both the terminated path and the DACL remain live through this call.
+    if unsafe { SetFileSecurityW(encode_wide(path).as_ptr(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd.ptr) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn create_pipe_instance(
     wide_name: &[u16],
     sd: &SecurityDescriptorGuard,

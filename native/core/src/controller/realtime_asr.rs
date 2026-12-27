@@ -249,10 +249,14 @@ impl Drop for VadUser {
 
 mod caption_plan;
 mod permission;
+mod own_voice;
+pub use own_voice::VoiceEnrollment;
 pub use permission::CaptionPermission;
 use caption_plan::Resume;
 
 pub(crate) struct Realtime {
+    private: Mutex<Option<Arc<own_voice::Private>>>,
+    voice_edit: Mutex<()>,
     state: Mutex<State>,
     settings_lock: Mutex<()>,
     toggle: Mutex<Toggle>,
@@ -269,8 +273,11 @@ pub(crate) struct Realtime {
 
 impl Realtime {
     pub(crate) fn new(config: &crate::config::Config) -> Realtime {
+        own_voice::cleanup(config.environment());
         let settings = config.read(SETTINGS_KEY);
         Realtime {
+            private: Mutex::new(Some(Arc::default())),
+            voice_edit: Mutex::new(()),
             state: Mutex::new(State {
                 grant: permission::load(config.environment()),
                 manual_mic_start: false,
@@ -1039,6 +1046,7 @@ impl Core {
                 self.invalidate_locked(&mut state, source);
             }
         }
+        if let Some(private) = self.realtime().private.lock().unwrap().take() { private.stop(); }
         let mic = self.drain_realtime(Source::Mic);
         let speaker = self.drain_realtime(Source::Speaker);
         mic && speaker
@@ -1925,8 +1933,9 @@ impl Core {
     fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
         let Some(RealtimeStart { source, generation }) = start else { return refused(400, UiErrorCode::RealtimeStartInvalid.as_str()) };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
-        let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE.as_str());
+        let microphone = match self.microphone.recognition(source) {
+            Ok(ticket) => ticket,
+            Err(reason) => return Reply::conflict(reason.as_str()),
         };
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
@@ -2155,6 +2164,9 @@ impl Core {
             // Announce the replacement before reading any events from that connection.
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
         };
+        let verifier = (source == Source::Mic && !external && self.own_voice_on())
+            .then(|| bundled.as_ref().and_then(|choice| self.verifier(choice, &options.vocabulary)))
+            .flatten();
         let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
         if source == Source::Speaker {
             let weak = Arc::downgrade(self);
@@ -2164,6 +2176,9 @@ impl Core {
                     !state.closed && state.requested[i] && state.generation[i] == generation
                 })
             })));
+        }
+        if let Some(verifier) = verifier {
+            session = session.with_verification(verifier);
         }
         let session = match &speaker_app {
             Some(app) => session.with_speaker_app(app.clone()),
@@ -2312,6 +2327,18 @@ impl Core {
                 let arrival = core.as_ref().map(|core| {
                     core.admit_realtime(update, spec(source), spoken.as_deref(), session.uses_caption_child())
                 });
+                // Decide once, before either the VR log or delivery can use this final.
+                let protected = source == Source::Mic && core.as_ref().is_some_and(|core| core.own_voice_on());
+                let below_threshold = source == Source::Mic
+                    && !update.levels().is_empty()
+                    && core.as_ref().is_some_and(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
+                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
+                    });
+                let quiet = below_threshold && !protected;
+                let review = protected && own_voice::requires_review(below_threshold, || {
+                    !session.uses_caption_child() && session.verified(update.namespace(), update.item_id(), update.text())
+                });
                 // Both sinks must belong to the same admission. Take the lock only once.
                 let (caption, ticket) = plan.as_ref().map_or((None, None), |p| {
                     let runtime = p.lock().unwrap_or_else(|e| e.into_inner());
@@ -2326,7 +2353,7 @@ impl Core {
                         let outcome = payload["state"] == "outcome";
                         let shown = core.publish_caption(
                             source, generation, payload, current.clone(), admitted.clone(), &session,
-                            &CaptionView::from(&arrival.snapshot), caption.clone(),
+                            &CaptionView::from(&arrival.snapshot, !review), caption.clone(),
                         );
                         #[cfg(test)]
                         if outcome { core.received_by("settled"); }
@@ -2341,23 +2368,14 @@ impl Core {
                 // The voice settings when the final arrived (`snapshot_voice`): its speech is
                 // refused if they change before the translation is done.
                 let voice_snapshot = if source == Source::Mic { core.as_ref().and_then(|core| core.mic_voice_snapshot()) } else { None };
-                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
-                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
-                // shown and not sent. A final the server did not place has no levels to tell.
-                let quiet = source == Source::Mic
-                    && !update.levels().is_empty()
-                    && core.as_ref().is_some_and(|core| {
-                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
-                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
-                    });
                 // While the user checks each line before it is sent (#1622), a microphone's final
                 // waits in the message box, from which it is sent as typed text: it is shown and
-                // not processed. Noise is not held, nor a line the word filter takes, which is
-                // filtered as before. Both are decided here, once, as the recorder's line is: the
+                // not processed. With voice verification even quiet lines go to review.
+                // The word filter still takes precedence. Both are decided here, once: the
                 // pipeline reads the filter again, and a line it no longer took would go out
                 // unchecked.
                 let check = if source == Source::Mic && !quiet {
-                    core.as_ref().and_then(|core| core.mic_line_check(update.text()))
+                    core.as_ref().and_then(|core| core.mic_line_check(update.text(), review))
                 } else {
                     None
                 };
@@ -2575,7 +2593,7 @@ impl Core {
         }
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
-        if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
+        if snapshot.allow_overlay && self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
             let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
@@ -2877,6 +2895,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 /// message plan, translation engine, voice settings or chatbox order.
 #[derive(Clone)]
 struct CaptionView {
+    allow_overlay: bool,
     delivery_epoch: u64,
     partial_log_epoch: Option<u64>,
     source_language: Option<String>,
@@ -2895,6 +2914,8 @@ impl CaptionView {
         let config = core.config();
         let on = spec.caption_route().is_none_or(|route| inputs.routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG);
         Self {
+            // Previews have no speaker evidence. Keep them on the desktop.
+            allow_overlay: source != Source::Mic || !core.own_voice_on(),
             delivery_epoch: inputs.epoch,
             partial_log_epoch: on.then_some(epoch),
             source_language: language.or_else(|| from.first().map(|first| first.language.clone())),
@@ -2904,8 +2925,9 @@ impl CaptionView {
         }
     }
 
-    fn from(snapshot: &Snapshot) -> Self {
+    fn from(snapshot: &Snapshot, allow_overlay: bool) -> Self {
         Self {
+            allow_overlay,
             delivery_epoch: snapshot.delivery_epoch,
             partial_log_epoch: snapshot.partial_log_epoch,
             source_language: snapshot.source_language.clone(),
@@ -3430,7 +3452,7 @@ mod tests {
         let expires = astarot_transcription::realtime::delivery::monotonic_ns(deadline);
         for state in ["partial", "final", "translated"] {
             let payload = json!({ "state": state, "expires_ns": expires, "text": "hello" });
-            let message = caption_message(Source::Speaker, &payload, &CaptionView::from(&snapshot), true);
+            let message = caption_message(Source::Speaker, &payload, &CaptionView::from(&snapshot, true), true);
             assert_eq!(message.redraw_until, (state == "partial").then_some(deadline));
         }
     }
@@ -3445,20 +3467,20 @@ mod tests {
             "translations": [{ "message": "Hello", "transliteration": [] }, { "message": "Hallo", "transliteration": [] }],
             "speakers": [],
         });
-        let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false)), true);
+        let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false), true), true);
         assert_eq!(mic.target_languages, ["English", "German"]);
         assert_eq!((mic.source_language.as_deref(), mic.only_translated, mic.received), (Some("Japanese"), false, false));
         assert_eq!(mic.translations, ["Hello", "Hallo"]);
 
         // The speaker's destinations are the own languages; "only the translations" is the one
         // the utterance arrived with.
-        let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true)), true);
+        let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true), true), true);
         assert_eq!(speaker.target_languages, ["Japanese", "French"]);
         assert!(speaker.only_translated && speaker.received);
 
         // A final shown before its translation has the recognised text only.
         let final_ = json!({ "state": "final", "text": "こんにちは", "translations": [] });
-        let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false)), true);
+        let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false), true), true);
         assert_eq!((shown.message.as_str(), shown.translations.len()), ("こんにちは", 0));
     }
 

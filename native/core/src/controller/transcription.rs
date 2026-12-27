@@ -983,8 +983,9 @@ impl Core {
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
-        let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE.as_str());
+        let microphone = match self.microphone.recognition(source) {
+            Ok(ticket) => ticket,
+            Err(reason) => return Reply::conflict(reason.as_str()),
         };
         // A stop of everything closes the link to VRChat, and mute sync holds the microphone back
         // until VRChat answers on it.
