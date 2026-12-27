@@ -633,11 +633,10 @@ impl OcrPage {
         } else {
             (rows::REGION, "ocr_capture_region", text::region::WINDOW_LABEL, text::region::DESC, text::region::RESET)
         };
-        let saved = if vr {
-            Region::of(&config.read(keys::OCR_VR_CAPTURE_REGION))
-        } else {
-            config.read(keys::OCR_CAPTURE_REGION).coordinates().map_or(Region::WHOLE, |[x, y, width, height]| Region { x, y, width, height })
-        };
+        let saved = config
+            .read(if vr { keys::OCR_VR_CAPTURE_REGION } else { keys::OCR_CAPTURE_REGION })
+            .coordinates()
+            .map_or(Region::WHOLE, |[x, y, width, height]| Region { x, y, width, height });
         let pending = self.writes.is_pending(row);
         let label = label.to_string();
         let description = description.to_string();

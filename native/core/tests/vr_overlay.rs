@@ -12,15 +12,21 @@ use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_core::vr_overlay::runtime::{ControllerState, GRIP_MASK, Session, Vr, VrError};
 use astarot_core::vr_overlay::{math, pose};
 
-/// SteamVR runs, but the OpenVR library is not there.
-struct NoLibrary;
+/// SteamVR whose OpenVR library starts missing and can become available for a retry.
+struct SwitchableLibrary {
+    missing: Arc<std::sync::atomic::AtomicBool>,
+    inner: FakeVr,
+}
 
-impl Vr for NoLibrary {
+impl Vr for SwitchableLibrary {
     fn runtime_running(&self) -> bool {
-        true
+        self.inner.runtime_running()
     }
     fn connect(&self) -> Result<Box<dyn Session>, VrError> {
-        Err(VrError("openvr_api_not_found".into()))
+        if self.missing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(VrError("openvr_api_not_found".into()));
+        }
+        self.inner.connect()
     }
 }
 
@@ -134,7 +140,12 @@ fn settings_reach_the_running_overlay() {
 
 #[test]
 fn a_missing_library_stops_the_overlay_but_keeps_the_requested_switch() {
-    let ui = with_vr(Arc::new(NoLibrary), Some(json!({ "VR_LAUNCHER": false })));
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let fake = FakeVr::running();
+    let missing = Arc::new(AtomicBool::new(true));
+    let vr = Arc::new(SwitchableLibrary { missing: Arc::clone(&missing), inner: fake.clone() });
+    let ui = with_vr(vr, Some(json!({ "VR_LAUNCHER": false })));
     ui.ready();
     let mark = ui.send("/set/enable/overlay_small_log", None);
     let failure = ui.wait_endpoint(mark, "/run/message_output_error");
@@ -142,6 +153,10 @@ fn a_missing_library_stops_the_overlay_but_keeps_the_requested_switch() {
     assert_eq!(failure["result"]["error_code"], "OVERLAY_RUNTIME_FAILED");
     assert_eq!(failure["result"]["data"], json!({ "reason": "runtime" }));
     assert_eq!(ui.ok("/get/data/overlay_small_log", None), true);
+
+    missing.store(false, Ordering::SeqCst);
+    assert_eq!(ui.ok("/set/enable/overlay_small_log", None), true);
+    wait("reconnected after library became available", || fake.with(|s| s.sessions_open) == 1 && fake.built());
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["OVERLAY_SMALL_LOG"], true);
     assert_eq!(ui.saved()["VR_LAUNCHER"], false);
