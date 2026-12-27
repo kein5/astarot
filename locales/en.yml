@@ -5255,6 +5255,7 @@ node_graph:
         plugin_media_virtual: "Allow output to the virtual microphone"
         plugin_media_local: "Local output only"
         plugin_media_refused: "Could not start the plugin. Check permissions, isolation and the output device."
+        plugin_grant_post_speech: "Allow processing of synthesized speech only."
         plugin_kind_text_final: "Final text transform"
         plugin_kind_text_sink: "Final text output sink"
         plugin_manage_desc: "Register, update and remove local final-text plugins on your PC. Nothing is copied until you confirm permission."

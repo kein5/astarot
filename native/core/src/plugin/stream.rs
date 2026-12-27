@@ -14,10 +14,12 @@ use std::{
 pub(crate) fn capability(kind: &str) -> Option<Capability> {
     Some(match kind {
         "audio.tts" => Capability::Synthesis,
+        "audio.post" => Capability::PostSpeech,
         _ => return None,
     })
 }
 
+mod effect;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod offline;
 
@@ -96,6 +98,14 @@ pub(crate) fn route(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Route, Ref
         Ok(upstream.kind.as_str())
     };
     let (port, approved) = match d.kind.as_str() {
+        "audio.post"
+            if crate::controller::messages::plan::runtimes::is_speech(source("audio")?) =>
+        {
+            (
+                "audio",
+                matches!(target, "core.output" | "core.speaker_output"),
+            )
+        }
         "audio.tts" if source("text")? == "core.chat" => (
             "audio",
             matches!(target, "core.output" | "core.speaker_output"),
@@ -144,6 +154,7 @@ pub(crate) struct Session {
     host: super::Host,
     virtual_mic: bool,
     busy: std::sync::Mutex<()>,
+    missed: std::sync::atomic::AtomicBool,
     key: (u64, String),
     token: Arc<()>,
     jobs: mpsc::SyncSender<Job>,
@@ -210,6 +221,7 @@ impl Core {
         let session = Arc::new(Session {
             virtual_mic: route.virtual_mic,
             busy: Default::default(),
+            missed: Default::default(),
             host: self.plugins.clone(),
             key,
             token,
@@ -218,6 +230,7 @@ impl Core {
             indicator: start.indicator,
         });
         running.session = Arc::downgrade(&session);
+        state.media_armed.insert(session.kind.clone());
         state.media.insert(session.key.clone(), running);
         drop(state);
         drop(_edit);
@@ -304,6 +317,14 @@ impl Session {
         if !self.active() {
             return Err(Fault::Stopped);
         }
+        if matches!(self.kind.as_str(), "audio.post" | "audio.mic")
+            && matches!(result, Err(Fault::Timeout))
+            && !self.missed.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return result;
+        }
+        self.missed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         if result.is_err() {
             self.stop()
         }
@@ -437,6 +458,9 @@ impl Core {
             .media
             .retain(|_, r| r.kind == "screen.region");
     }
+    pub(crate) fn media_armed(&self, kind: &str) -> bool {
+        self.plugins.lock_state().media_armed.contains(kind)
+    }
     pub(crate) fn media_session(&self, kind: &str) -> Option<Arc<Session>> {
         self.plugins
             .lock_state()
@@ -452,7 +476,9 @@ impl Core {
         generation: u64,
         original: bool,
     ) -> Option<Result<(), ()>> {
-        let session = self.media_session("audio.tts")?;
+        let Some(session) = self.media_session("audio.tts") else {
+            return self.media_armed("audio.tts").then_some(Err(()));
+        };
         if !original
             || self.voice_generation() != Some(generation)
             || self.voice().is_none_or(|v| v.muted() || !v.speech_on())

@@ -1233,6 +1233,7 @@ pub fn show_plugin_consent_body(
             "network" => ng::stage2::PLUGIN_GRANT_NETWORK.to_string(),
             "gpu" => ng::stage2::PLUGIN_GRANT_GPU.to_string(),
             "synthesis" => ng::stage2::PLUGIN_GRANT_SYNTHESIS.to_string(),
+            "post_speech" => ng::stage2::PLUGIN_GRANT_POST_SPEECH.to_string(),
             _ => continue,
             });
         }

@@ -542,6 +542,15 @@ impl Voice {
         // bounds each gap even when the server keeps its port open.
         options.speechcpp_timeout = Some(Duration::from_secs(90));
         let owner = Arc::downgrade(core);
+        let effects = weak.clone();
+        options.speech_effect = Some(Arc::new(move |frames| {
+            match effects.upgrade().and_then(|core| core.media_session("audio.post")) {
+                Some(effect) => effect.speech_frames(frames, effects.clone()),
+                None if effects.upgrade().is_some_and(|core| core.media_armed("audio.post")) =>
+                    Box::new(std::iter::once(Err(SpeechError::new(astarot_tts::Code::AudioOutputError)))) as Frames,
+                None => frames,
+            }
+        }));
         options.audio_tap = Some(Arc::new(move |event, frame| {
             if let Some(core) = owner.upgrade() {
                 core.file_audio(event.source.as_str(), event.timestamp_ns, event.file_run, frame);
