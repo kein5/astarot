@@ -1,21 +1,24 @@
-use super::{MAX_CHAIN_TIMEOUT, Route, STAGE_TIMEOUT, registry};
+use super::{
+    MAX_CHAIN_TIMEOUT, Route, STAGE_TIMEOUT, registry,
+    resident::{ResidentHandle, ResidentSignal, SignalCallback},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
-    path::PathBuf,
-    process::{Command, Stdio},
-    sync::{Arc, Condvar, Mutex, RwLock, mpsc},
+    path::{Path, PathBuf},
+    process::{ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 #[cfg(windows)]
-use astarot_ops::process::OwnedChild as Child;
+pub(super) use astarot_ops::process::OwnedChild as Child;
 #[cfg(not(windows))]
-use std::process::Child;
+pub(super) use std::process::Child;
 
-const LIMIT: usize = 65536;
+pub(super) const LIMIT: usize = 65536;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Permission,
@@ -50,16 +53,18 @@ struct SinkResponseFrame {
 }
 
 #[derive(Default)]
-struct State {
-    generation: u64,
-    stopped: bool,
-    closing: bool,
-    retired: BTreeSet<String>,
-    /// Each running program, by workflow and node, tagged with its owning generation.
+pub(super) struct State {
+    pub(super) generation: u64,
+    pub(super) stopped: bool,
+    pub(super) closing: bool,
+    pub(super) retired: BTreeSet<String>,
+    /// Each running one-shot program, by workflow and node, tagged with its owning generation.
     children: BTreeMap<(u64, String), (u64, Route, Child)>,
+    /// Each running resident `protocol: 3` program, by workflow and node (ADR-034).
+    pub(super) residents: BTreeMap<(u64, String), ResidentHandle>,
     /// Nodes currently executing a stage, mapped to the generation that claimed the slot.
     busy: BTreeMap<String, u64>,
-    failures: BTreeMap<(u64, String), Fault>,
+    pub(super) failures: BTreeMap<(u64, String), Fault>,
 }
 
 /// Per-message coordination cache for shared upstream plugin stages across sibling output branches.
@@ -165,12 +170,12 @@ fn keep_process_group() -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-fn terminate(child: &mut Child) {
+pub(super) fn terminate(child: &mut Child) {
     // Removal drops OwnedChild, reaps the process and closes its kill-on-close job.
     child.kill();
 }
 #[cfg(not(windows))]
-fn terminate(child: &mut Child) {
+pub(super) fn terminate(child: &mut Child) {
     #[cfg(unix)]
     // SAFETY: the child starts a new process group, and is still owned here.
     unsafe {
@@ -179,10 +184,78 @@ fn terminate(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// Spawns one approved plugin copy with OS lifetime isolation, stripped environment, discarded
+/// stderr, and per-node side-separated working directory. Used by both one-shot and resident
+/// runners.
+pub(super) fn spawn_isolated(
+    root: &Path,
+    plan: u64,
+    route: &Route,
+) -> Result<(Child, ChildStdin, ChildStdout), Fault> {
+    let work = route.work(root, plan);
+    let entry = route.entry();
+    let exe = entry.permitted(root).map_err(|_| Fault::Permission)?;
+    let files_dir = entry.files_dir(root).map_err(|_| Fault::Permission)?;
+    for folder in work.parent().into_iter().chain([work.as_path()]) {
+        registry::directory(folder).map_err(|_| Fault::Permission)?;
+    }
+    #[cfg(windows)]
+    let (exe, work) = windows_paths(exe, work)?;
+    if !exe.is_file() {
+        return Err(Fault::Permission);
+    }
+    let mut command = Command::new(&exe);
+    command
+        .current_dir(work)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(files_dir) = files_dir {
+        command.env("ASTAROT_PLUGIN_FILES_DIR", files_dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        #[cfg(target_os = "linux")]
+        // SAFETY: the hook runs after the process group is set and before
+        // exec. It uses only stack data and direct kernel operations.
+        unsafe {
+            command.pre_exec(keep_process_group);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(sys_root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", sys_root);
+        }
+    }
+    #[cfg(windows)]
+    let (child, stdin, stdout) = {
+        let child = Child::spawn(command).map_err(|_| Fault::Exit)?;
+        let stdin = child.take_stdin().ok_or(Fault::Exit)?;
+        let stdout = child.take_stdout().ok_or(Fault::Exit)?;
+        (child, stdin, stdout)
+    };
+    #[cfg(not(windows))]
+    let (child, stdin, stdout) = {
+        let mut child = command.spawn().map_err(|_| Fault::Exit)?;
+        let stdin = child.stdin.take().ok_or(Fault::Exit)?;
+        let stdout = child.stdout.take().ok_or(Fault::Exit)?;
+        (child, stdin, stdout)
+    };
+    Ok((child, stdin, stdout))
+}
+
 impl Drop for State {
     fn drop(&mut self) {
         for (_, _, child) in self.children.values_mut() {
             terminate(child)
+        }
+        for resident in self.residents.values_mut() {
+            resident.kill_with_fault(Fault::Stopped);
         }
     }
 }
@@ -193,8 +266,98 @@ pub(crate) struct Host {
     // be able to acquire state while the filesystem is blocked.
     recording: Arc<RwLock<()>>,
     pub(super) registry: Arc<Mutex<()>>,
+    resident_cb: Arc<Mutex<Option<SignalCallback>>>,
 }
 impl Host {
+    pub(super) fn lock_state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn set_resident_callback_inner(&self, cb: Option<SignalCallback>) {
+        *self.resident_cb.lock().unwrap() = cb;
+    }
+
+    pub(super) fn is_resident_live(
+        &self,
+        generation: u64,
+        plan: u64,
+        node: &str,
+        installation: &str,
+    ) -> bool {
+        let s = self.state.lock().unwrap();
+        let key = (plan, node.to_owned());
+        s.generation == generation
+            && !s.stopped
+            && !s.closing
+            && !s.retired.contains(installation)
+            && !s.failures.contains_key(&key)
+            && s.residents
+                .get(&key)
+                .is_some_and(|h| h.generation == generation)
+    }
+
+    pub(super) fn emit_resident_signal(
+        &self,
+        generation: u64,
+        plan: u64,
+        node: &str,
+        installation: &str,
+        signal: ResidentSignal,
+    ) {
+        if !self.is_resident_live(generation, plan, node, installation) {
+            return;
+        }
+        let cb = self.resident_cb.lock().unwrap().clone();
+        if let Some(cb) = cb {
+            cb(signal);
+        }
+    }
+
+    pub(super) fn latch_resident_fault(
+        &self,
+        generation: u64,
+        plan: u64,
+        node: &str,
+        plugin_id: &str,
+        fault: Fault,
+        log: &Arc<crate::log::Log>,
+    ) {
+        let should_notify = {
+            let mut s = self.state.lock().unwrap();
+            let key = (plan, node.to_owned());
+            if let Some(mut handle) = s.residents.remove(&key) {
+                handle.kill_with_fault(fault);
+            }
+            if s.generation != generation || s.stopped || s.closing {
+                false
+            } else {
+                let inserted = !s.failures.contains_key(&key);
+                s.failures.entry(key).or_insert(fault);
+                inserted
+            }
+        };
+        if should_notify {
+            log.step(
+                "Resident plugin stopped",
+                Some(&serde_json::json!({
+                    "plan": plan,
+                    "node": node,
+                    "plugin": plugin_id,
+                    "reason": format!("{fault:?}"),
+                })),
+            );
+            let cb = self.resident_cb.lock().unwrap().clone();
+            if let Some(cb) = cb {
+                cb(ResidentSignal::Fault {
+                    plan,
+                    node: node.to_owned(),
+                    plugin_id: plugin_id.to_owned(),
+                    fault,
+                });
+            }
+        }
+    }
     /// Saves a workflow. What its plugins had on the way with connections it no longer has is
     /// not delivered, and the nodes stay stopped until the workflow is applied again.
     pub(crate) fn save_routes(
@@ -225,6 +388,9 @@ impl Host {
             if let Some((_, _, mut child)) = state.children.remove(&key) {
                 terminate(&mut child);
             }
+            if let Some(mut resident) = state.residents.remove(&key) {
+                resident.kill_with_fault(Fault::Rewired);
+            }
             // A child can already have exited while its result is still waiting for OSC.
             state.failures.insert(key, Fault::Rewired);
         }
@@ -241,6 +407,10 @@ impl Host {
             terminate(child);
             false
         });
+        for resident in state.residents.values_mut() {
+            resident.kill_with_fault(Fault::Stopped);
+        }
+        state.residents.clear();
     }
 
     pub(crate) fn reset_if(&self, stopped: bool, current: impl FnOnce() -> bool) -> bool {
@@ -255,6 +425,10 @@ impl Host {
             terminate(child)
         }
         s.children.clear();
+        for resident in s.residents.values_mut() {
+            resident.kill_with_fault(Fault::Stopped);
+        }
+        s.residents.clear();
         s.busy.clear();
         // A plan switch invalidates existing branches, but a concurrent removal
         // can still have its old entry on disk. Never wait for that edit on Stop.
@@ -277,6 +451,13 @@ impl Host {
                 return true;
             }
             terminate(child);
+            false
+        });
+        s.residents.retain(|_, resident| {
+            if resident.route.entry().installation != installation {
+                return true;
+            }
+            resident.kill_with_fault(Fault::Permission);
             false
         });
     }
@@ -648,6 +829,18 @@ impl Branch {
         chain_deadline: Instant,
     ) -> Result<String, Fault> {
         let route = &self.routes[stage_idx];
+        if route.is_resident() {
+            let deadline = (Instant::now() + STAGE_TIMEOUT).min(chain_deadline);
+            let client = self
+                .host
+                .ensure_resident(&self.root, self.plan, route, &self.log)?;
+            let out = client.request_text(text, deadline)?;
+            route
+                .entry()
+                .permitted(&self.root)
+                .map_err(|_| Fault::Permission)?;
+            return Ok(out);
+        }
         if text.len() > LIMIT {
             return Err(Fault::Size);
         }
