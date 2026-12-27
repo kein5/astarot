@@ -585,6 +585,7 @@ pub fn ports_for_plugin_role(role: Option<&str>) -> (&'static [PortSpec], &'stat
         Some("input") => (EMPTY, TEXT_OUT),
         Some("event_source") => (EMPTY, EVENT_OUT),
         Some("event_sink") => (EVENT_IN_MULTI, EMPTY),
+        Some("screen.region") => (EMPTY, TEXT_OUT),
         Some("audio.mic") => (AUDIO_IN, AUDIO_OUT),
         Some("audio.post") => (AUDIO_IN, AUDIO_OUT),
         Some("audio.tts") => (TEXT_IN_SINGLE, AUDIO_OUT),
@@ -612,6 +613,7 @@ pub fn is_plugin_input_node(node: &GraphNode) -> bool {
 /// (`core.speaker`, `core.ocr`, or a receiver-side `text.input` plugin node; ADR-022 / ADR-034).
 pub fn is_private_source_node(node: &GraphNode) -> bool {
     is_private_source_kind(&node.kind) || is_plugin_input_node(node)
+        || (node.kind == "core.plugin" && node.settings.get("pluginRole").and_then(Value::as_str) == Some("screen.region"))
 }
 
 /// Private / incoming sources whose data must never be routed without authorization into public outputs.

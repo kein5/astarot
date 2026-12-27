@@ -5173,6 +5173,8 @@ node_graph:
         plugin_grant_post_speech: "Allow processing of synthesized speech only."
         plugin_grant_live_voice: "Allow access to my original microphone audio. The program could copy or imitate my voice."
         plugin_media_mic: "Share my original microphone with the plugin before voice conversion. It may copy my voice."
+        plugin_grant_window_region: "Allow a selected region of the VRChat window on each explicit start."
+        plugin_media_region: "Share this VRChat window region on X11. Enter left, top, width and height in pixels separated by spaces."
         plugin_kind_text_final: "Final text transform"
         plugin_kind_text_sink: "Final text output sink"
         plugin_manage_desc: "Register, update and remove local final-text plugins on your PC. Nothing is copied until you confirm permission."
