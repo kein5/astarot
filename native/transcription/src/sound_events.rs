@@ -227,11 +227,20 @@ enum Backend {
     Async(WindowClassifier),
 }
 
+/// Validity of a sound window from audio capture through caption delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Epoch {
+    pub publication: u64,
+    pub switch: u64,
+    pub delivery: u64,
+}
+
 /// Configuration handed to audio listeners for sound-event detection.
 #[derive(Clone)]
 pub struct Observer {
     pub enabled: Arc<dyn Fn() -> bool + Send + Sync>,
-    pub show: Arc<dyn Fn(Sound) + Send + Sync>,
+    pub epoch: Arc<dyn Fn() -> Epoch + Send + Sync>,
+    pub show: Arc<dyn Fn(Sound, Epoch) + Send + Sync>,
     backend: Backend,
 }
 
@@ -239,10 +248,11 @@ impl Observer {
     /// Creates an observer backed by the bundled CED-Tiny ONNX model at `model_path`.
     pub fn with_model(
         enabled: Arc<dyn Fn() -> bool + Send + Sync>,
-        show: Arc<dyn Fn(Sound) + Send + Sync>,
+        epoch: Arc<dyn Fn() -> Epoch + Send + Sync>,
+        show: Arc<dyn Fn(Sound, Epoch) + Send + Sync>,
         model_path: PathBuf,
     ) -> Self {
-        Self { enabled, show, backend: Backend::CedTiny(model_path) }
+        Self { enabled, epoch, show, backend: Backend::CedTiny(model_path) }
     }
 
     /// Creates an observer backed by a synchronous in-memory classifier (for deterministic tests).
@@ -251,7 +261,7 @@ impl Observer {
         show: Arc<dyn Fn(Sound) + Send + Sync>,
         classifier: WindowClassifier,
     ) -> Self {
-        Self { enabled, show, backend: Backend::Sync(classifier) }
+        Self { enabled, epoch: Arc::new(Epoch::default), show: Arc::new(move |sound, _| show(sound)), backend: Backend::Sync(classifier) }
     }
 
     #[cfg(test)]
@@ -260,7 +270,7 @@ impl Observer {
         show: Arc<dyn Fn(Sound) + Send + Sync>,
         classifier: WindowClassifier,
     ) -> Self {
-        Self { enabled, show, backend: Backend::Async(classifier) }
+        Self { enabled, epoch: Arc::new(Epoch::default), show: Arc::new(move |sound, _| show(sound)), backend: Backend::Async(classifier) }
     }
 }
 
@@ -271,10 +281,10 @@ struct Cooldowns {
 }
 
 impl Cooldowns {
-    fn tick(&mut self) {
-        self.global = self.global.saturating_sub(1);
+    fn advance(&mut self, hops: u32) {
+        self.global = self.global.saturating_sub(hops);
         for value in &mut self.per_sound {
-            *value = value.saturating_sub(1);
+            *value = value.saturating_sub(hops);
         }
     }
 
@@ -293,6 +303,8 @@ impl Cooldowns {
 }
 
 struct Job {
+    epoch: Epoch,
+    hop: u64,
     generation: u64,
     window: Vec<f32>,
 }
@@ -311,16 +323,21 @@ impl Worker {
                 let mut ced: Option<CedTinyClassifier> = None;
                 let mut load_failed = false;
                 let mut cooldowns = Cooldowns::default();
+                let mut last_hop = 0;
                 let mut last_generation = generation.load(Ordering::SeqCst);
                 while let Ok(job) = rx.recv() {
                     if job.generation != last_generation {
                         cooldowns.reset();
+                        last_hop = 0;
                         last_generation = job.generation;
                     }
-                    if generation.load(Ordering::SeqCst) != job.generation || !(observer.enabled)() {
+                    if generation.load(Ordering::SeqCst) != job.generation
+                        || (observer.epoch)() != job.epoch || !(observer.enabled)() {
                         continue;
                     }
-                    cooldowns.tick();
+                    // Audio time includes silent hops and windows skipped by the bounded queue.
+                    cooldowns.advance(u32::try_from(job.hop.saturating_sub(last_hop)).unwrap_or(u32::MAX));
+                    last_hop = job.hop;
                     let detected = match &backend {
                         Backend::CedTiny(path) => {
                             if load_failed {
@@ -341,11 +358,12 @@ impl Worker {
                         #[cfg(test)]
                         Backend::Async(classifier) => classifier(&job.window),
                     };
-                    if generation.load(Ordering::SeqCst) != job.generation || !(observer.enabled)() {
+                    if generation.load(Ordering::SeqCst) != job.generation
+                        || (observer.epoch)() != job.epoch || !(observer.enabled)() {
                         continue;
                     }
                     if let Some(sound) = detected && cooldowns.admit(sound) {
-                        (observer.show)(sound);
+                        (observer.show)(sound, job.epoch);
                     }
                 }
             })
@@ -377,6 +395,8 @@ pub(crate) struct Detector {
     resampler: Option<Resampler>,
     ring: VecDeque<f32>,
     since_hop: usize,
+    epoch: Epoch,
+    hop: u64,
     sync_cooldowns: Cooldowns,
     generation: Arc<AtomicU64>,
     worker: Option<Worker>,
@@ -389,6 +409,8 @@ impl Default for Detector {
             resampler: None,
             ring: VecDeque::with_capacity(WINDOW_SAMPLES),
             since_hop: 0,
+            epoch: Epoch::default(),
+            hop: 0,
             sync_cooldowns: Cooldowns::default(),
             generation: Arc::new(AtomicU64::new(0)),
             worker: None,
@@ -411,16 +433,23 @@ impl Detector {
         self.resampler = None;
         self.ring.clear();
         self.since_hop = 0;
+        self.hop = 0;
         self.sync_cooldowns.reset();
     }
 
-    pub(crate) fn feed(&mut self, observer: &Observer, samples: &[i16], rate: u32, channels: usize) {
-        if !(observer.enabled)() || rate < 8000 || channels == 0 {
+    #[cfg(test)]
+    fn feed(&mut self, observer: &Observer, samples: &[i16], rate: u32, channels: usize) {
+        self.feed_in(observer, (observer.epoch)(), samples, rate, channels);
+    }
+
+    pub(crate) fn feed_in(&mut self, observer: &Observer, epoch: Epoch, samples: &[i16], rate: u32, channels: usize) {
+        if epoch != (observer.epoch)() || !(observer.enabled)() || rate < 8000 || channels == 0 {
             self.reset();
             return;
         }
-        if self.rate != rate {
+        if self.rate != rate || self.epoch != epoch {
             self.reset();
+            self.epoch = epoch;
             self.rate = rate;
             self.resampler = Some(Resampler::new(rate, SAMPLE_RATE));
         }
@@ -451,16 +480,17 @@ impl Detector {
     }
 
     fn dispatch(&mut self, observer: &Observer) {
+        self.hop += 1;
         let window: Vec<f32> = self.ring.iter().copied().collect();
         if rms(&window) < SILENCE_RMS {
-            self.sync_cooldowns.tick();
+            self.sync_cooldowns.advance(1);
             return;
         }
         match &observer.backend {
             Backend::Sync(classifier) => {
-                self.sync_cooldowns.tick();
+                self.sync_cooldowns.advance(1);
                 if let Some(sound) = classifier(&window) && self.sync_cooldowns.admit(sound) {
-                    (observer.show)(sound);
+                    (observer.show)(sound, self.epoch);
                 }
             }
             Backend::CedTiny(_) => {
@@ -468,7 +498,7 @@ impl Detector {
                 let worker = self.worker.get_or_insert_with(|| {
                     Worker::spawn(observer.backend.clone(), observer.clone(), Arc::clone(&self.generation))
                 });
-                worker.offer(Job { generation: gen_id, window });
+                worker.offer(Job { generation: gen_id, epoch: self.epoch, hop: self.hop, window });
             }
             #[cfg(test)]
             Backend::Async(_) => {
@@ -476,7 +506,7 @@ impl Detector {
                 let worker = self.worker.get_or_insert_with(|| {
                     Worker::spawn(observer.backend.clone(), observer.clone(), Arc::clone(&self.generation))
                 });
-                worker.offer(Job { generation: gen_id, window });
+                worker.offer(Job { generation: gen_id, epoch: self.epoch, hop: self.hop, window });
             }
         }
     }
@@ -586,6 +616,52 @@ mod tests {
     }
 
     #[test]
+    fn worker_counts_silent_hops_without_classifying_them() {
+        let (tx, rx) = mpsc::channel();
+        let observer = Observer::with_async_classifier(
+            Arc::new(|| true),
+            Arc::new(move |s| tx.send(s).unwrap()),
+            Arc::new(|_| Some(Sound::Music)),
+        );
+        let mut detector = Detector::default();
+        detector.ring = vec![0.5; WINDOW_SAMPLES].into();
+        detector.dispatch(&observer);
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), Sound::Music);
+        detector.ring.make_contiguous().fill(0.0);
+        for _ in 1..MUSIC_COOLDOWN_HOPS {
+            detector.dispatch(&observer);
+        }
+        detector.ring.make_contiguous().fill(0.5);
+        detector.dispatch(&observer);
+        drop(detector.worker.take());
+        assert_eq!(rx.try_recv(), Ok(Sound::Music));
+    }
+
+    #[test]
+    fn worker_rejects_a_window_after_a_switch_cycle_between_chunks() {
+        let switch = Arc::new(AtomicU64::new(0));
+        let read = switch.clone();
+        let (tx, rx) = mpsc::channel();
+        let mut observer = Observer::with_async_classifier(
+            Arc::new(|| true),
+            Arc::new(move |s| tx.send(s).unwrap()),
+            Arc::new(move |_| {
+                // Switch off and back on before classification returns, without feeding PCM.
+                switch.fetch_add(2, Ordering::SeqCst);
+                Some(Sound::Knock)
+            }),
+        );
+        observer.epoch = Arc::new(move || Epoch { switch: read.load(Ordering::SeqCst), ..Epoch::default() });
+        let mut detector = Detector::default();
+        detector.feed(&observer, &loud_pcm(16000, 1, 2), 16000, 1);
+        drop(detector.worker.take());
+        assert_eq!((observer.epoch)().switch, 2);
+        assert!(rx.try_recv().is_err());
+        detector.feed(&observer, &loud_pcm(16000, 1, 1), 16000, 1);
+        assert!(detector.ring.len() < WINDOW_SAMPLES);
+    }
+
+    #[test]
     fn async_worker_drops_in_flight_result_after_reset_or_disable() {
         let entered = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -622,7 +698,8 @@ mod tests {
         let out = Arc::clone(&emitted);
         let observer = Observer::with_model(
             Arc::new(|| true),
-            Arc::new(move |s| out.lock().unwrap().push(s)),
+            Arc::new(Epoch::default),
+            Arc::new(move |s, _| out.lock().unwrap().push(s)),
             PathBuf::from("/nonexistent/ced-tiny/model.onnx"),
         );
         let mut detector = Detector::default();

@@ -187,9 +187,10 @@ impl Shared {
     /// Marks audio as it comes with the epoch, then the pause: in the order the listener reads
     /// them, so audio marked with a new epoch is marked paused too when the owner paused first.
     fn chunk(&self, samples: &[i16], rate: u32, channels: u16) -> Chunk {
+        let sound_epoch = self.hold.sounds.as_ref().map(|o| (o.epoch)()).unwrap_or_default();
         let heard_in = self.epoch();
         let paused = self.hold.paused.load(Ordering::SeqCst);
-        Chunk { captured: Instant::now(), samples: samples.to_vec(), rate, channels, heard_in, paused }
+        Chunk { captured: Instant::now(), samples: samples.to_vec(), rate, channels, heard_in, sound_epoch, paused }
     }
 
     fn heard(&self, level: u32) {
@@ -284,6 +285,7 @@ struct Chunk {
     rate: u32,
     channels: u16,
     heard_in: u64,
+    sound_epoch: crate::sound_events::Epoch,
     paused: bool,
 }
 
@@ -507,7 +509,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
     // The delivery epoch of what the segmenter holds and the queue keeps.
     let mut heard_in = shared.clips.lock().unwrap_or_else(|e| e.into_inner()).epoch;
     while shared.running() {
-        let Chunk { captured, samples, rate, channels, heard_in: came_in, paused: came_paused } = match receiver.recv_timeout(Duration::from_millis(100)) {
+        let Chunk { captured, samples, rate, channels, heard_in: came_in, sound_epoch, paused: came_paused } = match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(chunk) => chunk,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
@@ -519,7 +521,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
         let epoch = shared.epoch();
         if epoch != heard_in {
             heard_in = epoch;
-            sounds = Default::default();
+            sounds.reset();
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();
                 times = Default::default();
@@ -554,7 +556,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
         }
         let channels = usize::from(channels.max(1));
         if transcribing && shared.source == Source::Speaker && let Some(observer) = &shared.hold.sounds {
-            sounds.feed(observer, &samples, rate, channels);
+            sounds.feed_in(observer, sound_epoch, &samples, rate, channels);
         }
         if listener.as_ref().is_none_or(|(_, r, c)| (*r, *c) != (rate, channels)) {
             let limit = settings.record_timeout.min(settings.phrase_timeout);

@@ -2497,20 +2497,21 @@ impl Core {
 
         let weak = Arc::downgrade(self);
         let enabled = weak.clone();
+        let capture = weak.clone();
         let model_path = crate::resources::locate(&self.config().environment().app_dir, Self::SOUND_EVENTS_MODEL);
         Observer::with_model(
             Arc::new(move || enabled.upgrade().is_some_and(|core| core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events"))),
-            Arc::new(move |sound| {
+            Arc::new(move || capture.upgrade().map(|core| core.transcription().sound_epoch(core.delivery_epoch())).unwrap_or_default()),
+            Arc::new(move |sound, heard_in| {
                 let Some(core) = weak.upgrade() else { return };
                 if !core.captions_take(spec(Source::Speaker).source()) {
                     return;
                 }
-                let epoch = core.transcription().publication_guard(Source::Speaker);
-                let delivery = core.delivery_epoch();
                 let (weak, current) = (weak.clone(), current.clone());
                 core.draw_after_captions(Box::new(move || {
                     let Some(core) = weak.upgrade() else { return };
-                    let valid = || !core.shutdown_requested() && epoch() && current() && core.delivery_epoch() == delivery
+                    let valid = || !core.shutdown_requested() && current()
+                        && core.transcription().sound_epoch(core.delivery_epoch()) == heard_in
                         && core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events")
                         && core.captions_take(spec(Source::Speaker).source());
                     if !valid() {
@@ -3051,7 +3052,7 @@ mod tests {
         let core = ui.backend.core();
         let observer = core.sound_observer(Arc::new(|| true));
         let send = |observer: &astarot_transcription::sound_events::Observer, sound: Sound| {
-            (observer.show)(sound);
+            (observer.show)(sound, (observer.epoch)());
             let queued = core.overlay_captions_queued();
             eventually("sound cue processed", || core.overlay_captions_drawn(queued));
         };
@@ -3071,6 +3072,17 @@ mod tests {
         send(&observer, Sound::Music);
         let texts: Vec<_> = cues().into_iter().map(|e| e["result"]["text"].as_str().unwrap_or("").to_owned()).collect();
         assert_eq!(texts, ["[ノック]", "[笑い声]", "[音楽]"]);
+        let old = (observer.epoch)();
+        ui.ok("/set/data/experimental_features", Some(json!({"sound_events": false})));
+        ui.ok("/set/data/experimental_features", Some(json!({"sound_events": true})));
+        assert_ne!(old, (observer.epoch)());
+        (observer.show)(Sound::Knock, old);
+        let old = (observer.epoch)();
+        core.transcription().revoke(Source::Speaker);
+        (observer.show)(Sound::Knock, old);
+        let queued = core.overlay_captions_queued();
+        eventually("stale cues processed", || core.overlay_captions_drawn(queued));
+        assert_eq!(cues().len(), 3);
         ui.ok("/set/data/experimental_features", Some(json!({"sound_events": false})));
         send(&observer, Sound::Knock);
         assert_eq!(cues().len(), 3);

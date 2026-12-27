@@ -154,6 +154,7 @@ pub struct Transcription {
     /// `message_delivery`: a revoked epoch refuses what was admitted before. Each source's
     /// recorder reads its epoch too, and drops what it heard before a revocation (RR-02).
     epochs: [Arc<AtomicU64>; 2],
+    sound_switch: AtomicU64,
     /// Whether mic mute sync holds the microphone back now.
     mic_paused: Arc<AtomicBool>,
     /// Even while open, odd while muted. A connection belongs to just one value.
@@ -188,6 +189,7 @@ impl Transcription {
                 core: OnceLock::new(),
                 legacy: [Mutex::default(), Mutex::default()],
                 revisions: [AtomicU64::new(0), AtomicU64::new(0)],
+                sound_switch: AtomicU64::new(0),
                 epochs: [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))],
                 mic_paused: Arc::new(AtomicBool::new(false)),
                 mic_boundary: Arc::default(),
@@ -314,6 +316,18 @@ impl Transcription {
                 Ok(_) => return,
                 Err(now) => seen = now,
             }
+        }
+    }
+
+    pub(super) fn revoke_sounds(&self) {
+        self.sound_switch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(super) fn sound_epoch(&self, delivery: u64) -> astarot_transcription::sound_events::Epoch {
+        astarot_transcription::sound_events::Epoch {
+            publication: self.epochs[index(Source::Speaker)].load(Ordering::SeqCst),
+            switch: self.sound_switch.load(Ordering::SeqCst),
+            delivery,
         }
     }
 
