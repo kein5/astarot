@@ -2208,7 +2208,9 @@ impl App for SettingsApp {
         }
         });
         });
-        let settings_bar_blocked = self.node_graph.workflow_dialog_open();
+        let settings_bar_blocked = self.node_graph.workflow_dialog_open()
+            || self.has_page_dialog_open(ui)
+            || self.has_global_dialog_open(ui);
         for event in self.plugins.take_events() {
             self.node_graph.sync_plugin_event(&event, &projects);
         }

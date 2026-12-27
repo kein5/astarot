@@ -2753,6 +2753,7 @@ impl NodeGraphViewState {
         let camera = self.canvas.camera;
         let mut command = None;
         strip.show(ui, theme, |ui, tools| {
+            tools.lock(blocked);
             let largest = (camera.zoom >= ZOOM_MAX).then(|| ng::ZOOM_AT_MAX.to_string());
             if tools.repeat_command(ui, IconName::Plus, &ng::ZOOM_IN.to_string(), largest.as_deref()) {
                 command = Some(CanvasEvent::ZoomIn);
@@ -2776,6 +2777,9 @@ impl NodeGraphViewState {
             }
             strip.divider(ui, theme);
             let options = tools.command(ui, IconName::More, &ng::view::OPTIONS.to_string(), None);
+            if blocked {
+                return;
+            }
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
                 ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {

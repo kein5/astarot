@@ -553,7 +553,7 @@ impl NodeGraphViewState {
                     let lit = lights.width(t).min(room - kept).max(0.);
                     let room = room - lit - if lights.is_empty() { 0. } else { gap };
                     ui.row().w_fill().justify_end().items_center().children(|ui| {
-                        over = self.show_said(ui, cx, workflow, room, told, actions);
+                        over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
                     });
                     lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
                     self.bell(ui, cx, icons, blocked);
@@ -609,7 +609,7 @@ impl NodeGraphViewState {
                 })
         });
         if let Some(line) = over {
-            self.show_over(ui, cx, workflow, &line, row.rect(), actions);
+            self.show_over(ui, cx, workflow, &line, row.rect(), blocked, actions);
         }
         stop
     }

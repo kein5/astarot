@@ -5565,6 +5565,72 @@ fn workflow_switches_are_disabled_under_a_dialog_and_work_again_after_it_closes(
 }
 
 #[test]
+fn bottom_bar_and_view_tools_are_disabled_under_a_dialog_while_stop_stays_enabled() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.projects.saved.truncate(2);
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+
+    let notifications = ng::NOTIFICATIONS.to_string();
+    let zoom_in = ng::ZOOM_IN.to_string();
+    let reset_zoom = ng::RESET_ZOOM.to_string();
+    let zoom_out = ng::ZOOM_OUT.to_string();
+    let fit_view = ng::FIT_VIEW.to_string();
+    let view_options = ng::view::OPTIONS.to_string();
+    let stop_all = flow_text::STOP_ALL.to_string();
+    let mute = voice_ui::MUTE_ROW.to_string();
+
+    let state_of = |ctx: &Context, needle: &str| {
+        ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+            let label = n.label()?;
+            (n.role() == Role::Button && label.contains(needle))
+                .then(|| (n.is_disabled(), n.bounds().unwrap()))
+        }).unwrap_or_else(|| panic!("expected control matching {needle:?}"))
+    };
+
+    // Before opening a dialog: bottom bar and view tools are enabled.
+    for label in [&notifications, &zoom_in, &reset_zoom, &zoom_out, &fit_view, &view_options, &mute, &stop_all] {
+        assert!(!state_of(&ctx, label).0, "{label} should be enabled before dialog");
+    }
+    save_offscreen_png(&target, "2528-free.png");
+
+    // Open the template dialog from the sidebar "+".
+    let plus = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some(&ng::stage2::NEW_WORKFLOW.to_string())).then(|| n.bounds()).flatten()
+    }).expect("the list offers a new workflow");
+    click_graph_control(&mut ctx, &mut target, &mut host, plus);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(host.view.template_dialog.open);
+    save_offscreen_png(&target, "2528-under-dialog.png");
+
+    // Under the dialog: Stop stays enabled, while Notifications, Mute, and all view tools are disabled.
+    assert!(!state_of(&ctx, &stop_all).0, "Stop must remain enabled under a dialog");
+    for label in [&notifications, &zoom_in, &reset_zoom, &zoom_out, &fit_view, &view_options, &mute] {
+        assert!(state_of(&ctx, label).0, "{label} must be drawn disabled under a dialog");
+    }
+
+    // Clicking Notifications or Fit View under the dialog does nothing.
+    let bell_bounds = state_of(&ctx, &notifications).1;
+    click_graph_control(&mut ctx, &mut target, &mut host, bell_bounds);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(host.view.template_dialog.open);
+    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::FILTER_NOTICES.to_string())));
+
+    // Close the dialog with Escape: everything returns to enabled.
+    ctx.input.push_key(Key::Escape);
+    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
+    assert!(!host.view.template_dialog.open);
+    for label in [&notifications, &zoom_in, &reset_zoom, &zoom_out, &fit_view, &view_options, &mute, &stop_all] {
+        assert!(!state_of(&ctx, label).0, "{label} should be enabled again after dialog closes");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn the_details_of_a_recognition_list_its_models_and_a_download_asks_first() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
