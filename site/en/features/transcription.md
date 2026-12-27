@@ -8,7 +8,9 @@ Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", dow
 
 ![Download options for Silero VAD and speech recognition models](/screenshots/en/asr-models.webp)
 
-You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model". At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". A model that recognizes one language only does not let you choose another.
+You can choose a recognition model for each input. Press "Use for Mic input" or "Use for Listening" on a model's card, or choose it in "Mic input's model" and "Listening's model".
+
+At first, recognition listens for the languages of the language preset. To change that, choose a language in "Mic input language" and "Listening language". If you [choose a fallback model](../guide/models), you can also choose the languages it recognizes.
 
 When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
 

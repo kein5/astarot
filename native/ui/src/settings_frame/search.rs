@@ -499,6 +499,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::MIC_LANGUAGE_DESC),
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry("transcription.mic_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::MIC_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     entry(
         "transcription.listening_model",
         PageId::Transcription,
@@ -515,6 +516,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::LISTENING_LANGUAGE_DESC),
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry("transcription.listening_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::LISTENING_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     SettingEntry {
         names: RECOGNITION_NAMES,
         ..entry(
