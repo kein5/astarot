@@ -77,7 +77,7 @@ To use it, download and apply the diarization model under "On your PC (speech.cp
 
 - The conversation log shows "Speaker A". In the VR caption overlay, "Multiple lines" shows it after "Receive" and "Single line" above the words.
 - The OBS browser source shows the letter above the words, and WebSocket messages carry it too ([OBS and WebSocket](./integrations#who-spoke)).
-- When the same person keeps talking, the conversation log shows who it is on the first line only, so their lines read as one run.
+- Open a line in Log and press the pencil beside a speaker to name them for this Listening session. The log and captions use the name. Clear the field and confirm to return to the letter.
 - Speakers are told apart by the sound of their voices, so their names are not known. People with similar voices can be taken for one person.
 - When two people speak with little pause, their words end up in one caption. It then shows both, as "Speaker A, B".
 - Each time you turn on "Listening", the letters are handed out again, so "Speaker A" may not be the same person as last time.

@@ -13,6 +13,7 @@ pub mod bench;
 pub mod bundled_asr_proposal;
 pub mod caption_look;
 pub mod captions_page;
+mod conversation;
 pub mod desktop_captions;
 pub mod core_link;
 pub mod device_page;

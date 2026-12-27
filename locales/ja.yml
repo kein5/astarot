@@ -4152,6 +4152,14 @@ cpui:
         mic_stop_unconfirmed: "マイク認識の停止を確認できませんでした"
         mute_sync_disabled: "OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）"
     # リソースと安全モードの予算グラフページ（native/ui/src/resources_page.rs）。
+    conversation:
+        speaker: "話者{{label}}"
+        rename: "話者{{label}}に名前を付ける"
+        name: "今回の聞き取りで使う名前（32文字まで）"
+        save: "名前を反映"
+        cancel: "キャンセル"
+        remove: "名前を空にすると話者の記号に戻ります。"
+        failed: "話者名を変更できませんでした。32文字以内で入力してください。"
     resources:
         section_safe_mode: "安全モードと予算"
         gpu_unknown: "GPUの使用量を測れません"
