@@ -169,6 +169,22 @@ fn main() -> Result<(), cpui::Error> {
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let core = Arc::clone(realtime.backend().core());
+    // Opt-in startup check for the signed official plugin registry and revocation list (stage 6c).
+    // Performs zero network requests when CHECK_SOFTWARE_UPDATES is off and never downloads binaries.
+    if core.config().read(astarot_core::config::keys::CHECK_SOFTWARE_UPDATES) {
+        let plugin_reg_core = Arc::clone(&core);
+        let _ = std::thread::Builder::new()
+            .name("astarot-plugin-registry-check".to_owned())
+            .spawn(move || {
+                let cancel = astarot_core::plugin::PluginCancel::new();
+                if let Err(err) = plugin_reg_core.startup_check_official_plugin_registry(&cancel) {
+                    startup_log::line(&format!(
+                        "Official plugin registry startup check did not complete ({})",
+                        err.code()
+                    ));
+                }
+            });
+    }
     core.live().require_editor_sync();
     if enable_live_cli {
         core.live().enable_for_launch(core.config());
