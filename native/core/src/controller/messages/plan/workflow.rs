@@ -730,7 +730,7 @@ mod tests {
             assert_eq!(c.config().read(keys::WORKFLOW_CARD_DISMISSED), old);
             assert_eq!(
                 c.config().read(keys::HOTKEYS).get("stop_all"),
-                Some(&Value::Null)
+                Some(&crate::config::HotkeyEntry::Unbound)
             );
             c.set_setup_card_dismissed(false).unwrap();
             c.config()

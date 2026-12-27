@@ -590,6 +590,18 @@ mod tests {
     }
 
     #[test]
+    fn lowercase_env_proxy_wins_even_before_uppercase() {
+        let both = environment(&[("https_proxy", "lower:3128"), ("HTTPS_PROXY", "http://upper:8080")]).unwrap();
+        assert_eq!(both.proxy_for("api.openai.com", 443), http("lower", 3128));
+    }
+
+    #[test]
+    fn registry_single_server_trims_surrounding_whitespace() {
+        let trimmed = Settings::from_registry(" proxy.corp:8080 ", None);
+        assert_eq!(trimmed.proxy_for("api.openai.com", 443), http("proxy.corp", 8080));
+    }
+
+    #[test]
     fn proxy_urls_give_the_address_and_the_authorization() {
         assert_eq!(parse("http://proxy:3128"), Proxy::Http { host: "proxy".into(), port: 3128, authorization: None });
         assert_eq!(parse("proxy.corp"), Proxy::Http { host: "proxy.corp".into(), port: 80, authorization: None });

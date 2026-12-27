@@ -40,7 +40,7 @@
 
 use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
-    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, TabEngines,
+    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, SavedPhrases, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
@@ -285,9 +285,10 @@ impl Config {
     /// Only known extra actions participate in registration and conflict checks.
     pub fn hotkey_bindings(&self) -> Value {
         let saved = self.hotkeys();
-        let mut bindings = saved.hotkeys;
+        let mut bindings = saved.hotkeys.to_stored();
+        let extra = saved.extra.to_stored();
         for id in super::schema::EXTRA_HOTKEYS {
-            bindings[id] = saved.extra[id].clone();
+            bindings[id] = extra[id].clone();
         }
         bindings
     }
@@ -358,8 +359,8 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, LegacyModelConsents, MessageFormat, ModelLanguages, ProxyOptions,
-                RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
+                AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, LegacyModelConsents, MessageFormat, ModelLanguages, ProxyOptions,
+                RealtimeAsrSettings, RouteSwitches, SavedPhrases, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
             use super::{DesktopCaptions, DesktopPlacement, IoFlowOverlay, LogWindow};
@@ -440,12 +441,12 @@ groups! {
     /// The hotkeys, and the saved phrases they send.
     Saved HotkeyConfig, fn hotkeys {
         /// Each action's key combination, or `null`.
-        hotkeys: Value = HOTKEYS,
-        extra: Value = HOTKEYS_EXTRA,
+        hotkeys: HotkeyBindings = HOTKEYS,
+        extra: HotkeyBindings = HOTKEYS_EXTRA,
         /// CPUI has offered its default once, even if another action already had the keys.
         quick_chat_hotkey_migrated: bool = QUICK_CHAT_HOTKEY_MIGRATED,
         /// `{slot: {"text": phrase}}` for the eight slots (#445).
-        saved_phrases: Value = SAVED_PHRASES,
+        saved_phrases: SavedPhrases = SAVED_PHRASES,
     }
 
     /// The experimental features the user turned on, and the avatar link's own settings (#382).
@@ -1145,6 +1146,49 @@ mod tests {
         let parsed_langs = ModelLanguages::from_stored(&langs);
         assert_eq!(parsed_langs.get("nova-3"), Some(&["ja".to_owned(), "en".to_owned()][..]));
         assert_eq!(parsed_langs.to_stored().to_string(), langs.to_string());
+        config.close();
+    }
+
+    #[test]
+    fn typed_hotkeys_and_saved_phrases_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        config.write_json(keys::HOTKEYS, json!({ "stop_voice": ["Ctrl", "Shift", "S"] })).unwrap();
+        config.write_json(keys::HOTKEYS_EXTRA, json!({ "next_language_preset": ["F7"] })).unwrap();
+        config.save_now();
+        for key in [keys::HOTKEYS, keys::HOTKEYS_EXTRA] {
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(key);
+            config.write(key, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
+        config.write_json(keys::SAVED_PHRASES, json!({ "saved_phrase_1": { "text": "hello" }, "saved_phrase_2": { "text": "world" } })).unwrap();
+        config.update(keys::SAVED_PHRASES.name(), |current| {
+            let mut phrases = current.clone();
+            phrases["saved_phrase_1"]["audio"] = json!({
+                "file": "saved_phrase_1-0123456789abcdef.wav",
+                "source": "file",
+                "name": "clip.wav",
+                "ms": 1200,
+            });
+            phrases["saved_phrase_2"]["audio"] = json!({
+                "file": "saved_phrase_2-fedcba9876543210.wav",
+                "source": "recording",
+                "text": "world",
+                "converted": true,
+                "ms": 800,
+            });
+            phrases
+        });
+        config.save_now();
+        let before = std::fs::read(config.path()).unwrap();
+        let typed = config.read(keys::SAVED_PHRASES);
+        assert_eq!(typed.to_stored().to_string(), config.read_json(keys::SAVED_PHRASES).to_string());
+        // Direct update keeps the audio fields (schema check rejects IPC writes carrying "audio").
+        config.update(keys::SAVED_PHRASES.name(), |_| typed.to_stored());
+        config.save_now();
+        assert_eq!(std::fs::read(config.path()).unwrap(), before);
         config.close();
     }
 

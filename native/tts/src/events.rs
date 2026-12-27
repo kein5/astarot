@@ -124,4 +124,9 @@ mod tests {
         assert!(AudioFrame::mono(vec![], 192_001).is_err());
         assert!(AudioFrame::new(vec![], 48000, 3).is_err());
     }
+
+    #[test]
+    fn upper_sample_rate_192000_is_accepted() {
+        assert!(AudioFrame::mono(vec![1, 0], 192_000).is_ok());
+    }
 }

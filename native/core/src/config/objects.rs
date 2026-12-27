@@ -8,7 +8,7 @@
 //! gives the field's empty value or its default, which no checked value has. It writes the form
 //! the check keeps, so the check passes it as it is.
 
-use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS};
+use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS, SAVED_PHRASE_IDS};
 use super::typed::SettingValue;
 use super::{Config, keys};
 use astarot_tts::settings::{ENGINES, EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
@@ -135,6 +135,208 @@ impl SettingValue for ModelLanguages {
         value
             .as_object()
             .is_some_and(|object| object.values().all(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_string))))
+    }
+}
+
+/// One entry in [`HotkeyBindings`]: unbound (`null`), a chord of key names, or another JSON shape
+/// preserved from a newer version for lossless round-trips.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HotkeyEntry {
+    Unbound,
+    Keys(Vec<String>),
+    Other(Value),
+}
+
+impl HotkeyEntry {
+    fn from_value(value: &Value) -> Self {
+        match value {
+            Value::Null => Self::Unbound,
+            Value::Array(items) if items.iter().all(Value::is_string) => {
+                Self::Keys(items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            }
+            other => Self::Other(other.clone()),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Unbound => Value::Null,
+            Self::Keys(keys) => json!(keys),
+            Self::Other(value) => value.clone(),
+        }
+    }
+
+    pub fn keys(&self) -> Option<&[String]> {
+        match self {
+            Self::Keys(keys) => Some(keys),
+            Self::Unbound | Self::Other(_) => None,
+        }
+    }
+}
+
+/// `HOTKEYS` and `HOTKEYS_EXTRA` (#1477): action ids mapped to their hotkey bindings, preserving
+/// entry order and unknown entries loaded from newer versions.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HotkeyBindings {
+    entries: Vec<(String, HotkeyEntry)>,
+}
+
+impl HotkeyBindings {
+    pub fn get(&self, action: &str) -> Option<&HotkeyEntry> {
+        self.entries.iter().find(|(id, _)| id == action).map(|(_, entry)| entry)
+    }
+
+    pub fn keys(&self, action: &str) -> Option<&[String]> {
+        self.get(action).and_then(HotkeyEntry::keys)
+    }
+
+    pub fn set_keys(&mut self, action: impl Into<String>, keys: Option<Vec<String>>) {
+        let action = action.into();
+        let entry = keys.map_or(HotkeyEntry::Unbound, HotkeyEntry::Keys);
+        if let Some((_, existing)) = self.entries.iter_mut().find(|(id, _)| *id == action) {
+            *existing = entry;
+        } else {
+            self.entries.push((action, entry));
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &HotkeyEntry)> {
+        self.entries.iter().map(|(id, entry)| (id.as_str(), entry))
+    }
+}
+
+impl SettingValue for HotkeyBindings {
+    fn from_stored(value: &Value) -> Self {
+        let entries = value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, entry)| (id.clone(), HotkeyEntry::from_value(entry)))
+            .collect();
+        Self { entries }
+    }
+
+    fn to_stored(&self) -> Value {
+        let map: Map<String, Value> = self
+            .entries
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.to_value()))
+            .collect();
+        Value::Object(map)
+    }
+
+    fn holds(value: &Value) -> bool {
+        value
+            .as_object()
+            .is_some_and(|object| object.values().all(|entry| entry.is_null() || entry.is_array()))
+    }
+}
+
+/// Audio attached to a [`SavedPhrase`] (#1746): either a user-chosen WAV file or a recording of
+/// the slot's phrase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedPhraseAudio {
+    File { file: String, name: String, ms: u64 },
+    Recording { file: String, text: String, converted: bool, ms: u64 },
+}
+
+impl SavedPhraseAudio {
+    pub fn file(&self) -> &str {
+        match self {
+            Self::File { file, .. } | Self::Recording { file, .. } => file,
+        }
+    }
+
+    fn from_value(value: &Value) -> Option<Self> {
+        let audio = value.as_object()?;
+        let file = audio.get("file")?.as_str()?.to_owned();
+        let ms = audio.get("ms")?.as_u64()?;
+        match audio.get("source")?.as_str()? {
+            "file" => Some(Self::File {
+                file,
+                name: audio.get("name")?.as_str()?.to_owned(),
+                ms,
+            }),
+            "recording" => Some(Self::Recording {
+                file,
+                text: audio.get("text")?.as_str()?.to_owned(),
+                converted: audio.get("converted")?.as_bool()?,
+                ms,
+            }),
+            _ => None,
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        match self {
+            Self::File { file, name, ms } => json!({ "file": file, "source": "file", "name": name, "ms": ms }),
+            Self::Recording { file, text, converted, ms } => {
+                json!({ "file": file, "source": "recording", "text": text, "converted": converted, "ms": ms })
+            }
+        }
+    }
+}
+
+/// One slot of [`SavedPhrases`]: its phrase text and optional attached audio.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedPhrase {
+    pub text: String,
+    pub audio: Option<SavedPhraseAudio>,
+}
+
+/// `SAVED_PHRASES` (#445, #1746, #1477): the eight saved-phrase slots in [`SAVED_PHRASE_IDS`]
+/// order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedPhrases {
+    slots: [SavedPhrase; SAVED_PHRASE_IDS.len()],
+}
+
+impl SavedPhrases {
+    pub fn get(&self, slot: &str) -> Option<&SavedPhrase> {
+        let index = SAVED_PHRASE_IDS.iter().position(|id| *id == slot)?;
+        self.slots.get(index)
+    }
+
+    pub fn get_mut(&mut self, slot: &str) -> Option<&mut SavedPhrase> {
+        let index = SAVED_PHRASE_IDS.iter().position(|id| *id == slot)?;
+        self.slots.get_mut(index)
+    }
+}
+
+impl SettingValue for SavedPhrases {
+    fn from_stored(value: &Value) -> Self {
+        let slots = std::array::from_fn(|index| {
+            let entry = value.get(SAVED_PHRASE_IDS[index]);
+            let text = entry
+                .and_then(|slot| slot.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let audio = entry
+                .and_then(|slot| slot.get("audio"))
+                .and_then(SavedPhraseAudio::from_value);
+            SavedPhrase { text, audio }
+        });
+        Self { slots }
+    }
+
+    fn to_stored(&self) -> Value {
+        let map: Map<String, Value> = SAVED_PHRASE_IDS
+            .iter()
+            .zip(&self.slots)
+            .map(|(id, slot)| {
+                let mut entry = json!({ "text": slot.text });
+                if let Some(audio) = &slot.audio {
+                    entry["audio"] = audio.to_value();
+                }
+                ((*id).to_owned(), entry)
+            })
+            .collect();
+        Value::Object(map)
+    }
+
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
     }
 }
 

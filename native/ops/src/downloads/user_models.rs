@@ -457,5 +457,219 @@ mod tests {
         assert_eq!(saved["models"][0]["files"]["model"]["mtime_ns"], -2_000_000_000i64);
         assert_eq!(models.state()["models"][0]["status"], "ok");
     }
+
+    #[test]
+    fn name_validation_counts_scalars_and_rejects_control_and_format_characters() {
+        assert!(valid_name("猫"));
+        let eighty = "🐾".repeat(NAME_LIMIT);
+        assert!(valid_name(&eighty));
+        assert!(!valid_name(&format!("{eighty}\u{0301}")));
+        for ch in ['\u{007F}', '\u{009F}', '\u{00A0}', '\u{061C}', '\u{180E}', '\u{206F}', '\u{FFFB}'] {
+            assert!(!valid_name(&format!("a{ch}b")), "{ch:?}");
+        }
+    }
+
+    #[test]
+    fn path_validation_enforces_byte_limit_trim_nul_and_case_insensitive_suffix() {
+        let (dir, models, file) = setup();
+        let prefix = format!("{}{}", dir.path().to_string_lossy(), std::path::MAIN_SEPARATOR);
+        let suffix = ".gguf";
+        let budget = PATH_LIMIT - prefix.len() - suffix.len();
+        let multibyte = "猫".repeat(budget / 3);
+        let pad = "a".repeat(budget % 3);
+        let exact = format!("{prefix}{multibyte}{pad}{suffix}");
+        assert_eq!(exact.len(), PATH_LIMIT);
+        assert_eq!(
+            models.register(&json!({ "target": "japanese", "name": "exact", "paths": { "model": exact } })).unwrap_err().to_string(),
+            "user_model_file_missing"
+        );
+        let over = format!("{prefix}{multibyte}{pad}b{suffix}");
+        assert_eq!(over.len(), PATH_LIMIT + 1);
+        assert_eq!(
+            models.register(&json!({ "target": "japanese", "name": "over", "paths": { "model": over } })).unwrap_err().to_string(),
+            "user_model_path_invalid"
+        );
+
+        for bad in [String::new(), format!("{file} "), format!("{file}\u{3000}"), format!("{file}\0")] {
+            assert_eq!(
+                models.register(&json!({ "target": "japanese", "name": "bad", "paths": { "model": bad } })).unwrap_err().to_string(),
+                "user_model_path_invalid",
+                "{bad:?}"
+            );
+        }
+
+        let upper_pth = dir.path().join("voice.PtH");
+        fs::write(&upper_pth, b"P").unwrap();
+        models.register(&json!({ "target": "rvc", "name": "upper", "paths": { "model": upper_pth } })).unwrap();
+        let wrong_ext = dir.path().join("voice.pth.tmp");
+        fs::write(&wrong_ext, b"P").unwrap();
+        assert_eq!(
+            models.register(&json!({ "target": "rvc", "name": "wrong", "paths": { "model": wrong_ext } })).unwrap_err().to_string(),
+            "user_model_file_type"
+        );
+    }
+
+    #[test]
+    fn status_prioritizes_missing_over_changed_and_detects_shrunk_files_with_same_mtime() {
+        let (dir, models, _) = setup();
+        let pth = dir.path().join("voice.pth");
+        let idx = dir.path().join("voice.index");
+        fs::write(&pth, b"1234").unwrap();
+        fs::write(&idx, b"5678").unwrap();
+        let orig_mtime = fs::metadata(&pth).unwrap().modified().unwrap();
+        models.register(&json!({ "target": "rvc", "name": "rvc", "paths": { "model": pth, "index": idx } })).unwrap();
+
+        // Shrink model while preserving its exact mtime: must report changed.
+        fs::write(&pth, b"12").unwrap();
+        fs::File::options().write(true).open(&pth).unwrap().set_modified(orig_mtime).unwrap();
+        assert_eq!(models.state()["models"][0]["status"], "changed");
+
+        // Index changed ("index" sorts before "model") while model is missing: missing wins.
+        fs::write(&idx, b"56789").unwrap();
+        fs::remove_file(&pth).unwrap();
+        assert_eq!(models.state()["models"][0]["status"], "missing");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_same_path_keeps_leading_dot_distinct_and_ignores_trailing_slash() {
+        assert!(same_path("猫/./a/.", "猫/a"));
+        assert!(!same_path("./猫", "猫"));
+        assert!(!same_path(".", ""));
+        assert!(!same_path("a/../b", "b"));
+        assert!(!same_path("/", ""));
+        assert!(!same_path("/a", "a"));
+        assert!(same_path("/a///", "/a"));
+        assert!(same_path("/a/", "/a"));
+    }
+
+    #[test]
+    fn register_checks_exact_limit_case_sensitive_names_and_error_priority() {
+        let (dir, models, file) = setup();
+        // Priority: non-object paths fails with user_model_invalid before name validation.
+        assert_eq!(
+            models.register(&json!({ "target": "japanese", "name": "", "paths": "not-an-object" })).unwrap_err().to_string(),
+            "user_model_invalid"
+        );
+        // RVC refuses unknown extra roles.
+        let pth = dir.path().join("v.pth");
+        fs::write(&pth, b"P").unwrap();
+        assert_eq!(
+            models.register(&json!({ "target": "rvc", "name": "x", "paths": { "model": pth, "other": pth } })).unwrap_err().to_string(),
+            "user_model_invalid"
+        );
+
+        // Names are case-sensitive: "Voice" and "VOICE" may coexist on the same target.
+        let other = dir.path().join("other.gguf");
+        fs::write(&other, b"G").unwrap();
+        models.register(&json!({ "target": "japanese", "name": "Voice", "paths": { "model": file } })).unwrap();
+        models.register(&json!({ "target": "japanese", "name": "VOICE", "paths": { "model": other } })).unwrap();
+
+        // Populate 199 rows: 200th succeeds, 201st hits user_model_limit even on duplicate name.
+        let rows: Vec<Value> = (0..199)
+            .map(|i| json!({
+                "id": format!("user-{i:012}"),
+                "target": "japanese",
+                "name": format!("n{i}"),
+                "files": { "model": { "path": format!("/d/{i}.gguf"), "size": 1, "mtime_ns": 1 } }
+            }))
+            .collect();
+        fs::write(dir.path().join(FILE_NAME), serde_json::to_string(&json!({ "version": FORMAT_VERSION, "models": rows })).unwrap()).unwrap();
+        models.register(&json!({ "target": "japanese", "name": "n199", "paths": { "model": file } })).unwrap();
+        assert_eq!(
+            models.register(&json!({ "target": "japanese", "name": "n199", "paths": { "model": other } })).unwrap_err().to_string(),
+            "user_model_limit"
+        );
+    }
+
+    #[test]
+    fn remove_usable_stored_validation_and_zero_byte_views_handle_edge_cases() {
+        let (dir, models, file) = setup();
+        let path = dir.path().join(FILE_NAME);
+
+        // remove: rejects extra keys, preserves case-differing IDs, removes all duplicates.
+        let write_rows = |version: u64, rows: Vec<Value>| {
+            fs::write(&path, serde_json::to_string(&json!({ "version": version, "models": rows })).unwrap()).unwrap();
+        };
+        let row_with = |id: &str, name: &str, f: &str| {
+            let size = fs::metadata(f).map(|m| m.len()).unwrap_or(1);
+            json!({ "id": id, "target": "japanese", "name": name, "files": { "model": { "path": f, "size": size, "mtime_ns": 1 } } })
+        };
+        write_rows(FORMAT_VERSION, vec![row_with("user-a", "a", &file), row_with("user-A", "A", &file), row_with("user-a", "a2", &file)]);
+        assert_eq!(models.remove(&json!({ "id": "user-a", "extra": 1 })).unwrap_err().to_string(), "user_model_invalid");
+        assert_eq!(models.remove(&json!({})).unwrap_err().to_string(), "user_model_invalid");
+        assert_eq!(models.remove(&json!({ "id": "" })).unwrap_err().to_string(), "user_model_unknown");
+        let after = models.remove(&json!({ "id": "user-a" })).unwrap();
+        assert_eq!(after["models"].as_array().unwrap().len(), 1);
+        assert_eq!(after["models"][0]["id"], "user-A");
+
+        // usable: returns first matching row on duplicate IDs and returns all RVC paths.
+        let pth = dir.path().join("u.pth");
+        let idx = dir.path().join("u.index");
+        fs::write(&pth, b"P").unwrap();
+        fs::write(&idx, b"I").unwrap();
+        let pth_s = pth.to_string_lossy().into_owned();
+        let idx_s = idx.to_string_lossy().into_owned();
+        let mtime_p = mtime_ns(&fs::metadata(&pth).unwrap()).unwrap();
+        let mtime_i = mtime_ns(&fs::metadata(&idx).unwrap()).unwrap();
+        let rvc_ok = json!({
+            "id": "user-rvc",
+            "target": "rvc",
+            "name": "ok",
+            "files": {
+                "model": { "path": pth_s, "size": 1, "mtime_ns": mtime_p },
+                "index": { "path": idx_s, "size": 1, "mtime_ns": mtime_i }
+            }
+        });
+        let dup_missing = json!({
+            "id": "user-dup",
+            "target": "japanese",
+            "name": "gone",
+            "files": { "model": { "path": dir.path().join("gone.gguf"), "size": 1, "mtime_ns": 1 } }
+        });
+        let dup_ok = json!({
+            "id": "user-dup",
+            "target": "japanese",
+            "name": "ok",
+            "files": { "model": { "path": file, "size": 4, "mtime_ns": mtime_ns(&fs::metadata(&file).unwrap()).unwrap() } }
+        });
+        write_rows(FORMAT_VERSION, vec![dup_missing, dup_ok, rvc_ok]);
+        assert_eq!(models.usable("user-dup").unwrap_err().to_string(), "user_model_missing");
+        assert_eq!(models.usable("USER-DUP").unwrap_err().to_string(), "user_model_unknown");
+        let (target, paths) = models.usable("user-rvc").unwrap();
+        assert_eq!(target, "rvc");
+        assert_eq!(paths, vec![("index".into(), idx_s), ("model".into(), pth_s)]);
+
+        // Stored validation: version 0 rejected; broken first row rejected; RVC without model or empty index path rejected.
+        write_rows(0, vec![]);
+        assert_eq!(models.state()["error_code"], "user_models_unreadable");
+        let rvc_no_model = json!({
+            "id": "user-1", "target": "rvc", "name": "x",
+            "files": { "index": { "path": idx, "size": 1, "mtime_ns": 1 } }
+        });
+        assert!(!valid_row(&rvc_no_model));
+        let rvc_bad_index = json!({
+            "id": "user-2", "target": "rvc", "name": "x",
+            "files": {
+                "model": { "path": pth, "size": 1, "mtime_ns": 1 },
+                "index": { "path": "   ", "size": 1, "mtime_ns": 1 }
+            }
+        });
+        assert!(!valid_row(&rvc_bad_index));
+        write_rows(FORMAT_VERSION, vec![rvc_no_model, stored(&file)]);
+        assert_eq!(models.state()["error_code"], "user_models_unreadable");
+
+        // Zero-byte file reports total_bytes == 0 and still exposes its path.
+        let empty = dir.path().join("empty.gguf");
+        fs::write(&empty, b"").unwrap();
+        let empty_s = empty.to_string_lossy().into_owned();
+        let empty_row = json!({
+            "id": "user-empty", "target": "japanese", "name": "empty",
+            "files": { "model": { "path": empty_s, "size": 0, "mtime_ns": mtime_ns(&fs::metadata(&empty).unwrap()).unwrap() } }
+        });
+        let view = UserModels::view(&empty_row);
+        assert_eq!(view["total_bytes"], 0);
+        assert_eq!(view["paths"]["model"], empty_s);
+    }
 }
 

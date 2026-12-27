@@ -5,6 +5,7 @@
 //! - `*-ok`: prints two devices after 100 ms;
 //! - `*-sleep`: sleeps 30 s;
 //! - `*-invalid`: prints text that is not JSON;
+//! - `*-truncated`: prints valid JSON padded past the output limit;
 //! - `*-fail`: exits with 1;
 //! - `*-stubborn`: ignores SIGTERM, writes `<exe>.ready`, then sleeps 30 s.
 
@@ -23,6 +24,7 @@ fn main() {
             println!("{DEVICES}");
         }
         "invalid" => println!("not json"),
+        "truncated" => print!("{{\"devices\":[]}}{}", " ".repeat(70_000)),
         "fail" => std::process::exit(1),
         "stubborn" => {
             #[cfg(unix)]

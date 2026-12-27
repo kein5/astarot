@@ -377,4 +377,39 @@ mod tests {
         // The app_started event carries no error code even when one is passed.
         assert!(build_event("app_started", &properties, Some("X"), None).unwrap().get("error_code").is_none());
     }
+
+    #[test]
+    fn error_code_and_version_validation_cover_boundaries() {
+        assert!(valid_error_code("A"));
+        assert!(valid_error_code(&"x".repeat(64)));
+        assert!(valid_error_code("09_.-Az"));
+        assert!(!valid_error_code(""));
+        assert!(!valid_error_code(&"x".repeat(65)));
+        assert!(!valid_error_code("err+1"));
+
+        let spaced = system_properties_for("1.0 beta~", "en", None, "Linux", Some("6.1 LTS"));
+        assert_eq!(spaced.get("app_version"), Some(&Json::from("1.0 beta~")));
+        assert_eq!(spaced.get("os_version"), Some(&Json::from("6.1 LTS")));
+
+        let invalid = system_properties_for("", "en", None, "Linux", Some("a\u{1f}b"));
+        assert_eq!(invalid.get("app_version"), Some(&Json::from("unknown")));
+        assert_eq!(invalid.get("os_version"), Some(&Json::from("unknown")));
+
+        let max_len = "v".repeat(64);
+        let too_long = "v".repeat(65);
+        let bounds = system_properties_for(&max_len, "en", None, "Linux", Some(&too_long));
+        assert_eq!(bounds.get("app_version"), Some(&Json::from(max_len.as_str())));
+        assert_eq!(bounds.get("os_version"), Some(&Json::from("unknown")));
+    }
+
+    #[test]
+    fn build_event_requires_exact_name_and_ignores_code_for_app_started() {
+        let properties = system_properties("1.0", "en", None);
+        for name in ["error_extra", "ERROR", "other"] {
+            assert_eq!(build_event(name, &properties, Some("VALID"), None), None, "{name}");
+        }
+        for code in [Some(""), Some("has space")] {
+            assert!(build_event("app_started", &properties, code, None).unwrap().get("error_code").is_none(), "{code:?}");
+        }
+    }
 }

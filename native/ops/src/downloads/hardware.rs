@@ -356,4 +356,46 @@ mod tests {
         data["devices"].as_array_mut().unwrap().push(copy);
         assert_eq!(parse_devices(&data), Err("hardware_invalid"));
     }
+
+    #[test]
+    fn parse_devices_enforces_character_count_memory_limits_and_unknown_totals() {
+        for n in [0, MAX_DEVICES] {
+            let rows: Vec<_> = (0..n).map(|i| json!({"name": format!("D{i}"), "description": "d", "kind": "gpu"})).collect();
+            assert_eq!(parse_devices(&json!({"devices": rows})).unwrap().len(), n);
+        }
+        let mut data = devices();
+        data["devices"][1]["name"] = json!("猫".repeat(MAX_TEXT));
+        data["devices"][1]["memory_total"] = json!(MAX_MEMORY);
+        data["devices"][1]["memory_free"] = json!(MAX_MEMORY);
+        let rows = parse_devices(&data).unwrap();
+        assert_eq!(rows[1].memory_total, Some(MAX_MEMORY));
+        assert_eq!(rows[1].memory_free, Some(MAX_MEMORY));
+
+        data["devices"][1]["memory_total"] = json!(MAX_MEMORY + 1);
+        assert_eq!(parse_devices(&data), Err("hardware_invalid"));
+
+        // Zero total rejects non-zero free; null total drops non-zero free to (None, None).
+        let mut unknown = devices();
+        unknown["devices"][0]["memory_free"] = json!(1);
+        assert_eq!(parse_devices(&unknown), Err("hardware_invalid"));
+        unknown["devices"][0]["memory_total"] = json!(null);
+        let rows = parse_devices(&unknown).unwrap();
+        assert_eq!((rows[0].memory_total, rows[0].memory_free), (None, None));
+        unknown["devices"][0]["memory_total"] = json!(42);
+        unknown["devices"][0]["memory_free"] = json!(null);
+        let rows = parse_devices(&unknown).unwrap();
+        assert_eq!((rows[0].memory_total, rows[0].memory_free), (Some(42), None));
+    }
+
+    #[test]
+    fn refresh_clears_previous_error_state() {
+        let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+        probe.shared.state.lock().unwrap().apply(Err("hardware_timeout"));
+        assert_eq!(probe.state().get("error_code").and_then(Json::as_str), Some("hardware_timeout"));
+
+        let state = probe.refresh_with(|_, _| thread::Builder::new().spawn(|| {})).unwrap();
+        assert_eq!(state.get("phase").and_then(Json::as_str), Some("probing"));
+        assert_eq!(state.get("error_code"), Some(&Json::Null));
+        assert_eq!(state.get("measured_at_ms"), Some(&Json::Null));
+    }
 }

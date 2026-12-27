@@ -367,4 +367,46 @@ mod tests {
         let b = Json::parse(r#"{"x": {"q": 2, "p": 1}}"#).unwrap();
         assert!(a.same_as(&b) && a != b);
     }
+
+    #[test]
+    fn ascii_escape_covers_boundaries_and_surrogate_pair_limits() {
+        assert_eq!(Json::from("\u{007f}").to_python_compact_ascii(), "\"\u{007f}\"");
+        assert_eq!(Json::from("\u{0080}").to_python_compact_ascii(), r#""\u0080""#);
+        assert_eq!(Json::from("\u{10000}\u{10ffff}").to_python_compact_ascii(), r#""\ud800\udc00\udbff\udfff""#);
+        assert_eq!(Json::from(r"\u0080").to_python_compact_ascii(), r#""\\u0080""#);
+    }
+
+    #[test]
+    fn object_keys_keep_exact_case_empty_and_prefix_entries_distinct() {
+        let mut object = Object::new();
+        object.insert("", 1u64);
+        object.insert("a", 2u64);
+        object.insert("A", 3u64);
+        object.insert("ab", 4u64);
+        assert_eq!(object.keys().collect::<Vec<_>>(), ["", "a", "A", "ab"]);
+        assert_eq!((object.get(""), object.get("a"), object.get("A"), object.get("ab")), (Some(&Json::from(1u64)), Some(&Json::from(2u64)), Some(&Json::from(3u64)), Some(&Json::from(4u64))));
+    }
+
+    #[test]
+    fn same_as_checks_all_array_elements_missing_keys_and_primitive_values() {
+        assert!(!Json::parse("[1, 2]").unwrap().same_as(&Json::parse("[1, 3]").unwrap()));
+        assert!(!Json::parse("[1, 2]").unwrap().same_as(&Json::parse("[1]").unwrap()));
+        assert!(Json::parse(r#"[{"k": 1, "m": 2}, {"x": 1, "y": 2}]"#).unwrap().same_as(&Json::parse(r#"[{"m": 2, "k": 1}, {"y": 2, "x": 1}]"#).unwrap()));
+        assert!(!Json::parse(r#"{"k": 1, "m": 2}"#).unwrap().same_as(&Json::parse(r#"{"k": 1}"#).unwrap()));
+
+        assert!(!Json::from(1u64).same_as(&Json::from(2u64)));
+        assert!(!Json::from(true).same_as(&Json::from(false)));
+        assert!(!Json::from("a").same_as(&Json::from("b")));
+        assert!(!Json::Null.same_as(&Json::from(false)));
+        assert!(!Json::parse("1").unwrap().same_as(&Json::parse("1.0").unwrap()));
+        assert!(Json::parse("1e2").unwrap().same_as(&Json::parse("100.0").unwrap()));
+    }
+
+    #[test]
+    fn python_formatters_space_array_items_and_keep_string_escapes() {
+        assert_eq!(Json::parse("[1,2,3]").unwrap().to_python_default(), "[1, 2, 3]");
+        let quoted = Json::from(Object::new().with("s", r#"a,b:c "q""#));
+        assert_eq!(quoted.to_python_default(), r#"{"s": "a,b:c \"q\""}"#);
+        assert_eq!(quoted.to_python_indented(), "{\n  \"s\": \"a,b:c \\\"q\\\"\"\n}");
+    }
 }

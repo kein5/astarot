@@ -117,4 +117,48 @@ mod tests {
             assert_eq!(found.get("reference_memory_bytes"), Some(&Json::Null), "{id}");
         }
     }
+
+    #[test]
+    fn speech_models_report_their_reference_memory_and_sampled_peaks() {
+        let pdd4 = model_guidance("irodori-v5-pdd4-q8");
+        assert_eq!(pdd4, model_guidance("irodori-v5-pdd2-q8"));
+        assert_eq!(pdd4.get("tier").and_then(Json::as_str), Some("standard"));
+        assert_eq!(pdd4.get("reference_memory_bytes"), Some(&Json::from(2_126_008_812_u64)));
+        let pdd_validation = pdd4.get("validation").unwrap();
+        assert_eq!(pdd_validation.get("scope").and_then(Json::as_str), Some("tts_speechcpp_0190_vulkan"));
+        assert_eq!(pdd_validation.get("device").and_then(Json::as_str), Some(RTX_4080_SUPER));
+        assert_eq!(pdd_validation.get("sampled_peak_bytes"), Some(&Json::from(2_340_421_632_u64)));
+
+        let large = model_guidance("irodori-v4-large-q8");
+        assert_eq!(large.get("tier").and_then(Json::as_str), Some("large"));
+        assert_eq!(large.get("reference_memory_bytes"), Some(&Json::from(4_445_291_151_u64)));
+        assert_eq!(large.get("validation").unwrap().get("state").and_then(Json::as_str), Some("pending"));
+    }
+
+    #[test]
+    fn unsampled_entries_omit_sampled_peak_bytes_instead_of_emitting_null() {
+        assert_eq!(
+            model_guidance("").to_python_compact_ascii(),
+            r#"{"tier":"unknown","reference_memory_bytes":null,"validation":{"state":"pending","scope":null,"device":null}}"#
+        );
+        assert_eq!(
+            model_guidance("rvc-saisho").to_python_compact_ascii(),
+            r#"{"tier":"voice","reference_memory_bytes":null,"validation":{"state":"passed","scope":"rvc_runtime","device":null}}"#
+        );
+        let f16 = model_guidance("irodori-v41-f16");
+        assert_eq!(f16.get("reference_memory_bytes"), Some(&Json::from(2_300_000_000_u64)));
+        assert!(f16.get("validation").unwrap().get("sampled_peak_bytes").is_none());
+    }
+
+    #[test]
+    fn translation_models_record_their_measurement_devices() {
+        for (id, device) in [
+            ("nllb-200-distilled-600m-onnx-int8", I7_1255U),
+            ("m2m100-418m-onnx-int8", I7_1255U),
+            ("nllb-200-distilled-1-3b-onnx-int8", RYZEN_9_9950X3D),
+            ("m2m100-1-2b-onnx-int8", RYZEN_9_9950X3D),
+        ] {
+            assert_eq!(model_guidance(id).get("validation").unwrap().get("device").and_then(Json::as_str), Some(device), "{id}");
+        }
+    }
 }
