@@ -5,7 +5,7 @@
 <a name="astarot"></a>
 
 <p align="center">
-  <strong>Compose speech recognition, translation, captions and read-aloud as a node graph — and extend it with plugins.</strong>
+  <strong>Connect speech recognition, translation, captions and text to speech in a node graph. Extend it with plugins.</strong>
 </p>
 
 <p align="center">
