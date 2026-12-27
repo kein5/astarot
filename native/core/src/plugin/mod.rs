@@ -1,5 +1,6 @@
 //! Device-local final-text extensions.
 pub mod catalog;
+pub mod media;
 pub mod official_registry;
 pub mod params;
 mod archive;
