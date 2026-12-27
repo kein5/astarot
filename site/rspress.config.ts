@@ -74,6 +74,7 @@ const sidebarGroups = [
       { path: 'features/cli', en: 'Command-line control (CLI)', ja: 'コマンドライン操作（CLI）' },
       { path: 'guide/live-cli', en: 'Use the live CLI', ja: 'ライブCLIの使い方' },
       { path: 'features/avatar-parameters', en: 'Avatar parameters', ja: 'アバターのパラメーター' },
+      { path: 'features/avatar-link', en: 'Avatar Link', ja: 'Avatar Link' },
     ],
   },
   {
