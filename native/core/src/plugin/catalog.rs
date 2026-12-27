@@ -1179,7 +1179,9 @@ pub(crate) fn download_and_install(
         (None, None) => {}
         _ => return Err(PluginCatalogError::ReplaceMismatch),
     }
-    registry::install(root, &candidate, current.as_ref(), host).map_err(PluginCatalogError::Io)
+    // Catalog consent does not grant resident plugin capabilities.
+    registry::install_with_consent(root, &candidate, current.as_ref(), &Default::default(), host)
+        .map_err(PluginCatalogError::Io)
 }
 
 #[cfg(test)]
@@ -1275,8 +1277,11 @@ mod tests {
                 category: NodeCategoryTag::Transform,
                 kind: "text.final".into(),
                 params: Vec::new(),
+                events: Vec::new(),
             }],
             files: Vec::new(),
+            actions: Vec::new(),
+            capabilities: Vec::new(),
         };
         fs::write(
             pkg_dir.join("plugin.json"),
