@@ -2,9 +2,6 @@
 
 [日本語版](#cliプロトコルastarot-cli-1日本語版)
 
-> [!NOTE]
-> **Implementation status (`pending` in [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md))**: This page defines the target 0.11.0 contract for `astarot-cli` and opt-in live control, which is being rolled out in follow-up changes. In the current repository state, only the unshipped offline developer tool `astarot-graph` (`native/graph-cli`) is available; it edits saved workflow files offline and rejects `--mode live`.
-
 This page specifies the target contract of `astarot-cli` (`native/graph-cli`) and the live control service (`controller::live` in `native/core`) being rolled out for 0.11.0 under [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md). It covers offline file mode, opt-in live mode over OS-native IPC, capabilities, safety invariants, Schema 3 editing, JSON envelopes, exit codes, localization, and migration from the experimental `astarot-graph` tool.
 
 ## Modes and distribution
@@ -15,6 +12,17 @@ This page specifies the target contract of `astarot-cli` (`native/graph-cli`) an
 - **Live mode (`--mode live`)**: connects to a running ASTAROT instance over OS-native IPC. Live mode never falls back to file mode automatically.
 
 `astarot-cli` ships alongside the app binary in Windows archives and installers (`astarot-cli.exe`), Linux `tar.gz`, `deb`, `rpm` (`/opt/astarot/astarot-cli`), and Linux AppImage (`AppDir/usr/bin/astarot-cli`). In an AppImage, a leading `--cli` argument is stripped by `AppRun` before GUI setup and the remaining arguments, working directory, standard streams, and exit code are forwarded to `astarot-cli`. Without a leading `--cli`, the AppImage launches the desktop GUI as before.
+
+## Local MCP tools
+
+Enable live control in ASTAROT. Configure the local MCP client to launch `astarot-cli --mode live live mcp` without `--json`. The client owns the standard streams, so this adapter runs as its child. Registering it as a resident ASTAROT node would give those streams to the app instead.
+
+The adapter speaks MCP `2025-11-25` over standard input and output. After `initialize` and `notifications/initialized`, use `tools/list` or `tools/call`. Both tools take no arguments.
+
+- `astarot_pipeline_activity` reports which features are active.
+- `astarot_pipeline_readiness` reports whether each feature meets the static conditions to start. It cannot guarantee that startup will succeed.
+
+Each call makes one local `Status` request under [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md). Both tools return only the booleans `tts`, `rvc`, `asrMic`, `asrListening` and `translation` as structured content and JSON text. Workflow names, device details and block reasons stay private. If the app cannot answer or any flag is missing, the tool returns `isError: true`. The adapter opens no network listener and never falls back to file mode.
 
 ## Permanent prohibitions
 
@@ -185,9 +193,6 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 # CLIプロトコル（`astarot-cli-1`）（日本語版）
 
-> [!NOTE]
-> **実装状態（[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)では`pending`）**: このページは0.11.0向けに後続の変更で段階的に実装する`astarot-cli`とオプトインのライブ操作の予定契約を定める。現時点のリポジトリで利用できるのは未同梱のオフライン開発ツール`astarot-graph`（`native/graph-cli`）のみであり、保存済みワークフローファイルのオフライン編集だけを行い、`--mode live`は拒否する。
-
 このページは、[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)に基づき0.11.0向けに段階的に導入する`astarot-cli`（`native/graph-cli`）とライブ操作サービス（`native/core`の`controller::live`）の予定契約を定める。オフラインのファイルモード、OSネイティブIPCによるオプトインのライブモード、権限、安全境界、Schema 3編集、JSONエンベロープ、終了コード、日英対応、実験版`astarot-graph`からの移行を扱う。
 
 ## モードと配布
@@ -198,6 +203,17 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 - **ライブモード（`--mode live`）**: OSネイティブIPCで実行中のASTAROTへ接続する。ライブモードからファイルモードへ自動で切り替えることはしない。
 
 `astarot-cli`はWindowsアーカイブ・インストーラー（`astarot-cli.exe`）、Linux `tar.gz`・`deb`・`rpm`（`/opt/astarot/astarot-cli`）、Linux AppImage（`AppDir/usr/bin/astarot-cli`）にアプリ本体と同梱する。AppImageでは`AppRun`がGUI起動前の段階で先頭の`--cli`だけを取り除き、残りの引数、作業ディレクトリ、標準入出力、標準エラー、終了コードを保ったまま`astarot-cli`へ転送する。先頭に`--cli`がない場合は従来どおりGUIを起動する。
+
+## 同じPCで使えるMCPツール
+
+ASTAROTでライブ操作を有効にします。同じPCのMCPクライアントから `astarot-cli --mode live live mcp` を起動するように設定します。`--json` は付けません。MCPクライアントが子プロセスの標準入出力を使って通信します。ASTAROTの常駐ノードとして登録すると、アプリが標準入出力を使うため通信できません。
+
+アダプターはMCPの `2025-11-25` 版に対応します。`initialize` と `notifications/initialized` のあとに `tools/list` で一覧を取得し、`tools/call` で呼び出します。どちらのツールも引数は不要です。
+
+- `astarot_pipeline_activity` は各機能が動作中かどうかを返します。
+- `astarot_pipeline_readiness` は各機能が起動前に確認できる条件を満たすかどうかを返します。実際に起動できるとは限りません。
+
+呼び出すたびに[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md)に従い、同じPCのアプリに `Status` を1回要求します。どちらも `tts`、`rvc`、`asrMic`、`asrListening`、`translation` の真偽値だけを構造化データとJSON文字列で返します。ワークフロー名、機器の詳細、起動できない理由は渡しません。アプリが応答できない場合や値が1つでも欠けている場合は `isError: true` を返します。ネットワークからの接続は受け付けません。ファイルモードにも切り替えません。
 
 ## 恒久禁止
 

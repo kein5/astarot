@@ -477,3 +477,102 @@ fn stage3_start_mute_unmute_and_watch_streaming() {
 
     backend.kill_and_wait(Duration::from_secs(3));
 }
+
+fn mcp_session(dir: &Path, calls: &str) -> Vec<Value> {
+    let input = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-11-25","capabilities":{{}},"clientInfo":{{"name":"test","version":"1"}}}}}}
+{{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{calls}
+"#
+    );
+    let out = cli_stdin(dir, &["--mode", "live", "live", "mcp"], input.as_bytes());
+    assert!(out.status.success(), "{out:?}");
+    let replies: Vec<Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(replies[0]["result"]["capabilities"], json!({"tools":{}}));
+    replies
+}
+
+#[test]
+fn mcp_only_returns_pipeline_flags_over_live_ipc() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = start_live_backend(dir.path());
+    let core = backend.core();
+    core.live().enable_for_launch(core.config());
+    let host = LiveIpcHost::new(Arc::clone(core), "0.11.0-test");
+    assert!(host.sync().unwrap());
+    let status = parse_json(&cli(
+        dir.path(),
+        &["--mode", "live", "--json", "live", "status"],
+    ));
+    let replies = mcp_session(
+        dir.path(),
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"astarot_pipeline_activity","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"astarot_pipeline_readiness"}}"#,
+    );
+    assert_eq!(replies.len(), 4);
+    let tools = replies[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0]["name"], "astarot_pipeline_activity");
+    assert_eq!(tools[1]["name"], "astarot_pipeline_readiness");
+    assert!(
+        tools
+            .iter()
+            .all(|t| t["annotations"]["readOnlyHint"] == true)
+    );
+    assert_eq!(replies[2]["id"], "a");
+    let data = &status["data"];
+    for (reply, ready) in [(&replies[2], false), (&replies[3], true)] {
+        let flags = &reply["result"]["structuredContent"];
+        assert_eq!(flags.as_object().unwrap().len(), 5);
+        for (key, active, feature) in [
+            ("tts", "tts", "tts"),
+            ("rvc", "rvc", "rvc"),
+            ("translation", "translation", "translation"),
+            ("asrMic", "mic", "transcription_send"),
+            ("asrListening", "listening", "transcription_receive"),
+        ] {
+            assert!(flags[key].is_boolean());
+            assert_eq!(
+                &flags[key],
+                if ready {
+                    &data["featureReadiness"][feature]["ready"]
+                } else {
+                    &data["features"][active]
+                }
+            );
+        }
+        assert_eq!(
+            reply["result"],
+            json!({"structuredContent":flags,"content":[{"type":"text","text":flags.to_string()}]})
+        );
+    }
+    host.stop();
+    backend.kill_and_wait(Duration::from_secs(3));
+}
+
+#[test]
+fn mcp_rejects_other_operations_and_reports_offline_without_file_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let replies = mcp_session(
+        dir.path(),
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"start_mic"}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"astarot_pipeline_activity","arguments":{"request":"send"}}}
+{"jsonrpc":"2.0","id":4,"method":"live/start"}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"astarot_pipeline_activity"}}"#,
+    );
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[1]["error"]["code"], -32602);
+    assert_eq!(replies[2]["error"]["code"], -32602);
+    assert_eq!(replies[3]["error"]["code"], -32601);
+    assert_eq!(
+        replies[4]["result"],
+        json!({"isError":true,"content":[{"type":"text","text":"ASTAROT status unavailable"}]})
+    );
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
