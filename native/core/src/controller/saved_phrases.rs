@@ -241,7 +241,7 @@ impl Core {
             Some(Err(error)) => return refused(409, error.code()),
             None => return refused(409, MISSING.as_str()),
         };
-        match voice.play_saved_phrase(clip, generation) {
+        match voice.play_chat_clip(clip, astarot_tts::scheduler::ClipOrigin::Recording, generation) {
             Ok(()) => {
                 // The user speaks: proxy conversation yields, as it does to typed text (#1563). Only
                 // once the audio is queued: a press that plays nothing says nothing for the user.

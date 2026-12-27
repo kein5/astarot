@@ -2363,11 +2363,11 @@ impl Voice {
         self.saved_phrases.lock().unwrap().remove(id);
     }
 
-    /// Plays a saved phrase's audio alone (#1746), as typed chat would be read aloud: refused
+    /// Plays a saved recording or plugin speech as typed chat would be read aloud: refused
     /// while the voice is muted (`saved_phrase_audio_muted`) and while speech is off or does not
     /// read chat (`saved_phrase_audio_speech_off`), and not queued when speech was stopped since
     /// `generation`, the request's admission (`saved_phrase_audio_stopped`).
-    pub(crate) fn play_saved_phrase(&self, clip: astarot_tts::Clip, generation: u64) -> Result<(), &'static str> {
+    pub(crate) fn play_chat_clip(&self, clip: astarot_tts::Clip, origin: astarot_tts::scheduler::ClipOrigin, generation: u64) -> Result<(), &'static str> {
         let status = self.bus.status();
         if status.tts_generation != generation {
             return Err(UiErrorCode::SavedPhraseAudioStopped.as_str());
@@ -2380,7 +2380,7 @@ impl Voice {
         }
         let id = format!("saved-phrase-{}", super::saved_phrases::random_hex());
         let event = astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, "");
-        if self.bus.publish_clip(event, Arc::new(clip), Some(generation)) {
+        if self.bus.publish_clip_from(event, Arc::new(clip), origin, Some(generation)) {
             return Ok(());
         }
         // Refused after the checks above: a Stop speech came between (the generation moved on), or

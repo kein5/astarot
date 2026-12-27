@@ -405,16 +405,21 @@ impl GraphNode {
         self.settings.get("enabled").and_then(Value::as_bool)
     }
 
+    fn consent_version(&self) -> u64 {
+        // Version 2 also covers sending workflow phrases from the avatar menu.
+        if self.kind == "core.avatar_link" { 2 } else { 1 }
+    }
+
     pub fn consent_confirmed(&self) -> bool {
         self.settings.get("consentConfirmed").and_then(Value::as_bool) == Some(true)
-            && self.settings.get("consentVersion").and_then(Value::as_u64) == Some(1)
+            && self.settings.get("consentVersion").and_then(Value::as_u64) == Some(self.consent_version())
             && self.kind != "core.plugin"
     }
 
     /// Only the confirmation dialog issues this record. A switch is not consent.
     pub fn confirm_consent(&mut self) {
         if matches!(self.kind.as_str(), "core.chatbox" | "core.talk_ai" | "core.avatar_link") {
-            self.settings.insert("consentVersion".into(), json!(1));
+            self.settings.insert("consentVersion".into(), json!(self.consent_version()));
             self.settings.insert("consentConfirmed".into(), json!(true));
         }
     }
@@ -2270,16 +2275,20 @@ impl FreeGraph {
         let mut unknown = Vec::new();
         let mut seen = BTreeSet::new();
         let mut by_id: HashMap<&str, &GraphNode> = HashMap::new();
+        let mut avatar_list = None;
         for node in &self.nodes {
             if !is_known_kind(&node.kind) {
                 unknown.push(node.kind.clone());
                 continue;
             }
-            if node.kind == "core.avatar_link" && let Some(list) = node.settings.get("phrases")
-                && !list.as_array().is_some_and(|items| items.len() <= 32 && items.iter().all(Value::is_string)
-                    && items == self.avatar_phrases())
-            {
-                return Err(GraphValidationError::Invalid("invalid avatar phrases".into()));
+            if node.kind == "core.avatar_link" {
+                // Absence is part of the comparison, even when the first node has no list.
+                let list = node.settings.get("phrases");
+                if *avatar_list.get_or_insert(list) != list
+                    || list.is_some_and(|value| !value.as_array().is_some_and(|items| items.len() <= 32 && items.iter().all(Value::is_string)))
+                {
+                    return Err(GraphValidationError::Invalid("invalid avatar phrases".into()));
+                }
             }
             if node.id.is_empty() || !seen.insert(node.id.as_str()) {
                 return Err(GraphValidationError::Invalid("duplicate or empty node id".into()));
@@ -2629,6 +2638,21 @@ mod tests {
         assert!(g.sends_to_trimasel("chat"));
         assert!(!g.sends_to_trimasel("speaker"));
         assert!(g.validate().is_ok());
+    }
+
+    #[test]
+    fn avatar_phrase_lists_must_be_present_on_all_nodes_or_none() {
+        let mut graph = FreeGraph::default();
+        for _ in 0..2 { graph.add_node("core.avatar_link", [0, 0]).unwrap(); }
+        assert!(graph.validate().is_ok());
+        graph.nodes[0].settings.insert("phrases".into(), json!(["one"]));
+        assert!(graph.validate().is_err());
+        graph.nodes.reverse();
+        assert!(graph.validate().is_err());
+        graph.set_avatar_phrase(1, "one".into());
+        assert!(graph.validate().is_ok());
+        graph.nodes[0].settings.insert("phrases".into(), json!(["other"]));
+        assert!(graph.validate().is_err());
     }
 
     #[test]

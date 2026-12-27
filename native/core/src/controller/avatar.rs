@@ -213,6 +213,37 @@ fn destination_of(ip: String, port: Value) -> (String, Value) {
     (ip, port)
 }
 
+/// A boolean's transitions alternate. Count them instead of allocating a queue on
+/// the audio thread, even if the OSC destination is temporarily unavailable.
+#[derive(Default)]
+struct Playback {
+    playing: bool,
+    pending: usize,
+}
+
+impl Playback {
+    fn change(&mut self, playing: bool) {
+        if self.playing != playing {
+            self.playing = playing;
+            self.pending += 1;
+        }
+    }
+
+    fn next(&self) -> bool {
+        if self.pending > 0 && self.pending % 2 == 0 { !self.playing } else { self.playing }
+    }
+
+    /// Advance only after the avatar has the requested value. A failed send
+    /// leaves the oldest transition in place for the next tick.
+    fn acknowledge(&mut self, sent: Option<&OscArg>) -> bool {
+        if self.pending == 0 || sent != Some(&OscArg::Bool(self.next())) {
+            return false;
+        }
+        self.pending -= 1;
+        self.pending > 0
+    }
+}
+
 /// What the link keeps between looks.
 #[derive(Default)]
 struct LinkState {
@@ -221,7 +252,7 @@ struct LinkState {
     node: bool,
     heartbeat: Option<(Instant, i32)>,
     phrase: i32,
-    tts: bool,
+    tts: Playback,
     /// What the avatar was last sent, by parameter name.
     sent: HashMap<String, OscArg>,
     /// What the avatar's toggles last said, by parameter name, while the controls work.
@@ -281,6 +312,7 @@ impl AvatarLink {
         let mut state = self.state();
         state.blocked = !allowed;
         state.node = node;
+        state.tts.pending = 0;
         state.phrase = 0;
         if !allowed {
             state.heard.clear();
@@ -325,7 +357,7 @@ impl Core {
 
 impl AvatarLink {
     fn playback(&self, playing: bool) {
-        self.state().tts = playing;
+        self.state().tts.change(playing);
         if let Some(watch) = self.watch.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             watch.stop.1.notify_one();
         }
@@ -349,6 +381,7 @@ impl AvatarLink {
                 state.sent.clear();
                 state.heard.clear();
                 state.phrase = 0;
+                state.tts.pending = 0;
                 state.avatars += 1;
             }
             core.emit_core_plugin_event("vrchat.avatar_change", json!({}));
@@ -396,10 +429,11 @@ impl AvatarLink {
     /// under the state's lock and sent without it: a send waits while the OSC handler changes its
     /// destination, and that change waits for VRChat's receive thread, which may be waiting for
     /// this lock to hear a toggle (`hear`).
-    fn look(&self, core: &Core) {
+    /// Returns true when another playback transition is ready to send immediately.
+    fn look(&self, core: &Core) -> bool {
         let _sending = self.sending.lock().unwrap_or_else(|e| e.into_inner());
         let settings = self.settings(core);
-        let Some(adapters) = core.adapters() else { return };
+        let Some(adapters) = core.adapters() else { return false };
         let (active, rvc) = core.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = core.config().read(keys::ENABLE_TRANSLATION);
         let proxy = core.talk_proxy_active();
@@ -409,6 +443,7 @@ impl AvatarLink {
             // A new destination has none of the values: every one goes again.
             if state.destination.as_ref() != Some(&destination) {
                 state.sent.clear();
+                if state.destination.is_some() { state.tts.pending = 0; }
                 state.destination = Some(destination.clone());
             }
             if !active {
@@ -429,14 +464,13 @@ impl AvatarLink {
                 state.sent.remove(ALIVE);
             }
             if state.node && settings.enabled && settings.parameters.state && settings.available(TTS) {
-                wanted.push((TTS.into(), OscArg::Bool(state.tts)));
+                wanted.push((TTS.into(), OscArg::Bool(state.tts.next())));
+            } else {
+                state.tts.pending = 0;
             }
             let sends = plan(&state.sent, &wanted);
             (state.avatars, wanted, sends)
         };
-        if sends.is_empty() {
-            return;
-        }
         let delivered: Vec<(String, OscArg)> =
             sends.into_iter().filter(|(name, value)| adapters.send_avatar_parameter(name, value.clone())).collect();
         let mut state = self.state();
@@ -444,7 +478,7 @@ impl AvatarLink {
         // destination is seen by the next look, which sends everything there. A send that failed
         // is not recorded, so the next look tries it again.
         if state.avatars != avatars {
-            return;
+            return false;
         }
         for (name, value) in delivered {
             if wanted.iter().any(|(wanted, _)| *wanted == name) {
@@ -453,6 +487,8 @@ impl AvatarLink {
                 state.sent.remove(&name);
             }
         }
+        let LinkState { tts, sent, .. } = &mut *state;
+        tts.acknowledge(sent.get(TTS))
     }
 
     /// Starts the link: it hears VRChat through the adapters and looks at the app's state. Once
@@ -472,7 +508,7 @@ impl AvatarLink {
                     return;
                 }
                 let Some(adapters) = core.adapters() else { return };
-                adapters.avatar.look(&core);
+                if adapters.avatar.look(&core) { continue; }
                 let wait = if adapters.avatar.settings(&core).enabled { TICK } else { IDLE_TICK };
                 drop(core);
                 let stopped = stopping.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -510,6 +546,7 @@ impl AvatarLink {
             if !current() { return; }
             state.blocked = true;
             state.node = false;
+            state.tts.pending = 0;
             state.phrase = 0;
             if state.heartbeat.take().is_some() { state.sent.remove(ALIVE); }
             state.heard.clear();
@@ -548,6 +585,26 @@ mod tests {
         assert_ne!(destination_of("127.0.0.1".into(), port.clone()), destination_of("127.0.0.2".into(), port.clone()));
         assert_ne!(destination_of("::1".into(), port.clone()), destination_of("::1".into(), json!(9001)));
         assert_eq!(destination_of("fe80::1%eth0".into(), port).0, "fe80::1%eth0", "a scope is kept as it was written");
+    }
+
+    #[test]
+    fn playback_keeps_both_edges_of_short_speech_until_sent_in_order() {
+        let mut playback = Playback::default();
+        let mut sent = HashMap::from([(TTS.to_owned(), OscArg::Bool(false))]);
+        // Both clips finish before the watcher runs. Repeated end callbacks are harmless.
+        for value in [true, false, false, true, false] {
+            playback.change(value);
+        }
+        assert!(!playback.acknowledge(sent.get(TTS)), "a failed start must be retried");
+        for (index, expected) in [true, false, true, false].into_iter().enumerate() {
+            let wanted = [(TTS.to_owned(), OscArg::Bool(playback.next()))];
+            let sends = plan(&sent, &wanted);
+            assert_eq!(sends, [(TTS.to_owned(), OscArg::Bool(expected))]);
+            sent.extend(sends);
+            assert_eq!(playback.acknowledge(sent.get(TTS)), index < 3);
+        }
+        assert!(!playback.next());
+        assert_eq!(playback.pending, 0);
     }
 
     #[test]

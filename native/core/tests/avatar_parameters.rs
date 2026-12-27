@@ -321,6 +321,28 @@ fn a_toggle_of_the_avatar_sets_its_switch_to_its_value() {
 }
 
 #[test]
+fn avatar_link_requires_consent_again_for_menu_phrases() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let core = run.ui.backend.core();
+    let mut draft = core.default_project().duplicate("Old consent".into());
+    let id = draft.graph.add_node("core.avatar_link", [40, 50]).unwrap();
+    let node = draft.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+    node.settings.insert("consentConfirmed".into(), json!(true));
+    node.settings.insert("consentVersion".into(), json!(1));
+    node.settings.insert("enabled".into(), json!(true));
+    assert!(!node.consent_confirmed());
+    let mut saved = core.save_project(draft).unwrap();
+    assert!(!saved.graph.node_is_enabled_in_graph(&id));
+    assert!(saved.graph.set_node_enabled(&id, true).is_err());
+    let node = saved.graph.nodes.iter_mut().find(|n| n.id == id).unwrap();
+    node.confirm_consent();
+    assert_eq!(node.settings["consentVersion"], 2);
+    saved.graph.set_node_enabled(&id, true).unwrap();
+    assert!(core.save_project(saved).unwrap().graph.node_is_enabled_in_graph(&id));
+    run.ui.stop();
+}
+
+#[test]
 fn an_applied_avatar_node_limits_both_directions_and_resumes_after_stop() {
     let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
     let ui = &run.ui;

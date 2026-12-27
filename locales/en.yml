@@ -5132,7 +5132,7 @@ node_graph:
         avatar_phrases: "Workflow phrases"
         avatar_phrase: "Phrase {{number}}"
         consent_avatar_send: "ASTAROT can send app status to the OSC destination. Other players may see it on my avatar."
-        consent_avatar_control: "My avatar menu can change switches and languages and send phrases through this workflow as typed text."
+        consent_avatar_control: "My avatar menu can change switches and languages. Selecting a phrase sends it as typed text through the active workflow."
         kind_plugin: "Plugin"
         kind_virtual_mic: "Virtual microphone"
         kind_text_input: "Text input"

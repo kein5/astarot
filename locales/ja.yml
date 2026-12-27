@@ -5118,7 +5118,7 @@ node_graph:
         avatar_phrases: "このワークフローの定型文"
         avatar_phrase: "定型文 {{number}}"
         consent_avatar_send: "アプリの状態をOSCの送信先に送ります。アバターの表示はほかの人にも見えます。"
-        consent_avatar_control: "アバターのメニューからスイッチや言語を変えたり、このワークフローに定型文をテキストとして入力したりできます。"
+        consent_avatar_control: "アバターのメニューでスイッチや言語を変更できます。定型文を選ぶと、実行中のワークフローにテキスト入力として送ります。"
         kind_plugin: "プラグイン"
         kind_virtual_mic: "仮想マイク"
         kind_text_input: "テキスト入力"
