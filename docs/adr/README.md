@@ -162,6 +162,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-035: Support consent-gated external plugin catalogs and a signed static official plugin registry with revocation handling](adr-035-plugin-external-catalogs-and-official-registry.md) — Revises ADR-023 decision 1 to allow user-added HTTPS external catalogs (with SSRF blocking and dual-host disclosure) and a dedicated-key signed static official registry (`kein5/astarot-plugin-registry`) with opt-in startup update/revocation checks, automatic permission invalidation on `revoked` without deleting files, a 14-day third-party CI waiting gate, and a curated official-only launch in 0.11.0.
 
+[ADR-042: Add ChatGPT Plan via Sign in with ChatGPT as a turn-based Talk AI provider sharing OS credentials with separate per-feature consent](adr-042-talk-ai-chatgpt-plan.md) — Adds ChatGPT Plan via Sign in with ChatGPT as the fourth Talk AI provider using a turn-based cascade (local speech recognition, Responses API over SSE, existing speech synthesis), sharing the OS credential store slot with translation SIWC while separating per-feature consent, restricting screen sharing to explicit single-shot capture, stopping without paid API fallback on quota limits (HTTP 429) with a usage link and explicit reset control, and offering an optional Talk AI model override that falls back to the translation model when empty.
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -242,6 +244,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [039](adr-039-plugin-screen-region.md) | Send only a consented window region | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [040](adr-040-plugin-audio-ai.md) | Limit audio AI plugins to the user's microphone | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [041](adr-041-trimasel.md) | Send text to TRIMASEL for review over local IPC | 2026-12-27 | 採用 | 一部 | 有効 | Rust の中核 |
+| [042](adr-042-talk-ai-chatgpt-plan.md) | Add ChatGPT Plan via Sign in with ChatGPT as a turn-based Talk AI provider sharing OS credentials with separate per-feature consent | 2026-12-28 | 採用 | 実装済み | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -397,6 +400,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-034: 能力別の登録時同意のもとで常駐プラグイン・受信側扱いの入力ノード・イベントポート・安全な画面アクションを解禁する](adr-034-resident-plugins-inputs-events-and-actions.md) — 既存の v1・v2 単発プラグインとの互換を保ったままオプトインの常駐プロトコルを導入し、多層汚染防止付きの受信側入力ノード、`Event` ポート、UI・中核双方での能力別登録同意、コントロールパネル・システムトレイ・VR オーバーレイメニュー向けの安全な宣言アクション（Issue #2793）を定めます。
 
 [ADR-035: 同意付きの外部プラグインカタログと失効処理を備えた署名付き静的公式プラグインレジストリを導入する](adr-035-plugin-external-catalogs-and-official-registry.md) — ADR-023の決定1を改訂し、SSRF遮断と両ホスト明示を備えた利用者追加のHTTPS外部カタログ（段階6b）と、専用minisign鍵で署名する静的公式レジストリ（`kein5/astarot-plugin-registry`、段階6c）を導入します。オプトインの更新通知と失効確認、`revoked`時の許可自動無効化（ファイル保持）、サードパーティ向けの14日待機CIゲート、0.11.0公開時の公式厳選運用を定めます。
+
+[ADR-042: Sign in with ChatGPTによるChatGPTプランをOS認証情報共有と機能別同意のターン制おしゃべりAI接続先として追加する](adr-042-talk-ai-chatgpt-plan.md)は、Sign in with ChatGPT による ChatGPT プランを第 4 のおしゃべりAI接続先として追加する判断です。OS 認証情報ストアの資格情報は翻訳 SIWC と共有しつつ同意を機能ごとに分け、ローカル音声認識・Responses API（SSE）・既存読み上げのターン制構成、明示操作ごとの画面 1 枚送信、上限到達（HTTP 429）時の課金経路非フォールバック停止と利用状況リンク・明示解除ボタン、空欄時に翻訳側へ寄せる専用モデル設定を定めます。
 
 ## 配置の移行（2026-11-18）
 
