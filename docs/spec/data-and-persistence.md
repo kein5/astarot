@@ -143,6 +143,8 @@ A dictionary of more than 100 user entries saved by this version is refused by a
 
 #### Exporting to and importing from a file
 
+> **0.8.x screens.** The current app has no screen for exporting the dictionary to a file or importing it from one. The file format and the behavior of the core described below still apply.
+
 Below the dictionary list, the dictionary can be exported to a file and imported from a file (#792). This replaced the field for adding several terms at once and "Copy terms".
 
 - The file is a copy of the dictionary in use. Its format is the same as the data file of built-in terms: one entry per line as `written=reading,reading`, and lines starting with `#` are comments. Built-in terms that were taken out are not written.
@@ -837,6 +839,8 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 - 変更は、字幕のフォームのほかの選択と同じく、すぐに保存する（#1111）。
 
 #### ファイルへの書き出しと読み込み
+
+> **0.8.xの画面の記述。** いまのアプリには辞書をファイルに書き出したり、ファイルから読み込んだりする画面がない。以下に示すファイルの形式と中核の動作は現在も同じである。
 
 辞書の一覧の下で、辞書をファイルに書き出し、ファイルから読み込める（#792）。まとめて追加する欄と「用語をコピー」は、これに置き換えた。
 
