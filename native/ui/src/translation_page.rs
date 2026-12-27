@@ -562,16 +562,14 @@ impl TranslationPage {
         let names = self.catalog_names();
         let mut options: Vec<(String, String)> = Vec::new();
         for weight in BUILT_IN {
-            if weight.id == saved || on_pc.get(weight.id).and_then(Value::as_bool) == Some(true) {
+            if weight.id == saved || on_pc.is_available(weight.id) {
                 options.push((weight.id.to_owned(), weight.name.to_owned()));
             }
         }
-        if let Some(on_pc) = on_pc.as_object() {
-            for (weight, there) in on_pc {
-                if weight.contains(':') && (there.as_bool() == Some(true) || *weight == saved) {
-                    let name = names.get(weight).cloned().unwrap_or_else(|| weight.split_once(':').map_or(weight.clone(), |(_, id)| id.to_owned()));
-                    options.push((weight.clone(), name));
-                }
+        for (weight, there) in on_pc.iter() {
+            if weight.contains(':') && (there || weight == saved) {
+                let name = names.get(weight).cloned().unwrap_or_else(|| weight.split_once(':').map_or(weight.to_owned(), |(_, id)| id.to_owned()));
+                options.push((weight.to_owned(), name));
             }
         }
         if !options.iter().any(|(id, _)| *id == saved) {

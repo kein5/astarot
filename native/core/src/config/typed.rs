@@ -40,7 +40,7 @@
 
 use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
-    AuthKeys, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, MessageFormat, RouteSwitches, TabEngines,
+    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
@@ -358,7 +358,7 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageFormat, ProxyOptions,
+                AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, LegacyModelConsents, MessageFormat, ModelLanguages, ProxyOptions,
                 RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
@@ -725,7 +725,7 @@ groups! {
         /// What the budget line leaves from each memory's size, in GiB (#1925).
         resource_budget_deduction_gib: i64 = RESOURCE_BUDGET_DEDUCTION_GIB,
         /// The consents to the downloads of the models of earlier versions, by model.
-        legacy_model_download_consents: Value = LEGACY_MODEL_DOWNLOAD_CONSENTS,
+        legacy_model_download_consents: LegacyModelConsents = LEGACY_MODEL_DOWNLOAD_CONSENTS,
         virtual_mic_notice_pending: bool = VIRTUAL_MIC_NOTICE_PENDING,
         /// The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8).
         managed_route_rename_notice_pending: bool = MANAGED_ROUTE_RENAME_NOTICE_PENDING,
@@ -768,9 +768,9 @@ groups! {
     /// are usable.
     Live OfferedChoices, fn offered {
         /// Which built-in weights are downloaded.
-        weight_types: Value = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT,
-        translation_engines: Value = SELECTABLE_TRANSLATION_ENGINE_STATUS,
-        transcription_engines: Value = SELECTABLE_TRANSCRIPTION_ENGINE_STATUS,
+        weight_types: AvailabilityMap = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT,
+        translation_engines: AvailabilityMap = SELECTABLE_TRANSLATION_ENGINE_STATUS,
+        transcription_engines: AvailabilityMap = SELECTABLE_TRANSCRIPTION_ENGINE_STATUS,
         plamo_models: Vec<Value> = SELECTABLE_PLAMO_MODEL_LIST,
         gemini_models: Vec<Value> = SELECTABLE_GEMINI_MODEL_LIST,
         openai_models: Vec<Value> = SELECTABLE_OPENAI_MODEL_LIST,
@@ -785,7 +785,7 @@ groups! {
         custom_whisper_models: Vec<Value> = SELECTABLE_CUSTOM_WHISPER_MODEL_LIST,
         deepgram_models: Vec<Value> = SELECTABLE_DEEPGRAM_MODEL_LIST,
         /// The languages of each Deepgram model.
-        deepgram_model_languages: Value = DEEPGRAM_MODEL_LANGUAGES,
+        deepgram_model_languages: ModelLanguages = DEEPGRAM_MODEL_LANGUAGES,
     }
 
     /// What the core fills in for the run.
@@ -1115,6 +1115,37 @@ mod tests {
         let mut env = environment();
         env.state_dir = dir.to_path_buf();
         Config::open_with(env, crate::config::secrets::MemoryStore::new())
+    }
+
+    #[test]
+    fn typed_legacy_consents_and_offered_maps_preserve_bytes_and_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for consents in [json!({}), json!({ "whisper_base": "2025-01-01", "ct2_small": "2025-02-02" })] {
+            config.write_json(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS, consents.clone()).unwrap();
+            config.save_now();
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS);
+            assert_eq!(typed.to_stored().to_string(), consents.to_string());
+            config.write(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
+        let status = json!({ "DeepL_API": true, "CTranslate2": false });
+        assert!(AvailabilityMap::holds(&status));
+        assert!(!AvailabilityMap::holds(&json!({ "DeepL_API": "yes" })));
+        let parsed = AvailabilityMap::from_stored(&status);
+        assert!(parsed.is_available("DeepL_API"));
+        assert!(!parsed.is_available("CTranslate2"));
+        assert_eq!(parsed.to_stored().to_string(), status.to_string());
+
+        let langs = json!({ "nova-3": ["ja", "en"], "nova-2": ["en"] });
+        assert!(ModelLanguages::holds(&langs));
+        assert!(!ModelLanguages::holds(&json!({ "nova-3": [1] })));
+        let parsed_langs = ModelLanguages::from_stored(&langs);
+        assert_eq!(parsed_langs.get("nova-3"), Some(&["ja".to_owned(), "en".to_owned()][..]));
+        assert_eq!(parsed_langs.to_stored().to_string(), langs.to_string());
+        config.close();
     }
 
     #[test]

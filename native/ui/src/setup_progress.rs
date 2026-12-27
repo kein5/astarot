@@ -662,7 +662,7 @@ impl SetupMonitor {
         SetupInputs {
             readiness: self.readiness.clone(),
             recognition_coming: [false; 2],
-            no_engine_usable: config.offered().transcription_engines.as_object().is_some_and(|engines| engines.values().all(|usable| usable != true)),
+            no_engine_usable: config.offered().transcription_engines.iter().all(|(_, usable)| !usable),
             focus: focus_of(picked.as_deref()),
             environment,
             mic: found.mic.clone(),

@@ -1091,7 +1091,7 @@ impl TranscriptionPage {
     #[allow(clippy::too_many_arguments)]
     fn show_engine(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, engine: Option<&str>) {
         let usable = config.offered().transcription_engines;
-        let can_use = |id: &str| usable.get(id).and_then(Value::as_bool) == Some(true);
+        let can_use = |id: &str| usable.is_available(id);
         let saved = engine.unwrap_or_default().to_owned();
         let mut options: Vec<(String, String)> = Vec::new();
         if saved.is_empty() {
