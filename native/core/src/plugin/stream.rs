@@ -164,6 +164,7 @@ pub(crate) struct Session {
     host: super::Host,
     virtual_mic: bool,
     started: std::time::Instant,
+    namespace: String,
     recognition: std::sync::OnceLock<mpsc::SyncSender<(std::time::Instant, Vec<u8>)>>,
     busy: std::sync::Mutex<()>,
     missed: std::sync::atomic::AtomicBool,
@@ -222,7 +223,7 @@ impl Core {
         let (child, mut tx, mut rx) =
             text_runner::spawn_program(exe, root, None, !start.network && !start.gpu)?;
         let token = Arc::new(());
-        let mut running = Running {
+        let running = Running {
             session: std::sync::Weak::new(),
             kind: route.kind.clone(),
             installation: entry.installation.clone(),
@@ -238,7 +239,12 @@ impl Core {
                 }
             })
             .map_err(|_| Fault::Exit)?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let session = Arc::new(Session {
+            namespace: format!(
+                "media-{}",
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ),
             virtual_mic: route.virtual_mic,
             started: std::time::Instant::now(),
             recognition: Default::default(),
@@ -251,7 +257,6 @@ impl Core {
             kind: route.kind,
             indicator: start.indicator,
         });
-        running.session = Arc::downgrade(&session);
         state.media_armed.insert(session.kind.clone());
         state.media.insert(session.key.clone(), running);
         drop(state);
@@ -259,6 +264,14 @@ impl Core {
         session.exchange(Duration::from_secs(2), move |tx, _| {
             packet(tx, &route.setup)
         })?;
+        // Reserve the slot before setup, but keep producers out until setup is flushed.
+        let mut state = self.plugins.lock_state();
+        let running = state
+            .media
+            .get_mut(&session.key)
+            .filter(|r| Arc::ptr_eq(&r.token, &session.token))
+            .ok_or(Fault::Stopped)?;
+        running.session = Arc::downgrade(&session);
         Ok(session)
     }
 }

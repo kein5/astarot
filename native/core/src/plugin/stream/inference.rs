@@ -16,15 +16,17 @@ fn transcript(mut rx: impl Read) -> io::Result<(&'static str, String)> {
 
 impl Session {
     pub(super) fn recognize(self: &Arc<Self>, core: &Arc<Core>) -> Result<(), Fault> {
-        let (tx, rx) = mpsc::sync_channel::<(Instant, Vec<u8>)>(4);
+        // A single 200 ms RVC block can supply ten parts in one burst.
+        let (tx, rx) = mpsc::sync_channel::<(Instant, Vec<u8>)>(10);
         self.recognition.set(tx).map_err(|_| Fault::Busy)?;
         let owner = Arc::downgrade(core);
         let weak = Arc::downgrade(self);
-        let namespace = self.key.1.clone();
+        let namespace = self.namespace.clone();
         std::thread::Builder::new()
             .name("plugin-recognition".into())
             .spawn(move || {
                 let mut revision = 0;
+                let mut item = 0;
                 while let Ok((stamp, bytes)) = rx.recv() {
                     let Some(session) = weak.upgrade() else { break };
                     let current = || {
@@ -33,7 +35,7 @@ impl Session {
                                 .upgrade()
                                 .is_some_and(|c| c.voice().is_some_and(|v| !v.muted()))
                     };
-                    if !current() || stamp.elapsed() > Duration::from_millis(100) {
+                    if !current() || stamp.elapsed() > Duration::from_millis(400) {
                         session.stop();
                         break;
                     }
@@ -51,7 +53,10 @@ impl Session {
                     }
                     let Some(core) = owner.upgrade() else { break };
                     revision += 1;
-                    session.caption(&core, text, revision, state);
+                    session.caption(&core, text, revision, state, item);
+                    if state == "final" {
+                        item += 1;
+                    }
                 }
                 if let Some(core) = owner.upgrade() {
                     core.discard_overlay_captions("plugin", &namespace);

@@ -124,14 +124,14 @@ impl Capture {
                     }
                     let Some(core) = weak.upgrade() else { break };
                     revision += 1;
-                    session.caption(&core, text, revision, "partial");
+                    session.caption(&core, text, revision, "partial", 0);
                     drop(core);
                     std::thread::sleep(Duration::from_millis(500));
                 }
                 self.window.close();
                 session.stop();
                 if let Some(core) = weak.upgrade() {
-                    core.discard_overlay_captions("plugin", &session.key.1);
+                    core.discard_overlay_captions("plugin", &session.namespace);
                 }
             })
             .map_err(|_| Fault::Exit)?;
@@ -139,11 +139,18 @@ impl Capture {
     }
 }
 impl Session {
-    pub(super) fn caption(&self, core: &Core, text: String, revision: u64, state: &str) {
+    pub(super) fn caption(&self, core: &Core, text: String, revision: u64, state: &str, item: u64) {
         if !self.active() || text.is_empty() {
             return;
         }
-        core.show_plugin_caption(&self.key.1, text, state, revision, &|| self.active());
+        core.show_plugin_caption(
+            &self.namespace,
+            &item.to_string(),
+            text,
+            state,
+            revision,
+            &|| self.active(),
+        );
     }
 }
 
