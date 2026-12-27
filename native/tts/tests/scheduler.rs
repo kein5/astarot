@@ -1263,3 +1263,24 @@ fn a_phrase_is_made_into_speech_as_written_without_playing_it_and_its_voice_is_c
     assert_eq!(bus.can_synthesize("こんにちは", Some("Japanese")).unwrap_err().failure_code(), "speech_server_not_ready");
     close(&bus);
 }
+
+#[test]
+fn runaway_short_utterance_finishes_within_text_budget_and_next_mic_speech_plays() {
+    // #556: a short utterance whose server streams 20 s of runaway PCM is bounded to its 5 s text
+    // budget and completes cleanly, so the queued next microphone utterance plays without expiring.
+    let one_sec = [0x00u8, 0x10].repeat(8_000);
+    let server = PcmServer::start(ServerOptions {
+        rate: Some("8000".into()),
+        chunks: vec![one_sec; 20],
+        ..Default::default()
+    });
+    let sink = Sink::default();
+    let bus = bus(VoiceSettings { multilingual_url: server.url.clone(), ..speech_settings() }, &sink, |_| {});
+    assert!(bus.publish(mic_event("runaway", "Hello"), None, None));
+    assert!(bus.publish(mic_event("next", "World"), None, None));
+    until2(|| bus.status().completed == 2);
+    let status = bus.status();
+    assert_eq!((status.completed, status.errors, status.expired, status.dropped), (2, 0, 0, 0));
+    assert_eq!(sink.bytes().len(), 80_000 * 2, "each 5 s-bounded short utterance wrote exactly 80,000 bytes");
+    close(&bus);
+}
