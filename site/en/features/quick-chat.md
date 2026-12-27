@@ -95,7 +95,7 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. Stop and 
 | Next language preset and translator | Cycles through presets 1, 2 and 3 with their translators. This can change which service receives text. |
 | Stop mic input, listening, translation and speech | Also clears queued speech. Voice changer and chat reading keep running. |
 | Stop speech | Stops speech and clears the queue |
-| Stop all | Stops all running workflows, recognition, speech and downloads |
+| Stop all | Brings the confirmation to the front. Nothing stops until you confirm. |
 | Mute or unmute ASTAROT's audio output | Works like the speaker button in the bottom bar of the workflow editor |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the control panel |
 | End the Talk AI conversation | Ends an open Talk AI conversation (no hotkey starts one) |
