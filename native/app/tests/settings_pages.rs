@@ -3682,6 +3682,77 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
 }
 
 #[test]
+fn an_unsupported_preset_offers_a_review_without_consent_or_selection() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["REALTIME_ASR_SETTINGS"]["server"] = serde_json::json!("bundled"));
+    run.ready();
+    let before = run.read("realtime_asr_settings");
+    run.link.backend().core().config().update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = serde_json::json!("primary.gguf");
+        next
+    });
+    let mut stage = stage_on(&run, PageId::Transcription);
+    stage.frames_until("download inventory", |stage| {
+        let downloads = stage.app.transcription.downloads_mut();
+        !downloads.models().is_empty() && !downloads.is_busy()
+    });
+    stage.app.transcription.downloads_mut().set_for_test(
+        &serde_json::json!({"models":[
+            {"id":"primary","name":"Primary","target":"asr","speech":{"languages":["en"]}},
+            {"id":"qwen3-asr-test","name":"Qwen3-ASR","target":"asr","license":"Apache-2.0","total_bytes":123,"speech":{"languages":["en","ja"],"detects":true}}
+        ]}),
+        &serde_json::json!({"downloaded":{"primary":{"model":"primary.gguf"}}}),
+    );
+    stage.frames(2);
+    stage.tab_to(Role::Button, "Review download (Qwen3-ASR)");
+    stage.key(Key::Enter);
+    stage.frames_until("review opened", |stage| stage.app.transcription.downloads_mut().reviewed() == Some("qwen3-asr-test"));
+    assert!(!stage.app.transcription.downloads_mut().start_reviewed(&run.link, Instant::now()));
+    assert_eq!(run.read("realtime_asr_settings"), before);
+    assert!(!run.received().iter().any(|line| line.contains("start_model_download")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn choosing_and_clearing_a_fallback_by_keyboard_changes_only_that_input() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["REALTIME_ASR_SETTINGS"]["server"] = serde_json::json!("bundled"));
+    run.ready();
+    let before = run.read("realtime_asr_settings");
+    let mut stage = stage_on(&run, PageId::Transcription);
+    stage.frames_until("download inventory", |stage| {
+        let downloads = stage.app.transcription.downloads_mut();
+        !downloads.models().is_empty() && !downloads.is_busy()
+    });
+    stage.app.transcription.downloads_mut().set_for_test(
+        &serde_json::json!({"models":[
+            {"id":"other","name":"Other","target":"asr","speech":{"languages":["ja"]}},
+            {"id":"qwen3-asr-test","name":"Qwen3-ASR","target":"asr","speech":{"languages":["en","ja"],"detects":true}}
+        ]}),
+        &serde_json::json!({"downloaded":{"other":{"model":"one.gguf"},"qwen3-asr-test":{"model":"two.gguf"}}}),
+    );
+    for (input, setting, label) in [
+        ("mic", "transcription.mic_fallback", "Mic input fallback model"),
+        ("speaker", "transcription.listening_fallback", "Listening fallback model"),
+    ] {
+        assert!(stage.app.frame.open_setting(setting));
+        stage.frames_until("fallback selector focused", |stage| stage.focused() == Some((Role::ComboBox, label.into())));
+        assert_eq!(stage.node(Role::ComboBox, label).value(), Some("None"));
+        stage.key(Key::Down);
+        let mut expected = before.clone();
+        expected[input]["fallback_model"] = serde_json::json!("qwen3-asr-test");
+        stage.frames_until("only this input has a fallback", |stage| {
+            run.read("realtime_asr_settings") == expected && stage.node(Role::ComboBox, label).value() == Some("Qwen3-ASR")
+        });
+        stage.key(Key::Up);
+        stage.frames_until("cleared", |_| run.read("realtime_asr_settings") == before);
+    }
+    assert!(!run.received().iter().any(|line| line.contains("start_model_download")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
