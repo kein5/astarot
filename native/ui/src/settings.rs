@@ -3002,8 +3002,8 @@ impl SettingsApp {
             }
             self.served_bound = served;
         }
-        for (action, keys) in self.hotkeys_page.take_newly_unbound() {
-            self.notices.add(crate::notices::unbound_hotkey_notice(&action, &keys));
+        for failed in self.hotkeys_page.take_newly_unbound() {
+            self.notices.add(crate::notices::unbound_hotkey_notice(&failed));
         }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
@@ -3717,6 +3717,10 @@ impl SettingsApp {
             }
             AppCommand::SetMicInput(on) => self.set_mic_from_tray(on),
             AppCommand::StopAll => self.ask_stop_from_outside(),
+            AppCommand::HotkeyConflict { binding, conflicted } => {
+                self.hotkeys_page.keymap_changed(&self.config, binding, conflicted);
+                CommandEffect::None
+            }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
             AppCommand::LiveCli(cmd) => {
                 match cmd {

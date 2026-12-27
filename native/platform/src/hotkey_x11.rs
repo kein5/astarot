@@ -151,6 +151,7 @@ mod backend {
     use x11rb::rust_connection::RustConnection;
 
     use super::{CHORD_BITS, LOCK_STATES, is_x11_session, keycodes_for, keysym, modifier_mask};
+    use crate::{AppCommand, AppCommands};
     use crate::hotkey::{
         Chord, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyRequest as Request, HotkeyThread,
     };
@@ -170,7 +171,7 @@ mod backend {
     impl X11Hotkeys {
         /// Connects to the X server of an X11 session and starts the backend's thread. `None`
         /// on a Wayland session, without a display, or when the server cannot be reached.
-        pub fn start(handler: HotkeyHandler) -> Option<Self> {
+        pub fn start(handler: HotkeyHandler, commands: Arc<AppCommands>) -> Option<Self> {
             let session = std::env::var("XDG_SESSION_TYPE").ok();
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
             let display = std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty());
@@ -184,7 +185,7 @@ mod backend {
             let stop = Arc::clone(&ending);
             let thread = std::thread::Builder::new()
                 .name("astarot-hotkeys-x11".to_owned())
-                .spawn(move || run(connection, root, waiting, handler, stop))
+                .spawn(move || run(connection, root, waiting, handler, commands, stop))
                 .ok()?;
             Some(Self { requests: Mutex::new(requests), ending, thread: Some(thread) })
         }
@@ -213,6 +214,37 @@ mod backend {
         id: HotkeyId,
         chord: Chord,
         keycodes: Vec<u8>,
+        conflicted: bool,
+    }
+
+    impl Held {
+        fn overlaps(&self, chord: Chord, keycodes: &[u8]) -> bool {
+            modifier_mask(self.chord) == modifier_mask(chord)
+                && self.keycodes.iter().any(|code| keycodes.contains(code))
+        }
+    }
+
+    /// Resolve the whole map in registration order, before releasing any grabs. A later
+    /// shortcut loses its whole chord even when only one of its keycodes overlaps.
+    fn plan(held: &[Held], first: u8, per_keycode: u8, keysyms: &[u32]) -> Vec<Held> {
+        let mut next: Vec<Held> = Vec::with_capacity(held.len());
+        for old in held {
+            let mut keycodes = keycodes_for(keysym(old.chord.key), first, per_keycode, keysyms);
+            let conflicted = next.iter().any(|earlier| earlier.overlaps(old.chord, &keycodes));
+            if conflicted {
+                keycodes.clear();
+            }
+            next.push(Held { id: old.id.clone(), chord: old.chord, keycodes, conflicted });
+        }
+        next
+    }
+
+    fn remove_binding(held: &mut Vec<Held>, id: &HotkeyId) -> Result<Held, HotkeyError> {
+        let Some(index) = held.iter().position(|item| item.id == *id) else {
+            return Err(HotkeyError::BackendFailure(format!("no hotkey is registered for {}", id.0)));
+        };
+        // The remaining order decides which chord wins on a later remap.
+        Ok(held.remove(index))
     }
 
     struct Grabs {
@@ -264,12 +296,12 @@ mod backend {
                 // No key of this keyboard gives it: there is nothing to grab.
                 return Err(HotkeyError::InvalidAccelerator(binding.accelerator));
             }
-            if self.taken(None, chord, &keycodes) {
+            if self.held.iter().any(|held| held.overlaps(chord, &keycodes)) {
                 // Another chord of this app is on the same key with the same modifiers on this
                 // keyboard. Refused before any grab, so giving it up cannot undo the other's.
-                return Err(HotkeyError::AlreadyRegistered(binding.accelerator));
+                return Err(HotkeyError::KeymapConflict(binding.accelerator));
             }
-            let held = Held { id: binding.id, chord, keycodes };
+            let held = Held { id: binding.id, chord, keycodes, conflicted: false };
             self.grab(&held, &binding.accelerator)?;
             self.held.push(held);
             Ok(())
@@ -304,59 +336,34 @@ mod backend {
             Ok(())
         }
 
-        /// The keyboard's mapping changed: a grab names a keycode, not a key, so each chord is
-        /// looked up again and grabbed where its key is now. A chord whose keycodes did not
-        /// change keeps its grabs; one that can no longer be grabbed holds no keycode until the
-        /// next change.
-        fn remap(&mut self) {
-            // Where each chord's key is now, all from one reading of the mapping: read chord by
-            // chord, a mapping that changes in between would leave two chords on one keycode.
-            // When the mapping cannot be read, every chord stays as it is.
+        fn remap(&mut self, commands: &AppCommands) {
+            // Read once for all chords. If the read fails, leave every grab alone.
             let Ok((first, per_keycode, keysyms)) = self.mapping() else { return };
-            let moved: Vec<(usize, Vec<u8>)> = (0..self.held.len())
-                .filter_map(|index| {
-                    let keycodes = keycodes_for(keysym(self.held[index].chord.key), first, per_keycode, &keysyms);
-                    (keycodes != self.held[index].keycodes).then_some((index, keycodes))
-                })
-                .collect();
-            // Every old grab of a moved chord goes first: two keys that swapped places would
-            // otherwise have one take back the keycode the other had just grabbed.
-            for (index, _) in &moved {
-                self.ungrab(&self.held[*index]);
-                self.held[*index].keycodes.clear();
-            }
-            // A chord that would now share a key and its modifiers with one that holds them
-            // stays without a key: the X server would let this client grab the pair twice, and
-            // a press would go to one chord only. A chord whose key did not move keeps it; among
-            // the moved ones, the one held first takes the key.
-            for (index, keycodes) in moved {
-                if self.taken(Some(index), self.held[index].chord, &keycodes) {
-                    continue;
-                }
-                self.held[index].keycodes = keycodes;
-                let accelerator = self.held[index].chord.accelerator();
-                if self.grab(&self.held[index], &accelerator).is_err() {
-                    self.held[index].keycodes.clear();
+            let mut next = plan(&self.held, first, per_keycode, &keysyms);
+            // Release every moved or displaced grab first, including both sides of a swap.
+            for (old, new) in self.held.iter().zip(&next) {
+                if old.keycodes != new.keycodes {
+                    self.ungrab(old);
                 }
             }
-        }
-
-        /// Whether a held chord other than `except` has one of `keycodes` with the modifiers of
-        /// `chord`.
-        fn taken(&self, except: Option<usize>, chord: Chord, keycodes: &[u8]) -> bool {
-            let mask = modifier_mask(chord);
-            self.held.iter().enumerate().any(|(index, held)| {
-                Some(index) != except
-                    && modifier_mask(held.chord) == mask
-                    && held.keycodes.iter().any(|keycode| keycodes.contains(keycode))
-            })
+            for (old, new) in self.held.iter().zip(&mut next) {
+                if old.keycodes != new.keycodes && !new.keycodes.is_empty()
+                    && self.grab(new, &new.chord.accelerator()).is_err()
+                {
+                    new.keycodes.clear();
+                }
+                if old.conflicted != new.conflicted {
+                    commands.send(AppCommand::HotkeyConflict {
+                        binding: HotkeyBinding { id: new.id.clone(), accelerator: new.chord.accelerator() },
+                        conflicted: new.conflicted,
+                    });
+                }
+            }
+            self.held = next;
         }
 
         fn unregister(&mut self, id: &HotkeyId) -> Result<(), HotkeyError> {
-            let Some(index) = self.held.iter().position(|held| held.id == *id) else {
-                return Err(HotkeyError::BackendFailure(format!("no hotkey is registered for {}", id.0)));
-            };
-            let held = self.held.swap_remove(index);
+            let held = remove_binding(&mut self.held, id)?;
             self.ungrab(&held);
             Ok(())
         }
@@ -377,7 +384,7 @@ mod backend {
         }
     }
 
-    fn run(connection: RustConnection, root: Window, requests: Receiver<Request>, handler: HotkeyHandler, ending: Arc<AtomicBool>) {
+    fn run(connection: RustConnection, root: Window, requests: Receiver<Request>, handler: HotkeyHandler, commands: Arc<AppCommands>, ending: Arc<AtomicBool>) {
         let mut grabs = Grabs { connection, root, held: Vec::new() };
         // When each key was last let go. A key held down repeats as a release and a press with
         // the same time: such a press is the same press still, and one press is one action.
@@ -411,7 +418,7 @@ mod backend {
                     // Only a change of the keys: the modifier map and the pointer's buttons do not
                     // move a key to another keycode.
                     Ok(Some(Event::MappingNotify(event))) if event.request == Mapping::KEYBOARD => {
-                        grabs.remap();
+                        grabs.remap(&commands);
                         released_at.clear();
                     }
                     Ok(Some(_)) => {}
@@ -423,6 +430,46 @@ mod backend {
             std::thread::sleep(TICK);
         }
         grabs.unregister_all();
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn held(keys: &str, code: u8) -> Held {
+            Held {
+                id: HotkeyId(keys.into()),
+                chord: Chord::parse(keys).unwrap(),
+                keycodes: vec![code],
+                conflicted: false,
+            }
+        }
+
+        #[test]
+        fn moving_onto_a_later_stationary_key_wins_even_after_removal() {
+            let mut bindings = vec![held("Ctrl+X", 10), held("Ctrl+A", 9), held("Ctrl+B", 8)];
+            remove_binding(&mut bindings, &HotkeyId("Ctrl+X".into())).unwrap();
+            let merged = plan(&bindings, 8, 2, &['b' as u32, 'a' as u32]);
+            assert_eq!(merged[0].id.0, "Ctrl+A");
+            assert_eq!(merged[0].keycodes, [8]);
+            assert!(merged[1].keycodes.is_empty());
+            assert!(merged[1].conflicted);
+
+            let split = plan(&merged, 8, 1, &['b' as u32, 'a' as u32]);
+            assert_eq!(split[0].keycodes, [9]);
+            assert_eq!(split[1].keycodes, [8]);
+            assert!(!split[1].conflicted);
+        }
+
+        #[test]
+        fn a_displaced_chord_does_not_reserve_its_other_keys_or_other_modifiers() {
+            let bindings = [held("Ctrl+A", 10), held("Ctrl+B", 11), held("Ctrl+C", 12), held("Alt+B", 11)];
+            let merged = plan(&bindings, 8, 2, &['a' as u32, 'b' as u32, 'c' as u32, 'b' as u32]);
+            assert_eq!(merged[0].keycodes, [8]);
+            assert!(merged[1].conflicted && merged[1].keycodes.is_empty());
+            assert_eq!(merged[2].keycodes, [9]);
+            assert_eq!(merged[3].keycodes, [8, 9]);
+        }
     }
 }
 

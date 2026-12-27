@@ -216,6 +216,7 @@ fn main() -> Result<(), cpui::Error> {
             // The action's name and the kind of failure: neither names a key the user typed.
             let reason = match error {
                 HotkeyError::AlreadyRegistered(_) => "already_registered",
+                HotkeyError::KeymapConflict(_) => "keymap_conflict",
                 HotkeyError::InvalidAccelerator(_) => "invalid_keys",
                 HotkeyError::Unsupported => "unsupported",
                 HotkeyError::BackendFailure(_) => "backend",
