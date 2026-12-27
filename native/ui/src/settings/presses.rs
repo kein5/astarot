@@ -27,8 +27,8 @@ impl SettingsApp {
                 if let Some(link) = self.core_link.as_ref().filter(|link| link.is_ready())
                     && !self.language_hotkey.is_pending()
                 {
-                    let tab = self.config.read_json(keys::SELECTED_TAB_NO);
-                    self.language_hotkey.send(link, &format!("/run/{action}"), Some(&tab));
+                    let context = link.backend().core().language_hotkey_context();
+                    self.language_hotkey.send(link, &format!("/run/{action}"), Some(&context));
                 }
                 CommandEffect::None
             }
@@ -130,18 +130,17 @@ impl SettingsApp {
         use crate::core_link::project::StopProgress;
         use astarot_i18n::keys::config_page::hotkeys;
         if let Some(reply) = self.language_hotkey.poll(link) {
-            let (text, success) = match reply.outcome {
-                Ok(value) if value["fixed"] == true => (hotkeys::WORKFLOW_FIXED.to_string(), false),
-                Ok(value) => match (value["tab"].as_str(), value["languages"].as_str(), value["engine"].as_str()) {
-                    (Some(tab), Some(languages), Some(engine)) => {
-                        let pair = crate::language_names::preset(languages);
-                        let name = crate::language_settings::engine_label(engine);
-                        (format!("{tab} · {pair} · {name}"), true)
-                    }
-                    _ => (hotkeys::LANGUAGE_REFUSED.to_string(), false),
-                },
-                _ => (hotkeys::LANGUAGE_REFUSED.to_string(), false),
-            };
+            let notice = reply.outcome.ok().and_then(|value| {
+                let presets = value["presets"].as_array().map_or(std::slice::from_ref(&value), Vec::as_slice);
+                presets.iter().map(|preset| {
+                    let tab = preset["tab"].as_str()?;
+                    let pair = crate::language_names::preset(preset["languages"].as_str()?);
+                    let name = crate::language_settings::engine_label(preset["engine"].as_str()?);
+                    Some(format!("{tab} · {pair} · {name}"))
+                }).collect::<Option<Vec<_>>>()
+            });
+            let success = notice.is_some();
+            let text = notice.map_or_else(|| hotkeys::LANGUAGE_REFUSED.to_string(), |lines| lines.join(" / "));
             if success { self.languages.refresh(); }
             self.hotkey_notice("language_hotkey", text, success);
         }

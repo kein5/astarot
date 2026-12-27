@@ -6,7 +6,9 @@ A design for CPUI, written on 2026-12-13. The points at the end were decided on 
 
 ## Workflow scope for 0.11.0
 
-With the built-in workflow or none running, both language keys act on the preset selected in Settings. A saved workflow keeps its own languages and may use different presets at different translation nodes. As in the VR settings, refuse both keys while it runs and explain why. Choosing a node by screen focus would change the meaning of a global key when the window is hidden.
+With the built-in workflow or none running, both language keys change the preset selected in Settings. For a running saved workflow (decision 594 B), follow the same translation node as delivery for each input present in the graph (mic, chat, speaker and OCR). Use the workflow preset where the input inherits it or has no translator. This works with the window hidden and keeps recognition and delivery together. Advance each preset independently (1 and 2 become 2 and 3). Swap each distinct preset once, even when several inputs share it. Reject the entire press if any resulting preset fails validation.
+
+Keep changes in memory for that run only. Group stop leaves the workflow applied. Stopping or reapplying the workflow discards the changes. A global key must not overwrite the saved graph, pending edits or the default languages.
 
 Group stop turns off the four features of the current session. Leave the workflow applied, its graph intact and its other features running. A desktop that reports only presses cannot offer hold to speak. Show the saved key and the reason, and leave it unregistered until the release and cancellation checks below pass.
 
@@ -55,7 +57,9 @@ Group stop turns off the four features of the current session. Leave the workflo
 
 ## 0.11.0で操作するワークフロー
 
-既定のワークフローを使っているときと何も実行していないときは、設定で選んだ言語プリセットを操作する。保存したワークフローでは翻訳ノードごとに異なるプリセットを使える。実行中はVRの設定と同じく言語のキーを2つとも受け付けず、理由を表示する。画面で選んだノードを対象にすると、ウィンドウを隠したときに操作先が分からなくなるためだ。
+既定のワークフローを使うときと何も実行していないときは、設定で選んだプリセットを変更する。保存したワークフローの実行中も言語を切り替えられる（判断セット594のB）。グラフにある各入力（マイク、チャット、聞き取り、OCR）について、送信時と同じ翻訳ノードを選ぶ。プリセットを継承する入力と翻訳ノードのない入力にはワークフローのプリセットを使う。画面を隠していても対象が変わらず、音声認識と送信で言語が一致する。順送りはそれぞれの番号から進める。たとえば1と2は2と3になる。複数の入力で同じプリセットを使う場合、言語は一度だけ入れ替える。変更後に使えないプリセットが1つでもあれば全体を変更しない。
+
+保存したグラフや編集中の内容、既定の言語をキー操作で上書きしないように、変更はその実行中だけメモリに保持する。一括停止では適用を続け、ワークフローの停止か再適用で変更を破棄する。
 
 一括停止は実行中の4機能をオフにする。ワークフローの適用状態とグラフはそのままにし、ほかの機能は止めない。キーを押したことしか分からない環境では長押しを使えない。保存したキーと理由を表示し、以下の解除と取り消しの試験に通るまで登録しない。
 

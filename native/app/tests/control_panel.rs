@@ -1604,4 +1604,18 @@ fn language_hotkeys_work_without_a_panel_and_ignore_a_second_pending_press() {
     let own = config.read(keys::SELECTED_YOUR_LANGUAGES);
     assert_eq!(own.tab("2").first().unwrap().language, "English");
     assert_eq!(own.tab("1").first().unwrap().language, "Japanese");
+
+    let core = run.link.backend().core();
+    let mut project = core.default_project();
+    project.name = "Meeting".into();
+    project.tab = "1".into();
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved.clone(), core.delivery_epoch()));
+    let before = config.read(keys::SELECTED_TAB_NO);
+    press(&mut app, "next_language_preset");
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    app.sync_voice();
+    assert_eq!(core.language_project().unwrap().tab, "2");
+    assert_eq!(core.active_project(), Some(saved));
+    assert_eq!(config.read(keys::SELECTED_TAB_NO), before);
 }

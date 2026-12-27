@@ -104,7 +104,7 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. Stop and 
 
 The keys that send saved phrases are not assigned on this page, but beside each phrase under Settings → "Saved phrases".
 
-Both language keys use the preset selected in Settings. Stop a saved workflow before using them. If the translator cannot handle all the languages, the preset stays as it was.
+Both language keys normally change the preset selected in Settings. In a running saved workflow they change the presets used by all inputs for this run only. For example, if your mic uses 1 and listening uses 2, the next presets are 2 and 3. A shared preset swaps languages only once. If any translator cannot handle the languages, nothing changes. Stop or restart the workflow to restore its saved languages.
 
 Hotkeys are paused while the "Hotkeys" or "Saved phrases" page of the settings is open, so they do not fire while you assign them.
 

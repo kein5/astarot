@@ -431,6 +431,8 @@ impl Core {
         if state.generation != generation || state.starting != 0 || !self.delivery.current(epoch) {
             return false;
         }
+        state.generation = state.generation.wrapping_add(1);
+        state.languages = None;
         state.running = false;
         true
     }

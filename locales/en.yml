@@ -1181,7 +1181,6 @@ config_page:
         hold_mic_input:
             label: "Recognize speech while holding the keys"
         hold_unavailable: "This desktop cannot verify that the keys stayed down."
-        workflow_fixed: "The running workflow keeps its own language presets."
         language_refused: "The translator is unavailable or does not support all the languages. No preset changed."
         stop_unconfirmed: "Could not confirm that mic input, listening, translation and speech stopped."
         group_stopped: "Listening stopped. A proxy conversation may end. Voice conversion and Talk AI can still use the microphone."
