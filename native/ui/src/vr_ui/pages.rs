@@ -62,11 +62,7 @@ pub(super) enum Press {
     ConfirmStopAll(u64),
     Change(Change),
     /// Trigger one VR-menu safe action declared by an active resident plugin (Issue #2793).
-    PluginAction {
-        node_id: String,
-        action_id: String,
-        label: String,
-    },
+    PluginAction(PluginActionInfo),
 }
 
 pub(super) struct PanelPage {
@@ -133,7 +129,7 @@ impl PanelPage {
         let enabled = !self.shown.offline && !self.shown.busy;
         ui.scroll().w_fill().h_fill().gap(ROW_GAP).children(|ui| {
             for act in actions {
-                ui.key(("vr-plugin-action", &act.node_id, &act.action_id), |ui| {
+                ui.key(("vr-plugin-action", act.generation, &act.node_id, &act.action_id), |ui| {
                     let desc = act.description.trim();
                     let button = ui
                         .button(&act.label)
@@ -150,11 +146,7 @@ impl PanelPage {
                             .text_color(p.secondary_text);
                     }
                     if button.clicked() && enabled {
-                        self.pressed = Some(Press::PluginAction {
-                            node_id: act.node_id.clone(),
-                            action_id: act.action_id.clone(),
-                            label: act.label.clone(),
-                        });
+                        self.pressed = Some(Press::PluginAction(act.clone()));
                     }
                 });
             }

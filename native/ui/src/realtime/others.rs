@@ -166,6 +166,13 @@ impl SharedState {
         };
         let line = match endpoint {
             "/run/realtime_caption" => self.step(result, overlay, now)?,
+            "/run/sound_event" => {
+                // Never replace words someone is still reading with a sound cue.
+                if self.on_window.as_ref().is_some_and(|on| on.until > now) {
+                    return None;
+                }
+                whole(Origin::Listening, None, said(result))
+            }
             "/run/transcription_receive_speaker_message" => whole(Origin::Listening, result["id"].as_str(), said(result)),
             "/run/transcription_ocr_message" => whole(Origin::ChatReading, result["id"].as_str(), said(result)),
             "/run/send_message_box" => whole(Origin::Typed, result["id"].as_str(), said(result)),
@@ -380,6 +387,17 @@ mod tests {
         desk.line("/run/talk_ai_answer", answer(true));
         assert_eq!(desk.settled().len(), 6);
         assert!(desk.state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn sound_events_yield_to_speech_and_never_replace_visible_words() {
+        let desk = Desk::new();
+        desk.line("/run/sound_event", json!({"text":"[Knock]"}));
+        assert_eq!(desk.after(1), ["[Knock]"]);
+        desk.step("speaker", 1, "final", "Hello", "");
+        assert_eq!(desk.after(2)[1], "Hello");
+        desk.line("/run/sound_event", json!({"text":"[Chime]"}));
+        assert_eq!(desk.settled().len(), 2);
     }
 
     #[test]

@@ -17,6 +17,12 @@ ignoreUntil = 2027-02-21
 reason = "ttf-parser comes through ab_glyph (astarot-vr-overlay's subtitles); no ab_glyph release leaves it"
 
 # CPUI uses AccessKit for accessibility. Its AT-SPI transport still uses zbus 5.
+# The workspace pins the fixed zbus 6.9.0. Recheck the remaining 5.x users in two weeks.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+ignoreUntil = 2027-01-10
+reason = "AccessKit and AT-SPI require zbus 5, which has no fix for the D-Bus disconnect. The fix starts at 6.9.0."
+
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0371"
 ignoreUntil = 2027-02-21

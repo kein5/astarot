@@ -2378,7 +2378,18 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
 
     // Declared safe action runs and sanitizes control chars from its notice; unknown action refused.
     let actions = c.active_plugin_actions();
-    assert!(actions.iter().any(|a| a.node_id == n_counter && a.action_id == "reload" && a.vr_menu));
+    let reload = actions
+        .iter()
+        .find(|a| a.node_id == n_counter && a.action_id == "reload" && a.vr_menu)
+        .unwrap();
+    // Even a stale or incorrect UI flag must not expose a desktop-only action to VR.
+    let mut desktop = actions
+        .iter()
+        .find(|a| a.node_id == n_counter && a.action_id == "crash")
+        .unwrap()
+        .clone();
+    desktop.vr_menu = true;
+    assert_eq!(c.trigger_vr_plugin_action(&desktop), Err(PluginActionError::UnknownAction));
     assert_eq!(
         c.trigger_plugin_action(&n_counter, "reload"),
         Ok(Some("reloadednow".to_owned()))
@@ -2407,6 +2418,12 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
     assert!(c.select_project(p.clone(), c.delivery_epoch()));
     assert_eq!(c.plugin_fault(p.id, &n_counter), None);
     assert_eq!(c.plugins.resident_pids().len(), 3);
+    // The replacement has the same project, node and action IDs as the old menu entry.
+    assert_eq!(c.trigger_vr_plugin_action(reload), Err(PluginActionError::NotActive));
+    let current = c.active_plugin_actions().into_iter()
+        .find(|a| a.node_id == n_counter && a.action_id == "reload")
+        .unwrap();
+    assert_eq!(c.trigger_vr_plugin_action(&current), Ok(Some("reloadednow".to_owned())));
     let fresh = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
     assert_eq!(fresh.run("fresh").unwrap(), "#1:fresh");
 

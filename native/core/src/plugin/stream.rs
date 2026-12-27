@@ -564,7 +564,7 @@ impl Core {
                         && let Some(voice) = core.voice()
                         && session.active()
                     {
-                        let _ = voice.play_saved_phrase(clip, generation);
+                        let _ = voice.play_chat_clip(clip, astarot_tts::scheduler::ClipOrigin::PluginTts, generation);
                     }
                 })
                 .map(|_| ())

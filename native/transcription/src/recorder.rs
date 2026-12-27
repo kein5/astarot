@@ -84,8 +84,10 @@ impl Failure {
 }
 
 /// What the owner holds a recorder to. The owner moves both; the recorder only reads them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Hold {
+    /// Optional observer for game audio. Never fed for a meter or a microphone.
+    pub sounds: Option<crate::sound_events::Observer>,
     /// While set (mic mute sync), nothing is heard; when it clears, what was heard before is
     /// forgotten.
     pub paused: Arc<AtomicBool>,
@@ -499,6 +501,7 @@ impl Drop for Recorder {
 
 fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, energy: bool, transcribing: bool) {
     let mut listener: Option<(Box<dyn Segmenter>, u32, usize)> = None;
+    let mut sounds = crate::sound_events::Detector::default();
     let mut was_paused = false;
     let mut times = crate::capture_times::CaptureTimes::default();
     // The delivery epoch of what the segmenter holds and the queue keeps.
@@ -516,6 +519,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
         let epoch = shared.epoch();
         if epoch != heard_in {
             heard_in = epoch;
+            sounds = Default::default();
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();
                 times = Default::default();
@@ -548,6 +552,9 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             queue.reset = true;
         }
         let channels = usize::from(channels.max(1));
+        if transcribing && shared.source == Source::Speaker && let Some(observer) = &shared.hold.sounds {
+            sounds.feed(observer, &samples, rate, channels);
+        }
         if listener.as_ref().is_none_or(|(_, r, c)| (*r, *c) != (rate, channels)) {
             let limit = settings.record_timeout.min(settings.phrase_timeout);
             let energy = Box::new(EnergyListener::new(rate, channels, settings.threshold, settings.automatic_threshold, limit));
@@ -784,6 +791,33 @@ mod tests {
             max_phrases: 3,
             vad,
             diagnostics: None,
+        }
+    }
+
+    #[test]
+    fn sound_events_only_use_received_audio_before_the_speech_detector() {
+        use crate::sound_events::{Observer, Sound};
+        for (source, transcribing) in [(Source::Mic, true), (Source::Speaker, false), (Source::Speaker, true)] {
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let out = heard.clone();
+            let hold = Hold {
+                sounds: Some(Observer {
+                    enabled: Arc::new(|| true),
+                    show: Arc::new(move |sound| out.lock().unwrap().push(sound)),
+                }),
+                ..Default::default()
+            };
+            let shared = Arc::new(Shared::new(source, None, hold, Arc::new(|_| {})));
+            let (sender, receiver) = sync_channel(8);
+            let burst: Vec<i16> = [3000, 3000, -3000, -3000].repeat(120);
+            for _ in 0..3 {
+                sender.send(shared.chunk(&burst, 16000, 1)).unwrap();
+                sender.send(shared.chunk(&[0; 1600], 16000, 1)).unwrap();
+            }
+            drop(sender);
+            listen(shared, receiver, settings(Some(Vad(Arc::new(Fed::default())))), true, transcribing);
+            let expected = (source == Source::Speaker && transcribing).then_some(Sound::Applause);
+            assert_eq!(*heard.lock().unwrap(), expected.as_slice());
         }
     }
 

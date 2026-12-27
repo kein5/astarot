@@ -354,6 +354,8 @@ Turning on Talk AI reveals the separate proxy switch under Experimental. Both sw
 
 `/run/avatar_parameter_control` tells the main window what a toggle of the user's avatar asks for, and that the avatar changed (#382). The toggles' requests are in [External interfaces](external-interfaces.md#the-avatar-link-382). When VRChat changes the avatar (`/avatar/change`) while the link's experimental feature and its controls are on, the core sends `{"action": "avatar_changed"}` on this route before any toggle of the new avatar. The main window then drops every toggle's value that waits for its switch, as the new avatar may have no such toggle. The other windows hear it and do nothing. While the controls are off, no value waits, and the core sends nothing.
 
+For a phrase selection the same notification carries `action: "phrase"`, `slot` and the workflow’s `epoch`. The main window submits each selection to `/run/send_message_box` with `id`, `avatar_phrase` (the slot) and `epoch`. The core looks up the text in the applied workflow and discards stale requests.
+
 ---
 
 # IPCプロトコル（UIと中核）（日本語版）
@@ -709,3 +711,5 @@ CPUIでは、AIの姿をオンにしてファイルを選ぶと、通常の対�
 ## アバターとの連携
 
 `/run/avatar_parameter_control` は、利用者のアバターのトグルが求めることと、アバターが変わったことをメイン画面に伝える（#382）。トグルの要求は[外部インターフェース](external-interfaces.md#アバターとの連携382)にある。連携の実験的機能と操作がオンの間に VRChat がアバターを変えると（`/avatar/change`）、中核は新しいアバターのどのトグルよりも先に、この経路で `{"action": "avatar_changed"}` を送る。メイン画面は、スイッチを待っているトグルの値をすべて捨てる。新しいアバターには、そのトグルがないことがあるためである。ほかのウィンドウは通知を受けても何もしない。操作がオフの間は待っている値がないので、中核は何も送らない。
+
+定型文を選ぶと、同じ通知に`action: "phrase"`と番号の`slot`とワークフローの世代を表す`epoch`が入る。メイン画面は選択のたびに`id`と`avatar_phrase`（番号）と`epoch`を`/run/send_message_box`に渡す。中核は適用中のワークフローから文を読み出す。世代が古い要求は破棄する。

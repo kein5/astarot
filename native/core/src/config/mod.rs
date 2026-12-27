@@ -30,7 +30,7 @@ pub use persistence::{
     infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
 pub use objects::{
-    AvatarParameters, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+    AvatarParameters, CaptureRegion, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
 };
 pub use astarot_tts::settings::EngineVoice;
 pub use service_keys::{

@@ -18,6 +18,8 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 
 #### Features
 
+- **captions:** Show experimental captions for applause, knocks and chimes while Listening is on ([508088b](https://github.com/kein5/astarot/commit/508088bd2144ffc39ce7a44108ee1c2f5dea2e7b))
+- **avatar:** Send a heartbeat and TTS playback status to VRChat through Avatar Link, and choose from up to 32 workflow phrases in the avatar menu ([49f2015](https://github.com/kein5/astarot/commit/49f20152edf1a98b057a1d16ab892d5b9732ac2f))
 - **tts:** Follow workflow inputs and select a model and voice by language ([af1227d](https://github.com/kein5/astarot/commit/af1227d15b1b809e301b29e656e22abe83bb0adf))
 - **hotkeys:** Switch translation languages in running workflows ([ee2cf39](https://github.com/kein5/astarot/commit/ee2cf392f2e6f5ac9e2e8df266aa4ec53166a290))
 - **plugins:** Run microphone recognition and conversion workers ([4274252](https://github.com/kein5/astarot/commit/42742522abf7d4eeaf8839db225dec0cc417f5b2))
@@ -77,6 +79,9 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 
 #### Bug Fixes
 
+- **translation:** Preserve language names in translation prompts ([5a306bd](https://github.com/kein5/astarot/commit/5a306bda2ad2a6c28870376c1ce4d99858d7de2c))
+- **avatar:** Ask for confirmation again before enabling Avatar Link with phrase support and distinguish TTS plugin playback from recordings ([86f5166](https://github.com/kein5/astarot/commit/86f51668e68f286ea4af00f9c87ed5a719551ebf))
+- **vr:** Reject stale and desktop-only plugin actions in the overlay ([7ec87c3](https://github.com/kein5/astarot/commit/7ec87c31c4800fbfd84aba769ed8e2756ab47bb0))
 - **plugin:** Preserve tray quit confirmation alongside plugin actions ([e60c05a](https://github.com/kein5/astarot/commit/e60c05af3847d2a59f202226874d0ff6d63611a2))
 - **vr:** Show caption samples in front of the settings panel ([e1ec461](https://github.com/kein5/astarot/commit/e1ec46154888fdd4a9ccc23ba83e558596b1b64a))
 - **ui:** Cancel Listening when pressed again during startup ([bd559c2](https://github.com/kein5/astarot/commit/bd559c26be93a658ef987f39c8e9f6446daed3a8))
@@ -134,10 +139,16 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 - **downloads:** Report a size mismatch when a missing model cannot be replaced ([057f039](https://github.com/kein5/astarot/commit/057f0395d1fec54dcd234a47a407cfc135fc286c))
 - **ui:** Prevent unintended wiring edits and keep graph hints and settings readable ([6144e3d](https://github.com/kein5/astarot/commit/6144e3d0fdbc653a7dfa2f1dd8dd36e2aa7f4d91))
 
+#### Security
+
+- **security:** Update direct Linux D-Bus connections to zbus 6.9.0 ([1a335f0](https://github.com/kein5/astarot/commit/1a335f003d7f20eb14c0a10ef497adee57b6b5d0))
+
 ### Internal Changes
 
 #### Refactoring
 
+- **core:** Give the desktop OCR capture region a Rust type ([31986f8](https://github.com/kein5/astarot/commit/31986f85d78ce017dbc13c64da0bd48d6243c2cc))
+- **protocol:** Decode the telemetry notice answer at the IPC boundary ([71753f3](https://github.com/kein5/astarot/commit/71753f3208dbe0ed21a9a4343bf18dbebdaadf19))
 - **core:** Type the five saved overlay settings ([7b5f9bf](https://github.com/kein5/astarot/commit/7b5f9bf1023933f2e1c971f26deabe9b1e204290))
 - **core:** Decode catalog registrations and IDs at the IPC boundary ([0b3d23f](https://github.com/kein5/astarot/commit/0b3d23f5d2b979ed0f613925098d720f8ba7335a))
 - **plugin:** Deduplicate capability and action formatting in consent and settings UI ([4f655b4](https://github.com/kein5/astarot/commit/4f655b432ca6d22cc266c6ff0e91bc8bb77223e3))
@@ -161,6 +172,8 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 
 #### Tests
 
+- **core:** Cover missed cases in Linux memory and CPU time parsing ([880f4fe](https://github.com/kein5/astarot/commit/880f4fea38a1c9b27914a5bd43138d6396e5b278))
+- **config:** Include sound captions in the experimental settings checks ([8982a36](https://github.com/kein5/astarot/commit/8982a36ec5a2d3656dad6587c8e0a44ba07e7afe))
 - **ui:** Check the focus notice while recording a shortcut ([365ac29](https://github.com/kein5/astarot/commit/365ac297ffc232a6cf86cff732879d4881de4b33))
 - **ui:** Finish wiring the speech workflow before opening its drawer ([022cd61](https://github.com/kein5/astarot/commit/022cd61b42531d183a1a0f916d31b1d1342c8787))
 - **ui:** Expect an expanded card to snap to the nearest grid mark ([b7bc11f](https://github.com/kein5/astarot/commit/b7bc11f70e0d8f28e25817e1e96a86f148d40ec9))
@@ -188,6 +201,9 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 
 #### Documentation
 
+- **release:** Include Avatar Link, sound captions and fixes in the 0.11.0 changelog ([10b6acd](https://github.com/kein5/astarot/commit/10b6acd5ac47f31b6d7402724a60870d53248490))
+- **spec:** Show the switch turning off when the microphone is missing ([1df75f8](https://github.com/kein5/astarot/commit/1df75f894b4538daeca0706872934c64ecc10990))
+- **spec:** Distinguish microphone start failures and their replies ([09b5660](https://github.com/kein5/astarot/commit/09b56609a79c7101fa0e54f123dcb4ab8cab11b1))
 - **readme:** Remove the speech, translation and UI prototype charts ([66a4024](https://github.com/kein5/astarot/commit/66a402421d23d2e6f1db0a90e7d0e79e03071c18))
 - **core:** Render the per-source lock index as code ([d6a7c72](https://github.com/kein5/astarot/commit/d6a7c7218e1d1aa4dcf87c9de75898c66ffe018a))
 - **testing:** Show how to rerun mutations in the native UI and core ([050791a](https://github.com/kein5/astarot/commit/050791a027963b8523ed05d5efe89f7365227989))
