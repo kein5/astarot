@@ -242,9 +242,14 @@ fn the_caption_and_the_room_beside_the_search_share_one_backdrop() {
 #[test]
 fn title_bar_shows_the_main_window_icon_without_announcing_it_twice() {
     let stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
-    // Sample the solid test icon at its center at 125% display scaling.
+    // At 125% the workspace starts at row 60. The icon has equal space above and below.
     let shot = stage.target.snapshot();
-    assert_eq!(shot.pixels[(22 * shot.width + 33) as usize] & 0x00ff_ffff, 0x0cd222);
+    let search = stage.app.settings_frame().layout().search;
+    assert_eq!((search.y * 1.25).round(), 80.0, "the search field stays in place");
+    let mut icon = (0..60).filter(|y| shot.pixels[(y * shot.width + 33) as usize] & 0x00ff_ffff == 0x0cd222);
+    let top = icon.next().expect("top of the icon");
+    let bottom = icon.next_back().expect("bottom of the icon");
+    assert!(top.abs_diff(59 - bottom) <= 1, "icon spans rows {top} to {bottom}");
     let tree = stage.ctx.accessibility();
     assert!(tree.nodes.iter().all(|(_, node)| node.role() != Role::Image || node.label() != Some("ASTAROT")));
 }
@@ -289,12 +294,12 @@ fn chrome_learns_where_the_title_bar_is() {
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
-    // At 125% each size is a whole number of physical pixels: border 1, bar 43, button 55.
+    // At 125% each size is a whole number of physical pixels: border 1, bar 43 + 15 of workspace padding, button 55.
     let physical = |logical: f32| logical * metrics.scale_factor;
     assert_eq!(metrics.scale_factor, 1.25);
     assert_eq!(
         (physical(metrics.frame_inset), physical(metrics.bar_bottom), physical(metrics.button_width)),
-        (1.0, 44.0, 55.0)
+        (1.0, 59.0, 55.0)
     );
     let palette = SegalTheme::default().palette;
     let rgb = |color: Color| {
@@ -305,7 +310,7 @@ fn chrome_learns_where_the_title_bar_is() {
     stage.ctx.set_window_maximized(true);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
-    assert_eq!((metrics.bar_bottom * 1.25, metrics.frame_inset), (43.0, 0.0), "no border when maximized");
+    assert_eq!((metrics.bar_bottom * 1.25, metrics.frame_inset), (58.0, 0.0), "no border when maximized");
     stage.ctx.set_window_focused(false);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");

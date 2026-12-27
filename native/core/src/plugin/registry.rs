@@ -37,6 +37,9 @@ pub const CORE_EVENT_TOPICS: &[&str] = &[
 /// In a copy's folder, the SHA-256 of the program (and, for protocol 2/3, its declared nodes,
 /// bundled files, capabilities and actions manifests) that the user allowed.
 const ALLOWED: &str = "allowed";
+/// Written beside a copy when the official signed revocation list marks it `revoked`.
+/// Prevents launch and blind re-allow while preserving the copy's files on disk for inspection.
+const REVOKED_MARKER: &str = "revoked.json";
 /// In a protocol 2/3 copy's folder, the declared nodes list stored apart from `registry.json`
 /// so older versions can still read `registry.json` without failing on unknown fields.
 const NODES_FILE: &str = "nodes.json";
@@ -64,6 +67,12 @@ pub enum PluginCapability {
     Actions,
     /// Declares outbound or local network communication beyond local file processing.
     Network,
+    AudioAi,
+    WindowRegion,
+    LiveVoice,
+    PostSpeech,
+    Synthesis,
+    Gpu,
 }
 
 impl PluginCapability {
@@ -75,6 +84,12 @@ impl PluginCapability {
             Self::Event => "event",
             Self::Actions => "actions",
             Self::Network => "network",
+            Self::AudioAi => "audio_ai",
+            Self::WindowRegion => "window_region",
+            Self::LiveVoice => "live_voice",
+            Self::PostSpeech => "post_speech",
+            Self::Synthesis => "synthesis",
+            Self::Gpu => "gpu",
         }
     }
 }
@@ -99,11 +114,13 @@ pub struct DeclaredFile {
     pub sha256: String,
 }
 
-/// Structured error returned when validating a plugin package folder.
+/// Structured error returned when validating a plugin package folder or `.astarot-plugin` archive.
 #[derive(Debug)]
 pub enum PackageError {
     Io(io::Error),
     InvalidManifest(String),
+    InvalidArchive(String),
+    ArchiveTooLarge { size: u64, limit: u64 },
     ReservedId(String),
     MissingProgram(String),
     ProgramTooLarge { size: u64, limit: u64 },
@@ -123,6 +140,10 @@ impl fmt::Display for PackageError {
         match self {
             Self::Io(err) => write!(f, "I/O error: {err}"),
             Self::InvalidManifest(msg) => write!(f, "invalid plugin.json: {msg}"),
+            Self::InvalidArchive(msg) => write!(f, "invalid plugin archive: {msg}"),
+            Self::ArchiveTooLarge { size, limit } => {
+                write!(f, "archive size {size} bytes exceeds limit {limit} bytes")
+            }
             Self::ReservedId(id) => write!(f, "plugin id '{id}' is reserved"),
             Self::MissingProgram(name) => write!(f, "declared program '{name}' is missing"),
             Self::ProgramTooLarge { size, limit } => {
@@ -217,6 +238,12 @@ impl DeclaredNode {
             "text.input" => Some("input"),
             "event.source" => Some("event_source"),
             "event.sink" => Some("event_sink"),
+            "audio.convert" => Some("audio.convert"),
+            "audio.recognize" => Some("audio.recognize"),
+            "screen.region" => Some("screen.region"),
+            "audio.mic" => Some("audio.mic"),
+            "audio.post" => Some("audio.post"),
+            "audio.tts" => Some("audio.tts"),
             _ => None,
         }
     }
@@ -233,6 +260,8 @@ pub struct Manifest {
     pub arch: String,
     pub protocol: u32,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<DeclaredNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -289,6 +318,7 @@ impl StoredManifest {
             arch: self.arch,
             protocol: self.protocol,
             kind: self.kind,
+            program_sha256: None,
             nodes,
             files,
             capabilities,
@@ -326,6 +356,8 @@ pub struct Entry {
 pub struct Candidate {
     pub manifest: Manifest,
     pub sha256: String,
+    /// SHA-256 of the source `.astarot-plugin` archive when loaded from an offline package file.
+    pub archive_sha256: Option<String>,
     program: Vec<u8>,
     files: BTreeMap<String, Vec<u8>>,
 }
@@ -334,6 +366,7 @@ impl std::fmt::Debug for Candidate {
         f.debug_struct("Candidate")
             .field("manifest", &self.manifest)
             .field("sha256", &self.sha256)
+            .field("archive_sha256", &self.archive_sha256)
             .field("bundled_files", &self.files.len())
             .finish_non_exhaustive()
     }
@@ -344,9 +377,31 @@ impl Candidate {
         Self {
             manifest,
             sha256,
+            archive_sha256: None,
             program,
             files,
         }
+    }
+    pub(super) fn from_archive(
+        manifest: Manifest,
+        program: Vec<u8>,
+        files: BTreeMap<String, Vec<u8>>,
+        archive_sha256: String,
+    ) -> Self {
+        let sha256 = digest(&program);
+        Self {
+            manifest,
+            sha256,
+            archive_sha256: Some(archive_sha256),
+            program,
+            files,
+        }
+    }
+    pub(super) fn program_bytes(&self) -> &[u8] {
+        &self.program
+    }
+    pub(super) fn bundled_files(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.files
     }
     /// Total byte size of the executable and all declared bundled files.
     pub fn total_bytes(&self) -> u64 {
@@ -377,6 +432,16 @@ impl Candidate {
         }
         let program_path = folder.join(&m.program);
         let program = read_program_checked(&program_path, &m.program)?;
+        if let Some(expected_program_sha) = &m.program_sha256 {
+            let actual = digest(&program);
+            if actual != *expected_program_sha {
+                return Err(PackageError::HashMismatch {
+                    path: m.program.clone(),
+                    expected: expected_program_sha.clone(),
+                    actual,
+                });
+            }
+        }
         let mut files = BTreeMap::new();
         if matches!(m.protocol, 2 | 3) {
             let mut allowed_files = BTreeSet::new();
@@ -416,10 +481,35 @@ impl Candidate {
         }
         Ok(Self::new(m, program, files))
     }
-    /// Reads a folder's `plugin.json`, the program it names, and any declared bundled files.
-    /// Nothing is copied or run.
-    pub fn read(folder: &Path) -> io::Result<Self> {
-        Self::validate_folder(folder).map_err(io::Error::from)
+    /// Reads and validates an offline `.astarot-plugin` archive completely in memory.
+    /// Nothing is copied, extracted or run.
+    pub fn validate_archive(path: &Path) -> Result<Self, PackageError> {
+        super::archive::validate_archive(path)
+    }
+    /// Validates raw `.astarot-plugin` archive bytes completely in memory.
+    /// Nothing is copied, extracted or run.
+    pub fn validate_archive_bytes(bytes: &[u8]) -> Result<Self, PackageError> {
+        super::archive::validate_archive_bytes(bytes)
+    }
+    /// Validates either a plugin package folder or an offline `.astarot-plugin` archive file.
+    /// Nothing is copied, extracted or run.
+    pub fn validate_path(path: &Path) -> Result<Self, PackageError> {
+        let meta = path.symlink_metadata().map_err(PackageError::Io)?;
+        if is_reparse_or_symlink(&meta) {
+            return Err(PackageError::SymlinkOrSpecial(path.display().to_string()));
+        }
+        if meta.is_dir() {
+            Self::validate_folder(path)
+        } else if meta.is_file() {
+            Self::validate_archive(path)
+        } else {
+            Err(PackageError::SymlinkOrSpecial(path.display().to_string()))
+        }
+    }
+    /// Reads a plugin package folder or `.astarot-plugin` archive.
+    /// Nothing is copied, extracted or run.
+    pub fn read(path: &Path) -> io::Result<Self> {
+        Self::validate_path(path).map_err(io::Error::from)
     }
     /// The one example in the app, which adds a configurable prefix or suffix to final text.
     pub fn example() -> Self {
@@ -432,6 +522,7 @@ impl Candidate {
             arch: std::env::consts::ARCH.into(),
             protocol: 2,
             kind: "text.final".into(),
+            program_sha256: None,
             nodes: vec![DeclaredNode {
                 id: "prefix".into(),
                 name: "Prefix".into(),
@@ -512,7 +603,7 @@ fn is_lower_hex_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn is_windows_reserved_stem(segment: &str) -> bool {
+pub(super) fn is_windows_reserved_stem(segment: &str) -> bool {
     let stem = segment.split('.').next().unwrap_or(segment);
     matches!(
         stem.to_ascii_uppercase().as_str(),
@@ -588,7 +679,7 @@ fn join_relative_posix(root: &Path, rel: &str) -> PathBuf {
     out
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+pub(super) fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -740,6 +831,7 @@ impl Manifest {
             2 => matches!(self.kind.as_str(), "text.final" | "text.sink"),
             3 => matches!(
                 self.kind.as_str(),
+                "media" |
                 "text.final"
                     | "text.sink"
                     | "text.input"
@@ -771,6 +863,11 @@ impl Manifest {
         })?;
         match self.protocol {
             1 => {
+                if self.program_sha256.is_some() {
+                    return Err(PackageError::InvalidManifest(
+                        "protocol 1 manifests must not declare program_sha256".into(),
+                    ));
+                }
                 if !self.nodes.is_empty() {
                     return Err(PackageError::InvalidManifest(
                         "protocol 1 manifests must not declare nodes".into(),
@@ -793,6 +890,13 @@ impl Manifest {
                         "protocol 2 manifests must not declare capabilities or actions".into(),
                     ));
                 }
+                if let Some(expected) = &self.program_sha256
+                    && !is_lower_hex_sha256(expected)
+                {
+                    return Err(PackageError::InvalidManifest(
+                        "invalid program_sha256".into(),
+                    ));
+                }
                 if !(1..=MAX_NODES).contains(&self.nodes.len()) {
                     return Err(PackageError::InvalidManifest(format!(
                         "protocol {} manifests must declare between 1 and {MAX_NODES} nodes",
@@ -808,6 +912,20 @@ impl Manifest {
                         )));
                     }
                 }
+                let media = self.kind == "media";
+                if media {
+                    let Some(required) = self.nodes.first().and_then(|n| super::stream::capability(&n.kind)) else {
+                        return Err(PackageError::InvalidManifest("unknown media node".into()));
+                    };
+                    if self.nodes.len() != 1 || !seen_caps.contains(&required)
+                        || seen_caps.iter().any(|c| *c != required && !matches!(c, PluginCapability::Network | PluginCapability::Gpu))
+                        || !self.actions.is_empty() || !self.files.is_empty()
+                    {
+                        return Err(PackageError::InvalidManifest("invalid media grants".into()));
+                    }
+                } else if seen_caps.iter().any(|c| !matches!(c, PluginCapability::Network | PluginCapability::Resident | PluginCapability::Input | PluginCapability::Event | PluginCapability::Actions)) {
+                    return Err(PackageError::InvalidManifest("media capability on text plugin".into()));
+                }
                 let has_resident = seen_caps.contains(&PluginCapability::Resident);
                 let has_input = seen_caps.contains(&PluginCapability::Input);
                 let has_event = seen_caps.contains(&PluginCapability::Event);
@@ -821,7 +939,9 @@ impl Manifest {
 
                 let mut seen = BTreeSet::new();
                 for node in &self.nodes {
-                    let valid_node_kind = if self.protocol == 2 {
+                    let valid_node_kind = if media {
+                        super::stream::capability(&node.kind).is_some()
+                    } else if self.protocol == 2 {
                         matches!(node.kind.as_str(), "text.final" | "text.sink")
                     } else {
                         matches!(
@@ -1310,6 +1430,9 @@ impl Entry {
             _ => e,
         })?;
         let dir = self.dir(root)?;
+        if dir.join(REVOKED_MARKER).exists() {
+            return Err(PermissionDenied.into());
+        }
         let expected = self.allowed_token(&dir)?;
         let allowed = read(&dir.join(ALLOWED));
         if allowed.is_ok_and(|token| token == expected.as_bytes()) {
@@ -1317,6 +1440,49 @@ impl Entry {
         } else {
             Err(PermissionDenied.into())
         }
+    }
+    /// Returns the recorded emergency revocation reason if this copy was revoked by the official
+    /// signed revocation list.
+    pub(super) fn revocation_reason(&self, root: &Path) -> Option<String> {
+        let dir = self.dir(root).ok()?;
+        let raw = fs::read_to_string(dir.join(REVOKED_MARKER)).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        Some(
+            parsed
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("revoked")
+                .to_owned(),
+        )
+    }
+    /// Automatically invalidates local permission for a copy marked `revoked` by the official
+    /// signed revocation list, without deleting the plugin's files on disk.
+    pub(super) fn revoke_permission(
+        &self,
+        root: &Path,
+        reason: &str,
+        sha256: &str,
+        issued_at: &str,
+    ) -> io::Result<()> {
+        let dir = self.dir(root)?;
+        if !dir.is_dir() {
+            return Ok(());
+        }
+        match fs::remove_file(dir.join(ALLOWED)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let marker = serde_json::json!({
+            "reason": reason,
+            "sha256": sha256,
+            "issued_at": issued_at,
+        });
+        let bytes = serde_json::to_vec_pretty(&marker)
+            .map_err(|e| io::Error::new(InvalidData, e.to_string()))?;
+        let mut file = fs::File::create(dir.join(REVOKED_MARKER))?;
+        file.write_all(&bytes)?;
+        file.sync_all()
     }
     /// Records that the user allowed this copy after acknowledging every declared capability
     /// (ADR-034, Decision 4).
@@ -1330,6 +1496,9 @@ impl Entry {
         }
         self.verify(root)?;
         let dir = self.dir(root)?;
+        if dir.join(REVOKED_MARKER).exists() {
+            return Err(PermissionDenied.into());
+        }
         let token = self.allowed_token(&dir)?;
         let mut file = fs::File::create(dir.join(ALLOWED))?;
         file.write_all(token.as_bytes())?;
@@ -1415,11 +1584,14 @@ fn install_with_cleanup(
     host: &super::Host,
     cleanup: impl FnOnce(&Path, &Entry) -> io::Result<()>,
 ) -> io::Result<Installation> {
-    let manifest = program.manifest.clone();
+    let mut manifest = program.manifest.clone();
     manifest.check()?;
     if !manifest.required_capabilities().is_subset(acknowledged) {
         return Err(PermissionDenied.into());
     }
+    // `Entry.sha256` records the canonical executable digest; clear the optional manifest input
+    // field so `Installation.entry` matches `hydrate()` when `entries()` reloads `registry.json`.
+    manifest.program_sha256 = None;
     directory(root)?;
     let path = root.join("registry.json");
     let (old, mut index) = load::<Index>(&path)?;

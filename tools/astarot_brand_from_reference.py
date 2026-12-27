@@ -53,7 +53,7 @@ HORIZONTAL_DARK_SUBTITLE = "#ABA0B5"
 SUBTITLE = "Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit"
 SUBTITLE_LINES = ("Speech, Translation, Accessibility,", "Revoicing &amp; OCR Toolkit")
 BOARD_STACKED_LINES = ("Speech, Translation,", "Accessibility, Revoicing &amp; OCR Toolkit")  # the approved stacked-logo line break
-HERO_DX, HERO_DY = 155, 67  # the brand board's hero = the horizontal logo's lockup moved by this
+HERO_DX, HERO_DY = 140, 67  # the brand board's hero = the horizontal logo's lockup moved by this
 SYMBOL_INK = (294.0, 300.0)  # ink width and height of the symbol path in its own units
 SYMBOL_INK_ORIGIN = (12.5, 9.5)  # the path's own translate() in symbol-light.svg
 PANEL_MID = 622  # the brand board's middle row: the artwork of all four panels is centred on this
@@ -141,17 +141,21 @@ def wordmark_svg(parts: Parts) -> str:
     return svg_root(f'<g style="color:{PLUM}">{parts.wordmark}</g>', *BOX, title="ASTAROT reference wordmark outline")
 
 
-def horizontal(parts: Parts, dark: bool) -> str:
+def horizontal_lockup(parts: Parts, dark: bool, dx: int = 0, dy: int = 0) -> str:
     ink = WHITE if dark else PLUM
     sub = HORIZONTAL_DARK_SUBTITLE if dark else "#766B80"
-    # One-line lockup: wordmark ink width = subtitle ink width x 1.0047 (typography-and-lockup.md).
-    # The subtitle names Outfit Bold explicitly, and no line is drawn under it.
-    body = (
-        parts.mark(35, 35, 275, ink)
-        + f'<rect x="330" y="55" width="3" height="235" rx="1.5" fill="{LILAC}"/>'
-        + parts.word(370, 70, 955, ink)
-        + f'<text x="369.3" y="290" font-family="Outfit, Inter, DejaVu Sans, sans-serif" font-size="35.8" fill="{sub}" font-weight="700">{SUBTITLE}</text>'
+    # Leave 41 units between the symbol and the wordmark, measured from the ink edges.
+    # The subtitle shares the wordmark's left ink edge (typography-and-lockup.md).
+    return (
+        parts.mark(65 + dx, 35 + dy, 275, ink)
+        + parts.word(370 + dx, 70 + dy, 955, ink)
+        + f'<text x="{369.3 + dx}" y="{290 + dy}" font-family="Outfit, Inter, DejaVu Sans, sans-serif" '
+          f'font-size="35.8" fill="{sub}" font-weight="700">{SUBTITLE}</text>'
     )
+
+
+def horizontal(parts: Parts, dark: bool) -> str:
+    body = horizontal_lockup(parts, dark)
     return svg_root(body, 1400, 360, title="ASTAROT horizontal logo",
                     desc="User-approved circular hexagram, Outfit wordmark and fixed subtitle.")
 
@@ -201,14 +205,7 @@ def board(parts: Parts) -> str:
           text(73, 50, "ASTAROT — BRAND IDENTITY", 25, weight="700"),
           text(width - 45, 50, "UNIFORM GEOMETRY  |  v3", 19, color=muted, anchor="end"),
           rule(40, 75, 1640, 75)]
-    # Hero lockup: the horizontal logo's lockup at the same size, without the lilac line under
-    # the subtitle, moved by (HERO_DX, HERO_DY) so that it is centred on the board. The
-    # subtitle (Outfit Bold) has the wordmark's ink width / 1.0047 and the same left ink edge.
-    dx, dy = HERO_DX, HERO_DY
-    s += [parts.mark(35 + dx, 35 + dy, 275, PLUM),
-          f'<rect x="{330 + dx}" y="{55 + dy}" width="3" height="235" rx="1.5" fill="{LILAC}"/>',
-          parts.word(370 + dx, 70 + dy, 955, PLUM),
-          lockup_text(round(369.3 + dx, 1), 290 + dy, SUBTITLE, 35.8),
+    s += [horizontal_lockup(parts, dark=False, dx=HERO_DX, dy=HERO_DY),
           rule(40, 404, 1640, 404)]
     for x, heading in ((45, "APP ICON"), (425, "FAVICON"), (830, "MONOCHROME"), (1230, "STACKED LOGO")):
         s.append(text(x, 454, heading, 22, weight="700"))

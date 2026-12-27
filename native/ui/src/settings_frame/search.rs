@@ -294,14 +294,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             None,
             &[model_downloads::REVIEW],
         )
-    },    entry(
-        "translation.instructions",
-        PageId::Translation,
-        sections::TRANSLATION,
-        config_page::translation::llm_translation_instructions::LABEL,
-        Some(text::translation::INSTRUCTIONS_DESCRIPTION),
-        &[text::translation::INSTRUCTIONS_PLACEHOLDER],
-    ),
+    },
     entry(
         "translation.compute_device",
         PageId::Translation,
@@ -439,8 +432,8 @@ pub const SETTINGS: &[SettingEntry] = &[
             PageId::Translation,
             sections::TRANSLATION_LLM,
             config_page::translation::llm_translation_instructions::LABEL,
-            Some(config_page::translation::llm_translation_instructions::DESC),
-            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS],
+            Some(text::translation::INSTRUCTIONS_DESCRIPTION),
+            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS, config_page::translation::llm_translation_instructions::DESC, text::translation::INSTRUCTIONS_PLACEHOLDER],
         )
     },
     entry(
@@ -489,6 +482,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
+    entry("transcription.glossary", PageId::Transcription, "glossary", astarot_i18n::keys::cpui::glossary::TITLE, None, &[astarot_i18n::keys::cpui::glossary::URL]),
     entry("transcription.server", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, text::transcription::SERVER, Some(text::transcription::SERVER_HELP), &[]),
     entry(
         "transcription.mic_model",
@@ -506,6 +500,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::MIC_LANGUAGE_DESC),
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry("transcription.mic_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::MIC_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     entry(
         "transcription.listening_model",
         PageId::Transcription,
@@ -522,6 +517,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::LISTENING_LANGUAGE_DESC),
         &[realtime::AUTO_LANGUAGE, config_page::transcription::speechcpp_section::LABEL],
     ),
+    entry("transcription.listening_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::LISTENING_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     SettingEntry {
         names: RECOGNITION_NAMES,
         ..entry(
@@ -913,7 +909,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(virtual_mic::entry::FOUND),
         &[virtual_mic::entry::OPEN, virtual_mic::entry::MISSING],
     ),
-    entry("tts.mode", PageId::Tts, sections::TTS_MAIN, voice::MODE, None, &[config_page::tts::tts_settings::LABEL, voice::ORIGINAL, voice::TRANSLATED]),
+    entry("tts.mode", PageId::Tts, sections::TTS_MAIN, voice::MODE, None, &[config_page::tts::tts_settings::LABEL, voice::WIRED]),
     entry("tts.target_slot", PageId::Tts, sections::TTS_MAIN, voice::TARGET_SLOT, None, &[config_page::tts::tts_settings::LABEL]),
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
     // The engines one installs are found by their names too, as the choice lists them.
@@ -1063,6 +1059,10 @@ pub const SETTINGS: &[SettingEntry] = &[
         advanced: true,
         ..entry("device.voice_mute", PageId::Device, sections::DEVICE_ROUTE, voice_ui::MUTE_ROW, None, &[voice::MUTE, voice::RESUME])
     },
+    SettingEntry { advanced: true, ..entry("hotkeys.swap_translation_languages", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::swap_translation_languages::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
+    SettingEntry { advanced: true, ..entry("hotkeys.next_language_preset", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::next_language_preset::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
+    entry("hotkeys.stop_recognition_translation_tts", PageId::Hotkeys, sections::HOTKEYS_STOP, config_page::hotkeys::stop_recognition_translation_tts::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_STOP]),
+    SettingEntry { advanced: true, ..entry("hotkeys.hold_mic_input", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::hold_mic_input::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
     entry(
         "hotkeys.stop_voice",
         PageId::Hotkeys,
@@ -1225,8 +1225,8 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("rvc.rvc_runtime", PageId::Rvc, sections::RVC, voice::VC_RVC_RUNTIME, None, &[voice_ui::SETUP_RVC]),
     entry("rvc.rvc_model", PageId::Rvc, sections::RVC, voice::VC_RVC_MODEL, None, &[voice_ui::SETUP_RVC]),
     entry("rvc.rvc_index", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX, None, &[]),
-    entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC, voice::VC_RVC_PITCH, None, &[]),
-    entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX_RATE, None, &[]),
+    SettingEntry { advanced: true, ..entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_PITCH, None, &[]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_INDEX_RATE, None, &[]) },
     entry("rvc.source", PageId::Rvc, sections::RVC, voice::INPUT_SOURCE, Some(voice::INPUT_SELECTION_HINT), &[voice::INPUT_START]),
     SettingEntry { advanced: true, ..entry("rvc.rvc_device", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_DEVICE, None, &[voice_ui::RVC_WORKER_TITLE]) },
     SettingEntry { advanced: true, ..entry("rvc.rvc_threads", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_THREADS, None, &[voice_ui::RVC_WORKER_TITLE]) },
@@ -1663,6 +1663,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTER_SECTION,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTERED_SECTION,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE_PACKAGE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_EXAMPLE,
         ],
@@ -1807,6 +1808,7 @@ pub const SETTINGS: &[SettingEntry] = &[
 impl SettingEntry {
     /// The setting of an id.
     pub fn find(id: &str) -> Option<&'static SettingEntry> {
+        let id = if id == "translation.instructions" { "translation.llm_translation_instructions" } else { id };
         SETTINGS.iter().find(|entry| entry.id == id)
     }
 
@@ -1953,6 +1955,17 @@ mod tests {
 
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
+    }
+
+    #[test]
+    fn shared_overrides_have_one_advanced_destination_even_for_old_links() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let id = "translation.llm_translation_instructions";
+        assert_eq!(found("追加の指示", "ja"), [id]);
+        assert_eq!(SettingEntry::find("translation.instructions").unwrap().id, id);
+        for key in [id, "rvc.rvc_pitch", "rvc.rvc_index_rate"] {
+            assert!(SettingEntry::find(key).unwrap().advanced);
+        }
     }
 
     #[test]

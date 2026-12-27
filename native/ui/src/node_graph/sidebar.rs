@@ -194,6 +194,9 @@ const ICON_SIDE: f32 = 16.;
 /// The side of every icon in the bottom bar.
 const BAR_ICON_SIDE: f32 = 20.;
 
+/// The open list shares the window's outer margin. Keep the marks on the rail's axis.
+pub(super) const LIST_INSET: f32 = 6.;
+
 /// The room CPUI keeps for the scrollbar of the list.
 pub(super) const LIST_GUTTER: f32 = 14.;
 
@@ -204,7 +207,7 @@ const HEADING_GAP: f32 = 8.;
 const HEADING_OVER: f32 = 2.;
 
 /// The room right of the last button over the list, which puts its icon over the switches.
-pub(super) const TOOLS_INSET: f32 = 15.;
+pub(super) const TOOLS_INSET: f32 = 11.;
 
 /// The least room between the words of the heading and its buttons.
 pub(super) const HEADING_OVER_NAMES: f32 = 8.;
@@ -267,9 +270,10 @@ pub(crate) fn mute_button(ui: &mut Ui<'_>, theme: &SegalTheme, voice: &VoiceStat
 
 /// Paints `words` with `icon` before or after them, [`icon_side`] large, in the middle of a small
 /// button. CPUI's own button ties the icon's size to that of the words.
-fn icon_and_words(p: &mut cpui::Painter<'_>, theme: &SegalTheme, icon: IconName, icon_first: bool, words: &str) {
+fn icon_and_words(p: &mut cpui::Painter<'_>, theme: &SegalTheme, icon: IconName, icon_first: bool, words: &str, disabled: bool) {
     let (w, h) = p.size();
-    let (size, gap, color) = (p.theme().font_size_sm, 0.75 * p.theme().spacing, p.theme().foreground);
+    let (size, gap, base_color) = (p.theme().font_size_sm, 0.75 * p.theme().spacing, p.theme().foreground);
+    let color = if disabled { base_color.alpha(p.theme().disabled_opacity) } else { base_color };
     let side = icon_side(theme);
     let font = cpui::Font::ui(size);
     let length = p.measure(font, words);
@@ -319,13 +323,13 @@ impl NodeGraphViewState {
     /// the resources. `cx` has the height of the whole workspace, as [`NodeGraphViewState::show`]
     /// takes it. The host puts it as deep in its containers as that method does, so that the list
     /// keeps its place and the keyboard its button from one screen to the next.
-    pub(crate) fn settings_sidebar(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, actions: &mut Vec<NodeGraphAction>) {
+    pub(crate) fn settings_sidebar(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         self.sidebar.page = Page::Settings;
         self.follow_library(cx.projects);
         self.observe_stop(cx.projects.stopping, cx.projects.last_stop, cx.audience);
         let compact = self.sidebar_folds(cx.theme, &ui.theme(), cx.width, cx.height);
         let beside = NodeGraphContext { height: (cx.height - bar_height(cx.theme)).max(1.), ..*cx };
-        self.render_sidebar(ui, &beside, compact, self.workflow_dialog_open(), actions);
+        self.render_sidebar(ui, &beside, compact, blocked || self.workflow_dialog_open(), actions);
     }
 
     /// Ends the frame of the settings: the dialogs the sidebar opens, and the workflow picked in
@@ -379,7 +383,7 @@ impl NodeGraphViewState {
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let guides = self.sidebar.setup_open && self.sidebar.setup.is_some();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
-        let padding = if compact { rail::INSET } else { inset };
+        let padding = if compact { rail::INSET } else { LIST_INSET };
         let column = Column::new(t, padding);
         // Leave space for a complete row, including its controls, and for the page buttons under
         // the first.
@@ -416,7 +420,7 @@ impl NodeGraphViewState {
                     ui.row().w_fill().pr(if compact { 0. } else { TOOLS_INSET }).gap(HEADING_GAP).items_center().children(|ui| {
                         let wide = ui.column();
                         (if compact { wide.w_fill() } else { wide.w(column.end()) }).children(|ui| column.show(ui, |ui| {
-                            let fold = icon_button(ui, t, column, IconName::Sidebar, say, false, true);
+                            let fold = icon_button(ui, t, column, IconName::Sidebar, say, false, !blocked);
                             self.sidebar.note(&fold);
                             if fold.clicked() && !blocked {
                                 self.sidebar.refocus = compact;
@@ -467,7 +471,7 @@ impl NodeGraphViewState {
                     if compact {
                         self.setup_disc(ui, t, column, !by_hand, blocked, actions);
                     } else {
-                        self.setup_card(ui, t, column, width - 2. * padding, blocked, actions);
+                        self.setup_card(ui, t, column, width - padding - LIST_GUTTER, blocked, actions);
                     }
                     if low {
                         ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
@@ -491,6 +495,11 @@ impl NodeGraphViewState {
                     });
                 }
             });
+    }
+
+    pub(crate) fn poll_speaker_names(&mut self, link: &crate::core_link::CoreLink, rt: Option<&crate::RealtimeController>, notices: &mut crate::notices::Notices) {
+        let page = &mut self.sidebar.log;
+        page.editor.poll(link, rt, notices, &page.log);
     }
 
     /// Reads what went in and out into the log, whether its page is open or not, up to the core's
@@ -553,7 +562,7 @@ impl NodeGraphViewState {
                     let lit = lights.width(t).min(room - kept).max(0.);
                     let room = room - lit - if lights.is_empty() { 0. } else { gap };
                     ui.row().w_fill().justify_end().items_center().children(|ui| {
-                        over = self.show_said(ui, cx, workflow, room, told, actions);
+                        over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
                     });
                     lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
                     self.bell(ui, cx, icons, blocked);
@@ -609,7 +618,7 @@ impl NodeGraphViewState {
                 })
         });
         if let Some(line) = over {
-            self.show_over(ui, cx, workflow, &line, row.rect(), actions);
+            self.show_over(ui, cx, workflow, &line, row.rect(), blocked, actions);
         }
         stop
     }
@@ -629,9 +638,9 @@ impl NodeGraphViewState {
             let name = name.to_string();
             let selected = if current { words::SELECTED.to_string() } else { String::new() };
             if compact {
-                icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current, true)
+                icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current, !blocked)
             } else {
-                column.named_button(ui, theme, icon, &name, &selected, current)
+                column.named_button(ui, theme, icon, &name, &selected, current, !blocked)
             }
         };
         let buttons = |ui: &mut Ui<'_>| {
@@ -705,7 +714,7 @@ impl NodeGraphViewState {
         // Tab passes over what is wholly clear.
         let add = ui.column().opacity(shown.max(0.001)).children(|ui| if self.sidebar.compact {
             let say = Words { name: &name, description: &hint, hint: &hint };
-            icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy)
+            icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy && !blocked)
         } else {
             ui.with_theme(tool_buttons(ui, cx.theme, column), |ui| {
                 ui.button("")
@@ -715,7 +724,7 @@ impl NodeGraphViewState {
                     .aria_label(&name)
                     .aria_description(&hint)
                     .tooltip(&hint)
-                    .disabled(cx.projects.busy)
+                    .disabled(cx.projects.busy || blocked)
                     .response()
             })
         });
@@ -861,7 +870,7 @@ impl NodeGraphViewState {
         self.sidebar.rows.0.context_actions();
         // Beside the graph the marks stand in the column of the sidebar's icons.
         let beside = !self.sidebar.compact;
-        let edge = pane_inset(t);
+        let edge = LIST_INSET;
         self.sidebar.rows.0.align_marks(beside.then(|| Column::new(t, edge).center()));
         if data.is_empty() && beside {
             ListTools::show_none(ui, t, Column::new(t, edge).end());
@@ -922,7 +931,7 @@ impl NodeGraphViewState {
             }
             let beside = !self.sidebar.compact;
             let mut pressed = |ui: &mut Ui<'_>, words: String| {
-                let button = ui.button(words).small().response();
+                let button = ui.button(words).small().disabled(blocked).response();
                 self.sidebar.area.keys |= beside && button.focused();
                 button.clicked() && !blocked
             };
@@ -961,7 +970,7 @@ impl NodeGraphViewState {
         let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
         let say = Words { name: &name, description: &says.join("\n"), hint };
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
-        let open = column.button(ui, theme, say, current, true, |p, ink| rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail));
+        let open = column.button(ui, theme, say, current, !blocked, |p, ink| rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail));
         self.sidebar.note(&open);
         if current {
             self.sidebar.area.entry = Some(open);
@@ -1115,6 +1124,8 @@ impl LiveAudienceSummary {
         };
         summary.translation_live = active[0];
         summary.talk_live = core.talk_ai_active();
+        summary.avatar_link_live = project.graph.nodes.iter().any(|node| node.kind == "core.avatar_link")
+            && core.avatar_link_enabled();
         summary.manual_chat_live =
             core.manual_chat_active() && send_to_chatbox && enabled("chat_chatbox");
         let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
@@ -1692,7 +1703,7 @@ impl NodeGraphViewState {
             let (name, says) = (words::CHECKLIST.to_string(), format!("{title}\n{next}"));
             let hint = format!("{}\n{next}", ng::SETUP_SHORT);
             let say = Words { name: &name, description: &says, hint: &hint };
-            let open = column.button(ui, theme, say, false, true, |p, ink| {
+            let open = column.button(ui, theme, say, false, !blocked, |p, ink| {
                 rail::paint_setup(p, theme, side, (progress.completed, progress.total), ink);
             });
             self.sidebar.area.keys |= open.focused();
@@ -1726,13 +1737,17 @@ impl NodeGraphViewState {
         let mut open = self.sidebar.setup_open;
         let mut closed = false;
         let mut keys = false;
-        let ((meter, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
-            let line = ui.row().w_fill().h(column.side).pl(left).pr(TOOLS_INSET - LIST_GUTTER).gap(names - left - side).items_center();
-            let line = line.rounded(theme.radii.control).hover(|style| style.bg(theme.palette.surface));
+        let ((meter, arrow), row) = ui.row().w_fill().pr(TOOLS_INSET).children(|ui| {
+            let disabled_opacity = ui.theme().disabled_opacity;
+            let line = ui.row().w_fill().h(column.side).pl(left).gap(names - left - side).items_center();
+            let line = line.rounded(theme.radii.control).when(!blocked, |line| line.hover(|style| style.bg(theme.palette.surface)));
             line.children_with_response(|ui| {
                 let steps = (progress.completed, progress.total);
-                ui.canvas(side, side).pointer_events_none().paint(|p| rail::paint_setup(p, theme, side, steps, theme.palette.secondary_text));
-                let meter = segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total);
+                let disc_ink = if blocked { theme.palette.secondary_text.alpha(disabled_opacity) } else { theme.palette.secondary_text };
+                ui.canvas(side, side).pointer_events_none().paint(|p| rail::paint_setup(p, theme, side, steps, disc_ink));
+                let meter = ui.column().w_fill().when(blocked, |c| c.opacity(disabled_opacity)).children(|ui| {
+                    segal_cpui::step_meter(ui, theme, &title, progress.completed, progress.total)
+                });
                 let base = tool_buttons(ui, theme, column);
                 let arrow = ui.with_theme(base, |ui| ui.row().gap(TOOLS_GAP).children(|ui| {
                     if open {
@@ -1743,27 +1758,30 @@ impl NodeGraphViewState {
                     }
                     let side = column.tool_side(ui);
                     let icon = if open { IconName::ChevronUp } else { IconName::ChevronDown };
+                    let icon_ink = if blocked { base.foreground.alpha(disabled_opacity) } else { base.foreground };
                     ui.stack().w(side).h(side).items_center().justify_center().children(|ui| {
-                        ui.icon(icon).size(icon_side(theme)).text_color(base.foreground);
+                        ui.icon(icon).size(icon_side(theme)).text_color(icon_ink);
                         // CPUI's own button draws no more than the focus ring here: the row is its face.
                         let unpainted = cpui::Theme { muted: base.muted.alpha(0.), secondary: base.secondary.alpha(0.), ..base };
                         // The key keeps the keyboard on the arrow when the button before it comes and goes.
                         ui.with_theme(unpainted, |ui| ui.key("unfold-setup", |ui| ui.column().w(side).children(|ui| {
-                            ui.toggle(&mut open, "").self_stretch().aria_label(&title).aria_description(&next).response()
+                            ui.toggle(&mut open, "").self_stretch().disabled(blocked).aria_label(&title).aria_description(&next).response()
                         })))
                     })
                 }));
                 (meter, arrow)
             })
         });
-        if (row.clicked() || meter.clicked()) && !arrow.clicked() && !closed {
+        if !blocked && (row.clicked() || meter.clicked()) && !arrow.clicked() && !closed {
             open = !open;
             ui.focus(&arrow);
         }
         self.sidebar.area.keys |= keys || arrow.focused();
         // Over the row: beside it stand the tools of the graph.
-        ui.tooltip_with(if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
-        if closed {
+        if !blocked {
+            ui.tooltip_with(if arrow.focused() { &arrow } else { &row }, &hint).side(cpui::Side::Top);
+        }
+        if closed && !blocked {
             open = false;
             actions.push(NodeGraphAction::SetupCard(true));
         }
@@ -1771,7 +1789,7 @@ impl NodeGraphViewState {
             let checklist = words::CHECKLIST.to_string();
             let mut links: Vec<_> = Self::setup_shortcut(progress).into_iter().collect();
             links.push((CardLink { label: checklist.clone(), name: checklist, why: next }, NodeGraphAction::Checklist));
-            let (action, keys) = card_links(ui, theme, (names, room), links);
+            let (action, keys) = card_links(ui, theme, (names, room), blocked, links);
             self.sidebar.area.keys |= keys;
             actions.extend(action.filter(|_| !blocked));
         }
@@ -1815,12 +1833,16 @@ struct CardLink {
 /// to, and whether one of them has the keyboard.
 /// Their words start `left` from the edge of what the sidebar holds, which is `room` wide, or all
 /// of them closer to it where one needs that.
-fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), links: Vec<(CardLink, T)>) -> (Option<T>, bool) {
+fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), blocked: bool, links: Vec<(CardLink, T)>) -> (Option<T>, bool) {
     let mut style = ui.theme();
     style.control_height_sm = style.control_height_sm.min(36.);
     style.font_size_sm = style.font_size_sm.min(18.);
     // The paddings do not grow either: the words need the room.
     style.spacing = style.spacing.min(8.);
+    let mut colors = *theme;
+    if blocked {
+        colors.palette.secondary_hover = colors.palette.secondary_hover.alpha(0.);
+    }
     ui.with_theme(style, |ui| {
         // As wide as CPUI's small button: the words, the gap, the icon and two paddings.
         let padding = 1.25 * style.spacing;
@@ -1837,15 +1859,16 @@ fn card_links<T>(ui: &mut Ui<'_>, theme: &SegalTheme, (left, room): (f32, f32), 
         for (i, ((width, shown), (CardLink { label, why, .. }, _))) in sizes.iter().zip(&links).enumerate() {
             let link = ui.row().ml(inset).children(|ui| drawn_button(
                 ui,
-                theme,
+                &colors,
                 ((*width).into(), style.control_height_sm),
-                |p| icon_and_words(p, theme, IconName::ChevronRight, false, shown),
+                |p| icon_and_words(p, theme, IconName::ChevronRight, false, shown, blocked),
                 |ui| {
-                    ui.button("").small().ghost().w_fill().aria_label(label).aria_description(why).tooltip(format!("{label}\n{why}")).response()
+                    let button = ui.button("").small().ghost().w_fill().disabled(blocked).aria_label(label).aria_description(why);
+                    if blocked { button.response() } else { button.tooltip(format!("{label}\n{why}")).response() }
                 },
             ));
             keys |= link.focused();
-            if link.clicked() {
+            if link.clicked() && !blocked {
                 pressed = Some(i);
             }
         }

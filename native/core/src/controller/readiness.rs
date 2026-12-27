@@ -399,7 +399,7 @@ impl Core {
     /// the same values the UI used to work the blocks out from.
     pub(crate) fn readiness_inputs(&self) -> Inputs {
         let config = self.config();
-        let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
+        let speech_servers = self.recognition_servers();
         let (voice, direct) = self.voice_settings_in_use();
         let mut realtime = config.read(keys::REALTIME_ASR_SETTINGS);
         // The device a node holds is captured whatever input is chosen for the recognition.

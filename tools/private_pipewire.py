@@ -89,15 +89,6 @@ def nodes():
             if n["type"] == "PipeWire:Interface:Node"}
 
 
-def default_output():
-    for node in graph_snapshot():
-        if node.get("props", {}).get("metadata.name") == "default":
-            for entry in node.get("metadata", []):
-                if entry["key"] == "default.audio.sink":
-                    return entry["value"].get("name")
-    return None
-
-
 def policy_installation():
     """Bind policy configuration, scripts and modules to the selected daemon."""
     binary = shutil.which("wireplumber")

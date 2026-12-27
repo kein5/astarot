@@ -364,3 +364,33 @@ impl WindowCapture for X11WindowCapture {
         self.window = None;
     }
 }
+
+impl X11WindowCapture {
+    /// Pin one exact, unambiguous target. Reject desktops where another
+    /// window's pixels may replace the selected window's contents.
+    pub fn pin_region_target(&mut self) -> Option<(u16,u16)> {
+        use x11rb::protocol::xproto::{ChangeWindowAttributesAux,EventMask};
+        if !self.open() {return None}
+        let (conn,screen)=self.connection.as_ref()?;
+        let root=conn.setup().roots[*screen].root;
+        let mut matches=Self::candidates(conn,root).ok()?.into_iter()
+            .filter(|&id|Self::title(conn,id).ok().as_ref()==Some(&self.window_title));
+        let id=matches.next()?;
+        if matches.next().is_some(){return None}
+        conn.change_window_attributes(id,&ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY)).ok()?.check().ok()?;
+        self.window=Some(id);
+        self.region_target()
+    }
+
+    /// Check on both sides of each read and after each plugin reply. A destroy,
+    /// unmap or resize invalidates consent even if an XID gets reused.
+    pub fn region_target(&self)->Option<(u16,u16)> {
+        let (conn,screen)=self.connection.as_ref()?;
+        let id=self.window?;
+        let atom=Self::atom(conn,&format!("_NET_WM_CM_S{screen}"))?;
+        if conn.get_selection_owner(atom).ok()?.reply().ok()?.owner==0 || Self::title(conn,id).ok()?!=self.window_title {return None}
+        let size=Self::viewable(conn,id)?;
+        if conn.poll_for_event().ok()?.is_some(){return None}
+        Some(size)
+    }
+}

@@ -111,8 +111,8 @@ def install_payload(candidate, appdir):
     target = Path(appdir) / 'usr/lib/astarot'
     target.mkdir(parents=True)
     for source in Path(candidate).iterdir():
-        if source.name == 'astarot':
-            continue  # GUI already deployed/patched separately by linuxdeploy
+        if source.name in ('astarot', 'astarot-cli'):
+            continue  # GUI and CLI are deployed under usr/bin
         if source.is_dir():
             shutil.copytree(source, target / source.name, symlinks=True)
         else:
@@ -192,11 +192,11 @@ def check_appdir(appdir, *, include_cpui_fonts=False):
     appdir = Path(appdir)
     check_tree(appdir, allow_directory_links=True)
     for name in ('AppRun', 'AppRun.gui', 'astarot.desktop', 'astarot.png', '.DirIcon',
-                 'usr/bin/astarot', 'usr/bin/xdg-open'):
+                 'usr/bin/astarot', 'usr/bin/astarot-cli', 'usr/bin/xdg-open'):
         if not (appdir / name).is_file():
             raise ValueError(f'missing AppDir component: {name}')
     for name in runtime_files(include_cpui_fonts=include_cpui_fonts):
-        if name != 'astarot' and not (appdir / 'usr/lib/astarot' / name).is_file():
+        if name not in ('astarot', 'astarot-cli') and not (appdir / 'usr/lib/astarot' / name).is_file():
             raise ValueError(f'missing AppDir runtime file: {name}')
     extras = unexpected_cpui_font_files(appdir / 'usr/lib/astarot', include_cpui_fonts=include_cpui_fonts)
     if extras:
@@ -283,6 +283,8 @@ def main():
     # class follows its name (StartupWMClass).
     gui = appdir / 'usr/bin/astarot'
     shutil.copy2(candidate / 'astarot', gui)
+    cli = appdir / 'usr/bin/astarot-cli'
+    shutil.copy2(candidate / 'astarot-cli', cli)
     icon = appdir / 'usr/share/icons/hicolor/256x256/apps/astarot.png'
     icon.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / 'distribution/icons/128x128@2x.png', icon)

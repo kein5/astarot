@@ -743,6 +743,7 @@ fn connected_inputs_section(
             }
             return;
         }
+        let titles = super::search::distinct_titles(project, incoming.iter().map(|edge| edge.from[0].as_str()));
         let last_disconnect = &mut state.last_disconnect;
         for (index, edge) in incoming.iter().enumerate() {
             if index > 0 {
@@ -750,7 +751,7 @@ fn connected_inputs_section(
             }
             let upstream_id = edge.from[0].as_str();
             let upstream_meta = catalog.iter().find(|m| m.id == upstream_id);
-            let upstream_title = upstream_meta.map_or(upstream_id, |m| m.title.as_str());
+            let upstream_title = titles[upstream_id].as_str();
             let upstream_kind = upstream_meta.map_or("", |m| m.kind.as_str());
             let upstream_mark = upstream_meta.map_or(ItemMark::Off, |m| m.card_state.mark());
             let port_spec = in_ports.iter().find(|p| p.id == edge.to[1]);
@@ -783,7 +784,8 @@ fn connected_inputs_section(
                             ui.text(upstream_title)
                                 .w_fill()
                                 .text_size(theme.typography.body)
-                                .truncate();
+                                .line_clamp(2)
+                                .tooltip(upstream_title);
                             if let Some(port_name) = &port_suffix {
                                 ui.text(port_name)
                                     .w_fill()

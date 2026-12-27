@@ -124,6 +124,18 @@ impl Stage {
         self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
+    // The full checklist can extend below the viewport. Tab scrolls the action into view.
+    fn activate(&mut self, name: &str) {
+        for _ in 0..self.nodes().len() {
+            if self.focused() == Some((Role::Button, name.to_owned())) {
+                self.key(Key::Enter);
+                return;
+            }
+            self.key(Key::Tab);
+        }
+        panic!("no focusable button named {name}");
+    }
+
     fn click(&mut self, role: Role, label: &str) {
         let node = self.find(role, label).unwrap_or_else(|| panic!("no {role:?} named {label}"));
         let b = node.bounds().expect("bounds");
@@ -174,12 +186,8 @@ fn the_first_step_asks_the_language_and_the_uses_in_both_languages() {
 #[test]
 fn in_a_low_window_tab_goes_round_every_control_of_the_step() {
     let _language = astarot_i18n::testing::use_language("en");
-    // The dialog is higher than the window: its first controls are scrolled out of view.
+    // The language waits for the core, so the first usable control is the environment.
     let mut stage = Stage::with_height(Found::default(), 360.0);
-    assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
-    // From "Next", the last control, Tab goes round to the first one the keyboard can use:
-    // the first place the app is used (the language waits for a core here).
-    stage.key(Key::Tab);
     let first = astarot_ui::settings_frame::usage::Environment::ALL[0].label().to_string();
     assert_eq!(stage.focused(), Some((Role::RadioButton, first)));
     // And back with Shift+Tab, to "Next".
@@ -189,6 +197,8 @@ fn in_a_low_window_tab_goes_round_every_control_of_the_step() {
     stage.ctx.input.shift = false;
     stage.frames(2);
     assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::RadioButton, astarot_ui::settings_frame::usage::Environment::ALL[0].label().to_string())));
 }
 
 #[test]
@@ -332,11 +342,11 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
         assert!(stage.says(page), "{page}");
     }
     // Back returns to Step 1 without losing progress.
-    stage.click(Role::Button, &astarot_i18n::keys::cpui::first_run::BACK.to_string());
+    stage.activate(&astarot_i18n::keys::cpui::first_run::BACK.to_string());
     assert_eq!(stage.app.first_run.step(), Step::Uses);
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     // Done closes it; without a core nothing is written.
-    stage.click(Role::Button, &text::DONE.to_string());
+    stage.activate(&text::DONE.to_string());
     assert!(!stage.app.first_run.is_open());
 }
 
@@ -705,4 +715,35 @@ fn step2_renders_waiting_and_failed_readiness_states_with_retry() {
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::READINESS_FAILED.to_string()));
     stage.click(Role::Button, &astarot_i18n::keys::cpui::first_run::RETRY.to_string());
     assert!(stage.app.outcomes.last().is_some_and(|o| o.retry_readiness));
+}
+
+#[test]
+fn the_mic_guide_distinguishes_saved_models_input_and_chat_delivery() {
+    use astarot_i18n::keys::cpui::mic_guide as guide;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found { mic_level: Some(0.42), mic_chatbox: Some(false), ..Found::default() });
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).unwrap();
+    stage.app.first_run.open_checklist();
+    stage.frames(4);
+    assert!(stage.says(&guide::ACQUIRE.to_string()));
+    assert!(stage.says("Mic level: 42%"));
+    assert!(stage.says(&guide::ROUTE_OFF.to_string()));
+    assert!(stage.says(&guide::VERIFY.to_string()));
+    stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = "recognizer.gguf".into();
+        next["profiles"]["asr"]["vad_model"] = "vad.gguf".into();
+        next
+    });
+    stage.app.config.save_now();
+    stage.app.config.close();
+    stage.app.config = open_config(stage._dir.path());
+    let saved = stage.app.config.get("SPEECH_SERVER_SETTINGS");
+    assert_eq!(saved["profiles"]["asr"]["model"], "recognizer.gguf");
+    assert_eq!(saved["profiles"]["asr"]["vad_model"], "vad.gguf");
+    stage.app.found.mic_chatbox = Some(true);
+    stage.frames(4);
+    assert!(stage.says(&guide::ROUTE_ON.to_string()));
+    assert!(stage.says(&guide::REUSE.to_string()));
+    assert!(!stage.says(&guide::ACQUIRE.to_string()));
 }

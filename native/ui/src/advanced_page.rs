@@ -257,6 +257,7 @@ fn write_notice(
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct AdvancedPage {
+    remote: RemotePanel,
     writes: Writes,
     texts: Texts,
     /// The change of the folder of the message logs: its refusal has words of its own.
@@ -884,6 +885,7 @@ impl AdvancedPage {
             });
         });
 
+        self.remote.show(ui, theme, link);
         self.show_live_cli_section(ui, theme, page, config, link, live_host);
 
         for (id, text) in typed {
@@ -1265,5 +1267,80 @@ mod tests {
         assert_eq!(rvc_block_choice(-20), 0);
         assert_eq!(rvc_block_words(0), "Automatic");
         assert_eq!(rvc_block_words(40), "40 ms");
+    }
+}
+
+use astarot_core::controller::remote::Server;
+
+#[derive(Default)]
+struct RemotePanel {
+    address: String,
+    server: Option<Server>,
+    pending: Option<std::sync::mpsc::Receiver<std::io::Result<Server>>>,
+    failed: bool,
+}
+
+impl RemotePanel {
+    fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>) {
+        use text::remote_server as words;
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui.request_repaint_after(Duration::from_millis(100)),
+                result => {
+                    self.server = result.ok().and_then(Result::ok);
+                    self.failed = self.server.is_none();
+                    self.pending = None;
+                }
+            }
+        }
+        if self.server.as_ref().is_some_and(|server| !server.running()) {
+            self.server = None;
+            self.failed = true;
+        }
+        setting_group(ui, theme, &words::TITLE.to_string(), |ui| {
+            status_readout(ui, theme, ReadoutTone::Warning, &words::WARNING.to_string());
+            if let Some(server) = &self.server {
+                let url = format!("http://{}", self.address);
+                status_readout(ui, theme, ReadoutTone::Info, &tr!(words::RUNNING, url = url.as_str()).to_string());
+                if ui.button(words::COPY_URL.to_string()).small().outline().response().clicked() {
+                    ui.copy_text(&url);
+                }
+                if ui.button(words::COPY_KEY.to_string()).small().outline().response().clicked() {
+                    ui.copy_text(server.key());
+                }
+                if ui.button(words::STOP.to_string()).response().clicked() {
+                    self.server = None;
+                    ui.request_repaint();
+                }
+                return;
+            }
+            if self.pending.is_some() {
+                status_readout(ui, theme, ReadoutTone::Info, &words::STARTING.to_string());
+                return;
+            }
+            let core = link.filter(|l| l.is_ready()).map(|l| l.backend().core());
+            ui.text_input(&mut self.address).aria_label(words::ADDRESS.to_string()).placeholder(words::ADDRESS.to_string()).w_fill().response();
+            for (label, rotate) in [(words::START, false), (words::ROTATE, true)] {
+                if ui.button(label.to_string()).disabled(core.is_none()).response().clicked()
+                    && let Some(core) = core.cloned()
+                {
+                    self.failed = false;
+                    let Ok(address) = self.address.parse() else {
+                        self.failed = true;
+                        break;
+                    };
+                    let (send, receive) = std::sync::mpsc::channel();
+                    self.pending = Some(receive);
+                    std::thread::spawn(move || {
+                        let _ = send.send(Server::start(core, address, rotate));
+                    });
+                    ui.request_repaint();
+                    break;
+                }
+            }
+            if self.failed {
+                status_readout(ui, theme, ReadoutTone::Failed, &words::FAILED.to_string());
+            }
+        });
     }
 }

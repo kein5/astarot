@@ -593,11 +593,6 @@ fn property_string(applications: *const *const c_void, key: &CStr, property: i32
     }
 }
 
-#[allow(dead_code)]
-fn error_name(text: *const c_char) -> String {
-    if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() }
-}
-
 #[cfg(any(windows, test))]
 fn caption_bgra(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, VrError> {
     let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4));

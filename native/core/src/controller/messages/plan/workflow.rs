@@ -431,6 +431,8 @@ impl Core {
         if state.generation != generation || state.starting != 0 || !self.delivery.current(epoch) {
             return false;
         }
+        state.generation = state.generation.wrapping_add(1);
+        state.languages = None;
         state.running = false;
         true
     }
@@ -514,9 +516,6 @@ impl Core {
         let speech = current() && self.speech_servers().stop_owned(targets.speech, current);
         if current() {
             self.stop_talk_proxy();
-        }
-        if current() {
-            self.stop_avatar_link();
         }
         let connections = current() && self.disconnect_workflow_clients(&current);
         let translation = if current() {

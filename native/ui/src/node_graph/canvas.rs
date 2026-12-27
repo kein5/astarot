@@ -2921,6 +2921,16 @@ mod tests {
         assert!((saved.pan[1] - cam.pan_y).abs() < 0.5);
     }
 
+    #[test]
+    fn plugin_audio_ports_follow_the_bound_node() {
+        let mut n = node("voice", [0, 0]);
+        n.kind = "core.plugin".into();
+        n.settings.insert("pluginRole".into(), serde_json::json!("audio.recognize"));
+        assert!(port_graph_position(&n, PortDirection::In, "audio").is_some());
+        assert!(port_graph_position(&n, PortDirection::In, "text").is_none());
+        assert!(port_graph_position(&n, PortDirection::Out, "text").is_some());
+    }
+
     fn node(id: &str, xy: [i32; 2]) -> GraphNode {
         GraphNode { id: id.into(), kind: "core.mic".into(), version: 1, xy, settings: std::collections::BTreeMap::new() }
     }

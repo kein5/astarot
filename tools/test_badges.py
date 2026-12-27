@@ -51,10 +51,6 @@ def status_badge(label: str, passed: bool) -> dict:
     return endpoint_badge(label, "passing" if passed else "failing", "brightgreen" if passed else "red")
 
 
-def coverage_badge(label: str, pct: float) -> dict:
-    return endpoint_badge(label, f"{pct:.1f}%", coverage_color(pct))
-
-
 def parse_rust_coverage(raw: dict) -> tuple[dict, dict]:
     """Return (coverage_badge_dict, summary_dict) from tools/rust_coverage.py --json output."""
     lines = raw.get("total", {}).get("lines")

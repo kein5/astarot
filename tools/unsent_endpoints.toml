@@ -160,21 +160,11 @@ class = "planned"
 endpoints = [
     "/get/data/builtin_vocabulary",
     "/run/export_vocabulary",
-    "/run/fetch_vocabulary",
     "/run/open_filepath_vocabulary_exports",
 ]
-reason = "The dictionary editor, with its files and its import from a URL"
-reason_ja = "用語辞書の編集画面と、そのファイルの書き出し、URLからの読み込み"
+reason = "Built-in dictionary queries and dictionary file exports"
+reason_ja = "組み込みの用語の取得と辞書ファイルの書き出し"
 basis = "#2438, #2049"
-
-[[group]]
-class = "planned"
-endpoints = [
-    "/set/data/speaker_names",
-]
-reason = "Names for the speakers in the conversation log"
-reason_ja = "会話ログの話者の名前付け"
-basis = "#2439"
 
 [[group]]
 class = "planned"

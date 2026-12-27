@@ -229,7 +229,7 @@ impl App for Host {
                     self.languages.poll(&link, now);
                     self.languages.show(ui, &theme, page, Some(&link));
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
-                    self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
+                    self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now, |_, _| {});
                 }
                 PageId::Tts => {
                     let now = Instant::now();
@@ -559,8 +559,8 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     // What "Reset to default settings" writes is what a new profile has.
     {
         let config = run.link.backend().core().config();
-        assert_eq!(config.read(keys::OVERLAY_SMALL_LOG_SETTINGS), default_look(Log::Small));
-        assert_eq!(config.read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+        assert_eq!(config.read_json(keys::OVERLAY_SMALL_LOG_SETTINGS), default_look(Log::Small));
+        assert_eq!(config.read_json(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     }
     let mut stage = stage_on(&run, PageId::Vr);
     stage.click(Role::Button, "More settings");
@@ -568,28 +568,28 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     // A step by the keyboard holds nothing: it is saved at once, with the rest of the look.
     stage.tab_to(Role::Slider, "Opacity");
     stage.key(Key::Left);
-    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.95));
-    let saved = stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.95));
+    let saved = stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS);
     assert_eq!(saved["tracker"], "HMD", "the other parts are as they were: {saved}");
     assert_eq!(saved["display_duration"], 5);
-    assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large), "the other overlay is not touched");
+    assert_eq!(stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large), "the other overlay is not touched");
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
     assert!(stage.says("95%"));
 
     // A part that something else changed since the editor read the look is not put back: the
     // change names its own part, and the core keeps the others as they are saved now.
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
-    let mut moved = stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    let mut moved = stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS);
     moved["x_pos"] = serde_json::json!(0.25);
-    stage.app.config().write(keys::OVERLAY_SMALL_LOG_SETTINGS, moved).expect("saved");
+    stage.app.config().write_json(keys::OVERLAY_SMALL_LOG_SETTINGS, moved).expect("saved");
     stage.key(Key::Left);
-    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.9));
-    assert_eq!(stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["x_pos"], serde_json::json!(0.25));
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.9));
+    assert_eq!(stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["x_pos"], serde_json::json!(0.25));
 
     // A whole number of seconds is saved as one.
     stage.tab_to(Role::Slider, "Display duration");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["display_duration"] == serde_json::json!(6));
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["display_duration"] == serde_json::json!(6));
 
     // No overlay is on: the sample text cannot be sent, and nothing was sent by drawing.
     let start = "Check how it looks: Send sample text to the caption overlay";
@@ -597,14 +597,14 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
 
     // Both overlays go back to their defaults: the other one is moved away from them first, so
     // that the reset is seen to reach it too.
-    let mut large = stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS);
+    let mut large = stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS);
     large["opacity"] = serde_json::json!(0.5);
-    stage.app.config().write(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
-    assert_ne!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+    stage.app.config().write_json(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
+    assert_ne!(stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset both single-line and multi-line captions: Reset to default").is_disabled());
     stage.click(Role::Button, "Reset both single-line and multi-line captions: Reset to default");
     stage.frames_until("the core saves both defaults", |stage| {
-        stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
+        stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
     });
     assert!(run.link.shutdown(TIMEOUT));
 }
@@ -614,13 +614,13 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let saved_before = run.link.backend().core().config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    let saved_before = run.link.backend().core().config().read_json(keys::OVERLAY_DESKTOP_SETTINGS);
     assert_eq!(saved_before, serde_json::json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 }));
     let mut stage = stage_on(&run, PageId::Vr);
     // This PC can show them, and they are off.
     stage.app.desktop = Some(false);
     stage.frames(3);
-    assert_eq!(stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS), saved_before, "drawing writes nothing");
+    assert_eq!(stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS), saved_before, "drawing writes nothing");
 
     // The switch asks the realtime controller, which opens the window and saves the choice.
     stage.tab_to(Role::Switch, "Show captions on the desktop");
@@ -634,17 +634,17 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     stage.key(Key::Space);
     stage.tab_to(Role::Slider, "Caption text size");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
+    stage.frames_until("the core saves the size", |stage| stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
     assert!(stage.says("30 px"));
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption background darkness").is_disabled());
     stage.tab_to(Role::Slider, "Caption background darkness");
     stage.key(Key::Left);
-    stage.frames_until("the core saves the darkness", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["opacity"] == serde_json::json!(0.55));
+    stage.frames_until("the core saves the darkness", |stage| stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS)["opacity"] == serde_json::json!(0.55));
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption display duration").is_disabled());
     stage.tab_to(Role::Slider, "Caption display duration");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the time", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["display_duration"] == serde_json::json!(7));
-    let saved = stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    stage.frames_until("the core saves the time", |stage| stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS)["display_duration"] == serde_json::json!(7));
+    let saved = stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS);
     assert_eq!(saved["position"], "bottom", "the other parts are as they were: {saved}");
     // What the realtime controller draws follows the saved look.
     let look = astarot_ui::realtime::DesktopCaptionLook::from_config(stage.app.config());
@@ -2008,7 +2008,7 @@ fn press_keys(stage: &mut Stage<Host>, key: impl Into<cpui::KeyCode>, ctrl: bool
 }
 
 fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
-    stage.app.config().hotkeys().hotkeys[action].clone()
+    stage.app.config().hotkey_bindings()[action].clone()
 }
 
 /// Presses, with the keyboard, a button that goes away with what it removes, and waits until it
@@ -2033,7 +2033,14 @@ fn clearing_a_hotkey_leaves_the_keyboard_on_the_hotkey() {
     let run = Run::start_with(|settings, _| settings["HOTKEYS"] = serde_json::json!({ "stop_voice": ["Ctrl", "1"] }));
     run.ready();
     let mut stage = stage_on(&run, PageId::Hotkeys);
-    press_away(&mut stage, "Clear shortcut: Stop speech");
+    stage.tab_to(Role::Button, "Clear shortcut: Stop speech");
+    press_space(&mut stage);
+    // Wait for the core's reply without advancing the frame clock past REPEAT_GAP, so the button
+    // is re-enabled and still inside the held-key suppression window.
+    eventually("the hotkey clear is answered", || !stage.app.hotkeys.waits(&run.link));
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_none());
+    assert!(!stage.node(Role::Button, "Stop speech: Not set").is_disabled());
     assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
     assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Not set".to_owned())));
     for _ in 0..3 {
@@ -3386,7 +3393,15 @@ fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav]));
     let remove = "Remove the audio of saved phrase 2";
     stage.frames_until("the audio can be removed", |stage| stage.find(Role::Button, remove).is_some_and(|button| !button.is_disabled()));
-    press_away(&mut stage, remove);
+    stage.tab_to(Role::Button, remove);
+    press_space(&mut stage);
+    // The core clears the saved setting before pruning the old file and replying. Wait for the
+    // page to receive that reply without advancing the frame clock past REPEAT_GAP, so "Choose
+    // file" is re-enabled (and back in TabStops) before testing held Space and Tab navigation.
+    eventually("the audio removal is answered", || !stage.app.saved_phrases.waits(&run.link));
+    stage.frames(3);
+    assert!(stage.find(Role::Button, remove).is_none());
+    assert!(!stage.node(Role::Button, choose).is_disabled());
     assert_eq!(stage.focused(), Some((Role::Button, choose.to_owned())));
     press_space(&mut stage);
     assert!(stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).is_none(), "a Space still held does not open the picker");
@@ -3498,6 +3513,8 @@ fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
 
     // A field saved before RVC is chosen keeps the mode as it was.
     let pitch = voice::VC_RVC_PITCH.to_string();
+    assert!(stage.app.frame.open_setting("rvc.rvc_pitch"));
+    stage.frames_until("the pitch is visible", |stage| stage.focused() == Some((Role::TextInput, pitch.clone())));
     stage.click(Role::TextInput, &pitch);
     stage.key(Key::SelectAll);
     stage.type_text("7");
@@ -3662,6 +3679,77 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
     assert!(received.iter().any(|line| line.contains("/set/data/realtime_asr_settings")), "{received:?}");
     assert!(!received.iter().any(|line| line.contains("start_model_download")), "{received:?}");
     assert!(run.read("model_download_state")["jobs"].as_object().is_none_or(serde_json::Map::is_empty));
+}
+
+#[test]
+fn an_unsupported_preset_offers_a_review_without_consent_or_selection() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["REALTIME_ASR_SETTINGS"]["server"] = serde_json::json!("bundled"));
+    run.ready();
+    let before = run.read("realtime_asr_settings");
+    run.link.backend().core().config().update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = serde_json::json!("primary.gguf");
+        next
+    });
+    let mut stage = stage_on(&run, PageId::Transcription);
+    stage.frames_until("download inventory", |stage| {
+        let downloads = stage.app.transcription.downloads_mut();
+        !downloads.models().is_empty() && !downloads.is_busy()
+    });
+    stage.app.transcription.downloads_mut().set_for_test(
+        &serde_json::json!({"models":[
+            {"id":"primary","name":"Primary","target":"asr","speech":{"languages":["en"]}},
+            {"id":"qwen3-asr-test","name":"Qwen3-ASR","target":"asr","license":"Apache-2.0","total_bytes":123,"speech":{"languages":["en","ja"],"detects":true}}
+        ]}),
+        &serde_json::json!({"downloaded":{"primary":{"model":"primary.gguf"}}}),
+    );
+    stage.frames(2);
+    stage.tab_to(Role::Button, "Review download (Qwen3-ASR)");
+    stage.key(Key::Enter);
+    stage.frames_until("review opened", |stage| stage.app.transcription.downloads_mut().reviewed() == Some("qwen3-asr-test"));
+    assert!(!stage.app.transcription.downloads_mut().start_reviewed(&run.link, Instant::now()));
+    assert_eq!(run.read("realtime_asr_settings"), before);
+    assert!(!run.received().iter().any(|line| line.contains("start_model_download")));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn choosing_and_clearing_a_fallback_by_keyboard_changes_only_that_input() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, _| settings["REALTIME_ASR_SETTINGS"]["server"] = serde_json::json!("bundled"));
+    run.ready();
+    let before = run.read("realtime_asr_settings");
+    let mut stage = stage_on(&run, PageId::Transcription);
+    stage.frames_until("download inventory", |stage| {
+        let downloads = stage.app.transcription.downloads_mut();
+        !downloads.models().is_empty() && !downloads.is_busy()
+    });
+    stage.app.transcription.downloads_mut().set_for_test(
+        &serde_json::json!({"models":[
+            {"id":"other","name":"Other","target":"asr","speech":{"languages":["ja"]}},
+            {"id":"qwen3-asr-test","name":"Qwen3-ASR","target":"asr","speech":{"languages":["en","ja"],"detects":true}}
+        ]}),
+        &serde_json::json!({"downloaded":{"other":{"model":"one.gguf"},"qwen3-asr-test":{"model":"two.gguf"}}}),
+    );
+    for (input, setting, label) in [
+        ("mic", "transcription.mic_fallback", "Mic input fallback model"),
+        ("speaker", "transcription.listening_fallback", "Listening fallback model"),
+    ] {
+        assert!(stage.app.frame.open_setting(setting));
+        stage.frames_until("fallback selector focused", |stage| stage.focused() == Some((Role::ComboBox, label.into())));
+        assert_eq!(stage.node(Role::ComboBox, label).value(), Some("None"));
+        stage.key(Key::Down);
+        let mut expected = before.clone();
+        expected[input]["fallback_model"] = serde_json::json!("qwen3-asr-test");
+        stage.frames_until("only this input has a fallback", |stage| {
+            run.read("realtime_asr_settings") == expected && stage.node(Role::ComboBox, label).value() == Some("Qwen3-ASR")
+        });
+        stage.key(Key::Up);
+        stage.frames_until("cleared", |_| run.read("realtime_asr_settings") == before);
+    }
+    assert!(!run.received().iter().any(|line| line.contains("start_model_download")));
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -4131,4 +4219,43 @@ fn lan_remote_settings_show_plaintext_warning_and_optional_auth_without_auto_pro
     assert!(!check_btn.is_disabled(), "Keyless LAN OpenAI-compatible Connection check button must be enabled");
 
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn lan_server_warns_before_start_and_refuses_overlay_addresses() {
+    use astarot_i18n::keys::config_page::advanced_settings::remote_server as text;
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let host = stage_on(&run, PageId::AdvancedSettings).app;
+    let mut stage = Stage::new(host, SegalTheme::lilac().with_reduced_motion(true).to_cpui_theme(), 900.0, 4000.0);
+    assert!(stage.says(&text::WARNING.to_string()));
+    let field = text::ADDRESS.to_string();
+    stage.click(Role::TextInput, &field);
+    stage.type_text("100.64.0.1:8080");
+    assert_eq!(stage.node(Role::TextInput, &field).value(), Some("100.64.0.1:8080"));
+    stage.click(Role::Button, &text::START.to_string());
+    stage.frames_until("plaintext on the overlay is refused", |stage| stage.says(&text::FAILED.to_string()));
+    let store = run.link.backend().core().config().secret_store();
+    assert!(store.read("REMOTE_SERVER_KEY").unwrap().is_none());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn extra_hotkeys_register_on_leave_and_never_turn_a_hold_into_a_toggle() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    stage.click(Role::Button, "More settings");
+    assert!(stage.find(Role::Button, "Recognize speech while holding the keys: Not set").unwrap().is_disabled());
+    stage.click(Role::Button, "Next language preset and translator: Not set");
+    press_keys(&mut stage, cpui::Key::F7, false, false, false);
+    stage.frames_until("the new table saves the key", |stage| saved_hotkey(stage, "next_language_preset") == serde_json::json!(["F7"]));
+    assert!(stage.app.config().hotkeys().hotkeys.get("next_language_preset").is_none());
+    stage.app.keys.forget();
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the preset has its own binding", |stage| {
+        stage.app.keys.calls().contains(&"register next_language_preset F7".to_owned())
+    });
 }

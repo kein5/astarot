@@ -5,7 +5,7 @@
 //! - A node without a value of its own follows the common settings, and its row shows theirs. A
 //!   translation follows the language preset of its workflow. The first change gives the node its own.
 //! - Every change is an edit of the workflow like any other: it is undone, saved and applied with
-//!   it. Nothing is sent to the core from here.
+//!   it. The separate language routing section edits common model settings across workflows.
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
 //!   field or a step takes it once; Escape drops it.
 //! - A node has a row only for what one press can change. The models have a list of their own in the
@@ -13,6 +13,8 @@
 //! - A voice of VOICEVOX and the other engines comes with a credit and terms, which have to stand
 //!   under its choice. The panel has room for them, so it alone changes the voice
 //!   ([`SettingId::on_card`]); the card says which one is chosen.
+
+mod language_voices;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -239,6 +241,7 @@ pub struct CardSettings<'a> {
 /// The main settings of the nodes over the common settings, and which cards show them.
 #[derive(Default)]
 pub struct NodeSettings {
+    language_voices: language_voices::Editor,
     /// The opened cards of each workflow. Kept while the app runs.
     open: HashMap<u64, BTreeSet<String>>,
     plan: u64,
@@ -538,6 +541,7 @@ impl NodeSettings {
             self.read_lists(link);
         }
         self.read_values(config);
+        self.language_voices.frame(config, link.filter(|_| ready));
     }
 
     fn read_lists(&mut self, link: &CoreLink) {
@@ -1035,6 +1039,21 @@ impl NodeSettings {
     }
 
     /// Whose value a row shows, and what a change of it does.
+    /// Use the same source in the panel and its accessible descriptions.
+    fn with_source(&self, row: &NodeSetting, hint: Option<String>) -> Option<String> {
+        if row.id.is_of_route() {
+            return hint;
+        }
+        let source = if row.own {
+            ng::settings::SOURCE_NODE
+        } else if row.id == SettingId::LanguagePreset && self.plan != 0 {
+            ng::settings::SOURCE_WORKFLOW
+        } else {
+            ng::settings::SOURCE_COMMON
+        };
+        Some(hint.map_or_else(|| source.to_string(), |hint| format!("{source}\n{hint}")))
+    }
+
     fn whose(&self, row: &NodeSetting) -> astarot_i18n::Key {
         match (row.own, self.plan) {
             (true, _) => ng::settings::OWN,
@@ -1080,6 +1099,10 @@ impl NodeSettings {
             .cloned()
             .collect();
         if rows.is_empty() {
+            if matches!(meta.kind.as_str(), "core.tts" | "core.tts.irodori") {
+                self.drew.text = true;
+                self.drew.typing |= self.language_voices.show(ui, theme, layout, &self.values.voice, &meta.kind, !self.was_ready || !unlocked);
+            }
             return None;
         }
         self.drew.panel = true;
@@ -1106,6 +1129,7 @@ impl NodeSettings {
                 }
                 // The field says that its list is being read: words under it would move the rows below.
                 let below = row.reason.clone().filter(|_| !row.reads()).or_else(|| row.hint.clone());
+                let below = self.with_source(row, below);
                 let mut show = |ui: &mut Ui<'_>| {
                     self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
                 };
@@ -1178,7 +1202,7 @@ impl NodeSettings {
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
                 }
-            } else {
+            } else if rows.iter().all(|row| self.whose(row) == self.whose(&rows[0])) {
                 ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
                     ui.text(self.whose(&rows[0]).to_string())
                         .w_fill()
@@ -1187,6 +1211,10 @@ impl NodeSettings {
                 });
             }
         });
+        if rows.iter().any(|row| matches!(row.id, SettingId::Voice | SettingId::EngineVoice)) {
+            self.drew.text = true;
+            self.drew.typing |= self.language_voices.show(ui, theme, layout, &self.values.voice, &meta.kind, !self.was_ready || !unlocked);
+        }
         open
     }
 
@@ -1250,6 +1278,7 @@ impl NodeSettings {
         let place = Place { node: meta.id.clone(), id: row.id, panel };
         self.drew.text |= matches!(row.input, SettingInput::Number { .. } | SettingInput::Text { .. });
         let told = self.problem_of(row).or_else(|| row.reason.clone()).or_else(|| row.hint.clone());
+        let told = if panel { self.with_source(row, told) } else { told };
         let mut response = None;
         let mut changed = None;
         ui.key(("node-setting", place.node.as_str(), row.id as u8, place.panel), |ui| {

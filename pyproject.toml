@@ -14,7 +14,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pytest==9.2.0",
 ]
 # Model-free headless tests and Controller contracts with OS/model services
@@ -22,7 +22,7 @@ dev = [
 voice-test = [
     "pytest==9.2.0",
     "PyYAML==6.0.3",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "numpy==2.5.5",
     "psutil==7.2.2",
     "pillow==13.0.0",

@@ -65,17 +65,20 @@ class CollectTest(unittest.TestCase):
     def test_merges_the_executables_and_keeps_own_code_without_texts(self):
         worker = package(self.folder, "worker", source=None)
         voicevox = package(self.folder, "voicevox", source=None)
+        cli = package(self.folder, "astarot-cli", source=None)
         cpui, only_cpui = package(self.folder, "cpui-app", source=None), package(self.folder, "drawing")
         shared = package(self.folder, "shared", files=("LICENSE-MIT", "LICENSE-APACHE", "README.md"))
         graphs = {"native/app/Cargo.toml": meta(cpui["id"], [cpui, shared, only_cpui],
                                                 {cpui["id"]: [(shared["id"], NORMAL), (only_cpui["id"], NORMAL)]}),
+                  "native/graph-cli/Cargo.toml": meta(cli["id"], [cli, shared],
+                                                      {cli["id"]: [(shared["id"], NORMAL)]}),
                   "native/rvc-runtime/Cargo.toml": meta(worker["id"], [worker, shared],
                                                         {worker["id"]: [(shared["id"], NORMAL)]}),
                   "native/voicevox/Cargo.toml": meta(voicevox["id"], [voicevox, shared],
                                                      {voicevox["id"]: [(shared["id"], NORMAL)]})}
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(graphs))
         self.assertEqual(crates[("shared", "1.0.0")]["binaries"],
-                         ["astarot-app", "astarot-rvc-worker", "astarot-voicevox-worker"])
+                         ["astarot-app", "astarot-cli", "astarot-rvc-worker", "astarot-voicevox-worker"])
         self.assertNotIn(("app", "1.0.0"), crates)
 
     def test_vendored_segal_keeps_its_own_license(self):
@@ -90,7 +93,9 @@ class CollectTest(unittest.TestCase):
         bare = package(self.folder, "cookie-factory", version="0.3.3", license_="MIT", files=())
         graph = meta(app["id"], [app, bare], {app["id"]: [(bare["id"], NORMAL)]})
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
-            {"native/app/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
+            {"native/app/Cargo.toml": graph,
+             "native/graph-cli/Cargo.toml": meta(app["id"], [app], {}),
+             "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
              "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
         files = crates[("cookie-factory", "0.3.3")]["files"]
         self.assertEqual(files, {"LICENSE": rl.SUPPLEMENTS / "cookie-factory-0.3.3/LICENSE"})
@@ -101,7 +106,9 @@ class CollectTest(unittest.TestCase):
         graph = meta(app["id"], [app, bare], {app["id"]: [(bare["id"], NORMAL)]})
         with self.assertRaises(SystemExit) as raised:
             rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
-                {"native/app/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
+                {"native/app/Cargo.toml": graph,
+                 "native/graph-cli/Cargo.toml": meta(app["id"], [app], {}),
+                 "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
                  "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
         self.assertIn("unreviewed 9.9.9", str(raised.exception))
 
