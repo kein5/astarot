@@ -2427,6 +2427,19 @@ impl Core {
 
     /// `chatMessage`.
     fn send_message_box(self: &Arc<Self>, data: &Value) -> Reply {
+        // Resolve the menu number only against the workflow that received it.
+        // A request waiting behind Stop all or Apply must not enter the next workflow.
+        let mut guard: Option<Guard> = None;
+        let phrase;
+        let data = if let Some(slot) = data.get("avatar_phrase") {
+            let Some(epoch) = data["epoch"].as_u64() else { return ok(Value::Null) };
+            let Some(text) = slot.as_u64().and_then(|n| usize::try_from(n).ok())
+                .and_then(|slot| self.avatar_phrase(slot, epoch)) else { return ok(Value::Null) };
+            let core = Arc::clone(self);
+            guard = Some(Arc::new(move || core.delivery_epoch() == epoch));
+            phrase = json!({"id":data["id"], "message":text, "_voice_generation":data["_voice_generation"]});
+            &phrase
+        } else { data };
         // Python read both keys at once and let a missing one raise: 500.
         let (Some(id), Some(message)) = (data.get("id"), data.get("message")) else {
             return Reply::status(500, "Internal error");
@@ -2462,7 +2475,7 @@ impl Core {
             None,
             Some(id_text.clone()),
             Upstream::Unknown,
-            None,
+            guard,
             stamped,
             None,
             None,

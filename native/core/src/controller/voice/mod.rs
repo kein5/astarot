@@ -662,7 +662,7 @@ impl Voice {
             // and its synthesis took, and by which path.
             if let Some(core) = started.upgrade() {
                 // The avatar link (#382): speech is heard now.
-                core.avatar_speech_heard();
+                core.avatar_speech_heard(start.synthesized);
                 core.emit_core_plugin_event(
                     "speech.start",
                     json!({ "event_id": event.event_id, "converted": start.converted }),
@@ -676,6 +676,7 @@ impl Voice {
         let ended = weak.clone();
         options.on_speech_end = Some(Arc::new(move |event| {
             if let Some(core) = ended.upgrade() {
+                core.avatar_speech_ended();
                 core.emit_core_plugin_event(
                     "speech.end",
                     json!({ "event_id": event.event_id }),
