@@ -3547,6 +3547,28 @@ resource_forecast:
 # CPUIのアプリの画面（native/ui）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
+    glossary:
+        title: "用語辞書"
+        search: "表記や読みで検索"
+        draft: "表記 または 表記=読み,読み"
+        add: "用語を追加"
+        save: "用語を保存"
+        cancel: "キャンセル"
+        edit: "「{{term}}」を編集"
+        remove: "「{{term}}」を削除"
+        empty: "該当する用語はありません"
+        previous: "前の用語"
+        next: "次の用語"
+        count: "全{{total}}語のうち{{first}}〜{{last}}語目"
+        url: "辞書のURL（HTTPS）"
+        fetch: "URLから辞書を取得して確認"
+        replace: "辞書を{{count}}語に置き換えますか？ 組み込みの用語もオフになります。"
+        apply: "辞書を置き換える"
+        invalid: "表記の重複と入力形式を確認してください。登録できるのは2,000語までです。"
+        failed: "辞書を取得できませんでした。URLとファイルの形式を確認してください。"
+        unsaved: "辞書を保存できませんでした。"
+        offline: "アプリの起動が終わると編集できます。"
+        restore: "組み込みの用語を戻す"
     safeguard:
         starting: "起動中"
         stopping: "停止中"

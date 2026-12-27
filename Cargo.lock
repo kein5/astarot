@@ -780,6 +780,7 @@ dependencies = [
  "astarot-i18n",
  "astarot-overlay",
  "astarot-platform",
+ "astarot-transcription",
  "cpui",
  "segal-cpui",
  "serde",

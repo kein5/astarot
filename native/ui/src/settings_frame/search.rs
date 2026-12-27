@@ -482,6 +482,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
+    entry("transcription.glossary", PageId::Transcription, "glossary", astarot_i18n::keys::cpui::glossary::TITLE, None, &[astarot_i18n::keys::cpui::glossary::URL]),
     entry("transcription.server", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, text::transcription::SERVER, Some(text::transcription::SERVER_HELP), &[]),
     entry(
         "transcription.mic_model",

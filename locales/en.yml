@@ -3559,6 +3559,28 @@ resource_forecast:
 # The screens of the CPUI app (native/ui), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    glossary:
+        title: "Term dictionary"
+        search: "Search terms and readings"
+        draft: "Term or term=reading,reading"
+        add: "Add term"
+        save: "Save term"
+        cancel: "Cancel"
+        edit: "Edit {{term}}"
+        remove: "Remove {{term}}"
+        empty: "No matching terms"
+        previous: "Previous terms"
+        next: "Next terms"
+        count: "{{first}}–{{last}} of {{total}}"
+        url: "Dictionary URL (HTTPS)"
+        fetch: "Preview dictionary from URL"
+        replace: "Replace the dictionary with {{count}} terms? This also turns off the built-in terms."
+        apply: "Replace dictionary"
+        invalid: "Check the format and avoid duplicate terms. You can add up to 2,000 terms."
+        failed: "Could not load the dictionary. Check the URL and file format."
+        unsaved: "Could not save the dictionary."
+        offline: "Wait for the app to start before editing."
+        restore: "Restore built-in terms"
     safeguard:
         starting: "Starting"
         stopping: "Stopping"

@@ -133,3 +133,7 @@ Telling speakers apart was checked on Windows 11 with conversations of two to si
 :::
 
 See [Troubleshooting](../guide/troubleshooting) for fixes by symptom.
+
+## Term dictionary
+
+In Speech recognition settings, search for “Term dictionary”. Enter a term with its readings, such as `猫=ねこ`, and press Add. Search by spelling or reading to edit or remove a term. To import a dictionary, enter its HTTPS URL and preview the terms. Applying the preview replaces your terms and turns off the built-in terms. Cancel to keep your dictionary.
