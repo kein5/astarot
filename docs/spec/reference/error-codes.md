@@ -13,7 +13,7 @@ The codes that the core answers with a full error body, listed from the code tab
 
 | Code | Category | Default message | Severity | User action | UI handling |
 |---|---|---|---|---|---|
-| `OVERLAY_RUNTIME_FAILED` | general | The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again. | error | required | yes |
+| `OVERLAY_RUNTIME_FAILED` | general | The VR overlay stopped. Your settings are unchanged. Check SteamVR, then turn the overlay off and back on. | error | required | yes |
 | `STEAMVR_AUTO_LAUNCH_UNAVAILABLE` | general | Starting with SteamVR can be changed only while SteamVR is running, in the installed app. | warning | required | yes |
 | `STEAMVR_AUTO_LAUNCH_FAILED` | general | SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now. | error |  | yes |
 | `MESSAGE_OUTPUT_FAILED` | general | One message output failed; other outputs continued. Resending may duplicate delivery. | warning |  | yes |
@@ -154,7 +154,7 @@ The codes that the core answers with a full error body, listed from the code tab
 
 | コード | 分類 | 既定メッセージ | 重大度 | 利用者の対処 | UIの個別処理 |
 |---|---|---|---|---|---|
-| `OVERLAY_RUNTIME_FAILED` | general | The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again. | error | 要 | あり |
+| `OVERLAY_RUNTIME_FAILED` | general | The VR overlay stopped. Your settings are unchanged. Check SteamVR, then turn the overlay off and back on. | error | 要 | あり |
 | `STEAMVR_AUTO_LAUNCH_UNAVAILABLE` | general | Starting with SteamVR can be changed only while SteamVR is running, in the installed app. | warning | 要 | あり |
 | `STEAMVR_AUTO_LAUNCH_FAILED` | general | SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now. | error |  | あり |
 | `MESSAGE_OUTPUT_FAILED` | general | One message output failed; other outputs continued. Resending may duplicate delivery. | warning |  | あり |
