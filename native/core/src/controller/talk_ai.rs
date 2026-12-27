@@ -319,7 +319,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                     }
                 }
             }
-            // What the avatar hears of it, told after the state is let go (#977).
+            // Send these cues before locking the state. StopPlayback sends Quiet after unlocking below (#977).
             let cue = match &update {
                 Update::Event(Event::Ready) => Some(avatar_cues::Happening::Ready),
                 Update::Event(Event::UserSpeaking) => Some(avatar_cues::Happening::UserSpeaking),
