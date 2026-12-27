@@ -4,20 +4,23 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_checked: 2026-12-26
-implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード・付属ファイル一覧表示、「ノードを追加」への統合、宣言的非秘密パラメーターの自動生成UIと実行時受け渡し（秘密遮断境界つき）、ディレクトリ型パッケージの付属ファイル検証、ワークフロー共有への非秘密パラメーター持ち出し、開発者ガイド・テンプレート・ローカル検証コマンド、Linux実機受け入れ試験の項目まで実装済み。Windows配布物での実機登録と停止確認は未確認。
+implementation_checked: 2026-12-27
+implementation_note: 設定の「プラグイン」専用ページ（PageId::Plugins）、プロトコルv2マニフェストの複数ノード宣言、登録同意画面での宣言ノード・付属ファイル一覧表示、「ノードを追加」への統合、宣言的非秘密パラメーターの自動生成UIと実行時受け渡し（秘密遮断境界つき）、ディレクトリ型パッケージおよび単一オフラインアーカイブ（.astarot-plugin）のメモリ上ハッシュ・能力検証とファイル選択・ドラッグ＆ドロップ導入、開発者向けRust SDK（native/plugin-sdk）・公式サンプル集（Rust/Go）・ローカル検証/梱包コマンド（astarot-cli plugin validate/pack）、ワークフロー共有への非秘密パラメーター持ち出し、Linux実機受け入れ試験の項目まで実装済み。Windows配布物での実機登録と停止確認は未確認。
 evidence:
   - docs/adr/adr-023-final-text-plugins.md
   - docs/spec/external-interfaces.md
   - docs/spec/workflows.md
   - docs/spec/contracts.md
   - docs/internals/plugin-development.md
+  - native/core/src/plugin/archive.rs
   - native/core/src/plugin/params.rs
   - native/core/src/plugin/registry.rs
   - native/core/src/plugin/route.rs
   - native/core/src/plugin/text_runner.rs
   - native/core/src/controller/messages/plan/share.rs
   - native/graph-cli/src/main.rs
+  - native/plugin-sdk/src/lib.rs
+  - native/plugin-sdk/tests/samples_end_to_end.rs
   - native/ui/src/plugins_page.rs
   - native/ui/src/settings_frame/pages.rs
   - native/ui/src/node_graph/catalog.rs
@@ -29,15 +32,29 @@ evidence:
 [日本語版](#adr-023-利用者が登録したプログラムをプラグインとして動かし確定した文だけを渡す日本語版)
 
 Decision owners: the repository maintainers
-Related: [ADR-022](adr-022-route-graph-main-window.md) (the route graph), PR #2481 (the implementation), PR #2278 (the prototype), Issue #1930 (exposing the pipelines to agents over MCP), Issue #1926 (plugins and the screens), [Final text plugins](../spec/external-interfaces.md#final-text-plugins), CT-35 in [Contracts](../spec/contracts.md)
+Related: [ADR-022](adr-022-route-graph-main-window.md) (the route graph), [ADR-032](adr-032-graph-text-execution-and-plugin-placement.md) (graph text execution and plugin placement), [ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md) (external plugin catalogs and signed official registry), PR #2481 (the implementation), PR #2278 (the prototype), Issue #1930 (exposing the pipelines to agents over MCP), Issue #1926 (plugins and the screens), [Final text plugins](../spec/external-interfaces.md#final-text-plugins), CT-35 in [Contracts](../spec/contracts.md)
 Status: Accepted. The decision entered `main` on 2026-12-20 (PR #2481) and first shipped in 0.10.0-beta.2. On 2026-12-23 the maintainers decided to record it as an ADR.
 
-> **Current decision** (as of 2026-12-26): The decision notes below changed these parts of the body.
+> Final-text plugins keep this contract. The five media uses planned for 0.11.0 are pending.
 >
-> - Decision 4 and the "Permission" row of section 5: the user gives permission once, when they register a program. It covers that copy at every node, in every workflow and with every destination. A changed program or bundled file asks again.
+> - Speech synthesis [ADR-036](adr-036-plugin-tts.md)
+> - Post-TTS effects [ADR-037](adr-037-plugin-tts-dsp.md)
+> - Live microphone effects [ADR-038](adr-038-plugin-mic-dsp.md)
+> - Window region [ADR-039](adr-039-plugin-screen-region.md)
+> - Audio AI [ADR-040](adr-040-plugin-audio-ai.md)
+
+> **Current decision** (as of 2026-12-27): The decision notes below changed these parts of the body.
+>
+> - Decision 1: ASTAROT bundles one example, supports directory-type and `.astarot-plugin` archive packages with SHA-256 pinned for every file, allows user-added external static catalogs (stage 6b), and offers an official signed static plugin registry with opt-in update notifications and a signed revocation list (stage 6c; full specification in [ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)). No plugin package is ever downloaded without explicit user consent after showing its origin, license, size, SHA-256 and declared capabilities.
+> - Decision 3 and Decision 4: plugins remain unsandboxed unless an OS-isolation ADR supersedes decision 3; official listing is not a safety guarantee. The user gives permission once when registering a program, covering that copy at every node, workflow and destination; a changed program or bundled file asks again. When the signed revocation list marks an installed copy as `revoked`, ASTAROT invalidates its local permission, stops its processes and turns off its workflow nodes automatically without deleting files silently.
 > - Decision 2: besides final text, a plugin receives only the non-secret parameters that it declared for that node. App common settings, API keys and other secrets are never passed. Changing parameter values does not ask for permission again. Workflow sharing includes only non-secret parameters, and secret parameter types are forbidden in the schema.
-> - Decision 1: ASTAROT bundles one example. A directory-type plugin package may also bundle data files explicitly listed in `plugin.json` with SHA-256 pinned for every file and a total size limit.
 > - The second question in section 7 is settled: plugins are managed on a page of their own in Settings.
+
+> **Decision note** (2026-12-27): The maintainers revised decision 1 (and related boundaries in decisions 3 and 4) to introduce user-added external catalogs (stage 6b) and a signed official plugin registry with update notifications and revocation handling (stage 6c; full specification in [ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)).
+>
+> - **External catalogs and the official signed registry are permitted sources, strictly gated by consent.** Decision 1 stated that ASTAROT offers no plugin for download and does not look for any. ASTAROT may now browse and download plugins from HTTPS external catalogs explicitly added by the user (with SSRF blocking and dual-host disclosure when the package URL uses a different host), and from the project's official signed static registry. Reading catalog metadata or checking for updates never downloads a plugin package. Every package download and update requires explicit consent in the desktop UI after displaying origin, license, restrictions, exact size, SHA-256 digests and declared nodes and capabilities, enforced in the core.
+> - **Update notifications and the revocation list are signed metadata checks only.** Automatic startup checks follow the app's opt-in update-check setting and fetch only signed metadata (`index.json` and `revocations.json`) verified against the dedicated registry minisign public key with monotonic sequence numbers and expiry checks. They never fetch plugin binaries or modify installed copies automatically.
+> - **Official listing is not a safety guarantee, and `revoked` entries disable local permission.** Published versions are immutable by SHA-256 pinning and append-only registry rules. Because plugins are still not sandboxed (decision 3), the UI distinguishes the official registry from unreviewed external catalogs while stating that official review cannot guarantee safety. If the signed revocation list marks an installed copy's SHA-256 as `revoked`, ASTAROT invalidates its local permission, terminates running processes, turns off its workflow nodes and alerts the user without deleting files silently.
 
 > **Decision note** (2026-12-26): The maintainers revised decision 2 and clarified package and sharing boundaries for declarative plugin configuration.
 >
@@ -107,15 +124,29 @@ A plugin runs code that this project did not write, on a PC where a microphone i
 # ADR-023: 利用者が登録したプログラムをプラグインとして動かし、確定した文だけを渡す（日本語版）
 
 Decision owners: リポジトリの保守担当者
-Related: [ADR-022](adr-022-route-graph-main-window.md)（経路のグラフ）、PR #2481（実装）、PR #2278（試作）、Issue #1930（MCPで処理をエージェントに公開する案）、Issue #1926（プラグインと画面）、[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[契約](../spec/contracts.md)のCT-35
+Related: [ADR-022](adr-022-route-graph-main-window.md)（経路のグラフ）、[ADR-032](adr-032-graph-text-execution-and-plugin-placement.md)（テキストのグラフ実行とプラグイン配置）、[ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)（外部プラグインカタログと署名付き公式レジストリ）、PR #2481（実装）、PR #2278（試作）、Issue #1930（MCPで処理をエージェントに公開する案）、Issue #1926（プラグインと画面）、[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[契約](../spec/contracts.md)のCT-35
 Status: 採用。この決定は2026-12-20に`main`に入り（PR #2481）、0.10.0-beta.2で初めて配布した。2026-12-23に、保守担当者がADRとして記録すると決めた。
 
-> **いまの決定**（2026-12-26の時点）：下の決定の注記が、本文の次の部分を変えた。
+> 確定文の契約は維持する。0.11.0で予定する次の5用途は未実装。
 >
-> - 2章の4と、5章の「許可」の行。利用者は、プログラムを登録するときに1回だけ許可する。許可はそのコピーに対するもので、どのノード、どのワークフロー、どの出力先でも使える。プログラムや付属ファイルの中身が変わったら、もう一度聞く。
+> - 読み上げ [ADR-036](adr-036-plugin-tts.md)
+> - 読み上げ後の加工 [ADR-037](adr-037-plugin-tts-dsp.md)
+> - 生マイクの加工 [ADR-038](adr-038-plugin-mic-dsp.md)
+> - 画面の指定領域 [ADR-039](adr-039-plugin-screen-region.md)
+> - 音声AI [ADR-040](adr-040-plugin-audio-ai.md)
+
+> **いまの決定**（2026-12-27の時点）：下の決定の注記が、本文の次の部分を変えた。
+>
+> - 2章の1。ASTAROTは見本を1つだけ同梱し、全ファイルのSHA-256を固定したディレクトリ型・`.astarot-plugin`アーカイブ型パッケージ、利用者が追加する外部の静的カタログ（段階6b）、および署名付きの公式プラグインレジストリ・オプトインの更新通知・署名付き失効リスト（段階6c、詳細は[ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)）に対応する。配信元・ライセンス・サイズ・SHA-256・宣言された能力を示して明示の同意を得る前に、プラグイン本体をダウンロードすることはない。
+> - 2章の3と4、および5章の「許可」の行。OS隔離のADRで決定3を置き換えない限り、プラグインは引き続き隔離しない。公式レジストリへの掲載は安全の保証ではない。利用者は登録時に1回だけ許可し、許可はそのコピーに対してどのノード・ワークフロー・出力先でも使える（中身が変われば再確認する）。署名付き失効リストで既導入コピーが`revoked`とマークされた場合は、ファイルを黙って消さずにローカルの許可を自動で無効化し、実行中プロセスを止めて関連ノードをオフにする。
 > - 2章の2。確定した文に加えて、プラグイン自身がそのノードに宣言した非秘密パラメーターだけを渡す。アプリの共通設定やAPIキーなどの秘密情報は渡さない。パラメーターの値を変えても、もう一度は許可を求めない。ワークフローの共有ファイルに含めるのは非秘密パラメーターだけであり、秘密型のパラメーターはスキーマ上で禁じる。
-> - 2章の1。ASTAROTは見本を1つだけ同梱する。また、ディレクトリ型のパッケージでは、`plugin.json`に明示列挙した付属データファイルを、全ファイルのSHA-256固定と合計サイズの上限つきで認める。
 > - 7章の2つ目の問いは決まった。プラグインの管理は、設定の専用のページで行う。
+
+> **決定の注記**（2026-12-27）：保守担当者が、外部カタログ（段階6b）および署名付きの公式レジストリ・更新通知・失効リスト（段階6c、詳細仕様は[ADR-035](adr-035-plugin-external-catalogs-and-official-registry.md)）の導入に合わせて2章の1と関連する3・4の境界を改訂した。
+>
+> - **外部カタログと署名付き公式レジストリを取得元として認め、本体取得はすべて同意で閉じる。** 2章の1ではダウンロードを用意せず探しもしないとしていた。今後は利用者が明示的に追加したHTTPS外部カタログ（SSRF遮断およびパッケージが別ホストのときの両ホスト明示つき）と、プロジェクトが署名・配信する静的公式レジストリから一覧の閲覧と取得ができる。一覧の読み込みや更新確認ではプラグイン本体を1バイトも取得しない。初回取得と更新のいずれも、配信元・ライセンスと制限事項・正確なサイズ・SHA-256・宣言ノードと能力一覧を示し、デスクトップ画面で明示同意を得た要求だけを中核が許可する。
+> - **更新通知と失効リストは署名付きメタデータの確認に限る。** 起動時の自動確認はアプリの更新確認と同じオプトイン設定に従い、レジストリ専用公開鍵・単調増加連番・有効期限で検証した署名付きメタデータ（`index.json`と`revocations.json`）だけを読む。プラグイン本体の自動ダウンロードや自動置き換えは一切行わない。
+> - **公式掲載は安全保証ではなく、`revoked`通知時はローカル許可を無効化する。** 公開済みの版はSHA-256固定と追記専用ルールで改変を禁じる。プラグインは引き続き未隔離（2章の3）のため、画面では公式レジストリと未審査の外部カタログを明確に区別しつつ、公式審査でも安全を保証できない旨を表示する。署名付き失効リストで既導入コピーのSHA-256が`revoked`となった場合は、ファイルを黙って消さずにローカル許可を無効化し、実行中プロセスを止めて関連ノードをオフにして利用者へ警告する。
 
 > **決定の注記**（2026-12-26）：保守担当者が、宣言的なノード設定とパッケージ拡張に合わせて2章の2を一部改訂し、付属ファイルとワークフロー共有の境界を決めた。
 >

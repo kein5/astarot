@@ -696,6 +696,7 @@ pub(crate) struct Messages {
     pub(super) receivers: Mutex<Vec<&'static str>>,
     hooks: RwLock<MessageHooks>,
     log: Mutex<ConversationLog>,
+    language_revision: AtomicU64,
     manual_chat: AtomicU64,
     admitted: AtomicU64,
     chatbox: Mutex<ChatboxOrder>,
@@ -713,6 +714,7 @@ pub(crate) struct Messages {
 /// its translation, its outputs and, for a realtime final, its caption rows all use them.
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshot {
+    pub(crate) language_revision: u64,
     pub(crate) delivery_epoch: u64,
     /// Only partials require the same enabled log and an open route at admission.
     pub(crate) partial_log_epoch: Option<u64>,
@@ -757,6 +759,7 @@ impl Snapshot {
             if spec.format == "SEND" { keys::SEND_MESSAGE_FORMAT_PARTS } else { keys::RECEIVED_MESSAGE_FORMAT_PARTS };
         Snapshot {
             source_language,
+            language_revision: core.messages.language_revision.load(Ordering::Acquire),
             delivery_epoch,
             partial_log_epoch: partial_log_epoch.filter(|_| {
                 spec.caption_route().is_none_or(|route| routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG)
@@ -893,6 +896,22 @@ impl Core {
     #[cfg(test)]
     pub(super) fn received_by(&self, receiver: &'static str) {
         self.messages.receivers.lock().unwrap().push(receiver);
+    }
+
+    /// Cut off recognition and translation before the per-switch stop requests
+    /// wait behind starts. Keep independent chat and OCR inputs available.
+    pub fn begin_recognition_translation_stop(&self) {
+        use super::audio_devices::Source;
+        for source in [Source::Mic, Source::Speaker] {
+            self.transcription().revoke(source);
+        }
+        let _ = self.config().write(keys::ENABLE_TRANSLATION, false);
+        self.invalidate_language_results();
+    }
+
+    /// Discard earlier admissions without stopping workflow files or plugins.
+    pub(super) fn invalidate_language_results(&self) {
+        self.messages.language_revision.fetch_add(1, Ordering::AcqRel);
     }
 
     fn messages(&self) -> &Messages {
@@ -1217,7 +1236,10 @@ impl Core {
         let voice_generation = voice_generation.or_else(|| self.voice_generation());
         let owner = Arc::clone(self);
         let epoch = snapshot.delivery_epoch;
-        let session_current = move || current() && owner.delivery.current(epoch);
+        let follows_language = snapshot.translation_enabled || matches!(spec.kind, "mic" | "speaker");
+        let revision = snapshot.language_revision;
+        let session_current = move || current() && owner.delivery.current(epoch)
+            && (!follows_language || owner.messages.language_revision.load(Ordering::Acquire) == revision);
         let (output, valid) = match output {
             Some(output) => (Some(output.send), Some(output.valid)),
             None => (None, None),
@@ -1391,6 +1413,7 @@ impl Core {
         let mut outcomes: Vec<super::translation::Translated> = Vec::new();
         let mut translate_ms = 0;
         if translate && !pre_translate_failed {
+            if !current() { return None }
             let translate_started = Instant::now();
             let input_for_translate = translate_input.as_deref().unwrap_or(message);
             let result = self.translate_message(spec, &snapshot, input_for_translate, voices);
@@ -1764,19 +1787,23 @@ impl Core {
         // picture takes tens of milliseconds, and the voice would wait for it (#556). Each request
         // checks that the message is still current, and a stop drops speech already queued by its
         // generation, as before.
+        // Transform only the chosen translation. Pairing the first successful text with
+        // another slot's language would send the wrong words to its model.
+        let mut speech_slot = None;
         if let Some(branch) = tts_post_plugin {
+            let selected = mic_voice.map(|mic| mic.snapshot.target_slot().to_owned())
+                .or_else(|| self.voice().map(|v| v.settings_in_use().target_slot));
+            speech_slot = selected.map_or(Some(0), |slot| slots.iter().position(|s| s == &slot));
             if !pre_translate_failed
                 && current()
                 && (speaks || mic_voice.is_some_and(|mic| !mic.snapshot.speaks_original()))
-                && let Some(first_ok) = outcomes
-                    .iter()
-                    .find(|o| o.success && !o.text.trim().is_empty())
-                    .map(|o| o.text.clone())
+                && let Some(chosen) = speech_slot.and_then(|index| outcomes.get(index))
+                && chosen.success && chosen.provenance == "translated" && !chosen.text.trim().is_empty()
             {
                 tts_task = Some(TtsTask::start(
                     branch,
                     SpeechStage::Translated,
-                    first_ok,
+                    chosen.text.clone(),
                     post_translate_budget,
                 ));
             }
@@ -2084,20 +2111,10 @@ impl Core {
                             }
                         }
                         SpeechStage::Translated => {
-                            let replaced_outcomes: Vec<super::translation::Translated> = outcomes
-                                .iter()
-                                .map(|o| {
-                                    if o.success {
-                                        super::translation::Translated {
-                                            text: text.clone(),
-                                            success: true,
-                                            provenance: o.provenance,
-                                        }
-                                    } else {
-                                        o.clone()
-                                    }
-                                })
-                                .collect();
+                            let mut replaced_outcomes = outcomes.clone();
+                            if let Some(chosen) = speech_slot.and_then(|index| replaced_outcomes.get_mut(index)) {
+                                chosen.text.clone_from(&text);
+                            }
                             if speaks {
                                 self.speak_translated(
                                     spec,
@@ -2161,6 +2178,14 @@ impl Core {
                 None => None,
             };
             push_row(&payload);
+        }
+        if let Some(project) = &active_project
+            && project.graph.sends_to_trimasel(spec.kind)
+            && current()
+            && !super::live::transport::trimasel::deliver(message, &current)
+            && current()
+        {
+            self.output_failed("trimasel", spec, id.as_ref(), &current, &mut failures);
         }
         for task in pre_sink_tasks.into_iter().chain(post_sink_tasks) {
             if task.finish().is_err() && current() {

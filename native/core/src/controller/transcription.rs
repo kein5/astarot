@@ -9,8 +9,9 @@
 //! realtime recognition are in `native/transcription`; realtime recognition is wired in
 //! [`super::realtime_asr`].
 //!
-//! Locks: a source's lock is the audio devices' (`_audioLock`); the recorder of a source is
-//! changed only under it. Nothing here logs recognised text, audio or a key.
+//! Locks: a source's lock is the audio devices' (`_audioLock`); ordinary starts and stops
+//! hold it. At shutdown, stop_transcription revokes each source and calls stop_legacy
+//! without the source lock. Nothing here logs recognised text, audio or a key.
 //!
 //! [`src-python/controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
@@ -414,6 +415,17 @@ impl CaptureOwner for Transcription {
 }
 
 impl Core {
+    /// A recorder can still be finishing a request after the switch has gone off.
+    /// Never block a UI poll on an input being reconfigured.
+    pub fn recognition_stopped(&self) -> bool {
+        [Source::Mic, Source::Speaker].into_iter().all(|source| {
+            !self.realtime_listening(source) && !self.config().read(flags(source).0)
+                && self.transcription.legacy[index(source)].try_lock().is_ok_and(|legacy| {
+                    !legacy.transcript && legacy.lingering.iter().all(Recorder::settled)
+                })
+        })
+    }
+
     pub(crate) fn transcription(&self) -> &Arc<Transcription> {
         &self.transcription
     }

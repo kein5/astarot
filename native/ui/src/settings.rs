@@ -213,6 +213,8 @@ pub struct SettingsApp {
     /// The visibility hotkey: what it asked for and has not happened yet.
     visibility_hotkey: crate::hotkey_state::VisibilityToggle,
     /// What the translation and reading-aloud hotkeys last asked for, until the core answers.
+    language_hotkey: crate::core_link::RequestSlot,
+    group_stop: Option<(crate::core_link::project::ProjectStop, Instant)>,
     translation_hotkey: crate::hotkey_state::PendingSwitch,
     tts_hotkey: crate::hotkey_state::PendingSwitch,
     /// What the main window opens with, kept to open it again after it closed to the tray.
@@ -368,6 +370,7 @@ pub struct SettingsApp {
     ocr: OcrPage,
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
+    glossary: crate::glossary::Editor,
     tts_page: TtsPage,
     /// The Voice changer (RVC) page.
     rvc: RvcPage,
@@ -596,6 +599,8 @@ impl SettingsApp {
             appearance_initialized: false,
             commands_waker_set: false,
             visibility_hotkey: Default::default(),
+            language_hotkey: Default::default(),
+            group_stop: None,
             translation_hotkey: Default::default(),
             tts_hotkey: Default::default(),
             main_window_options: None,
@@ -711,6 +716,7 @@ impl SettingsApp {
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
+            glossary: Default::default(),
             tts_page: TtsPage::new(),
             rvc: RvcPage::new(),
             saved_phrases: SavedPhrasesPage::new(),
@@ -940,7 +946,7 @@ impl SettingsApp {
         });
         self.platform.chrome.sync(
             ChromeMetrics {
-                bar_bottom: metrics.bar_bottom(),
+                bar_bottom: metrics.bar_bottom() + EDGE,
                 button_width: metrics.button_width,
                 frame_inset: metrics.frame_inset,
                 scale_factor: ui.scale_factor(),
@@ -1355,6 +1361,8 @@ impl SettingsApp {
             .filter(|snap| snap.caption_overlay_available)
             .map(|snap| snap.caption_overlay_enabled);
         first_run::Found {
+            mic_level: None,
+            mic_chatbox: None,
             mic: mic.filter(|name| names_mic(name)),
             own_mic: self.recognition_has_own_input(crate::device_page::Source::Mic),
             speaker: self.listening_speaker(),
@@ -1405,19 +1413,60 @@ impl SettingsApp {
 
     /// Says on a page of the common settings that the applied workflow does not take its values,
     /// where a node holds its own.
-    fn tell_node_values(&self, ui: &mut Ui<'_>, theme: &SegalTheme, page: PageId) {
+    fn tell_node_values(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, body: &mut PageUi<'_>) {
+        use astarot_core::controller::messages::plan::node_values::TextSource;
+        let page = body.id();
         use astarot_i18n::keys::config_page::{device as device_text, transcription::select_transcription_engine};
         use astarot_i18n::keys::{node_graph::settings as node_text, voice as voice_text, voice_ui};
-        if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc) {
+        if !matches!(page, PageId::Transcription | PageId::Device | PageId::Tts | PageId::Rvc | PageId::Translation) {
             return;
         }
         let Some(project) = self.core_link.as_ref().and_then(|link| link.backend().core().active_project()) else { return };
         let values = project.node_values();
         // An engine is told only where it is not the one shown here: every saved workflow has its own.
         let (recognition, speech) = values.other_engines(&SettingsEngines::read(&self.config));
+        let graph = &project.graph;
+        let mut nodes = Vec::new();
+        let mut add = |node: Option<&GraphNode>| {
+            if let Some(node) = node && !nodes.iter().any(|id| id == &node.id) {
+                nodes.push(node.id.clone());
+            }
+        };
+        if matches!(page, PageId::Device | PageId::Transcription) && values.mic.is_some() {
+            add(graph.node_in_use("core.mic"));
+        }
+        if page == PageId::Device && (values.speaker.is_some() || values.speaker_app.is_some()) {
+            add(graph.node_in_use("core.speaker"));
+        }
+        if page == PageId::Transcription && recognition {
+            let engines = SettingsEngines::read(&self.config);
+            let common = engines.recognition.as_deref().unwrap_or(astarot_core::languages::LOCAL_SPEECH_ENGINE);
+            for source in [TextSource::Mic, TextSource::Speaker] {
+                add(graph.recognition_of(source).filter(|n| n.own_engine().is_some_and(|engine| engine != common)));
+            }
+        }
+        if page == PageId::Tts {
+            if speech || values.voice.is_some() || values.engine_voice.is_some() { add(graph.node_in_use("core.tts")); }
+            if values.output.is_some() { add(graph.node_in_use("core.output")); }
+        }
+        if page == PageId::Rvc && (values.pitch.is_some() || values.index_rate.is_some()) {
+            add(graph.node_in_use("core.rvc"));
+        }
+        let mut preset = false;
+        let mut instructions = false;
+        if page == PageId::Translation {
+            for source in TextSource::ALL {
+                if let Some(node) = graph.translation_of(source) {
+                    preset |= node.own_languages().is_some();
+                    instructions |= node.own_translation_instructions().is_some();
+                    if node.own_languages().is_some() || node.own_translation_instructions().is_some() { add(Some(node)); }
+                }
+            }
+        }
         let items: &[(bool, astarot_i18n::Key)] = match page {
+            PageId::Translation => &[(preset, astarot_i18n::keys::io_flow::LANGUAGE_PRESET), (instructions, astarot_i18n::keys::config_page::translation::llm_translation_instructions::LABEL)],
             PageId::Transcription => &[(recognition, select_transcription_engine::LABEL), (values.mic.is_some(), device_text::SECTION_LABEL_MIC)],
-            PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some(), device_text::SECTION_LABEL_SPEAKER)],
+            PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some() || values.speaker_app.is_some(), device_text::SECTION_LABEL_SPEAKER)],
             PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some() || values.engine_voice.is_some(), node_text::VOICE)],
             _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
         };
@@ -1426,6 +1475,14 @@ impl SettingsApp {
             let items = items.join(&node_text::ITEM_SEPARATOR.to_string());
             let words = tr!(node_text::PAGE_NOTICE, name = project.name.as_str(), items = items).to_string();
             segal_cpui::status_readout(ui, theme, ReadoutTone::Info, &words);
+            let titles = crate::node_graph::search::distinct_titles(&project, nodes.iter().map(String::as_str));
+            for (id, title) in titles {
+                let open = ui.key(("override", id), |ui| crate::node_graph::search::named_node_link(ui, theme, &title));
+                body.tab_stop(&open);
+                if open.clicked() {
+                    self.node_graph.open_node(project.id, id.to_owned());
+                }
+            }
         }
     }
 
@@ -1465,6 +1522,16 @@ impl SettingsApp {
     fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let mut found = self.first_run_found();
         if self.first_run.is_open() {
+            if let Some(rt) = &self.realtime {
+                let snap = rt.snapshot();
+                let inputs = SwitchInputs { realtime: Some(&snap), muted: self.voice.state().muted() };
+                found.mic_level = self.switches.view(Feature::MicInput, &inputs, Instant::now()).level;
+                let core = rt.backend().core();
+                let default = core.default_project();
+                let active = core.active_project();
+                found.mic_chatbox = Some(snap.send_to_chatbox
+                    && crate::node_graph::route_enabled(&default, active.as_ref().unwrap_or(&default), "mic_chatbox"));
+            }
             (found.mic_node, found.speaker_node) = (self.node_that_chose("core.mic"), self.node_that_chose("core.speaker"));
         }
         let progress = self.progress_for(&found);
@@ -2021,10 +2088,12 @@ impl App for SettingsApp {
         let mut notices = |ui: &mut Ui<'_>| {
             render_settings_notices(ui, &theme, current_page, waits_for_restart, narrow);
         };
+        // The custom title bar already includes the workspace's top margin.
+        let top = if title_bar.is_some() { 0.0 } else { EDGE };
         let mut content = |ui: &mut Ui<'_>| {
         // The three screens stand at the same depth, so that the sidebar keeps its list's place
         // and the keyboard's from one to the next.
-        ui.column().fill().px(EDGE).pt(EDGE).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
+        ui.column().fill().px(EDGE).pt(top).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
         self.render_live_unmute_banner(ui, &theme);
         self.talk_frame(ui, false);
         if graph_workspace {
@@ -2063,10 +2132,13 @@ impl App for SettingsApp {
             }
             return;
         }
+        let settings_sidebar_blocked = self.node_graph.workflow_dialog_open()
+            || self.has_page_dialog_open(ui)
+            || self.has_global_dialog_open(ui);
         ui.column().fill().bg(backdrop).children(|ui| {
         ui.stack().fill().children(|ui| {
         ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-        self.node_graph.settings_sidebar(ui, &workspace_cx, &mut graph_actions);
+        self.node_graph.settings_sidebar(ui, &workspace_cx, settings_sidebar_blocked, &mut graph_actions);
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.first_run.return_button(ui);
@@ -2208,7 +2280,9 @@ impl App for SettingsApp {
         }
         });
         });
-        let settings_bar_blocked = self.node_graph.workflow_dialog_open();
+        let settings_bar_blocked = self.node_graph.workflow_dialog_open()
+            || self.has_page_dialog_open(ui)
+            || self.has_global_dialog_open(ui);
         for event in self.plugins.take_events() {
             self.node_graph.sync_plugin_event(&event, &projects);
         }
@@ -2230,6 +2304,7 @@ impl App for SettingsApp {
                 let close = title_bar_close_label(close_hides_to_tray).to_string();
                 let config = TitleBarConfig {
                     title: &host.title,
+                    workspace_top_padding: EDGE,
                     icon: title_icon.as_ref(),
                     labels: TitleBarLabels { minimize: &minimize, maximize: &maximize, close: &close },
                     native_pointer: input.native_pointer.then(|| TitleBarPointer {
@@ -2915,7 +2990,10 @@ impl SettingsApp {
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.poll_hotkey_actions(link);
+        self.node_graph.poll_speaker_names(link, self.realtime.as_deref(), &mut self.notices);
         self.phrase_sender.poll(link, &mut self.notices);
+        self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);
         if self.served_bound != served {
@@ -2924,8 +3002,8 @@ impl SettingsApp {
             }
             self.served_bound = served;
         }
-        for (action, keys) in self.hotkeys_page.take_newly_unbound() {
-            self.notices.add(crate::notices::unbound_hotkey_notice(&action, &keys));
+        for failed in self.hotkeys_page.take_newly_unbound() {
+            self.notices.add(crate::notices::unbound_hotkey_notice(&failed));
         }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
@@ -2941,7 +3019,8 @@ impl SettingsApp {
     /// switch and the single-line captions to their toggles' values with the same presses as the
     /// control panel's, once each has settled, and chooses the languages asked for.
     fn follow_avatar(&mut self, link: &CoreLink) {
-        self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        let allowed = self.realtime.as_ref().is_none_or(|rt| rt.backend().core().avatar_link_enabled());
+        self.avatar_controls.hear(link, allowed && crate::avatar_controls::controls_on(&self.config));
         // Dropped languages (another avatar, the controls turned off) take their read with them,
         // also when nothing else waits.
         if !self.avatar_controls.has_language() {
@@ -3639,6 +3718,10 @@ impl SettingsApp {
             }
             AppCommand::SetMicInput(on) => self.set_mic_from_tray(on),
             AppCommand::StopAll => self.ask_stop_from_outside(),
+            AppCommand::HotkeyConflict { binding, conflicted } => {
+                self.hotkeys_page.keymap_changed(&self.config, binding, conflicted);
+                CommandEffect::None
+            }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
             AppCommand::LiveCli(cmd) => {
                 match cmd {
@@ -3758,7 +3841,7 @@ impl SettingsApp {
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
         // recognition page.
         // A node of the applied workflow goes before the same setting of these pages.
-        self.tell_node_values(ui, theme, page.id());
+        self.tell_node_values(ui, theme, page);
 
         if let Some(snap) = realtime_snap.filter(|_| page.id() == PageId::Transcription) {
             page.section(ui, sections::VOICE_ROUTE, |ui, page| {
@@ -4044,6 +4127,7 @@ impl SettingsApp {
             }
             self.transcription_page.vad_comes_from_node = self.downloads.coming("vad");
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+            self.glossary.show(ui, theme, page, &self.config, link.as_deref());
         } else {
             // Another page is shown: a key or an address that was typed is saved, and any
             // in-flight download/apply workflow keeps progressing in the background.
@@ -4072,9 +4156,42 @@ impl SettingsApp {
         self.translation_page.show_local(ui, theme, page, &self.config, translation_link.as_deref());
         page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
+            let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
+            let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
+            let waits = self.compute_device_waits_for_restart();
+            setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let response = ui
+                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
+                        .w_fill()
+                        .aria_label(label)
+                        .aria_description(desc)
+                        .response();
+                    page.reveal_target(ui, "translation.compute_device", &response);
+                    focused = response.focused();
+                    if waits {
+                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
+                    }
+                });
+                focused
+            });
+
+            let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
+            let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
+            setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
+                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
+                page.reveal_target(ui, "translation.compute_type", &response);
+                response.focused()
+            });
+        });
+        });
+        let mut drew_instructions = false;
+        self.translation_page.show_rest(ui, theme, page, &self.config, translation_link.as_deref(), self.platform.urls.as_ref(), translation_now, |ui, page| {
+            drew_instructions = true;
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
-            setting_row_with_focus(ui, theme, &row_label("translation.instructions", label), Some(desc), |ui| {
+            setting_row_with_focus(ui, theme, &row_label(crate::translation_page::rows::INSTRUCTIONS, label), Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     let response = ui
@@ -4084,7 +4201,7 @@ impl SettingsApp {
                         .aria_label(label)
                         .aria_description(desc)
                         .response();
-                    page.reveal_target(ui, "translation.instructions", &response);
+                    page.reveal_target(ui, crate::translation_page::rows::INSTRUCTIONS, &response);
                     focused = response.focused();
                     if response.changed() {
                         // A problem is about the text it was said of.
@@ -4118,37 +4235,11 @@ impl SettingsApp {
                 focused
             });
 
-            let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
-            let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
-            let waits = self.compute_device_waits_for_restart();
-            setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
-                let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui
-                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
-                        .w_fill()
-                        .aria_label(label)
-                        .aria_description(desc)
-                        .response();
-                    page.reveal_target(ui, "translation.compute_device", &response);
-                    focused = response.focused();
-                    if waits {
-                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
-                    }
-                });
-                focused
-            });
-
-            let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
-            let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
-            setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
-                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
-                page.reveal_target(ui, "translation.compute_type", &response);
-                response.focused()
-            });
         });
-        });
-        self.translation_page.show_rest(ui, theme, page, &self.config, translation_link.as_deref(), self.platform.urls.as_ref(), translation_now);
+        if !drew_instructions && self.llm_instructions_focused {
+            self.llm_instructions_focused = false;
+            self.llm_instructions_request = Some(FieldRequest::Leave);
+        }
         } else if self.llm_instructions_focused {
             self.llm_instructions_focused = false;
             self.llm_instructions_request = Some(FieldRequest::Leave);
@@ -5407,8 +5498,11 @@ mod tests {
             phase: RealtimePhase::Idle,
             mic_active: false,
             translation_enabled: false,
+            translation_pending_target: None,
             send_to_chatbox: false,
             tts_enabled: false,
+            tts_server_starting: false,
+            tts_pending_target: None,
             tts_generation: 0,
             tts_start_error: None,
             tts_start_refusals: 0,
@@ -5594,8 +5688,11 @@ mod tests {
             phase: RealtimePhase::Error,
             mic_active: false,
             translation_enabled: false,
+            translation_pending_target: None,
             send_to_chatbox: false,
             tts_enabled: false,
+            tts_server_starting: false,
+            tts_pending_target: None,
             tts_generation: 0,
             tts_start_error: None,
             tts_start_refusals: 0,

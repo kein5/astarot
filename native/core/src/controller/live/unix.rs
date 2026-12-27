@@ -247,3 +247,32 @@ fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Fail immediately on a full receiver backlog, before starting the exchange.
+#[cfg(target_os = "linux")]
+pub(super) fn connect_trimasel(path: &Path) -> io::Result<Stream> {
+    use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: a zero-filled sockaddr_un has a terminated, initially empty path.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.len() >= address.sun_path.len() || bytes.contains(&0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    address.sun_family = libc::AF_UNIX as _;
+    for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
+        *slot = *byte as _;
+    }
+    // SAFETY: the stream takes sole ownership of the new descriptor on success.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    // SAFETY: the address and descriptor remain valid for this call.
+    if unsafe { libc::connect(fd, (&raw const address).cast(), std::mem::size_of_val(&address) as _) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    verify_peer_uid(&stream)?;
+    stream.set_nonblocking(false)?;
+    Ok(Stream(stream))
+}

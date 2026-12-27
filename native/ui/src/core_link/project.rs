@@ -21,6 +21,25 @@ pub(crate) enum StopProgress {
 }
 
 impl CoreLink {
+    /// Keep the workflow, RVC, OCR and direct conversation alive. The realtime
+    /// controller owns the mic reply and cancels a deferred device start.
+    pub(crate) fn stop_recognition_translation_tts(&self) -> ProjectStop {
+        let core = self.backend().core();
+        let epoch = core.delivery_epoch();
+        core.begin_recognition_translation_stop();
+        let pending = [
+            "/run/stop_voice",
+            "/run/disable_tts",
+            "/set/disable/transcription_receive",
+            "/set/disable/translation",
+        ].into_iter().map(|endpoint| {
+            let mut request = RequestSlot::new();
+            request.send(self, endpoint, None);
+            request
+        }).collect();
+        ProjectStop { origin: Arc::downgrade(&self.shared), epoch, pending }
+    }
+
     /// Some of these stops answer inside send. Do not hold the realtime state lock.
     ///
     /// With `since`, nothing stops once something was started or stopped after that epoch.
@@ -86,6 +105,22 @@ impl ProjectStop {
         }
     }
 
+    pub(crate) fn poll_group(&mut self, link: &CoreLink, deadline: Instant, mic_stopped: bool) -> StopProgress {
+        let core = link.backend().core();
+        if !self.current(&link.shared, core.delivery_epoch(), Instant::now(), deadline) {
+            return StopProgress::Failed;
+        }
+        match self.replies(&link.shared) {
+            StopProgress::Confirmed(_) if !mic_stopped || !core.recognition_stopped() => StopProgress::Waiting,
+            StopProgress::Confirmed(_) => {
+                let [translation, mic, listening, _, tts, _] = core.active_features();
+                if translation || mic || listening || tts { StopProgress::Failed }
+                else { StopProgress::Confirmed(self.epoch) }
+            }
+            other => other,
+        }
+    }
+
     fn current(&self, shared: &Arc<Shared>, epoch: u64, now: Instant, deadline: Instant) -> bool {
         std::ptr::eq(self.origin.as_ptr(), Arc::as_ptr(shared))
             && self.epoch == epoch
@@ -97,7 +132,8 @@ impl ProjectStop {
         self.pending
             .retain_mut(|slot| match slot.poll_shared(shared) {
                 Some(reply) => {
-                    failed |= reply.outcome.is_err();
+                    failed |= reply.outcome.is_err() || (matches!(reply.endpoint.as_str(), "/set/disable/transcription_receive" | "/set/disable/translation")
+                        && reply.outcome.as_ref().ok().and_then(serde_json::Value::as_bool) != Some(false));
                     false
                 }
                 None => true,

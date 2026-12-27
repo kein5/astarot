@@ -212,7 +212,7 @@ impl SpeechServers {
     /// first (a switch, the launch, an audition, Settings' Start): a file the check refuses is
     /// marked when it is a catalog download, so that its card offers to get it again (#517).
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
-        let settings = core.config().read(SETTINGS_KEY);
+        let settings = if profile.recognizes() { core.recognition_servers() } else { core.config().read(SETTINGS_KEY) };
         let options = settings.start_options(profile);
         if options.as_ref().is_err_and(|code| *code == Code::SpeechServerModelInvalid) {
             core.mark_unusable_downloads(profile, &settings);

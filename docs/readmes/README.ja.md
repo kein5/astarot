@@ -165,27 +165,21 @@ ASTAROTは起動時に更新を確認できます。各サービスに送るデ�
 
 ### Windowsでの音声認識と翻訳
 
-2026年12月13日に測定しました。使ったのはCore i7-1255UとGeForce RTX 3060 Tiを搭載したWindows 11のPC1台です。上下のグラフで目盛りの幅が異なります。各アプリの版と条件は[測定の記録](../records/readme-performance-2026-12-13.md#readme-のグラフのもとになった計測2026-12-13日本語版)にあります。
+Windows 11での音声認識と日英翻訳の処理時間は、[2026年12月13日の計測記録](../records/readme-performance-2026-12-13.md#windows-での音声認識と翻訳)にあります。
 
-![ウォームアップ後の1発話あたりの認識時間の中央値（ASTAROT 93.8 ms、TTS Voice Wizard 100.2 ms、VRCS 110.4 ms、VRCT 1,244.3 ms）と1文あたりの日英翻訳時間の中央値（ASTAROT 366.5 ms、VRCT 685.7 ms）。](images/speech-translation-ja.svg)
+### Windowsでの待機時のメモリ使用量
 
-**音声認識**ではアプリによってモデルや実行方式が異なります。ASTAROT（speech.cpp 0.16.0）とVRCSはQwen3-ASR 0.6B Q8_0をVulkanで実行しました。TTS Voice WizardはWindows標準の音声認識を使い、VRCTはWhisper baseをCPUで実行しました。
+2026年12月26日にWindows 11のPC 1台（Core i7-1255U、メモリ32 GB、GeForce RTX 3060 Ti）で6本のアプリの待機時のメモリ使用量を測りました。ワーキングセットの中央値が最も小さかったのはASTAROT 0.10.0の113.17 MiBでした。
 
-**日英翻訳**ではASTAROTとVRCTのどちらも同じPC上でNLLB-200 distilled 600M int8をCPUの4スレッドで実行しました。
+![待機時のワーキングセットの中央値 · ASTAROT 113.17 MiB · VRCLT 141.89 MiB · TTS Voice Wizard 167.28 MiB · Kikitan Translator 578.65 MiB · VRCTextboxSTT 652.29 MiB · VRCT 678.77 MiB](images/idle-memory-ja.svg)
+
+各アプリの子プロセスも含めて測りました。VRCTextboxSTTは起動時に音声認識モデルを自動で読み込み、待機中もメモリに保持します。[計測記録](../records/readme-performance-2026-12-26.md)に各アプリの版と測り方をまとめました。
 
 ### Linuxでの画面の試作
 
 ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ設定画面を試作して比べました](../records/ui-base-prototypes-2026-12-05.md)。ASTAROTはCPUIを使っています。
 
-2026年12月13日に、同じLinux PC（Wayland）で8種類の試作を測定しました。CPUIとTauriはほかの6種類とは別の時間帯に測定し、PCの負荷も異なりました。そのため、CPUIとTauriの結果はほかの6種類の結果と直接比較できません。値の範囲と測り方は[測定の記録](../records/readme-performance-2026-12-13.md#linux-での画面の試作)にあります。
-
-![初回描画までの時間と待機時のPSS · CPUI 0.3.0 (16.5 ms, 20.8 MiB) · Slint 1.19.1 (93.7 ms, 113.3 MiB) · egui 0.37.0 (163.7 ms, 159.6 MiB) · iced 0.14.0 (169.2 ms, 156.1 MiB) · GPUI 0.2.2 (173.2 ms, 210.0 MiB) · zgui 0.1.0 (177.2 ms, 162.3 MiB) · Tauri 2.13.0 (301.1 ms, 336.6 MiB) · NativeShell 0.1.12 (770.6 ms, 192.7 MiB)](images/prototypes-ja.svg)
-
-グラフは各測定の中央値を示しています。初回描画までの時間は5回測りました。待機時のメモリ使用量は、起動8秒後に各試作の全プロセスのPSSを合計して求めました。測定回数は3回です。
-
-Tauriの試作にはReactを使わず、静的なHTMLを使いました。NativeShellの試作にはRust、Dart、Flutter 2.5.3を使いました。この版はNativeShell 0.1.12の公開時点でのFlutterの安定版です。
-
-Runeはプレリリース版しかなく、安定版がなかったため測定対象から外しました。
+8種類の試作で初回描画までの時間と待機時のメモリ使用量を測りました。[計測記録](../records/readme-performance-2026-12-13.md#linux-での画面の試作)に結果と測定条件をまとめました。
 
 ### VRChatに字幕が届くまでの時間
 

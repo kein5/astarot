@@ -58,6 +58,8 @@ pub mod rows {
     pub const ASR_CHECK: &str = "transcription.realtime_asr_check";
     pub const SERVER: &str = "transcription.server";
     pub const MIC_MODEL: &str = "transcription.mic_model";
+    pub const MIC_FALLBACK: &str = "transcription.mic_fallback";
+    pub const LISTENING_FALLBACK: &str = "transcription.listening_fallback";
     pub const MIC_LANGUAGE: &str = "transcription.mic_language";
     pub const LISTENING_MODEL: &str = "transcription.listening_model";
     pub const LISTENING_LANGUAGE: &str = "transcription.listening_language";
@@ -454,7 +456,7 @@ impl TranscriptionPage {
             self.engine_not_chosen = self.writes.refusal(rows::ENGINE).is_none() && config.transcription().engine.as_deref() != Some(asked.as_str());
         }
         let wait = self.downloads.poll_with(link, Some(config), now);
-        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER, rows::ASR_AUTH_KEY, rows::CAPTION_ADDRESS].iter().any(|row| self.writes.is_pending(row))
+        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::MIC_FALLBACK, rows::LISTENING_FALLBACK, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER, rows::ASR_AUTH_KEY, rows::CAPTION_ADDRESS].iter().any(|row| self.writes.is_pending(row))
             || self.asr_check.is_pending()
             || self.asr_secret.is_pending();
         match (wait, waiting) {
@@ -1006,15 +1008,27 @@ impl TranscriptionPage {
         let preset = link.map_or_else(|| recognition_language::settings_preset(config, source), |link| link.backend().core().preset_languages(source));
         let model = self.downloads.find_by_path("asr", model_path).filter(|model| realtime.bundled() && !model.languages.is_empty());
         let catalog = self.downloads.models();
-        let options = recognition_language::options(model, catalog, &preset, saved);
+        let fallback_id = if listening { &realtime.speaker } else { &realtime.mic }.fallback_model.as_deref().unwrap_or_default();
+        let downloaded = self.downloads.downloaded_models("asr");
+        let fallback = downloaded.iter().copied().find(|m| realtime.bundled() && m.id == fallback_id && !m.languages.is_empty());
+        let mut options = recognition_language::options(model, catalog, &preset, saved);
+        if let Some(other) = fallback.filter(|_| model.is_some()) {
+            for option in recognition_language::options(Some(other), catalog, &preset, saved) {
+                if !options.iter().any(|existing| existing.value == option.value) {
+                    options.push(option);
+                }
+            }
+        }
         let unusable = model.and_then(|model| recognition_language::refusal(model, catalog, &preset, saved));
         let only = model.and_then(recognition_language::only_language);
         let value = recognition_language::option_of(saved);
         let row = ChoiceRow { blocked: None, id, label, description: Some(description), value, options: &options, disabled: !ready, refusal: self.writes.refusal(id) };
         let chosen = found_choice_row(ui, theme, page, row);
-        if let Some(unusable) = unusable {
+        let covered = fallback.is_some_and(|other| recognition_language::refusal(other, catalog, &preset, saved).is_none());
+        let needs_model = unusable.is_some() && !covered;
+        if let Some(unusable) = unusable.filter(|_| !covered) {
             status_readout(ui, theme, ReadoutTone::Warning, &unusable);
-        } else if let Some(only) = only {
+        } else if let Some(only) = only.filter(|_| fallback.is_none()) {
             describe(ui, theme, &only);
         }
         if let Some(chosen) = chosen
@@ -1023,6 +1037,46 @@ impl TranscriptionPage {
             let change = if chosen == recognition_language::PRESET { json!({ "follow_preset": true }) } else { json!({ "language": chosen, "follow_preset": false }) };
             self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): change })));
             ui.request_repaint();
+        }
+        if !realtime.bundled() { return; }
+        let (id, label) = if listening {
+            (rows::LISTENING_FALLBACK, realtime_text::LISTENING_FALLBACK)
+        } else {
+            (rows::MIC_FALLBACK, realtime_text::MIC_FALLBACK)
+        };
+        let mut choices = vec![(String::new(), realtime_text::NO_FALLBACK.to_string())];
+        let mut candidates = downloaded.into_iter().filter(|m| !m.languages.is_empty()).collect::<Vec<_>>();
+        candidates.sort_by_key(|m| (!m.id.starts_with("qwen3-asr"), !m.detects));
+        choices.extend(candidates.iter().map(|m| (m.id.clone(), m.name.clone())));
+        if !fallback_id.is_empty() && fallback.is_none() {
+            choices.push((fallback_id.into(), tr!(realtime_text::MISSING_FALLBACK, model = fallback_id).to_string()));
+        }
+        let row = ChoiceRow {
+            blocked: None, id, label, description: Some(realtime_text::FALLBACK_HELP), value: fallback_id, options: &choices,
+            disabled: !ready || choices.len() < 2 || self.writes.is_pending(id), refusal: self.writes.refusal(id),
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row)
+            && let Some(link) = link
+        {
+            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): { "fallback_model": chosen } })));
+            ui.request_repaint();
+        }
+        if needs_model && !candidates.iter().any(|m| recognition_language::refusal(m, catalog, &preset, saved).is_none())
+            && let Some(pick) = catalog.iter().find(|m| {
+                m.target == "asr" && m.id.starts_with("qwen3-asr") && m.detects && !self.downloads.is_downloaded(&m.id)
+                    && recognition_language::refusal(m, catalog, &preset, saved).is_none()
+            })
+        {
+            let pick_id = pick.id.clone();
+            describe(ui, theme, &realtime_text::FALLBACK_NEEDED.to_string());
+            let name = crate::model_downloads::choices::review_name(&pick.name);
+            let button = ui.button(&name).small().outline().disabled(!ready).response();
+            if ready {
+                page.tab_stop(&button);
+                if button.clicked() {
+                    self.downloads.open_review(ui, &pick_id);
+                }
+            }
         }
     }
 

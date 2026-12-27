@@ -1,10 +1,35 @@
 //! Device-local final-text extensions.
+pub mod catalog;
+pub mod media;
+pub mod official_registry;
+pub mod stream;
 pub mod params;
+mod archive;
 mod registry;
 pub mod resident;
 mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
+pub use archive::{
+    ARCHIVE_EXTENSION, ArchivePackage, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
+    MAX_UNCOMPRESSED_ARCHIVE_BYTES, is_archive_path, pack_archive,
+};
+pub use astarot_ops::downloads::transport::Cancel as PluginCancel;
+pub use catalog::{
+    ARCHIVE_TIMEOUT, CatalogDocument, CatalogNodeSpec, CatalogPackageSpec, CatalogPluginEntry,
+    CatalogSnapshot, ExternalCatalogSource, MAX_CATALOG_BYTES, METADATA_TIMEOUT, OfferSourceKind,
+    PluginCatalogError, PluginDownloadRequest, PluginFetcher, PluginOffer, PublicSsrfSafeFetcher,
+    RISK_DOWNLOAD_CONSENT, RISK_PLUGIN_BOTH_SIDES, RISK_PLUGIN_DATA, RISK_PLUGIN_ONCE,
+    RISK_PLUGIN_RIGHTS, RISK_UNREVIEWED_EXTERNAL_CATALOG,
+};
+pub use official_registry::{
+    InstalledPluginAdvisory, OFFICIAL_METADATA_HOSTS, OFFICIAL_PACKAGE_HOSTS,
+    OFFICIAL_REGISTRY_ID, OFFICIAL_REGISTRY_INDEX_SIG_URL, OFFICIAL_REGISTRY_INDEX_URL,
+    OFFICIAL_REGISTRY_PUBLIC_KEY, OFFICIAL_REGISTRY_REVOCATIONS_SIG_URL,
+    OFFICIAL_REGISTRY_REVOCATIONS_URL, OfficialRegistryCheckResult, OfficialRegistryError,
+    OfficialRegistryState, PluginUpdateAvailable, RevocationDocument, RevocationEnforcementReport,
+    RevocationEntry, RevocationSeverity, verify_signed_payload,
+};
 pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
 pub use registry::{
     CORE_EVENT_TOPICS, Candidate, DeclaredAction, DeclaredFile, DeclaredNode, Entry, Installation,
@@ -143,6 +168,9 @@ pub enum Refusal {
     Off,
     /// More than [`MAX_SERIAL_STAGES`] plugins are chained in series along one route (ADR-032).
     ChainLimit,
+    /// Marked `revoked` by the signed official revocation list; permission was disabled without
+    /// deleting files on disk.
+    Revoked(String),
     /// The node requires a Stage 4 capability not declared by its manifest (ADR-034).
     Capability,
 }
@@ -201,6 +229,118 @@ impl Core {
     pub fn remove_plugin(&self, entry: &Entry) -> io::Result<()> {
         let _edit = self.plugins.registry.lock().unwrap();
         registry::remove(&self.plugin_root(), entry, &self.plugins)
+    }
+    /// Lists saved user-added external plugin catalog URLs (stage 6b). Performs zero network I/O.
+    pub fn external_plugin_catalogs(&self) -> io::Result<Vec<ExternalCatalogSource>> {
+        let _edit = self.plugins.registry.lock().unwrap();
+        catalog::list_external_catalogs(&self.plugin_root())
+    }
+    /// Adds a user-specified external static catalog URL after strict HTTPS + SSRF validation.
+    /// Performs zero network I/O.
+    pub fn add_external_plugin_catalog(
+        &self,
+        name: &str,
+        url: &str,
+    ) -> Result<ExternalCatalogSource, PluginCatalogError> {
+        let _edit = self.plugins.registry.lock().unwrap();
+        catalog::add_external_catalog(&self.plugin_root(), name, url)
+    }
+    /// Removes a saved external plugin catalog by ID and clears its cached snapshot.
+    pub fn remove_external_plugin_catalog(&self, catalog_id: &str) -> io::Result<bool> {
+        let removed = {
+            let _edit = self.plugins.registry.lock().unwrap();
+            catalog::remove_external_catalog(&self.plugin_root(), catalog_id)?
+        };
+        if removed {
+            self.plugins
+                .catalog
+                .lock()
+                .unwrap()
+                .remove_snapshot(OfferSourceKind::ExternalCatalog, catalog_id);
+        }
+        Ok(removed)
+    }
+    /// Explicitly refreshes metadata JSON for a saved external catalog using the production
+    /// SSRF-safe public HTTPS fetcher. Never downloads any plugin archive.
+    pub fn refresh_external_plugin_catalog(
+        &self,
+        catalog_id: &str,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<CatalogSnapshot, PluginCatalogError> {
+        self.refresh_external_plugin_catalog_with(catalog_id, &PublicSsrfSafeFetcher, cancel)
+    }
+    /// Refreshes metadata JSON for a saved external catalog via `fetcher`. Never downloads any
+    /// plugin archive.
+    pub fn refresh_external_plugin_catalog_with(
+        &self,
+        catalog_id: &str,
+        fetcher: &dyn PluginFetcher,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<CatalogSnapshot, PluginCatalogError> {
+        let source = self
+            .external_plugin_catalogs()
+            .map_err(PluginCatalogError::Io)?
+            .into_iter()
+            .find(|c| c.id == catalog_id)
+            .ok_or(PluginCatalogError::CatalogNotFound)?;
+        let raw = fetcher.fetch_bytes(
+            &source.url,
+            MAX_CATALOG_BYTES,
+            METADATA_TIMEOUT,
+            None,
+            cancel,
+        )?;
+        let snapshot = catalog::parse_catalog_snapshot(
+            OfferSourceKind::ExternalCatalog,
+            &source.id,
+            &source.url,
+            &raw,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        )?;
+        self.plugins
+            .catalog
+            .lock()
+            .unwrap()
+            .store_snapshot(snapshot.clone());
+        Ok(snapshot)
+    }
+    /// Returns the last refreshed snapshot for an external catalog without any network I/O.
+    pub fn cached_external_plugin_catalog(&self, catalog_id: &str) -> Option<CatalogSnapshot> {
+        self.plugins
+            .catalog
+            .lock()
+            .unwrap()
+            .snapshot(OfferSourceKind::ExternalCatalog, catalog_id)
+    }
+    /// Downloads, verifies, and registers a plugin from a previously refreshed catalog snapshot
+    /// after verifying explicit snapshot-bound user consent.
+    pub fn download_and_install_plugin(
+        &self,
+        request: &PluginDownloadRequest,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<Installation, PluginCatalogError> {
+        let allowed = (request.source_kind == OfferSourceKind::OfficialRegistry)
+            .then_some(OFFICIAL_PACKAGE_HOSTS.as_slice());
+        self.download_and_install_plugin_with(request, &PublicSsrfSafeFetcher, allowed, cancel)
+    }
+    /// Downloads, verifies, and registers a plugin using `fetcher` (for tests and stage 6c).
+    pub fn download_and_install_plugin_with(
+        &self,
+        request: &PluginDownloadRequest,
+        fetcher: &dyn PluginFetcher,
+        allowed_hosts: Option<&[&str]>,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<Installation, PluginCatalogError> {
+        catalog::download_and_install(
+            &self.plugin_root(),
+            &self.plugins,
+            request,
+            fetcher,
+            allowed_hosts,
+            cancel,
+            |offer| self.is_plugin_offer_revoked_or_yanked(offer),
+        )
     }
     /// Turns a plugin node on in a draft.
     pub fn enable_plugin(&self, p: &mut Project, node: &str) -> Result<(), Refusal> {
@@ -390,9 +530,10 @@ impl Core {
     }
     /// Summarizes active plugins and serial execution limits for the active workflow.
     pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
-        self.active_project()
-            .map(|p| p.plugin_resource_summary())
-            .unwrap_or_default()
+        let Some(project) = self.active_project() else { return PluginResourceSummary::default() };
+        let mut summary = project.plugin_resource_summary();
+        summary.active_nodes += self.plugins.lock_state().media.keys().filter(|(plan, _)| *plan == project.id).count();
+        summary
     }
     fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {
         let guard_routes = p.graph.stage_guard_routes(&chain);

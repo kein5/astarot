@@ -10,9 +10,10 @@
 //! again where it places what it started (a recorder under the source's lock, a realtime session
 //! under realtime recognition's lock), and gives up there when Talk AI has claimed the
 //! microphone since. Talk AI's stop of the recognition takes the same locks after its claim, so
-//! a start either gives up or is stopped by Talk AI; both never keep the microphone. A wait of a
-//! start (a speech.cpp server that loads its model, the previous session's end) ends through
-//! realtime recognition's generation, which Talk AI's stop moves on.
+//! a start either gives up or is stopped by Talk AI; both never keep the microphone. A change of
+//! generation can interrupt the wait for a speech.cpp model. Draining the previous session
+//! and its delivery worker shares one deadline (three seconds by default). A change of
+//! generation does not end that wait.
 //!
 //! The arbiter's lock is taken last and held only for a read or a write: never across a wait,
 //! and no other lock is taken under it.

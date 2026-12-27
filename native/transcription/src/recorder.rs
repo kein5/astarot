@@ -3,7 +3,7 @@
 //! volume meter, the energy listener and, when recognition is on, the phrase builder and the
 //! engine.
 //!
-//! Threads: the capture's own, which only queues; the listener, which cuts phrases and reports
+//! Threads: capture queues samples and reports read failures; the listener, which cuts phrases and reports
 //! the volume; the transcriber, which builds utterances and asks the engine. A slow engine
 //! never stalls the capture: phrases wait in a queue of 20, and the oldest is dropped when it
 //! is full (`putDroppingOldestOnFull`).

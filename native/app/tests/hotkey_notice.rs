@@ -112,3 +112,26 @@ fn no_other_program_is_named_where_hotkeys_do_not_work_at_all() {
     assert!(stage.says(&UNSUPPORTED.to_string()));
     assert!(!stage.says(STOP) && !stage.says(MUTE));
 }
+
+#[test]
+fn a_layout_conflict_names_the_displaced_shortcut_until_it_recovers() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = run();
+    let keys = Arc::new(Keys { supported: true, held_elsewhere: Mutex::default() });
+    let mut stage = open(&run, &keys);
+    let layout = |conflicted| astarot_platform::AppCommand::HotkeyConflict {
+        binding: HotkeyBinding { id: HotkeyId("stop_voice".into()), accelerator: "Ctrl+Alt+S".into() },
+        conflicted,
+    };
+    let words = "The hotkey Ctrl + Alt + S for “Stop speech” is unavailable. On this keyboard layout, another ASTAROT shortcut already uses the same keys.";
+    stage.app.apply_command(layout(true));
+    stage.frames_until("the displaced shortcut", |stage| stage.says(words));
+    stage.click(Role::Button, &INSPECTOR_CLOSE.to_string());
+    stage.app.apply_command(layout(true));
+    stage.frames(10);
+    assert!(!stage.says(words));
+    open_hotkeys(&mut stage);
+    assert!(stage.says(words));
+    stage.app.apply_command(layout(false));
+    stage.frames_until("the row recovers", |stage| !stage.says(words));
+}

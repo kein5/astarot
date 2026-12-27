@@ -737,15 +737,29 @@ fn hotkey_chord(value: &Value) -> Option<astarot_platform::Chord> {
     astarot_platform::Chord::from_keys(&names).ok()
 }
 
-fn hotkeys() -> Check {
-    validated(|value, ctx| {
+pub const EXTRA_HOTKEYS: [&str; 4] = [
+    "swap_translation_languages",
+    "next_language_preset",
+    "stop_recognition_translation_tts",
+    "hold_mic_input",
+];
+
+fn hotkeys(setting: &'static str, other: &'static str) -> Check {
+    validated(move |value, ctx| {
         let value = value.as_object()?;
-        let current = ctx.get("HOTKEYS");
+        let current = ctx.get(setting);
         let mut new = current.as_object()?.clone();
-        if value.keys().any(|k| !new.contains_key(k)) {
+        let extra = setting == "HOTKEYS_EXTRA";
+        if extra && ctx.loading {
+            // A newer app may assign an action this build cannot dispatch.
+            new.extend(value.clone());
+        } else if value.keys().any(|k| !new.contains_key(k) || (extra && !EXTRA_HOTKEYS.contains(&k.as_str()))) {
             return None;
         }
         for (key, v) in value {
+            if extra && !ctx.loading && !v.is_null() && hotkey_chord(v).is_none() {
+                return None;
+            }
             if v.is_array() || v.is_null() {
                 new.insert(key.clone(), v.clone());
             }
@@ -757,7 +771,10 @@ fn hotkeys() -> Check {
             for action in value.keys() {
                 let Some(chord) = hotkey_chord(&new[action]) else { continue };
                 if hotkey_chord(&current[action]) != Some(chord)
-                    && new.iter().any(|(other, keys)| other != action && hotkey_chord(keys) == Some(chord))
+                    && (new.iter().any(|(id, keys)| id != action && (!extra || EXTRA_HOTKEYS.contains(&id.as_str())) && hotkey_chord(keys) == Some(chord))
+                        || ctx.get(other).as_object()?.iter().any(|(id, keys)| {
+                            (extra || EXTRA_HOTKEYS.contains(&id.as_str())) && hotkey_chord(keys) == Some(chord)
+                        }))
                 {
                     return None;
                 }
@@ -1154,7 +1171,8 @@ pub fn keys() -> Vec<Key> {
         key("MIC_MAX_PHRASES", int_in(0, 30)),
         key("MIC_AVG_LOGPROB", num_in(-2.0, 0.0)),
         key("MIC_NO_SPEECH_PROB", num_in(0.0, 1.0)),
-        immediate("HOTKEYS", hotkeys()),
+        immediate("HOTKEYS", hotkeys("HOTKEYS", "HOTKEYS_EXTRA")),
+        immediate("HOTKEYS_EXTRA", hotkeys("HOTKEYS_EXTRA", "HOTKEYS")),
         immediate("QUICK_CHAT_HOTKEY_MIGRATED", b()),
         immediate("SAVED_PHRASES", saved_phrases()),
         immediate("EXPERIMENTAL_FEATURES", experimental_features()),
@@ -1503,6 +1521,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("MIC_AVG_LOGPROB", json!(-0.8)),
         ("MIC_NO_SPEECH_PROB", json!(0.6)),
         ("HOTKEYS", hotkeys_default()),
+        ("HOTKEYS_EXTRA", Value::Object(EXTRA_HOTKEYS.into_iter().map(|id| (id.to_owned(), Value::Null)).collect())),
         ("QUICK_CHAT_HOTKEY_MIGRATED", json!(false)),
         ("SAVED_PHRASES", saved_phrases_default()),
         ("EXPERIMENTAL_FEATURES", experimental_features_default()),

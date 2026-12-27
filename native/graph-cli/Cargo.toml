@@ -1,18 +1,24 @@
 [package]
 name = "astarot-cli"
-version = "0.0.0"
+version = "0.10.0-beta.1"
 edition = "2024"
 license.workspace = true
 publish = false
 description = "Command-line workflow editor and live controller for ASTAROT"
+build = "build.rs"
 
 [dependencies]
 astarot-core = { path = "../core" }
 astarot-app-identity = { path = "../app-identity" }
+astarot-i18n = { path = "../i18n", default-features = false }
 serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Threading"] }
+
+# Windows: executable version information (build.rs). Same pinned crate as native/app.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

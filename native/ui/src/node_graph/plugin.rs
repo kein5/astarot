@@ -143,6 +143,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
         Refusal::Received => t::PLUGIN_RECEIVED,
         Refusal::Off => t::PLUGIN_PATH_OFF,
         Refusal::ChainLimit => t::PLUGIN_CHAIN_LIMIT,
+        Refusal::Revoked(_) => t::PLUGIN_REVOKED_NODE_REFUSAL,
         Refusal::Capability => t::PLUGIN_CAPABILITY,
     }
 }
@@ -343,7 +344,7 @@ impl Panel {
                     .text_color(theme.palette.secondary_text);
             } else {
                 for e in entries.iter() {
-                    if e.manifest.protocol >= 2 && !e.manifest.nodes.is_empty() {
+                    if (e.manifest.protocol >= 2 || e.manifest.kind == "media") && !e.manifest.nodes.is_empty() {
                         for decl in &e.manifest.nodes {
                             ui.key(("plugin-entry", &e.manifest.id, &decl.id), |ui| {
                                 let row_desc = if decl.description.trim().is_empty() {
@@ -993,7 +994,7 @@ impl NodeGraphViewState {
                 }
                 let mut refused = None;
                 for (node, on, existing_declared) in users {
-                    let target_declared = if entry.manifest.protocol >= 2 {
+                    let target_declared = if entry.manifest.protocol >= 2 || entry.manifest.kind == "media" {
                         existing_declared
                             .as_deref()
                             .filter(|d| entry.manifest.declared_node(d).is_some())
@@ -1124,6 +1125,7 @@ impl NodeGraphViewState {
                     Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
                 }
             }
+            PluginConsent::Download { .. } => {}
         }
     }
 

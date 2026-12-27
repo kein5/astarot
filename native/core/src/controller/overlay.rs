@@ -418,7 +418,7 @@ impl Core {
     fn apply_log_settings(&self, surface: Surface) {
         let Some(vr) = self.vr() else { return };
         let (key, scale) = if surface == Surface::Small { (keys::OVERLAY_SMALL_LOG_SETTINGS, 1.0) } else { (keys::OVERLAY_LARGE_LOG_SETTINGS, LARGE_LOG_SCALE) };
-        let mut settings = WindowSettings::from_json(&self.config().read(key));
+        let mut settings = WindowSettings::from_json(&self.config().read_json(key));
         settings.ui_scaling *= scale;
         vr.engine.set_window(surface, settings);
     }
@@ -426,7 +426,7 @@ impl Core {
     /// A subtitle log's settings from the UI. A field the request leaves to the saved value keeps
     /// it, so the saved settings are read and written under the lock the overlay's own position
     /// updates take (`on_overlay_position`).
-    fn set_log_settings(&self, key: Setting<Value>, surface: Surface, settings: Option<LogWindow>) -> Reply {
+    fn set_log_settings(&self, key: Setting<LogWindow>, surface: Surface, settings: Option<LogWindow>) -> Reply {
         let reply = {
             let _guard = self.vr_window_lock.lock().unwrap();
             store_object(self, key, settings)
@@ -638,6 +638,11 @@ impl Core {
         vr.subtitles.set_speaker_names(namespace, names, &mut |picture| self.publish_large(vr, picture, &|| true));
     }
 
+    pub(crate) fn show_plugin_caption(&self, namespace: &str, item: &str, text: String, state: &str, revision: u64, current: &dyn Fn() -> bool) {
+        let message = OverlayMessage { received: true, message: text, ..Default::default() };
+        let _ = self.show_overlay_caption("plugin", namespace, item, state, revision, &message, current);
+    }
+
     /// Drops the captions still being recognised for a source's namespace
     /// (`clearRealtimeCaptionOverlay`).
     pub(crate) fn discard_overlay_captions(&self, source: &str, namespace: &str) {
@@ -682,14 +687,14 @@ impl Core {
 
     fn on_overlay_position(&self, surface: Surface, mut position: Value) {
         let clamp = |value: f64| round_decimal(value.clamp(0.4, 2.0), 2);
-        let merge = |key: Setting<Value>, position: &Value| {
-            let mut settings = self.config().read(key);
+        let merge = |key: Setting<LogWindow>, position: &Value| {
+            let mut settings = self.config().read_json(key);
             if let (Some(settings), Some(position)) = (settings.as_object_mut(), position.as_object()) {
                 for (k, v) in position {
                     settings.insert(k.clone(), v.clone());
                 }
             }
-            let _ = self.config().write(key, settings);
+            let _ = self.config().write_json(key, settings);
         };
         let (key, scale, name) = if surface == Surface::Small {
             (keys::OVERLAY_SMALL_LOG_SETTINGS, 1.0, "overlay_small_log_settings")

@@ -84,13 +84,16 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 ### Hotkeys
 
-Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings".
+Under Settings → "Hotkeys" you can assign keys to the actions below. Stop and mute controls are at the top. Open "More settings" for the language shortcuts.
 
 | Action | What it does |
 |---|---|
 | Open quick chat | Opens the Quick Chat window |
 | Toggle ASTAROT visibility | Minimizes the main window; the same key brings it back |
 | Toggle Translation, Mic input, Listening | Flips the switch of the same name on the control panel |
+| Swap my language and the first target | Exchanges the two languages and keeps the other targets |
+| Next language preset and translator | Cycles through presets 1, 2 and 3 with their translators. This can change which service receives text. |
+| Stop mic input, listening, translation and speech | Also clears queued speech. Voice changer and chat reading keep running. |
 | Stop speech | Stops speech and clears the queue |
 | Mute or unmute ASTAROT's audio output | Works like the speaker button in the bottom bar of the workflow editor |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the control panel |
@@ -100,6 +103,8 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Resume the proxy conversation | Resumes a paused Talk AI proxy conversation |
 
 The keys that send saved phrases are not assigned on this page, but beside each phrase under Settings → "Saved phrases".
+
+Both language keys normally change the preset selected in Settings. In a running saved workflow they change the presets used by all inputs for this run only. For example, if your mic uses 1 and listening uses 2, the next presets are 2 and 3. A shared preset swaps languages only once. If any translator cannot handle the languages, nothing changes. Stop or restart the workflow to restore its saved languages.
 
 Hotkeys are paused while the "Hotkeys" or "Saved phrases" page of the settings is open, so they do not fire while you assign them.
 

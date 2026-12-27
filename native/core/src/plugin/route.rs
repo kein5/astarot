@@ -100,10 +100,6 @@ impl Route {
     pub(crate) fn params(&self) -> Option<&BTreeMap<String, Value>> {
         self.params.as_ref()
     }
-    #[allow(dead_code)]
-    pub(crate) fn role(&self) -> PluginNodeRole {
-        self.role
-    }
     pub(crate) fn is_sink(&self) -> bool {
         self.role == PluginNodeRole::Sink
     }
@@ -364,6 +360,7 @@ impl Route {
         {
             return Err(Refusal::Program);
         }
+        if entry.manifest.kind == "media" { return Err(Refusal::Program); }
         let (declared_node, resolved_params, role, subscribed_events) = match entry.manifest.protocol
         {
             1 => {
@@ -789,13 +786,16 @@ impl Route {
 impl Entry {
     /// Whether the program can run on this device, apart from the workflow that uses it.
     pub(super) fn check(&self, root: &Path) -> Result<(), Refusal> {
+        if let Some(reason) = self.revocation_reason(root) {
+            return Err(Refusal::Revoked(reason));
+        }
         match self.permitted(root) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == PermissionDenied => Err(Refusal::NotAllowed(Box::new(self.clone()))),
             Err(_) => Err(Refusal::Damaged),
         }
     }
-    fn requirement(&self) -> PluginRequirement {
+    pub(super) fn requirement(&self) -> PluginRequirement {
         PluginRequirement {
             id: self.manifest.id.clone(),
             version: self.manifest.version.clone(),
@@ -996,7 +996,7 @@ impl FreeGraph {
         // Start downstream consumers (`event.sink`, `text.sink`, `text.final`) before active
         // producers (`text.input`, `event.source`) so immediate startup events or inputs from a
         // producer are never dropped while its wired sink is still handshaking.
-        let startup_rank = |r: &Route| match r.role() {
+        let startup_rank = |r: &Route| match r.role {
             PluginNodeRole::EventSink => 0u8,
             PluginNodeRole::Sink => 1,
             PluginNodeRole::Transform => 2,
@@ -1103,7 +1103,7 @@ impl FreeGraph {
             }
             let entry = registered(root, self, &n.id)
                 .ok()
-                .filter(|e| Route::for_graph(self, &n.id, e).is_ok());
+                .filter(|e| if e.manifest.kind == "media" { super::stream::route(self, &n.id, e).is_ok() } else { Route::for_graph(self, &n.id, e).is_ok() });
             if let Some(entry) = entry {
                 self.programs.insert(n.id.clone(), entry);
             } else {
@@ -1121,7 +1121,11 @@ impl Project {
     /// Turns a plugin node on. It asks nothing: the user allowed the program when registering it.
     pub(super) fn enable_plugin(&mut self, root: &Path, id: &str) -> Result<(), Refusal> {
         let entry = registered(root, &self.graph, id)?;
-        Route::for_graph(&self.graph, id, &entry)?;
+        if entry.manifest.kind == "media" {
+            super::stream::route(&self.graph, id, &entry)?;
+        } else {
+            Route::for_graph(&self.graph, id, &entry)?;
+        }
         self.graph.programs.insert(id.into(), entry);
         let node = self.graph.nodes.iter_mut().find(|n| n.id == id);
         node.ok_or(Refusal::Missing)?
@@ -1199,6 +1203,11 @@ impl Project {
 
     /// Why a plugin node that was turned on does not run with the connections it has now.
     pub fn plugin_refusal(&self, id: &str) -> Option<Refusal> {
+        if let Some(entry) = self.graph.programs.get(id)
+            && entry.manifest.kind == "media"
+        {
+            return super::stream::route(&self.graph, id, entry).err();
+        }
         self.graph.plugin_route(id)?.err()
     }
     /// The plugin nodes whose program both receives speech from others or text from the screen,

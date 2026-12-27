@@ -6,6 +6,22 @@
 
 The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
+## Media plugins
+
+Protocol 3 accepts a `media` package with one node, no files or actions and one matching capability. Optional `network` and `gpu` grants each allow execution outside the offline sandbox. The user starts the node on the Plugins page after applying the workflow. Leaving the page stops it. Offline execution requires a static Linux x86-64 program and Landlock ABI 3 or later. Other platforms refuse offline starts.
+
+The core sends a little-endian u32 byte count and a JSON object with `node` and `params`. Each text packet has the same prefix and at most 65536 UTF-8 bytes. Audio uses ASM1 mono PCM16LE at 48 kHz with 960 samples per frame.
+
+The `audio.tts` node requires `synthesis`. It takes one final text packet from local chat and returns a little-endian u32 count of 1 to 1500 audio frames followed by those frames within six seconds. The core checks the entire reply before playback.
+
+The `audio.post` node needs `post_speech`. For each frame of synthesized speech it returns one frame of the same format within 20 ms. A timeout replaces the block with silence. Two consecutive timeouts stop the effect.
+
+The `audio.mic` node requires `live_voice`. Start voice conversion first. Only the conversion worker sends microphone blocks to the effect. Speech that replaces microphone input stays out of the pipe. Mute ends the session.
+
+The `screen.region` node requires `window_region`. At each start, confirm the region in physical pixels in the VRChat window on a composited X11 desktop. Each ASM1 RGBA8 frame contains only the cropped area, at most 1280 pixels per side and 4 MiB. The worker returns one text packet per frame. The core sends up to two frames per second and shows replies only as incoming captions.
+
+The `audio_ai` grant covers a single declared result. The `audio.convert` node returns one PCM frame per microphone frame before RVC. The `audio.recognize` node returns a byte (0 for partial or 1 for final) followed by one text packet per frame. Both kinds of transcript stay in captions. A full queue stops recognition.
+
 ## Final text plugins
 
 Plugins came in 0.10.0-beta.2, and 0.9.0 does not have them. The permission at registration and the working directory of each node come in a version after 0.10.0-beta.2.
@@ -22,7 +38,11 @@ With `protocol: 2`, one plugin may declare up to 32 final-text nodes in a `nodes
 {"id":"org.example.texttools","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"texttools","protocol":2,"kind":"text.final","nodes":[{"id":"prefix","name":"Prefix","description":"Adds a prefix.","category":"transform","kind":"text.final","params":[{"key":"prefix","label":"Prefix text","type":"string","default":"[ASTAROT] ","max_length":64}]}],"files":[{"path":"data/dict.tsv","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
 ```
 
-A `protocol: 2` package is a directory package. Alongside `plugin.json` and the executable (up to 8 MiB), `files` may list up to 64 bundled data files with POSIX relative paths and lowercase 64-character SHA-256 digests, up to 32 MiB combined with the executable (`MAX_PACKAGE_BYTES` in `native/core/src/plugin/registry.rs`). Registration walks the package folder without following symlinks and refuses undeclared files or empty subdirectories, symlinks or special files, hash mismatches and packages exceeding the total size limit. For templates in Rust and Go and the local `astarot-graph plugin validate` command, see the [plugin development guide](../internals/plugin-development.md).
+A `protocol: 2` package is distributed either as a directory package or as a single offline `.astarot-plugin` archive (a gzip-compressed tar stream whose root matches the directory layout). Alongside `plugin.json` and the executable (up to 8 MiB, optionally pinned by `program_sha256` on `protocol: 2`), `files` may list up to 64 bundled data files with POSIX relative paths and lowercase 64-character SHA-256 digests, up to 32 MiB combined with the executable (`MAX_PACKAGE_BYTES` in `native/core/src/plugin/registry.rs`). For `.astarot-plugin` archives, ASTAROT validates the entire archive in memory before user consent without writing to disk, enforcing the compressed archive limit (`MAX_ARCHIVE_BYTES`, 32 MiB), uncompressed stream bound (`MAX_UNCOMPRESSED_ARCHIVE_BYTES`, 34 MiB), entry-count limit (`MAX_ARCHIVE_ENTRIES`, 160) and gzip trailer integrity. Both folder and archive registration refuse undeclared files or empty subdirectories, symlinks or special files, path traversal, duplicate entries, hash mismatches and packages exceeding size limits. For templates in Rust and Go and the local `astarot-cli plugin validate` and `astarot-cli plugin pack` commands, see the [plugin development guide](../internals/plugin-development.md).
+
+In addition to local folder and `.astarot-plugin` archive imports, users may explicitly add static HTTPS external catalog URLs (`schema_version: 1`, saved under `state_dir/plugins/external_catalogs.json`) on the desktop Settings Plugins page (stage 6b). Saving a catalog URL makes no network request. Refreshing a catalog fetches bounded metadata JSON (up to `MAX_CATALOG_BYTES` = 1 MiB) over public HTTPS (port 443, no user info/fragments/control characters, SSRF-blocked against loopback, RFC 1918, ULA, link-local, CGNAT, multicast, reserved and `.local` addresses, checked on DNS resolution and every redirect) and never downloads any plugin archive. Package URLs may point to a different public HTTPS host than the catalog; both the catalog origin host and package download host are disclosed in the consent modal. Downloading or updating any plugin requires explicit snapshot-bound consent (`offer_digest`, `consent: true`, all required risk acknowledgements including unreviewed external catalog risk, all declared license restrictions and exact `replace_installation_sha256` on updates) enforced in the core before opening any connection. Downloaded archives undergo two-stage verification: exact archive byte size and SHA-256 against the catalog entry, followed by Stage 6a's in-memory `Candidate::validate_archive_bytes` and full field cross-checking between the embedded `plugin.json` and the consented catalog offer. Installing or updating never enables or wires workflow nodes automatically.
+
+For the curated official plugin registry (stage 6c), ASTAROT reads static signed metadata (`index.json` and `revocations.json` with `.minisig` signatures) hosted from `kein5/astarot-plugin-registry` (`OFFICIAL_METADATA_HOSTS`: `kein5.github.io`) and verifies both files against a dedicated minisign public key bundled in `native/core/src/plugin/registry.pub` (separate from `native/app/updater.pub`). Verification checks the Ed25519 signature, the trusted comment (`file`, `seq`, `expires_at`), monotonic sequence anti-replay persisted in `state_dir/plugins/official_registry_state.json`, and metadata expiry (`expires_at`, failing closed for new downloads while letting installed copies continue running offline with a warning). Startup checks follow the app's `CHECK_SOFTWARE_UPDATES` opt-in setting, perform zero network requests when off, and never download plugin binaries automatically. Package downloads from the official registry are restricted to `OFFICIAL_PACKAGE_HOSTS` (`github.com`, `release-assets.githubusercontent.com`) and enforce the same consent and two-stage integrity pipeline. Three revocation severities are supported: `deprecated` (advisory notice), `yanked` (blocks new downloads and warns on installed copies), and `revoked` (blocks new downloads, automatically removes local permission and writes a `revoked.json` marker preventing launch or blind re-allow, stops running plugin processes, turns off every workflow node referencing that plugin, and preserves the copy's files on disk for inspection until removed manually).
 
 Use the target OS and architecture names from Rust. Windows requires an `.exe` file. The executable runs with the user's permissions and can access files and the network. ASTAROT stores a copy under `state_dir/plugins` and checks its SHA-256 before launch. For protocol 2, the declared nodes list is stored in `nodes.json` inside the copy's folder, and any declared bundled files are copied into `files/` with their list in `files.json`; all of them are verified before launch and bound to the local permission, leaving `registry.json` readable by earlier versions. Each node has its own working directory, so what a program keeps at one node does not mix with another's. A node that receives speech from others or text from the screen uses a different directory from the one it uses with the microphone or typed text, so a node that takes the user's own text does not find text from others there, even when it has the ID of a deleted node. The child inherits no environment variables except SystemRoot on Windows, plus `ASTAROT_PLUGIN_FILES_DIR` pointing to the installed `files/` directory when the plugin declares bundled files.
 
@@ -31,6 +51,12 @@ The host starts one process per final message. For protocol 1 it writes one UTF-
 When a plugin chain runs before translation while translation is enabled, it executes synchronously before translation (within `MAX_CHAIN_TIMEOUT`), so outputs dispatched after translation (including non-translated VRChat Chatbox and caption branches of the same message) wait for it. Once dispatched, Chatbox, caption, output-only sink and pre-speech plugin chains hold back only their own output and run asynchronously beside sibling outputs of the same message so independent outputs do not wait on one another. A line goes to VRChat when the plugin chain has answered, in the order the messages came in. Before sending, showing captions, speaking or recording, the host checks transformed text against the current word filter and delivery guard; blank, filtered or failed results stop only that branch without falling back to the original text. The next sentence recognized from the same source starts after that.
 
 The host checks transformed text against the current word filter before sending or recording it. Blank or filtered results trigger an output failure. Saving a disconnection, replacing the program or removing its registration cancels pending Chatbox and recording output from that installation. Before publishing a recording, the host checks the registration and permission again. If either check fails, the recording stays unfinished. Previously published files remain available. On normal shutdown, recording workers have up to two seconds to finish queued files. Stop All stops plugins immediately. After verifying the temporary file, the host checks the installation, stop state and workflow generation under the same lock used by Stop All. Passing this check commits the recording for publication. If Stop All or a workflow change wins, the recording stays unfinished. The host releases the lock before creating the final name. Stop All never waits for that operation, so a recording committed earlier may first appear after Stop All returns. Windows uses a job to stop helpers. On Linux, ASTAROT starts a new process group and uses no_new_privs and seccomp in the child before execution. The filter denies setsid and setpgid. The Linux x64 build requires the native syscall ABI. If the filter cannot be installed, the program does not start. The host stops the group on stop or when the parent exits. This does not isolate programs from other services running as the same user or cancel work they have already handed off.
+
+## TRIMASEL
+
+Add TRIMASEL under Outputs in a workflow. Connect its single text input directly to microphone recognition or typed chat. Turn the node on and apply the workflow. New and shared nodes start off. To review every line first, leave direct VRChat sending off.
+
+The core sends each final original line once to the local receiver. TRIMASEL handles conversion, review and sending. If the receiver is unavailable or fails to acknowledge the line, the core reports `MESSAGE_OUTPUT_FAILED` for `trimasel`. See [ADR-041](../adr/adr-041-trimasel.md) for the wire format and time limits.
 
 ## OSC to VRChat
 
@@ -312,6 +338,18 @@ The translation history keeps up to 20 messages in memory and carries over only 
 
 Each message keeps the generation from when it was accepted, and if the settings change during processing, it skips using and adding to the history. Each request fixes its history and client references, and passes an empty history explicitly as well. A request that has already started may keep sending to the previous destination. Changing the settings cannot take back what has already been sent. Invalidating the history affects only the temporary buffer for translation, and does not change the conversation log on screen or in files.
 
+## LAN inference server (beta)
+
+In Advanced settings, Start server binds one explicit LAN or loopback IP address and port for this run. The listener checks the peer against the same address ranges. It rejects wildcard and public addresses and the entire `100.64.0.0/10` range. HTTP and WebSocket carry the API key, audio and text in plaintext. The page warns before starting. The server generates one random key, keeps it in the OS credential store under `REMOTE_SERVER_KEY` and requires Bearer authentication even for model lists and WebSocket upgrades. Stopping closes the listener and active connections. Starting with a replacement key invalidates the previous key.
+
+| Client base path | Accepted requests | Destination |
+|---|---|---|
+| `/asr` | GET `/health`, `/v1/models`, WebSocket `/v1/realtime` with optional model | Bundled recognition profile |
+| `/tts/ja`, `/tts/multi` | GET `/health`, `/v1/models`, POST `/v1/audio/speech` for PCM | Bundled Japanese or multilingual profile |
+| `/mt/v1` | GET `/models`, POST `/chat/completions` | Selected local translation model |
+
+Speech profiles start on demand and listen only on loopback. The server forwards no credentials. The translation route reads the language pair from ASTAROT's standard translation prompt and translates the user message through the local registry. History, glossaries and extra instructions have no effect. The registry handles TranslateGemma's template. No route sends OSC, captures or plays audio, downloads a model or calls a cloud service.
+
 ## Local speech servers
 
 | Counterpart | Startup | Communication |
@@ -535,7 +573,9 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 
 ### Hotkeys
 
-- For the supported action keys, see `HOTKEYS` in the [generated settings list](reference/config-keys.md), defined by `hotkeys_default` in `native/core/src/config/schema.rs`. CPUI assigns Ctrl+Shift+Q once to an unassigned Quick Chat. If another action uses it, the Hotkeys page names that action and leaves Quick Chat unassigned. Tauri 0.8.x keeps saved shortcuts and assigns none by default.
+- The two language shortcuts send `{tab, epoch, generation, running}` to `/run/swap_translation_languages` or `/run/next_language_preset`. Reject stale requests and unavailable or unsupported translators. For a running saved workflow, change all effective input presets together for this run only and return `presets`, an array of distinct results. Otherwise save the selected preset change in Settings and return one result. Each result contains `tab`, `languages` and `engine`.
+- Group stop leaves the workflow applied. It stops speech and turns off TTS, both directions of recognition and translation. The app waits for their replies and checks the switches before reporting that they stopped. See [the hotkey design](../design/hotkey-actions.md) for the checks a desktop must pass for hold to speak.
+- For the supported action keys, see `HOTKEYS` and `HOTKEYS_EXTRA` in the [generated settings list](reference/config-keys.md), defined by `hotkeys_default` and `EXTRA_HOTKEYS` in `native/core/src/config/schema.rs`. CPUI assigns Ctrl+Shift+Q once to an unassigned Quick Chat. If another action uses it, the Hotkeys page names that action and leaves Quick Chat unassigned. Tauri 0.8.x keeps saved shortcuts and assigns none by default.
 - A saved phrase's key sends the slot's phrase as text typed in the main window is sent ([UC-21](use-cases.md#uc-21-send-a-saved-phrase-with-one-key)); a slot with audio plays it instead of reading the phrase aloud, and a slot with only audio plays it (#1746). The saved phrases are the experimental feature `saved_phrases`: their keys are bound only while it is on. Its key is set beside the phrase on the Saved phrases page, not on the Hotkeys page, which leads there. On Wayland the desktop's confirmation dialog names the action "Send saved phrase 1" to "Send saved phrase 8".
 - The hotkeys for stopping speech, muting, TTS and RVC go through the same code as pressing the same buttons and switches on the main screen. They act on the state at the moment of the press, and show the same confirmations and notices. While audio is muted, if the route is not ready, it does not resume.
 - On Wayland, including XWayland, CPUI uses a separate GlobalShortcuts session. If the desktop lacks Registry.Register, CPUI still tries GlobalShortcuts. Refusing registration stops the attempt. After ListShortcuts, one BindShortcuts request carries the saved keys for all enabled actions. CPUI accepts a press when BindShortcuts or a later ShortcutsChanged supplies a trigger description for that action. ShortcutsChanged updates only the listed IDs. A missing or blank trigger description clears the assignment for that ID. CPUI ignores presses while the Hotkeys or Saved phrases page holds focus and still processes releases. When focus leaves the window, editing ends, or the conversation changes, CPUI waits for a reply from the same portal before accepting new presses for the affected actions. It discards presses that could belong to the previous conversation. If the user clicks again while ConfigureShortcuts is pending, CPUI keeps one follow-up request. A timeout leaves ConfigureShortcuts available for another attempt. Each press fires once until release. After a session loss, CPUI retries once after three seconds with the latest labels. If it drops again within a minute or the user cancels, registration waits for a manual retry or a change of keys.
@@ -572,6 +612,22 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 
 ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
 
+## メディアプラグイン
+
+プロトコル3の`media`パッケージにはノードを1つだけ指定し、用途に合う権限を宣言します。付属ファイルや操作は指定できません。`network`と`gpu`のどちらかを許可すると、プログラムは隔離の外で動きます。ワークフローを適用した後にプラグイン画面で開始します。画面を離れると停止します。オフラインでの実行にはLinux x86-64の静的リンク版とLandlock ABI 3以上が必要です。ほかの環境では起動を拒否します。
+
+中核はバイト数をリトルエンディアンの符号なし32ビット整数で送り、続けて`node`と`params`を含むJSONを送ります。テキストにも同じ形式の長さを付けます。上限はUTF-8で65536バイトです。音声には48 kHzのモノラルPCM16LEを使い、960サンプルずつASM1形式で送ります。
+
+`audio.tts`には`synthesis`の許可が必要です。本人がチャットで確定した文を1件受け取ると、6秒以内に音声のフレーム数とその分の音声を返します。フレーム数は1から1500までで、長さと同じ形式で送ります。中核は応答全体を確認してから再生します。
+
+`audio.post`には`post_speech`の許可が必要です。合成音声を1フレーム受け取るごとに、20ミリ秒以内に同じ形式で1フレーム返します。応答が遅れると無音に置き換えます。2回続けて遅れると加工を停止します。
+
+`audio.mic`には`live_voice`の許可が必要です。先に声質変換を開始します。変換処理からマイクの音声だけを加工用に渡します。マイク音声に置き換えて流す読み上げ音声は渡しません。ミュートすると処理が終了します。
+
+`screen.region`には`window_region`の許可が必要です。合成表示を使うX11環境で、開始のたびにVRChatウィンドウの範囲を物理ピクセルで確認します。中核は指定範囲を切り抜き、長辺1280ピクセル以下で4 MiB以内のASM1形式のRGBA8画像を毎秒2枚まで送ります。プラグインは画像ごとにテキストを1件返します。結果は受信字幕だけに表示します。
+
+`audio_ai`で許可する結果は1種類です。`audio.convert`はマイクの入力1フレームにつきPCMを1フレーム返し、声質変換に渡します。`audio.recognize`は入力ごとに途中なら0、確定なら1を1バイトで返し、テキストを1件続けます。どちらも字幕だけに表示します。待ち行列が満杯になると認識を停止します。
+
 ## 確定文のプラグイン
 
 プラグインは0.10.0-beta.2で加わった機能で、0.9.0にはありません。登録するときの許可と、ノードごとの作業フォルダーは、0.10.0-beta.2より後の版で加わります。
@@ -588,7 +644,11 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 {"id":"org.example.texttools","version":"1","license":"MIT","os":"linux","arch":"x86_64","program":"texttools","protocol":2,"kind":"text.final","nodes":[{"id":"prefix","name":"Prefix","description":"Adds a prefix.","category":"transform","kind":"text.final","params":[{"key":"prefix","label":"Prefix text","type":"string","default":"[ASTAROT] ","max_length":64}]}],"files":[{"path":"data/dict.tsv","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
 ```
 
-`protocol: 2`のパッケージはディレクトリ型パッケージとして扱います。`plugin.json`と実行ファイル（8 MiBまで）に加えて、`files`配列で最大64個の付属データファイルをPOSIX形式の相対パスと小文字64桁のSHA-256つきで列挙でき、実行ファイルとの合計サイズは32 MiBまでです（`native/core/src/plugin/registry.rs`の`MAX_PACKAGE_BYTES`）。登録時はシンボリックリンクをたどらずにフォルダー内を走査し、宣言にないファイルや空のサブディレクトリー、シンボリックリンクや特殊ファイル、ハッシュ不一致、合計サイズ超過をすべて拒否します。RustとGoの最小テンプレートとローカル検証コマンド（`astarot-graph plugin validate`）は[プラグイン開発ガイド](../internals/plugin-development.md#プラグイン開発ガイド日本語版)にあります。
+`protocol: 2`のパッケージはディレクトリ型パッケージまたは単一のオフラインアーカイブ（`.astarot-plugin`、ディレクトリ構成をルートに収めたgzip圧縮tar形式）として扱います。`plugin.json`と実行ファイル（8 MiBまで、`protocol: 2`では任意の`program_sha256`でハッシュ固定も可能）に加えて、`files`配列で最大64個の付属データファイルをPOSIX形式の相対パスと小文字64桁のSHA-256つきで列挙でき、実行ファイルとの合計サイズは32 MiBまでです（`native/core/src/plugin/registry.rs`の`MAX_PACKAGE_BYTES`）。`.astarot-plugin`アーカイブは利用者の同意前にディスクへ書き出さずメモリ上で全件検証し、圧縮ファイル上限（`MAX_ARCHIVE_BYTES`・32 MiB）、展開ストリーム上限（`MAX_UNCOMPRESSED_ARCHIVE_BYTES`・34 MiB）、エントリ数上限（`MAX_ARCHIVE_ENTRIES`・160件）、gzipトレーラーの整合を確認します。フォルダーとアーカイブのいずれも、宣言にないファイルや空のサブディレクトリー、シンボリックリンクや特殊ファイル、パストラバーサル、重複エントリ、ハッシュ不一致、サイズ上限超過をすべて拒否します。RustとGoの最小テンプレートとローカルコマンド（`astarot-cli plugin validate`・`astarot-cli plugin pack`）は[プラグイン開発ガイド](../internals/plugin-development.md#プラグイン開発ガイド日本語版)にあります。
+
+ローカルのフォルダーや`.astarot-plugin`アーカイブからの導入に加えて、デスクトップ設定の「プラグイン」ページから利用者が明示的に静的HTTPSの外部カタログURL（`schema_version: 1`、`state_dir/plugins/external_catalogs.json`へ保存）を追加できます（段階6b）。URLを保存しただけでは通信しません。一覧の読み込みでは公開HTTPS（ポート443、ユーザー情報・フラグメント・制御文字なし、ループバック・RFC 1918・ULA・リンクローカル・CGNAT・マルチキャスト・予約済み・`.local`への接続とリダイレクトをDNS解決後のIP検査を含めて遮断）で上限1 MiB（`MAX_CATALOG_BYTES`）のメタデータJSONだけを取得し、プラグイン本体は1バイトも取得しません。パッケージURLがカタログと別ホストを指す場合も公開HTTPSとSSRF遮断を満たせば許可し、同意画面にカタログ配信元ホストとパッケージ取得先ホストの両方を明示します。初回取得・更新のいずれも、表示時のスナップショットに結び付いた明示同意（`offer_digest`・`consent: true`・外部未審査を含む必須リスク確認・ライセンス制限の確認・更新時の`replace_installation_sha256`一致）を中核で検証するまで一切接続しません。取得後はアーカイブのサイズとSHA-256照合に加えて、段階6aのメモリ上検証器（`Candidate::validate_archive_bytes`）と内部`plugin.json`・同意済みメタデータの完全一致照合の二段階で検証します。導入や更新だけでワークフローのノードを有効化したり配線したりはしません。
+
+厳選された公式プラグインレジストリ（段階6c）では、`kein5/astarot-plugin-registry`から静的配信される署名付きメタデータ（`index.json`・`revocations.json`と各`.minisig`署名、許可ホスト`OFFICIAL_METADATA_HOSTS`: `kein5.github.io`）を、`native/app/updater.pub`とは独立して`native/core/src/plugin/registry.pub`へ同梱した専用のminisign公開鍵で検証します。検証ではEd25519署名、trusted comment（`file`・`seq`・`expires_at`）、`state_dir/plugins/official_registry_state.json`へ保存する単調増加連番`seq`によるロールバック防止、および有効期限`expires_at`（期限切れ時は新規ダウンロードをフェイルクローズで拒否し、既導入コピーはオフライン警告つきで動作継続）を確認します。起動時の自動確認はアプリの`CHECK_SOFTWARE_UPDATES`設定に従い、オフ時は通信ゼロで、オン時も署名付きメタデータだけを確認してプラグイン本体は自動取得しません。公式レジストリからのパッケージ取得は`OFFICIAL_PACKAGE_HOSTS`（`github.com`・`release-assets.githubusercontent.com`）に限定し、同じ同意強制と二段階検証を通します。失効リストは`deprecated`（案内表示）、`yanked`（新規取得拒否と既導入警告）、`revoked`（新規取得拒否、ローカル許可の自動無効化と起動・再許可を防ぐ`revoked.json`記録、実行中プロセス停止、関連ワークフローノードの自動オフ、ファイル自体は削除せず保持）の3区分を持ちます。
 
 OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必要です。プラグインは利用者の権限で動き、ファイルやネットワークにアクセスできます。ASTAROTは`state_dir/plugins`にコピーを保存し、起動前にSHA-256を照合します。`protocol: 2`では宣言ノード一覧をコピーごとのフォルダー内の`nodes.json`に保存し、宣言された付属ファイルは`files/`配下へコピーして`files.json`に一覧を残します。いずれも起動前に検証してローカルの許可と結び付け、`registry.json`は旧版でも読める形を保ちます。作業フォルダーはノードごとに分け、あるノードで残したファイルがほかのノードの分と混ざらないようにします。同じノードでも、聞き取った声や画面の文を受け取るときと、マイクや入力した文を受け取るときでは、別のフォルダーを使います。自分の文を受け取るノードは、削除したノードと同じIDになっても、ほかの人の文が入ったフォルダーを引き継ぎません。子プロセスに引き継ぐ環境変数はWindowsのSystemRootに加えて、付属ファイルを宣言したプラグインに限りインストール先の`files/`を指す`ASTAROT_PLUGIN_FILES_DIR`だけです。
 
@@ -597,6 +657,16 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 翻訳が有効なときに翻訳前へ配置したプラグインチェーンは翻訳の前に同期実行されるため（最大`MAX_CHAIN_TIMEOUT`）、翻訳の後に送出される出力（翻訳を使わない並列枝のVRChatチャットや字幕を含む）はその完了を待ちます。それ以外のVRChatチャット、字幕、出力専用シンク、読み上げ前のプラグインチェーンは自身の出力だけを止め、同じ文のほかの出力と非同期で並べて動かすため、独立した出力を待たせません。送信・字幕表示・読み上げ・録音の直前に変換後の文をワードフィルターと配信ガードで確認し、空結果・フィルター該当・失敗時は元の文を代わりに使わずその枝だけを止めます。VRChatチャットへはプラグインが返したあとに届いた順番を守って送り、同じ入力で認識した次の文はそのあとに処理します。
 
 送信や録音の前に変換後の文を現在の禁止語リストと照合します。空白だけの文や禁止語を含む文は出力せず、失敗を知らせます。配線を外して保存した場合やプログラムの登録を更新、解除した場合は、変換を終えて送信や録音を待っている文も出力しません。録音を完成ファイルにする直前にも登録と許可を確認します。どちらかを確認できない場合は録音を未完成のまま残します。完成済みのファイルは残ります。通常の終了時は、受け付けた録音をファイルに書き終えるまで最長2秒間待ちます。「すべて停止」ではプラグインをすぐに止めます。一時ファイルを確認した後、「すべて停止」と同じロックを取って登録の失効、停止状態、ワークフローの世代を確認します。この確認を通った時点で録音の公開が確定します。停止や切り替えが先なら録音は未完成のまま残ります。完成ファイル名を付ける前にロックを解放するため、「すべて停止」はこの処理を待ちません。停止前に公開が確定したファイルが、停止の完了後に初めて見えることがあります。Windowsではジョブを使って補助プロセスを停止します。Linuxでは新しいプロセスグループを作り、子プロセスで実行前にno_new_privsとseccompを設定します。setsidとsetpgidを拒否し、Linux x64版ではネイティブのシステムコールABIだけを許可します。設定に失敗した場合は起動しません。停止時と親の終了時にグループを終了します。同じ利用者の権限で動く別のサービスとの通信は制限しません。すでに別のサービスに依頼した処理は取り消せません。
+
+## TRIMASEL
+
+ワークフローの出力にTRIMASELを追加します。テキスト入力は1つで、マイクの音声認識かチャット入力を直接つなぎます。ノードをオンにしてワークフローを適用します。
+
+新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。毎回確認したいときはVRChatへの直接送信をオフにしておきます。
+
+中核は確定した原文を同じPCの受信側へ一度だけ渡します。変換と確認、その後の送信はTRIMASELが担当します。
+
+接続できないときや受領を確認できないときは、出力先 `trimasel` のエラー `MESSAGE_OUTPUT_FAILED` を知らせます。通信形式と制限時間は[ADR-041](../adr/adr-041-trimasel.md)にあります。
 
 ## VRChatへのOSC
 
@@ -878,6 +948,18 @@ Plamo、Gemini、OpenAI、Groq、OpenRouter、OpenAI互換、LM Studio、Ollama�
 
 各メッセージは受付時の世代を保持し、処理中に設定が変わった場合は履歴の利用と追加を省く。要求ごとに履歴とクライアントの参照を固定し、空の履歴も明示的に渡す。既に始まった要求は、それまでの接続先への送信が続く場合がある。設定を変えても送信済みの情報は取り消せない。履歴の無効化は翻訳用の一時バッファだけに作用し、画面やファイルの会話ログは変えない。
 
+## LAN推論サーバー（ベータ版）
+
+詳細設定で「サーバーを起動」を押すと、指定したLANまたはループバックのIPアドレスとポートでアプリの終了まで待ち受ける。接続元にも同じ範囲を適用する。全インターフェースを示すアドレス、公開アドレス、`100.64.0.0/10`の全域は拒否する。HTTPとWebSocketではAPIキー、音声、文章が平文で流れるため、起動前に警告する。サーバーは乱数からキーを1つ作り、OSの資格情報ストアの`REMOTE_SERVER_KEY`に保存する。モデル一覧とWebSocket接続を含め、すべての要求にBearer認証が要る。停止すると待ち受けと接続中の通信を閉じる。新しいキーで起動すると以前のキーは無効になる。
+
+| 接続側のベースパス | 受け付ける要求 | 処理先 |
+|---|---|---|
+| `/asr` | GET `/health`、`/v1/models`、WebSocket `/v1/realtime`（モデル指定は任意） | 同梱の音声認識プロファイル |
+| `/tts/ja`、`/tts/multi` | GET `/health`、`/v1/models`、PCMのPOST `/v1/audio/speech` | 同梱の日本語または多言語プロファイル |
+| `/mt/v1` | GET `/models`、POST `/chat/completions` | 選択中のローカル翻訳モデル |
+
+音声のプロファイルは要求に応じて起動し、ループバックだけで待ち受ける。認証情報は転送しない。翻訳ではASTAROTの標準プロンプトから言語の組を読み、利用者の文章をローカル翻訳レジストリに渡す。履歴、用語辞書、追加の指示は反映しない。TranslateGemmaのテンプレートはレジストリ側で扱う。OSC送信、録音や再生、モデルのダウンロードやクラウドへの送信は行わない。
+
 ## ローカルの音声サーバー
 
 | 相手 | 起動 | 通信 |
@@ -1101,7 +1183,9 @@ Waylandでは、おしゃべりAIで共有を始めるたびにScreenCastポー�
 
 ### ホットキー
 
-- 動作の一覧は[設定キー一覧](reference/config-keys.md)の`HOTKEYS`を参照。定義元は`native/core/src/config/schema.rs`の`hotkeys_default`である。CPUIでは初回に限り、キーがない小窓にCtrl+Shift+Qを割り当てる。ほかの操作が使っていれば、ホットキーの設定にその操作名を表示し、小窓は未割り当てのままにする。Tauri版の0.8.xでは保存済みのキーを維持し、既定ではどれも割り当てない。
+- 言語のキーは`{tab, epoch, generation, running}`を`/run/swap_translation_languages`か`/run/next_language_preset`に送る。古い要求や翻訳エンジンが使えない場合、言語に未対応の場合は変更しない。保存したワークフローの実行中は各入力が使うプリセットをまとめて今回の実行中だけ変更し、重複を除いた結果の配列を`presets`で返す。それ以外は選択中のプリセットの変更を設定に保存し、結果を1件返す。各結果は`tab`、`languages`、`engine`を含む。
+- 一括停止ではワークフローの適用を維持する。読み上げを止め、TTSと双方向の音声認識と翻訳をオフにする。各操作の応答とスイッチの状態を確かめてから停止を知らせる。長押しを使える環境の条件は[ホットキーの設計](../design/hotkey-actions.md)にある。
+- 動作の一覧は[設定キー一覧](reference/config-keys.md)の`HOTKEYS`と`HOTKEYS_EXTRA`を参照。定義元は`native/core/src/config/schema.rs`の`hotkeys_default`と`EXTRA_HOTKEYS`である。CPUIでは初回に限り、キーがない小窓にCtrl+Shift+Qを割り当てる。ほかの操作が使っていれば、ホットキーの設定にその操作名を表示し、小窓は未割り当てのままにする。Tauri版の0.8.xでは保存済みのキーを維持し、既定ではどれも割り当てない。
 - 定型文のキーは、その枠の文をメイン画面の入力と同じように送る（[UC-21](use-cases.md#uc-21-定型文をキー1つで送る)）。音声のある枠は読み上げの代わりにそれを流し、音声だけの枠はそれだけを流す（#1746）。定型文は実験的機能`saved_phrases`で、そのキーはオンの間だけ登録する。キーはホットキーのページではなく、定型文のページで文のそばに設定する。ホットキーのページからはそこへ案内する。Waylandでは、デスクトップの確認画面が動作を「Send saved phrase 1」〜「Send saved phrase 8」と出す。
 - 読み上げの停止、ミュート、TTS、RVCのホットキーは、メイン画面の同じボタンとスイッチを押したのと同じ処理を通る。押した時点の状態で判断し、同じ確認とお知らせが出る。ミュート中に経路の準備ができていなければ、再開はしない。
 - WaylandセッションではXWaylandの有無にかかわらず、CPUIはホットキー専用のGlobalShortcutsセッションを開く。ポータルがRegistry.Registerに対応していなくても、GlobalShortcutsでの登録を試す。アプリIDの登録を拒否されたときは処理を止める。ListShortcutsで前回の割り当てを調べ、有効な操作の保存済みキーをBindShortcutsで一括登録する。BindShortcutsの応答でキーの説明が空だった操作も、その後のShortcutsChangedで説明が付けば押下を受け付ける。ShortcutsChangedに含まれる操作だけを更新する。操作のキーの説明が欠けているか空欄なら、その割り当てを消す。ホットキーまたは定型文のページにフォーカスがある間の押下は無視し、キーを離した通知は処理する。フォーカスが外れたとき、編集を終えたとき、対話が切り替わったときは、同じポータルから応答を受けてから、対象の操作の押下を再び受け付ける。前の対話への押下かどうかを判別できない通知は破棄する。ConfigureShortcutsの応答を待つ間に利用者がもう一度ボタンを押すと、次の要求を1件保留する。ConfigureShortcutsが時間切れになっても再試行できる。キーを離すまで操作は1回だけ実行する。接続が切れたら3秒後に最新の表示名で1回だけ再登録する。1分以内にまた切れた場合と、利用者が登録を取り消した場合は、手動で再登録するかキーを変更するまで待つ。

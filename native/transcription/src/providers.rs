@@ -354,6 +354,7 @@ impl Recognizer {
             body: Some(multipart(&boundary, &fields, &wav)),
             cancel: None,
             max_body: None,
+            nonlocal_https: false,
         };
         // The SDK tried twice more after a broken connection, 408, 409, 429 or 5xx.
         let mut tries = 0;
@@ -432,6 +433,7 @@ impl Recognizer {
             body: Some(wav),
             cancel: None,
             max_body: None,
+            nonlocal_https: false,
         };
         let response = self.send(&request, UPLOAD).map_err(ApiError::of_http)?;
         if response.status != 200 {
