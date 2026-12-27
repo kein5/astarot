@@ -29,11 +29,116 @@ pub const HOSTS: [&str; 8] = [
     "release-assets.githubusercontent.com",
 ];
 pub const USER_AGENT: &str = "ASTAROT-model-download/1";
+pub const PLUGIN_CATALOG_USER_AGENT: &str = "ASTAROT-plugin-catalog/1";
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// As `PublicRedirect.max_redirections`.
 const MAX_REDIRECTIONS: usize = 5;
 /// As `HTTPRedirectHandler.max_repeats`: the same target this often is a loop.
 const MAX_REPEATS: usize = 4;
+
+/// Strict public HTTPS URL validation for external plugin catalogs and packages (plugin stage 6b):
+/// `https` on port 443, no user info, no fragment, no whitespace/control/backslash characters,
+/// non-local host, and globally routable public IP when the host is an IP literal. Returns the
+/// normalized lowercase host name on success.
+pub fn validate_public_https_url(url: &str) -> Result<String, Error> {
+    const REJECTED: Error = Error::Code("download_url_rejected");
+    let parsed = astarot_net_transport::Url::parse(url).map_err(|_| REJECTED)?;
+    if !astarot_net_transport::url::is_public_https_url(&parsed) {
+        return Err(REJECTED);
+    }
+    Ok(parsed.host.to_ascii_lowercase())
+}
+
+/// Opens a public HTTPS URL with full SSRF blocking (plugin stage 6b): validates URL syntax, non-local
+/// host, optional host allowlist, and DNS-resolved public IP addresses on the initial request and
+/// on every redirect (at most 5 redirects, loop detection at 4 repeats). Never sends cookies,
+/// credentials, or app state.
+pub fn open_public_ssrf_safe(
+    url: &str,
+    timeout: Duration,
+    allowed_hosts: Option<&[&str]>,
+    stop: &Cancel,
+    user_agent: &str,
+) -> Result<PublicResponse, Error> {
+    open_public_ssrf_safe_via(url, allowed_hosts, user_agent, &|parsed: &astarot_net_transport::Url| {
+        let cancel = stop.clone();
+        let timeouts = astarot_net_transport::Timeouts { connect: timeout, read: timeout, write: timeout };
+        let stream = astarot_net_transport::open_public_https_ssrf_safe(parsed, timeouts, None, Some(&cancel))
+            .map_err(|error| match error {
+                astarot_net_transport::OpenError::Refused => Error::Code("download_url_rejected"),
+                astarot_net_transport::OpenError::Cancelled => Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled")),
+                other => Error::Io(io::Error::other(format!("{other:?}"))),
+            })?;
+        Ok((stream, cancel))
+    })
+}
+
+type SsrfConnect<'a> = &'a dyn Fn(&astarot_net_transport::Url) -> Result<(Stream, Cancel), Error>;
+
+fn validate_ssrf_target(url: &str, allowed_hosts: Option<&[&str]>) -> Result<astarot_net_transport::Url, Error> {
+    const REJECTED: Error = Error::Code("download_url_rejected");
+    let host = validate_public_https_url(url)?;
+    if let Some(hosts) = allowed_hosts
+        && !hosts.iter().any(|allowed| allowed.eq_ignore_ascii_case(&host))
+    {
+        return Err(REJECTED);
+    }
+    astarot_net_transport::Url::parse(url).map_err(|_| REJECTED)
+}
+
+pub(crate) fn open_public_ssrf_safe_via(
+    url: &str,
+    allowed_hosts: Option<&[&str]>,
+    user_agent: &str,
+    connect: SsrfConnect<'_>,
+) -> Result<PublicResponse, Error> {
+    let mut parsed = validate_ssrf_target(url, allowed_hosts)?;
+    let mut current = url.to_string();
+    let mut visited: HashMap<String, usize> = HashMap::new();
+    loop {
+        let (mut stream, cancel) = connect(&parsed)?;
+        let host_header = parsed.host_header();
+        let headers = [
+            ("Host", host_header.as_str()),
+            ("User-Agent", user_agent),
+            ("Accept-Encoding", "identity"),
+            ("Connection", "close"),
+        ];
+        send_request(&mut stream, "GET", &parsed.target, &headers, b"").map_err(Error::Io)?;
+        let response = read_response(stream, "GET").map_err(Error::Io)?;
+        match response.status {
+            200 => {
+                let length = response.header("content-length").and_then(|length| length.trim().parse().ok());
+                return Ok(PublicResponse { body: response.body, cancel, length });
+            }
+            201..=299 => return Err(Error::Code("download_http_error")),
+            301 | 302 | 303 | 307 | 308 => {
+                let location = response
+                    .header("location")
+                    .or_else(|| response.header("uri"))
+                    .ok_or_else(|| Error::Other("redirect without location".into()))?;
+                let joined = url::urljoin(&current, location).map_err(|_| Error::Other("invalid redirect".into()))?;
+                let mut target = url::urlsplit(&joined).map_err(|_| Error::Other("invalid redirect".into()))?;
+                if !["http", "https", ""].contains(&target.scheme.as_str()) {
+                    return Err(Error::Code("download_url_rejected"));
+                }
+                if target.path.is_empty() && !target.netloc.is_empty() {
+                    target.path = "/".into();
+                }
+                let next = url::quote_redirect(&target.unsplit()).ok_or_else(|| Error::Other("redirect not latin-1".into()))?;
+                let next_parsed = validate_ssrf_target(&next, allowed_hosts)?;
+                let seen = visited.get(&next).copied().unwrap_or(0);
+                if !visited.is_empty() && (seen >= MAX_REPEATS || visited.len() >= MAX_REDIRECTIONS) {
+                    return Err(Error::Other("redirect loop".into()));
+                }
+                *visited.entry(next.clone()).or_insert(0) += 1;
+                current = next;
+                parsed = next_parsed;
+            }
+            _ => return Err(Error::Other(format!("http error {}", response.status))),
+        }
+    }
+}
 
 /// `https` on port 443 of one of `hosts`, with no user information, no fragment and no control
 /// characters. Anything else: `download_url_rejected`. A port that is not a number fails as
@@ -234,4 +339,112 @@ pub(crate) fn open_loopback(url: &str, timeout: Duration) -> io::Result<PublicRe
     let headers = [("Host", parts.hostinfo()), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
     send_request(&mut stream, "GET", &parts.selector(), &headers, b"")?;
     Ok(PublicResponse { body: read_response(stream, "GET")?.body, cancel, length: None })
+}
+
+#[cfg(test)]
+mod ssrf_tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    fn serve_once(response: &'static [u8]) -> (u16, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response);
+            }
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn validate_public_https_url_blocks_local_private_and_bad_schemes() {
+        assert_eq!(
+            validate_public_https_url("https://Catalog.Example.ORG/index.json").unwrap(),
+            "catalog.example.org"
+        );
+        assert_eq!(
+            validate_public_https_url("https://github.com:443/a/b.astarot-plugin").unwrap(),
+            "github.com"
+        );
+        for bad in [
+            "http://example.org/index.json",
+            "https://example.org:8443/index.json",
+            "https://user:pass@example.org/index.json",
+            "https://example.org/index.json#frag",
+            "https://localhost/index.json",
+            "https://127.0.0.1/index.json",
+            "https://10.0.0.1/index.json",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://192.168.1.1/index.json",
+            "https://100.64.0.1/index.json",
+            "https://[::1]/index.json",
+            "https://[::ffff:127.0.0.1]/index.json",
+            "https://my-pc.local/index.json",
+        ] {
+            let err = validate_public_https_url(bad).unwrap_err();
+            assert!(matches!(err, Error::Code("download_url_rejected")), "expected rejection for {bad}, got {err:?}");
+        }
+    }
+
+    #[test]
+    fn ssrf_safe_redirects_block_private_http_and_disallowed_hosts() {
+        let (p1, h1) = serve_once(b"HTTP/1.1 302 Found\r\nLocation: https://169.254.169.254/secret\r\nContent-Length: 0\r\n\r\n");
+        let err = open_public_ssrf_safe_via(
+            "https://catalog.example.org/pkg.astarot-plugin",
+            None,
+            PLUGIN_CATALOG_USER_AGENT,
+            &|_| connect("127.0.0.1", p1, Duration::from_secs(2), None).map_err(Error::Io),
+        )
+        .err()
+        .unwrap();
+        h1.join().unwrap();
+        assert!(matches!(err, Error::Code("download_url_rejected")));
+
+        let (p2, h2) = serve_once(b"HTTP/1.1 302 Found\r\nLocation: http://example.org/pkg.astarot-plugin\r\nContent-Length: 0\r\n\r\n");
+        let err = open_public_ssrf_safe_via(
+            "https://catalog.example.org/pkg.astarot-plugin",
+            None,
+            PLUGIN_CATALOG_USER_AGENT,
+            &|_| connect("127.0.0.1", p2, Duration::from_secs(2), None).map_err(Error::Io),
+        )
+        .err()
+        .unwrap();
+        h2.join().unwrap();
+        assert!(matches!(err, Error::Code("download_url_rejected")));
+
+        let (p3, h3) = serve_once(b"HTTP/1.1 302 Found\r\nLocation: https://other.example.net/pkg.astarot-plugin\r\nContent-Length: 0\r\n\r\n");
+        let err = open_public_ssrf_safe_via(
+            "https://catalog.example.org/pkg.astarot-plugin",
+            Some(&["catalog.example.org"]),
+            PLUGIN_CATALOG_USER_AGENT,
+            &|_| connect("127.0.0.1", p3, Duration::from_secs(2), None).map_err(Error::Io),
+        )
+        .err()
+        .unwrap();
+        h3.join().unwrap();
+        assert!(matches!(err, Error::Code("download_url_rejected")));
+
+        // Cross-host HTTPS redirect succeeds when allowed_hosts is None (stage 6b).
+        let (p4, h4) = serve_once(b"HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/pkg\r\nContent-Length: 0\r\n\r\n");
+        let (p5, h5) = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        let mut body = open_public_ssrf_safe_via(
+            "https://github.com/org/repo/releases/download/v1/pkg.astarot-plugin",
+            None,
+            PLUGIN_CATALOG_USER_AGENT,
+            &|target| {
+                let port = if target.host == "github.com" { p4 } else { p5 };
+                connect("127.0.0.1", port, Duration::from_secs(2), None).map_err(Error::Io)
+            },
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        body.read_to_end(&mut out).unwrap();
+        h4.join().unwrap();
+        h5.join().unwrap();
+        assert_eq!(out, b"ok");
+    }
 }
