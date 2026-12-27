@@ -44,7 +44,8 @@ fn carried(node: &GraphNode) -> BTreeMap<String, Value> {
         "deviceRole" => one_of(value, &["mic", "speaker", "voice_output"]),
         "pluginRole" => {
             node.kind == "core.plugin"
-                && one_of(value, &["sink", "input", "event_source", "event_sink"])
+                && (one_of(value, &["sink", "input", "event_source", "event_sink"])
+                    || value.as_str().and_then(crate::plugin::stream::capability).is_some())
         }
         key => node.shares(key),
     };
@@ -271,6 +272,22 @@ mod tests {
         assert_eq!(copy.id, 3);
         assert_eq!(fs::read_to_string(damaged).unwrap(), "{");
         assert_eq!(core.active_project(), Some(old));
+    }
+
+    #[test]
+    fn trimasel_wiring_survives_sharing_but_the_switch_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut project = core.default_project().duplicate("Review".into());
+        let id = project.graph.add_node("core.trimasel", [0, 0]).unwrap();
+        project.graph.connect_ports("in.chat", "text", &id, "text").unwrap();
+        project.graph.set_node_enabled(&id, true).unwrap();
+        let saved = core.save_project(project).unwrap();
+        assert!(saved.graph.sends_to_trimasel("chat"));
+        let mut imported = read(&core, &core.shared_plan(&saved).unwrap()).unwrap();
+        assert!(!imported.graph.sends_to_trimasel("chat"));
+        imported.graph.set_node_enabled(&id, true).unwrap();
+        assert!(imported.graph.sends_to_trimasel("chat"));
     }
 
     #[test]

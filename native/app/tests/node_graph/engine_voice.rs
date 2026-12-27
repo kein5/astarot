@@ -212,7 +212,12 @@ fn the_speech_page_leads_to_the_node_whose_engine_has_no_voice() {
         assert_eq!(core.config().get("VOICE_SETTINGS")["japanese_engine"], engine, "the settings are taken");
     };
     reads("speechcpp");
-    let plan = workflow_with(&mut desk, "core.tts.voicevox_app");
+    let mut plan = workflow_with(&mut desk, "core.tts.voicevox_app");
+    // VOICEVOX needs a voice for the Japanese source, not the English translation.
+    plan.graph.disconnect_edge("tx.send", "text", "tts.self", "text").unwrap();
+    plan.graph.connect_ports("in.chat", "text", "tts.self", "text").unwrap();
+    plan.sync_runtime_from_graph();
+    let plan = core.save_project(plan).unwrap();
     assert!(core.select_project(plan.clone(), core.delivery_epoch()));
     let to_page = |desk: &mut Desk| {
         desk.app.open_common_settings();

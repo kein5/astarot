@@ -1370,6 +1370,26 @@ impl Core {
 
     // ------------------------------------------------------------ the local translation
 
+    pub(super) fn remote_weight(&self) -> String {
+        self.config().read(keys::CTRANSLATE2_WEIGHT_TYPE)
+    }
+
+    // No provider fallback: a LAN request must never leave the server PC.
+    pub(super) fn remote_translate(&self, model: &str, from: &str, to: &str, text: &str, active: impl Fn() -> bool) -> Option<String> {
+        let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let setup = self.local_setup();
+        if !active() || model != setup.weight { return None; }
+        let (source, target) = self.language_codes(LOCAL_ENGINE, model, "", from, to)?;
+        if self.translation.local.loaded().as_ref() != Some(&setup) {
+            let _reloading = ReloadGuard::enter(&self.translation.local_reloading);
+            let result = self.translation.local.load(&setup);
+            self.record_local_for_budget();
+            result.ok()?;
+        }
+        if !active() { return None; }
+        self.translation.local.translate(text, &source, &target).ok()
+    }
+
     /// The local model's settings as saved now.
     fn local_setup(&self) -> LocalSetup {
         let config = self.config();
@@ -1556,7 +1576,7 @@ impl Core {
             return;
         }
         let selected_tab = config.read(keys::SELECTED_TAB_NO);
-        let active_saved = self.active_project();
+        let active_saved = self.language_project();
         let matches = match &active_saved {
             Some(project) => {
                 let (own, targets, _) = project.shared_preset(tab);

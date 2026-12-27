@@ -2,7 +2,15 @@
 
 [日本語版](#言語切り替えと一括停止と長押しのホットキー日本語版)
 
-A design for CPUI, written on 2026-12-13. The points at the end were decided on the same day. None of the four actions is in the app yet, and [#2592](https://github.com/kein5/astarot/issues/2592) tracks building them. Start with the language controls already on the panel. Add group stop and hold to speak once the app can confirm that input has stopped.
+A design for CPUI, written on 2026-12-13. The points at the end were decided on the same day. At that point none of the four actions was in the app. [#2592](https://github.com/kein5/astarot/issues/2592) tracks building them. Start with the language controls already on the panel. Add group stop and hold to speak once the app can confirm that input has stopped.
+
+## Workflow scope for 0.11.0
+
+With the built-in workflow or none running, both language keys change the preset selected in Settings. For a running saved workflow (decision 594 B), follow the same translation node as delivery for each input present in the graph (mic, chat, speaker and OCR). Use the workflow preset where the input inherits it or has no translator. This works with the window hidden and keeps recognition and delivery together. Advance each preset independently (1 and 2 become 2 and 3). Swap each distinct preset once, even when several inputs share it. Reject the entire press if any resulting preset fails validation.
+
+Keep changes in memory for that run only. Group stop leaves the workflow applied. Stopping or reapplying the workflow discards the changes. A global key must not overwrite the saved graph, pending edits or the default languages.
+
+Group stop turns off the four features of the current session. Leave the workflow applied, its graph intact and its other features running. A desktop that reports only presses cannot offer hold to speak. Show the saved key and the reason, and leave it unregistered until the release and cancellation checks below pass.
 
 ## What appears in Settings → Hotkeys
 
@@ -45,7 +53,15 @@ A design for CPUI, written on 2026-12-13. The points at the end were decided on 
 
 # 言語切り替えと一括停止と長押しのホットキー（日本語版）
 
-2026年12月13日に書いたCPUI向けの設計です。末尾の判断は同じ日に決まりました。4つの操作はまだアプリに入っておらず、実装は[#2592](https://github.com/kein5/astarot/issues/2592)で追っています。まずコントロールパネルの言語操作をキーから使えるようにし、一括停止と長押しは停止を確かめられるようになってから加えます。
+2026年12月13日に書いたCPUI向けの設計です。末尾の判断は同じ日に決まりました。当時は4つとも未実装でした。実装は[#2592](https://github.com/kein5/astarot/issues/2592)で追っています。まずコントロールパネルの言語操作をキーから使えるようにし、一括停止と長押しは停止を確かめられるようになってから加えます。
+
+## 0.11.0で操作するワークフロー
+
+既定のワークフローを使うときと何も実行していないときは、設定で選んだプリセットを変更する。保存したワークフローの実行中も言語を切り替えられる（判断セット594のB）。グラフにある各入力（マイク、チャット、聞き取り、OCR）について、送信時と同じ翻訳ノードを選ぶ。プリセットを継承する入力と翻訳ノードのない入力にはワークフローのプリセットを使う。画面を隠していても対象が変わらず、音声認識と送信で言語が一致する。順送りはそれぞれの番号から進める。たとえば1と2は2と3になる。複数の入力で同じプリセットを使う場合、言語は一度だけ入れ替える。変更後に使えないプリセットが1つでもあれば全体を変更しない。
+
+保存したグラフや編集中の内容、既定の言語をキー操作で上書きしないように、変更はその実行中だけメモリに保持する。一括停止では適用を続け、ワークフローの停止か再適用で変更を破棄する。
+
+一括停止は実行中の4機能をオフにする。ワークフローの適用状態とグラフはそのままにし、ほかの機能は止めない。キーを押したことしか分からない環境では長押しを使えない。保存したキーと理由を表示し、以下の解除と取り消しの試験に通るまで登録しない。
 
 ## 設定の「ホットキー」に加える操作
 

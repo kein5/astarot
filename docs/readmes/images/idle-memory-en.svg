@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="326" viewBox="0 0 880 326" font-family="system-ui, sans-serif" fill="#f6f6fa">
+  <rect width="880" height="326" rx="18" fill="#1f1f22"/>
+  <text x="30" y="38" font-size="22" font-weight="bold">Idle memory on Windows · Median working set</text>
+  <g fill="#9aa8f0" font-size="20" font-weight="700">
+    <text x="30" y="81">ASTAROT 0.10.0</text>
+    <rect x="315" y="66" width="385" height="16" rx="4" fill="#39393f"/>
+    <rect x="315" y="66" width="64.190" height="16" rx="4"/>
+    <text x="850" y="81" text-anchor="end">113.17 MiB</text>
+  </g>
+  <g fill="#bcbcc6" font-size="20" font-weight="400">
+    <text x="30" y="124">VRCLT 2.2.2</text>
+    <rect x="315" y="109" width="385" height="16" rx="4" fill="#39393f"/>
+    <rect x="315" y="109" width="80.480" height="16" rx="4"/>
+    <text x="850" y="124" text-anchor="end">141.89 MiB</text>
+  </g>
+  <g fill="#bcbcc6" font-size="20" font-weight="400">
+    <text x="30" y="167">TTS Voice Wizard 1.8.0.2</text>
+    <rect x="315" y="152" width="385" height="16" rx="4" fill="#39393f"/>
+    <rect x="315" y="152" width="94.882" height="16" rx="4"/>
+    <text x="850" y="167" text-anchor="end">167.28 MiB</text>
+  </g>
+  <g fill="#bcbcc6" font-size="20" font-weight="400">
+    <text x="30" y="210">Kikitan Translator 2.0.2</text>
+    <rect x="315" y="195" width="385" height="16" rx="4" fill="#39393f"/>
+    <rect x="315" y="195" width="328.212" height="16" rx="4"/>
+    <text x="850" y="210" text-anchor="end">578.65 MiB</text>
+  </g>
+  <g fill="#bcbcc6" font-size="20" font-weight="400">
+    <text x="30" y="253">VRCTextboxSTT 2.1.5</text>
+    <rect x="315" y="238" width="385" height="16" rx="4" fill="#39393f"/>
+    <rect x="315" y="238" width="369.980" height="16" rx="4"/>
+    <text x="850" y="253" text-anchor="end">652.29 MiB</text>
+  </g>
+  <g fill="#bcbcc6" font-size="20" font-weight="400">
+    <text x="30" y="296">VRCT 4.0.0</text>
+    <rect x="315" y="281" width="385" height="16" rx="4" fill="#39393f"/>
+    <rect x="315" y="281" width="385.000" height="16" rx="4"/>
+    <text x="850" y="296" text-anchor="end">678.77 MiB</text>
+  </g>
+</svg>

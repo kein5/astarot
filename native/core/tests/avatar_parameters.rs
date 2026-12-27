@@ -319,3 +319,46 @@ fn a_toggle_of_the_avatar_sets_its_switch_to_its_value() {
     assert_eq!(asked(again), vec![tts(true)]);
     run.ui.stop();
 }
+
+#[test]
+fn an_applied_avatar_node_limits_both_directions_and_resumes_after_stop() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    let core = ui.backend.core();
+    let mut draft = core.default_project().duplicate("Linked".into());
+    let id = draft.graph.add_node("core.avatar_link", [40, 50]).unwrap();
+    assert!(!draft.graph.node_is_enabled_in_graph(&id));
+    assert!(draft.graph.set_node_enabled(&id, true).is_err());
+    draft.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().confirm_consent();
+    draft.graph.set_node_enabled(&id, true).unwrap();
+    let on = core.save_project(draft).unwrap();
+    let off = core.save_project(on.duplicate("Unlinked".into())).unwrap();
+    assert!(!off.graph.node_is_enabled_in_graph(&id));
+    assert!(!core.shared_plan(&on).unwrap().contains("consentConfirmed"));
+
+    // Editing and saving have not restricted the built-in workflow.
+    let receive = || arrived(&run.vrchat, Duration::from_millis(800));
+    let initial = receive();
+    assert_eq!(initial.len(), 4);
+    assert!(core.activate_workflow(off, core.delivery_epoch()));
+    let resets = receive();
+    assert_eq!(resets.len(), 4);
+    assert!(resets.iter().all(|(_, v)| *v == OscArg::Bool(false)));
+    let mark = ui.send("/get/data/avatar_parameters", None);
+    let toggle = || run.opened.last().vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
+    toggle();
+    assert!(receive().is_empty());
+    assert!(ui.on(mark, "/run/avatar_parameter_control").is_empty());
+
+    core.activate_workflow_if_idle(on.id, Some(on.revision)).unwrap();
+    assert_eq!(receive(), initial);
+    toggle();
+    eventually("the node accepts controls", || !ui.on(mark, "/run/avatar_parameter_control").is_empty());
+    core.stop_workflow_resources();
+    assert_eq!(receive().len(), 4);
+    assert!(run.opened.last().stopped.load(Ordering::SeqCst));
+    assert!(core.activate_workflow(on, core.delivery_epoch()));
+    assert_eq!(receive(), initial);
+    assert!(!run.opened.last().stopped.load(Ordering::SeqCst));
+    run.ui.stop();
+}

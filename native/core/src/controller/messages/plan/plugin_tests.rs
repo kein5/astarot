@@ -1950,6 +1950,138 @@ fn pre_tts_plugin_blocks_received_sources_and_triggers_crossing_warning_for_virt
     assert!(crossings.contains(&p_recv) && crossings.contains(&p_tts), "{crossings:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn offline_archive_installs_runs_requires_reconsent_on_update_and_isolates_branch_faults() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_ok = tempfile::tempdir().unwrap();
+    let src_v2 = tempfile::tempdir().unwrap();
+    let src_fail = tempfile::tempdir().unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+
+    let dict = b"vrchat\tVRChat\n";
+    let dict_sha = crate::plugin::Candidate::validate_folder(src_ok.path()).err();
+    let _ = dict_sha;
+    let hex_sha = |bytes: &[u8]| -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+
+    // Build a real runnable protocol 2 plugin package (reads bundled dict + param) and pack it.
+    let write_pkg = |root: &Path, id: &str, version: &str, script: &[u8]| {
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(root.join("data/dict.tsv"), dict).unwrap();
+        fs::write(root.join("run_plugin"), script).unwrap();
+        let manifest = json!({
+            "id": id,
+            "version": version,
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": "run_plugin",
+            "program_sha256": hex_sha(script),
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{
+                "id": "tag",
+                "name": "Tag",
+                "category": "transform",
+                "kind": "text.final",
+                "params": [{"key": "prefix", "label": "Prefix", "type": "string", "default": "[V1] "}]
+            }],
+            "files": [{"path": "data/dict.tsv", "sha256": hex_sha(dict)}]
+        });
+        fs::write(root.join("plugin.json"), manifest.to_string()).unwrap();
+    };
+
+    let script_v1 = br#"#!/bin/sh
+cat >/dev/null
+dict=$(cat "$ASTAROT_PLUGIN_FILES_DIR/data/dict.tsv" | cut -f2)
+printf '{"text":"[V1] %s"}\n' "$dict"
+"#;
+    let script_v2 = br#"#!/bin/sh
+cat >/dev/null
+printf '{"text":"[V2] updated"}\n'
+"#;
+    let script_fail = br#"#!/bin/sh
+cat >/dev/null
+exit 42
+"#;
+
+    write_pkg(src_ok.path(), "org.example.offline_ok", "1", script_v1);
+    write_pkg(src_v2.path(), "org.example.offline_ok", "2", script_v2);
+    write_pkg(src_fail.path(), "org.example.offline_fail", "1", script_fail);
+
+    let archive_v1 = pkg_dir.path().join("ok-v1.astarot-plugin");
+    let archive_v2 = pkg_dir.path().join("ok-v2.astarot-plugin");
+    let archive_fail = pkg_dir.path().join("fail-v1.astarot-plugin");
+    crate::plugin::pack_archive(src_ok.path(), &archive_v1).unwrap();
+    crate::plugin::pack_archive(src_v2.path(), &archive_v2).unwrap();
+    crate::plugin::pack_archive(src_fail.path(), &archive_fail).unwrap();
+
+    let c = core(dir.path(), Services::default());
+    let cand_v1 = Candidate::validate_archive(&archive_v1).unwrap();
+    let cand_fail = Candidate::validate_archive(&archive_fail).unwrap();
+    // Validating alone installs nothing before consent.
+    assert!(c.plugins().unwrap().is_empty());
+
+    let entry_v1 = c.install_plugin(&cand_v1, None).unwrap().entry;
+    let entry_fail = c.install_plugin(&cand_fail, None).unwrap().entry;
+
+    // Wire two independent sibling branches from in.chat: one healthy archive plugin -> SRT,
+    // and one failing archive plugin -> TXT.
+    let mut p = c.default_project().duplicate("OfflineArchive".into());
+    let ok_node = p.graph.add_node("core.plugin", [100, 100]).unwrap();
+    let srt = p.graph.add_node("core.file.srt", [300, 100]).unwrap();
+    let bad_node = p.graph.add_node("core.plugin", [100, 260]).unwrap();
+    let txt = p.graph.add_node("core.file.txt", [300, 260]).unwrap();
+    p.graph.connect_ports("in.chat", "text", &ok_node, "text").unwrap();
+    p.graph.connect_ports(&ok_node, "text", &srt, "text").unwrap();
+    p.graph.connect_ports("in.chat", "text", &bad_node, "text").unwrap();
+    p.graph.connect_ports(&bad_node, "text", &txt, "text").unwrap();
+    entry_v1.bind_node(&mut p, &ok_node, Some("tag")).unwrap();
+    entry_fail.bind_node(&mut p, &bad_node, Some("tag")).unwrap();
+    c.enable_plugin(&mut p, &ok_node).unwrap();
+    c.enable_plugin(&mut p, &bad_node).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p.clone(), c.delivery_epoch()));
+
+    // Failing plugin stops ONLY its own branch; healthy sibling branch keeps producing output.
+    let bad_branch = c.plugin_branch(&p, "chat", "core.file.txt").unwrap();
+    let ok_branch = c.plugin_branch(&p, "chat", "core.file.srt").unwrap();
+    assert_eq!(bad_branch.run("hello"), Err(Fault::Exit));
+    assert_eq!(c.plugin_fault(p.id, &bad_node), Some(Fault::Exit));
+    assert_eq!(c.plugin_fault(p.id, &ok_node), None);
+    assert_eq!(ok_branch.run("hello").unwrap(), "[V1] VRChat");
+
+    // Updating from v2 archive changes the copy: the retired v1 installation is immediately stopped
+    // and the old workflow binding cannot be selected until re-bound to the new v2 copy.
+    let cand_v2 = Candidate::validate_archive(&archive_v2).unwrap();
+    let entry_v2 = c.install_plugin(&cand_v2, Some(&entry_v1)).unwrap().entry;
+    assert_ne!(entry_v2.sha256, entry_v1.sha256);
+    assert!(!c.can_select_project(&p));
+    assert_eq!(ok_branch.run("hello"), Err(Fault::Stopped));
+    let mut p2 = p.clone();
+    entry_v2.bind_node(&mut p2, &ok_node, Some("tag")).unwrap();
+    c.enable_plugin(&mut p2, &ok_node).unwrap();
+    let p2 = c.save_project(p2).unwrap();
+    assert!(c.select_project(p2.clone(), c.delivery_epoch()));
+    assert_eq!(
+        c.plugin_branch(&p2, "chat", "core.file.srt").unwrap().run("hello").unwrap(),
+        "[V2] updated"
+    );
+
+    // Removing the local permission file on the v2 copy blocks execution until re-consented.
+    fs::remove_file(allowed(&c, &entry_v2)).unwrap();
+    assert_eq!(
+        c.enable_plugin(&mut p2.clone(), &ok_node),
+        Err(Refusal::NotAllowed(Box::new(entry_v2)))
+    );
+}
+
 #[test]
 fn stage4_capability_consent_input_isolation_and_event_routes() {
     use crate::plugin::PluginCapability;
@@ -2117,7 +2249,9 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
             let mut count: u64 = 0;
             for line in lines.map_while(Result::ok) {
                 if is_ev_sink && line.contains("\"type\":\"event\"") {
-                    let _ = std::fs::write("last_event.json", &line);
+                    // The test waits for the final name. Publish it only after the write completes.
+                    std::fs::write("last_event.tmp", &line).unwrap();
+                    std::fs::rename("last_event.tmp", "last_event.json").unwrap();
                     continue;
                 }
                 let id: u64 = line
@@ -2235,7 +2369,9 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
         .unwrap();
     let ev_file = work(&c, &p, &n_ev).join("last_event.json");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline && !ev_file.exists() {
+    while Instant::now() < deadline
+        && !fs::read_to_string(&ev_file).is_ok_and(|s| s.contains("\"speech.start\""))
+    {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(fs::read_to_string(&ev_file).unwrap().contains("\"speech.start\""));
@@ -2564,4 +2700,75 @@ fn stage4_input_pipeline_event_bus_notifications_and_resource_forecast() {
 
     c.stop_plugins();
     assert!(c.plugins.resident_pids().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn plugin_tts_requires_independent_grants_and_explicit_start() {
+    use crate::plugin::stream::Start;
+    use std::sync::Arc;
+    use crate::{
+        controller::{Services, test_support::core},
+        plugin::Candidate,
+    };
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let c = core(dir.path(), Services::default());
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(
+        folder.path().join("worker"),
+        r#"#!/usr/bin/python3
+import sys,struct
+def packet():
+    n,=struct.unpack('<I',sys.stdin.buffer.read(4))
+    return sys.stdin.buffer.read(n)
+packet()
+assert packet()==b'hello'
+sys.stdout.buffer.write(struct.pack('<I4sBBHHHI',1,b'ASM1',1,0,48000,960,0,1920)+bytes([9])*1920)
+sys.stdout.buffer.flush()
+packet()
+"#,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({"id":"org.example.tts","version":"1","license":"MIT","os":"linux","arch":std::env::consts::ARCH,"program":"worker","protocol":3,"kind":"media","capabilities":["synthesis","network"],"nodes":[{"id":"say","name":"Say","kind":"audio.tts"}]});
+    fs::write(folder.path().join("plugin.json"), manifest.to_string()).unwrap();
+    let pkg = Candidate::validate_folder(folder.path()).unwrap();
+    assert!(c.install_plugin(&pkg, None).is_err());
+    let entry = c
+        .install_plugin_with_consent(&pkg, None, &pkg.manifest.required_capabilities())
+        .unwrap()
+        .entry;
+    let mut p = c.default_project().duplicate("Synthesis".into());
+    let id = p.graph.add_node("core.plugin", [40, 40]).unwrap();
+    let out = p.graph.add_node("core.speaker_output", [600, 40]).unwrap();
+    entry.bind(&mut p, &id).unwrap();
+    p.graph
+        .connect_ports("in.chat", "text", &id, "text")
+        .unwrap();
+    p.graph.connect_ports(&id, "audio", &out, "audio").unwrap();
+    let mut received = p.clone();
+    received
+        .graph
+        .edges
+        .iter_mut()
+        .find(|e| e.to[0] == id)
+        .unwrap()
+        .from[0] = "in.ocr".into();
+    assert!(c.enable_plugin(&mut received, &id).is_err());
+    c.enable_plugin(&mut p, &id).unwrap();
+    let p = c.save_project(p).unwrap();
+    assert!(c.select_project(p, c.delivery_epoch()));
+    assert_eq!(c.plugin_resource_summary().active_nodes, 0);
+    let grant = |network| Start {
+        virtual_mic: false,
+        network,
+        gpu: false,
+        indicator: Arc::new(|| true),
+    };
+    assert!(c.start_media_plugin(&id, grant(false)).is_err());
+    let session = c.start_media_plugin(&id, grant(true)).unwrap();
+    assert_eq!(c.plugin_resource_summary().active_nodes, 1);
+    assert_eq!(session.synthesize("hello").unwrap(), vec![9; 1920]);
+    c.stop_plugins();
+    assert_eq!(session.synthesize("late"), Err(Fault::Stopped));
 }

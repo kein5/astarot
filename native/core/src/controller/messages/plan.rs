@@ -87,7 +87,7 @@ use crate::controller::Core;
 use node_values::TextSource;
 use serde_json::{Value, json};
 use std::sync::{
-    Mutex, RwLock,
+    Arc, Mutex, RwLock,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -758,6 +758,28 @@ impl Project {
         self.graph.set_node_xy(id, xy)
     }
 
+    pub(in crate::controller) fn change_run_languages(&mut self, next: bool) -> Option<()> {
+        use crate::controller::languages::{next_tab, swap_first};
+        if !next {
+            for tab in self.presets_in_use() {
+                swap_first(&mut self.own, &mut self.targets, tab)?;
+            }
+            return Some(());
+        }
+        let ids: Vec<_> = TextSource::ALL.into_iter()
+            .filter_map(|source| self.graph.translation_of(source))
+            .map(|node| node.id.clone())
+            .collect();
+        for node in &mut self.graph.nodes {
+            if ids.contains(&node.id) && let Some(tab) = node.own_languages() {
+                let value = node_values::NodeValue::Languages(next_tab(tab)?.into());
+                if !node.set_own(&value) { return None }
+            }
+        }
+        self.tab = next_tab(&self.tab)?.into();
+        Some(())
+    }
+
     /// Translation engine configured for the language preset `tab`.
     pub fn engine_of(&self, tab: &str) -> &str {
         self.engines.engine(tab)
@@ -777,7 +799,7 @@ impl Project {
             self.graph.programs.clear();
         } else {
             // Turned on, but with connections it cannot run with: it is off in the file.
-            let running: Vec<_> = self.graph.plugin_routes().map(|route| route.node().to_owned()).collect();
+            let running: Vec<_> = self.graph.programs.keys().filter(|id| self.graph.node_is_enabled_in_graph(id)).cloned().collect();
             self.graph.programs.retain(|id, _| running.contains(id));
         }
         for node in &mut self.graph.nodes {
@@ -786,7 +808,8 @@ impl Project {
             } else {
                 node.consent_confirmed()
             };
-            if free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed) {
+            if (reset && node.kind == "core.trimasel")
+                || (free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed)) {
                 node.settings.remove("consentConfirmed");
                 node.settings.remove("consentVersion");
                 node.settings.insert("enabled".into(), json!(false));
@@ -1168,6 +1191,8 @@ pub(crate) struct Delivery {
 // session or settings lock is taken while holding it.
 #[derive(Default)]
 struct Lifecycle {
+    // A shortcut changes delivery and recognition, never the editor or the saved plan.
+    languages: Option<Arc<Project>>,
     running: bool,
     generation: u64,
     starting: usize,
@@ -1218,6 +1243,30 @@ impl Core {
 
     pub fn active_project(&self) -> Option<Project> {
         saved(&self.delivery.selected.read().unwrap()).cloned()
+    }
+
+    /// The effective saved languages, including changes made for this run.
+    pub fn language_project(&self) -> Option<Project> {
+        let selected = self.delivery.selected.read().unwrap();
+        let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
+        live.as_deref().or_else(|| saved(&selected)).cloned()
+    }
+
+    pub fn language_hotkey_context(&self) -> Value {
+        let tab = self.config().read(crate::config::keys::SELECTED_TAB_NO);
+        let epoch = self.delivery_epoch();
+        let generation = self.delivery.lifecycle.lock().unwrap().generation;
+        // Features can resume on the retained plan after a stop.
+        json!({"tab": tab, "epoch": epoch, "generation": generation, "running": self.running_workflow().is_some()})
+    }
+
+    pub(in crate::controller) fn apply_run_languages(&self, epoch: u64, generation: u64, project: Project) -> bool {
+        let mut state = self.delivery.lifecycle.lock().unwrap();
+        if state.generation != generation || !self.delivery.current(epoch) {
+            return false;
+        }
+        state.languages = Some(Arc::new(project));
+        true
     }
 
     pub fn revoke_delivery(&self) -> u64 {
@@ -1400,6 +1449,16 @@ impl Core {
         true
     }
 
+    /// Both UI and live activation must reopen OSC after Stop all, including a workflow
+    /// with avatar controls but no chatbox route.
+    fn commit_with_osc(&self, chatbox: bool, avatar: bool, commit: impl FnOnce() -> bool) -> bool {
+        let needs_osc = chatbox || (avatar && self.config().experimental().features.is_on(super::super::avatar::FEATURE_ID));
+        match self.adapters().filter(|_| needs_osc) {
+            Some(adapters) => adapters.with_workflow_osc(commit),
+            None => commit(),
+        }
+    }
+
     /// Makes `candidate` the running workflow. Answers what its nodes change, or `None` when it was
     /// refused.
     fn switch_project(&self, mut candidate: Project, epoch: u64, workflow: bool) -> Option<Changed> {
@@ -1427,6 +1486,7 @@ impl Core {
         if !candidate.provider_matches(&default) || (candidate.id == 0 && candidate != default) {
             return None;
         }
+        let avatar = candidate.graph.allows_avatar_link();
         let send = workflow && candidate.id != 0 && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
             && ["mic_chatbox", "chat_chatbox"].iter().any(|id| candidate.routes.get(id).on);
         if workflow && candidate.id == 0 {
@@ -1445,19 +1505,20 @@ impl Core {
             if !self.plugins.reset_if(false, || self.delivery.current(epoch.wrapping_add(1))) {
                 return false;
             }
-            let values = candidate.node_values();
+            let values = if workflow || candidate.id != 0 { candidate.runtime_values() } else { candidate.node_values() };
             let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
+            if let Some(adapters) = self.adapters() {
+                adapters.avatar.allow(avatar);
+            }
             *selected = (workflow || candidate.id != 0).then_some(candidate);
+            state.languages = None;
             state.running = true;
             changed = Some(Changed { devices, voice });
             true
         };
-        let done = match self.adapters().filter(|_| send) {
-            Some(adapters) => adapters.with_workflow_osc(commit),
-            None => commit(),
-        };
+        let done = self.commit_with_osc(send, avatar, commit);
         changed.filter(|_| done)
     }
 
@@ -1581,6 +1642,7 @@ impl Core {
         if !self.delivery.current(epoch) || !self.can_select_project(&candidate) {
             return Err(RevisionConflict);
         }
+        let avatar = candidate.graph.allows_avatar_link();
         let send = candidate.id != 0
             && self.config().read(crate::config::keys::SEND_MESSAGE_TO_VRC)
             && ["mic_chatbox", "chat_chatbox"]
@@ -1616,21 +1678,22 @@ impl Core {
             {
                 return false;
             }
-            let values = candidate.node_values();
+            let values = candidate.runtime_values();
             let devices = self
                 .audio_devices()
                 .set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
+            if let Some(adapters) = self.adapters() {
+                adapters.avatar.allow(avatar);
+            }
             *selected = Some(candidate);
+            state.languages = None;
             state.running = true;
             changed = Some(Changed { devices, voice });
             true
         };
-        let done = match self.adapters().filter(|_| send) {
-            Some(adapters) => adapters.with_workflow_osc(commit),
-            None => commit(),
-        };
+        let done = self.commit_with_osc(send, avatar, commit);
         drop(editor_guard);
         drop(selected);
         drop(_languages);
@@ -1691,13 +1754,14 @@ impl Core {
     /// the preset that the applied workflow gives the source.
     pub(crate) fn delivery_inputs(&self, source: TextSource) -> DeliveryInputs {
         let selected = self.delivery.selected.read().unwrap();
+        let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let epoch = self.delivery_epoch();
         let (mut routes, mut tab, mut own, mut targets, engines) = self.config().delivery_settings();
         if let Some(project) = selected.as_ref() {
             // A copy cannot override a live revocation on the device.
             routes.limit_to(&project.routes);
         }
-        let saved = saved(&selected);
+        let saved = live.as_deref().or_else(|| saved(&selected));
         if let Some(project) = saved {
             project.preset_of(source).clone_into(&mut tab);
             own.clone_from(&project.own);
@@ -1713,8 +1777,9 @@ impl Core {
     /// place of its own, and no preset it uses is stopped.
     pub fn local_stands_in(&self) -> bool {
         let selected = self.delivery.selected.read().unwrap();
+        let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let engines = self.config().read(crate::config::keys::SELECTED_TRANSLATION_ENGINES);
-        saved(&selected).is_some_and(|project| {
+        live.as_deref().or_else(|| saved(&selected)).is_some_and(|project| {
             let tabs = project.presets_in_use();
             tabs.iter().any(|tab| engines.engine(tab) != project.engines.engine(tab))
                 && tabs.iter().all(|tab| self.translates_with(project, tab, engines.engine(tab)))
@@ -1732,8 +1797,9 @@ impl Core {
     /// The translators of the presets in use: of the applied workflow's, or of the chosen one.
     pub(crate) fn translators_in_use(&self) -> Vec<String> {
         let selected = self.delivery.selected.read().unwrap();
+        let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let (_, tab, _, _, engines) = self.config().delivery_settings();
-        match saved(&selected) {
+        match live.as_deref().or_else(|| saved(&selected)) {
             Some(project) => project.presets_in_use().into_iter().map(|tab| engines.engine(tab).to_owned()).collect(),
             None => vec![engines.engine(&tab).to_owned()],
         }
@@ -1743,8 +1809,9 @@ impl Core {
     /// what others say, of the preset the source is translated by.
     pub(crate) fn heard_languages(&self, source: TextSource) -> TabSlots {
         let selected = self.delivery.selected.read().unwrap();
+        let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let (_, tab, own, targets, _) = self.config().delivery_settings();
-        let (tab, own, targets) = match saved(&selected) {
+        let (tab, own, targets) = match live.as_deref().or_else(|| saved(&selected)) {
             Some(project) => (project.preset_of(source), &project.own, &project.targets),
             None => (tab.as_str(), &own, &targets),
         };
@@ -1767,6 +1834,57 @@ mod tests {
         project.name = name.into();
         project.graph.nodes.iter_mut().find(|n| n.id == "out.chatbox").unwrap().confirm_consent();
         project
+    }
+
+    #[test]
+    fn language_hotkeys_change_each_effective_preset_once_for_this_run_only() {
+        use crate::config::keys;
+        use crate::controller::languages::language_hotkey;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut project = approved(&core, "conversation");
+        for tab in TABS { project.engines.set(tab, "DeepL_API"); }
+        core.config().write(keys::SELECTED_TRANSLATION_ENGINES, project.engines.clone()).unwrap();
+        core.set_engine_status("DeepL_API", true);
+        let receive = project.graph.nodes.iter_mut().find(|node| node.id == "tx.receive").unwrap();
+        assert!(receive.set_own(&node_values::NodeValue::Languages("2".into())));
+        let saved = core.save_project(project).unwrap();
+        let stale = core.language_hotkey_context();
+        assert!(core.select_project(saved.clone(), core.delivery_epoch()));
+        let before = core.config().delivery_settings();
+        assert_ne!(language_hotkey(&core, true, &stale).status, 200);
+        let request = core.language_hotkey_context();
+        let press = |next| language_hotkey(&core, next, &request);
+        let reply = press(false);
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.result["presets"].as_array().unwrap().len(), 2);
+        for source in [TextSource::Mic, TextSource::Chat, TextSource::Speaker] {
+            let input = core.delivery_inputs(source);
+            assert_eq!(input.your.first(), saved.targets.tab(&input.tab).first());
+            assert_eq!(input.target.first(), saved.own.tab(&input.tab).first());
+            assert_eq!(core.heard_languages(source), if source == TextSource::Speaker { input.target } else { input.your });
+        }
+        let mut engines = saved.engines.clone();
+        engines.set("3", LOCAL_ENGINE);
+        core.config().write(keys::SELECTED_TRANSLATION_ENGINES, engines).unwrap();
+        assert_ne!(press(true).status, 200);
+        assert_eq!(core.delivery_inputs(TextSource::Mic).tab, "1");
+        assert_eq!(core.delivery_inputs(TextSource::Speaker).tab, "2");
+        core.config().write(keys::SELECTED_TRANSLATION_ENGINES, saved.engines.clone()).unwrap();
+        assert_eq!(press(true).status, 200);
+        assert_eq!(core.delivery_inputs(TextSource::Mic).tab, "2");
+        assert_eq!(core.delivery_inputs(TextSource::Speaker).tab, "3");
+        assert_eq!(core.running_workflow(), Some(saved.clone()));
+        assert_eq!(core.read_project(saved.id), Some(saved.clone()));
+        assert_eq!(core.config().delivery_settings(), before);
+        assert!(core.finish_workflow_stop(core.delivery_epoch()));
+        assert_ne!(press(true).status, 200);
+        assert_eq!(core.language_project(), Some(saved.clone()));
+        assert!(core.select_project(saved.clone(), core.delivery_epoch()));
+        assert_eq!(core.language_project(), Some(saved.clone()));
+        assert_eq!(language_hotkey(&core, true, &core.language_hotkey_context()).status, 200);
+        assert!(core.select_project(saved.clone(), core.delivery_epoch()));
+        assert_eq!(core.language_project(), Some(saved));
     }
 
     #[test]

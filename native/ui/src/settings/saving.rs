@@ -276,7 +276,7 @@ impl SettingsApp {
             };
         if saved {
             self.llm_instructions_problem = None;
-            self.record_row_change("translation.instructions", tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
+            self.record_row_change(crate::translation_page::rows::INSTRUCTIONS, tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
         } else if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
             // The shared Tauri locale text says "500"; keep it in step with the schema limit.
             const _: () = assert!(schema::LLM_INSTRUCTIONS_MAX_CHARS == 500);

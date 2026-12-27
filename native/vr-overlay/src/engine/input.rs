@@ -2,8 +2,8 @@
 //!
 //! Each tick, on the overlay thread:
 //! - The laser leaves each controller's tip (`tipOffset`), tilted 12 degrees up. SteamVR finds
-//!   what it hits (`ComputeOverlayIntersection`); the nearest window wins. Transparent parts of
-//!   the subtitles do not count.
+//!   what it hits (`ComputeOverlayIntersection`); pages take ordinary pointing and trigger presses. A grip
+//!   picks the nearest visible surface. Transparent parts of subtitles do not count.
 //! - Pressing the grip on a window grabs it; it follows the hand and turns to the eyes, the stick
 //!   pushes it away or pulls it in, the trigger held with the grip scales it. Letting go saves
 //!   where it is ([`Event::Position`](super::Event::Position)). A window on a hand cannot be
@@ -258,10 +258,10 @@ impl Overlay {
 
     /// The nearest window or page the hand can point at. One fixed to that hand cannot take its
     /// input, and should not block another one behind it.
-    fn pointing_overlay(&self, state: &mut State, ray: &Mat4, hand: Device) -> Option<(Target, Intersection)> {
+    fn pointing_overlay(&self, state: &mut State, ray: &Mat4, hand: Device, grip: bool) -> Option<(Target, Intersection)> {
         let mut best: Option<(Target, Intersection)> = None;
         for surface in Surface::ALL {
-            if state.captions_hidden || state.settings[surface.index()].opacity <= 0.0 {
+            if state.captions_hidden || !Self::is_visible(state, surface) {
                 continue;
             }
             let tracker = state.settings[surface.index()].tracker.clone();
@@ -283,7 +283,9 @@ impl Overlay {
                 continue;
             }
             let Some(hit) = Self::intersect_handle(state, handle, ray) else { continue };
-            if best.as_ref().is_none_or(|(_, b)| hit.distance < b.distance) {
+            // A caption can be moved with the grip, but has no buttons. Keep hover,
+            // scrolling and trigger presses on the same page, even through visible ink.
+            if best.as_ref().is_none_or(|(target, b)| (!grip && matches!(target, Target::Log(_))) || hit.distance < b.distance) {
                 best = Some((Target::Page(pane), hit));
             }
         }
@@ -466,7 +468,7 @@ impl Overlay {
             let ray = if hand == INVALID_DEVICE { None } else { self.ray_of(state, pose_of, hand, now) };
             let controller = if ray.is_some() { Self::controller(state, controllers, hand) } else { None };
             let grip = ray.is_some() && controller.is_some_and(|c| c.grip());
-            let found = ray.as_ref().and_then(|ray| self.pointing_overlay(state, ray, hand));
+            let found = ray.as_ref().and_then(|ray| self.pointing_overlay(state, ray, hand, grip));
             let target = found.map(|(target, _)| target);
             let pressed_now = state.panes.trigger_pressed(hand, controller.map(|c| c.trigger()));
             let debug = (grip, target);
@@ -498,14 +500,14 @@ impl Overlay {
                 }
             };
             if !grip_pressed_now {
-                if !grip && Self::is_visible(state, surface) {
+                if !grip {
                     pointer.get_or_insert((hit.point, hit.normal));
                 }
                 continue;
             }
             let Some(overlay_pose) = Self::world_pose(state, surface, pose_of) else { continue };
             let (Some(hand_pose), Some(inverse)) = (ray, ray.as_ref().and_then(math::inverse)) else { continue };
-            self.wake(state, surface); // A faded subtitle wakes up on the grip.
+            self.wake(state, surface); // Keep a partly faded caption visible while held.
             let head = pose_of(Some(HMD));
             let name = state.settings[surface.index()].tracker.clone();
             let on_sphere = matches!(name.as_str(), "Playspace" | "HMD") && head.is_some();

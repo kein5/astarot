@@ -161,27 +161,21 @@ ASTAROT can check for updates at startup. See [Privacy](https://kein5.github.io/
 
 ### Speech recognition and translation on Windows
 
-We measured these times on December 13, 2026, on one Windows 11 PC with a Core i7-1255U and a GeForce RTX 3060 Ti. Each chart has its own scale. App versions and other conditions are in [the record of these measurements](docs/records/readme-performance-2026-12-13.md).
+See [the December 13, 2026 measurements](docs/records/readme-performance-2026-12-13.md#speech-recognition-and-translation-on-windows) for speech recognition and Japanese-to-English translation times on Windows 11.
 
-![Median time per utterance after warm-up (ASTAROT 93.8 ms, TTS Voice Wizard 100.2 ms, VRCS 110.4 ms, VRCT 1,244.3 ms) and per sentence from Japanese to English (ASTAROT 366.5 ms, VRCT 685.7 ms).](docs/readmes/images/speech-translation-en.svg)
+### Idle memory on Windows
 
-**Speech recognition.** The apps used different models and processing methods. ASTAROT (speech.cpp 0.16.0) and VRCS ran Qwen3-ASR 0.6B Q8_0 with Vulkan. TTS Voice Wizard used Windows speech recognition. VRCT ran Whisper base on the CPU.
+On December 26, 2026, we measured six idle apps on one Windows 11 PC with a Core i7-1255U, 32 GB of RAM and a GeForce RTX 3060 Ti. ASTAROT 0.10.0 had the smallest median working set at 113.17 MiB.
 
-**Translation.** ASTAROT and VRCT both ran NLLB-200 distilled 600M int8 locally with four CPU threads.
+![Median idle working set · ASTAROT 113.17 MiB · VRCLT 141.89 MiB · TTS Voice Wizard 167.28 MiB · Kikitan Translator 578.65 MiB · VRCTextboxSTT 652.29 MiB · VRCT 678.77 MiB](docs/readmes/images/idle-memory-en.svg)
+
+We counted each app and its child processes. VRCTextboxSTT loads a speech recognition model at startup and keeps it in memory while idle. See [the app versions and measurement method](docs/records/readme-performance-2026-12-26.md).
 
 ### UI prototypes on Linux
 
 We [compared CPUI and Tauri versions of the same settings screen](docs/records/ui-base-prototypes-2026-12-05.md) when choosing a framework for ASTAROT. ASTAROT uses CPUI for its native interface.
 
-On December 13, 2026, we tested all eight prototypes on the same Linux PC running Wayland. We tested CPUI and Tauri separately from the other six under a different system load. You cannot directly compare the CPUI and Tauri results with those of the other six prototypes. The ranges and the method are in [the record of these measurements](docs/records/readme-performance-2026-12-13.md#ui-prototypes-on-linux).
-
-![First frame and idle PSS · CPUI 0.3.0 (16.5 ms, 20.8 MiB) · Slint 1.19.1 (93.7 ms, 113.3 MiB) · egui 0.37.0 (163.7 ms, 159.6 MiB) · iced 0.14.0 (169.2 ms, 156.1 MiB) · GPUI 0.2.2 (173.2 ms, 210.0 MiB) · zgui 0.1.0 (177.2 ms, 162.3 MiB) · Tauri 2.13.0 (301.1 ms, 336.6 MiB) · NativeShell 0.1.12 (770.6 ms, 192.7 MiB)](docs/readmes/images/prototypes-en.svg)
-
-We measured the time to the first frame over 5 runs. In 3 runs, we measured idle memory use across all processes of each prototype (PSS) 8 seconds after launch. The chart shows the median for each measurement.
-
-The minimal Tauri prototype used static HTML without React. We built the NativeShell prototype with Rust, Dart and Flutter 2.5.3. That was the stable Flutter release when NativeShell 0.1.12 came out.
-
-We excluded Rune because it had only prereleases and no stable version.
+The [measurement record](docs/records/readme-performance-2026-12-13.md#ui-prototypes-on-linux) lists the time to first frame, idle memory use and test conditions for all eight prototypes.
 
 ### Caption delivery in VRChat
 

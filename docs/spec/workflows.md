@@ -274,9 +274,11 @@ A node of VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX reads with one of the voi
 
 ### Consent
 
-Talk AI, the chatbox and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns on Talk AI or the chatbox, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin the question comes when its program is registered ([Plugins](#plugins)), and the node then turns on without one. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
+Talk AI, the chatbox, Avatar Link and plugins (`requires_consent_kind`) are off when they are added. The first time the user turns on Talk AI, Avatar Link or the chatbox, "Confirm before enabling" lists what happens and has a check for each point. "Keep off" leaves the node off. For a plugin the question comes when its program is registered ([Plugins](#plugins)), and the node then turns on without one. The icon on the card of such a node has a shield: amber until the user has confirmed, and a quiet one with a check after that.
 
-The consent for Talk AI and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
+Avatar Link (`core.avatar_link`) has no ports. It uses the [avatar parameters](external-interfaces.md) in Experimental settings. A workflow without this node follows those settings alone. With one or more such nodes, at least one must also be on and confirmed. All share one OSC link. Stop all resets the values before closing OSC. Applying a workflow that allows the link opens OSC again if the experimental switch is on.
+
+The consent for Talk AI, Avatar Link and the chatbox is saved in the workflow. A copy, an import or a version of the text the user has not seen asks again. The permission for a plugin is saved on the PC with the registered program, apart from the workflow. The plugin nodes of a copy or an import are off, and turning one on does not ask again on a PC where its program is registered and allowed. Turning on a Talk AI node does not start a conversation, which has [its own consent](cross-cutting.md#consent-and-sending-data-out).
 
 ## Applying and starting
 
@@ -347,7 +349,7 @@ After a confirmed stop, one line right under the tools of the graph says that ev
 A plugin node runs a program that the user registered on this PC. The protocol, the limits and how the program is kept are in [Final text plugins](external-interfaces.md#final-text-plugins). On the screen:
 
 - Registering, listing, inspecting status, updating and removing plugins live on the Plugins page in Settings (`PageId::Plugins`). The plugin node's panel chooses a registered plugin node, shows its status, renders declarative controls for any non-secret parameters the node declares (string, integer, float, boolean and select, editable per workflow without re-permission, with a reset to defaults) and links to that Settings page. Registered plugins also appear directly in "Add a node" with ADR-028-style names (such as "Text transform (plugin name)"), placing a node already bound to that plugin and starting off.
-- "Choose folder", "Register" (for the example) and "Update" ask "Allow this plugin?" before they copy the program. The dialog shows the program's ID, version, license, file name, SHA-256, the list of every node name and functional type the plugin declares and any bundled data files listed in `plugin.json`, and has a check for each of four points: the plugin receives only final text and the non-secret settings it declares (never app settings or API keys); it runs with the user's permissions and can reach files and the network; text it receives might be seen in VRChat if it is used on both sides; and the user is asked only once. It warns that ASTAROT cannot stop a malicious plugin. Selecting the cancel button copies nothing and changes nothing.
+- "Choose package (.astarot-plugin)", "Choose folder", dragging and dropping a `.astarot-plugin` file or plugin folder onto the Plugins page, "Register" (for the example), "Update (.astarot-plugin)" and "Update from folder" ask "Allow this plugin?" before they copy anything. The dialog shows the program's ID, version, license, file name, executable SHA-256 (and package archive SHA-256 when loaded from `.astarot-plugin`), the list of every node name, functional type and declared setting count, and any bundled data files listed in `plugin.json`, and has a check for each of four points: the plugin receives only final text and the non-secret settings it declares (never app settings or API keys); it runs with the user's permissions and can reach files and the network; text it receives might be seen in VRChat if it is used on both sides; and the user is asked only once. Dropping or picking an updated package with an already registered plugin ID opens the same dialog with an update re-consent notice. It warns that ASTAROT cannot stop a malicious plugin. Selecting the cancel button copies nothing and changes nothing.
 - Registering does not run the program. "Update" replaces the copy and "Remove" deletes it on the Plugins page in Settings; "Use" on a plugin node's panel assigns a registered node to that workflow node.
 - The permission belongs to the registered copy. Adding the plugin to another node or workflow, and changing its wires or its destination, does not ask again. An update of the program does. After it, the nodes of the open workflow that were on stay on, and a node whose connections do not allow the plugin goes off and the app says why. Other saved workflows still name the previous copy, so their nodes for that plugin are off the next time they are read. "Use" at the node chooses the new copy, and nothing is asked.
 - A copy registered in 0.10.0-beta.2 has no such permission, because that version asked for each node. The app asks once for the copy, at "Use" or at the node's switch.
@@ -360,7 +362,7 @@ A plugin node runs a program that the user registered on this PC. The protocol, 
 
 | What | Where | Shared by export |
 |---|---|---|
-| Nodes, wires, names, positions, widths, consent for Talk AI and the chatbox | `<id>.astarot-graph.json` | Yes, apart from the consent and what belongs to this PC, such as the devices ([The file of an export](data-and-persistence.md#the-file-of-an-export)). Also the languages and engines of all three presets |
+| Nodes, wires, names, positions, widths, consent for Talk AI, Avatar Link and the chatbox | `<id>.astarot-graph.json` | Yes, apart from the consent and what belongs to this PC, such as the devices ([The file of an export](data-and-persistence.md#the-file-of-an-export)). Also the languages and engines of all three presets |
 | Order of the list | `workflow-order.json`, and `workflow-reserved.json` for deleted IDs | No |
 | Workflow opened last, zoom and position of each workflow, wheel behavior, flow animation, whether the wiring hint has appeared | `graph-view-state.json` in the state folder | No |
 | Whether the sidebar is collapsed and the setup card closed | `config.json` | No |
@@ -648,9 +650,11 @@ VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXのノードは、そのエンジ�
 
 ### 同意
 
-おしゃべりAI、チャットボックス、プラグイン（`requires_consent_kind`）は、追加したときはオフである。おしゃべりAIとチャットボックスは、初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインはプログラムを登録するときに聞き（[プラグイン](#プラグイン)）、そのあとノードをオンにするときには聞かない。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
+おしゃべりAI、チャットボックス、アバター連携、プラグイン（`requires_consent_kind`）は、追加したときはオフである。おしゃべりAI、アバター連携、チャットボックスは、初めてオンにするときに「オンにする前の確認」を開く。起きることを並べ、項目ごとにチェックを付けてもらう。「やめておく」を選ぶとオフのままである。プラグインはプログラムを登録するときに聞き（[プラグイン](#プラグイン)）、そのあとノードをオンにするときには聞かない。このノードのカードでは、アイコンに盾の印が付く。確認するまでは琥珀色で、確認したあとはチェックの入った目立たない印になる。
 
-おしゃべりAIとチャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
+アバター連携（`core.avatar_link`）にはポートがない。実験的機能の[アバターパラメーター](external-interfaces.md)を使う。ノードがないワークフローでは従来の設定に従う。ノードがある場合は確認済みのノードが少なくとも1つオンのときだけ連携する。複数のノードでもOSCの接続は共有する。すべて停止すると送信済みの値を戻してからOSCの接続を閉じる。実験的機能がオンなら、連携を許可するワークフローを適用するとOSCに再接続する。
+
+おしゃべりAI、アバター連携、チャットボックスの同意はワークフローに保存する。複製したとき、取り込んだとき、同意の文が利用者の見ていない版に変わったときは、もう一度聞く。プラグインの許可は、ワークフローとは別に、登録したプログラムと一緒にそのPCに保存する。複製や取り込みでできたプラグインのノードはオフである。そのPCでプログラムを登録して許可してあれば、オンにするときにもう一度聞くことはない。おしゃべりAIのノードをオンにしても会話は始まらない。会話の開始には[別の同意](cross-cutting.md#同意と外部への送信)が要る。
 
 ## 適用と開始
 
@@ -721,7 +725,7 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 プラグインのノードは、利用者がそのPCに登録したプログラムを動かす。やり取りの形、制限、プログラムの保管は[確定文のプラグイン](external-interfaces.md#確定文のプラグイン)にある。画面での操作は次のとおり。
 
 - プラグインの登録、一覧、状態の確認、更新、削除は、設定の「プラグイン」ページ（`PageId::Plugins`）でまとめて扱う。プラグインのノードのパネルでは、使うノードを選び、状態を確かめ、そのノードが宣言した非秘密パラメーター（文字列、整数、小数、オンオフ、選択肢）の入力欄をワークフローごとに編集でき（再許可は求めず、既定値へ戻せる）、設定ページへ移動する。登録済みのプラグインは「ノードを追加」一覧にもADR-028と揃った名前（例：「文の変換（プラグイン名）」）で並び、選ぶとそのプラグインが入ったオフ状態のノードを直接置ける。
-- 「フォルダーを選ぶ」、「登録」（見本のとき）、「更新」を押すと、プログラムをコピーする前に「このプラグインを許可しますか」と聞く。確認の画面にはプログラムのID、版、ライセンス、ファイル名、SHA-256、そのプラグインが宣言する全ノード名と機能種別の一覧、さらに`plugin.json`に列挙された付属ファイルの一覧を出し、4つの項目にチェックを付けてもらう。渡すのは確定した文とそのプラグイン自身が宣言した非秘密の設定だけでありアプリの共通設定やAPIキーは渡さないこと、プラグインが利用者の権限で動き、ファイルとネットワークを使えること、両側で使うと受け取った文がVRChatで見えるおそれがあること、確認は1回だけであることの4つである。悪意のあるプラグインは防げないという警告も出す。「許可しない」を選ぶと、何もコピーせず、何も変えない。
+- 「パッケージを選ぶ（.astarot-plugin）」、「フォルダーを選ぶ」、プラグインページへの`.astarot-plugin`ファイルやプラグインフォルダーのドラッグ＆ドロップ、「登録」（見本のとき）、「パッケージで更新」、「フォルダーで更新」のいずれも、プログラムをコピーする前に「このプラグインを許可しますか」と聞く。確認の画面にはプログラムのID、版、ライセンス、ファイル名、実行ファイルのSHA-256（`.astarot-plugin`からの導入時はパッケージ全体のSHA-256も併記）、そのプラグインが宣言する全ノード名と機能種別と設定項目数の一覧、さらに`plugin.json`に列挙された付属ファイルの一覧を出し、4つの項目にチェックを付けてもらう。渡すのは確定した文とそのプラグイン自身が宣言した非秘密の設定だけでありアプリの共通設定やAPIキーは渡さないこと、プラグインが利用者の権限で動き、ファイルとネットワークを使えること、両側で使うと受け取った文がVRChatで見えるおそれがあること、確認は1回だけであることの4つである。登録済みのプラグインIDと同じパッケージをドロップまたは選択したときは更新の再同意案内つきで同じ画面を開く。悪意のあるプラグインは防げないという警告も出す。「許可しない」を選ぶと、何もコピーせず、何も変えない。
 - 登録しただけでは動かない。設定の「プラグイン」ページで「更新」するとコピーを入れ替え、「削除」で消す。ノードのパネルで「選択」を押すと、登録済みのノードをそのワークフローのノードに割り当てる。
 - 許可は登録したコピーに対するものである。別のノードやワークフローに置いたときも、つなぎ方や出力先を変えたときも、もう一度は聞かない。プログラムを更新するときは聞く。更新のあとも、開いているワークフローでオンだったノードはオンのままにする。つなぎ方が合わないノードはオフにし、理由を伝える。ほかの保存済みのワークフローは前のコピーを指しているので、次に読み込むと、そのプラグインのノードはオフになる。ノードで「選択」を押すと新しいコピーに替わり、このときは何も聞かない。
 - 0.10.0-beta.2で登録したコピーには、この許可がない。その版ではノードごとに聞いていたからである。「選択」かノードのスイッチを押したときに、そのコピーについて1回だけ聞く。
@@ -734,7 +738,7 @@ VRChatとの接続（OSC）も閉じる。接続は、チャットボックス�
 
 | 内容 | 場所 | 書き出しに含めるか |
 |---|---|---|
-| ノード、線、名前、位置、幅、おしゃべりAIとチャットボックスの同意 | `<id>.astarot-graph.json` | 含める。同意と、デバイスのようにこのPCだけのものは除く（[書き出したファイルの形式](data-and-persistence.md#書き出したファイルの形式)）。3つのプリセットの言語とエンジンも入る |
+| ノード、線、名前、位置、幅、おしゃべりAI、アバター連携、チャットボックスの同意 | `<id>.astarot-graph.json` | 含める。同意と、デバイスのようにこのPCだけのものは除く（[書き出したファイルの形式](data-and-persistence.md#書き出したファイルの形式)）。3つのプリセットの言語とエンジンも入る |
 | 一覧の並び順 | `workflow-order.json`。削除した番号は`workflow-reserved.json` | 含めない |
 | 最後に開いたワークフロー、ワークフローごとの倍率と表示位置、ホイールの働き、流れの表示、配線の案内を表示したかどうか | 状態のフォルダーの`graph-view-state.json` | 含めない |
 | サイドバーを畳んだか、初回設定のカードを閉じたか | `config.json` | 含めない |

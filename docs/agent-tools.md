@@ -75,6 +75,20 @@ For skills installed separately, the links below identify reference versions. Co
 - When to use it: when you present a proposed or actual change to the architecture as the connections between components or as the flow of processing.
 - Source: follow the style of the diagrams in the developer specification ([docs/spec/overview.md](spec/overview.md), [docs/spec/sequences.md](spec/sequences.md)). How to choose a diagram for the specification is in [docs/spec/README.md](spec/README.md).
 
+### Mutation testing of the native UI and core
+
+Use cargo-mutants for both Rust crates (#550). Run it by hand when changing a module or at a refactoring milestone. Choose a small function with deterministic tests. From a clean, dedicated worktree at the workspace root, run one command at a time. Keep its build directory private to this run. Another build holding the directory lock can make a mutant time out.
+
+```sh
+export PROPTEST_DISABLE_FAILURE_PERSISTENCE=1
+cargo mutants --in-place -p astarot-ui -f native/ui/src/message_format.rs -F 'replace shown ->' -C=--lib --output native/ui -- message_format::tests
+cargo mutants --in-place -p astarot-core -f native/core/src/local_time.rs -F 'replace message_time ->' -C=--lib --output native/core -- local_time::tests
+```
+
+To change the target, replace the package, workspace-relative file, mutation pattern, output directory and test filter together. Add `--list` before `--in-place` to check the selection. Remove `-F` and its pattern for the whole file. These examples run only library tests. Include the integration tests when they cover the behavior by removing `-C=--lib` and the trailing `--` and test filter.
+
+Check that the list is nonempty and that `mutants.out/log/baseline.log` under the output directory shows the intended tests ran and passed. Read each miss and timeout in the logs. Report the revision, command, platform, tool version, parallelism, elapsed time and counts by outcome. A timeout leaves the result open. See [the development guide](development.md#when-to-run-mutation-testing) for changed lines and release checks.
+
 ### Before updating an external skill pin
 
 1. For a skill pinned to a commit, such as a pstack skill, start a separate session to read the diff between the pinned commit and the proposed commit.

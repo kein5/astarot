@@ -519,6 +519,11 @@ impl Voice {
                 let process = VcProcess::rvc(&options, &worker, directml.as_deref(), route, monitor)?;
                 // The converted voice at its own volume (#1835), speech through it too.
                 process.set_output_volume(volume.clone());
+                let owner = settings.clone();
+                process.set_microphone_filter(Arc::new(move |pcm, captured| {
+                    let Some(core) = owner.upgrade() else { pcm.fill(0); return None };
+                    core.filter_microphone(pcm, captured)
+                }));
                 // Whoever holds the microphone's hearing now hears what this conversion captures.
                 let taps = taps.clone();
                 process.set_microphone_tap(Some(Arc::new(move |pcm: &[u8]| {
@@ -542,6 +547,15 @@ impl Voice {
         // bounds each gap even when the server keeps its port open.
         options.speechcpp_timeout = Some(Duration::from_secs(90));
         let owner = Arc::downgrade(core);
+        let effects = weak.clone();
+        options.speech_effect = Some(Arc::new(move |frames| {
+            match effects.upgrade().and_then(|core| core.media_session("audio.post")) {
+                Some(effect) => effect.speech_frames(frames, effects.clone()),
+                None if effects.upgrade().is_some_and(|core| core.media_armed("audio.post")) =>
+                    Box::new(std::iter::once(Err(SpeechError::new(astarot_tts::Code::AudioOutputError)))) as Frames,
+                None => frames,
+            }
+        }));
         options.audio_tap = Some(Arc::new(move |event, frame| {
             if let Some(core) = owner.upgrade() {
                 core.file_audio(event.source.as_str(), event.timestamp_ns, event.file_run, frame);
@@ -827,7 +841,10 @@ impl Voice {
     /// takes them. `voices` are those of the engines the settings do not use.
     fn running_settings(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
         let settings = self.nodes().over_voice(common, voices);
-        VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| common.clone())
+        VoiceSettings::from_value_on(&settings.to_value(), self.tts_platform()).unwrap_or_else(|_| {
+            // Reject an incompatible device or engine without changing which text can be read.
+            VoiceSettings { mode: settings.mode, mic_mode: settings.mic_mode, ..common.clone() }
+        })
     }
 
     /// The speech settings in use: the saved ones, with the values of the running workflow's nodes.
@@ -994,7 +1011,7 @@ impl Voice {
         let mut roles = Vec::new();
         for language in languages {
             let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;
-            let role = if tag == "ja" { "japanese" } else { "multilingual" };
+            let role = settings.role_for_tag(tag);
             if !roles.contains(&role) {
                 roles.push(role);
             }
@@ -1306,6 +1323,7 @@ impl Voice {
     }
 
     fn disable_tts(&self, core: &Core) -> Reply {
+        core.stop_speech_plugins();
         {
             // OFF cancels the ONs under way as it turns speech off, under the lock an ON
             // registers under (#1971): an ON that comes after reads the generation this moves on,
@@ -1664,6 +1682,7 @@ impl Voice {
     }
 
     fn stop_voice(&self, core: &Core) -> Reply {
+        core.stop_speech_plugins();
         self.bus.cancel();
         self.audition.stop();
         core.audio_devices().stop_virtual_mic_check();
@@ -1746,6 +1765,7 @@ impl Voice {
     }
 
     fn mute(&self, core: &Core) -> Reply {
+        core.stop_audio_plugins();
         // Before the route: a mute that fails to reach the OS still silences the audition.
         self.skip_audition_stop.store(false, Ordering::Release);
         self.audition.stop();
@@ -1770,6 +1790,7 @@ impl Voice {
     /// Output-only mute for live CLI: blocks the voice output route without cancelling audition,
     /// Talk AI replies, or virtual microphone checks.
     pub(crate) fn mute_output_only(&self) -> Result<Value, &'static str> {
+        if let Some(core) = self.core.upgrade() { core.stop_microphone_plugins(); }
         let status = self.route.status();
         if status.closed {
             return Err(RouteCode::VoiceRouteClosed.as_str());
@@ -2305,6 +2326,7 @@ impl Voice {
     }
 
     fn stop_direct(&self) -> Reply {
+        if let Some(core) = self.core.upgrade() { core.stop_microphone_plugins(); }
         // Answered as it arrives: no settings lock, device query or join.
         self.direct.stop();
         ok(self.direct_state())
@@ -2419,6 +2441,11 @@ impl Voice {
         }
         let _settings = self.settings_lock.lock().unwrap();
         let generation = event.voice_generation.unwrap_or_else(|| self.bus.generation());
+        if let Some(core) = self.core.upgrade()
+            && let Some(result) = core.synthesize_chat(&event.message, generation, settings.mode == "original")
+        {
+            return result;
+        }
         let targets = targets_of(&event.destinations);
         let translations: Vec<Option<String>> = event.translations.iter().map(|t| Some(t.clone())).collect();
         let provenance: Vec<String> = event.provenance.iter().map(|p| (*p).to_owned()).collect();
@@ -2479,6 +2506,10 @@ pub struct MicVoiceSnapshot {
 }
 
 impl MicVoiceSnapshot {
+    pub(crate) fn target_slot(&self) -> &str {
+        &self.settings.target_slot
+    }
+
     pub(crate) fn speaks_original(&self) -> bool {
         self.settings.mic_mode == "original"
     }

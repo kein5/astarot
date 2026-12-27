@@ -200,5 +200,9 @@ description = "Start docs/release-notes/<version>.md for a stable release (never
 run = "python tools/changelog.py scaffold-notes"
 
 [tasks."plugin:validate"]
-description = "Validate a local plugin package folder (manifest, parameter schema, bundled file SHA-256 and size limit)"
+description = "Validate a local plugin package folder or .astarot-plugin archive (manifest, parameter schema, SHA-256 and size limits)"
 run = "cargo run -p astarot-cli -- plugin validate"
+
+[tasks."plugin:pack"]
+description = "Pack a validated local plugin folder into an offline .astarot-plugin archive"
+run = "cargo run -p astarot-cli -- plugin pack"

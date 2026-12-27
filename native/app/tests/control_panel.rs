@@ -1578,3 +1578,44 @@ fn losing_focus_before_poll_cancels_record_after_save() {
     assert!(record_requests.lock().unwrap().is_empty(), "cancelled recording must stay cancelled after refocus");
     assert!(link.shutdown(TIMEOUT));
 }
+
+#[test]
+fn language_hotkeys_work_without_a_panel_and_ignore_a_second_pending_press() {
+    use astarot_core::config::keys;
+    let run = Run::start();
+    run.ready();
+    let config = run.link.backend().core().config();
+    let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+    engines.set("2", "DeepL_API");
+    config.write(keys::SELECTED_TRANSLATION_ENGINES, engines).unwrap();
+    config.store_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, json!({"DeepL_API": true}));
+    let mut app = app_on(&run, &Arc::new(RecordingTray::default()));
+    let press = |app: &mut SettingsApp, id: &str| {
+        assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId(id.into()))), CommandEffect::None);
+    };
+    press(&mut app, "next_language_preset");
+    press(&mut app, "next_language_preset");
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    app.sync_voice();
+    assert_eq!(config.read(keys::SELECTED_TAB_NO), "2");
+    press(&mut app, "swap_translation_languages");
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    app.sync_voice();
+    let own = config.read(keys::SELECTED_YOUR_LANGUAGES);
+    assert_eq!(own.tab("2").first().unwrap().language, "English");
+    assert_eq!(own.tab("1").first().unwrap().language, "Japanese");
+
+    let core = run.link.backend().core();
+    let mut project = core.default_project();
+    project.name = "Meeting".into();
+    project.tab = "1".into();
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved.clone(), core.delivery_epoch()));
+    let before = config.read(keys::SELECTED_TAB_NO);
+    press(&mut app, "next_language_preset");
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    app.sync_voice();
+    assert_eq!(core.language_project().unwrap().tab, "2");
+    assert_eq!(core.active_project(), Some(saved));
+    assert_eq!(config.read(keys::SELECTED_TAB_NO), before);
+}

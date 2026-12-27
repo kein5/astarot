@@ -7,7 +7,7 @@ use crate::drawn_button::drawn_button;
 use segal_cpui::{ItemMark, paint_item_mark};
 
 /// How wide the rail is.
-pub(super) const WIDTH: f32 = 70.;
+pub(super) const WIDTH: f32 = 54.;
 /// The rail's own padding.
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
@@ -86,7 +86,9 @@ impl Column {
                 if words.description.is_empty() { button.response() } else { button.aria_description(words.description).response() }
             })
         });
-        ui.tooltip_with(&response, words.hint).side(Side::Right).align(Align::Center);
+        if enabled {
+            ui.tooltip_with(&response, words.hint).side(Side::Right).align(Align::Center);
+        }
         response
     }
 
@@ -107,7 +109,16 @@ impl Column {
 
     /// The button of a screen in the open sidebar: a row as wide as those of the workflows, with
     /// `icon` where the rail has it and `name` after it. `description` is as in [`Words`].
-    pub fn named_button(self, ui: &mut Ui<'_>, theme: &SegalTheme, icon: IconName, name: &str, description: &str, current: bool) -> Response {
+    pub fn named_button(
+        self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        icon: IconName,
+        name: &str,
+        description: &str,
+        current: bool,
+        enabled: bool,
+    ) -> Response {
         let p = theme.palette;
         let mut style = ui.theme();
         style.control_height_sm = self.side;
@@ -115,6 +126,9 @@ impl Column {
         let radius = style.radius;
         let box_side = super::sidebar::icon_side(theme);
         let font = cpui::Font::ui(NAME_SIZE * (theme.ui_scaling_percent as f32 / 100.).max(1.));
+        let icon_color = if current { p.text } else { p.secondary_text };
+        let icon_color = if enabled { icon_color } else { icon_color.alpha(style.disabled_opacity) };
+        let text_color = if enabled { p.text } else { p.text.alpha(style.disabled_opacity) };
         let mut cut = false;
         let response = ui.with_theme(style, |ui| {
             let face = |painter: &mut Painter<'_>| {
@@ -123,21 +137,21 @@ impl Column {
                     painter.rounded(Rect::new(0., 0., w, h), radius, p.selected);
                 }
                 let at = Rect::new((self.center() - box_side / 2.).round(), ((h - box_side) / 2.).round(), box_side, box_side);
-                painter.icon(icon, at, if current { p.text } else { p.secondary_text });
+                painter.icon(icon, at, icon_color);
                 let x = at.x + at.w + NAME_GAP;
                 let shown = segal_cpui::middle_ellipsis(name, (w - x - NAME_GAP).max(0.), |v| painter.measure(font, v));
                 cut = shown != name;
-                painter.text(font, (x, ((h - font.size * 1.35) / 2.).round()), &shown, p.text);
+                painter.text(font, (x, ((h - font.size * 1.35) / 2.).round()), &shown, text_color);
             };
             // Under the pointer it looks as a workflow's row does.
             let mut colors = *theme;
-            colors.palette.secondary_hover = p.surface;
+            colors.palette.secondary_hover = if enabled { p.surface } else { p.surface.alpha(0.) };
             drawn_button(ui, &colors, (cpui::Sizing::FILL, self.side), face, |ui| {
-                let button = ui.button("").small().ghost().w_fill().aria_label(name);
+                let button = ui.button("").small().ghost().w_fill().aria_label(name).disabled(!enabled);
                 if description.is_empty() { button.response() } else { button.aria_description(description).response() }
             })
         });
-        if cut {
+        if cut && enabled {
             ui.tooltip_with(&response, name).side(Side::Right).align(Align::Center);
         }
         response
@@ -492,7 +506,7 @@ pub(super) mod tests {
             let left = row.x0 as f32;
             let (heading, plus, arrow) = (shown.heading(), shown.place(ng::stage2::NEW_WORKFLOW), shown.place(words::FOLD_LIST));
             assert!(heading.x + heading.w <= plus.x && plus.x + plus.w <= arrow.x, "{size:?} {scale}%: {heading:?} {plus:?} {arrow:?}");
-            let column = Column::new(&shown.0.theme, pane_inset(&shown.0.theme));
+            let column = Column::new(&shown.0.theme, super::super::sidebar::LIST_INSET);
             let icons = left + column.center() - super::super::sidebar::icon_side(&shown.0.theme) / 2.;
             assert!((heading.x - icons).abs() <= 1., "{size:?} {scale}%: {heading:?} for {icons}");
             let top = plus.y + 1.;

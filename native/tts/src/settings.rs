@@ -1,9 +1,10 @@
 //! Validated speech settings. Chat and microphone speech are separately opt-in.
 //!
-//! The saved format is the Python `VoiceSettings` dictionary: every field is a
-//! string, unknown keys are rejected and missing keys take the defaults below.
+//! Legacy fields are strings. The optional language map selects configured model profiles.
+//! Unknown keys are rejected and missing keys take the defaults below.
 
-use serde::Serialize;
+use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub use astarot_voicevox::protocol::Device;
@@ -184,7 +185,7 @@ pub fn loopback_url(value: &str) -> Result<String, SettingsError> {
 }
 
 /// Explicit language selection; never guessed from a script, never `auto`.
-const LANGUAGES: &[(&str, &str)] = &[
+pub const LANGUAGES: &[(&str, &str)] = &[
     ("Japanese", "ja"),
     ("English", "en"),
     ("Chinese", "zh"),
@@ -397,16 +398,27 @@ impl SpeechRequest {
     }
 }
 
+/// A configured model profile and an optional reference voice for its language.
+/// No model path, server address or credential comes from the incoming message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageVoice {
+    pub model: String,
+    pub voice: String,
+}
+
 macro_rules! voice_settings {
     ($($field:ident = $default:literal,)*) => {
         #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
         pub struct VoiceSettings {
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            pub language_voices: BTreeMap<String, LanguageVoice>,
             $(pub $field: String,)*
         }
 
         impl Default for VoiceSettings {
             fn default() -> Self {
-                Self { $($field: $default.to_owned(),)* }
+                Self { language_voices: BTreeMap::new(), $($field: $default.to_owned(),)* }
             }
         }
 
@@ -528,16 +540,28 @@ impl VoiceSettings {
         Ok(settings)
     }
 
-    /// The fields of a settings object, each a string this type names, the missing ones at their
+    /// The fields of a settings object, including optional language overrides, the missing ones at their
     /// defaults, without the platform's rules: settings that passed [`VoiceSettings::from_value_on`]
     /// before, read back as they are (the core's saved settings, checked by its own platform).
     pub fn read_fields(value: &Value) -> Result<Self, SettingsError> {
         let object = value.as_object().ok_or(SettingsError("Invalid voice settings"))?;
-        if object.keys().any(|key| !Self::FIELDS.contains(&key.as_str())) {
+        if object.keys().any(|key| key != "language_voices" && !Self::FIELDS.contains(&key.as_str())) {
             return Err(SettingsError("Invalid voice settings"));
         }
         let mut settings = Self::default();
         for (key, value) in object {
+            if key == "language_voices" {
+                settings.language_voices = serde_json::from_value(value.clone()).map_err(|_| SettingsError("Invalid language voices"))?;
+                for (tag, choice) in &settings.language_voices {
+                    if language_tag(tag)? != tag || !matches!(choice.model.as_str(), "japanese" | "multilingual")
+                        || choice.voice.chars().count() > 128 || has_control(&choice.voice)
+                        || (!choice.voice.is_empty() && is_blank(&choice.voice))
+                    {
+                        return Err(SettingsError("Invalid language voice"));
+                    }
+                }
+                continue;
+            }
             let value = value.as_str().ok_or(SettingsError("Voice settings must be strings"))?;
             settings.set(key, value.to_owned());
         }
@@ -726,9 +750,25 @@ impl VoiceSettings {
         }
     }
 
+    /// The model profile for a normalized input tag. Unassigned tags retain the saved defaults.
+    pub fn role_for_tag(&self, tag: &str) -> &'static str {
+        let japanese = self.language_voices.get(tag).map_or(tag == "ja", |v| v.model == "japanese");
+        // A Japanese-only engine must never receive text in another language.
+        if japanese && (tag == "ja" || self.japanese_engine == SPEECHCPP) { "japanese" } else { "multilingual" }
+    }
+
+    fn reference_for(&self, tag: &str) -> &str {
+        if let Some(choice) = self.language_voices.get(tag)
+            && choice.model == self.role_for_tag(tag) && !choice.voice.is_empty()
+        {
+            return &choice.voice;
+        }
+        if self.role_for_tag(tag) == "japanese" { &self.japanese_voice } else { &self.multilingual_voice }
+    }
+
     /// The engine that reads `language`: an installed engine for Japanese, else speech.cpp.
     pub fn engine_for(&self, language: &str) -> Result<&'static str, SettingsError> {
-        if language_tag(language)? != "ja" {
+        if self.role_for_tag(language_tag(language)?) != "japanese" {
             return Ok(SPEECHCPP);
         }
         ENGINES.iter().copied().find(|engine| *engine == self.japanese_engine).ok_or(SettingsError("Unknown speech engine"))
@@ -778,12 +818,12 @@ impl VoiceSettings {
     /// The generation options for the server or worker that speaks `language`.
     /// None for an installed engine or in-app VOICEVOX: they are speech.cpp and irodori-cpu's.
     pub fn options_for(&self, language: &str) -> Result<SynthesisOptions, SettingsError> {
-        let japanese = language_tag(language)? == "ja";
+        let tag = language_tag(language)?;
         let engine = self.engine_for(language)?;
         if engine != SPEECHCPP && engine != IRODORI_CPU {
             return Ok(SynthesisOptions::default());
         }
-        self.options_for_role(if japanese { "japanese" } else { "multilingual" })
+        self.profile_options(self.role_for_tag(tag), self.reference_for(tag))
     }
 
     /// The generation options of a speech.cpp or `irodori-cpu` role (`japanese` or `multilingual`):
@@ -791,10 +831,14 @@ impl VoiceSettings {
     /// describes the voice of `none` alone (#1998), and both runtimes refuse it with another voice:
     /// it stays saved while the role speaks in another voice, and is not sent.
     pub fn options_for_role(&self, role: &str) -> Result<SynthesisOptions, SettingsError> {
-        let (voice, seed, instructions, caption, tag) = if role == "japanese" {
-            (&self.japanese_voice, &self.japanese_seed, &self.japanese_instructions, &self.japanese_voice_caption, &self.japanese_style_tag)
+        self.profile_options(role, if role == "japanese" { &self.japanese_voice } else { &self.multilingual_voice })
+    }
+
+    fn profile_options(&self, role: &str, voice: &str) -> Result<SynthesisOptions, SettingsError> {
+        let (seed, instructions, caption, tag) = if role == "japanese" {
+            (&self.japanese_seed, &self.japanese_instructions, &self.japanese_voice_caption, &self.japanese_style_tag)
         } else {
-            (&self.multilingual_voice, &self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag)
+            (&self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag)
         };
         let wants_codec = role == "japanese"
             && self.japanese_codec_decoder != "original"
@@ -824,8 +868,9 @@ impl VoiceSettings {
         if self.engine_for(language).ok()? != SPEECHCPP {
             return None;
         }
-        let japanese = language == "ja";
-        let (server, voice) = if japanese { (&self.japanese_server, &self.japanese_voice) } else { (&self.multilingual_server, &self.multilingual_voice) };
+        let japanese = self.role_for_tag(language) == "japanese";
+        let server = if japanese { &self.japanese_server } else { &self.multilingual_server };
+        let voice = self.reference_for(language);
         let url = if server == "bundled" {
             loopback_url(&resolve_server?(if japanese { "japanese" } else { "multilingual" }).ok()?).ok()?
         } else if japanese {
@@ -835,7 +880,7 @@ impl VoiceSettings {
         } else {
             self.multilingual_url.clone()
         };
-        Some((url, voice.clone(), language))
+        Some((url, voice.to_owned(), language))
     }
 
     /// Select the same language for the request and its budget without starting a server.
@@ -865,12 +910,12 @@ impl VoiceSettings {
     pub fn request_for(&self, event: &SpeechMessageEvent, resolve_server: Option<ServerResolver<'_>>) -> Result<SpeechRequest, TtsError> {
         let (text, language) = self.speech_input(event)?;
         let text = text.to_owned();
-        let japanese = language == "ja";
+        let japanese = self.role_for_tag(language) == "japanese";
         let engine = self.engine_for(language)?;
         if engine == IRODORI_CPU {
             return Ok(SpeechRequest {
                 url: String::new(),
-                voice: self.japanese_voice.clone(),
+                voice: self.reference_for(language).to_owned(),
                 language,
                 text,
                 engine: IRODORI_CPU,
@@ -913,7 +958,8 @@ impl VoiceSettings {
             let audio_query = AUDIO_QUERY_ENGINES.contains(&engine).then(|| self.audio_query_scales(engine));
             return Ok(SpeechRequest { url: local_url(self.engine_url(engine))?, voice: voice.id.clone(), language, text, engine, engine_voice: Some(voice), coeiroink, audio_query, voicevox_device: None, irodori_cpu: None });
         }
-        let (server, voice) = if japanese { (&self.japanese_server, &self.japanese_voice) } else { (&self.multilingual_server, &self.multilingual_voice) };
+        let server = if japanese { &self.japanese_server } else { &self.multilingual_server };
+        let voice = self.reference_for(language);
         if server == "bundled" {
             let resolve = resolve_server.ok_or(SettingsError("speech_server_not_ready"))?;
             let url = loopback_url(&resolve(if japanese { "japanese" } else { "multilingual" })?)?;
@@ -1007,6 +1053,35 @@ mod tests {
         assert!(loopback_url("http://192.168.1.10:8080").is_err());
         assert!(loopback_url("https://127.0.0.1:8080").is_err());
         assert!(loopback_url("http://127.0.0.1:8080/prefix").is_err());
+    }
+
+    #[test]
+    fn assignments_follow_input_metadata_and_fall_back_as_a_pair() {
+        let mut value = json!({"mode":"original", "output_device":"cable", "japanese_voice":"default-ja",
+            "multilingual_voice":"default-multi", "multilingual_voice_caption":"soft",
+            "language_voices":{"ja":{"model":"multilingual","voice":"none"}, "en":{"model":"multilingual","voice":"amy"}}});
+        let saved = settings(value.clone());
+        assert_eq!(saved, settings(saved.to_value()));
+        let resolve = |role: &str| {
+            assert_eq!(role, "multilingual");
+            Ok("http://127.0.0.1:8123".to_owned())
+        };
+        let mut event = chat("unchanged", "Japanese");
+        let request = saved.request_for(&event, Some(&resolve)).unwrap();
+        assert_eq!((request.language, request.text.as_str(), request.voice.as_str()), ("ja", "unchanged", "none"));
+        assert_eq!(saved.options_for("ja").unwrap().voice_caption, "soft");
+        assert_eq!(saved.speechcpp_target(&Source::Chat, "English", Some(&resolve)).unwrap().1, "amy");
+        assert_eq!(saved.request_for(&chat("bonjour", "fr"), Some(&resolve)).unwrap().voice, "default-multi");
+        event.target_language = Some("English".into());
+        event.translated_text = Some("translation".into());
+        value["mode"] = json!("translated");
+        let translated = settings(value.clone()).request_for(&event, Some(&resolve)).unwrap();
+        assert_eq!((translated.language, translated.text.as_str(), translated.voice.as_str()), ("en", "translation", "amy"));
+        for invalid in [json!({"xx":{"model":"japanese","voice":"x"}}), json!({"en":{"model":"path","voice":"x"}}),
+                        json!({"ja":{"model":"japanese","voice":"a\nb"}})] {
+            value["language_voices"] = invalid;
+            assert!(VoiceSettings::read_fields(&value).is_err());
+        }
     }
 
     #[test]

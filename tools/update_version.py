@@ -77,7 +77,10 @@ def pyproject_file(root, version):
 
 def version_files(root, version):
     """(path, text as read, text to write) for every file that repeats the version."""
-    manifests = [("native", "app", "Cargo.toml")]
+    manifests = [
+        ("native", "app", "Cargo.toml"),
+        ("native", "graph-cli", "Cargo.toml"),
+    ]
     return [*cargo_files(root, version, manifests),
             pyproject_file(root, version)]
 

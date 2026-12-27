@@ -4,7 +4,7 @@
 use astarot_core::controller::messages::plan::Project;
 use astarot_core::controller::messages::plan::free_graph::{
     ADDABLE_NODE_KINDS, GraphEditError, GraphNode, NodeCategory, NodeConfigSummary, PortKind, WorkflowTemplate,
-    category_for_kind, is_server_kind, ports_for_kind, requires_consent_kind,
+    category_for_kind, is_server_kind, ports_for_kind, ports_for_plugin_role, requires_consent_kind,
 };
 use astarot_core::controller::messages::plan::runtimes::{self, RECOGNITION, Runtime, SPEECH};
 use astarot_core::plugin::{Candidate, Entry, Manifest, NodeCategoryTag};
@@ -154,6 +154,8 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
         "core.caption" => CardIconGlyph::Caption,
+        "core.avatar_link" => CardIconGlyph::AvatarLink,
+        "core.trimasel" => CardIconGlyph::Trimasel,
         "core.chatbox" => CardIconGlyph::Chatbox,
         "core.output" => CardIconGlyph::VirtualMic,
         "core.speaker_output" => CardIconGlyph::SpeakerOut,
@@ -169,11 +171,11 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let glyph = kind_glyph(kind);
     let color = match glyph {
         CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
-        CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
+        CardIconGlyph::Trimasel | CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
-        CardIconGlyph::TalkAi | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
+        CardIconGlyph::TalkAi | CardIconGlyph::AvatarLink | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
     };
     (glyph, color)
 }
@@ -246,6 +248,8 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
         "core.caption" => ng::stage2::KIND_CAPTION_OVERLAY.to_string(),
+        "core.avatar_link" => ng::stage2::KIND_AVATAR_LINK.to_string(),
+        "core.trimasel" => ng::stage2::KIND_TRIMASEL.to_string(),
         "core.chatbox" => ng::stage2::KIND_VRCHAT_CHAT.to_string(),
         "core.output" => ng::stage2::KIND_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::KIND_SPEAKER_OUTPUT.to_string(),
@@ -285,6 +289,7 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
         "core.caption" => short::CAPTION,
+        "core.avatar_link" => ng::stage2::KIND_AVATAR_LINK,
         "core.chatbox" => short::CHATBOX,
         "core.output" => short::OUTPUT,
         "core.speaker_output" => short::SPEAKER_OUTPUT,
@@ -314,6 +319,8 @@ pub fn kind_description(kind: &str) -> String {
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
         "core.caption" => ng::stage2::DESC_CAPTION.to_string(),
+        "core.avatar_link" => ng::stage2::DESC_AVATAR_LINK.to_string(),
+        "core.trimasel" => ng::stage2::DESC_TRIMASEL.to_string(),
         "core.chatbox" => ng::stage2::DESC_CHATBOX.to_string(),
         "core.output" => ng::stage2::DESC_VIRTUAL_MIC.to_string(),
         "core.speaker_output" => ng::stage2::DESC_SPEAKER_OUTPUT.to_string(),
@@ -357,6 +364,7 @@ pub(super) fn missing_setup(kind: &str, cfg: &NodeConfigSummary) -> Option<astar
     }
     let unset = |device: &str| device.trim().is_empty() || device == "NoDevice";
     let (missing, words) = match kind {
+        "core.avatar_link" => (!cfg.avatar_link, ng::stage2::AVATAR_LINK_OFF),
         "core.mic" => (!cfg.auto_mic_select && unset(&cfg.mic_device), ng::stage2::SUMMARY_DEVICE_UNSET),
         "core.speaker" => (!cfg.auto_speaker_select && unset(&cfg.speaker_device), ng::stage2::SUMMARY_DEVICE_UNSET),
         _ => return None,
@@ -469,6 +477,8 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             let lines = if cfg.caption_multiline { stage2::SUMMARY_CAPTION_MULTILINE } else { stage2::SUMMARY_CAPTION_SINGLE };
             vec![(value::SHOWN_ON, place.to_string()), (value::LINES, lines.to_string())]
         }
+        "core.avatar_link" => vec![(value::SENT_BY, stage2::AVATAR_LINK_OSC.to_string())],
+        "core.trimasel" => vec![(value::SENT_BY, stage2::KIND_TRIMASEL.to_string())],
         "core.chatbox" => vec![(value::SENT_BY, stage2::SUMMARY_CHATBOX_OSC.to_string())],
         "core.speaker_output" => vec![(value::OUTPUT, or(&cfg.speaker_output_device, stage2::SUMMARY_SYSTEM_DEFAULT))],
         "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => {
@@ -547,6 +557,7 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
 /// file. The graph has no other place that says it.
 pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
     Some(match kind {
+        "core.trimasel" => ng::stage2::DESC_TRIMASEL,
         "core.chatbox" => ng::sidebar::CHAT,
         "core.output" => ng::sidebar::VOICE,
         "core.caption" => ng::sidebar::CAPTIONS,
@@ -771,7 +782,7 @@ impl AddNodeDialog {
             .collect();
 
         let plugin_tiles_exist = self.plugins.iter().any(|entry| {
-            entry.manifest.protocol == 1 || (entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty())
+            entry.manifest.protocol == 1 || ((entry.manifest.protocol == 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty())
         });
 
         let mut entries: Vec<CatalogEntry> = self
@@ -787,23 +798,19 @@ impl AddNodeDialog {
             })
             .collect();
 
-        // Check port compatibility for Link Release mode against `core.plugin`.
-        let plugin_port_compatible = match mode {
-            AddDialogMode::LinkRelease(filter) => {
-                let (in_ports, out_ports) = ports_for_kind("core.plugin");
-                let target_ports = match filter.dragged_from {
-                    PortDirection::Out => in_ports,
-                    PortDirection::In => out_ports,
-                };
-                target_ports.iter().any(|p| p.kind == filter.port_kind)
-            }
-            AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => true,
-        };
-
-        if plugin_port_compatible {
+        {
             let plugin_aliases = alias_words("core.plugin");
             let plugin_kind_name = display_kind_name("core.plugin");
             let mut push_plugin = |entry: &Entry, declared_node: Option<String>| {
+                if let AddDialogMode::LinkRelease(filter) = mode {
+                    let role = declared_node.as_deref().and_then(|id| entry.manifest.declared_node(id)).and_then(|d| d.plugin_role());
+                    let (inputs, outputs) = ports_for_plugin_role(role);
+                    let targets = match filter.dragged_from {
+                        PortDirection::Out => inputs,
+                        PortDirection::In => outputs,
+                    };
+                    if !targets.iter().any(|p| p.kind == filter.port_kind) { return; }
+                }
                 let title = plugin_node_display_name(&entry.manifest, declared_node.as_deref());
                 let description = plugin_node_description(&entry.manifest, declared_node.as_deref());
                 let category = plugin_node_category(&entry.manifest, declared_node.as_deref());
@@ -835,7 +842,7 @@ impl AddNodeDialog {
             };
 
             for entry in &self.plugins {
-                if entry.manifest.protocol == 2 && !entry.manifest.nodes.is_empty() {
+                if (entry.manifest.protocol == 2 || entry.manifest.kind == "media") && !entry.manifest.nodes.is_empty() {
                     for node in &entry.manifest.nodes {
                         push_plugin(entry, Some(node.id.clone()));
                     }
@@ -1046,13 +1053,20 @@ pub enum PluginConsent {
         turn_on: bool,
         declared_node: Option<String>,
     },
+    /// A remote catalog or official registry package download. Nothing is downloaded before the
+    /// user explicitly checks every required risk and license acknowledgement (stage 6b/6c).
+    Download {
+        offer: Box<astarot_core::plugin::PluginOffer>,
+        replace: Option<Entry>,
+    },
 }
 
 impl PluginConsent {
-    pub fn program(&self) -> (&Manifest, &str) {
+    pub fn program(&self) -> Option<(&Manifest, &str)> {
         match self {
-            Self::Register { program, .. } => (&program.manifest, &program.sha256),
-            Self::Allow { entry, .. } => (&entry.manifest, &entry.sha256),
+            Self::Register { program, .. } => Some((&program.manifest, &program.sha256)),
+            Self::Allow { entry, .. } => Some((&entry.manifest, &entry.sha256)),
+            Self::Download { .. } => None,
         }
     }
 }
@@ -1062,6 +1076,9 @@ impl PluginConsent {
 pub fn plugin_declared_node_lines(manifest: &Manifest) -> Vec<(String, String)> {
     let transform_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
     let sink_label = ng::stage2::PLUGIN_KIND_TEXT_SINK.to_string();
+    if manifest.kind == "media" {
+        return manifest.nodes.iter().map(|n| (n.name.clone(), n.kind.clone())).collect();
+    }
     if manifest.protocol == 2 && !manifest.nodes.is_empty() {
         manifest
             .nodes
@@ -1100,15 +1117,39 @@ pub fn show_plugin_consent_body(
     plugin: &PluginConsent,
     checks: &mut Vec<bool>,
 ) -> Option<bool> {
+    if let PluginConsent::Download { offer, replace } = plugin {
+        return show_plugin_download_consent_body(ui, theme, stops, offer, replace.as_ref(), checks);
+    }
     let mut decision = None;
-    let (info, sha256) = plugin.program();
+    let (info, sha256) = plugin.program().expect("local plugin consent has manifest");
+    if matches!(plugin, PluginConsent::Register { replace: Some(_), .. }) {
+        status_readout(
+            ui,
+            theme,
+            ReadoutTone::Info,
+            &ng::stage2::PLUGIN_UPDATE_RECONSENT.to_string(),
+        );
+    }
     let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
-    for line in [
+    let mut lines = vec![
         format!("{} {} · {}", info.id, info.version, info.license),
         info.program.clone(),
         format!("SHA-256   {first}"),
         rest.to_owned(),
-    ] {
+    ];
+    if let PluginConsent::Register { program, .. } = plugin
+        && let Some(archive_sha) = &program.archive_sha256
+    {
+        let (a_first, a_rest) = archive_sha
+            .split_at_checked(32)
+            .unwrap_or((archive_sha.as_str(), ""));
+        lines.push(format!(
+            "{}   {a_first}",
+            ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL
+        ));
+        lines.push(a_rest.to_owned());
+    }
+    for line in lines {
         ui.text(&line).w_fill().text_size(theme.typography.description);
     }
 
@@ -1128,7 +1169,19 @@ pub fn show_plugin_consent_body(
                 .font_weight(FontWeight::SEMIBOLD);
             for (idx, (name, kind)) in declared.iter().enumerate() {
                 ui.key(("plugin-consent-node", idx), |ui| {
-                    ui.text(&format!("{name} · {kind}"))
+                    let param_count = info
+                        .nodes
+                        .get(idx)
+                        .map_or(0, |n| n.params.len());
+                    let summary = if param_count > 0 {
+                        format!(
+                            "{name} · {kind} · {}",
+                            tr!(ng::stage2::PLUGIN_DECLARED_PARAMS_COUNT, count = param_count)
+                        )
+                    } else {
+                        format!("{name} · {kind}")
+                    };
+                    ui.text(&summary)
                         .w_fill()
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
@@ -1162,12 +1215,28 @@ pub fn show_plugin_consent_body(
             });
     }
 
-    let items = [
+    let mut items = vec![
         ng::stage2::PLUGIN_DATA.to_string(),
         ng::stage2::PLUGIN_RIGHTS.to_string(),
         ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
         ng::stage2::PLUGIN_ONCE.to_string(),
     ];
+    if info.kind == "media" {
+        items.clear();
+        items.push(ng::stage2::PLUGIN_RIGHTS.to_string());
+        for grant in &info.capabilities {
+            items.push(match grant.as_str() {
+            "network" => ng::stage2::PLUGIN_GRANT_NETWORK.to_string(),
+            "gpu" => ng::stage2::PLUGIN_GRANT_GPU.to_string(),
+            "synthesis" => ng::stage2::PLUGIN_GRANT_SYNTHESIS.to_string(),
+            "post_speech" => ng::stage2::PLUGIN_GRANT_POST_SPEECH.to_string(),
+            "live_voice" => ng::stage2::PLUGIN_GRANT_LIVE_VOICE.to_string(),
+            "window_region" => ng::stage2::PLUGIN_GRANT_WINDOW_REGION.to_string(),
+            "audio_ai" => ng::stage2::PLUGIN_GRANT_AUDIO_AI.to_string(),
+            _ => continue,
+            });
+        }
+    }
     checks.resize(items.len(), false);
     ui.column()
         .w_fill()
@@ -1220,7 +1289,230 @@ pub fn show_plugin_consent_body(
     decision
 }
 
-/// Active first-time confirmation dialog state for a consent-requiring node (`core.talk_ai`, `core.chatbox`, `core.plugin`).
+fn show_plugin_download_consent_body(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    mut stops: Option<&mut TabStops>,
+    offer: &astarot_core::plugin::PluginOffer,
+    replace: Option<&Entry>,
+    checks: &mut Vec<bool>,
+) -> Option<bool> {
+    let mut decision = None;
+
+    let body_max_h = (ui.window_size().1 - 180.0).max(240.0);
+    ui.scroll()
+        .w_fill()
+        .max_h(body_max_h)
+        .gap(theme.spacing.small)
+        .children(|ui| {
+            let (source_tone, source_label) =
+                if offer.source_kind == astarot_core::plugin::OfferSourceKind::OfficialRegistry {
+                    (
+                        ReadoutTone::Info,
+                        ng::stage2::PLUGIN_CONSENT_SOURCE_OFFICIAL.to_string(),
+                    )
+                } else {
+                    (
+                        ReadoutTone::Warning,
+                        ng::stage2::PLUGIN_CONSENT_SOURCE_EXTERNAL.to_string(),
+                    )
+                };
+            status_readout(ui, theme, source_tone, &source_label);
+
+            if let Some(old) = replace {
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Info,
+                    &ng::stage2::PLUGIN_UPDATE_RECONSENT.to_string(),
+                );
+                ui.text(&tr!(
+                    ng::stage2::PLUGIN_CONSENT_VERSION_CHANGE,
+                    old = old.manifest.version.as_str(),
+                    new = offer.version.as_str()
+                ))
+                .w_fill()
+                .text_size(theme.typography.description)
+                .font_weight(FontWeight::SEMIBOLD);
+            }
+
+            if offer.different_package_host {
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Warning,
+                    &ng::stage2::PLUGIN_CONSENT_DIFFERENT_HOST.to_string(),
+                );
+            }
+
+            let (arch_first, arch_rest) = offer
+                .archive_sha256
+                .split_at_checked(32)
+                .unwrap_or((offer.archive_sha256.as_str(), ""));
+            let (prog_first, prog_rest) = offer
+                .program_sha256
+                .split_at_checked(32)
+                .unwrap_or((offer.program_sha256.as_str(), ""));
+            let caps_joined = offer.capabilities.join(", ");
+
+            let mut lines = vec![
+                format!("{} {} · {}", offer.plugin_id, offer.version, offer.license),
+                tr!(ng::stage2::PLUGIN_CONSENT_CATALOG_HOST, host = offer.catalog_host.as_str()).to_string(),
+                tr!(ng::stage2::PLUGIN_CONSENT_PACKAGE_HOST, host = offer.package_host.as_str()).to_string(),
+                tr!(
+                    ng::stage2::PLUGIN_CONSENT_SIZE_LABEL,
+                    archive = offer.archive_bytes,
+                    unpacked = offer.unpacked_bytes
+                )
+                .to_string(),
+                tr!(ng::stage2::PLUGIN_CONSENT_CAPABILITIES, capabilities = caps_joined.as_str()).to_string(),
+                format!("{}   {arch_first}", ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL),
+                arch_rest.to_owned(),
+                format!("SHA-256   {prog_first}"),
+                prog_rest.to_owned(),
+            ];
+            if !offer.publisher.is_empty() {
+                lines.insert(1, offer.publisher.clone());
+            }
+            if !offer.repository.is_empty() {
+                lines.push(offer.repository.clone());
+            }
+            for line in lines {
+                ui.text(&line).w_fill().text_size(theme.typography.description);
+            }
+
+            for tag in &offer.restrictions {
+                status_readout(
+                    ui,
+                    theme,
+                    ReadoutTone::Warning,
+                    &tr!(ng::stage2::PLUGIN_CONSENT_RESTRICTION_WARNING, tag = tag.as_str()).to_string(),
+                );
+            }
+
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
+                .children(|ui| {
+                    ui.text(ng::stage2::PLUGIN_DECLARED_NODES)
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .font_weight(FontWeight::SEMIBOLD);
+                    let transform_label = ng::stage2::PLUGIN_KIND_TEXT_FINAL.to_string();
+                    let sink_label = ng::stage2::PLUGIN_KIND_TEXT_SINK.to_string();
+                    for (idx, node) in offer.nodes.iter().enumerate() {
+                        ui.key(("plugin-download-consent-node", idx), |ui| {
+                            let kind_label = if node.kind == "text.sink" {
+                                &sink_label
+                            } else {
+                                &transform_label
+                            };
+                            ui.text(&format!("{} · {kind_label}", node.name))
+                                .w_fill()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text);
+                        });
+                    }
+                });
+
+            if !offer.files.is_empty() {
+                ui.column()
+                    .w_fill()
+                    .bg(theme.palette.surface)
+                    .rounded(theme.radii.control)
+                    .border(1.0, theme.palette.border)
+                    .p(theme.spacing.small)
+                    .gap(theme.spacing.xsmall)
+                    .children(|ui| {
+                        ui.text(ng::stage2::PLUGIN_BUNDLED_FILES)
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD);
+                        for (idx, file) in offer.files.iter().enumerate() {
+                            ui.key(("plugin-download-consent-file", idx), |ui| {
+                                let short = &file.sha256[..file.sha256.len().min(12)];
+                                ui.text(&format!("{} · {short}…", file.path))
+                                    .w_fill()
+                                    .mono()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text);
+                            });
+                        }
+                    });
+            }
+
+            let mut items = vec![
+                ng::stage2::PLUGIN_DATA.to_string(),
+                ng::stage2::PLUGIN_RIGHTS.to_string(),
+                ng::stage2::PLUGIN_BOTH_SIDES.to_string(),
+                ng::stage2::PLUGIN_ONCE.to_string(),
+                ng::stage2::PLUGIN_CONSENT_CHECK_DOWNLOAD.to_string(),
+            ];
+            if offer.source_kind == astarot_core::plugin::OfferSourceKind::ExternalCatalog {
+                items.push(ng::stage2::PLUGIN_CONSENT_CHECK_EXTERNAL.to_string());
+            }
+            for tag in &offer.restrictions {
+                items.push(tr!(ng::stage2::PLUGIN_CONSENT_CHECK_RESTRICTION, tag = tag.as_str()).to_string());
+            }
+
+            checks.resize(items.len(), false);
+            ui.column()
+                .w_fill()
+                .bg(theme.palette.surface)
+                .rounded(theme.radii.control)
+                .border(1.0, theme.palette.border)
+                .p(theme.spacing.small)
+                .gap(theme.spacing.small)
+                .children(|ui| {
+                    for (i, label) in items.iter().enumerate() {
+                        ui.key(("ng-download-consent-check", i), |ui| {
+                            let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
+                            if let Some(stops) = stops.as_deref_mut() {
+                                stops.add(&resp);
+                            }
+                        });
+                    }
+                });
+
+            status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
+        });
+
+    let all_checked = !checks.is_empty() && checks.iter().all(|c| *c);
+    let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
+    buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+        let cancel = ui
+            .button(ng::stage2::PLUGIN_DENY.to_string())
+            .small()
+            .outline()
+            .response();
+        if let Some(stops) = stops.as_deref_mut() {
+            stops.add(&cancel);
+        }
+        if cancel.clicked() {
+            decision = Some(false);
+        }
+        let confirm = ui
+            .button(ng::stage2::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string())
+            .small()
+            .when(all_checked, |b| b.primary())
+            .when(!all_checked, |b| b.outline())
+            .disabled(!all_checked)
+            .response();
+        if all_checked && let Some(stops) = stops.as_deref_mut() {
+            stops.add(&confirm);
+        }
+        if confirm.clicked() && all_checked {
+            decision = Some(true);
+        }
+    });
+    decision
+}
+
+/// Active first-time confirmation dialog state for a consent-requiring node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingConsent {
     pub plugin: Option<PluginConsent>,
@@ -1309,7 +1601,15 @@ pub fn show_consent_dialog(
                             None => {}
                         }
                     } else {
-                        let (items, note) = if pending.node_kind == "core.talk_ai" {
+                        let (items, note) = if pending.node_kind == "core.avatar_link" {
+                            (
+                                vec![
+                                    ng::stage2::CONSENT_AVATAR_SEND.to_string(),
+                                    ng::stage2::CONSENT_AVATAR_CONTROL.to_string(),
+                                ],
+                                ng::stage2::DESC_AVATAR_LINK.to_string(),
+                            )
+                        } else if pending.node_kind == "core.talk_ai" {
                             (
                                 vec![
                                     ng::stage2::CONSENT_TALK_AI_C1.to_string(),
@@ -1842,6 +2142,20 @@ mod tests {
     }
 
     #[test]
+    fn trimasel_is_searchable_in_outputs_and_accepts_text_only() {
+        for lang in ["en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(lang);
+            let mut dialog = AddNodeDialog::default();
+            dialog.open(AddDialogMode::Palette);
+            dialog.query = "trimasel".into();
+            assert_eq!(dialog.filtered_kinds(), ["core.trimasel"]);
+            assert_eq!(category_for_kind("core.trimasel"), NodeCategory::Output);
+            assert_eq!(display_kind_name("core.trimasel"), "TRIMASEL");
+            assert!(kind_description("core.trimasel").contains("VRChat"));
+        }
+    }
+
+    #[test]
     fn link_release_dialog_filters_to_matching_port_direction_and_type() {
         let mut dialog = AddNodeDialog::default();
         dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
@@ -1862,6 +2176,7 @@ mod tests {
         // Text-only nodes must NOT appear for Audio input Link Release.
         assert!(!kinds.contains(&"core.translate"));
         assert!(!kinds.contains(&"core.chatbox"));
+        assert!(!kinds.contains(&"core.trimasel"));
         assert!(!kinds.contains(&"core.mic"));
     }
 
