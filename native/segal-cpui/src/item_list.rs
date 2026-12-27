@@ -303,7 +303,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
 
     /// Put the middle of the leading marks `x` from the left edge of the rows, in line with what
     /// stands over and under the list. With none a mark starts where the name of a row without
-    /// one does.
+    /// one does. Aligned lists use the switch's own padding at the right edge.
     pub fn align_marks(&mut self, x: Option<f32>) {
         self.mark_center = x;
     }
@@ -428,6 +428,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                     row,
                     active,
                     disabled,
+                    end_padding: if self.mark_center.is_some() { 0. } else { ROW_END },
                     locked: self.locked,
                     busy,
                     keyed: self.keyed.filter(|&(row, _)| row == id).map(|(_, part)| part),
@@ -584,6 +585,7 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
 }
 
 struct RowView<'a, Id, Action> {
+    end_padding: f32,
     context: bool,
     row: ItemRow<'a, Id, Action>,
     active: bool,
@@ -619,7 +621,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
         i: usize,
         count: usize,
     ) -> (cpui::Response, cpui::Response, Option<cpui::Response>) {
-        let Self { row, active, disabled, locked, context, busy, keyed, face } = self;
+        let Self { row, active, disabled, locked, context, busy, keyed, face, end_padding } = self;
         let picked = face.picked;
         let detail = row.detail;
         let reason = row.toggle_disabled_reason.filter(|&text| text != detail);
@@ -659,7 +661,7 @@ impl<Id: Copy, Action: Copy> RowView<'_, Id, Action> {
             .h(height - ROW_GAP)
             .items_center()
             .gap(ROW_CONTROL_GAP * scale)
-            .pr(ROW_END)
+            .pr(end_padding)
             .rounded(theme.radii.control)
             .bg(plain.mix(selected, selection))
             .when(picked && !active, |r| r.bg(theme.palette.surface_elevated))
@@ -802,7 +804,7 @@ fn name_start(s: f32, mark_left: Option<f32>) -> f32 {
 pub fn item_name_room(theme: &SegalTheme, width: f32, mark_center: f32) -> f32 {
     let s = scale(theme);
     let start = name_start(s, Some(mark_left(s, Some(mark_center))));
-    (width - start - ROW_CONTROL_GAP * s - crate::widgets::switch_width(theme) - ROW_END).max(0.)
+    (width - start - ROW_CONTROL_GAP * s - crate::widgets::switch_width(theme)).max(0.)
 }
 
 fn name_width(p: &Painter<'_>, s: f32, start: f32, position: &str) -> f32 {
@@ -1561,7 +1563,7 @@ mod tests {
             }
             let (switches, names) = seen(&ctx);
             let (switch, name) = (switches[1].1, names[1].1);
-            let row = (switch.x1 - name.x0) as f32 + ROW_END;
+            let row = (switch.x1 - name.x0) as f32;
             let room = item_name_room(&theme, row, center);
             let start = name_start(scale, Some(mark_left(scale, Some(center))));
             assert!((name.width() as f32 - start - room).abs() <= 0.5, "at {scale}x: {} and {room}", name.width() as f32 - start);

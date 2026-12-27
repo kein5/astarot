@@ -7,7 +7,7 @@ use crate::drawn_button::drawn_button;
 use segal_cpui::{ItemMark, paint_item_mark};
 
 /// How wide the rail is.
-pub(super) const WIDTH: f32 = 70.;
+pub(super) const WIDTH: f32 = 54.;
 /// The rail's own padding.
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
@@ -506,7 +506,7 @@ pub(super) mod tests {
             let left = row.x0 as f32;
             let (heading, plus, arrow) = (shown.heading(), shown.place(ng::stage2::NEW_WORKFLOW), shown.place(words::FOLD_LIST));
             assert!(heading.x + heading.w <= plus.x && plus.x + plus.w <= arrow.x, "{size:?} {scale}%: {heading:?} {plus:?} {arrow:?}");
-            let column = Column::new(&shown.0.theme, pane_inset(&shown.0.theme));
+            let column = Column::new(&shown.0.theme, super::super::sidebar::LIST_INSET);
             let icons = left + column.center() - super::super::sidebar::icon_side(&shown.0.theme) / 2.;
             assert!((heading.x - icons).abs() <= 1., "{size:?} {scale}%: {heading:?} for {icons}");
             let top = plus.y + 1.;

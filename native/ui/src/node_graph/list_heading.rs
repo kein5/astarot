@@ -3,7 +3,7 @@
 //! workflows stands in its place, with the same "+" and the same menu.
 use super::list_tools::tool_buttons;
 use super::rail::Column;
-use super::sidebar::{HEADING_OVER_NAMES, LIST_GUTTER, TOOLS_GAP, TOOLS_INSET};
+use super::sidebar::{HEADING_OVER_NAMES, TOOLS_GAP, TOOLS_INSET};
 use super::*;
 use cpui::Response;
 use ng::sidebar as words;
@@ -127,8 +127,8 @@ impl NodeGraphViewState {
         let folded = self.sidebar.tools.folded();
         let name = if folded { words::UNFOLD_LIST } else { words::FOLD_LIST }.to_string();
         let hint = format!("{name}\n{}", ng::ROW_ACTIONS);
-        let ((add, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
-            let line = ui.row().w_fill().h(side + 2. * over).my(-over).pl(column.words(t)).pr(TOOLS_INSET - LIST_GUTTER).gap(TOOLS_GAP);
+        let ((add, arrow), row) = ui.row().w_fill().pr(TOOLS_INSET).children(|ui| {
+            let line = ui.row().w_fill().h(side + 2. * over).my(-over).pl(column.words(t)).gap(TOOLS_GAP);
             let line = line.items_center().rounded(t.radii.control).when(!blocked, |line| line.hover(|style| style.bg(t.palette.surface)));
             line.children_with_response(|ui| {
                 // As large as the names under it: its weight makes it a heading.
