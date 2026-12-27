@@ -139,11 +139,15 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let capture = (core.services().transcription.capture)(core.config().environment());
     let microphone = microphone(core, capture.as_ref());
     let local = core.services().audio.local_playback();
-    let (state, lease, destination, epoch) = {
+    let (state, lease, destination, epoch, is_chatgpt_plan) = {
         let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(_)) = (&session.state, &session.talk) else {
+        let Some(state) = &session.state else {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         };
+        let is_chatgpt_plan = session.chatgpt_plan.is_some();
+        if !is_chatgpt_plan && session.talk.is_none() {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        }
         let answers = {
             let state = state.lock().unwrap();
             if state.phase != "ready" || data["session_id"].as_u64() != Some(state.id) {
@@ -205,38 +209,94 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
         {
             return invalid(UiErrorCode::TalkMicrophoneFeedback.as_str());
         }
-        // Another start of this conversation's audio holds it already.
-        let Ok(lease) = core.microphone.claim_for_talk() else {
-            return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
+        // ChatGPT Plan uses existing mic ASR finals instead of claiming exclusive raw capture.
+        let lease = if is_chatgpt_plan {
+            None
+        } else {
+            // Another start of this conversation's audio holds it already.
+            let Ok(lease) = core.microphone.claim_for_talk() else {
+                return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
+            };
+            Some(lease)
         };
-        (Arc::clone(state), lease, destination, epoch)
+        (Arc::clone(state), lease, destination, epoch, is_chatgpt_plan)
     };
-    // The recognition gives the microphone up: the selected microphone's recorder and any
-    // realtime session. A recognition start in flight sees the claim where it would place what it
-    // started; this stop comes after it otherwise. Dropping the lease on a refusal lets the
-    // microphone go.
-    let mut lease = Some(lease);
-    let handover = core.pause_planned_mic(&mut lease);
-    if handover.is_none() {
-        core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
-        core.stop_realtime_for_recorder(Source::Mic);
-    }
-    if !core.drain_realtime(Source::Mic) {
-        if handover.is_some() {
-            core.cancel_mic_return();
+    let (lease, handover) = if is_chatgpt_plan {
+        (None, None)
+    } else {
+        // The recognition gives the microphone up: the selected microphone's recorder and any
+        // realtime session. A recognition start in flight sees the claim where it would place what it
+        // started; this stop comes after it otherwise. Dropping the lease on a refusal lets the
+        // microphone go.
+        let mut lease = lease;
+        let handover = core.pause_planned_mic(&mut lease);
+        if handover.is_none() {
+            core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
+            core.stop_realtime_for_recorder(Source::Mic);
         }
-        return Reply::conflict(super::super::microphone::IN_USE.as_str());
-    }
-    core.run(200, "/set/disable/transcription_send", json!(false));
+        if !core.drain_realtime(Source::Mic) {
+            if handover.is_some() {
+                core.cancel_mic_return();
+            }
+            return Reply::conflict(super::super::microphone::IN_USE.as_str());
+        }
+        core.run(200, "/set/disable/transcription_send", json!(false));
+        (lease, handover)
+    };
 
     let session = core.talk_ai.lock().unwrap();
     // The conversation may have ended, or another taken its place, while the recognition stopped.
-    let (Some(current), Some(talk)) = (&session.state, &session.talk) else {
+    let Some(current) = &session.state else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     if core.shutdown_requested() || !Arc::ptr_eq(current, &state) || epoch.is_some_and(|e| core.delivery_epoch() != e) {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
+    if is_chatgpt_plan {
+        let Some(handle) = &session.chatgpt_plan else {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        };
+        let (output, chunks) = mpsc::sync_channel(64);
+        let cues = Arc::clone(&state.lock().unwrap().cues);
+        let audio = Arc::new(Audio {
+            stopped: AtomicBool::new(false),
+            sending: AtomicBool::new(true),
+            review: None,
+            planned_return: false,
+            shares_output: destination.iter().any(|d| matches!(d, Destination::Virtual(_, _))),
+            epoch,
+            overrun: AtomicBool::new(false),
+            playback: Mutex::default(),
+            output,
+            cues,
+        });
+        {
+            let mut state = state.lock().unwrap();
+            if state.phase != "ready" {
+                return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+            }
+            state.audio = Some(Arc::clone(&audio));
+        }
+        let (handle_ref, core_ref) = (Arc::downgrade(handle), Arc::downgrade(core));
+        let worker_state = Arc::clone(&state);
+        let worker = std::thread::Builder::new().name("talk-ai-audio-playback".into()).spawn(move || {
+            let result = run_playback_only(&core_ref, &audio, destination, chunks);
+            if let Err(code) = result {
+                fail(&worker_state, code);
+                if let Some(handle) = handle_ref.upgrade() {
+                    handle.cancel();
+                }
+            }
+        });
+        if worker.is_err() {
+            fail(&state, UiErrorCode::TalkAudioWorker.as_str());
+            handle.cancel();
+        }
+        return ok(session.status());
+    }
+    let Some(talk) = &session.talk else {
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+    };
     let (output, chunks) = mpsc::sync_channel(64);
     let cues = Arc::clone(&state.lock().unwrap().cues);
     let audio = Arc::new(Audio {
@@ -288,10 +348,30 @@ fn fail(state: &Mutex<State>, code: &'static str) {
 
 pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
     let session = core.talk_ai.lock().unwrap();
-    let (Some(state), Some(talk)) = (&session.state, &session.talk) else {
+    let Some(state) = &session.state else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let state = state.lock().unwrap();
+    if data["session_id"].as_u64() != Some(state.id) {
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+    }
+    if let Some(handle) = &session.chatgpt_plan {
+        if state.phase != "ready" {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        }
+        if end_turn {
+            return invalid(UiErrorCode::TalkAutomaticTurns.as_str());
+        }
+        if let Some(audio) = &state.audio {
+            audio.interrupt();
+        }
+        handle.interrupt();
+        state.cues.hear(super::avatar_cues::Happening::Stopped);
+        return ok(true);
+    }
+    let Some(talk) = &session.talk else {
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+    };
     let Some(audio) = state
         .audio
         .as_ref()
@@ -299,9 +379,6 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
     else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
-    if data["session_id"].as_u64() != Some(state.id) {
-        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-    }
     if end_turn {
         if !state.local {
             return invalid(UiErrorCode::TalkAutomaticTurns.as_str());
@@ -446,6 +523,20 @@ fn hears_the_answer(microphone: &Target, destination: &Destination) -> bool {
         Target::App(app) => (app.executable.as_str(), None),
     };
     node.is_some_and(astarot_audio_routing::graph::is_own_name) || astarot_audio_routing::naming::carries_own_voice(name, output)
+}
+
+fn run_playback_only(
+    core: &Weak<Core>,
+    audio: &Arc<Audio>,
+    destination: Vec<Destination>,
+    chunks: mpsc::Receiver<Chunk>,
+) -> Result<(), &'static str> {
+    let mut output = None;
+    let mic_fault = AtomicBool::new(false);
+    let result = play(core, &Weak::new(), audio, destination, &chunks, &mic_fault, &mut output);
+    audio.stop();
+    drop(output);
+    result
 }
 
 fn run(

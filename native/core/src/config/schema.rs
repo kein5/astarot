@@ -1186,10 +1186,14 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
         key("TALK_AI_SCREEN_DETAIL", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("auto" | "low" | "high")))),
-        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini")))),
+        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini" | "chatgpt_plan")))),
         // Talk AI's model for Gemini Live, its voice and its instructions (#1504): empty is the
         // service's own (none for the model, which a start then asks for).
         key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
+        // Explicit user consent for using Sign in with ChatGPT (ChatGPT Plan) with Talk AI.
+        key("TALK_AI_CHATGPT_PLAN_CONSENT", b()),
+        // Optional Talk AI model override for ChatGPT Plan; empty falls back to the signed-in account's selected/first model.
+        key("TALK_AI_CHATGPT_PLAN_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
         key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_voice))),
         key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_local_url))),
@@ -1538,6 +1542,8 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("TALK_AI_LOCAL_URL", json!("ws://127.0.0.1:8000/v1/realtime")),
         ("TALK_AI_LOCAL_VISION", json!(false)),
         ("TALK_AI_GEMINI_MODEL", json!("")),
+        ("TALK_AI_CHATGPT_PLAN_CONSENT", json!(false)),
+        ("TALK_AI_CHATGPT_PLAN_MODEL", json!("")),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),
         ("TALK_AI_PROXY_NAMES", json!([])),

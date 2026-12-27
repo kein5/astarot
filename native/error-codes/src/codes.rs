@@ -530,6 +530,10 @@ codes! {
     /// The conversation takes turns by itself: a turn cannot be ended by hand.
     TalkAutomaticTurns = "talk_automatic_turns" => refusal(BadRequest),
     TalkScreenSourceInvalid = "talk_screen_source_invalid" => refusal(BadRequest),
+    /// ChatGPT Plan sends at most one screen image per explicit user action.
+    TalkScreenSingleShotOnly = "talk_screen_single_shot_only" => refusal(BadRequest),
+    /// A Talk AI text turn is empty or exceeds the length limit.
+    TalkTurnInvalid = "talk_turn_invalid" => refusal(BadRequest),
     /// The proxy conversation's consent, for its destination and the virtual microphone.
     TalkProxyConsentRequired = "talk_proxy_consent_required" => refusal(BadRequest),
     /// The experimental feature is off, or the run ends.
@@ -538,6 +542,16 @@ codes! {
     TalkNotReady = "talk_not_ready" => refusal(Conflict),
     TalkModelRequired = "talk_model_required" => refusal(Conflict),
     TalkKeyRequired = "talk_key_required" => refusal(Conflict),
+    /// Sign in with ChatGPT is required before starting a ChatGPT Plan conversation.
+    TalkChatgptPlanAuthRequired = "talk_chatgpt_plan_auth_required" => refusal(Conflict),
+    /// The signed-in ChatGPT account did not grant direct plan usage (`chatgpt.tokens.use.direct`).
+    TalkChatgptPlanScopeMissing = "talk_chatgpt_plan_scope_missing" => refusal(Conflict),
+    /// ChatGPT Plan usage limit reached (HTTP 429 or quota error); stopped without paid fallback.
+    TalkChatgptPlanRateLimited = "talk_chatgpt_plan_rate_limited" => refusal(Conflict),
+    /// ChatGPT Plan is temporarily unavailable (HTTP 503); credentials are preserved.
+    TalkChatgptPlanUnavailable = "talk_chatgpt_plan_unavailable" => refusal(Conflict),
+    /// Another Talk AI turn is still in progress.
+    TalkTurnBusy = "talk_turn_busy" => refusal(Conflict),
     /// The secret store could not be read now: the key may well be there.
     TalkCredentialUnavailable = "talk_credential_unavailable" => refusal(Conflict),
     TalkAudioAlreadyRunning = "talk_audio_already_running" => refusal(Conflict),
