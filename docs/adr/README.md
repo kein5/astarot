@@ -158,6 +158,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-032: Generalize text graph execution and expand final-text plugin placement up to before speech](adr-032-graph-text-execution-and-plugin-placement.md) — Text plugin routes run from graph topology rather than single-hop projections, expanding placement in four tiers up to before speech synthesis with a 4-stage / 6-second chain limit shown on the Resources screen.
 
+[ADR-034: Unlock resident plugins, receiver-side input nodes, event ports and safe UI actions under capability-based registration consent](adr-034-resident-plugins-inputs-events-and-actions.md) — Adds an opt-in resident stdio protocol alongside v1/v2 one-shot plugins, unlocks receiver-side text input nodes with multi-layer input contamination prevention, activates `Event` ports, enforces capability-based registration consent in UI and core, and exposes bounded safe actions to Control Panel, System Tray and VR overlay menus (Issue #2793).
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -230,6 +232,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [031](adr-031-irodori-cpu-tts-runtime-exception.md) | Add irodori-cpu as a Linux-only TTS runtime driven over its worker protocol (an exception to ADR-012) | 2026-12-26 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [032](adr-032-graph-text-execution-and-plugin-placement.md) | Generalize text graph execution and expand final-text plugin placement up to before speech | 2026-12-25 | 採用 | 一部 | 有効 | Rust の中核 |
 | [033](adr-033-llm-harness-translation.md) | Use Sign in with ChatGPT for direct subscription translation and isolate external CLI translation as an experimental opt-in provider | 2026-12-26 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [034](adr-034-resident-plugins-inputs-events-and-actions.md) | Unlock resident plugins, receiver-side input nodes, event ports and safe UI actions under capability-based registration consent | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -381,6 +384,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-031: irodori-cpu を worker プロトコル駆動の Linux 専用読み上げランタイムとして導入する（ADR-012 の例外）](adr-031-irodori-cpu-tts-runtime-exception.md) — Linux で Irodori-TTS v5 モデルを CPU で動かす専用ノードとして `irodori-cpu` を `worker` パイプ駆動で組み込み、`fast-24k` を同意付きのモデルカタログで管理します。
 
 [ADR-032: テキストのグラフ実行を一般化し確定文プラグインの配置先を読み上げ前まで拡大する](adr-032-graph-text-execution-and-plugin-placement.md) — 単一段の射影をやめてグラフのトポロジーに沿ってテキストプラグインを実行し、出力専用シンク・字幕前・翻訳前後・読み上げ前の4段階へ配置先を広げ、4段・6秒の直列上限をリソース画面へ表示します。
+
+[ADR-034: 能力別の登録時同意のもとで常駐プラグイン・受信側扱いの入力ノード・イベントポート・安全な画面アクションを解禁する](adr-034-resident-plugins-inputs-events-and-actions.md) — 既存の v1・v2 単発プラグインとの互換を保ったままオプトインの常駐プロトコルを導入し、多層汚染防止付きの受信側入力ノード、`Event` ポート、UI・中核双方での能力別登録同意、コントロールパネル・システムトレイ・VR オーバーレイメニュー向けの安全な宣言アクション（Issue #2793）を定めます。
 
 ## 配置の移行（2026-11-18）
 
