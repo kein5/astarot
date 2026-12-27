@@ -1,0 +1,30 @@
+[package]
+name = "astarot-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+description = "SDK for authoring ASTAROT protocol 2 final-text and output-sink plugins in Rust"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+astarot-core = { path = "../core" }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+
+# Build the official Rust samples from docs/internals/plugin-templates/ as test fixtures so
+# integration tests verify them end-to-end from `.astarot-plugin` packaging through Core execution.
+[[bin]]
+name = "sample-rust-prefix"
+path = "../../docs/internals/plugin-templates/rust-prefix/src/main.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sample-rust-multi-tools"
+path = "../../docs/internals/plugin-templates/rust-multi-tools/src/main.rs"
+test = false
+doc = false

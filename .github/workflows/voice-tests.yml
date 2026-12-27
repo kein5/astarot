@@ -189,6 +189,7 @@ jobs:
       # The error codes the crates answer and report with, and the causes they log (#1350).
       - run: cargo test --locked --manifest-path native/error-codes/Cargo.toml
       - run: cargo test --locked --manifest-path native/graph-cli/Cargo.toml
+      - run: cargo test --locked --manifest-path native/plugin-sdk/Cargo.toml
       # The reviewed models the downloads offer and chat reading reads (#1349).
       - run: cargo test --locked --manifest-path native/model-catalog/Cargo.toml
       - run: cargo test --locked --manifest-path native/vr-overlay/Cargo.toml

@@ -569,6 +569,46 @@ pub fn requires_consent_kind(kind: &str) -> bool {
     matches!(kind, "core.talk_ai" | "core.chatbox" | "core.plugin")
 }
 
+/// Input and output port specifications for a `core.plugin` node given its `settings.pluginRole`.
+pub fn ports_for_plugin_role(role: Option<&str>) -> (&'static [PortSpec], &'static [PortSpec]) {
+    const EMPTY: &[PortSpec] = &[];
+    const TEXT_IN_SINGLE: &[PortSpec] = &[PortSpec::single("text", PortKind::Text)];
+    const TEXT_OUT: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
+    const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
+    const EVENT_OUT: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
+
+    match role {
+        None | Some("transform") => (TEXT_IN_SINGLE, TEXT_OUT),
+        Some("sink") => (TEXT_IN_SINGLE, EMPTY),
+        Some("input") => (EMPTY, TEXT_OUT),
+        Some("event_source") => (EMPTY, EVENT_OUT),
+        Some("event_sink") => (EVENT_IN_MULTI, EMPTY),
+        Some(_) => (EMPTY, EMPTY),
+    }
+}
+
+/// Input and output port specifications for a concrete [`GraphNode`], accounting for
+/// `core.plugin` role metadata (`settings.pluginRole`).
+pub fn ports_for_node(node: &GraphNode) -> (&'static [PortSpec], &'static [PortSpec]) {
+    if node.kind == "core.plugin" {
+        ports_for_plugin_role(node.settings.get("pluginRole").and_then(Value::as_str))
+    } else {
+        ports_for_kind(&node.kind)
+    }
+}
+
+/// Whether `node` is an active receiver-side `text.input` plugin node (`pluginRole == "input"`).
+pub fn is_plugin_input_node(node: &GraphNode) -> bool {
+    node.kind == "core.plugin"
+        && node.settings.get("pluginRole").and_then(Value::as_str) == Some("input")
+}
+
+/// Whether `node` is a private / incoming source whose data must never reach public VRChat outputs
+/// (`core.speaker`, `core.ocr`, or a receiver-side `text.input` plugin node; ADR-022 / ADR-034).
+pub fn is_private_source_node(node: &GraphNode) -> bool {
+    is_private_source_kind(&node.kind) || is_plugin_input_node(node)
+}
+
 /// Private / incoming sources whose data must never be routed without authorization into public outputs.
 pub fn is_private_source_kind(kind: &str) -> bool {
     matches!(kind, "core.speaker" | "core.ocr")
@@ -1109,8 +1149,8 @@ impl FreeGraph {
             .find(|n| n.id == to_node)
             .ok_or_else(|| GraphEditError::MissingNode(to_node.to_owned()))?;
 
-        let (_, out_ports) = ports_for_kind(&src.kind);
-        let (in_ports, _) = ports_for_kind(&dst.kind);
+        let (_, out_ports) = ports_for_node(src);
+        let (in_ports, _) = ports_for_node(dst);
         let out_spec = out_ports
             .iter()
             .find(|p| p.id == from_port)
@@ -1405,7 +1445,7 @@ impl FreeGraph {
                     .nodes
                     .iter()
                     .find(|n| n.id == dst_node)
-                    .and_then(|n| ports_for_kind(&n.kind).0.iter().find(|p| p.id == dst_port))
+                    .and_then(|n| ports_for_node(n).0.iter().find(|p| p.id == dst_port))
                     .map_or(PortCardinality::Single, |p| p.cardinality);
                 if dst_cardinality == PortCardinality::Single && grouped_inputs.len() > 1 {
                     return Err(GraphEditError::SpliceAmbiguousInputs);
@@ -1452,7 +1492,7 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
-        let (in_ports, _) = ports_for_kind(&node.kind);
+        let (in_ports, _) = ports_for_node(node);
         if in_ports.is_empty() {
             return false;
         }
@@ -1965,11 +2005,13 @@ impl FreeGraph {
         self.bfs_reaches(start_id, target_id, |_| true, |id| id != excluded_id)
     }
 
-    /// Detects any directed path from a private/incoming source (`core.speaker`, `core.ocr`)
-    /// to a public VRChat output (`core.chatbox`, `core.output`).
+    /// Detects any directed path from a private/incoming source (`core.speaker`, `core.ocr`, or a
+    /// receiver-side `text.input` plugin node) to a public VRChat output (`core.chatbox`,
+    /// `core.output`, and speech synthesis `core.tts.*` for plugin inputs; ADR-022 / ADR-034).
     pub fn find_private_to_public_path(&self) -> Option<(String, String)> {
         let by_id: HashMap<&str, &GraphNode> = self.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        for src in self.nodes.iter().filter(|n| is_private_source_kind(&n.kind)) {
+        for src in self.nodes.iter().filter(|n| is_private_source_node(n)) {
+            let blocks_speech = is_plugin_input_node(src);
             let mut visited = BTreeSet::new();
             let mut queue = VecDeque::new();
             visited.insert(src.id.as_str());
@@ -1979,7 +2021,8 @@ impl FreeGraph {
                     if e.from[0] == cur {
                         let next = e.to[0].as_str();
                         if let Some(dst) = by_id.get(next)
-                            && is_public_sink_kind(&dst.kind)
+                            && (is_public_sink_kind(&dst.kind)
+                                || (blocks_speech && runtimes::is_speech(&dst.kind)))
                         {
                             return Some((src.kind.clone(), dst.kind.clone()));
                         }
@@ -2153,8 +2196,8 @@ impl FreeGraph {
             let to_node = by_id
                 .get(edge.to[0].as_str())
                 .ok_or_else(|| GraphValidationError::Invalid("edge references missing target node".into()))?;
-            let (_, out_ports) = ports_for_kind(&from_node.kind);
-            let (in_ports, _) = ports_for_kind(&to_node.kind);
+            let (_, out_ports) = ports_for_node(from_node);
+            let (in_ports, _) = ports_for_node(to_node);
             let from_port = out_ports
                 .iter()
                 .find(|p| p.id == edge.from[1])
@@ -3109,5 +3152,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stage4_plugin_role_ports_event_wiring_and_input_isolation() {
+        let mut g = FreeGraph::default();
+        let p_in = g.add_node("core.plugin", [0, 0]).unwrap();
+        g.nodes.iter_mut().find(|n| n.id == p_in).unwrap()
+            .settings.insert("pluginRole".into(), json!("input"));
+        let cap = g.add_node("core.caption", [320, 0]).unwrap();
+        let chatbox = g.add_node("core.chatbox", [320, 140]).unwrap();
+        let tts = g.add_node("core.tts.speechcpp", [320, 280]).unwrap();
+        let tx = g.add_node("core.translate", [160, 140]).unwrap();
+
+        // text.input has only a text output port (no input port).
+        let (in_p, out_p) = ports_for_node(g.nodes.iter().find(|n| n.id == p_in).unwrap());
+        assert!(in_p.is_empty());
+        assert_eq!(out_p.len(), 1);
+        assert_eq!(out_p[0].kind, PortKind::Text);
+
+        // Local caption output is allowed.
+        assert_eq!(g.connect_ports(&p_in, "text", &cap, "text"), Ok(ConnectOutcome::Added));
+
+        // Direct or translated paths to chatbox or speech synthesis are refused (Decision 9).
+        assert!(matches!(
+            g.connect_ports(&p_in, "text", &chatbox, "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert!(matches!(
+            g.connect_ports(&p_in, "text", &tts, "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert_eq!(g.connect_ports(&p_in, "text", &tx, "text"), Ok(ConnectOutcome::Added));
+        assert!(matches!(
+            g.connect_ports(&tx, "text", &chatbox, "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+        assert!(matches!(
+            g.connect_ports(&tx, "text", &tts, "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+
+        // Event ports wire event_source -> event_sink and reject text cross-wiring.
+        let ev_src = g.add_node("core.plugin", [0, 420]).unwrap();
+        g.nodes.iter_mut().find(|n| n.id == ev_src).unwrap()
+            .settings.insert("pluginRole".into(), json!("event_source"));
+        let ev_sink = g.add_node("core.plugin", [320, 420]).unwrap();
+        g.nodes.iter_mut().find(|n| n.id == ev_sink).unwrap()
+            .settings.insert("pluginRole".into(), json!("event_sink"));
+        assert_eq!(g.connect_ports(&ev_src, "event", &ev_sink, "event"), Ok(ConnectOutcome::Added));
+        assert!(matches!(
+            g.connect_ports(&ev_src, "event", &cap, "text"),
+            Err(GraphEditError::IncompatiblePortTypes { from: PortKind::Event, to: PortKind::Text })
+        ));
+        assert!(g.validate().is_ok());
     }
 }

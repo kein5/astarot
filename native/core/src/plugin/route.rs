@@ -14,8 +14,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Structural role of a resolved plugin node in the workflow graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PluginNodeRole {
+    Transform,
+    Sink,
+    Input,
+    EventSource,
+    EventSink,
+}
+
 /// Virtual sink kind representing an output-only `text.sink` plugin node.
 pub(crate) const PLUGIN_SINK_KIND: &str = "core.plugin.sink";
+/// Virtual sink kind representing an `event.sink` plugin node.
+pub(crate) const PLUGIN_EVENT_SINK_KIND: &str = "core.plugin.event_sink";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RouteDestination {
@@ -33,7 +45,8 @@ pub(crate) struct Route {
     entry: Entry,
     declared_node: Option<String>,
     params: Option<BTreeMap<String, Value>>,
-    is_sink: bool,
+    role: PluginNodeRole,
+    subscribed_events: Vec<String>,
     source: &'static str,
     destinations: Vec<RouteDestination>,
     upstream_path: Vec<String>,
@@ -52,19 +65,29 @@ fn is_file_sink(kind: &str) -> bool {
     )
 }
 
-fn is_plugin_sink_node(g: &FreeGraph, node: &GraphNode) -> bool {
-    if let Some(entry) = g.programs.get(&node.id) {
-        return node
+fn plugin_node_role_in_graph(g: &FreeGraph, node: &GraphNode) -> PluginNodeRole {
+    if let Some(entry) = g.programs.get(&node.id)
+        && let Some(decl) = node
             .settings
             .get("pluginNodeId")
             .and_then(Value::as_str)
             .and_then(|nid| entry.manifest.declared_node(nid))
-            .is_some_and(|decl| decl.is_sink());
+    {
+        return match decl.kind.as_str() {
+            "text.sink" => PluginNodeRole::Sink,
+            "text.input" => PluginNodeRole::Input,
+            "event.source" => PluginNodeRole::EventSource,
+            "event.sink" => PluginNodeRole::EventSink,
+            _ => PluginNodeRole::Transform,
+        };
     }
-    node.settings
-        .get("pluginRole")
-        .and_then(Value::as_str)
-        == Some("sink")
+    match node.settings.get("pluginRole").and_then(Value::as_str) {
+        Some("sink") => PluginNodeRole::Sink,
+        Some("input") => PluginNodeRole::Input,
+        Some("event_source") => PluginNodeRole::EventSource,
+        Some("event_sink") => PluginNodeRole::EventSink,
+        _ => PluginNodeRole::Transform,
+    }
 }
 
 impl Route {
@@ -77,8 +100,39 @@ impl Route {
     pub(crate) fn params(&self) -> Option<&BTreeMap<String, Value>> {
         self.params.as_ref()
     }
+    #[allow(dead_code)]
+    pub(crate) fn role(&self) -> PluginNodeRole {
+        self.role
+    }
     pub(crate) fn is_sink(&self) -> bool {
-        self.is_sink
+        self.role == PluginNodeRole::Sink
+    }
+    #[allow(dead_code)]
+    pub(crate) fn is_input(&self) -> bool {
+        self.role == PluginNodeRole::Input
+    }
+    #[allow(dead_code)]
+    pub(crate) fn is_event_source(&self) -> bool {
+        self.role == PluginNodeRole::EventSource
+    }
+    #[allow(dead_code)]
+    pub(crate) fn is_event_sink(&self) -> bool {
+        self.role == PluginNodeRole::EventSink
+    }
+    pub(crate) fn is_resident(&self) -> bool {
+        self.entry.manifest.is_resident()
+    }
+    #[allow(dead_code)]
+    pub(crate) fn subscribed_events(&self) -> &[String] {
+        &self.subscribed_events
+    }
+    #[allow(dead_code)]
+    pub(crate) fn event_targets(&self) -> Vec<String> {
+        self.destinations
+            .iter()
+            .filter(|d| d.sink == PLUGIN_EVENT_SINK_KIND)
+            .map(|d| d.target.clone())
+            .collect()
     }
     /// Whether `self` and `other` have identical connections, destinations and program copy.
     /// Parameter value edits do not count as rewiring.
@@ -86,7 +140,8 @@ impl Route {
         self.node == other.node
             && self.entry == other.entry
             && self.declared_node == other.declared_node
-            && self.is_sink == other.is_sink
+            && self.role == other.role
+            && self.subscribed_events == other.subscribed_events
             && self.source == other.source
             && self.destinations == other.destinations
             && self.upstream_path == other.upstream_path
@@ -126,9 +181,10 @@ impl Route {
             && ((self.receives() && other.reaches_public())
                 || (self.reaches_public() && other.receives()))
     }
-    /// Whether its text is what the user hears or reads on the screen.
+    /// Whether its text or events come from external / receiving sources (`speaker`, `ocr`,
+    /// `plugin_input`, `plugin_event`).
     fn receives(&self) -> bool {
-        matches!(self.source, "speaker" | "ocr")
+        matches!(self.source, "speaker" | "ocr" | "plugin_input" | "plugin_event")
     }
     pub(crate) fn node(&self) -> &str {
         &self.node
@@ -238,11 +294,19 @@ impl Route {
                         .get("pluginId")
                         .and_then(Value::as_str)
                         .is_some();
-                    if !bound {
+                    let target_role = plugin_node_role_in_graph(g, target);
+                    if !bound
+                        || matches!(
+                            target_role,
+                            PluginNodeRole::Input
+                                | PluginNodeRole::EventSource
+                                | PluginNodeRole::EventSink
+                        )
+                    {
                         Err(Refusal::Output)
                     } else {
                         downstream_plugins.push(target.id.clone());
-                        let r = if is_plugin_sink_node(g, target) {
+                        let r = if target_role == PluginNodeRole::Sink {
                             if g.edges.iter().any(|e| e.from[0] == target.id) {
                                 Err(Refusal::Output)
                             } else {
@@ -300,14 +364,15 @@ impl Route {
         {
             return Err(Refusal::Program);
         }
-        let (declared_node, resolved_params, is_sink) = match entry.manifest.protocol {
+        let (declared_node, resolved_params, role, subscribed_events) = match entry.manifest.protocol
+        {
             1 => {
                 if plugin.settings.contains_key("pluginNodeId") {
                     return Err(Refusal::Program);
                 }
-                (None, None, false)
+                (None, None, PluginNodeRole::Transform, Vec::new())
             }
-            2 => {
+            2 | 3 => {
                 let node_id = plugin
                     .settings
                     .get("pluginNodeId")
@@ -317,6 +382,34 @@ impl Route {
                     .manifest
                     .declared_node(node_id)
                     .ok_or(Refusal::Program)?;
+                let role = match decl.kind.as_str() {
+                    "text.sink" => PluginNodeRole::Sink,
+                    "text.input" => {
+                        if !entry.manifest.is_resident()
+                            || !entry.manifest.has_capability(super::PluginCapability::Input)
+                        {
+                            return Err(Refusal::Capability);
+                        }
+                        PluginNodeRole::Input
+                    }
+                    "event.source" => {
+                        if !entry.manifest.is_resident()
+                            || !entry.manifest.has_capability(super::PluginCapability::Event)
+                        {
+                            return Err(Refusal::Capability);
+                        }
+                        PluginNodeRole::EventSource
+                    }
+                    "event.sink" => {
+                        if !entry.manifest.is_resident()
+                            || !entry.manifest.has_capability(super::PluginCapability::Event)
+                        {
+                            return Err(Refusal::Capability);
+                        }
+                        PluginNodeRole::EventSink
+                    }
+                    _ => PluginNodeRole::Transform,
+                };
                 let resolved = if decl.params.is_empty() {
                     None
                 } else {
@@ -325,13 +418,125 @@ impl Route {
                         plugin.settings.get("pluginParams"),
                     ))
                 };
-                (Some(node_id.to_owned()), resolved, decl.is_sink())
+                (Some(node_id.to_owned()), resolved, role, decl.events.clone())
             }
             _ => return Err(Refusal::Program),
         };
 
+        // Handle Stage 4 event roles directly: they use `PortKind::Event` wires and/or core event
+        // subscriptions, never text paths.
+        if role == PluginNodeRole::EventSource {
+            if g.edges.iter().any(|e| e.to[0] == id) {
+                return Err(Refusal::Input);
+            }
+            let out_edges: Vec<_> = g.edges.iter().filter(|e| e.from[0] == id).collect();
+            if out_edges.is_empty() {
+                return Err(Refusal::NoOutput);
+            }
+            let mut destinations = Vec::new();
+            let mut saw_off = false;
+            for edge in out_edges {
+                if !edge.is_enabled() {
+                    saw_off = true;
+                    continue;
+                }
+                if edge.from[1] != "event" || edge.to[1] != "event" {
+                    return Err(Refusal::Output);
+                }
+                let target = node(&edge.to[0]).ok_or(Refusal::NoOutput)?;
+                if target.kind != "core.plugin"
+                    || plugin_node_role_in_graph(g, target) != PluginNodeRole::EventSink
+                {
+                    return Err(Refusal::Output);
+                }
+                destinations.push(RouteDestination {
+                    target: target.id.clone(),
+                    sink: PLUGIN_EVENT_SINK_KIND.to_owned(),
+                    entering_node: id.to_owned(),
+                    reaches_public: false,
+                    via_translate: false,
+                    downstream_plugins: Vec::new(),
+                });
+            }
+            if destinations.is_empty() && saw_off {
+                return Err(Refusal::Off);
+            }
+            destinations.sort();
+            destinations.dedup();
+            return Ok(Self {
+                node: id.into(),
+                entry: entry.clone(),
+                declared_node,
+                params: resolved_params,
+                role,
+                subscribed_events,
+                source: "plugin_event",
+                destinations,
+                upstream_path: Vec::new(),
+                upstream_plugins: Vec::new(),
+                stage_upstream_plugins: Vec::new(),
+                after_translate: false,
+                feeds_translate: false,
+                max_chain_depth: 1,
+            });
+        }
+
+        if role == PluginNodeRole::EventSink {
+            if g.edges.iter().any(|e| e.from[0] == id) {
+                return Err(Refusal::Output);
+            }
+            let in_edges: Vec<_> = g.edges.iter().filter(|e| e.to[0] == id).collect();
+            let mut enabled_sources = 0usize;
+            for edge in &in_edges {
+                if edge.from[1] != "event" || edge.to[1] != "event" {
+                    return Err(Refusal::Input);
+                }
+                let src = node(&edge.from[0]).ok_or(Refusal::NoInput)?;
+                if src.kind != "core.plugin"
+                    || plugin_node_role_in_graph(g, src) != PluginNodeRole::EventSource
+                {
+                    return Err(Refusal::Input);
+                }
+                if edge.is_enabled() {
+                    enabled_sources += 1;
+                }
+            }
+            if enabled_sources == 0 && subscribed_events.is_empty() {
+                return Err(if in_edges.is_empty() {
+                    Refusal::NoInput
+                } else {
+                    Refusal::Off
+                });
+            }
+            return Ok(Self {
+                node: id.into(),
+                entry: entry.clone(),
+                declared_node,
+                params: resolved_params,
+                role,
+                subscribed_events,
+                source: "plugin_event",
+                destinations: vec![RouteDestination {
+                    target: id.to_owned(),
+                    sink: PLUGIN_EVENT_SINK_KIND.to_owned(),
+                    entering_node: id.to_owned(),
+                    reaches_public: false,
+                    via_translate: false,
+                    downstream_plugins: Vec::new(),
+                }],
+                upstream_path: Vec::new(),
+                upstream_plugins: Vec::new(),
+                stage_upstream_plugins: Vec::new(),
+                after_translate: false,
+                feeds_translate: false,
+                max_chain_depth: 1,
+            });
+        }
+
         // Resolve downstream destinations first so upstream validation knows
         // whether any destination is public or non-file.
+        let is_sink = role == PluginNodeRole::Sink;
+        let is_input = role == PluginNodeRole::Input;
         let mut destinations = Vec::new();
         if is_sink {
             if g.edges.iter().any(|e| e.from[0] == id) {
@@ -373,6 +578,41 @@ impl Route {
         let reaches_speech = destinations.iter().any(|d| runtimes::is_speech(&d.sink));
         let blocks_received = reaches_public || reaches_speech;
 
+        if is_input {
+            if g.edges.iter().any(|e| e.to[0] == id) {
+                return Err(Refusal::Input);
+            }
+            // Decision 9 (ADR-034): active text input nodes are treated as receiver-side by
+            // default and may never reach VRChat chatbox, speech synthesis or the virtual mic.
+            if blocks_received {
+                return Err(Refusal::Received);
+            }
+            let mut max_chain_depth = 0usize;
+            for dest in &destinations {
+                let depth = 1 + dest.downstream_plugins.len();
+                if depth > MAX_SERIAL_STAGES {
+                    return Err(Refusal::ChainLimit);
+                }
+                max_chain_depth = max_chain_depth.max(depth);
+            }
+            return Ok(Self {
+                node: id.into(),
+                entry: entry.clone(),
+                declared_node,
+                params: resolved_params,
+                role,
+                subscribed_events,
+                source: "plugin_input",
+                destinations,
+                upstream_path: Vec::new(),
+                upstream_plugins: Vec::new(),
+                stage_upstream_plugins: Vec::new(),
+                after_translate: false,
+                feeds_translate,
+                max_chain_depth,
+            });
+        }
+
         // Walk upstream to find the single source and any upstream plugins.
         let mut upstream_path = Vec::new();
         let mut upstream_plugins = Vec::new();
@@ -409,8 +649,22 @@ impl Route {
                         .get("pluginId")
                         .and_then(Value::as_str)
                         .is_some();
-                    if !bound || is_plugin_sink_node(g, prev) {
+                    let prev_role = plugin_node_role_in_graph(g, prev);
+                    if !bound
+                        || matches!(
+                            prev_role,
+                            PluginNodeRole::Sink
+                                | PluginNodeRole::EventSource
+                                | PluginNodeRole::EventSink
+                        )
+                    {
                         return Err(Refusal::Input);
+                    }
+                    if prev_role == PluginNodeRole::Input {
+                        if blocks_received {
+                            return Err(Refusal::Received);
+                        }
+                        break "plugin_input";
                     }
                     upstream_plugins.push(prev.id.clone());
                     if !after_translate {
@@ -518,7 +772,8 @@ impl Route {
             entry: entry.clone(),
             declared_node,
             params: resolved_params,
-            is_sink,
+            role,
+            subscribed_events,
             source,
             destinations,
             upstream_path,
@@ -553,21 +808,21 @@ impl Entry {
         self.bind_node(p, id, default_node)
     }
     pub fn bind_node(&self, p: &mut Project, id: &str, declared_node: Option<&str>) -> io::Result<()> {
-        let is_sink = match self.manifest.protocol {
+        let plugin_role = match self.manifest.protocol {
             1 => {
                 if declared_node.is_some() {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
-                false
+                None
             }
-            2 => {
+            2 | 3 => {
                 let Some(node_id) = declared_node else {
                     return Err(io::ErrorKind::InvalidData.into());
                 };
                 let Some(decl) = self.manifest.declared_node(node_id) else {
                     return Err(io::ErrorKind::InvalidData.into());
                 };
-                decl.is_sink()
+                decl.plugin_role()
             }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         };
@@ -598,10 +853,13 @@ impl Entry {
                 n.settings.remove("pluginNodeId");
             }
         }
-        if is_sink {
-            n.settings.insert("pluginRole".into(), json!("sink"));
-        } else {
-            n.settings.remove("pluginRole");
+        match plugin_role {
+            Some(role) => {
+                n.settings.insert("pluginRole".into(), json!(role));
+            }
+            None => {
+                n.settings.remove("pluginRole");
+            }
         }
         if keep_params
             && let Some(decl) = declared_node.and_then(|nid| self.manifest.declared_node(nid))
@@ -710,7 +968,7 @@ impl FreeGraph {
     pub(crate) fn plugin_sink_chains(&self, source: &str) -> Vec<(Vec<Route>, bool)> {
         let mut leaves: Vec<Route> = self
             .plugin_routes()
-            .filter(|r| r.source == source && r.is_sink)
+            .filter(|r| r.source == source && r.is_sink())
             .collect();
         leaves.sort_by(|a, b| a.node.cmp(&b.node));
         leaves
@@ -721,6 +979,16 @@ impl FreeGraph {
                 Some((chain, after_translate))
             })
             .collect()
+    }
+    /// All enabled resident plugin routes in this workflow graph (ADR-034).
+    #[allow(dead_code)]
+    pub(crate) fn resident_plugin_routes(&self) -> Vec<Route> {
+        let mut routes: Vec<Route> = self
+            .plugin_routes()
+            .filter(|r| r.is_resident())
+            .collect();
+        routes.sort_by(|a, b| a.node.cmp(&b.node));
+        routes
     }
     pub(crate) fn assemble_stage_chain(&self, leaf: Route) -> Option<Vec<Route>> {
         // Verify every upstream plugin across the whole path is enabled (so an off pre-translate

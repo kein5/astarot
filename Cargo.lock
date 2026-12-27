@@ -638,6 +638,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "astarot-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "astarot-rvc-runtime"
 version = "0.1.0"
 dependencies = [
