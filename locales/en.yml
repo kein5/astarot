@@ -1487,7 +1487,7 @@ config_page:
             warning: "Use only on a trusted LAN. Audio, text and the API key travel unencrypted. Other devices with the key can use your speech recognition, speech synthesis and local translation models."
             address: "LAN IP address and port, e.g. 192.168.1.20:8080"
             start: "Start server"
-            rotate: "Replace the old key and start"
+            rotate: "Replace key and start"
             starting: "Starting the server…"
             running: "Listening at {{url}}. Add /asr for recognition, /tts/ja or /tts/multi for speech and /mt/v1 for translation."
             copy_url: "Copy base URL"
