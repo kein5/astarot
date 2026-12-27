@@ -1,7 +1,7 @@
 //! Bounded synthesis capabilities from speech.cpp's model information.
 
 use serde::Serialize;
-use serde_json::{Number, Value};
+use serde_json::Value;
 
 /// Optional generation controls. Sent only when set, and only after the
 /// server's model information says it accepts them.
@@ -106,23 +106,28 @@ fn voices(speech: &serde_json::Map<String, Value>, options: &[Value]) -> Vec<Voi
     result
 }
 
-/// The integer value of a JSON number written as an integer, saturated to i128.
-/// Floats (`1.0`, `1e2`) are not integers, as in Python's `json`.
-fn integer(number: &Number) -> Option<i128> {
-    let literal = number.to_string();
-    let digits = literal.strip_prefix('-').unwrap_or(&literal);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+/// Keep the decimal digits until the bounds have been compared. Both may exceed i128.
+fn bound(option: &serde_json::Map<String, Value>, key: &str, default: u64) -> Result<String, &'static str> {
+    match option.get(key) {
+        None => Ok(default.to_string()),
+        Some(Value::Number(number)) => {
+            let literal = number.as_str();
+            let digits = literal.strip_prefix('-').unwrap_or(literal);
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("invalid_seed_range");
+            }
+            Ok(if literal == "-0" { "0" } else { literal }.to_owned())
+        }
+        Some(_) => Err("invalid_seed_range"),
     }
-    Some(literal.parse::<i128>().unwrap_or(if literal.starts_with('-') { i128::MIN } else { i128::MAX }))
 }
 
-/// An option's bound: the default when absent, otherwise it must be an integer.
-fn bound(option: &serde_json::Map<String, Value>, key: &str, default: i128) -> Result<i128, &'static str> {
-    match option.get(key) {
-        None => Ok(default),
-        Some(Value::Number(number)) => integer(number).ok_or("invalid_seed_range"),
-        Some(_) => Err("invalid_seed_range"),
+/// JSON integers have no leading zeros. Compare magnitudes by length, then by digits.
+fn reversed(low: &str, high: &str) -> bool {
+    match (low.starts_with('-'), high.starts_with('-')) {
+        (false, false) => (low.len(), low) > (high.len(), high),
+        (true, true) => (low.len(), low) < (high.len(), high),
+        (_, negative_high) => negative_high,
     }
 }
 
@@ -155,13 +160,17 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
             let kind = option.get("type").and_then(Value::as_str);
             if name == "seed" && kind == Some("int") {
                 let low = bound(option, "minimum", 0)?;
-                let high = bound(option, "maximum", SAFE_SEED_MAX as i128)?;
-                if low > high {
+                let high = bound(option, "maximum", SAFE_SEED_MAX)?;
+                if reversed(&low, &high) {
                     return Err("invalid_seed_range");
                 }
-                let (low, high) = (low.max(0), high.min(SAFE_SEED_MAX as i128));
+                if high.starts_with('-') {
+                    continue;
+                }
+                let low = if low.starts_with('-') { 0 } else { low.parse::<u64>().unwrap_or(u64::MAX) };
+                let high = high.parse::<u64>().unwrap_or(SAFE_SEED_MAX).min(SAFE_SEED_MAX);
                 if low <= high {
-                    result.seed = Some(SeedRange { minimum: low as u64, maximum: high as u64 });
+                    result.seed = Some(SeedRange { minimum: low, maximum: high });
                 }
             }
             if name == "instructions" && kind == Some("string") {
@@ -253,6 +262,21 @@ mod tests {
             let other = listed(json!({"task": "synthesis", "architecture": architecture, "version": version, "options": []}));
             assert!(!other.tags, "{architecture} {version}");
         }
+    }
+
+    #[test]
+    fn seed_bounds_beyond_i128_are_ordered_before_clipping() {
+        let small = "1".repeat(45);
+        let large = "2".repeat(45);
+        let parse = |low: &str, high: &str| {
+            let minimum: Value = serde_json::from_str(low).unwrap();
+            let maximum: Value = serde_json::from_str(high).unwrap();
+            parse_options(&card(json!([{"name":"seed", "type":"int", "minimum":minimum, "maximum":maximum}])))
+        };
+        assert_eq!(parse(&large, &small), Err("invalid_seed_range"));
+        assert_eq!(parse(&format!("-{small}"), &format!("-{large}")), Err("invalid_seed_range"));
+        assert_eq!(parse(&small, &large).unwrap().seed, None);
+        assert_eq!(parse(&format!("-{large}"), &large).unwrap().seed, Some(SeedRange { minimum: 0, maximum: SAFE_SEED_MAX }));
     }
 
     #[test]
