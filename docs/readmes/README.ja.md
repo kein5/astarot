@@ -2,7 +2,7 @@
   <img src="../brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: ノードベースの音声と翻訳">
 </p>
 
-<h1 align="center">ASTAROT</h1>
+<h1 align="center"><a name="astarot"></a>ASTAROT</h1>
 
 <p align="center">
   <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
