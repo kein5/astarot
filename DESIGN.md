@@ -506,12 +506,12 @@ The guide is a reading surface in the same Dark Studio direction (chosen on 2026
 
 ### Palette
 
-- It uses the brand's palette, which is also the app's theme Lilac, in a light and a dark scheme: Dark Plum, Lilac and Off-White ([site redesign](docs/design/site-redesign/README.md), 3). The dark values are this file's colors. `tools/site_tokens.mjs` writes them, with the light values made by the rule under "Colors", into `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
-- Rspress draws its brand color as text (the page you are on, a hover, a search match), so it takes `state-active`, the Lilac that reads as text in both schemes. The Lilac fill of a button is `primary`.
+- The guide uses the app's Graphite theme and a light variant. `tools/site_tokens.mjs` writes both sets of color tokens to `site/theme/tokens.css`. The Pages workflow checks that file, the hue and chroma rule and the contrast. The guide's parts use only those role tokens. The reader's OS picks the scheme, and the top bar has a switch.
+- Rspress draws its brand color as text (the page you are on, a hover, a search match), so it takes `state-active`, an accent that reads as text in both schemes. The button fill is `primary`.
 
 ### Parts of a page
 
-- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with this page's step lit in Lilac, the color of what is chosen. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`. The how-it-works diagram and the home page's loops keep the blue and purple of the earlier palette until they are drawn again (stage 8 of the redesign, [#2594](https://github.com/kein5/astarot/issues/2594)).
+- The signature is the route strip at the top of each voice and text feature page and each audio-route page: the steps voice or text passes through, with an accent border around this page's step. The lanes are not colored by direction. The lane's name says whether it carries what you send or what comes back. A page names its route in front matter (`route: tts`); the routes are in `site/theme/lib/routes.ts`.
 - A section heading is the title with a hairline running to the right and no rule above.
 - Callouts, "what you need" lines (`<Needs>`) and folds sit on the raised surface with a hairline all round. State color is in the title and a tint of the border, amber for warnings and red for danger, with no thick side stripe.
 - A short list of features is `<FeatureRows>`: the name, which is the link, in its own column and one line of what it does.
@@ -519,7 +519,7 @@ The guide is a reading surface in the same Dark Studio direction (chosen on 2026
 ### Home page
 
 - The product name on the home page is solid text at the largest size. Buttons use the control radius (8px), not pills.
-- Under it, each feature sits beside a short loop of its route (`showcase` in the home page's front matter). The loops are rendered with Remotion from `site/motion` into `site/public/motion/<lang>/`: one worked example per feature, the diagram growing one part at a time as the signal reaches it, held long enough to read, then leaving so the loop starts empty. A loop plays only while it is on screen. With reduced motion the page shows the finished scene as a still. The text beside a loop carries the meaning, and the loop says nothing the text does not.
+- Under it, each feature sits beside a short loop of its route (`showcase` in the home page's front matter). The loops are rendered with Remotion from `site/motion` into `site/public/motion/<lang>/`: one worked example per feature, the diagram growing one part at a time as the signal reaches it, held long enough to read, then leaving so the loop starts empty. The page shows the finished scene as a still until the reader presses Play. The text beside a loop carries the meaning, and the loop says nothing the text does not.
 
 ## Do's and Don'ts
 
@@ -1029,12 +1029,12 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 ### 配色
 
-- マニュアルはブランドの配色を明るい配色と暗い配色の両方で使います。アプリのテーマ「Lilac」と同じ、Dark Plum、Lilac、Off-Whiteです（[サイトの作り直し](docs/design/site-redesign/README.md)の3）。暗い配色の値はこのファイルの色です。`tools/site_tokens.mjs`が、その値と「色」の決まりで作った明るい配色の値を、`--a-`の役割のトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
-- Rspressはブランドの色を文字として描く（いまいるページ、ホバー、検索で一致したところ）ので、どちらの配色でも文字として読めるLilacの`state-active`を使います。ボタンのLilacの塗りは`primary`です。
+- マニュアルではアプリのテーマ「Graphite」とその明るい配色を使います。`tools/site_tokens.mjs`が両方の配色を役割ごとのトークンとして`site/theme/tokens.css`に書き出します。Pagesのワークフローがそのファイル、色相と彩度の決まり、コントラストを確かめます。マニュアルの部品は役割のトークンだけを使います。配色は読み手のOSが選び、上部のバーには切り替えのスイッチがあります。
+- Rspressはブランドの色を文字として描く（いまいるページ、ホバー、検索で一致したところ）ので、どちらの配色でも文字として読める`state-active`を使います。ボタンの塗りは`primary`です。
 
 ### ページの部品
 
-- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階を、選んだものの色であるLilacで光らせます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。仕組みの図とホームページのループは、描き直すまで以前の配色の青と紫のままです（作り直しの段8、[#2594](https://github.com/kein5/astarot/issues/2594)）。
+- マニュアルの特徴になる要素は、声と文字の機能のページと音声経路のページの上部にある経路の帯です。声や文字が通る段階を並べ、そのページの段階をアクセント色の枠で囲みます。レーンは向きで色分けしません。送るものを運ぶか、返ってくるものを運ぶかは、レーンの名前が伝えます。ページは自分の経路をfront matterで指定します（`route: tts`）。経路は`site/theme/lib/routes.ts`にあります。
 - 区切りの見出しは題の右へ細い線を引いた形です。上には線を引きません。
 - 注意の枠、「必要なもの」の行（`<Needs>`）、折りたたみは、持ち上げた面の上に置き、周りを細い線で囲みます。状態の色は題と枠線の色合いに出し、警告は琥珀色、危険は赤にします。太い横の帯は使いません。
 - 機能の短い一覧は`<FeatureRows>`にします。リンクになる名前を独立した列に置き、何をするかを1行で書きます。
@@ -1042,7 +1042,7 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 ### ホームページ
 
 - ホームページの製品名は最大の大きさの単色の文字にします。ボタンは両端の丸い形ではなく操作部品の角丸（8px）を使います。
-- その下では、それぞれの機能の横にその経路の短いループを置きます（ホームページのfront matterの`showcase`）。ループはRemotionで`site/motion`から`site/public/motion/<lang>/`へ書き出します。機能ごとに1つの具体例を描き、信号が届くにつれて図が1部分ずつ伸び、読めるだけの時間止まったあと消えて、ループは空の状態から始まります。ループは画面に見えている間だけ再生し、動きを減らす設定ではできあがった場面を静止画で見せます。意味を伝えるのはループの横の文で、ループは文にないことを伝えません。
+- その下では、それぞれの機能の横にその経路の短いループを置きます（ホームページのfront matterの`showcase`）。ループはRemotionで`site/motion`から`site/public/motion/<lang>/`へ書き出します。機能ごとに1つの具体例を描き、信号が届くにつれて図が1部分ずつ伸び、読めるだけの時間止まったあと消えて、ループは空の状態から始まります。読者が再生ボタンを押すまで、完成した場面を静止画で見せます。意味を伝えるのはループの横の文で、ループは文にないことを伝えません。
 
 ## することとしないこと
 
