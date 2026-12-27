@@ -266,6 +266,7 @@ pub(crate) struct Host {
     // be able to acquire state while the filesystem is blocked.
     recording: Arc<RwLock<()>>,
     pub(super) registry: Arc<Mutex<()>>,
+    pub(super) catalog: Arc<Mutex<super::catalog::CatalogRuntime>>,
     resident_cb: Arc<Mutex<Option<SignalCallback>>>,
 }
 impl Host {

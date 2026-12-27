@@ -143,6 +143,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
         Refusal::Received => t::PLUGIN_RECEIVED,
         Refusal::Off => t::PLUGIN_PATH_OFF,
         Refusal::ChainLimit => t::PLUGIN_CHAIN_LIMIT,
+        Refusal::Revoked(_) => t::PLUGIN_REVOKED_NODE_REFUSAL,
         Refusal::Capability => t::PLUGIN_CHANGED,
     }
 }
@@ -1120,6 +1121,7 @@ impl NodeGraphViewState {
                 }
                 Err(_) => self.plugin_warning(t::PLUGIN_DAMAGED.to_string()),
             },
+            PluginConsent::Download { .. } => {}
         }
     }
 
