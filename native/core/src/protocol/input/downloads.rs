@@ -4,6 +4,7 @@
 //! and `astarot_ops::downloads`.
 
 use super::{FromRequest, exactly};
+use crate::errors::UiErrorCode;
 use astarot_ops::downloads::{catalog, user_models};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -44,9 +45,9 @@ impl FromRequest for Result<StartModelDownloadRequest, &'static str> {
         let fields = data
             .as_object()
             .filter(|o| REQUIRED.iter().all(|k| o.contains_key(*k)) && o.keys().all(|k| REQUIRED.contains(&k.as_str()) || k == "acknowledged"))
-            .ok_or("download_request_invalid")?;
+            .ok_or(UiErrorCode::DownloadRequestInvalid.as_str())?;
         if fields.get("acknowledged").is_some_and(|v| parse_acknowledged(v).is_none()) {
-            return Err("download_request_invalid");
+            return Err(UiErrorCode::DownloadRequestInvalid.as_str());
         }
         if fields["consent"] != Value::Bool(true) {
             return Err("consent_required");
@@ -132,13 +133,13 @@ pub(crate) struct RegisterUserModelRequest {
 
 impl FromRequest for Result<RegisterUserModelRequest, &'static str> {
     fn from_request(data: &Value) -> Self {
-        let fields = exactly(data, &["target", "name", "paths"]).ok_or("user_model_invalid")?;
-        let target = fields["target"].as_str().filter(|t| user_models::registrable(t)).ok_or("user_model_invalid")?;
-        let paths = fields["paths"].as_object().ok_or("user_model_invalid")?;
+        let fields = exactly(data, &["target", "name", "paths"]).ok_or(UiErrorCode::UserModelInvalid.as_str())?;
+        let target = fields["target"].as_str().filter(|t| user_models::registrable(t)).ok_or(UiErrorCode::UserModelInvalid.as_str())?;
+        let paths = fields["paths"].as_object().ok_or(UiErrorCode::UserModelInvalid.as_str())?;
         let _name = fields["name"].as_str().filter(|n| user_models::valid_name(n)).ok_or("user_model_name_invalid")?;
         let roles = user_models::suffixes(target);
         if !paths.contains_key("model") || !paths.keys().all(|k| roles.iter().any(|(r, _)| r == k)) {
-            return Err("user_model_invalid");
+            return Err(UiErrorCode::UserModelInvalid.as_str());
         }
         for (role, path) in paths {
             let path = path
@@ -209,7 +210,7 @@ mod tests {
             json!({"id": "m", "consent": true, "catalog_version": "1", "acknowledged": ["unknown"]}),
             json!({"id": "m", "consent": true, "catalog_version": "1", "acknowledged": ["non_commercial", "non_commercial"]}),
         ] {
-            assert_eq!(start(bad.clone()).unwrap_err(), "download_request_invalid", "{bad}");
+            assert_eq!(start(bad.clone()).unwrap_err(), UiErrorCode::DownloadRequestInvalid.as_str(), "{bad}");
         }
 
         let catalog = |v: Value| Option::<ModelCatalogRequest>::from_request(&v);
@@ -258,7 +259,7 @@ mod tests {
         let abs_str = abs.to_string_lossy().into_owned();
         let reg = |v: Value| Result::<RegisterUserModelRequest, _>::from_request(&v);
         assert!(reg(json!({"target": "rvc", "name": "My Voice", "paths": {"model": abs_str}})).is_ok());
-        assert_eq!(reg(json!({"target": "bad", "name": "x", "paths": {"model": abs_str}})).unwrap_err(), "user_model_invalid");
+        assert_eq!(reg(json!({"target": "bad", "name": "x", "paths": {"model": abs_str}})).unwrap_err(), UiErrorCode::UserModelInvalid.as_str());
         assert_eq!(reg(json!({"target": "rvc", "name": "", "paths": {"model": abs_str}})).unwrap_err(), "user_model_name_invalid");
         assert_eq!(reg(json!({"target": "rvc", "name": "Voice", "paths": {"model": "relative.pth"}})).unwrap_err(), "user_model_path_invalid");
         let wrong_ext = std::env::temp_dir().join("voice.bin").to_string_lossy().into_owned();
