@@ -42,7 +42,13 @@ impl Runtime {
     /// Whether the app runs it, and so uses this PC's memory for it. The others are services, or
     /// programs that the user starts.
     pub fn in_app(&self) -> bool {
-        [crate::languages::LOCAL_SPEECH_ENGINE, astarot_tts::settings::SPEECHCPP, astarot_tts::settings::VOICEVOX_CORE].contains(&self.engine)
+        [
+            crate::languages::LOCAL_SPEECH_ENGINE,
+            astarot_tts::settings::SPEECHCPP,
+            astarot_tts::settings::IRODORI_CPU,
+            astarot_tts::settings::VOICEVOX_CORE,
+        ]
+        .contains(&self.engine)
     }
 }
 
@@ -56,13 +62,14 @@ const fn speech(kind: &'static str, engine: &'static str) -> Runtime {
 
 /// Every runtime, in the order the settings list the engines. The first of a feature is the one the
 /// app brings and recommends.
-pub const RUNTIMES: [Runtime; 11] = [
+pub const RUNTIMES: [Runtime; 12] = [
     recognition("core.asr.speechcpp", crate::languages::LOCAL_SPEECH_ENGINE),
     recognition("core.asr.groq", "Groq_Whisper"),
     recognition("core.asr.openai", "OpenAI_Whisper"),
     recognition("core.asr.deepgram", "Deepgram"),
     recognition("core.asr.custom", "Custom_Whisper"),
     speech("core.tts.speechcpp", astarot_tts::settings::SPEECHCPP),
+    speech("core.tts.irodori_cpu", astarot_tts::settings::IRODORI_CPU),
     speech("core.tts.voicevox_core", astarot_tts::settings::VOICEVOX_CORE),
     speech("core.tts.voicevox_app", "voicevox"),
     speech("core.tts.coeiroink", "coeiroink"),
@@ -100,8 +107,8 @@ pub fn is_speech(kind: &str) -> bool {
 /// The kinds a file can hold for a feature: those of its runtimes, and those of before.
 pub const RECOGNITION_KINDS: &[&str] = &[RECOGNITION, "core.asr.speechcpp", "core.asr.groq", "core.asr.openai", "core.asr.deepgram", "core.asr.custom"];
 pub const SPEECH_KINDS: &[&str] = &[
-    SPEECH, IRODORI, VOICEVOX, "core.tts.speechcpp", "core.tts.voicevox_core", "core.tts.voicevox_app", "core.tts.coeiroink", "core.tts.aivis",
-    "core.tts.sharevox",
+    SPEECH, IRODORI, VOICEVOX, "core.tts.speechcpp", "core.tts.irodori_cpu", "core.tts.voicevox_core", "core.tts.voicevox_app", "core.tts.coeiroink",
+    "core.tts.aivis", "core.tts.sharevox",
 ];
 
 /// The engines the settings use, which a node written before the split runs with.

@@ -26,6 +26,7 @@ pub mod error;
 pub mod events;
 mod http;
 pub mod in_app_voicevox;
+pub mod irodori_cpu;
 pub mod listener;
 pub mod message_hook;
 pub mod model_options;

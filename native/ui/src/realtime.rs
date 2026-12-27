@@ -133,17 +133,20 @@ fn overlay_caption(original: &str, translation: &str, translation_only: bool) ->
 const OVERLAY_OP_TIMEOUT: Duration = Duration::from_millis(100);
 
 const CAPTION_OVERLAY_REQUEST_PREFIX: &str = "cpui-overlay-desktop-";
+const TTS_REQUEST_PREFIX: &str = "cpui-tts-";
+const TRANSLATION_REQUEST_PREFIX: &str = "cpui-translation-";
 
 /// Maximum time `RealtimeController::shutdown` waits for an in-flight
 /// `/set/{enable,disable}/overlay_desktop` request to complete on core's dispatcher before
 /// stopping the dispatcher and writing the latest preference directly into `Config`.
 const CAPTION_OVERLAY_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
+fn parse_prefixed_request_seq(request_id: Option<&str>, prefix: &str) -> Option<u64> {
+    request_id?.strip_prefix(prefix)?.parse().ok()
+}
+
 fn parse_caption_overlay_request_seq(request_id: Option<&str>) -> Option<u64> {
-    request_id?
-        .strip_prefix(CAPTION_OVERLAY_REQUEST_PREFIX)?
-        .parse()
-        .ok()
+    parse_prefixed_request_seq(request_id, CAPTION_OVERLAY_REQUEST_PREFIX)
 }
 
 /// Major lifecycle states of the in-process realtime voice pipeline.
@@ -212,8 +215,16 @@ pub struct RealtimeSnapshot {
     pub phase: RealtimePhase,
     pub mic_active: bool,
     pub translation_enabled: bool,
+    /// Target of the latest unanswered `/set/{enable,disable}/translation` request sent through
+    /// this controller, matched by request ID (#1955).
+    pub translation_pending_target: Option<bool>,
     pub send_to_chatbox: bool,
     pub tts_enabled: bool,
+    /// Whether the core reports a bundled speech server starting for TTS (`tts_server_starting`).
+    pub tts_server_starting: bool,
+    /// Target of the latest unanswered `/run/{enable,disable}_tts` request sent through this
+    /// controller, matched by request ID (#1955).
+    pub tts_pending_target: Option<bool>,
     pub tts_start_error: Option<Key>,
     /// Count repeated refusals too, so each one releases its pending switch.
     pub tts_start_refusals: u64,
@@ -277,6 +288,10 @@ struct SharedState {
     pending_stop_request_id: Option<String>,
     caption_overlay_request_seq: u64,
     pending_caption_overlay_request_id: Option<String>,
+    tts_request_seq: u64,
+    pending_tts_request: Option<(u64, bool)>,
+    translation_request_seq: u64,
+    pending_translation_request: Option<(u64, bool)>,
     /// True whenever the user has toggled the caption overlay and Core has not yet confirmed the
     /// latest toggle with a 200 reply (including while in flight or after a 423/error rejection),
     /// so `shutdown` reconciles `Config` with the UI's latest choice before Core's final save.
@@ -326,6 +341,10 @@ impl SharedState {
             pending_stop_request_id: None,
             caption_overlay_request_seq: 0,
             pending_caption_overlay_request_id: None,
+            tts_request_seq: 0,
+            pending_tts_request: None,
+            translation_request_seq: 0,
+            pending_translation_request: None,
             caption_overlay_pref_dirty: false,
             core_mic_generation: None,
             session_epoch: 0,
@@ -453,6 +472,11 @@ impl SharedState {
         self.pending_start = false;
         self.in_flight_starts = 0;
         self.pending_stop_request_id = None;
+        self.pending_tts_request = None;
+        self.pending_translation_request = None;
+        self.snapshot.tts_pending_target = None;
+        self.snapshot.translation_pending_target = None;
+        self.snapshot.tts_server_starting = false;
         self.accepting_speech = false;
         if code != 0 && !shutting_down {
             self.snapshot.phase = RealtimePhase::Error;
@@ -1029,8 +1053,11 @@ impl RealtimeController {
             phase: RealtimePhase::Initializing,
             mic_active: false,
             translation_enabled: false,
+            translation_pending_target: None,
             send_to_chatbox: false,
             tts_enabled: false,
+            tts_server_starting: false,
+            tts_pending_target: None,
             tts_generation: 0,
             tts_start_error: None,
             tts_start_refusals: 0,
@@ -1450,7 +1477,17 @@ impl RealtimeController {
     pub fn stop_project(&self, since: Option<u64>) -> Option<crate::core_link::project::ProjectStop> {
         let _asking = self.hold_stops();
         let stop = self.link.stop_project_outputs(since)?;
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).take_down_others(&self.caption_overlay, |_| true);
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take_down_others(&self.caption_overlay, |_| true);
+            guard.tts_request_seq += 1;
+            guard.pending_tts_request = None;
+            guard.snapshot.tts_pending_target = None;
+            guard.snapshot.tts_server_starting = false;
+            guard.translation_request_seq += 1;
+            guard.pending_translation_request = None;
+            guard.snapshot.translation_pending_target = None;
+        }
         self.stop_mic_pipeline();
         Some(stop)
     }
@@ -1469,12 +1506,22 @@ impl RealtimeController {
 
     /// Toggles translation for the microphone pipeline.
     pub fn set_translation_enabled(&self, enabled: bool) {
+        let req_id = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.translation_request_seq += 1;
+            let seq = guard.translation_request_seq;
+            if guard.snapshot.backend_exit_code.is_none() {
+                guard.pending_translation_request = Some((seq, enabled));
+                guard.snapshot.translation_pending_target = Some(enabled);
+            }
+            format!("{TRANSLATION_REQUEST_PREFIX}{seq}")
+        };
         let endpoint = if enabled {
             "/set/enable/translation"
         } else {
             "/set/disable/translation"
         };
-        self.link.send(endpoint, None);
+        self.link.send_with_id(endpoint, None, &req_id);
     }
 
     /// Sends a text message through core's standard chat pipeline (`/run/send_message_box`:
@@ -1496,17 +1543,21 @@ impl RealtimeController {
 
     /// Independently enables or disables TTS output via `astarot-core`'s voice controller.
     pub fn set_tts_enabled(&self, enabled: bool) {
+        let (req_id, generation) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.tts_request_seq += 1;
+            let seq = guard.tts_request_seq;
+            if guard.snapshot.backend_exit_code.is_none() {
+                guard.pending_tts_request = Some((seq, enabled));
+                guard.snapshot.tts_pending_target = Some(enabled);
+            }
+            (format!("{TTS_REQUEST_PREFIX}{seq}"), guard.snapshot.tts_generation)
+        };
         if enabled {
-            let generation = self
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .snapshot
-                .tts_generation;
             let payload = json!({ "generation": generation });
-            self.link.send("/run/enable_tts", Some(&payload));
+            self.link.send_with_id("/run/enable_tts", Some(&payload), &req_id);
         } else {
-            self.link.send("/run/disable_tts", None);
+            self.link.send_with_id("/run/disable_tts", None, &req_id);
         }
     }
 
@@ -2327,6 +2378,15 @@ fn handle_backend_line(
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     let trans_joined = extract_translations(result).join(" / ");
+                    let cap_orig = result
+                        .get("caption_text")
+                        .and_then(Value::as_str)
+                        .unwrap_or(orig);
+                    let cap_trans_joined = result
+                        .get("caption_translated_text")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| trans_joined.clone());
                     guard.caption_order.retire();
                     guard.latest_caption_item_id = None;
                     guard.snapshot.latest_original = orig.to_string();
@@ -2337,12 +2397,12 @@ fn handle_backend_line(
                     } else {
                         RealtimePhase::Listening
                     };
-                    let caption = format_caption_line(orig, &trans_joined);
-                    if !caption.is_empty() {
+                    let caption = format_caption_line(cap_orig, &cap_trans_joined);
+                    if guard.mic_to_captions && !caption.is_empty() {
                         guard.snapshot.latest_caption = caption;
                         guard.latest_caption_epoch = Some(guard.session_epoch);
                         guard.latest_caption_seq += 1;
-                        let shown = overlay_caption(orig, &trans_joined, guard.caption_translation_only);
+                        let shown = overlay_caption(cap_orig, &cap_trans_joined, guard.caption_translation_only);
                         caption_to_push =
                             Some((shown, guard.session_epoch, guard.latest_caption_seq));
                     }
@@ -2382,9 +2442,9 @@ fn handle_backend_line(
                         }
                         stream_changed = true;
                     }
-                } else if guard.accepting_speech && !stale_core_gen
-                    && guard.caption_order.accept(result, caption_state)
-                {
+                } else if guard.accepting_speech && !stale_core_gen {
+                    let had_preview = guard.caption_order.preview();
+                    if guard.caption_order.accept(result, caption_state) {
                     if let Some(incoming) = event_core_gen {
                         guard.stream_order.observe(incoming, result);
                         guard.core_mic_generation = Some(
@@ -2443,6 +2503,8 @@ fn handle_backend_line(
                                 _ => false,
                             };
                             if !stale_item {
+                                let same_preview = had_preview
+                                    && (item_id.is_none() || guard.latest_caption_item_id == item_id);
                                 if item_id.is_some() {
                                     guard.latest_caption_item_id = item_id;
                                 }
@@ -2451,28 +2513,40 @@ fn handle_backend_line(
                                 }
                                 guard.snapshot.latest_translation = trans_joined.clone();
                                 guard.snapshot.phase = RealtimePhase::Translated;
-                                let caption = format_caption_line(
-                                    &guard.snapshot.latest_original,
-                                    &guard.snapshot.latest_translation,
-                                );
-                                if !caption.is_empty() {
-                                    guard.snapshot.latest_caption = caption;
-                                    guard.latest_caption_epoch = Some(guard.session_epoch);
-                                    guard.latest_caption_seq += 1;
-                                    let shown = overlay_caption(
-                                        &guard.snapshot.latest_original,
-                                        &guard.snapshot.latest_translation,
-                                        guard.caption_translation_only,
-                                    );
-                                    caption_to_push = Some((
-                                        shown,
-                                        guard.session_epoch,
-                                        guard.latest_caption_seq,
-                                    ));
+                                if result["desktop_caption"] == false {
+                                    if same_preview {
+                                        guard.clear_preview(caption_overlay);
+                                    }
+                                } else {
+                                    let cap_orig = result
+                                        .get("caption_text")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(&guard.snapshot.latest_original);
+                                    let cap_trans = result
+                                        .get("caption_translated_text")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(&guard.snapshot.latest_translation);
+                                    let caption = format_caption_line(cap_orig, cap_trans);
+                                    if !caption.is_empty() {
+                                        let shown = overlay_caption(
+                                            cap_orig,
+                                            cap_trans,
+                                            guard.caption_translation_only,
+                                        );
+                                        guard.snapshot.latest_caption = caption;
+                                        guard.latest_caption_epoch = Some(guard.session_epoch);
+                                        guard.latest_caption_seq += 1;
+                                        caption_to_push = Some((
+                                            shown,
+                                            guard.session_epoch,
+                                            guard.latest_caption_seq,
+                                        ));
+                                    }
                                 }
                             }
                         }
                         _ => {}
+                    }
                     }
                 }
             }
@@ -2480,27 +2554,45 @@ fn handle_backend_line(
             | "/run/enable_tts"
             | "/run/disable_tts"
             | "/run/stop_voice" => {
+                let req_seq = parse_prefixed_request_seq(request_id, TTS_REQUEST_PREFIX);
+                let stale_tts = req_seq.is_some_and(|seq| seq < guard.tts_request_seq);
+                if req_seq == Some(guard.tts_request_seq) {
+                    guard.pending_tts_request = None;
+                    guard.snapshot.tts_pending_target = None;
+                }
                 if status == 200 {
+                    // Always let `apply_voice_status` track the latest `tts_generation` and
+                    // `tts_server_starting` (it rejects older generations itself).
                     apply_voice_status(&mut guard.snapshot, result);
                 } else if status >= 400 && endpoint == "/run/enable_tts" {
-                    let code = result.get("error_code").and_then(Value::as_str).unwrap_or_default();
-                    guard.snapshot.tts_start_refusals += 1;
-                    guard.snapshot.tts_start_error = (code != "tts_enable_cancelled").then(|| {
-                        Key::find(&format!("voice_ui.errors.{code}"))
-                            .filter(|key| key.variables().is_empty())
-                            .unwrap_or(astarot_i18n::keys::voice_ui::errors::VOICE_REQUEST_FAILED)
-                    });
-                } else if status >= 400 {
+                    if !stale_tts {
+                        let code = result.get("error_code").and_then(Value::as_str).unwrap_or_default();
+                        guard.snapshot.tts_start_refusals += 1;
+                        guard.snapshot.tts_start_error = (code != "tts_enable_cancelled").then(|| {
+                            Key::find(&format!("voice_ui.errors.{code}"))
+                                .filter(|key| key.variables().is_empty())
+                                .unwrap_or(astarot_i18n::keys::voice_ui::errors::VOICE_REQUEST_FAILED)
+                        });
+                    }
+                } else if status >= 400 && !stale_tts {
                     guard.set_error(endpoint, status, result);
                 }
             }
             "/set/enable/translation" | "/set/disable/translation" => {
-                if status == 200
-                    && let Some(val) = result.as_bool()
-                {
-                    guard.snapshot.translation_enabled = val;
-                } else if status >= 400 {
-                    guard.set_error(endpoint, status, result);
+                let req_seq = parse_prefixed_request_seq(request_id, TRANSLATION_REQUEST_PREFIX);
+                let stale = req_seq.is_some_and(|seq| seq < guard.translation_request_seq);
+                if req_seq == Some(guard.translation_request_seq) {
+                    guard.pending_translation_request = None;
+                    guard.snapshot.translation_pending_target = None;
+                }
+                if !stale {
+                    if status == 200
+                        && let Some(val) = result.as_bool()
+                    {
+                        guard.snapshot.translation_enabled = val;
+                    } else if status >= 400 {
+                        guard.set_error(endpoint, status, result);
+                    }
                 }
             }
             // The core turned translation off by itself (the GPU ran out of memory): it says so
@@ -2742,6 +2834,9 @@ fn apply_voice_status(snap: &mut RealtimeSnapshot, value: &Value) {
             snap.tts_start_error = None;
         }
     }
+    if let Some(starting) = value.get("tts_server_starting").and_then(Value::as_bool) {
+        snap.tts_server_starting = starting;
+    }
 }
 
 #[cfg(test)]
@@ -2853,8 +2948,11 @@ mod tests {
             phase: RealtimePhase::Listening,
             mic_active: true,
             translation_enabled: true,
+            translation_pending_target: None,
             send_to_chatbox: true,
             tts_enabled: false,
+            tts_server_starting: false,
+            tts_pending_target: None,
             tts_generation: 0,
             tts_start_error: None,
             tts_start_refusals: 0,
@@ -5265,5 +5363,158 @@ mod tests {
         push_own("Caption B", Some(1), Some(2), &overlay, &shutting_down);
         assert_eq!(shows.lock().unwrap().len(), 2);
         assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn tts_request_ids_keep_slow_start_cancellable_and_ignore_stale_replies() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
+
+        // Press 1: enable TTS (seq 1). Server reports starting while still disabled.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.tts_request_seq = 1;
+            guard.pending_tts_request = Some((1, true));
+            guard.snapshot.tts_pending_target = Some(true);
+        }
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/get/data/voice_status",
+                "result": { "tts_enabled": false, "tts_generation": 0, "tts_server_starting": true }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let snap = state.lock().unwrap().snapshot.clone();
+            assert!(!snap.tts_enabled);
+            assert!(snap.tts_server_starting);
+            assert_eq!(snap.tts_pending_target, Some(true));
+        }
+
+        // Press 2 (disable, seq 2), then Press 3 (enable, seq 3) before earlier replies arrive.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.tts_request_seq = 3;
+            guard.pending_tts_request = Some((3, true));
+            guard.snapshot.tts_pending_target = Some(true);
+        }
+
+        // Stale reply for seq 1 (cancelled) and stale reply for seq 2 (disabled) must not clear seq 3's pending target.
+        handle_backend_line(
+            &json!({
+                "status": 409,
+                "endpoint": "/run/enable_tts",
+                "request_id": format!("{TTS_REQUEST_PREFIX}1"),
+                "result": { "error_code": "tts_enable_cancelled" }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/disable_tts",
+                "request_id": format!("{TTS_REQUEST_PREFIX}2"),
+                "result": { "tts_enabled": false, "tts_generation": 1, "tts_server_starting": false }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let snap = state.lock().unwrap().snapshot.clone();
+            assert_eq!(snap.tts_pending_target, Some(true), "stale seq 1 and seq 2 replies must not clear seq 3");
+            assert_eq!(snap.tts_generation, 1, "generation still tracks the core's latest");
+            assert_eq!(snap.tts_start_refusals, 0, "stale cancelled enable must not bump refusals");
+            assert!(snap.tts_start_error.is_none());
+        }
+
+        // Current reply for seq 3 settles the pending target.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/enable_tts",
+                "request_id": format!("{TTS_REQUEST_PREFIX}3"),
+                "result": { "tts_enabled": true, "tts_generation": 2, "tts_server_starting": false }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let snap = state.lock().unwrap().snapshot.clone();
+            assert_eq!(snap.tts_pending_target, None);
+            assert!(snap.tts_enabled);
+            assert!(!snap.tts_server_starting);
+        }
+    }
+
+    #[test]
+    fn translation_request_ids_ignore_stale_replies_during_rapid_toggles() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
+
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.translation_enabled = false;
+            guard.translation_request_seq = 3;
+            guard.pending_translation_request = Some((3, true));
+            guard.snapshot.translation_pending_target = Some(true);
+        }
+
+        // Stale seq 1 (true) and seq 2 (false) replies must not clear seq 3 or overwrite state.
+        for (seq, endpoint, val) in [
+            (1, "/set/enable/translation", true),
+            (2, "/set/disable/translation", false),
+        ] {
+            handle_backend_line(
+                &json!({
+                    "status": 200,
+                    "endpoint": endpoint,
+                    "request_id": format!("{TRANSLATION_REQUEST_PREFIX}{seq}"),
+                    "result": val
+                })
+                .to_string(),
+                &state,
+                &overlay,
+                &shutting_down,
+                &dispatcher,
+            );
+            let snap = state.lock().unwrap().snapshot.clone();
+            assert_eq!(snap.translation_pending_target, Some(true), "seq {seq} is stale");
+            assert!(!snap.translation_enabled, "seq {seq} must not overwrite state");
+        }
+
+        // Seq 3 reply settles both pending target and enabled state.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/translation",
+                "request_id": format!("{TRANSLATION_REQUEST_PREFIX}3"),
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        let snap = state.lock().unwrap().snapshot.clone();
+        assert_eq!(snap.translation_pending_target, None);
+        assert!(snap.translation_enabled);
     }
 }

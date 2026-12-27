@@ -56,6 +56,14 @@ astarot_error_codes::code_table! {
         VoicevoxWorkerExited = "voicevox_worker_exited";
         VoicevoxWorkerStalled = "voicevox_worker_stalled";
 
+        // In-app irodori-cpu's worker (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
+        IrodoriCpuWorkerFailed = "irodori_cpu_worker_failed";
+        IrodoriCpuWorkerExited = "irodori_cpu_worker_exited";
+        IrodoriCpuWorkerStalled = "irodori_cpu_worker_stalled";
+        IrodoriCpuModelUnsupported = "irodori_cpu_model_unsupported";
+        IrodoriCpuFastDecoderMissing = "irodori_cpu_fast_decoder_missing";
+        IrodoriCpuPlatformUnsupported = "irodori_cpu_platform_unsupported";
+
         // An answer that is not audio the app can play.
         ExpectedPcm = "expected_pcm";
         TruncatedPcm = "truncated_pcm";

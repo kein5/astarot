@@ -43,6 +43,7 @@ mod terms;
 mod test_support;
 pub mod translation;
 mod translation_catalog;
+mod translation_cli;
 mod translation_siwc;
 mod transcription_catalog;
 pub mod translation_llama;

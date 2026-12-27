@@ -20,7 +20,7 @@ use crate::code::Code;
 use crate::error::Error;
 use crate::process::PreparedRvc;
 use crate::protocol as p;
-use crate::worker::WorkerPipe;
+use crate::worker::{WorkerPipe, END_CHECK_LIMIT};
 
 /// How long the worker may take to load its networks (and, on its first start with a model and
 /// GPU, to time the GPU for its block, #531), as on the device route.
@@ -67,9 +67,16 @@ pub fn convert_within<E: From<Error>>(
         }
     };
     let result = converse(&worker, prepared, limit, make_sample, write, check);
-    let ended = worker.end();
+    let ended = if result.is_ok() { worker.end_within(END_CHECK_LIMIT) } else { worker.end() };
     match result {
-        Ok(()) if !ended => Err(Error::new(Code::VcCleanupFailed).into()),
+        Ok(()) if !ended => {
+            let failed = Error::caused(
+                Code::VcCleanupFailed,
+                DiagnosticCause::new("voice_conversion.audition", "worker_not_gone_by_limit"),
+            );
+            crate::error::log_cause(&failed);
+            Err(failed.into())
+        }
         other => other,
     }
 }

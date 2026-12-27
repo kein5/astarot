@@ -46,12 +46,13 @@ fn the_groups_are_those_the_prefixes_gave() {
 fn a_capture_says_only_its_fixed_codes() {
     assert_eq!(capture_code("asr_capture_start_timeout"), "asr_capture_start_timeout");
     assert_eq!(capture_code("asr_capture_stalled"), "asr_capture_stalled");
+    assert_eq!(capture_code("asr_capture_app_loopback_unsupported"), "asr_capture_app_loopback_unsupported");
     // A code of the crate that is not a capture's, and any other text, is the generic one.
     assert_eq!(capture_code("asr_capture_endpoint_invalid"), "asr_capture_failed");
     assert_eq!(capture_code("vc_source_changed"), "asr_capture_failed");
     assert_eq!(capture_code("the driver said: device \\\\?\\USB#1 is gone"), "asr_capture_failed");
     let captures = Code::ALL.iter().filter(|code| code.group() == Group::Capture).count();
-    assert_eq!(captures, 36, "the codes of `_ERRORS`, kept from 0.5.x");
+    assert_eq!(captures, 37, "the 36 codes of `_ERRORS` kept from 0.5.x plus `asr_capture_app_loopback_unsupported`");
 }
 
 #[test]

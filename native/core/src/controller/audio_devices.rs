@@ -202,6 +202,8 @@ pub struct AudioDevices {
     /// The choices of the running workflow's nodes, for the microphone and the speaker. A leaf
     /// lock: nothing is called while it is held.
     node_choices: Mutex<[Option<Saved>; 2]>,
+    /// Per-application speaker target of the running workflow's `core.speaker` node.
+    node_speaker_app: Mutex<Option<astarot_audio_routing::app_capture::SpeakerApp>>,
     capture: Mutex<Option<Arc<dyn CaptureOwner>>>,
     /// Told after the choice of a source is saved, whatever saved it (#1510): see
     /// [`AudioDevices::on_choice`].
@@ -232,6 +234,7 @@ impl AudioDevices {
             mic_choice_revision: AtomicU64::new(0),
             speaker: SourceState::default(),
             node_choices: Mutex::default(),
+            node_speaker_app: Mutex::default(),
             capture: Mutex::new(None),
             choice_observers: Mutex::new(Vec::new()),
             check: VirtualMicCheck::new(),
@@ -310,12 +313,26 @@ impl AudioDevices {
         self.node_choices.lock().unwrap_or_else(|e| e.into_inner())[source as usize].clone()
     }
 
+    /// The per-application target of the running workflow's `core.speaker` node, if any.
+    pub fn speaker_app(&self) -> Option<astarot_audio_routing::app_capture::SpeakerApp> {
+        self.node_speaker_app.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Takes the choices of a workflow's nodes, as it is made the running one. Answers the sources
     /// whose choice changed, for [`follow_node_choices`](Self::follow_node_choices) once the locks
     /// of the switch are gone.
-    pub(crate) fn set_node_choices(&self, choices: [Option<Saved>; 2]) -> Vec<Source> {
+    pub(crate) fn set_node_choices(
+        &self,
+        choices: [Option<Saved>; 2],
+        speaker_app: Option<astarot_audio_routing::app_capture::SpeakerApp>,
+    ) -> Vec<Source> {
         let mut held = self.node_choices.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = [Source::Mic, Source::Speaker].into_iter().filter(|source| {
+        let mut held_app = self.node_speaker_app.lock().unwrap_or_else(|e| e.into_inner());
+        let app_changed = *held_app != speaker_app;
+        if app_changed {
+            *held_app = speaker_app;
+        }
+        let mut changed = [Source::Mic, Source::Speaker].into_iter().filter(|source| {
             let (before, after) = (&held[*source as usize], &choices[*source as usize]);
             // Of a node that follows the default only that is its choice, not the device it follows.
             let same = match (before, after) {
@@ -326,6 +343,9 @@ impl AudioDevices {
         }).collect::<Vec<_>>();
         for source in &changed {
             held[*source as usize].clone_from(&choices[*source as usize]);
+        }
+        if app_changed && !changed.contains(&Source::Speaker) {
+            changed.push(Source::Speaker);
         }
         changed
     }

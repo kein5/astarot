@@ -1,18 +1,101 @@
 //! Device-local final-text extensions.
 pub mod params;
+mod archive;
 mod registry;
 mod route;
 mod text_runner;
 use crate::controller::{Core, messages::plan::Project};
+pub use archive::{
+    ARCHIVE_EXTENSION, ArchivePackage, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
+    MAX_UNCOMPRESSED_ARCHIVE_BYTES, is_archive_path, pack_archive,
+};
 pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
 pub use registry::{
     Candidate, DeclaredFile, DeclaredNode, Entry, Installation, MAX_BUNDLED_FILES,
     MAX_PACKAGE_BYTES, MAX_PROGRAM_BYTES, Manifest, NodeCategoryTag, PackageError,
 };
 pub(crate) use route::Route;
-use std::{collections::HashMap, io, path::PathBuf};
+use std::{collections::HashMap, io, path::PathBuf, time::Duration};
 pub use text_runner::Fault;
-pub(crate) use text_runner::{Branch, Host};
+pub(crate) use text_runner::{Branch, Host, StageCache};
+
+/// Maximum number of plugins allowed in series along any single source-to-sink path (ADR-032).
+pub const MAX_SERIAL_STAGES: usize = 4;
+/// Per-stage execution timeout for a single final-text plugin invocation.
+pub const STAGE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Cumulative timeout shared across all stages of a serial plugin chain (ADR-032).
+pub const MAX_CHAIN_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Resource forecast and execution-limit summary for plugins in a workflow (Issue #1925, ADR-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PluginResourceSummary {
+    /// Total `core.plugin` nodes placed in the workflow.
+    pub total_nodes: usize,
+    /// Enabled `core.plugin` nodes with a valid route in the workflow.
+    pub active_nodes: usize,
+    /// Longest serial plugin chain depth in the workflow.
+    pub max_serial_depth: usize,
+    /// Hard upper bound on serial plugin stages along one route ([`MAX_SERIAL_STAGES`]).
+    pub serial_stage_limit: usize,
+    /// Per-stage execution timeout in milliseconds ([`STAGE_TIMEOUT`]).
+    pub stage_timeout_ms: u64,
+    /// Cumulative timeout across a serial plugin chain in milliseconds ([`MAX_CHAIN_TIMEOUT`]).
+    pub chain_timeout_ms: u64,
+    /// External plugin memory and CPU usage are not measured.
+    pub measured: bool,
+}
+
+impl Default for PluginResourceSummary {
+    fn default() -> Self {
+        Self {
+            total_nodes: 0,
+            active_nodes: 0,
+            max_serial_depth: 0,
+            serial_stage_limit: MAX_SERIAL_STAGES,
+            stage_timeout_ms: STAGE_TIMEOUT.as_millis() as u64,
+            chain_timeout_ms: MAX_CHAIN_TIMEOUT.as_millis() as u64,
+            measured: false,
+        }
+    }
+}
+
+impl Project {
+    /// Summarizes the plugin nodes and serial chain depth of this workflow for the Resources screen.
+    pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
+        let total_nodes = self
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "core.plugin")
+            .count();
+        let active_nodes = self.graph.plugin_routes().count();
+        let max_serial_depth = self.graph.max_plugin_chain_depth();
+        PluginResourceSummary {
+            total_nodes,
+            active_nodes,
+            max_serial_depth,
+            ..PluginResourceSummary::default()
+        }
+    }
+}
+
+/// An enabled output-only sink plugin branch resolved from the workflow graph.
+pub(crate) struct SinkBranch {
+    pub(crate) branch: Branch,
+    pub(crate) after_translate: bool,
+}
+
+/// An enabled plugin chain feeding `core.caption` resolved from the workflow graph.
+pub(crate) struct CaptionBranch {
+    pub(crate) branch: Branch,
+    pub(crate) after_translate: bool,
+}
+
+/// An enabled plugin chain feeding `core.tts.*` resolved from the workflow graph.
+pub(crate) struct TtsBranch {
+    pub(crate) branch: Branch,
+    pub(crate) after_translate: bool,
+}
 
 /// Why a plugin node cannot run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +127,8 @@ pub enum Refusal {
     Received,
     /// A node or a connection on the way is off.
     Off,
+    /// More than [`MAX_SERIAL_STAGES`] plugins are chained in series along one route (ADR-032).
+    ChainLimit,
 }
 
 impl Core {
@@ -105,18 +190,54 @@ impl Core {
     pub fn plugin_fault(&self, plan: u64, node: &str) -> Option<Fault> {
         self.plugins.fault(plan, node)
     }
+    /// Summarizes active plugins and serial execution limits for the active workflow.
+    pub fn plugin_resource_summary(&self) -> PluginResourceSummary {
+        self.active_project()
+            .map(|p| p.plugin_resource_summary())
+            .unwrap_or_default()
+    }
+    fn make_branch(&self, p: &Project, chain: Vec<Route>) -> Branch {
+        let guard_routes = p.graph.stage_guard_routes(&chain);
+        self.plugins
+            .branch(
+                self.plugin_root(),
+                p.id,
+                chain,
+                self.log().clone(),
+                self.config().clone(),
+            )
+            .with_guard_routes(guard_routes)
+    }
     pub(crate) fn plugin_branch(&self, p: &Project, source: &str, sink: &str) -> Option<Branch> {
-        let route = p.graph.plugin_routes().find(|r| {
-            r.source() == source
-                && r.sink() == sink
-                && p.graph.node_is_enabled_in_graph(r.destination())
-        })?;
-        Some(self.plugins.branch(
-            self.plugin_root(),
-            p.id,
-            route,
-            self.log().clone(),
-            self.config().clone(),
-        ))
+        let chain = p.graph.plugin_chain_for_sink(source, sink)?;
+        Some(self.make_branch(p, chain))
+    }
+    pub(crate) fn plugin_sinks(&self, p: &Project, source: &str) -> Vec<SinkBranch> {
+        p.graph
+            .plugin_sink_chains(source)
+            .into_iter()
+            .map(|(chain, after_translate)| SinkBranch {
+                branch: self.make_branch(p, chain),
+                after_translate,
+            })
+            .collect()
+    }
+    pub(crate) fn plugin_caption_branch(&self, p: &Project, source: &str) -> Option<CaptionBranch> {
+        let (chain, after_translate) = p.graph.plugin_caption_chain(source)?;
+        Some(CaptionBranch {
+            branch: self.make_branch(p, chain),
+            after_translate,
+        })
+    }
+    pub(crate) fn plugin_pre_translate_branch(&self, p: &Project, source: &str) -> Option<Branch> {
+        let chain = p.graph.plugin_pre_translate_chain(source)?;
+        Some(self.make_branch(p, chain))
+    }
+    pub(crate) fn plugin_tts_branch(&self, p: &Project, source: &str) -> Option<TtsBranch> {
+        let (chain, after_translate) = p.graph.plugin_tts_chain(source)?;
+        Some(TtsBranch {
+            branch: self.make_branch(p, chain),
+            after_translate,
+        })
     }
 }

@@ -40,8 +40,8 @@ ASTAROT walks the package folder without following symlinks when validating or r
 | `version`, `license`, `program` | Yes | Same token rules as `id`. On Windows, `program` must end with `.exe`. |
 | `os`, `arch` | Yes | Rust target constants (`linux`, `windows`; `x86_64`, `aarch64`). |
 | `protocol` | Yes | `2` (or `1` without `nodes`, `params` or `files`). |
-| `kind` | Yes | `"text.final"`. |
-| `nodes` | Yes (v2) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`"transform"` or `"extension"`), `"kind": "text.final"` and optional `params`. |
+| `kind` | Yes | `"text.final"` (or `"text.sink"` in `protocol: 2` for sink-only packages). |
+| `nodes` | Yes (v2) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`"transform"`, `"sink"` or `"extension"`), `"kind": "text.final"` (transform) or `"kind": "text.sink"` (output-only sink) and optional `params`. |
 | `files` | No (v2) | Up to `MAX_BUNDLED_FILES` (64) entries of `{"path": "...", "sha256": "..."}`. Paths use POSIX `/` separators with no `..`, no drive letters and no reserved filenames. Digests are 64 lowercase hex characters. |
 
 ### Parameter schemas (`nodes[].params`)
@@ -67,7 +67,7 @@ ASTAROT starts one process per final sentence, writes one UTF-8 JSON object foll
 ```
 
 - When a node declares `params`, every declared parameter is included in `params` with either the workflow's saved override or the schema default. App common settings, API keys and undeclared keys are never passed.
-- Write one JSON object `{"text":"..."}` to stdout and exit with status 0 within 2 seconds. Both stdin and stdout are limited to 65,536 bytes.
+- Write one JSON object `{"text":"..."}` to stdout (or `{}` for a `text.sink` node) and exit with status 0 within 2 seconds (`STAGE_TIMEOUT`). Serial chains of up to `MAX_SERIAL_STAGES` (4) plugins share a 6-second cumulative timeout (`MAX_CHAIN_TIMEOUT`). Both stdin and stdout are limited to 65,536 bytes.
 - Stderr is discarded. Any non-zero exit, timeout, size overflow or malformed JSON stops that branch until the user reapplies the workflow.
 - The process runs in a private per-node working directory. Environment variables are cleared except `SystemRoot` on Windows and, when `files` is non-empty, `ASTAROT_PLUGIN_FILES_DIR` pointing to the installed read-only `files/` directory.
 - On Stop All, ASTAROT terminates the process and its descendants immediately (Job Object on Windows; process group and seccomp filter on Linux).
@@ -141,8 +141,8 @@ ASTAROTは検証時と登録時にシンボリックリンクをたどらずフ�
 | `version`・`license`・`program` | 必須 | `id` と同じトークン規則です。Windowsでは `program` の末尾に `.exe` が要ります。 |
 | `os`・`arch` | 必須 | Rustのターゲット定数名（`linux`・`windows` と `x86_64`・`aarch64`）を書きます。 |
 | `protocol` | 必須 | `2`（`nodes`・`params`・`files` を使わない場合は `1` も可）。 |
-| `kind` | 必須 | `"text.final"`。 |
-| `nodes` | 必須（v2） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"transform"` または `"extension"`）・`"kind": "text.final"`・任意の `params` を持ちます。 |
+| `kind` | 必須 | `"text.final"`（`protocol: 2` の出力専用パッケージでは `"text.sink"` も可）。 |
+| `nodes` | 必須（v2） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"transform"`・`"sink"`・`"extension"`）・`"kind": "text.final"`（変換）または `"kind": "text.sink"`（出力専用シンク）・任意の `params` を持ちます。 |
 | `files` | 任意（v2） | 最大 `MAX_BUNDLED_FILES`（64件）の `{"path": "...", "sha256": "..."}` 配列。パスはPOSIXの `/` 区切りで `..` やドライブ文字や予約名を禁じます。ハッシュは小文字64桁の16進文字列です。 |
 
 ### パラメータースキーマ（`nodes[].params`）
@@ -168,7 +168,7 @@ ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオ�
 ```
 
 - ノードが `params` を宣言している場合、各キーへワークフローの保存値または既定値を埋めた `params` オブジェクトを渡します。アプリ共通設定やAPIキーや未宣言キーは一切渡しません。
-- 標準出力へ `{"text":"..."}` だけを1件返し、2秒以内に終了コード0で終了してください。入出力とも上限は65,536バイトです。
+- 標準出力へ `{"text":"..."}` だけを1件（`text.sink` ノードは `{}` も可）返し、2秒以内（`STAGE_TIMEOUT`）に終了コード0で終了してください。最大 `MAX_SERIAL_STAGES`（4段）の直列チェーンは合算6秒（`MAX_CHAIN_TIMEOUT`）の上限を共有します。入出力とも上限は65,536バイトです。
 - 標準エラー出力は破棄します。異常終了・時間切れ・サイズ超過・不正なJSONは、利用者がワークフローを再適用するまでその枝を止めます。
 - 子プロセスはノードごとの作業フォルダーで動きます。環境変数はWindowsの `SystemRoot` と、付属ファイルを宣言したプラグイン向けの `ASTAROT_PLUGIN_FILES_DIR`（コピー済み `files/` を指すパス）を除き空です。
 - 「すべて停止」時は子プロセスと派生プロセスを即座に終了させます（WindowsはJob Object、Linuxはプロセスグループとseccompフィルター）。

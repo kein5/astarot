@@ -499,6 +499,7 @@ fn snap_no_models() -> ResourcesSnapshot {
         translation_reloading: false,
         safe_mode: true,
         deduction_gib: 4,
+        plugins: Default::default(),
     }
 }
 
@@ -569,6 +570,7 @@ fn snap_multi_models() -> ResourcesSnapshot {
         translation_reloading: false,
         safe_mode: true,
         deduction_gib: 4,
+        plugins: Default::default(),
     }
 }
 
@@ -661,6 +663,7 @@ fn snap_over_budget() -> ResourcesSnapshot {
         translation_reloading: true,
         safe_mode: true,
         deduction_gib: 4,
+        plugins: Default::default(),
     }
 }
 
@@ -1269,4 +1272,35 @@ fn the_card_makes_up_no_amount_that_was_not_measured_or_set() {
     // The driver does not say what the whole PC uses, so what is free is not known either.
     snap.usage.vram.as_mut().unwrap().used = None;
     check(snap, ["92", "MiB"], &["本体（翻訳・OCR含む）", "92 MiB"]);
+}
+
+#[test]
+fn active_plugins_render_unmeasured_badge_on_both_vram_and_ram_graphs() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let badge_text = astarot_i18n::keys::cpui::resources::UNMEASURED_BADGE.to_string();
+
+    let mut snap = snap_multi_models();
+    for pred in &mut snap.outlook.as_mut().unwrap().predictions {
+        pred.measured = true;
+    }
+    snap.plugins.active_nodes = 0;
+    let without = Stage::new(PageId::Resources, 1080., 1800., 1., Some(snap.clone()));
+    let count_without = without
+        .words()
+        .iter()
+        .filter(|(words, _)| *words == badge_text)
+        .count();
+    assert_eq!(count_without, 0, "no unmeasured badge when all models are measured and no plugin is active");
+
+    snap.plugins.active_nodes = 1;
+    let with_plugin = Stage::new(PageId::Resources, 1080., 1800., 1., Some(snap));
+    let count_with = with_plugin
+        .words()
+        .iter()
+        .filter(|(words, _)| *words == badge_text)
+        .count();
+    assert_eq!(
+        count_with, 2,
+        "both VRAM and RAM memory graphs must render the unmeasured badge when active plugins exist"
+    );
 }

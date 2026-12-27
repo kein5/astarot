@@ -2928,3 +2928,79 @@ fn external_realtime_asr_optional_auth_key_and_url_reentry_guard() {
     assert_eq!(*seen.lock().unwrap(), [Some("Bearer asr-lan-secret".into()), None]);
     run.ui.stop();
 }
+
+#[test]
+fn speaker_node_app_target_lists_apps_opens_app_capture_and_reports_waiting_state() {
+    use astarot_audio_routing::app_capture::{RunningAudioApp, SpeakerApp};
+
+    let run = start(Platform::Linux, json!({}), true);
+    run.capture.set_audio_apps(vec![
+        RunningAudioApp { executable: "firefox".into(), label: "Firefox".into(), active_streams: 2 },
+        RunningAudioApp { executable: "VRChat.exe".into(), label: "VRChat".into(), active_streams: 1 },
+    ]);
+
+    // Endpoint lists discovered audio apps.
+    let listed = run.ui.ok("/get/data/selectable_speaker_app_options", None);
+    assert_eq!(
+        listed,
+        json!([
+            { "executable": "firefox", "label": "Firefox", "active_streams": 2 },
+            { "executable": "VRChat.exe", "label": "VRChat", "active_streams": 1 },
+        ])
+    );
+
+    let core = run.ui.backend.core();
+    let app = SpeakerApp::new("VRChat.exe", "VRChat").unwrap();
+    let mut plan = core.default_project().duplicate("VRChat Only".into());
+    assert!(
+        plan.graph
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "in.speaker")
+            .unwrap()
+            .set_own(&NodeValue::SpeakerApp(Some(app.clone())))
+    );
+    let saved = core.save_project(plan).unwrap();
+    assert!(core.select_project(saved, core.delivery_epoch()));
+
+    // Start listening while the target app is not running yet -> waiting_for_app is surfaced.
+    run.capture.set_app_waiting(true);
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), json!(true));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !run.capture.opened().iter().any(|(src, target)| *src == Source::Speaker && target == "app:VRChat.exe") {
+        assert!(Instant::now() < deadline, "expected app:VRChat.exe capture, got {:?}", run.capture.opened());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while core.speaker_app_waiting().is_none() {
+        assert!(Instant::now() < deadline, "waiting_for_app did not surface");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!(state["speaker"]["device"], "VRChat");
+    assert_eq!(state["speaker"]["target_app"], "VRChat");
+    assert_eq!(state["speaker"]["waiting_for_app"], true);
+    assert_eq!(core.speaker_app_waiting(), Some(app));
+
+    // Once the target app starts, waiting_for_app clears automatically.
+    run.capture.set_app_waiting(false);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while core.speaker_app_waiting().is_some() {
+        assert!(Instant::now() < deadline, "waiting_for_app did not clear after app appeared");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!(state["speaker"]["waiting_for_app"], false);
+
+    // Stop listening and switch back to the default workflow (device mode): existing device capture still works.
+    run.ui.ok("/set/disable/transcription_receive", None);
+    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), json!(true));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !run.capture.opened().iter().any(|(src, target)| *src == Source::Speaker && target == "alsa.out") {
+        assert!(Instant::now() < deadline, "expected device loopback alsa.out after switching back, got {:?}", run.capture.opened());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(core.speaker_app_waiting(), None);
+    run.ui.stop();
+}

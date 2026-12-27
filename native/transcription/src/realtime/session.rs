@@ -16,7 +16,7 @@
 
 use super::code::Code;
 use super::events::{Events, Update};
-use crate::capture::{Capture, CaptureError, CapturePlatform, FrameBuilder, Source, Target};
+use crate::capture::{Capture, CaptureError, CapturePlatform, FrameBuilder, Source, SpeakerApp, Target};
 use crate::pcm::{self, Resampler};
 use crate::speechcpp;
 use crate::terms::Dictionary;
@@ -145,7 +145,9 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 /// route's), with the same wire string: the capture's code is read back against this table.
 fn open_failure(error: &CaptureError) -> Failure {
     match Code::from_wire(error.code()) {
-        Some(told @ (NEVER_STARTED | Code::AsrCaptureStreamCreateFailed)) => Failure::Failed(told, error.cause().copied()),
+        Some(told @ (NEVER_STARTED | Code::AsrCaptureStreamCreateFailed | Code::AsrCaptureAppLoopbackUnsupported)) => {
+            Failure::Failed(told, error.cause().copied())
+        }
         _ => Failure::Failed(Code::RealtimeCaptureFailed, Some(capture_cause(error))),
     }
 }
@@ -326,6 +328,7 @@ struct Inner {
     ingress: Mutex<Ingress>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     finished: AtomicBool,
+    waiting_for_app: AtomicBool,
     /// The level of each block sent in the last [`LEVEL_WINDOW`], with when it was sent (#1516).
     recent: Mutex<VecDeque<(Instant, u16)>>,
 }
@@ -359,6 +362,7 @@ pub struct Session {
     preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
     auth_key: Option<AuthKey>,
+    speaker_app: Option<SpeakerApp>,
     inner: Arc<Inner>,
     start_guard: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -492,6 +496,7 @@ impl Session {
             preview: None,
             caption_worker: None,
             auth_key: None,
+            speaker_app: None,
             start_guard: None,
             inner: Arc::new(Inner {
                 preview_ready: AtomicBool::new(false),
@@ -513,6 +518,7 @@ impl Session {
                 ingress: Mutex::new(Ingress { frames: VecDeque::new(), samples: 0, reason: None }),
                 thread: Mutex::new(None),
                 finished: AtomicBool::new(false),
+                waiting_for_app: AtomicBool::new(false),
                 recent: Mutex::new(VecDeque::new()),
             }),
         }
@@ -528,6 +534,19 @@ impl Session {
     pub fn with_auth_key(mut self, auth_key: Option<AuthKey>) -> Self {
         self.auth_key = auth_key.filter(|key| !key.as_str().trim().is_empty());
         self
+    }
+
+    /// Captures a specific application instead of a speaker endpoint (speaker source only).
+    pub fn with_speaker_app(mut self, app: SpeakerApp) -> Self {
+        if self.source() == Source::Speaker {
+            self.speaker_app = Some(app);
+        }
+        self
+    }
+
+    /// Whether a per-application speaker capture is currently waiting for its target app.
+    pub fn waiting_for_app(&self) -> bool {
+        self.inner.waiting_for_app.load(Ordering::Relaxed)
     }
 
     pub fn uses_caption_child(&self) -> bool {
@@ -990,7 +1009,10 @@ impl Session {
             }
         });
         self.status().opening = Some(Instant::now());
-        let target = Target::Endpoint(self.inner.endpoint.clone());
+        let target = match &self.speaker_app {
+            Some(app) => Target::App(app.clone()),
+            None => Target::Endpoint(self.inner.endpoint.clone()),
+        };
         #[cfg(windows)]
         let opened = self.inner.platform.open_realtime(
             self.inner.source, &target, CAPTURE_OPEN_TIMEOUT, on_audio, on_error, self.inner.device_start.clone(),
@@ -1017,6 +1039,7 @@ impl Session {
             return Err(Failure::Stopped);
         }
         let mut capture = self.open_capture()?;
+        self.inner.waiting_for_app.store(capture.waiting_for_app(), Ordering::Relaxed);
         let result = (|| {
             if self.stopped() || !allowed() {
                 return Err(Failure::Stopped);
@@ -1042,6 +1065,7 @@ impl Session {
             let opened = Instant::now();
             let mut last_audio: Option<Instant> = None;
             while !self.stopped() {
+                self.inner.waiting_for_app.store(capture.waiting_for_app(), Ordering::Relaxed);
                 if self.inner.boundary.current() != boundary {
                     return Ok(());
                 }
@@ -1166,6 +1190,7 @@ impl Session {
         // A live Linux callback interprets a closed queue as a capture failure.
         // Stop and join it before retiring the queue on a normal reconnect.
         let released = capture.stop();
+        self.inner.waiting_for_app.store(false, Ordering::Relaxed);
         self.close_ingress("stopped");
         if !released && !self.stopped() {
             // The state says the capture did not stop; why the session was ending stays for the log.

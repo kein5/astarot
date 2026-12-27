@@ -294,14 +294,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             None,
             &[model_downloads::REVIEW],
         )
-    },    entry(
-        "translation.instructions",
-        PageId::Translation,
-        sections::TRANSLATION,
-        config_page::translation::llm_translation_instructions::LABEL,
-        Some(text::translation::INSTRUCTIONS_DESCRIPTION),
-        &[text::translation::INSTRUCTIONS_PLACEHOLDER],
-    ),
+    },
     entry(
         "translation.compute_device",
         PageId::Translation,
@@ -356,6 +349,14 @@ pub const SETTINGS: &[SettingEntry] = &[
     SettingEntry {
         names: &["OpenAI"],
         ..entry("translation.select_openai_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_openai_model::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["ChatGPT", "ChatGPT Plan", "Sign in with ChatGPT"],
+        ..entry("translation.chatgpt_plan_account", PageId::Translation, sections::TRANSLATION_API, config_page::translation::chatgpt_plan::ACCOUNT_LABEL, Some(config_page::translation::chatgpt_plan::DESC), &[config_page::translation::chatgpt_plan::TITLE])
+    },
+    SettingEntry {
+        names: &["ChatGPT", "ChatGPT Plan"],
+        ..entry("translation.select_chatgpt_plan_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::chatgpt_plan::MODEL_LABEL, None, &[config_page::translation::chatgpt_plan::TITLE])
     },
     SettingEntry {
         names: &["Groq"],
@@ -422,6 +423,17 @@ pub const SETTINGS: &[SettingEntry] = &[
             config_page::translation::llm_translation_temperature::LABEL,
             Some(config_page::translation::llm_translation_temperature::DESC),
             &[config_page::translation::SECTION_LABEL_LLM_OPTIONS],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "translation.llm_translation_instructions",
+            PageId::Translation,
+            sections::TRANSLATION_LLM,
+            config_page::translation::llm_translation_instructions::LABEL,
+            Some(text::translation::INSTRUCTIONS_DESCRIPTION),
+            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS, config_page::translation::llm_translation_instructions::DESC, text::translation::INSTRUCTIONS_PLACEHOLDER],
         )
     },
     entry(
@@ -899,14 +911,14 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
     // The engines one installs are found by their names too, as the choice lists them.
     SettingEntry {
-        names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"],
+        names: &["irodori-cpu", "VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"],
         ..entry(
             "tts.engine",
             PageId::Tts,
             sections::TTS_ENGINE,
             voice_ui::engine::LABEL,
             Some(voice_ui::engine::DESCRIPTION_SPEECHCPP),
-            &[voice_ui::engine::SPEECHCPP, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
+            &[voice_ui::engine::SPEECHCPP, voice_ui::engine::IRODORI_CPU, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
         )
     },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
@@ -920,7 +932,8 @@ pub const SETTINGS: &[SettingEntry] = &[
         // These controls depend on the downloaded model. Land on its selector even before the catalog loads.
         &[
             speech_servers::JAPANESE, config_page::tts::local_section::LABEL,
-            text::tts::CODEC_DECODER, text::tts::CODEC_DECODER_DESC, text::tts::DECODER_W384, text::tts::DECODER_W768,
+            text::tts::CODEC_DECODER, text::tts::CODEC_DECODER_DESC, text::tts::DECODER_W384, text::tts::DECODER_W768, text::tts::DECODER_FAST_24K,
+            text::tts::IRODORI_CPU_PRECISION, text::tts::IRODORI_CPU_THREADS, text::tts::IRODORI_CPU_LOW_MEMORY,
             text::tts::VOICE_CAPTION, voice_ui::VOICE_CAPTION,
         ],
     ),
@@ -934,7 +947,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
     SettingEntry {
-        names: &["speech.cpp", "VOICEVOX CORE"],
+        names: &["speech.cpp", "irodori-cpu", "VOICEVOX CORE"],
         ..entry(
             "tts.downloads",
             PageId::Tts,
@@ -1194,11 +1207,19 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::experimental_features::items::avatar_parameters::DESC),
         &[config_page::experimental_features::SECTION_LABEL],
     ),
+    entry(
+        "experimental_features.external_cli_translation",
+        PageId::ExperimentalFeatures,
+        sections::EXPERIMENTAL_FEATURES,
+        config_page::experimental_features::items::external_cli_translation::LABEL,
+        Some(config_page::experimental_features::items::external_cli_translation::DESC),
+        &[config_page::experimental_features::SECTION_LABEL],
+    ),
     entry("rvc.rvc_runtime", PageId::Rvc, sections::RVC, voice::VC_RVC_RUNTIME, None, &[voice_ui::SETUP_RVC]),
     entry("rvc.rvc_model", PageId::Rvc, sections::RVC, voice::VC_RVC_MODEL, None, &[voice_ui::SETUP_RVC]),
     entry("rvc.rvc_index", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX, None, &[]),
-    entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC, voice::VC_RVC_PITCH, None, &[]),
-    entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX_RATE, None, &[]),
+    SettingEntry { advanced: true, ..entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_PITCH, None, &[]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_INDEX_RATE, None, &[]) },
     entry("rvc.source", PageId::Rvc, sections::RVC, voice::INPUT_SOURCE, Some(voice::INPUT_SELECTION_HINT), &[voice::INPUT_START]),
     SettingEntry { advanced: true, ..entry("rvc.rvc_device", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_DEVICE, None, &[voice_ui::RVC_WORKER_TITLE]) },
     SettingEntry { advanced: true, ..entry("rvc.rvc_threads", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_THREADS, None, &[voice_ui::RVC_WORKER_TITLE]) },
@@ -1635,6 +1656,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTER_SECTION,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_REGISTERED_SECTION,
+            astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE_PACKAGE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_CHOOSE,
             astarot_i18n::keys::node_graph::stage2::PLUGIN_EXAMPLE,
         ],
@@ -1779,6 +1801,7 @@ pub const SETTINGS: &[SettingEntry] = &[
 impl SettingEntry {
     /// The setting of an id.
     pub fn find(id: &str) -> Option<&'static SettingEntry> {
+        let id = if id == "translation.instructions" { "translation.llm_translation_instructions" } else { id };
         SETTINGS.iter().find(|entry| entry.id == id)
     }
 
@@ -1928,6 +1951,17 @@ mod tests {
     }
 
     #[test]
+    fn shared_overrides_have_one_advanced_destination_even_for_old_links() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let id = "translation.llm_translation_instructions";
+        assert_eq!(found("追加の指示", "ja"), [id]);
+        assert_eq!(SettingEntry::find("translation.instructions").unwrap().id, id);
+        for key in [id, "rvc.rvc_pitch", "rvc.rvc_index_rate"] {
+            assert!(SettingEntry::find(key).unwrap().advanced);
+        }
+    }
+
+    #[test]
     fn every_setting_has_an_id_of_its_own_and_a_known_parent() {
         for (index, entry) in SETTINGS.iter().enumerate() {
             assert!(SETTINGS[..index].iter().all(|other| other.id != entry.id), "{} is listed twice", entry.id);
@@ -2023,6 +2057,7 @@ mod tests {
                 "device.mic_check_volume",
                 "device.mic_threshold",
                 "device.voice_route",
+                "experimental_features.external_cli_translation",
                 "rvc.source",
                 "advanced.rvc_block_ms",
                 "advanced.live_cli_allow_start_mic",

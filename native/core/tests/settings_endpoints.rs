@@ -553,7 +553,7 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
     // with made-up ids in src/config/schema.rs.
     // Old tray and Talk AI flags cannot opt users in to the new features.
-    let off = json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false });
+    let off = json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false });
     let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/experimental_features"], off, "an id no longer listed is dropped");
@@ -565,7 +565,7 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The tray companion and Talk AI graduated (#355, #388): their old ids are not features any more.
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "tray_companion": true }))), off);
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), off);
-    let on = json!({ "saved_phrases": true, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false });
+    let on = json!({ "saved_phrases": true, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false });
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true }))), on);
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], on);

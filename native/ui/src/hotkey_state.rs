@@ -120,6 +120,18 @@ impl PendingSwitch {
         !from
     }
 
+    /// A press at `now` when the caller tracks in-flight requests by request ID (`pending` is
+    /// the target of the latest unanswered request, or `Some(true)` while the core reports a
+    /// start under way). A start longer than [`SWITCH_WAITS`] stays cancellable and earlier
+    /// responses cannot clear a newer request (#1955).
+    pub fn press_tracked(&mut self, actual: bool, pending: Option<bool>, now: Instant) -> bool {
+        let from = pending.unwrap_or(actual);
+        let next = !from;
+        self.asked = Some((next, now));
+        self.seen_other = actual == from;
+        next
+    }
+
     /// The control on the screen asked for `target` at `now`: a press that comes before the
     /// core answers starts from it, as it does after a press.
     pub fn ask(&mut self, target: bool, now: Instant) {
@@ -323,5 +335,17 @@ mod tests {
         assert!(switch.press(false, start));
         // Still off long after: the request failed. The press asks for on again, not for off.
         assert!(switch.press(false, start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn tracked_press_cancels_a_slow_start_past_three_seconds_and_retries_after_failure() {
+        let start = Instant::now();
+        let mut switch = PendingSwitch::default();
+        // Press 1: off, nothing pending -> asks for on.
+        assert!(switch.press_tracked(false, None, start));
+        // 5 seconds later (past SWITCH_WAITS), the start is still pending -> second press cancels it.
+        assert!(!switch.press_tracked(false, Some(true), start + Duration::from_secs(5)));
+        // Once the core settles with a failure (pending is None, actual is still false), a press retries on.
+        assert!(switch.press_tracked(false, None, start + Duration::from_secs(6)));
     }
 }

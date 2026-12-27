@@ -46,7 +46,7 @@ use crate::error::{SpeechError, TtsError};
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::SynthesisOptions;
 use crate::playback::{Frames, Monitor, SpeechRouter};
-use crate::settings::{is_blank, SpeechRequest, VoiceSettings, VoicevoxAsk, SPEECHCPP, VOICEVOX_CORE};
+use crate::settings::{is_blank, SpeechRequest, VoiceSettings, VoicevoxAsk, IRODORI_CPU, SPEECHCPP, VOICEVOX_CORE};
 use crate::sync::{lock, Event};
 use crate::trace::write_voice_trace;
 
@@ -1067,7 +1067,7 @@ fn synthesize(inner: &Inner, settings: &VoiceSettings, event: &SpeechMessageEven
     // speech.cpp's models put near-silence before the voice; it is heard as a wait (#556). So does
     // in-app VOICEVOX, whose AudioQuery keeps its 0.1 s before the speech (ADR-019). The installed
     // engines keep the silence their own settings put there.
-    let skips_silence = request.engine == SPEECHCPP || request.engine == VOICEVOX_CORE;
+    let skips_silence = request.engine == SPEECHCPP || request.engine == VOICEVOX_CORE || request.engine == IRODORI_CPU;
     let frames = if skips_silence { crate::onset::skip_leading_silence(frames) } else { frames };
     // A voice whose terms forbid voice conversion plays as itself, past the conversion (decision ★3
     // (a) of 2026-11-29, ADR-019); the screen says why.

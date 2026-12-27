@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use astarot_audio_routing::app_capture::SpeakerApp;
 use astarot_audio_routing::graph::{Endpoint, SourceId};
 use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::selection::{self, Saved};
@@ -93,8 +94,19 @@ struct Owner {
     device: String,
     /// Include the server and node incarnation when following a speaker change.
     endpoint: Endpoint,
+    /// Target application when capturing a single app instead of a speaker device.
+    app: Option<SpeakerApp>,
     /// What the session listens for, while it follows its language preset.
     preset: Option<FollowedPreset>,
+}
+
+fn app_endpoint(app: &SpeakerApp) -> Endpoint {
+    Endpoint {
+        cookie: 0,
+        serial: 0,
+        name: format!("app:{}", app.executable),
+        media_class: "App/Audio".into(),
+    }
 }
 
 /// The language a session listens for while its input follows its language preset, and what is
@@ -699,6 +711,10 @@ impl Core {
                 Some(owner) => {
                     let mut health = owner.session.health();
                     health["device"] = json!(owner.device);
+                    if let Some(app) = &owner.app {
+                        health["target_app"] = json!(app.display_label());
+                        health["waiting_for_app"] = json!(owner.session.waiting_for_app());
+                    }
                     health
                 }
                 None => json!({ "source": source.as_str(), "state": "idle", "namespace": null, "error_code": null, "device": null }),
@@ -814,6 +830,39 @@ impl Core {
             self.publish_realtime_toggle(source, None);
         }
         self.get_realtime_settings()
+    }
+
+    /// Whether a speaker capture (realtime or recorder) is currently in per-application mode
+    /// and waiting for its target application to launch or restart.
+    pub fn speaker_app_waiting(&self) -> Option<SpeakerApp> {
+        {
+            let state = self.realtime().state();
+            if Self::realtime_active(&state, Source::Speaker)
+                && let Some(owner) = &state.owners[index(Source::Speaker)]
+                && let Some(app) = &owner.app
+                && owner.session.waiting_for_app()
+            {
+                return Some(app.clone());
+            }
+        }
+        self.transcription().speaker_app_waiting()
+    }
+
+    /// Running applications currently producing audio, for per-app `core.speaker` selection.
+    fn selectable_speaker_app_options(&self) -> Reply {
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        match platform.audio_apps() {
+            Ok(apps) => ok(json!(
+                apps.into_iter()
+                    .map(|app| json!({
+                        "executable": app.executable,
+                        "label": app.label,
+                        "active_streams": app.active_streams,
+                    }))
+                    .collect::<Vec<_>>()
+            )),
+            Err(error) => refused(503, error.code()),
+        }
     }
 
     /// `getRealtimeASREndpoints`.
@@ -1267,7 +1316,9 @@ impl Core {
 
     /// Whether a source captures the choice of the Device page or of the running workflow's node.
     fn follows_devices(&self, input: &RealtimeInput, source: Source) -> bool {
-        input.follow_devices || self.audio_devices().node_choice(source).is_some()
+        input.follow_devices
+            || self.audio_devices().node_choice(source).is_some()
+            || (source == Source::Speaker && self.audio_devices().speaker_app().is_some())
     }
 
     /// What a chosen device that is not among the inputs is told as: a choice of the running
@@ -1285,6 +1336,11 @@ impl Core {
     ) -> Result<Endpoint, String> {
         let reason = |error: CaptureError| error.code().to_owned();
         let missing = || self.device_missing(source).to_string();
+        if source == Source::Speaker
+            && let Some(app) = self.audio_devices().speaker_app()
+        {
+            return Ok(app_endpoint(&app));
+        }
         if let Some(saved) = choice {
             if saved.auto {
                 return platform.default_endpoint(source).map_err(reason);
@@ -1357,7 +1413,7 @@ impl Core {
                 break found?;
             }
         };
-        if self.carries_own_voice(&endpoint.name) {
+        if endpoint.media_class != "App/Audio" && self.carries_own_voice(&endpoint.name) {
             return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
         }
         let wanted = settings.model.as_str();
@@ -1859,7 +1915,11 @@ impl Core {
             input(&state.settings, source).clone()
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
-        let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
+        let speaker_app = (source == Source::Speaker).then(|| self.audio_devices().speaker_app()).flatten();
+        let looked_up = match &speaker_app {
+            Some(app) => app_endpoint(app),
+            None => self.capture_endpoint(&settings, source, platform.as_ref())?,
+        };
         if recorded.is_some_and(|recorded| recorded.name == looked_up.name && recorded != looked_up) {
             return Err(self.device_missing(source).to_string());
         }
@@ -1876,7 +1936,7 @@ impl Core {
             if resume.as_ref().is_some_and(|r| r.endpoint != endpoint.name || r.bundled != bundled) {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
-            if self.carries_own_voice(&endpoint.name) {
+            if endpoint.media_class != "App/Audio" && self.carries_own_voice(&endpoint.name) {
                 return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
             }
             let mut options = prepared;
@@ -1942,9 +2002,12 @@ impl Core {
         }
         // Read once, at the start and outside the state's lock: the list names the device the way
         // the settings show it.
-        let device = platform.endpoints(source).ok()
-            .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
-            .unwrap_or_else(|| endpoint.name.clone());
+        let device = match &speaker_app {
+            Some(app) => app.display_label().to_owned(),
+            None => platform.endpoints(source).ok()
+                .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
+                .unwrap_or_else(|| endpoint.name.clone()),
+        };
         let registration = match self.begin_realtime_handoff(source, generation, bundled.as_ref()) {
             Ok(guard) => guard,
             Err(code) if code == UiErrorCode::RealtimeStaleStart.as_str() => return Err(code),
@@ -1982,6 +2045,10 @@ impl Core {
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
         };
         let session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        let session = match &speaker_app {
+            Some(app) => session.with_speaker_app(app.clone()),
+            None => session,
+        };
         let session = if external {
             session.with_caption_child(self.services().transcription.caption_worker)
         } else if let Some(returning) = &resume {
@@ -2022,7 +2089,7 @@ impl Core {
             session
         };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
-        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded, preset });
+        state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded, app: speaker_app, preset });
         state.awaiting[i] = None;
         drop(state);
         drop(registration);
@@ -2250,7 +2317,16 @@ impl Core {
                 core.realtime_ended(source, generation);
             })
         };
-        let delivery = Delivery::new(session.clone(), display, admit, on_error, on_stopped);
+        let delivery = Delivery::new(session.clone(), display, admit, on_error, on_stopped)
+            .with_defer_final_publish({
+                let weak = weak.clone();
+                move |_| {
+                    weak.upgrade().is_some_and(|core| {
+                        core.active_project()
+                            .is_some_and(|p| core.plugin_caption_branch(&p, source.as_str()).is_some())
+                    })
+                }
+            });
         let Some(plan) = plan else { return delivery };
         delivery.with_hidden_held(move |update| {
             let Some(core) = weak.upgrade() else { return };
@@ -2305,12 +2381,38 @@ impl Core {
         // final here must leave its translation eligible if the route comes back on.
         let route = spec(source).caption_route();
         let state = payload["state"].as_str().unwrap_or("").to_string();
+        let connection = payload["namespace"].as_str().unwrap_or("").to_string();
+        let item = payload["item_id"].as_str().unwrap_or("").to_string();
+        let mut caption_suppressed = payload.get("desktop_caption") == Some(&json!(false));
+        let plugin_transformed = payload.get("caption_text").is_some()
+            || payload.get("caption_original").is_some()
+            || payload.get("caption_translated_text").is_some()
+            || payload.get("caption_translations").is_some();
+        let guard_branch = (state == "translated" && plugin_transformed)
+            .then(|| self.take_realtime_caption_branch(&format!("{connection}:{item}")))
+            .flatten();
+        if state == "translated"
+            && plugin_transformed
+            && !caption_suppressed
+            && guard_branch.as_ref().and_then(|b| b.delivery_guard()).is_none()
+        {
+            caption_suppressed = true;
+            if let Some(obj) = shown_payload.as_object_mut() {
+                for key in [
+                    "caption_text",
+                    "caption_original",
+                    "caption_translated_text",
+                    "caption_translations",
+                ] {
+                    obj.remove(key);
+                }
+            }
+            shown_payload["desktop_caption"] = json!(false);
+        }
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
         if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
-            let connection = payload["namespace"].as_str().unwrap_or("").to_string();
             let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
-            let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
             let snapshot = snapshot.clone();
@@ -2318,29 +2420,60 @@ impl Core {
             let (weak, session) = (Arc::downgrade(self), session.clone());
             let (current, admitted) = (current.clone(), admitted.clone());
             let caption = caption.clone();
+            let draw_guard_branch = guard_branch.clone();
+            let draw_state = state.clone();
             self.queue_overlay_caption(super::overlay::CaptionJob {
                 partial_of,
                 draw: Box::new(move || {
                     let Some(core) = weak.upgrade() else { return };
-                    let state = state.as_str();
+                    let effective_state = if caption_suppressed && draw_state == "translated" {
+                        "discarded"
+                    } else {
+                        draw_state.as_str()
+                    };
                     let live = core.output_route(route);
                     // Check the plan ticket before drawing a queued partial.
-                    if state == "partial" && caption.as_ref().is_some_and(|ticket| ticket.strong_count() == 0) {
+                    if effective_state == "partial" && caption.as_ref().is_some_and(|ticket| ticket.strong_count() == 0) {
                         return;
                     }
-                    if state != "discarded" && !live.on {
+                    if effective_state != "discarded" && !live.on {
                         return;
                     }
+                    // Hold the original plugin delivery guard across overlay drawing when this
+                    // caption came through a caption plugin, so a rewire or disable stops stale
+                    // queued draws.
+                    let _plugin_guard = if let Some(branch) = &draw_guard_branch {
+                        if effective_state == "discarded" {
+                            None
+                        } else {
+                            let Some(guard) = branch.delivery_guard() else {
+                                return;
+                            };
+                            Some(guard)
+                        }
+                    } else if plugin_transformed && effective_state != "discarded" {
+                        return;
+                    } else {
+                        None
+                    };
                     let still = || {
                         core.config().read(keys::OVERLAY_LARGE_LOG)
-                            && (state == "discarded" || (epoch == core.delivery_epoch()
-                                && (state != "partial" || snapshot.partial_log_epoch == Some(core.partial_log_epoch()))
+                            && (effective_state == "discarded" || (epoch == core.delivery_epoch()
+                                && (effective_state != "partial" || snapshot.partial_log_epoch == Some(core.partial_log_epoch()))
                                 && core.output_route(route).on
                                 && current() && admitted() && session.is_current(&connection)
                                 && astarot_transcription::realtime::delivery::monotonic_ns(Instant::now()) < expires))
                     };
                     let message = caption_message(source, &payload, &snapshot, live.translate);
-                    let shown = core.show_overlay_caption(source.as_str(), &namespace, &item, state, revision, &message, &still);
+                    let shown = core.show_overlay_caption(
+                        source.as_str(),
+                        &namespace,
+                        &item,
+                        effective_state,
+                        revision,
+                        &message,
+                        &still,
+                    );
                     // A failed caption is told like a failed output of a message (`_runMessageSink`
                     // "overlay_large"); the caption still reaches the UI and the final goes on.
                     if shown.is_err() && payload["streaming"] != true {
@@ -2353,8 +2486,33 @@ impl Core {
         if !valid() {
             return false;
         }
+        // Hold the original caption plugin delivery guard across the UI notification so a rewire
+        // or disable between `settle` and `/run/realtime_caption` cannot deliver stale plugin text.
+        let _notify_guard = if state == "translated" && plugin_transformed && !caption_suppressed {
+            match guard_branch.as_ref().and_then(|b| b.delivery_guard()) {
+                Some(guard) => Some(guard),
+                None => {
+                    if let Some(obj) = shown_payload.as_object_mut() {
+                        for key in [
+                            "caption_text",
+                            "caption_original",
+                            "caption_translated_text",
+                            "caption_translations",
+                        ] {
+                            obj.remove(key);
+                        }
+                    }
+                    shown_payload["desktop_caption"] = json!(false);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         // The window says which lines there are, and the workflow which of them are captions.
-        shown_payload["desktop_caption"] = json!(self.captions_take(spec(source).source()));
+        if shown_payload.get("desktop_caption") != Some(&json!(false)) {
+            shown_payload["desktop_caption"] = json!(self.captions_take(spec(source).source()));
+        }
         self.run(200, "/run/realtime_caption", shown_payload);
         true
     }
@@ -2539,6 +2697,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/realtime_asr_auth_key", OPEN, |core, data| core.set_realtime_auth_key(data));
     b.with("/delete/data/realtime_asr_auth_key", OPEN, |core, _| core.delete_realtime_auth_key());
     b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
+    b.with("/get/data/selectable_speaker_app_options", OPEN, |core, _| core.selectable_speaker_app_options());
     b.command("/get/data/realtime_asr_models", OPEN, |core, source| core.realtime_models(source));
     // The built-in VRChat terms as the app ships them (#792): the settings page lists them to be
     // changed or taken out. They are no secret, but the name holds "vocabulary" and is masked in
@@ -2600,8 +2759,27 @@ impl CaptionView {
 fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, translate: bool) -> super::overlay::OverlayMessage {
     // The other party's subtitles without their route's translation show the original alone (#1077).
     let translated = !snapshot.translation_enabled || translate;
-    let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
-    let original = payload.get("original").cloned().unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
+    let rows = if translated {
+        payload
+            .get("caption_translations")
+            .and_then(Value::as_array)
+            .or_else(|| payload["translations"].as_array())
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let original = payload
+        .get("caption_original")
+        .cloned()
+        .or_else(|| {
+            payload
+                .get("caption_text")
+                .and_then(Value::as_str)
+                .map(|text| json!({ "message": text, "transliteration": [] }))
+        })
+        .or_else(|| payload.get("original").cloned())
+        .unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
     let redraw_until = (payload["state"] == "partial").then(|| {
         // Preserve the original deadline, including time spent in the queue.
         let now = Instant::now();
@@ -3607,7 +3785,7 @@ mod tests {
         let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
         let session = Session::new(source, options, endpoint.clone(), platform);
         let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new(), plan.clone());
-        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, preset: None };
+        let owner = Owner { preview_refusal: Default::default(), starter: Starter::Switch, bundled: None, plan, id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint, app: None, preset: None };
         state.owners[i] = Some(owner);
         session
     }

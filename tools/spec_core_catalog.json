@@ -2422,6 +2422,26 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/external_cli_translation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/external_cli_translation",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/external_cli_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/test_external_cli_translation",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/translation_catalog",
       "wait_for_init": false,
       "immediate": false
@@ -2713,6 +2733,11 @@
     },
     {
       "endpoint": "/get/data/realtime_asr_endpoints",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/selectable_speaker_app_options",
       "wait_for_init": false,
       "immediate": false
     },
@@ -4139,6 +4164,62 @@
       "message": "ChatGPT Plan usage limit reached; check your ChatGPT usage settings",
       "severity": "warning",
       "user_action_required": true
+    },
+    {
+      "code": "EXTERNAL_CLI_DISABLED",
+      "category": "translation",
+      "message": "Enable External CLI translation in Experimental Features first",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "EXTERNAL_CLI_CONSENT_REQUIRED",
+      "category": "translation",
+      "message": "Confirm the external CLI warning and terms notice before enabling",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "EXTERNAL_CLI_NOT_FOUND",
+      "category": "translation",
+      "message": "Configured external CLI executable was not found",
+      "severity": "error",
+      "user_action_required": true
+    },
+    {
+      "code": "EXTERNAL_CLI_AUTH_FAILED",
+      "category": "auth",
+      "message": "External CLI authentication failed; sign in using the CLI directly",
+      "severity": "error",
+      "user_action_required": true
+    },
+    {
+      "code": "EXTERNAL_CLI_RATE_LIMITED",
+      "category": "translation",
+      "message": "External CLI usage or rate limit reached",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "EXTERNAL_CLI_TIMEOUT",
+      "category": "translation",
+      "message": "External CLI translation timed out",
+      "severity": "error",
+      "user_action_required": false
+    },
+    {
+      "code": "EXTERNAL_CLI_TOOL_CALL_REJECTED",
+      "category": "translation",
+      "message": "External CLI attempted a tool call and was aborted",
+      "severity": "error",
+      "user_action_required": false
+    },
+    {
+      "code": "EXTERNAL_CLI_FAILED",
+      "category": "translation",
+      "message": "External CLI translation failed",
+      "severity": "error",
+      "user_action_required": false
     }
   ],
   "config": [
@@ -4245,6 +4326,7 @@
         "Gemini_API",
         "OpenAI_API",
         "ChatGPT_Plan",
+        "External_CLI",
         "LMStudio",
         "OpenAI_Compatible",
         "Ollama",
@@ -4372,6 +4454,7 @@
         "Gemini_API": false,
         "OpenAI_API": false,
         "ChatGPT_Plan": false,
+        "External_CLI": false,
         "LMStudio": false,
         "OpenAI_Compatible": false,
         "Ollama": false,
@@ -4640,7 +4723,8 @@
         "saved_phrases": false,
         "talk_ai_conversation": false,
         "talk_ai_proxy": false,
-        "avatar_parameters": false
+        "avatar_parameters": false,
+        "external_cli_translation": false
       }
     },
     {
@@ -5047,7 +5131,10 @@
         "voicevox_core_speed": "1.0",
         "voicevox_core_volume": "1.0",
         "voicevox_core_pitch": "0.0",
-        "voicevox_core_intonation": "1.0"
+        "voicevox_core_intonation": "1.0",
+        "irodori_cpu_precision": "int8",
+        "irodori_cpu_threads": "auto",
+        "irodori_cpu_low_memory": "off"
       }
     },
     {
@@ -5524,6 +5611,20 @@
       "key": "CHATGPT_PLAN_CONSENT",
       "kind": "saved",
       "default": false
+    },
+    {
+      "key": "EXTERNAL_CLI_TRANSLATION",
+      "kind": "saved",
+      "default": {
+        "preset": "codex",
+        "executable": "",
+        "args": [],
+        "model": "",
+        "effort": "low",
+        "output_format": "codex_jsonl",
+        "timeout_secs": 15,
+        "consent_confirmed": false
+      }
     },
     {
       "key": "SELECTED_GROQ_MODEL",

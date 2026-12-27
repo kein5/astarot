@@ -48,6 +48,7 @@ fn with_official_apis(python: Map<String, Value>) -> Map<String, Value> {
             table.insert("Papago_API".into(), papago.clone());
         } else if engine == "OpenAI_API" {
             table.insert("ChatGPT_Plan".into(), openai.clone());
+            table.insert("External_CLI".into(), openai.clone());
         }
     }
     table
@@ -196,7 +197,7 @@ mod tests {
             translation_engines(),
             [
                 "DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API",
-                "ChatGPT_Plan", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API",
+                "ChatGPT_Plan", "External_CLI", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API",
             ]
         );
     }

@@ -142,6 +142,7 @@ fn refusal(why: &Refusal) -> astarot_i18n::Key {
         Refusal::Chatbox => t::PLUGIN_CHATBOX_FIRST,
         Refusal::Received => t::PLUGIN_RECEIVED,
         Refusal::Off => t::PLUGIN_PATH_OFF,
+        Refusal::ChainLimit => t::PLUGIN_CHAIN_LIMIT,
     }
 }
 impl Panel {
@@ -184,6 +185,18 @@ impl Panel {
         self.core.upgrade().is_some_and(|core| {
             p.graph.nodes.iter().filter(|n| n.kind == "core.plugin").any(|n| restarts(core.plugin_fault(p.id, &n.id)))
         })
+    }
+    /// Plugin node IDs in `p` that currently have a recorded fault and are therefore stopped.
+    pub(super) fn faulted_nodes(&self, p: &Project) -> std::collections::HashSet<String> {
+        let Some(core) = self.core.upgrade() else {
+            return std::collections::HashSet::new();
+        };
+        p.graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "core.plugin" && core.plugin_fault(p.id, &n.id).is_some())
+            .map(|n| n.id.clone())
+            .collect()
     }
     /// Why the plugin of a node does not run, apart from the user having it off.
     fn cause(&self, core: &Core, p: &Project, m: &NodeMeta) -> Option<String> {

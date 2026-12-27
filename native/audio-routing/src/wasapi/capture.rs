@@ -164,7 +164,7 @@ impl DeviceStart {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
     }
 
-    fn run(&self, stop: &AtomicBool, start: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub(crate) fn run(&self, stop: &AtomicBool, start: impl FnOnce() -> Result<()>) -> Result<()> {
         let cancelled = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if *cancelled || stop.load(Ordering::SeqCst) {
             return Err(Error::new(Code::AsrCaptureStartTimeout));

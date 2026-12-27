@@ -126,7 +126,7 @@ impl App for Host {
                 PageId::Ocr => self.ocr.show(ui, &theme, page, &config, None, &self.urls, Instant::now()),
                 PageId::Translation => {
                     self.translation.show_local(ui, &theme, page, &config, None);
-                    self.translation.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now());
+                    self.translation.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now(), |_, _| {});
                 }
                 PageId::Transcription => self.transcription.show(ui, &theme, page, &config, None, &self.urls, Instant::now()),
                 PageId::Tts => {
@@ -221,7 +221,7 @@ impl Stage {
         let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
-        let target = Offscreen::new(900.0, 3200.0, 1.0).expect("offscreen");
+        let target = Offscreen::new(900.0, 4200.0, 1.0).expect("offscreen");
         let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, clipboard: None, _dir: dir };
         stage.frames(3);
         stage
@@ -2497,6 +2497,7 @@ fn every_visible_feature_is_off_until_turned_on_and_says_what_turning_it_on_chan
             (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
             (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
             (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+            (text::items::external_cli_translation::LABEL, text::items::external_cli_translation::LEAD),
         ] {
             let switch = stage.node(Role::Switch, &label.to_string());
             assert_eq!(switch.toggled(), Some(Toggled::False), "{language}: {label:?}");
@@ -2538,7 +2539,7 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 #[test]
 fn the_search_catalog_lists_every_experimental_switch() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
-    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
+    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters", "experimental_features.external_cli_translation"]);
 }
 
 #[test]
@@ -2560,7 +2561,8 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
                         "saved_phrases": false,
                         "talk_ai_conversation": true,
                         "talk_ai_proxy": false,
-                        "avatar_parameters": false
+                        "avatar_parameters": false,
+                        "external_cli_translation": false
                     }),
                 )
                 .expect("saved");
@@ -2582,6 +2584,7 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
                 (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
                 (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
                 (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+                (text::items::external_cli_translation::LABEL, text::items::external_cli_translation::LEAD),
             ] {
                 let label_s = label.to_string();
                 let lead_s = lead.to_string();
@@ -2649,6 +2652,12 @@ fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
         // Nothing was read: the state is not confirmed, and RVC is chosen by a press of its own.
         assert!(stage.says(&voice::INPUT_UNKNOWN.to_string()), "{language}");
         assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_some(), "{language}");
+        for name in [voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE] {
+            assert!(stage.find(Role::TextInput, &name.to_string()).is_none());
+        }
+        assert!(stage.find(Role::Switch, &voice::VC_RVC_HIGHPASS.to_string()).is_none());
+        assert!(stage.app.frame.open_setting("rvc.rvc_pitch"));
+        stage.frames(4);
         // The paths, the numbers and the input, each with its name.
         for name in [voice::VC_RVC_RUNTIME, voice::VC_RVC_MODEL, voice::VC_RVC_INDEX, voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE] {
             assert!(stage.find(Role::TextInput, &name.to_string()).is_some(), "{language}: {name:?}");
@@ -2664,8 +2673,8 @@ fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
         stage.frames(3);
         assert!(stage.says(&voice::VC_ACTIVE.to_string()), "{language}");
         assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_none(), "RVC is chosen");
-        // The worker's settings are in "More settings".
-        assert!(stage.find(Role::Switch, &voice::VC_RVC_HIGHPASS.to_string()).is_none());
+        // The worker shares the open fold with the pitch.
+        assert!(stage.find(Role::Switch, &voice::VC_RVC_HIGHPASS.to_string()).is_some());
     }
 }
 

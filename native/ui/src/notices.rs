@@ -178,6 +178,7 @@ fn page_of(code: &str, asker: Option<PageId>) -> Option<PageId> {
             | C::RealtimeCaptureFailed
             | C::RealtimeCaptureStopFailed
             | C::AsrCaptureStreamCreateFailed
+            | C::AsrCaptureAppLoopbackUnsupported
             | C::AsrCaptureStartTimeout
             | C::SourceBridgeManagedRequired,
         ) => return Some(PageId::Device),

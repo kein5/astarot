@@ -3570,3 +3570,115 @@ fn external_tts_optional_auth_key_and_url_reentry_guard() {
     assert_eq!(*seen.lock().unwrap(), [Some("Bearer tts-lan-secret".into()), None]);
     run.ui.stop();
 }
+
+#[test]
+fn irodori_cpu_speaks_on_linux_and_refuses_windows_and_missing_fast_24k() {
+    use std::io::{self, BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct FakeIrodoriLauncher {
+        starts: AtomicUsize,
+        stops: Arc<AtomicUsize>,
+    }
+    impl astarot_tts::irodori_cpu::Launcher for FakeIrodoriLauncher {
+        fn start(
+            &self,
+            _program: &Path,
+            _args: &[std::ffi::OsString],
+            _env: &[(std::ffi::OsString, std::ffi::OsString)],
+        ) -> io::Result<astarot_tts::in_app_voicevox::Pipes> {
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            let (in_rx, in_tx) = io::pipe()?;
+            let (out_rx, mut out_tx) = io::pipe()?;
+            let ready = json!({
+                "type": "ready", "protocol": 4,
+                "model": {
+                    "name": "irodori-tts-v5-pdd4", "sample_rate": 48000, "voices": ["none"],
+                    "options": [
+                        {"name": "voice_caption", "type": "string"},
+                        {"name": "codec_decoder", "type": "string", "choices": ["original", "w384-48k"]}
+                    ]
+                }
+            });
+            writeln!(out_tx, "{ready}")?;
+            let exit = astarot_tts::in_app_voicevox::Exit::default();
+            let worker_exit = exit.clone();
+            std::thread::spawn(move || {
+                // 480 samples (10 ms) of constant 4000 (0x0fa0) s16le = 320 repeats of "oA+g" in base64.
+                let pcm_b64 = "oA+g".repeat(240);
+                let mut reader = BufReader::new(in_rx);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if let Ok(req) = serde_json::from_str::<Value>(&line)
+                        && let Some(id) = req.get("id").and_then(Value::as_str)
+                    {
+                        let _ = writeln!(out_tx, "{}", json!({"type": "chunk", "id": id, "seq": 0, "pcm": pcm_b64}));
+                        let _ = writeln!(out_tx, "{}", json!({"type": "end", "id": id, "samples": 480, "stop": "complete"}));
+                    }
+                    line.clear();
+                }
+                drop(out_tx);
+                worker_exit.tell();
+            });
+            let stop_exit = exit.clone();
+            let stops_flag = Arc::new(AtomicBool::new(false));
+            let stops = self.stops.clone();
+            Ok(astarot_tts::in_app_voicevox::Pipes {
+                input: Box::new(in_tx),
+                output: Box::new(out_rx),
+                stop: Box::new(move || {
+                    if !stops_flag.swap(true, Ordering::SeqCst) {
+                        stops.fetch_add(1, Ordering::SeqCst);
+                    }
+                    stop_exit.tell();
+                    true
+                }),
+                exit,
+            })
+        }
+    }
+
+    let models = tempfile::tempdir().unwrap();
+    let model = models.path().join("irodori-v5.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let row = |m: &str| json!({ "model": m, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    let speech = json!({ "version": 1, "profiles": { "japanese": row(model.to_str().unwrap()), "multilingual": row(""), "asr": row("") } });
+
+    // Windows refuses irodori-cpu with irodori_cpu_platform_unsupported.
+    let win_run = start(json!({ "SPEECH_SERVER_SETTINGS": speech }), Platform::Windows);
+    assert_eq!(win_run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "irodori_cpu" }))["status"], 200);
+    assert_eq!(error_code(&win_run.enable()), "irodori_cpu_platform_unsupported");
+    win_run.ui.stop();
+
+    // Linux starts irodori-cpu, speaks a chat message, and stops the worker on disable.
+    let voice = FakeVoice::new();
+    let launcher = Arc::new(FakeIrodoriLauncher { starts: AtomicUsize::new(0), stops: Arc::new(AtomicUsize::new(0)) });
+    voice.set_irodori_cpu(models.path().join("irodori-cpu"), launcher.clone());
+    let run = start_with(json!({ "SPEECH_SERVER_SETTINGS": speech }), Platform::Linux, voice, FakeAudio::new(), false);
+    assert_eq!(
+        run.settings(json!({
+            "mode": "original",
+            "output_device": OUTPUT,
+            "japanese_engine": "irodori_cpu",
+            "japanese_codec_decoder": "fast-24k"
+        }))["status"],
+        200
+    );
+    // Without downloaded irodori-fast-24k, enabling refuses with irodori_cpu_fast_decoder_missing.
+    assert_eq!(error_code(&run.enable()), "irodori_cpu_fast_decoder_missing");
+    assert_eq!(launcher.starts.load(Ordering::SeqCst), 0);
+
+    // Switching decoder back to w384-48k enables cleanly and speaks.
+    assert_eq!(run.settings(json!({ "japanese_codec_decoder": "w384-48k" }))["status"], 200);
+    let enabled = run.enable();
+    assert_eq!(enabled["status"], 200, "{enabled}");
+    assert_eq!(launcher.starts.load(Ordering::SeqCst), 1);
+
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "こんにちは" })));
+    eventually("irodori-cpu plays speech to output", || run.played_on(OUTPUT) > 0);
+    assert!(!run.process_log().contains("こんにちは"), "spoken text never reaches the log");
+
+    run.ui.ok("/run/disable_tts", None);
+    assert_eq!(launcher.stops.load(Ordering::SeqCst), 1, "worker stops when TTS turns off");
+    run.ui.stop();
+}

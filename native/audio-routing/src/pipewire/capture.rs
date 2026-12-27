@@ -35,46 +35,24 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(5);
 /// A gap this long after it ends the capture (`asr_capture_stalled`; Python's `_FRAME_TIMEOUT_NS`).
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub struct PipeWireCapture {
-    source: Endpoint,
-    node_name: String,
-    callbacks: Option<CaptureCallbacks>,
+/// Shared worker lifecycle for PipeWire capture streams.
+pub(super) struct StreamWorker {
     quit: Arc<AtomicBool>,
     worker: Option<Worker>,
     /// The stream's thread ended within the stop's wait.
     released: bool,
 }
 
-impl PipeWireCapture {
-    /// A capture of `source` that starts on [`Capture::start`]; `node_name` names its stream. A
-    /// source of class `Audio/Sink` (a speaker) is captured from its monitor
-    /// (`stream.capture.sink`, as `vrct-asr-capture` did).
-    pub fn new(source: Endpoint, node_name: &str, callbacks: CaptureCallbacks) -> Self {
-        Self {
-            source,
-            node_name: node_name.to_owned(),
-            callbacks: Some(callbacks),
-            quit: Arc::new(AtomicBool::new(false)),
-            worker: None,
-            released: true,
-        }
+impl StreamWorker {
+    pub(super) fn new() -> Self {
+        Self { quit: Arc::new(AtomicBool::new(false)), worker: None, released: true }
     }
-}
 
-impl Capture for PipeWireCapture {
-    fn start(&mut self) -> Result<()> {
-        let callbacks = self.callbacks.take().ok_or_else(|| Error::new(Code::AsrCaptureSingleUse))?;
-        // The source must still be the node it was chosen as.
-        let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::AsrCaptureEndpointMissing))?;
-        match graph::endpoint(&data, &self.source.name, &self.source.media_class) {
-            Ok(found) if found == self.source => {}
-            Ok(_) => return Err(Error::new(Code::AsrCaptureEndpointChanged)),
-            Err(_) => return Err(Error::new(Code::AsrCaptureEndpointMissing)),
-        }
-        let (ready, started) = mpsc::channel();
-        let (quit, source, node_name) = (self.quit.clone(), self.source.clone(), self.node_name.clone());
-        let worker = Worker::spawn("astarot-pipewire-capture", move || run(&quit, &source, &node_name, callbacks, &ready))
-            .map_err(|_| Error::new(Code::AsrCaptureStreamCreateFailed))?;
+    pub(super) fn quit_flag(&self) -> Arc<AtomicBool> {
+        self.quit.clone()
+    }
+
+    pub(super) fn wait_started(&mut self, worker: Worker, started: mpsc::Receiver<Result<()>>) -> Result<()> {
         match started.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => {
                 self.worker = Some(worker);
@@ -92,19 +70,70 @@ impl Capture for PipeWireCapture {
         }
     }
 
-    fn request_stop(&self) {
+    pub(super) fn request_stop(&self) {
         self.quit.store(true, Ordering::SeqCst);
     }
 
-    fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         self.request_stop();
         if let Some(worker) = self.worker.take() {
             self.released = worker.join(Duration::from_millis(500));
         }
     }
 
-    fn released(&self) -> bool {
+    pub(super) fn released(&self) -> bool {
         self.released
+    }
+}
+
+pub struct PipeWireCapture {
+    source: Endpoint,
+    node_name: String,
+    callbacks: Option<CaptureCallbacks>,
+    lifecycle: StreamWorker,
+}
+
+impl PipeWireCapture {
+    /// A capture of `source` that starts on [`Capture::start`]; `node_name` names its stream. A
+    /// source of class `Audio/Sink` (a speaker) is captured from its monitor
+    /// (`stream.capture.sink`, as `vrct-asr-capture` did).
+    pub fn new(source: Endpoint, node_name: &str, callbacks: CaptureCallbacks) -> Self {
+        Self {
+            source,
+            node_name: node_name.to_owned(),
+            callbacks: Some(callbacks),
+            lifecycle: StreamWorker::new(),
+        }
+    }
+}
+
+impl Capture for PipeWireCapture {
+    fn start(&mut self) -> Result<()> {
+        let callbacks = self.callbacks.take().ok_or_else(|| Error::new(Code::AsrCaptureSingleUse))?;
+        // The source must still be the node it was chosen as.
+        let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::AsrCaptureEndpointMissing))?;
+        match graph::endpoint(&data, &self.source.name, &self.source.media_class) {
+            Ok(found) if found == self.source => {}
+            Ok(_) => return Err(Error::new(Code::AsrCaptureEndpointChanged)),
+            Err(_) => return Err(Error::new(Code::AsrCaptureEndpointMissing)),
+        }
+        let (ready, started) = mpsc::channel();
+        let (quit, source, node_name) = (self.lifecycle.quit_flag(), self.source.clone(), self.node_name.clone());
+        let worker = Worker::spawn("astarot-pipewire-capture", move || run(&quit, &source, &node_name, callbacks, &ready))
+            .map_err(|_| Error::new(Code::AsrCaptureStreamCreateFailed))?;
+        self.lifecycle.wait_started(worker, started)
+    }
+
+    fn request_stop(&self) {
+        self.lifecycle.request_stop();
+    }
+
+    fn stop(&mut self) {
+        self.lifecycle.stop();
+    }
+
+    fn released(&self) -> bool {
+        self.lifecycle.released()
     }
 }
 
@@ -116,69 +145,64 @@ impl Drop for PipeWireCapture {
 
 /// What the stream's callbacks saw, on the stream's own thread.
 #[derive(Default)]
-struct Seen {
-    heard: Option<Instant>,
-    connected: bool,
-    ended: bool,
+pub(super) struct Seen {
+    pub(super) heard: Option<Instant>,
+    pub(super) connected: bool,
+    pub(super) ended: bool,
     /// `on_audio` asked to stop.
-    refused: bool,
+    pub(super) refused: bool,
 }
 
-fn run(quit: &AtomicBool, source: &Endpoint, node_name: &str, callbacks: CaptureCallbacks, ready: &mpsc::Sender<Result<()>>) {
-    let callbacks = Rc::new(RefCell::new(callbacks));
-    let mut told = false;
-    let result = stream(quit, source, node_name, &callbacks, ready, &mut told);
-    if let Err(error) = result {
-        if told {
-            (callbacks.borrow_mut().on_error)(error.code());
-        } else {
-            let _ = ready.send(Err(error));
-        }
-    }
+/// An active 48 kHz mono s16le PipeWire input stream pinned to one target object serial.
+pub(super) struct ConnectedStream {
+    pub(super) seen: Rc<RefCell<Seen>>,
+    _listener: pw::stream::StreamListener<()>,
+    pub(super) stream: pw::stream::StreamRc,
+    pub(super) mainloop: pw::main_loop::MainLoopRc,
 }
 
-/// Runs the stream until it is stopped or fails; `told` is set once the start was answered.
-fn stream(
+/// Connects a 48 kHz mono s16le PipeWire capture stream to `target_serial` after verifying the
+/// PipeWire server cookie matches `expected_cookie`.
+pub(super) fn connect_mono_stream(
     quit: &AtomicBool,
-    source: &Endpoint,
+    target_serial: u64,
+    expected_cookie: u32,
     node_name: &str,
+    capture_sink: bool,
     callbacks: &Rc<RefCell<CaptureCallbacks>>,
-    ready: &mpsc::Sender<Result<()>>,
-    told: &mut bool,
-) -> Result<()> {
+) -> Result<ConnectedStream> {
     let unavailable = |_| Error::new(Code::AsrCaptureStreamCreateFailed);
-    pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(unavailable)?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(unavailable)?;
     let core = context.connect_rc(None).map_err(unavailable)?;
-    let monitor = source.media_class == "Audio/Sink";
     // The graph observer and the stream use different connections. A new
     // server can reuse a serial between the graph check and this connect.
     let cookie = Rc::new(std::cell::Cell::new(None));
-    let seen = cookie.clone();
-    let _listener = core.add_listener_local().info(move |info| seen.set(Some(info.cookie()))).register();
+    let seen_cookie = cookie.clone();
+    let _core_listener = core.add_listener_local().info(move |info| seen_cookie.set(Some(info.cookie()))).register();
     let start = Instant::now();
     while cookie.get().is_none() {
-        if quit.load(Ordering::SeqCst) || start.elapsed() >= Duration::from_secs(3)
+        if quit.load(Ordering::SeqCst)
+            || start.elapsed() >= Duration::from_secs(3)
             || mainloop.loop_().iterate(Timeout::Finite(Duration::from_millis(10))) < 0
         {
             return Err(Error::new(Code::AsrCaptureCoreError));
         }
     }
-    if cookie.get() != Some(source.cookie) {
+    if cookie.get() != Some(expected_cookie) {
         return Err(Error::new(Code::AsrCaptureEndpointChanged));
     }
     let mut properties = pw::properties::properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Capture",
         *pw::keys::NODE_NAME => node_name,
-        "target.object" => source.serial.to_string(),
+        "target.object" => target_serial.to_string(),
         *pw::keys::NODE_LATENCY => format!("{LATENCY_FRAMES}/{RATE}"),
         "node.dont-fallback" => "true",
         "node.dont-reconnect" => "true",
         "node.dont-move" => "true",
     };
-    if monitor {
+    if capture_sink {
         properties.insert(*pw::keys::STREAM_CAPTURE_SINK, "true");
     }
     let stream = pw::stream::StreamRc::new(core, node_name, properties).map_err(unavailable)?;
@@ -221,15 +245,52 @@ fn stream(
     info.set_position(position);
     let bytes = spa::pod::serialize::PodSerializer::serialize(
         std::io::Cursor::new(Vec::new()),
-        &spa::pod::Value::Object(spa::pod::Object { type_: spa::sys::SPA_TYPE_OBJECT_Format, id: spa::sys::SPA_PARAM_EnumFormat, properties: info.into() }),
+        &spa::pod::Value::Object(spa::pod::Object {
+            type_: spa::sys::SPA_TYPE_OBJECT_Format,
+            id: spa::sys::SPA_PARAM_EnumFormat,
+            properties: info.into(),
+        }),
     )
     .map_err(|_| Error::new(Code::AsrCaptureFormatInvalid))?
     .0
     .into_inner();
     let mut params = [spa::pod::Pod::from_bytes(&bytes).ok_or_else(|| Error::new(Code::AsrCaptureFormatInvalid))?];
     stream
-        .connect(spa::utils::Direction::Input, None, pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS, &mut params)
+        .connect(
+            spa::utils::Direction::Input,
+            None,
+            pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
+            &mut params,
+        )
         .map_err(|_| Error::new(Code::AsrCaptureStreamConnectFailed))?;
+    Ok(ConnectedStream { seen, _listener, stream, mainloop })
+}
+
+fn run(quit: &AtomicBool, source: &Endpoint, node_name: &str, callbacks: CaptureCallbacks, ready: &mpsc::Sender<Result<()>>) {
+    let callbacks = Rc::new(RefCell::new(callbacks));
+    let mut told = false;
+    let result = stream(quit, source, node_name, &callbacks, ready, &mut told);
+    if let Err(error) = result {
+        if told {
+            (callbacks.borrow_mut().on_error)(error.code());
+        } else {
+            let _ = ready.send(Err(error));
+        }
+    }
+}
+
+/// Runs the stream until it is stopped or fails; `told` is set once the start was answered.
+fn stream(
+    quit: &AtomicBool,
+    source: &Endpoint,
+    node_name: &str,
+    callbacks: &Rc<RefCell<CaptureCallbacks>>,
+    ready: &mpsc::Sender<Result<()>>,
+    told: &mut bool,
+) -> Result<()> {
+    pw::init();
+    let monitor = source.media_class == "Audio/Sink";
+    let connected = connect_mono_stream(quit, source.serial, source.cookie, node_name, monitor, callbacks)?;
     let _ = ready.send(Ok(()));
     *told = true;
 
@@ -239,7 +300,7 @@ fn stream(
             break Ok(());
         }
         {
-            let seen = seen.borrow();
+            let seen = connected.seen.borrow();
             if seen.refused {
                 break Ok(());
             }
@@ -252,10 +313,10 @@ fn stream(
                 _ => {}
             }
         }
-        if mainloop.loop_().iterate(Timeout::Finite(Duration::from_millis(10))) < 0 {
+        if connected.mainloop.loop_().iterate(Timeout::Finite(Duration::from_millis(10))) < 0 {
             break Err(Error::new(Code::AsrCaptureCoreError));
         }
     };
-    let _ = stream.disconnect();
+    let _ = connected.stream.disconnect();
     result
 }

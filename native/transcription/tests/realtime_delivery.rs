@@ -1334,3 +1334,66 @@ fn a_delivery_starts_its_threads_once() {
     assert!(delivery.close(Duration::from_secs(2)));
     assert!(stopped.load(Ordering::SeqCst), "the delivery's end was not told");
 }
+
+#[test]
+fn deferred_final_publish_waits_for_settle_and_forwards_caption_fields() {
+    let asr = FakeAsr::start();
+    *asr.behaviour.text.lock().unwrap() = "raw final".into();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.hear(Source::Mic, &[speech(300)]);
+    let session = start_session(&asr, &capture, None);
+
+    let published = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let pub_log = Arc::clone(&published);
+    let publish: Publish = Arc::new(move |value| {
+        pub_log.lock().unwrap().push(value);
+        true
+    });
+    let process: Process = Arc::new(move |update, _current, output| {
+        assert!(output(&mut || true));
+        Ok(Some(json!({
+            "original": { "message": update.text(), "transliteration": [] },
+            "translations": [],
+            "caption_text": "[CAP] raw final",
+            "caption_original": { "message": "[CAP] raw final", "transliteration": [] },
+            "desktop_caption": true,
+        })))
+    });
+    let delivery = Delivery::new(
+        session.clone(),
+        display(&Arc::new(Mutex::new(Vec::new()))),
+        Arc::new(move |_| Admission {
+            publish: Arc::clone(&publish),
+            process: Arc::clone(&process),
+            admitted: Arc::new(|| true),
+            quiet: false,
+            held: false,
+        }),
+        Arc::new(|_| {}),
+        Box::new(|| {}),
+    )
+    .with_defer_final_publish(|_| true);
+    delivery.start().unwrap();
+    asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
+    eventually_within(
+        "deferred final settled",
+        Duration::from_secs(5),
+        || published.lock().unwrap().iter().any(|v| v["state"] == "outcome"),
+        || format!("published={:?}", published.lock().unwrap()),
+    );
+    let rows = published.lock().unwrap().clone();
+    assert!(
+        !rows.iter().any(|v| v["state"] == "final"),
+        "deferred final must not publish untransformed final row before settle: {rows:?}"
+    );
+    let translated = rows
+        .iter()
+        .find(|v| v["state"] == "translated")
+        .expect("translated row published on settle");
+    assert_eq!(translated["caption_text"], json!("[CAP] raw final"));
+    assert_eq!(translated["caption_original"]["message"], json!("[CAP] raw final"));
+    assert_eq!(translated["desktop_caption"], json!(true));
+    assert!(delivery.close(Duration::from_secs(2)));
+    assert!(session.close(Duration::from_secs(2)));
+}

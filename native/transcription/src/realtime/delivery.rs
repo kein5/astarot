@@ -98,6 +98,7 @@ struct Threads {
 #[derive(Clone)]
 pub struct Delivery {
     hidden_held: Option<Arc<dyn Fn(&FinalTranscript) + Send + Sync>>,
+    defer_final_publish: Option<Arc<dyn Fn(&FinalTranscript) -> bool + Send + Sync>>,
     inner: Arc<Inner>,
 }
 
@@ -111,6 +112,7 @@ impl Delivery {
     ) -> Delivery {
         Delivery {
             hidden_held: None,
+            defer_final_publish: None,
             inner: Arc::new(Inner {
                 session,
                 display,
@@ -136,6 +138,16 @@ impl Delivery {
     /// Only the settled reason can distinguish it from expired or revoked speech.
     pub fn with_hidden_held(mut self, notify: impl Fn(&FinalTranscript) + Send + Sync + 'static) -> Self {
         self.hidden_held = Some(Arc::new(notify));
+        self
+    }
+
+    /// Defers publishing a final caption until [`Self::settle`] when a caption plugin must
+    /// transform or gate the final text before VR or desktop captions draw it.
+    pub fn with_defer_final_publish(
+        mut self,
+        defer: impl Fn(&FinalTranscript) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.defer_final_publish = Some(Arc::new(defer));
         self
     }
 
@@ -237,6 +249,17 @@ impl Delivery {
             translated["revision"] = json!(update.revision() + 1);
             translated["original"] = result["original"].clone();
             translated["translations"] = result["translations"].clone();
+            for key in [
+                "caption_text",
+                "caption_original",
+                "caption_translated_text",
+                "caption_translations",
+                "desktop_caption",
+            ] {
+                if let Some(val) = result.get(key) {
+                    translated[key] = val.clone();
+                }
+            }
             shown = (pending.admission.publish)(translated) || shown;
         }
         if let Some(invalid) = self.reason(update, pending.deadline, &pending.admission)
@@ -364,7 +387,11 @@ impl Delivery {
     fn enqueue(&self, update: FinalTranscript) {
         let deadline = update.received() + FINAL_WINDOW;
         let admission = (self.inner.admit)(&update);
-        let shown = (admission.publish)(update.payload());
+        let defer = self.defer_final_publish.as_ref().is_some_and(|f| f(&update))
+            && !self.inner.session.uses_caption_child()
+            && !admission.quiet
+            && !admission.held;
+        let shown = if defer { false } else { (admission.publish)(update.payload()) };
         self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(
             item_key(&update),
             Pending {

@@ -1226,6 +1226,7 @@ impl Core {
         self.stop_plugins();
         self.stop_files();
         self.translation.siwc.stop_with(&self.translation.stop_generation);
+        self.translation.cli.stop_with(&self.translation.stop_generation);
         epoch
     }
 
@@ -1238,6 +1239,7 @@ impl Core {
         self.stop_plugins();
         self.stop_files();
         self.translation.siwc.stop_with(&self.translation.stop_generation);
+        self.translation.cli.stop_with(&self.translation.stop_generation);
         Some(next)
     }
 
@@ -1437,7 +1439,7 @@ impl Core {
                 return false;
             }
             let values = candidate.node_values();
-            let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()]);
+            let devices = self.audio_devices().set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
             *selected = (workflow || candidate.id != 0).then_some(candidate);
@@ -1610,7 +1612,7 @@ impl Core {
             let values = candidate.node_values();
             let devices = self
                 .audio_devices()
-                .set_node_choices([values.mic.clone(), values.speaker.clone()]);
+                .set_node_choices([values.mic.clone(), values.speaker.clone()], values.speaker_app.clone());
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
             *selected = Some(candidate);

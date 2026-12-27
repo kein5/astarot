@@ -168,7 +168,7 @@ struct Packet {
     data: Data,
 }
 enum Data {
-    Text(String),
+    Text(String, Option<Arc<crate::plugin::StageCache>>, Duration),
     Audio(AudioFrame, u64),
 }
 
@@ -406,6 +406,28 @@ impl Core {
         text: Option<&str>,
         translated: bool,
     ) -> Option<u64> {
+        self.file_text_with_cache(
+            source,
+            admitted,
+            span,
+            text,
+            translated,
+            None,
+            crate::plugin::MAX_CHAIN_TIMEOUT,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn file_text_with_cache(
+        &self,
+        source: &str,
+        admitted: Instant,
+        span: Option<(Instant, Instant)>,
+        text: Option<&str>,
+        translated: bool,
+        cache: Option<&Arc<crate::plugin::StageCache>>,
+        budget: Duration,
+    ) -> Option<u64> {
         #[cfg(test)]
         self.received_by(if translated { "file_translation" } else { "file_original" });
         if !self.delivery.files.enabled.load(Relaxed) {
@@ -429,7 +451,11 @@ impl Core {
             if let Some(text) = text.filter(|s| !s.trim().is_empty() && s.len() <= 65536) {
                 #[cfg(test)]
                 self.received_by(match out.kind { TXT => "txt", SRT => "srt", TRANSLATED => "translated_srt", _ => unreachable!() });
-                out.send(Packet { at, end: end.max(at + 1), data: Data::Text(text.replace(['\r', '\n'], " ")) });
+                out.send(Packet {
+                    at,
+                    end: end.max(at + 1),
+                    data: Data::Text(text.replace(['\r', '\n'], " "), cache.cloned(), budget),
+                });
             } else {
                 out.progress.fail(at)
             }
@@ -534,11 +560,14 @@ fn write_stream(
             *at = packet.at;
             count += 1;
             match &packet.data {
-                Data::Text(text) => {
+                Data::Text(text, cache, budget) => {
                     let transformed;
                     let _recording;
                     let text = if let Some(branch) = &branch {
-                        transformed = branch.run(text).map_err(|_| io::ErrorKind::InvalidData)?.replace(['\r', '\n'], " ");
+                        transformed = branch
+                            .run_with_cache_and_budget(text, *budget, cache.as_ref())
+                            .map_err(|_| io::ErrorKind::InvalidData)?
+                            .replace(['\r', '\n'], " ");
                         #[cfg(test)]
                         if let Some(hook) = &branch.before_file_write { hook(); }
                         if !branch.accepts_output(&transformed) {
@@ -804,7 +833,7 @@ mod tests {
             c.save_project(draft).unwrap();
         }));
         let (tx, rx) = sync_channel(1);
-        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
         drop(tx);
         let folder = destination::Folder::select(dir.path()).unwrap();
         let mut at = 0;
@@ -829,7 +858,7 @@ mod tests {
             _ => unreachable!(),
         }
         let (tx, rx) = sync_channel(1);
-        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
         drop(tx);
         let folder = destination::Folder::select(dir.path()).unwrap();
         let mut at = 0;
@@ -881,7 +910,7 @@ mod tests {
             StopAt::AfterCommit => destination::AFTER_COMMIT.set(Some(Box::new(stop))),
         }
         let (tx, rx) = sync_channel(1);
-        tx.send(Packet { at: 100, end: 500, data: Data::Text("committed".into()) }).unwrap();
+        tx.send(Packet { at: 100, end: 500, data: Data::Text("committed".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
         drop(tx);
         let folder = destination::Folder::select(dir.path()).unwrap();
         let mut at = 0;
@@ -932,7 +961,7 @@ mod tests {
             }));
             let (tx, rx) = sync_channel(2);
             for at in [200, 100] {
-                tx.send(Packet { at, end: at + 50, data: Data::Text("pending".into()) }).unwrap();
+                tx.send(Packet { at, end: at + 50, data: Data::Text("pending".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
             }
             drop(tx);
             let folder = destination::Folder::select(dir.path()).unwrap();
@@ -959,8 +988,8 @@ mod tests {
             }
         }));
         let (tx, rx) = sync_channel(2);
-        tx.send(Packet { at: 100, end: 500, data: Data::Text("first".into()) }).unwrap();
-        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into()) }).unwrap();
+        tx.send(Packet { at: 100, end: 500, data: Data::Text("first".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("pending".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
         drop(tx);
         let folder = destination::Folder::select(dir.path()).unwrap();
         let mut at = 0;
@@ -980,7 +1009,7 @@ mod tests {
         let path = dir.path().join("speech.txt");
         let progress = Progress::new();
         let (tx, rx) = sync_channel(1);
-        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("a".into()) }).unwrap();
+        tx.send(Packet { at: 1234, end: 2345, data: Data::Text("a".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) }).unwrap();
         drop(tx);
         let mut at = 0;
         #[cfg(target_os = "linux")]
@@ -1013,7 +1042,7 @@ mod tests {
                 tx,
                 progress: Arc::new(Progress::new()),
             };
-            let packet = |at| Packet { at, end: at + 1, data: Data::Text("line".into()) };
+            let packet = |at| Packet { at, end: at + 1, data: Data::Text("line".into(), None, crate::plugin::MAX_CHAIN_TIMEOUT) };
             out.send(packet(1));
             if dead {
                 drop(rx)

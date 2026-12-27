@@ -1,5 +1,6 @@
 //! Linux: the PipeWire session through its native client API.
 
+pub mod app_capture;
 pub mod bridge;
 pub mod capture;
 pub mod devices;

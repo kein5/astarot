@@ -163,6 +163,7 @@ pub struct ResourcesSnapshot {
     pub translation_reloading: bool,
     pub safe_mode: bool,
     pub deduction_gib: i64,
+    pub plugins: astarot_core::plugin::PluginResourceSummary,
 }
 
 impl ResourcesSnapshot {
@@ -232,6 +233,7 @@ fn assess(core: &std::sync::Arc<astarot_core::controller::Core>) -> ResourcesSna
         translation_reloading: core.local_translation_reloading(),
         safe_mode,
         deduction_gib,
+        plugins: core.plugin_resource_summary(),
         ..Default::default()
     }
 }
@@ -491,6 +493,40 @@ impl ResourcesPage {
                 show_ram(ui, theme, page, &snap, self.preview);
                 rule(ui, theme);
                 show_cpu(ui, theme, &snap);
+            });
+        });
+
+        // 5. External plugins (unmeasured load slot) and serial execution limits (ADR-032).
+        setting_group(ui, theme, &text::SECTION_PLUGINS.to_string(), |ui| {
+            ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
+                let p = snap.plugins;
+                let active_line = tr!(
+                    text::PLUGIN_ACTIVE_SUMMARY,
+                    active = p.active_nodes,
+                    total = p.total_nodes
+                )
+                .to_string();
+                let serial_line = tr!(
+                    text::PLUGIN_SERIAL_LIMIT,
+                    depth = p.max_serial_depth,
+                    limit = p.serial_stage_limit
+                )
+                .to_string();
+                let timeout_line = tr!(
+                    text::PLUGIN_TIMEOUT_LIMIT,
+                    chain_sec = p.chain_timeout_ms / 1000,
+                    stage_sec = p.stage_timeout_ms / 1000
+                )
+                .to_string();
+                ui.text(active_line).w_fill().text_size(theme.typography.body);
+                ui.text(serial_line).w_fill().text_size(theme.typography.body);
+                ui.text(timeout_line).w_fill().text_size(theme.typography.body);
+                quiet_line_with_hint(
+                    ui,
+                    theme,
+                    &text::STATE_UNMEASURED.to_string(),
+                    &text::PLUGIN_UNMEASURED.to_string(),
+                );
             });
         });
 
@@ -790,7 +826,20 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
     page.tab_stop(&bar);
     if snap.outlook.is_some() {
         let words = forecast_words(&data, forecast_when(preview));
-        page.tab_stop(&quiet_line_with_hint(ui, theme, &words, &forecast_hint()));
+        let hint = forecast_hint();
+        let mut tip = None;
+        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            ui.row().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
+                quiet_line(ui, theme, &words);
+                tip = Some(info(ui, theme, &words, &hint));
+            });
+            if data.estimate_has_unmeasured {
+                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+            }
+        });
+        if let Some(tip) = tip {
+            page.tab_stop(&tip);
+        }
         estimated_bar(ui, theme, &data, &ruler, &words);
     }
 }
@@ -1181,7 +1230,7 @@ pub(crate) fn build_memory_graph(
     let mut off_segments = Vec::new();
     let mut preview_segment = None;
     let mut preview_over_limit = false;
-    let mut estimate_has_unmeasured = false;
+    let mut estimate_has_unmeasured = snap.plugins.active_nodes > 0;
 
     if let Some(outlook) = snap.outlook {
         let budget = outlook.budget();
@@ -2163,6 +2212,7 @@ mod tests {
             translation_reloading: true,
             safe_mode: true,
             deduction_gib: 4,
+            plugins: Default::default(),
         };
 
         let vram = build_memory_graph(&snap, &theme, Resource::Vram, Some(Feature::Rvc)).unwrap();
@@ -2359,5 +2409,38 @@ mod tests {
     #[test]
     fn poll_interval_exceeds_core_refresh_cooldown() {
         assert!(POLL_EVERY > Duration::from_millis(1500));
+    }
+
+    #[test]
+    fn memory_graph_marks_estimate_unmeasured_when_active_plugins_exist() {
+        let theme = SegalTheme::lilac();
+        let measured_pred = Prediction {
+            load: Load { vram: GIB, ram: GIB },
+            measured: true,
+            ..Default::default()
+        };
+        let mut snap = ResourcesSnapshot {
+            outlook: Some(Outlook {
+                machine: Machine { gpu: Some(12 * GIB), ram: Some(32 * GIB) },
+                vram_limit: Some(8 * GIB),
+                ram_limit: Some(28 * GIB),
+                predictions: [measured_pred; 6],
+                kinds: [None; 6],
+                on: [true, false, false, false, false, false],
+                recognition_apart: true,
+                left_running: Load::default(),
+                after_stop: Load::default(),
+            }),
+            ..Default::default()
+        };
+        for resource in [Resource::Vram, Resource::Ram] {
+            let graph = build_memory_graph(&snap, &theme, resource, None).unwrap();
+            assert!(!graph.estimate_has_unmeasured);
+        }
+        snap.plugins.active_nodes = 1;
+        for resource in [Resource::Vram, Resource::Ram] {
+            let graph = build_memory_graph(&snap, &theme, resource, None).unwrap();
+            assert!(graph.estimate_has_unmeasured);
+        }
     }
 }

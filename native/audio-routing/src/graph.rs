@@ -686,5 +686,121 @@ pub fn bridge_links(graph: &[Value], source: &Endpoint, sink: &Endpoint, tag: &s
     Ok(streams.remove(1).1)
 }
 
+/// One PipeWire application playback stream (`Stream/Output/Audio`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppStream {
+    pub endpoint: Endpoint,
+    pub executable: String,
+    pub label: String,
+    pub pid: Option<u32>,
+    pub running: bool,
+}
+
+fn core_cookie(graph: &[Value]) -> Option<u32> {
+    let cores: Vec<&Value> = graph
+        .iter()
+        .filter(|item| kind(item) == Some(CORE))
+        .filter_map(|item| item.get("info")?.get("cookie"))
+        .collect();
+    match cores.as_slice() {
+        [cookie] => as_int(cookie).filter(|&c| c <= u64::from(u32::MAX)).map(|c| c as u32),
+        _ => None,
+    }
+}
+
+fn client_pid(graph: &[Value], item: &Value) -> Option<u32> {
+    let direct = prop(item, "application.process.id")
+        .and_then(as_int)
+        .and_then(|v| u32::try_from(v).ok());
+    if direct.is_some() {
+        return direct;
+    }
+    let client_id = prop(item, "client.id")?;
+    let client = graph
+        .iter()
+        .find(|c| kind(c) == Some(CLIENT) && c.get("id") == Some(client_id))?;
+    prop(client, "pipewire.sec.pid")
+        .and_then(as_int)
+        .and_then(|v| u32::try_from(v).ok())
+}
+
+/// Lists non-ASTAROT application playback streams (`Stream/Output/Audio`) in a PipeWire graph.
+pub fn app_streams(graph: &[Value], own_pid: u32) -> Vec<AppStream> {
+    let Some(cookie) = core_cookie(graph) else {
+        return Vec::new();
+    };
+    let mut streams = Vec::new();
+    for item in nodes(graph) {
+        let Some(item_props) = props(item) else { continue };
+        if item_props.get("media.class").and_then(Value::as_str) != Some("Stream/Output/Audio") {
+            continue;
+        }
+        let Some(name) = item_props.get("node.name").and_then(Value::as_str) else { continue };
+        if is_own_name(name) || has_route_marker(item_props) {
+            continue;
+        }
+        let pid = client_pid(graph, item);
+        if pid.is_some_and(|p| p == own_pid) {
+            continue;
+        }
+        let Some(serial) = item_props.get("object.serial").and_then(as_int) else { continue };
+        let raw_exec = item_props
+            .get("application.process.binary")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| item_props.get("application.name").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+            .unwrap_or(name);
+        let Some(executable) = crate::app_capture::normalize_executable(raw_exec) else { continue };
+        let label = item_props
+            .get("application.name")
+            .and_then(Value::as_str)
+            .and_then(crate::app_capture::sanitize_label)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| executable.clone());
+        let running = item
+            .get("info")
+            .and_then(|info| info.get("state"))
+            .and_then(Value::as_str)
+            == Some("running");
+        streams.push(AppStream {
+            endpoint: Endpoint {
+                cookie,
+                serial,
+                name: name.to_owned(),
+                media_class: "Stream/Output/Audio".to_owned(),
+            },
+            executable,
+            label,
+            pid,
+            running,
+        });
+    }
+    streams
+}
+
+/// Deduplicated applications currently producing PipeWire playback streams.
+pub fn running_audio_apps(graph: &[Value], own_pid: u32) -> Vec<crate::app_capture::RunningAudioApp> {
+    let raw = app_streams(graph, own_pid)
+        .into_iter()
+        .map(|stream| crate::app_capture::RunningAudioApp {
+            executable: stream.executable,
+            label: stream.label,
+            active_streams: 1,
+        })
+        .collect();
+    crate::app_capture::deduplicate_apps(raw, false)
+}
+
+/// Selects the best PipeWire playback stream matching `executable`, preferring an actively
+/// `running` stream and breaking ties by lowest `object.serial`.
+pub fn select_app_stream(graph: &[Value], executable: &str, own_pid: u32) -> Option<AppStream> {
+    let mut matches: Vec<AppStream> = app_streams(graph, own_pid)
+        .into_iter()
+        .filter(|stream| crate::app_capture::matches_executable(executable, &stream.executable, false))
+        .collect();
+    matches.sort_by_key(|stream| (!stream.running, stream.endpoint.serial));
+    matches.into_iter().next()
+}
+
 #[cfg(test)]
 mod tests;

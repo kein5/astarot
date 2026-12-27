@@ -17,6 +17,53 @@ pub struct VoicevoxAsk {
     pub style: u32,
 }
 
+/// Numerical precision for `irodori-cpu` (`--precision`, ADR-031).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IrodoriPrecision {
+    #[default]
+    Int8,
+    Bf16,
+    F32,
+}
+
+impl IrodoriPrecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Int8 => "int8",
+            Self::Bf16 => "bf16",
+            Self::F32 => "f32",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "int8" => Some(Self::Int8),
+            "bf16" => Some(Self::Bf16),
+            "f32" => Some(Self::F32),
+            _ => None,
+        }
+    }
+}
+
+/// What in-app `irodori-cpu` is asked for to start its worker (ADR-031). A worker started with
+/// different parameters is restarted before the next message is synthesized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IrodoriCpuAsk {
+    pub precision: IrodoriPrecision,
+    /// `None` lets ASTAROT choose a default thread cap (`resolved_irodori_cpu_threads`).
+    pub threads: Option<u32>,
+    pub low_memory: bool,
+}
+
+/// The thread count passed to `irodori-cpu worker --threads`: an explicit setting (`1..=64`), or
+/// half the host's available logical CPUs capped to `1..=8` so VRChat, ASR and RVC keep headroom.
+pub fn resolved_irodori_cpu_threads(threads: Option<u32>) -> u32 {
+    match threads {
+        Some(n) => n.clamp(1, 64),
+        None => (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(1, 8) as u32,
+    }
+}
+
 use crate::error::TtsError;
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::{SynthesisOptions, SAFE_SEED_MAX};
@@ -178,13 +225,18 @@ impl Platform {
 pub type ServerResolver<'a> = &'a dyn Fn(&str) -> Result<String, TtsError>;
 
 /// Engines that can read Japanese. The installed engines (ADR-008): the app only connects to
-/// one on this PC; it never installs, starts or bundles one. And in-app VOICEVOX
-/// ([`VOICEVOX_CORE`], ADR-019), which runs VOICEVOX CORE in the app's own worker.
-pub const ENGINES: &[&str] = &["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox", VOICEVOX_CORE];
+/// one on this PC; it never installs, starts or bundles one. In-app VOICEVOX
+/// ([`VOICEVOX_CORE`], ADR-019) and Linux CPU-only `irodori-cpu` ([`IRODORI_CPU`], ADR-031)
+/// run in the app's own workers.
+pub const ENGINES: &[&str] = &["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox", VOICEVOX_CORE, IRODORI_CPU];
 
 /// In-app VOICEVOX (ADR-019): VOICEVOX CORE in `astarot-voicevox-worker`, with the runtime and the
 /// voice models downloaded after consent. Not an installed engine: it has no URL.
 pub const VOICEVOX_CORE: &str = "voicevox_core";
+
+/// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker (`irodori-cpu worker`).
+/// Not an installed engine: it has no URL.
+pub const IRODORI_CPU: &str = "irodori_cpu";
 
 /// The speech.cpp engine.
 pub const SPEECHCPP: &str = "speechcpp";
@@ -328,6 +380,8 @@ pub struct SpeechRequest {
     pub audio_query: Option<AudioQueryScales>,
     /// Where in-app VOICEVOX synthesizes, when it is the engine.
     pub voicevox_device: Option<Device>,
+    /// Worker parameters for in-app `irodori-cpu`, when it is the engine.
+    pub irodori_cpu: Option<IrodoriCpuAsk>,
 }
 
 impl SpeechRequest {
@@ -339,7 +393,7 @@ impl SpeechRequest {
     }
 
     fn speechcpp(url: String, voice: &str, language: &'static str, text: String) -> Self {
-        Self { url, voice: voice.to_owned(), language, text, engine: SPEECHCPP, engine_voice: None, coeiroink: None, audio_query: None, voicevox_device: None }
+        Self { url, voice: voice.to_owned(), language, text, engine: SPEECHCPP, engine_voice: None, coeiroink: None, audio_query: None, voicevox_device: None, irodori_cpu: None }
     }
 }
 
@@ -438,6 +492,10 @@ voice_settings! {
     voicevox_core_volume = "1.0",
     voicevox_core_pitch = "0.0",
     voicevox_core_intonation = "1.0",
+    // In-app irodori-cpu (ADR-031, Linux CPU-only Irodori-TTS v5 worker).
+    irodori_cpu_precision = "int8", // int8 | bf16 | f32
+    irodori_cpu_threads = "auto",   // auto | 1..=64
+    irodori_cpu_low_memory = "off", // off | on
 }
 
 /// The managed route's TTS input (`astarot_audio_routing::graph::TTS_SINK`, which this crate does
@@ -491,7 +549,7 @@ impl VoiceSettings {
     }
 
     fn validate(&self, platform: Platform) -> Result<(), SettingsError> {
-        if !matches!(self.japanese_codec_decoder.as_str(), "original" | "w384-48k" | "w768-48k") {
+        if !matches!(self.japanese_codec_decoder.as_str(), "original" | "w384-48k" | "w768-48k" | "fast-24k") {
             return Err(SettingsError("Invalid codec decoder"));
         }
         for (seed, instruction, caption, tag) in [
@@ -536,6 +594,21 @@ impl VoiceSettings {
         }
         if !matches!(self.voicevox_core_device.as_str(), "gpu" | "cpu") {
             return Err(SettingsError("Invalid in-app VOICEVOX device"));
+        }
+        if IrodoriPrecision::parse(&self.irodori_cpu_precision).is_none() {
+            return Err(SettingsError("Invalid irodori-cpu precision"));
+        }
+        if self.irodori_cpu_threads != "auto" {
+            let valid_threads = (1..=2).contains(&self.irodori_cpu_threads.len())
+                && !self.irodori_cpu_threads.starts_with('0')
+                && self.irodori_cpu_threads.bytes().all(|b| b.is_ascii_digit())
+                && self.irodori_cpu_threads.parse::<u32>().is_ok_and(|n| (1..=64).contains(&n));
+            if !valid_threads {
+                return Err(SettingsError("Invalid irodori-cpu thread count"));
+            }
+        }
+        if !matches!(self.irodori_cpu_low_memory.as_str(), "off" | "on") {
+            return Err(SettingsError("Invalid irodori-cpu low-memory setting"));
         }
         for url in [&self.voicevox_url, &self.coeiroink_url, &self.aivis_url, &self.sharevox_url] {
             local_url(url)?;
@@ -690,30 +763,46 @@ impl VoiceSettings {
         }
     }
 
-    /// The generation options for the server that speaks `language`.
-    /// None for an installed engine: they are speech.cpp's.
+    /// Worker parameters for in-app `irodori-cpu` (ADR-031). Validated settings always parse;
+    /// anything else falls back to the defaults.
+    pub fn irodori_cpu_ask(&self) -> IrodoriCpuAsk {
+        IrodoriCpuAsk {
+            precision: IrodoriPrecision::parse(&self.irodori_cpu_precision).unwrap_or_default(),
+            threads: (self.irodori_cpu_threads != "auto")
+                .then(|| self.irodori_cpu_threads.parse::<u32>().ok().filter(|n| (1..=64).contains(n)))
+                .flatten(),
+            low_memory: self.irodori_cpu_low_memory == "on",
+        }
+    }
+
+    /// The generation options for the server or worker that speaks `language`.
+    /// None for an installed engine or in-app VOICEVOX: they are speech.cpp and irodori-cpu's.
     pub fn options_for(&self, language: &str) -> Result<SynthesisOptions, SettingsError> {
         let japanese = language_tag(language)? == "ja";
-        if self.engine_for(language)? != SPEECHCPP {
+        let engine = self.engine_for(language)?;
+        if engine != SPEECHCPP && engine != IRODORI_CPU {
             return Ok(SynthesisOptions::default());
         }
         self.options_for_role(if japanese { "japanese" } else { "multilingual" })
     }
 
-    /// The generation options of a speech.cpp role (`japanese` or `multilingual`): its seed,
-    /// instructions, voice caption and tag, blank ones left out. The voice caption describes the
-    /// voice of `none` alone (#1998), and speech.cpp refuses it with another voice: it stays saved
-    /// while the role speaks in another voice, and is not sent.
+    /// The generation options of a speech.cpp or `irodori-cpu` role (`japanese` or `multilingual`):
+    /// its seed, instructions, voice caption and tag, blank ones left out. The voice caption
+    /// describes the voice of `none` alone (#1998), and both runtimes refuse it with another voice:
+    /// it stays saved while the role speaks in another voice, and is not sent.
     pub fn options_for_role(&self, role: &str) -> Result<SynthesisOptions, SettingsError> {
         let (voice, seed, instructions, caption, tag) = if role == "japanese" {
             (&self.japanese_voice, &self.japanese_seed, &self.japanese_instructions, &self.japanese_voice_caption, &self.japanese_style_tag)
         } else {
             (&self.multilingual_voice, &self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag)
         };
+        let wants_codec = role == "japanese"
+            && self.japanese_codec_decoder != "original"
+            && (self.japanese_engine == IRODORI_CPU
+                || (self.japanese_server == "bundled" && self.japanese_codec_decoder != "fast-24k"));
         Ok(SynthesisOptions {
             saved: true,
-            codec_decoder: (role == "japanese" && self.japanese_server == "bundled" && self.japanese_codec_decoder != "original")
-                .then(|| self.japanese_codec_decoder.clone()),
+            codec_decoder: wants_codec.then(|| self.japanese_codec_decoder.clone()),
             // Validated: at most 16 ASCII digits and not above SAFE_SEED_MAX.
             seed: if seed.is_empty() { None } else { Some(seed.parse().map_err(|_| SettingsError("Invalid seed"))?) },
             instructions: if is_blank(instructions) { String::new() } else { instructions.clone() },
@@ -778,6 +867,20 @@ impl VoiceSettings {
         let text = text.to_owned();
         let japanese = language == "ja";
         let engine = self.engine_for(language)?;
+        if engine == IRODORI_CPU {
+            return Ok(SpeechRequest {
+                url: String::new(),
+                voice: self.japanese_voice.clone(),
+                language,
+                text,
+                engine: IRODORI_CPU,
+                engine_voice: None,
+                coeiroink: None,
+                audio_query: None,
+                voicevox_device: None,
+                irodori_cpu: Some(self.irodori_cpu_ask()),
+            });
+        }
         if engine == VOICEVOX_CORE {
             if self.engine_voice_id.is_empty() {
                 return Err(crate::error::SpeechError::new(crate::code::Code::TtsEngineVoiceUnset).into());
@@ -797,6 +900,7 @@ impl VoiceSettings {
                 coeiroink: None,
                 audio_query: Some(self.audio_query_scales(engine)),
                 voicevox_device: Some(self.voicevox_device_on(Platform::current())),
+                irodori_cpu: None,
             });
         }
         if engine != SPEECHCPP {
@@ -807,7 +911,7 @@ impl VoiceSettings {
             let voice = EngineVoice { id: self.engine_voice_id.clone(), speaker: self.engine_voice_speaker.clone(), style: self.engine_voice_style.clone() };
             let coeiroink = (engine == "coeiroink").then(|| self.coeiroink_params());
             let audio_query = AUDIO_QUERY_ENGINES.contains(&engine).then(|| self.audio_query_scales(engine));
-            return Ok(SpeechRequest { url: local_url(self.engine_url(engine))?, voice: voice.id.clone(), language, text, engine, engine_voice: Some(voice), coeiroink, audio_query, voicevox_device: None });
+            return Ok(SpeechRequest { url: local_url(self.engine_url(engine))?, voice: voice.id.clone(), language, text, engine, engine_voice: Some(voice), coeiroink, audio_query, voicevox_device: None, irodori_cpu: None });
         }
         let (server, voice) = if japanese { (&self.japanese_server, &self.japanese_voice) } else { (&self.multilingual_server, &self.multilingual_voice) };
         if server == "bundled" {

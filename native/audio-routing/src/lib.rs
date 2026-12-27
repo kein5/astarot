@@ -15,6 +15,7 @@
 // Two rows of the code table with the same wire string make an arm of `Code::from_wire` unreachable.
 #![deny(unreachable_patterns)]
 
+pub mod app_capture;
 pub mod code;
 pub mod error;
 pub mod graph;

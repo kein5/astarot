@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 serde_json.workspace = true
-indexmap = { version = "=2.14.2", features = ["serde"] }
+indexmap = { version = "=2.15.0", features = ["serde"] }
 yaml-rust2.workspace = true
 regex = "=1.13.2"
 fancy-regex = "=0.21.0"
