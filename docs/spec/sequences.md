@@ -141,14 +141,17 @@ sequenceDiagram
   participant E as Speech recognition engine
   participant V as VRChat (OSC)
   UI->>S: /set/enable/transcription_send
-  alt No speech recognition engine is selected
+  alt The workflow node specifies an engine other than the one in Settings and that engine fails its check
+    S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_UNAVAILABLE, data: false}
+  else No speech recognition engine is selected
     S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_NOT_SELECTED, data: false}
-  else The recorder does not start
+  else No microphone is available and the volume meter is off
+    S-->>UI: 200 /set/enable/transcription_send = false
+  else The engine or microphone fails to start
     S-->>UI: /set/disable/transcription_send = false
-    opt The engine cannot be made
+    alt The engine cannot be made
       S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_UNAVAILABLE, data: false}
-    end
-    opt The microphone cannot be opened
+    else The microphone cannot be opened
       S-->>UI: /run/transcription_recognition_error
     end
     S-->>UI: 200 /set/enable/transcription_send = false
@@ -383,14 +386,17 @@ sequenceDiagram
   participant E as 音声認識エンジン
   participant V as VRChat（OSC）
   UI->>S: /set/enable/transcription_send
-  alt 音声認識エンジンを選んでいない
+  alt ワークフローのノードで設定画面と異なるエンジンを指定し、その事前確認に失敗した
+    S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_UNAVAILABLE, data: false}
+  else 音声認識エンジンを選んでいない
     S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_NOT_SELECTED, data: false}
-  else 録音を始められない
+  else 音量計がオフで対象のマイクが見つからない
+    S-->>UI: 200 /set/enable/transcription_send = false
+  else エンジンを作れないか、マイクを開けない
     S-->>UI: /set/disable/transcription_send = false
-    opt エンジンを作れない
+    alt エンジンを作れない
       S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_UNAVAILABLE, data: false}
-    end
-    opt マイクを開けない
+    else マイクを開けない
       S-->>UI: /run/transcription_recognition_error
     end
     S-->>UI: 200 /set/enable/transcription_send = false
