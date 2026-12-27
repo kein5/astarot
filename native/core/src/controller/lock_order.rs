@@ -10,7 +10,7 @@
 //!    [`std::sync::Mutex`] would wait for itself).
 //! 3. The microphone arbiter comes last ([`super::microphone`]). Part-specific locks
 //!    have their own nesting rules, outside the checks in rule 2. In realtime recognition,
-//!    following[source] serializes restarts and can enclose toggle and state. Publishing a
+//!    `following[source]` serializes restarts and can enclose toggle and state. Publishing a
 //!    switch takes toggle before state. Settings writes take settings_lock before state,
 //!    with credential_lock between them when changing a remote key. A legacy cloud
 //!    recognizer can also take credential_lock under the source and Legacy locks.
