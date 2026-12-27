@@ -189,9 +189,25 @@ pub(super) fn validate_archive(path: &Path) -> Result<Candidate, PackageError> {
         )));
     }
     let raw_archive = read_archive_file(path)?;
-    let archive_sha256 = digest(&raw_archive);
+    validate_archive_bytes(&raw_archive)
+}
 
-    let decoder = GzDecoder::new(Cursor::new(raw_archive.as_slice()));
+/// Validates raw `.astarot-plugin` gzip-tar archive bytes completely in memory without writing to disk.
+/// Shared by offline archive import (stage 6a), external catalogs (stage 6b), and the official
+/// plugin registry (stage 6c).
+pub(super) fn validate_archive_bytes(raw_archive: &[u8]) -> Result<Candidate, PackageError> {
+    if raw_archive.is_empty() {
+        return Err(PackageError::InvalidArchive("archive file is empty".into()));
+    }
+    if raw_archive.len() as u64 > MAX_ARCHIVE_BYTES {
+        return Err(PackageError::ArchiveTooLarge {
+            size: raw_archive.len() as u64,
+            limit: MAX_ARCHIVE_BYTES,
+        });
+    }
+    let archive_sha256 = digest(raw_archive);
+
+    let decoder = GzDecoder::new(Cursor::new(raw_archive));
     let bounded = BoundedReader::new(decoder, MAX_UNCOMPRESSED_ARCHIVE_BYTES);
     let mut tar = tar::Archive::new(bounded);
 

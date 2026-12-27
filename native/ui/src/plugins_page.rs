@@ -15,7 +15,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use astarot_core::controller::Core;
-use astarot_core::plugin::{ARCHIVE_EXTENSION, Candidate, Entry, Refusal};
+use astarot_core::plugin::{
+    ARCHIVE_EXTENSION, Candidate, CatalogSnapshot, Entry, ExternalCatalogSource, Installation,
+    PluginCancel, PluginCatalogError, PluginDownloadRequest, PluginFetcher, PluginOffer,
+    PublicSsrfSafeFetcher, Refusal,
+};
 use astarot_i18n::keys::node_graph::stage2 as t;
 use astarot_i18n::tr;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
@@ -31,7 +35,13 @@ const PICKER_KEY: &str = "settings-plugins";
 const EXAMPLE_ID: &str = "org.astarot.prefix";
 const FAILED_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
-type LoadOutput = io::Result<(Vec<Entry>, HashMap<String, Result<(), Refusal>>)>;
+type LoadOutput = io::Result<(
+    Vec<Entry>,
+    HashMap<String, Result<(), Refusal>>,
+    Vec<ExternalCatalogSource>,
+)>;
+type RefreshOutput = (String, Result<CatalogSnapshot, PluginCatalogError>);
+type DownloadOutput = (bool, Result<Installation, PluginCatalogError>);
 
 /// Change committed by [`PluginsPage`] that the node graph workspace should synchronize with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,13 +76,13 @@ enum ListState {
     Loaded {
         entries: Vec<Entry>,
         statuses: HashMap<String, Result<(), Refusal>>,
+        external_catalogs: Vec<ExternalCatalogSource>,
     },
     /// Last load failed (e.g. unreadable `registry.json`), kept distinct from an empty list.
     Failed { at: Instant },
 }
 
 /// State of the Plugins management page in Settings.
-#[derive(Debug, Default)]
 pub struct PluginsPage {
     region: String,
     media: HashMap<String, astarot_core::plugin::stream::DisplaySession>,
@@ -88,11 +98,60 @@ pub struct PluginsPage {
     deleting: Option<Entry>,
     notice: Option<(ReadoutTone, String)>,
     events: Vec<PluginsEvent>,
+    catalog_name_input: String,
+    catalog_url_input: String,
+    catalog_snapshots: HashMap<String, CatalogSnapshot>,
+    catalog_refresh: Option<(String, PluginCancel, std::thread::JoinHandle<RefreshOutput>)>,
+    active_download: Option<(PluginCancel, std::thread::JoinHandle<DownloadOutput>)>,
+    fetcher: Arc<dyn PluginFetcher>,
+}
+
+impl std::fmt::Debug for PluginsPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginsPage")
+            .field("state", &self.state)
+            .field("generation", &self.generation)
+            .field("in_page", &self.in_page)
+            .field("catalog_snapshots", &self.catalog_snapshots.len())
+            .field("downloading", &self.active_download.is_some())
+            .finish()
+    }
+}
+
+impl Default for PluginsPage {
+    fn default() -> Self {
+        Self {
+            state: ListState::default(),
+            generation: 0,
+            loading: None,
+            in_page: false,
+            needs_revisit_reload: false,
+            picker: None,
+            pending_consent: None,
+            deleting: None,
+            notice: None,
+            events: Vec::new(),
+            catalog_name_input: String::new(),
+            catalog_url_input: String::new(),
+            catalog_snapshots: HashMap::new(),
+            catalog_refresh: None,
+            active_download: None,
+            fetcher: Arc::new(PublicSsrfSafeFetcher),
+        }
+    }
 }
 
 impl PluginsPage {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_fetcher(fetcher: Arc<dyn PluginFetcher>) -> Self {
+        Self {
+            fetcher,
+            ..Self::default()
+        }
     }
 
     /// Invalidates the cached list so the next frame reloads asynchronously from the core.
@@ -102,9 +161,11 @@ impl PluginsPage {
         self.needs_revisit_reload = false;
     }
 
-    /// Whether a background listing/verification scan is currently running.
+    /// Whether a background listing/verification scan, catalog refresh, or download is running.
     pub fn is_loading(&self) -> bool {
         self.loading.is_some()
+            || self.catalog_refresh.is_some()
+            || self.active_download.is_some()
     }
 
     /// Number of currently registered plugins, for the Settings menu summary.
@@ -163,14 +224,90 @@ impl PluginsPage {
             return true;
         }
         match job.join() {
-            Ok(Ok((entries, statuses))) => {
-                self.state = ListState::Loaded { entries, statuses };
+            Ok(Ok((entries, statuses, external_catalogs))) => {
+                self.state = ListState::Loaded {
+                    entries,
+                    statuses,
+                    external_catalogs,
+                };
             }
             Ok(Err(_)) | Err(_) => {
                 self.state = ListState::Failed { at: Instant::now() };
             }
         }
         true
+    }
+
+    fn poll_catalog_jobs(&mut self, core: Option<&Arc<Core>>) -> bool {
+        let mut changed = false;
+        if self
+            .catalog_refresh
+            .as_ref()
+            .is_some_and(|(_, _, h)| h.is_finished())
+        {
+            let (_id, _cancel, handle) = self.catalog_refresh.take().unwrap();
+            match handle.join() {
+                Ok((cat_id, Ok(snapshot))) => {
+                    self.catalog_snapshots.insert(cat_id, snapshot);
+                    self.notice = None;
+                }
+                Ok((_, Err(PluginCatalogError::Cancelled))) => {}
+                Ok((_, Err(_))) | Err(_) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        t::PLUGIN_CATALOG_FETCH_FAILED.to_string(),
+                    ));
+                }
+            }
+            changed = true;
+        }
+        if self
+            .active_download
+            .as_ref()
+            .is_some_and(|(_, h)| h.is_finished())
+        {
+            let (_cancel, handle) = self.active_download.take().unwrap();
+            match handle.join() {
+                Ok((is_update, Ok(installed))) => {
+                    self.upsert_cached_entry(installed.entry.clone());
+                    if let Some(core) = core {
+                        self.start_load(core);
+                    }
+                    if installed.cleanup_error.is_some() {
+                        self.notice = Some((
+                            ReadoutTone::Warning,
+                            t::PLUGIN_CLEANUP_PENDING.to_string(),
+                        ));
+                    } else {
+                        self.notice = None;
+                    }
+                    if is_update {
+                        self.events.push(PluginsEvent::Updated {
+                            entry: installed.entry,
+                            cleanup_error: installed.cleanup_error,
+                        });
+                    } else {
+                        self.events.push(PluginsEvent::Registered(installed.entry));
+                    }
+                }
+                Ok((_, Err(PluginCatalogError::Cancelled))) => {}
+                Ok((_, Err(err))) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        tr!(t::PLUGIN_CATALOG_DOWNLOAD_FAILED, code = err.code()).to_string(),
+                    ));
+                }
+                Err(_) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        tr!(t::PLUGIN_CATALOG_DOWNLOAD_FAILED, code = "download_failed")
+                            .to_string(),
+                    ));
+                }
+            }
+            changed = true;
+        }
+        changed
     }
 
     fn start_load(&mut self, core: &Arc<Core>) {
@@ -184,7 +321,8 @@ impl PluginsPage {
                     .iter()
                     .map(|entry| (entry.manifest.id.clone(), core.check_plugin(entry)))
                     .collect();
-                Ok((entries, statuses))
+                let external_catalogs = core.external_plugin_catalogs()?;
+                Ok((entries, statuses, external_catalogs))
             })
             .ok()
             .map(|handle| (job_gen, handle));
@@ -267,7 +405,7 @@ impl PluginsPage {
     ) {
         let entered = !std::mem::replace(&mut self.in_page, true);
         self.poll_picker(ui, core, dialogs);
-        if self.poll_load() {
+        if self.poll_load() | self.poll_catalog_jobs(core) {
             ui.request_repaint();
         }
 
@@ -280,11 +418,13 @@ impl PluginsPage {
                 self.start_load(core);
             }
         }
-        if self.loading.is_some() {
+        if self.is_loading() {
             ui.request_repaint_after(Duration::from_millis(50));
         }
 
-        let locked = core.is_none() || self.picker.is_some();
+        let locked = core.is_none() || self.picker.is_some() || self.active_download.is_some();
+        let downloading = self.active_download.is_some();
+        let refreshing_catalog_id = self.catalog_refresh.as_ref().map(|(id, _, _)| id.clone());
         let can_drop = !locked && !self.has_pending_consent() && !ui.is_dialog_open(CONSENT_DIALOG);
         let file_hover = can_drop && ui.input().file_hover;
         if can_drop && !ui.input().dropped.is_empty() {
@@ -299,11 +439,22 @@ impl PluginsPage {
 
         let checking = self.loading.is_some();
         let load_failed = matches!(self.state, ListState::Failed { .. });
-        let (entries, statuses) = match &self.state {
-            ListState::Loaded { entries, statuses } => (Some(entries.clone()), statuses.clone()),
-            ListState::Unloaded | ListState::Failed { .. } => (None, HashMap::new()),
+        let (entries, statuses, external_catalogs) = match &self.state {
+            ListState::Loaded {
+                entries,
+                statuses,
+                external_catalogs,
+            } => (
+                Some(entries.clone()),
+                statuses.clone(),
+                external_catalogs.clone(),
+            ),
+            ListState::Unloaded | ListState::Failed { .. } => (None, HashMap::new(), Vec::new()),
         };
         let deleting = self.deleting.clone();
+        let catalog_snapshots = self.catalog_snapshots.clone();
+        let mut catalog_name_input = self.catalog_name_input.clone();
+        let mut catalog_url_input = self.catalog_url_input.clone();
 
         let mut pick: Option<(PickerMode, Option<Entry>)> = None;
         let mut register_example = false;
@@ -312,6 +463,11 @@ impl PluginsPage {
         let mut ask_delete: Option<Entry> = None;
         let mut cancel_delete = false;
         let mut confirm_delete: Option<Entry> = None;
+        let mut add_catalog = false;
+        let mut refresh_catalog: Option<String> = None;
+        let mut remove_catalog: Option<String> = None;
+        let mut request_offer: Option<(PluginOffer, Option<Entry>)> = None;
+        let mut cancel_download = false;
 
         page.section(ui, sections::PLUGINS, |ui, page| {
             ui.text(tr!(t::PLUGIN_MANAGE_DESC))
@@ -356,6 +512,31 @@ impl PluginsPage {
                 }
                 if !self.media.is_empty() { ui.request_repaint_after(Duration::from_millis(200)); }
             }
+            if downloading {
+                ui.row()
+                    .w_fill()
+                    .flex_wrap()
+                    .gap(theme.spacing.small)
+                    .items_center()
+                    .children(|ui| {
+                        status_readout(
+                            ui,
+                            theme,
+                            ReadoutTone::Info,
+                            &t::PLUGIN_CATALOG_DOWNLOADING.to_string(),
+                        );
+                        let stop = ui
+                            .button(t::PLUGIN_CATALOG_CANCEL_DOWNLOAD.to_string())
+                            .small()
+                            .outline()
+                            .response();
+                        page.tab_stop(&stop);
+                        if stop.clicked() {
+                            cancel_download = true;
+                        }
+                    });
+            }
+
             setting_group(ui, theme, &t::PLUGIN_REGISTER_SECTION.to_string(), |ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     ui.row()
@@ -633,7 +814,346 @@ impl PluginsPage {
                     }
                 }
             });
+
+            setting_group(
+                ui,
+                theme,
+                &t::PLUGIN_EXTERNAL_CATALOGS_SECTION.to_string(),
+                |ui| {
+                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                        ui.text(tr!(t::PLUGIN_EXTERNAL_CATALOGS_DESC))
+                            .w_fill()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.description_text);
+
+                        ui.row()
+                            .w_fill()
+                            .flex_wrap()
+                            .gap(theme.spacing.small)
+                            .items_center()
+                            .children(|ui| {
+                                let name_resp = ui
+                                    .text_input(&mut catalog_name_input)
+                                    .small()
+                                    .w_fill()
+                                    .placeholder(t::PLUGIN_CATALOG_NAME_PLACEHOLDER.to_string())
+                                    .disabled(locked)
+                                    .response();
+                                page.tab_stop(&name_resp);
+                                let url_resp = ui
+                                    .text_input(&mut catalog_url_input)
+                                    .small()
+                                    .w_fill()
+                                    .placeholder(t::PLUGIN_CATALOG_URL_PLACEHOLDER.to_string())
+                                    .disabled(locked)
+                                    .response();
+                                page.tab_stop(&url_resp);
+                                let add_btn = ui
+                                    .button(t::PLUGIN_CATALOG_ADD.to_string())
+                                    .small()
+                                    .outline()
+                                    .disabled(locked || catalog_url_input.trim().is_empty())
+                                    .response();
+                                page.tab_stop(&add_btn);
+                                if add_btn.clicked() && !locked {
+                                    add_catalog = true;
+                                }
+                            });
+
+                        if external_catalogs.is_empty() {
+                            ui.text(tr!(t::PLUGIN_CATALOG_EMPTY))
+                                .w_fill()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.description_text);
+                        } else {
+                            for cat in &external_catalogs {
+                                let is_refreshing =
+                                    refreshing_catalog_id.as_deref() == Some(cat.id.as_str());
+                                let snapshot = catalog_snapshots.get(&cat.id);
+                                ui.key(("external-catalog", &cat.id), |ui| {
+                                    ui.column()
+                                        .w_fill()
+                                        .bg(theme.palette.surface)
+                                        .rounded(theme.radii.control)
+                                        .border(1.0, theme.palette.border)
+                                        .p(theme.spacing.small)
+                                        .gap(theme.spacing.xsmall)
+                                        .children(|ui| {
+                                            ui.text(&cat.name)
+                                                .w_fill()
+                                                .font_weight(FontWeight::SEMIBOLD);
+                                            ui.text(&cat.url)
+                                                .w_fill()
+                                                .mono()
+                                                .text_size(theme.typography.description)
+                                                .text_color(theme.palette.secondary_text);
+
+                                            ui.row()
+                                                .w_fill()
+                                                .flex_wrap()
+                                                .gap(theme.spacing.small)
+                                                .children(|ui| {
+                                                    let refresh_btn = ui
+                                                        .button(
+                                                            if is_refreshing {
+                                                                t::PLUGIN_CATALOG_REFRESHING
+                                                            } else {
+                                                                t::PLUGIN_CATALOG_REFRESH
+                                                            }
+                                                            .to_string(),
+                                                        )
+                                                        .small()
+                                                        .outline()
+                                                        .disabled(
+                                                            locked
+                                                                || refreshing_catalog_id.is_some(),
+                                                        )
+                                                        .response();
+                                                    page.tab_stop(&refresh_btn);
+                                                    if refresh_btn.clicked()
+                                                        && !locked
+                                                        && refreshing_catalog_id.is_none()
+                                                    {
+                                                        refresh_catalog = Some(cat.id.clone());
+                                                    }
+                                                    let remove_btn = ui
+                                                        .button(t::PLUGIN_CATALOG_REMOVE.to_string())
+                                                        .small()
+                                                        .outline()
+                                                        .disabled(locked || is_refreshing)
+                                                        .response();
+                                                    page.tab_stop(&remove_btn);
+                                                    if remove_btn.clicked()
+                                                        && !locked
+                                                        && !is_refreshing
+                                                    {
+                                                        remove_catalog = Some(cat.id.clone());
+                                                    }
+                                                });
+
+                                            if let Some(snap) = snapshot {
+                                                if snap.offers.is_empty() {
+                                                    ui.text(tr!(t::PLUGIN_CATALOG_NO_PLUGINS))
+                                                        .w_fill()
+                                                        .text_size(theme.typography.description)
+                                                        .text_color(theme.palette.description_text);
+                                                } else {
+                                                    for offer in &snap.offers {
+                                                        let installed = entries
+                                                            .as_ref()
+                                                            .and_then(|list| {
+                                                                list.iter().find(|e| {
+                                                                    e.manifest.id
+                                                                        == offer.plugin_id
+                                                                })
+                                                            })
+                                                            .cloned();
+                                                        let installable = offer.is_installable();
+                                                        ui.key(
+                                                            (
+                                                                "catalog-offer",
+                                                                &offer.plugin_id,
+                                                                &offer.version,
+                                                            ),
+                                                            |ui| {
+                                                                ui.column()
+                                                                    .w_fill()
+                                                                    .rounded(theme.radii.control)
+                                                                    .border(
+                                                                        1.0,
+                                                                        theme.palette.border,
+                                                                    )
+                                                                    .p(theme.spacing.xsmall)
+                                                                    .gap(2.0)
+                                                                    .children(|ui| {
+                                                                        let header = format!(
+                                                                            "{} ({}) v{} · {} · {} B",
+                                                                            offer.name,
+                                                                            offer.plugin_id,
+                                                                            offer.version,
+                                                                            offer.license,
+                                                                            offer.archive_bytes
+                                                                        );
+                                                                        ui.text(&header)
+                                                                            .w_fill()
+                                                                            .font_weight(
+                                                                                FontWeight::SEMIBOLD,
+                                                                            );
+                                                                        if !offer.summary.is_empty() {
+                                                                            ui.text(&offer.summary)
+                                                                                .w_fill()
+                                                                                .text_size(
+                                                                                    theme
+                                                                                        .typography
+                                                                                        .description,
+                                                                                )
+                                                                                .text_color(
+                                                                                    theme
+                                                                                        .palette
+                                                                                        .secondary_text,
+                                                                                );
+                                                                        }
+                                                                        if let Some(existing) =
+                                                                            &installed
+                                                                        {
+                                                                            let status_text = if existing
+                                                                                .manifest
+                                                                                .version
+                                                                                != offer.version
+                                                                            {
+                                                                                tr!(
+                                                                                    t::PLUGIN_CATALOG_UPDATE_AVAILABLE,
+                                                                                    current = existing
+                                                                                        .manifest
+                                                                                        .version
+                                                                                        .as_str(),
+                                                                                    next = offer
+                                                                                        .version
+                                                                                        .as_str()
+                                                                                )
+                                                                                .to_string()
+                                                                            } else {
+                                                                                tr!(
+                                                                                    t::PLUGIN_CATALOG_INSTALLED,
+                                                                                    version = existing
+                                                                                        .manifest
+                                                                                        .version
+                                                                                        .as_str()
+                                                                                )
+                                                                                .to_string()
+                                                                            };
+                                                                            status_readout(
+                                                                                ui,
+                                                                                theme,
+                                                                                ReadoutTone::Info,
+                                                                                &status_text,
+                                                                            );
+                                                                        }
+                                                                        if !installable {
+                                                                            status_readout(
+                                                                                ui,
+                                                                                theme,
+                                                                                ReadoutTone::Warning,
+                                                                                &t::PLUGIN_CATALOG_UNSUPPORTED
+                                                                                    .to_string(),
+                                                                            );
+                                                                        }
+                                                                        let btn_label =
+                                                                            if installed.is_some() {
+                                                                                t::PLUGIN_CATALOG_UPDATE
+                                                                            } else {
+                                                                                t::PLUGIN_CATALOG_GET
+                                                                            }
+                                                                            .to_string();
+                                                                        let action_btn = ui
+                                                                            .button(btn_label)
+                                                                            .small()
+                                                                            .outline()
+                                                                            .disabled(
+                                                                                locked
+                                                                                    || !installable,
+                                                                            )
+                                                                            .response();
+                                                                        page.tab_stop(&action_btn);
+                                                                        if action_btn.clicked()
+                                                                            && !locked
+                                                                            && installable
+                                                                        {
+                                                                            request_offer = Some((
+                                                                                offer.clone(),
+                                                                                installed.clone(),
+                                                                            ));
+                                                                        }
+                                                                    });
+                                                            },
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                        }
+                    });
+                },
+            );
         });
+
+        self.catalog_name_input = catalog_name_input;
+        self.catalog_url_input = catalog_url_input;
+
+        if cancel_download && let Some((cancel, _)) = &self.active_download {
+            cancel.cancel();
+            ui.request_repaint();
+        }
+        if add_catalog && let Some(core) = core {
+            match core.add_external_plugin_catalog(
+                &self.catalog_name_input,
+                &self.catalog_url_input,
+            ) {
+                Ok(_) => {
+                    self.catalog_name_input.clear();
+                    self.catalog_url_input.clear();
+                    self.notice = None;
+                    self.start_load(core);
+                }
+                Err(PluginCatalogError::DuplicateCatalog) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        t::PLUGIN_CATALOG_DUPLICATE.to_string(),
+                    ));
+                }
+                Err(_) => {
+                    self.notice = Some((
+                        ReadoutTone::Warning,
+                        t::PLUGIN_CATALOG_INVALID_URL.to_string(),
+                    ));
+                }
+            }
+            ui.request_repaint();
+        }
+        if let Some(cat_id) = remove_catalog
+            && let Some(core) = core
+        {
+            if core.remove_external_plugin_catalog(&cat_id).is_ok() {
+                self.catalog_snapshots.remove(&cat_id);
+                self.notice = None;
+                self.start_load(core);
+            }
+            ui.request_repaint();
+        }
+        if let Some(cat_id) = refresh_catalog
+            && let Some(core) = core
+            && self.catalog_refresh.is_none()
+        {
+            let cancel = PluginCancel::new();
+            let cancel_bg = cancel.clone();
+            let core_bg = Arc::clone(core);
+            let fetcher_bg = Arc::clone(&self.fetcher);
+            let id_bg = cat_id.clone();
+            if let Ok(handle) = std::thread::Builder::new().spawn(move || {
+                let res = core_bg.refresh_external_plugin_catalog_with(
+                    &id_bg,
+                    fetcher_bg.as_ref(),
+                    &cancel_bg,
+                );
+                (id_bg, res)
+            }) {
+                self.catalog_refresh = Some((cat_id, cancel, handle));
+                self.notice = None;
+                ui.request_repaint();
+            }
+        }
+        if let Some((offer, replace)) = request_offer {
+            self.notice = None;
+            self.open_consent(
+                ui,
+                PluginConsent::Download {
+                    offer: Box::new(offer),
+                    replace,
+                },
+            );
+        }
 
         if retry_load && let Some(core) = core {
             self.needs_revisit_reload = false;
@@ -747,7 +1267,7 @@ impl PluginsPage {
     fn upsert_cached_entry(&mut self, entry: Entry) {
         let id = entry.manifest.id.clone();
         match &mut self.state {
-            ListState::Loaded { entries, statuses } => {
+            ListState::Loaded { entries, statuses, .. } => {
                 if let Some(existing) = entries.iter_mut().find(|e| e.manifest.id == id) {
                     *existing = entry;
                 } else {
@@ -762,13 +1282,14 @@ impl PluginsPage {
                 self.state = ListState::Loaded {
                     entries: vec![entry],
                     statuses,
+                    external_catalogs: Vec::new(),
                 };
             }
         }
     }
 
     fn remove_cached_entry(&mut self, id: &str) {
-        if let ListState::Loaded { entries, statuses } = &mut self.state {
+        if let ListState::Loaded { entries, statuses, .. } = &mut self.state {
             entries.retain(|e| e.manifest.id != id);
             statuses.remove(id);
         }
@@ -814,6 +1335,30 @@ impl PluginsPage {
                     self.notice = Some((ReadoutTone::Warning, t::PLUGIN_DAMAGED.to_string()));
                 }
             },
+            PluginConsent::Download { offer, replace } => {
+                if self.active_download.is_some() {
+                    return;
+                }
+                let is_update = replace.is_some();
+                let request =
+                    PluginDownloadRequest::from_approved_offer(&offer, replace.as_ref());
+                let cancel = PluginCancel::new();
+                let cancel_bg = cancel.clone();
+                let core_bg = Arc::clone(core);
+                let fetcher_bg = Arc::clone(&self.fetcher);
+                if let Ok(handle) = std::thread::Builder::new().spawn(move || {
+                    let res = core_bg.download_and_install_plugin_with(
+                        &request,
+                        fetcher_bg.as_ref(),
+                        None,
+                        &cancel_bg,
+                    );
+                    (is_update, res)
+                }) {
+                    self.active_download = Some((cancel, handle));
+                    self.notice = None;
+                }
+            }
         }
     }
 }
@@ -1430,6 +1975,303 @@ mod tests {
         let updated = core.plugins().unwrap();
         assert_eq!(updated.len(), 1);
         assert_eq!(updated[0].sha256, v2_pkg.candidate.sha256);
+        assert!(matches!(app.page.take_events().last(), Some(PluginsEvent::Updated { .. })));
+
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn external_catalog_flow_enforces_consent_dual_host_and_update_reconsent() {
+        use astarot_core::plugin::{
+            CatalogDocument, CatalogNodeSpec, CatalogPackageSpec, CatalogPluginEntry,
+        };
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct CountingFetcher {
+            responses: Mutex<HashMap<String, Vec<u8>>>,
+            metadata_hits: AtomicUsize,
+            archive_hits: AtomicUsize,
+        }
+
+        impl PluginFetcher for CountingFetcher {
+            fn fetch_bytes(
+                &self,
+                url: &str,
+                _max_bytes: u64,
+                _timeout: Duration,
+                _allowed_hosts: Option<&[&str]>,
+                _cancel: &PluginCancel,
+            ) -> Result<Vec<u8>, PluginCatalogError> {
+                if url.ends_with(".astarot-plugin") {
+                    self.archive_hits.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    self.metadata_hits.fetch_add(1, Ordering::SeqCst);
+                }
+                self.responses
+                    .lock()
+                    .unwrap()
+                    .get(url)
+                    .cloned()
+                    .ok_or_else(|| PluginCatalogError::Network(format!("404 {url}")))
+            }
+        }
+
+        let (_dir, link) = setup();
+        let core = link.backend().core().clone();
+        let pkg_dir = tempfile::tempdir().unwrap();
+        let (v1_path, v1_pkg) = make_test_archive(
+            pkg_dir.path(),
+            "org.example.remote",
+            "1.0.0",
+            b"#!/bin/sh\necho '{\"text\":\"v1\"}'\n",
+        );
+        let (v2_path, v2_pkg) = make_test_archive(
+            pkg_dir.path(),
+            "org.example.remote",
+            "2.0.0",
+            b"#!/bin/sh\necho '{\"text\":\"v2\"}'\n",
+        );
+
+        let cat_url = "https://catalog.example.org/plugins/index.json";
+        let v1_url = "https://github.com/example/remote/releases/download/v1.0.0/remote.astarot-plugin";
+        let v2_url = "https://github.com/example/remote/releases/download/v2.0.0/remote.astarot-plugin";
+
+        let make_catalog_json = |pkg: &astarot_core::plugin::ArchivePackage, url: &str| {
+            serde_json::to_vec(&CatalogDocument {
+                schema_version: 1,
+                catalog_name: "Test External Catalog".into(),
+                generated_at: "2026-12-27T00:00:00Z".into(),
+                seq: None,
+                expires_at: None,
+                plugins: vec![CatalogPluginEntry {
+                    id: pkg.candidate.manifest.id.clone(),
+                    name: "Remote Demo".into(),
+                    version: pkg.candidate.manifest.version.clone(),
+                    summary: "External catalog test plugin".into(),
+                    publisher: "Example Org".into(),
+                    repository: "https://github.com/example/remote".into(),
+                    license: pkg.candidate.manifest.license.clone(),
+                    license_url: "https://spdx.org/licenses/MIT.html".into(),
+                    restrictions: vec!["non_commercial".into()],
+                    protocol: 2,
+                    kind: "text.final".into(),
+                    capabilities: vec!["text.final".into(), "text.sink".into()],
+                    official: false,
+                    nodes: vec![
+                        CatalogNodeSpec {
+                            id: "transform".into(),
+                            name: "Archive Transform".into(),
+                            description: String::new(),
+                            kind: "text.final".into(),
+                        },
+                        CatalogNodeSpec {
+                            id: "sink".into(),
+                            name: "Archive Sink".into(),
+                            description: String::new(),
+                            kind: "text.sink".into(),
+                        },
+                    ],
+                    packages: vec![CatalogPackageSpec {
+                        os: std::env::consts::OS.into(),
+                        arch: std::env::consts::ARCH.into(),
+                        url: url.into(),
+                        archive_sha256: pkg.archive_sha256.clone(),
+                        archive_bytes: pkg.archive_bytes,
+                        unpacked_bytes: pkg.candidate.total_bytes(),
+                        program: pkg.candidate.manifest.program.clone(),
+                        program_sha256: pkg.candidate.sha256.clone(),
+                        files: pkg.candidate.manifest.files.clone(),
+                    }],
+                }],
+            })
+            .unwrap()
+        };
+
+        let fetcher = Arc::new(CountingFetcher {
+            responses: Mutex::new(HashMap::from([
+                (cat_url.to_owned(), make_catalog_json(&v1_pkg, v1_url)),
+                (v1_url.to_owned(), std::fs::read(&v1_path).unwrap()),
+                (v2_url.to_owned(), std::fs::read(&v2_path).unwrap()),
+            ])),
+            metadata_hits: AtomicUsize::new(0),
+            archive_hits: AtomicUsize::new(0),
+        });
+
+        let dialogs = Arc::new(QueuedDialogs::new());
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::with_fetcher(fetcher.clone()),
+            link: Arc::clone(&link),
+            dialogs: Arc::clone(&dialogs),
+            theme: SegalTheme::lilac(),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960.0, 2200.0, 1.0).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+
+        // 1. Opening the page and saving an external catalog URL performs ZERO network requests.
+        assert_eq!(fetcher.metadata_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+        app.page.catalog_name_input = "Community".into();
+        app.page.catalog_url_input = cat_url.into();
+        let _ = ctx.frame(&mut target, &mut app);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CATALOG_ADD.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(core.external_plugin_catalogs().unwrap().len(), 1);
+        assert_eq!(fetcher.metadata_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+
+        // 2. Refreshing the catalog fetches metadata ONLY (0 archive requests).
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CATALOG_REFRESH.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(fetcher.metadata_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+
+        // 3. Clicking "Get" opens consent modal showing both hosts and different-host warning, with 0 archive requests.
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CATALOG_GET.to_string());
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.page.has_pending_consent());
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+        let labels: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect();
+        let expected_cat_host =
+            tr!(t::PLUGIN_CONSENT_CATALOG_HOST, host = "catalog.example.org").to_string();
+        let expected_pkg_host =
+            tr!(t::PLUGIN_CONSENT_PACKAGE_HOST, host = "github.com").to_string();
+        let expected_restriction =
+            tr!(t::PLUGIN_CONSENT_RESTRICTION_WARNING, tag = "non_commercial").to_string();
+        assert!(
+            labels.iter().any(|l| l.contains(&expected_cat_host)),
+            "catalog host must be disclosed: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l.contains(&expected_pkg_host)),
+            "package host must be disclosed: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l.contains(&t::PLUGIN_CONSENT_DIFFERENT_HOST.to_string())),
+            "different-host warning must appear: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l.contains(&expected_restriction)),
+            "license restriction must be shown: {labels:?}"
+        );
+
+        // 4. Denying closes the modal with 0 archive requests and 0 installed plugins.
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_DENY.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(!app.page.has_pending_consent());
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+        assert!(core.plugins().unwrap().is_empty());
+
+        let check_box_label = |ctx: &mut Context, target: &mut Offscreen, app: &mut Harness, label: &str| {
+            let bounds = ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .find_map(|(_, n)| (n.label() == Some(label)).then(|| n.bounds()).flatten())
+                .unwrap_or_else(|| panic!("missing checkbox {label}"));
+            let pos = ((bounds.x0 + 8.0) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+            ctx.input.pointer = Some(pos);
+            let _ = ctx.frame(target, app);
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            let _ = ctx.frame(target, app);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            let _ = ctx.frame(target, app);
+            ctx.input.released = false;
+            let _ = ctx.frame(target, app);
+        };
+
+        // 5. Opening again: ticking only the 4 base boxes keeps the confirm button disabled (0 archive requests).
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CATALOG_GET.to_string());
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        check_all_consent_boxes(&mut ctx, &mut target, &mut app);
+        click_label(
+            &mut ctx,
+            &mut target,
+            &mut app,
+            Role::Button,
+            &t::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string(),
+        );
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(app.page.has_pending_consent(), "partial consent must not close or download");
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+
+        // Now tick the download consent, external-unreviewed, and non_commercial restriction checkboxes.
+        check_box_label(&mut ctx, &mut target, &mut app, &t::PLUGIN_CONSENT_CHECK_DOWNLOAD.to_string());
+        check_box_label(&mut ctx, &mut target, &mut app, &t::PLUGIN_CONSENT_CHECK_EXTERNAL.to_string());
+        check_box_label(
+            &mut ctx,
+            &mut target,
+            &mut app,
+            &tr!(t::PLUGIN_CONSENT_CHECK_RESTRICTION, tag = "non_commercial").to_string(),
+        );
+        click_label(
+            &mut ctx,
+            &mut target,
+            &mut app,
+            Role::Button,
+            &t::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string(),
+        );
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 1);
+        let installed = core.plugins().unwrap();
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].manifest.version, "1.0.0");
+
+        // 6. Publish v2 in catalog, refresh, and verify update re-consent shows version transition.
+        fetcher
+            .responses
+            .lock()
+            .unwrap()
+            .insert(cat_url.to_owned(), make_catalog_json(&v2_pkg, v2_url));
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CATALOG_REFRESH.to_string());
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 1);
+
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CATALOG_UPDATE.to_string());
+        for _ in 0..2 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        assert!(app.page.has_pending_consent());
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 1);
+        check_all_consent_boxes(&mut ctx, &mut target, &mut app);
+        check_box_label(&mut ctx, &mut target, &mut app, &t::PLUGIN_CONSENT_CHECK_DOWNLOAD.to_string());
+        check_box_label(&mut ctx, &mut target, &mut app, &t::PLUGIN_CONSENT_CHECK_EXTERNAL.to_string());
+        check_box_label(
+            &mut ctx,
+            &mut target,
+            &mut app,
+            &tr!(t::PLUGIN_CONSENT_CHECK_RESTRICTION, tag = "non_commercial").to_string(),
+        );
+        click_label(
+            &mut ctx,
+            &mut target,
+            &mut app,
+            Role::Button,
+            &t::PLUGIN_CONSENT_DOWNLOAD_ALLOW.to_string(),
+        );
+        settle(&mut ctx, &mut target, &mut app);
+        assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 2);
+        let updated = core.plugins().unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].manifest.version, "2.0.0");
         assert!(matches!(app.page.take_events().last(), Some(PluginsEvent::Updated { .. })));
 
         let _ = link.shutdown(std::time::Duration::from_secs(5));

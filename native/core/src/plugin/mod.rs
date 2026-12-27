@@ -1,4 +1,5 @@
 //! Device-local final-text extensions.
+pub mod catalog;
 pub mod media;
 pub mod stream;
 pub mod params;
@@ -11,6 +12,14 @@ use crate::controller::{Core, messages::plan::Project};
 pub use archive::{
     ARCHIVE_EXTENSION, ArchivePackage, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
     MAX_UNCOMPRESSED_ARCHIVE_BYTES, is_archive_path, pack_archive,
+};
+pub use astarot_ops::downloads::transport::Cancel as PluginCancel;
+pub use catalog::{
+    ARCHIVE_TIMEOUT, CatalogDocument, CatalogNodeSpec, CatalogPackageSpec, CatalogPluginEntry,
+    CatalogSnapshot, ExternalCatalogSource, MAX_CATALOG_BYTES, METADATA_TIMEOUT, OfferSourceKind,
+    PluginCatalogError, PluginDownloadRequest, PluginFetcher, PluginOffer, PublicSsrfSafeFetcher,
+    RISK_DOWNLOAD_CONSENT, RISK_PLUGIN_BOTH_SIDES, RISK_PLUGIN_DATA, RISK_PLUGIN_ONCE,
+    RISK_PLUGIN_RIGHTS, RISK_UNREVIEWED_EXTERNAL_CATALOG,
 };
 pub use params::{FiniteF64, ParamKind, ParamOption, ParamSpec};
 pub use registry::{
@@ -208,6 +217,116 @@ impl Core {
     pub fn remove_plugin(&self, entry: &Entry) -> io::Result<()> {
         let _edit = self.plugins.registry.lock().unwrap();
         registry::remove(&self.plugin_root(), entry, &self.plugins)
+    }
+    /// Lists saved user-added external plugin catalog URLs (stage 6b). Performs zero network I/O.
+    pub fn external_plugin_catalogs(&self) -> io::Result<Vec<ExternalCatalogSource>> {
+        let _edit = self.plugins.registry.lock().unwrap();
+        catalog::list_external_catalogs(&self.plugin_root())
+    }
+    /// Adds a user-specified external static catalog URL after strict HTTPS + SSRF validation.
+    /// Performs zero network I/O.
+    pub fn add_external_plugin_catalog(
+        &self,
+        name: &str,
+        url: &str,
+    ) -> Result<ExternalCatalogSource, PluginCatalogError> {
+        let _edit = self.plugins.registry.lock().unwrap();
+        catalog::add_external_catalog(&self.plugin_root(), name, url)
+    }
+    /// Removes a saved external plugin catalog by ID and clears its cached snapshot.
+    pub fn remove_external_plugin_catalog(&self, catalog_id: &str) -> io::Result<bool> {
+        let removed = {
+            let _edit = self.plugins.registry.lock().unwrap();
+            catalog::remove_external_catalog(&self.plugin_root(), catalog_id)?
+        };
+        if removed {
+            self.plugins
+                .catalog
+                .lock()
+                .unwrap()
+                .remove_snapshot(OfferSourceKind::ExternalCatalog, catalog_id);
+        }
+        Ok(removed)
+    }
+    /// Explicitly refreshes metadata JSON for a saved external catalog using the production
+    /// SSRF-safe public HTTPS fetcher. Never downloads any plugin archive.
+    pub fn refresh_external_plugin_catalog(
+        &self,
+        catalog_id: &str,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<CatalogSnapshot, PluginCatalogError> {
+        self.refresh_external_plugin_catalog_with(catalog_id, &PublicSsrfSafeFetcher, cancel)
+    }
+    /// Refreshes metadata JSON for a saved external catalog via `fetcher`. Never downloads any
+    /// plugin archive.
+    pub fn refresh_external_plugin_catalog_with(
+        &self,
+        catalog_id: &str,
+        fetcher: &dyn PluginFetcher,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<CatalogSnapshot, PluginCatalogError> {
+        let source = self
+            .external_plugin_catalogs()
+            .map_err(PluginCatalogError::Io)?
+            .into_iter()
+            .find(|c| c.id == catalog_id)
+            .ok_or(PluginCatalogError::CatalogNotFound)?;
+        let raw = fetcher.fetch_bytes(
+            &source.url,
+            MAX_CATALOG_BYTES,
+            METADATA_TIMEOUT,
+            None,
+            cancel,
+        )?;
+        let snapshot = catalog::parse_catalog_snapshot(
+            OfferSourceKind::ExternalCatalog,
+            &source.id,
+            &source.url,
+            &raw,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        )?;
+        self.plugins
+            .catalog
+            .lock()
+            .unwrap()
+            .store_snapshot(snapshot.clone());
+        Ok(snapshot)
+    }
+    /// Returns the last refreshed snapshot for an external catalog without any network I/O.
+    pub fn cached_external_plugin_catalog(&self, catalog_id: &str) -> Option<CatalogSnapshot> {
+        self.plugins
+            .catalog
+            .lock()
+            .unwrap()
+            .snapshot(OfferSourceKind::ExternalCatalog, catalog_id)
+    }
+    /// Downloads, verifies, and registers a plugin from a previously refreshed catalog snapshot
+    /// after verifying explicit snapshot-bound user consent.
+    pub fn download_and_install_plugin(
+        &self,
+        request: &PluginDownloadRequest,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<Installation, PluginCatalogError> {
+        self.download_and_install_plugin_with(request, &PublicSsrfSafeFetcher, None, cancel)
+    }
+    /// Downloads, verifies, and registers a plugin using `fetcher` (for tests and stage 6c).
+    pub fn download_and_install_plugin_with(
+        &self,
+        request: &PluginDownloadRequest,
+        fetcher: &dyn PluginFetcher,
+        allowed_hosts: Option<&[&str]>,
+        cancel: &astarot_ops::downloads::transport::Cancel,
+    ) -> Result<Installation, PluginCatalogError> {
+        catalog::download_and_install(
+            &self.plugin_root(),
+            &self.plugins,
+            request,
+            fetcher,
+            allowed_hosts,
+            cancel,
+            |_| false,
+        )
     }
     /// Turns a plugin node on in a draft.
     pub fn enable_plugin(&self, p: &mut Project, node: &str) -> Result<(), Refusal> {
