@@ -1,0 +1,87 @@
+{
+  "id": "org.example.rust_multi_tools",
+  "version": "1",
+  "license": "MIT",
+  "os": "linux",
+  "arch": "x86_64",
+  "program": "rust_multi_tools",
+  "protocol": 2,
+  "kind": "text.final",
+  "nodes": [
+    {
+      "id": "text_cleanup",
+      "name": "Text Cleanup and Rules",
+      "description": "Applies data/rules.tsv replacements, collapses spaces, trims word ratio and changes case.",
+      "category": "transform",
+      "kind": "text.final",
+      "params": [
+        {
+          "key": "collapse_spaces",
+          "label": "Collapse spaces",
+          "description": "Replace runs of whitespace with a single space.",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "key": "keep_word_ratio",
+          "label": "Word ratio",
+          "description": "Fraction of words to keep (0.25 to 1.0).",
+          "type": "float",
+          "default": 1.0,
+          "min": 0.25,
+          "max": 1.0,
+          "step": 0.25
+        },
+        {
+          "key": "case_mode",
+          "label": "Letter case",
+          "type": "select",
+          "default": "keep",
+          "options": [
+            { "value": "keep", "label": "Keep original" },
+            { "value": "upper", "label": "Uppercase" },
+            { "value": "lower", "label": "Lowercase" }
+          ]
+        },
+        {
+          "key": "suffix",
+          "label": "Suffix text",
+          "type": "string",
+          "default": "",
+          "max_length": 64,
+          "placeholder": " [clean]"
+        }
+      ]
+    },
+    {
+      "id": "jsonl_archive_sink",
+      "name": "JSONL Archive Sink",
+      "description": "Appends each final sentence as one JSON line inside the node's private working directory.",
+      "category": "sink",
+      "kind": "text.sink",
+      "params": [
+        {
+          "key": "filename",
+          "label": "Output filename",
+          "description": "Filename inside this node's private working directory.",
+          "type": "string",
+          "default": "messages.jsonl",
+          "max_length": 64,
+          "placeholder": "messages.jsonl"
+        },
+        {
+          "key": "include_length",
+          "label": "Include character count",
+          "type": "bool",
+          "default": true
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "data/rules.tsv",
+      "sha256": "ca1a84a2ac384189c4d1b8678c5572122dbe7b4f72575d68e6e65fda71c88a8a"
+    }
+  ]
+}

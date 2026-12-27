@@ -42,6 +42,10 @@ fn carried(node: &GraphNode) -> BTreeMap<String, Value> {
         "source" => one_of(value, &files::SOURCES),
         "format" => Project::FILE_FORMAT_BITS.iter().any(|(format, ..)| value == format),
         "deviceRole" => one_of(value, &["mic", "speaker", "voice_output"]),
+        "pluginRole" => {
+            node.kind == "core.plugin"
+                && one_of(value, &["sink", "input", "event_source", "event_sink"])
+        }
         key => node.shares(key),
     };
     node.settings.iter().filter(|(key, value)| keeps(key, value)).map(|(key, value)| (key.clone(), value.clone())).collect()

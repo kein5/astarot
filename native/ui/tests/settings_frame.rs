@@ -1151,6 +1151,21 @@ fn a_row_whose_words_do_not_fit_has_them_all_in_its_tooltip() {
 }
 
 #[test]
+fn double_scale_results_leave_the_query_visible() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    for width in [700., 920.] {
+        let theme = SegalTheme::lilac().with_ui_scaling(200).with_reduced_motion(true);
+        let mut stage = Stage::with(theme, width, 660., true);
+        stage.open(PageId::Appearance);
+        stage.click(Role::TextInput, "設定を検索");
+        stage.type_text("文字");
+        let field = stage.frame().layout().search;
+        let results = stage.rect(Role::ListBox, "一致する設定");
+        assert!(results.y >= field.y + field.h || results.y + results.h <= field.y, "{field:?} {results:?}");
+    }
+}
+
+#[test]
 fn narrow_settings_stack_the_page_and_search_at_double_scale() {
     let _language = astarot_i18n::testing::use_language("ja");
     let theme = SegalTheme::lilac().with_ui_scaling(200).with_reduced_motion(true);
@@ -1240,7 +1255,8 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // The translation group on Translation, the display group on Appearance, the models
         // offered for download on Advanced. The speech recognition page has its engine and models
         // also without a running voice route.
-        assert_eq!(has("追加の指示"), page == PageId::Translation, "{}", page.id());
+        assert!(!has("追加の指示"), "instructions start folded on {}", page.id());
+        assert_eq!(has("AI翻訳の処理デバイス"), page == PageId::Translation, "{}", page.id());
         assert_eq!(has("UIサイズ"), page == PageId::Appearance, "{}", page.id());
         // The usage data setting is on Advanced.
         assert_eq!(has("利用状況を送信する"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
@@ -1960,7 +1976,7 @@ fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
         // The rows the core keeps (the language, the theme and the like) take no keyboard
         // without a core: this window has none, so they are left out here. Their own tests
         // reach them over a running core.
-        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_") || entry.section.starts_with("translation_") || entry.section.starts_with("transcription_") || entry.section.starts_with("tts_");
+        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_") || (entry.section.starts_with("translation_") && entry.id != "translation.llm_translation_instructions") || entry.section.starts_with("transcription_") || entry.section.starts_with("tts_");
         for entry in SETTINGS.iter().filter(|entry| matches!(entry.page, PageId::Translation | PageId::Appearance)).filter(|entry| !kept_by_core(entry)) {
             assert!(app.settings_frame_mut().open_setting(entry.id), "{language}: {}", entry.id);
             for _ in 0..4 {

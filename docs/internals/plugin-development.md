@@ -2,20 +2,65 @@
 
 [日本語版](#プラグイン開発ガイド日本語版)
 
-This guide covers authoring, packaging and validating a local `protocol: 2` final-text plugin for ASTAROT. The authoritative contract is [Final text plugins](../spec/external-interfaces.md#final-text-plugins) and [ADR-023](../adr/adr-023-final-text-plugins.md).
+This guide covers authoring, building, packing into an offline `.astarot-plugin` archive, validating and installing a `protocol: 2` final-text or output-sink plugin for ASTAROT. The authoritative contract is [Final text plugins](../spec/external-interfaces.md#final-text-plugins) and [ADR-023](../adr/adr-023-final-text-plugins.md).
 
-## 1. Reference templates
+ASTAROT installs plugins strictly from local files on your PC (`.astarot-plugin` archives or package folders). It offers no plugin downloads or external catalog lookup.
 
-Minimal reference templates live in this repository:
+## 1. Developer SDK and official samples
 
-- Rust: [`docs/internals/plugin-templates/rust-prefix/`](plugin-templates/rust-prefix/src/main.rs) (standalone Cargo crate using `serde` and `serde_json`, builds with `cargo build --release`)
-- Go: [`docs/internals/plugin-templates/go-prefix/`](plugin-templates/go-prefix/main.go) (standard library only, builds with `go build`)
+### Rust SDK (`astarot-plugin-sdk`)
 
-Both templates declare node parameters (`string`, `int`, `bool`, `select`), read a bundled tab-separated dictionary from `ASTAROT_PLUGIN_FILES_DIR/data/dict.tsv` and write one transformed JSON line to stdout.
+The Rust SDK lives in [`native/plugin-sdk/`](../../native/plugin-sdk/README.md). It handles stdin/stdout JSON framing with ASTAROT's `MAX_FRAME_BYTES` (65,536 bytes) limit, typed non-secret parameter access (`param_str`, `param_i64`, `param_f64`, `param_bool`), multi-node routing (`run_router`), output-sink responses (`PluginOutput::Sink`), and safe relative path lookup under `ASTAROT_PLUGIN_FILES_DIR` (`bundled_file_path`, `read_bundled_string`).
 
-## 2. Package layout and `plugin.json`
+Add it to a standalone plugin crate's `Cargo.toml`:
 
-A `protocol: 2` plugin is distributed as a single directory containing `plugin.json`, the executable named by `program`, and any bundled data files listed in `files`.
+```toml
+[dependencies]
+astarot-plugin-sdk = { path = "<path-to-astarot>/native/plugin-sdk" }
+```
+
+Single-node transform entrypoint:
+
+```rust
+use astarot_plugin_sdk::{SdkError, run_transform};
+
+fn main() -> Result<(), SdkError> {
+    run_transform(|req| {
+        let prefix = req.param_str("prefix").unwrap_or("[TAG] ");
+        Ok(format!("{prefix}{}", req.text))
+    })
+}
+```
+
+Multi-node router entrypoint (`text.final` transform + `text.sink` output-only sink):
+
+```rust
+use astarot_plugin_sdk::{PluginOutput, SdkError, run_router};
+
+fn main() -> Result<(), SdkError> {
+    run_router(|req| match req.node_id() {
+        Some("text_cleanup") => Ok(PluginOutput::Transform(req.text.trim().to_owned())),
+        Some("jsonl_archive_sink") => Ok(PluginOutput::Sink),
+        other => Err(SdkError::UnknownNode(other.unwrap_or("<missing>").to_owned())),
+    })
+}
+```
+
+### Official sample collection
+
+Three official samples live under `docs/internals/plugin-templates/` and cover all five non-secret parameter types (`string`, `int`, `float`, `bool`, `select`), bundled data files, multi-node declarations and both `text.final` and `text.sink` nodes:
+
+| Sample | Language | Nodes & capabilities | Bundled data |
+|---|---|---|---|
+| [`rust-prefix`](plugin-templates/rust-prefix/src/main.rs) | Rust (`astarot-plugin-sdk`) | 1 `text.final` transform (`string`, `int`, `bool`, `select` params) | `data/dict.tsv` |
+| [`rust-multi-tools`](plugin-templates/rust-multi-tools/src/main.rs) | Rust (`astarot-plugin-sdk`) | 2 nodes: `text_cleanup` (`text.final`, `bool`/`float`/`select`/`string` params) + `jsonl_archive_sink` (`text.sink`, writes JSONL into private working directory) | `data/rules.tsv` |
+| [`go-prefix`](plugin-templates/go-prefix/main.go) | Go (standard library only) | 1 `text.final` transform (`string`, `int`, `bool`, `select` params) | `data/dict.tsv` |
+
+Both Rust samples are verified end-to-end in `native/plugin-sdk/tests/samples_end_to_end.rs`, from `.astarot-plugin` archive packing through `Core` installation, workflow execution and branch fault isolation.
+
+## 2. Package layout, `.astarot-plugin` archive and `plugin.json`
+
+A `protocol: 2` plugin is authored as a directory containing `plugin.json`, the executable named by `program`, and any bundled data files listed in `files`. For offline distribution to users, pack that directory into a single `.astarot-plugin` archive.
 
 ```text
 my-plugin/
@@ -25,12 +70,15 @@ my-plugin/
     dict.tsv
 ```
 
-ASTAROT walks the package folder without following symlinks when validating or registering it. Registration refuses:
+An `.astarot-plugin` archive is a gzip-compressed tar stream whose root matches the directory layout above (`plugin.json` at archive root, executable, and declared `files[]`). ASTAROT validates the entire archive in memory before asking for user consent and writes nothing to disk until the user allows it.
+
+Both folder validation and `.astarot-plugin` archive validation refuse:
 
 - Any file or empty subdirectory not listed in `plugin.json` (`plugin.json`, `program` and `files[].path`)
-- Any symlink, junction or special file inside the folder
-- Any bundled file whose SHA-256 differs from `files[].sha256`
-- Any executable larger than `MAX_PROGRAM_BYTES` (8 MiB) or package larger than `MAX_PACKAGE_BYTES` (32 MiB) in `native/core/src/plugin/registry.rs`
+- Any symlink, hardlink, junction or special file
+- Any unsafe archive path (absolute path, `..`, backslashes, drive letters, Windows reserved names, control characters or case-insensitive duplicate entries)
+- Any executable whose SHA-256 differs from `program_sha256` (when declared) or any bundled file whose SHA-256 differs from `files[].sha256`
+- Any executable larger than `MAX_PROGRAM_BYTES` (8 MiB), package payload larger than `MAX_PACKAGE_BYTES` (32 MiB), compressed archive larger than `MAX_ARCHIVE_BYTES` (32 MiB), uncompressed tar stream larger than `MAX_UNCOMPRESSED_ARCHIVE_BYTES` (34 MiB), archive with more than `MAX_ARCHIVE_ENTRIES` (160) entries, or trailing bytes after the gzip member
 
 ### Manifest fields
 
@@ -39,8 +87,9 @@ ASTAROT walks the package folder without following symlinks when validating or r
 | `id` | Yes | 1 to 64 ASCII alphanumeric characters plus `._-+`, starting with an alphanumeric character. `org.astarot.prefix` is reserved. |
 | `version`, `license`, `program` | Yes | Same token rules as `id`. On Windows, `program` must end with `.exe`. |
 | `os`, `arch` | Yes | Rust target constants (`linux`, `windows`; `x86_64`, `aarch64`). |
-| `protocol` | Yes | `2` (or `1` without `nodes`, `params` or `files`). |
+| `protocol` | Yes | `2` (or `1` without `program_sha256`, `nodes`, `params` or `files`). |
 | `kind` | Yes | `"text.final"` (or `"text.sink"` in `protocol: 2` for sink-only packages). |
+| `program_sha256` | No (v2) | Optional lowercase 64-character hex SHA-256 of the executable. Verified during both folder and `.astarot-plugin` validation when present. |
 | `nodes` | Yes (v2) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`"transform"`, `"sink"` or `"extension"`), `"kind": "text.final"` (transform) or `"kind": "text.sink"` (output-only sink) and optional `params`. |
 | `files` | No (v2) | Up to `MAX_BUNDLED_FILES` (64) entries of `{"path": "...", "sha256": "..."}`. Paths use POSIX `/` separators with no `..`, no drive letters and no reserved filenames. Digests are 64 lowercase hex characters. |
 
@@ -68,55 +117,128 @@ ASTAROT starts one process per final sentence, writes one UTF-8 JSON object foll
 
 - When a node declares `params`, every declared parameter is included in `params` with either the workflow's saved override or the schema default. App common settings, API keys and undeclared keys are never passed.
 - Write one JSON object `{"text":"..."}` to stdout (or `{}` for a `text.sink` node) and exit with status 0 within 2 seconds (`STAGE_TIMEOUT`). Serial chains of up to `MAX_SERIAL_STAGES` (4) plugins share a 6-second cumulative timeout (`MAX_CHAIN_TIMEOUT`). Both stdin and stdout are limited to 65,536 bytes.
-- Stderr is discarded. Any non-zero exit, timeout, size overflow or malformed JSON stops that branch until the user reapplies the workflow.
+- Stderr is discarded. Any non-zero exit, timeout, size overflow or malformed JSON stops only that plugin's branch until the user reapplies the workflow; other branches and the app keep running.
 - The process runs in a private per-node working directory. Environment variables are cleared except `SystemRoot` on Windows and, when `files` is non-empty, `ASTAROT_PLUGIN_FILES_DIR` pointing to the installed read-only `files/` directory.
 - On Stop All, ASTAROT terminates the process and its descendants immediately (Job Object on Windows; process group and seccomp filter on Linux).
 
-## 4. Local validation command
+## 4. Build, pack and validate locally
 
-Build the executable into a clean package folder alongside `plugin.json` and any declared `files`, then validate it offline before registering it in ASTAROT:
+Build any official sample into a clean staging folder alongside `plugin.json` and its declared `files`, pack it into a `.astarot-plugin` archive and validate it offline before installing in ASTAROT.
+
+### Rust samples (`rust-prefix` or `rust-multi-tools`)
 
 ```sh
-# Rust template example (Linux)
-mkdir -p /tmp/rust-prefix-pkg/data
-cp docs/internals/plugin-templates/rust-prefix/data/dict.tsv /tmp/rust-prefix-pkg/data/
-cp docs/internals/plugin-templates/rust-prefix/plugin.json.example /tmp/rust-prefix-pkg/plugin.json
-cargo build --release --manifest-path docs/internals/plugin-templates/rust-prefix/Cargo.toml
-cp docs/internals/plugin-templates/rust-prefix/target/release/rust_prefix /tmp/rust-prefix-pkg/rust_prefix
+# Example: build, pack and validate rust-multi-tools on Linux x86_64
+STAGE=/tmp/rust-multi-tools-pkg
+rm -rf "$STAGE"
+mkdir -p "$STAGE/data"
+cp docs/internals/plugin-templates/rust-multi-tools/data/rules.tsv "$STAGE/data/"
+cp docs/internals/plugin-templates/rust-multi-tools/plugin.json.example "$STAGE/plugin.json"
+cargo build --release --manifest-path docs/internals/plugin-templates/rust-multi-tools/Cargo.toml
+cp docs/internals/plugin-templates/rust-multi-tools/target/release/rust_multi_tools "$STAGE/rust_multi_tools"
 
-# Validate with the same checker ASTAROT uses on registration (copies or runs nothing)
-mise run plugin:validate -- /tmp/rust-prefix-pkg
-# Or invoke the CLI directly (add --json for machine-readable output)
-cargo run -p astarot-graph -- --json plugin validate /tmp/rust-prefix-pkg
+# Validate the folder, then pack into an offline .astarot-plugin archive
+mise run plugin:validate -- "$STAGE"
+mise run plugin:pack -- "$STAGE" /tmp/rust-multi-tools.astarot-plugin
+mise run plugin:validate -- /tmp/rust-multi-tools.astarot-plugin
+
+# Or invoke astarot-cli directly (add --json for machine-readable output)
+cargo run -p astarot-cli -- --json plugin pack "$STAGE" /tmp/rust-multi-tools.astarot-plugin
+cargo run -p astarot-cli -- --json plugin validate /tmp/rust-multi-tools.astarot-plugin
 ```
 
-Exit codes match `astarot-graph`: `0` for a valid package, `2` for invalid CLI arguments, and `3` for any manifest, undeclared-file, hash or size failure.
+On Windows, set `"os": "windows"`, `"program": "rust_multi_tools.exe"`, and copy `target\release\rust_multi_tools.exe`. Replace `rust-multi-tools` with `rust-prefix` (and `data/dict.tsv` / `rust_prefix`) to build the single-node sample.
+
+### Go sample (`go-prefix`)
+
+```sh
+STAGE=/tmp/go-prefix-pkg
+rm -rf "$STAGE"
+mkdir -p "$STAGE/data"
+cp docs/internals/plugin-templates/go-prefix/data/dict.tsv "$STAGE/data/"
+cp docs/internals/plugin-templates/go-prefix/plugin.json.example "$STAGE/plugin.json"
+(cd docs/internals/plugin-templates/go-prefix && go build -o "$STAGE/go_prefix" .)
+
+mise run plugin:pack -- "$STAGE" /tmp/go-prefix.astarot-plugin
+mise run plugin:validate -- /tmp/go-prefix.astarot-plugin
+```
+
+Exit codes match `astarot-cli`: `0` for a valid package or archive, `2` for invalid CLI arguments, and `3` for any manifest, undeclared-file, unsafe-archive, hash or size failure.
+
+### Installing in ASTAROT
+
+Open **Settings > Plugins** in ASTAROT and either select **Choose package (.astarot-plugin)** (or **Choose folder**), or drag and drop the `.astarot-plugin` file directly onto the Plugins page. Review the package SHA-256, executable SHA-256, declared nodes and bundled files, check all four consent items and select **Allow**.
 
 ## 5. Security and workflow sharing boundaries
 
-- Users grant permission once on registration (Settings > Plugins), after seeing the executable SHA-256, all declared nodes and all bundled files.
+- Users grant permission once on registration (Settings > Plugins), after seeing the package SHA-256 (for `.astarot-plugin`), executable SHA-256, all declared nodes (with functional type and setting count) and all bundled files. Nothing is copied before consent.
 - Editing parameter values in a workflow does not ask for permission again.
-- Updating the executable, node declarations or any bundled file requires re-registration and a fresh confirmation.
+- Updating the executable, node declarations or any bundled file (via **Update (.astarot-plugin)**, **Update from folder**, or dropping an updated archive with the same plugin ID) requires fresh consent before replacing the installed copy.
 - Exporting a workflow (`share.rs`) carries only valid non-secret `pluginParams`; plugin IDs, executables, `requires.plugins` and local permissions stay on this PC, and imported plugin nodes start off.
 
 ---
 
 # プラグイン開発ガイド（日本語版）
 
-この文書では、ASTAROT向けのローカル `protocol: 2` 確定文プラグインを作成し、パッケージ構成を整えてローカル検証する手順を説明します。仕様の正本は[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)と[ADR-023](../adr/adr-023-final-text-plugins.md)です。
+この文書では、ASTAROT向けの `protocol: 2` 確定文変換・出力専用シンクプラグインを作成し、オフライン配布用の `.astarot-plugin` アーカイブへ梱包してローカル検証および導入する手順を説明します。仕様の正本は[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)と[ADR-023](../adr/adr-023-final-text-plugins.md)です。
 
-## 1. 参照テンプレート
+ASTAROTはダウンロードや外部カタログ検索を行わず、利用者が手元に持つローカルファイル（`.astarot-plugin` アーカイブまたはパッケージフォルダー）だけから導入します。
 
-最小の参照テンプレートをこのリポジトリに含めています。
+## 1. 開発者向けSDKと公式サンプル集
 
-- Rust: [`docs/internals/plugin-templates/rust-prefix/`](plugin-templates/rust-prefix/src/main.rs)（`serde` と `serde_json` を使う独立したCargoクレートで `cargo build --release` からビルド可能）
-- Go: [`docs/internals/plugin-templates/go-prefix/`](plugin-templates/go-prefix/main.go)（標準ライブラリのみで `go build` からビルド可能）
+### Rust SDK（`astarot-plugin-sdk`）
 
-どちらのテンプレートもノードパラメーター（`string`・`int`・`bool`・`select`）を宣言し、`ASTAROT_PLUGIN_FILES_DIR/data/dict.tsv` のタブ区切り辞書を読み込んで標準出力へ1行のJSONを返します。
+Rust向けSDKは [`native/plugin-sdk/`](../../native/plugin-sdk/README.md#astarot-plugin-sdk日本語版) にあります。ASTAROTの `MAX_FRAME_BYTES`（65,536バイト）上限つき標準入出力JSONフレーミング、非秘密パラメーターの型つき取得（`param_str`・`param_i64`・`param_f64`・`param_bool`）、複数ノードの振り分け（`run_router`）、出力専用シンク応答（`PluginOutput::Sink`）、`ASTAROT_PLUGIN_FILES_DIR` 配下の安全な相対パス読み込み（`bundled_file_path`・`read_bundled_string`）を提供します。
 
-## 2. パッケージ構成と `plugin.json`
+独立したプラグインクレートの `Cargo.toml` に依存を追加します。
 
-`protocol: 2` のプラグインは、`plugin.json` と `program` で指定した実行ファイル、さらに `files` に列挙した付属データファイルを1つのフォルダーにまとめたディレクトリ型パッケージです。
+```toml
+[dependencies]
+astarot-plugin-sdk = { path = "<path-to-astarot>/native/plugin-sdk" }
+```
+
+単一ノード変換の入口は次のとおりです。
+
+```rust
+use astarot_plugin_sdk::{SdkError, run_transform};
+
+fn main() -> Result<(), SdkError> {
+    run_transform(|req| {
+        let prefix = req.param_str("prefix").unwrap_or("[TAG] ");
+        Ok(format!("{prefix}{}", req.text))
+    })
+}
+```
+
+複数ノード（`text.final` 変換＋`text.sink` 出力専用シンク）の振り分け入口は次のとおりです。
+
+```rust
+use astarot_plugin_sdk::{PluginOutput, SdkError, run_router};
+
+fn main() -> Result<(), SdkError> {
+    run_router(|req| match req.node_id() {
+        Some("text_cleanup") => Ok(PluginOutput::Transform(req.text.trim().to_owned())),
+        Some("jsonl_archive_sink") => Ok(PluginOutput::Sink),
+        other => Err(SdkError::UnknownNode(other.unwrap_or("<missing>").to_owned())),
+    })
+}
+```
+
+### 公式サンプル集
+
+`docs/internals/plugin-templates/` 配下に3つの公式サンプルを用意しています。5種類の非秘密パラメーター（`string`・`int`・`float`・`bool`・`select`）、付属データファイル、複数ノード宣言、`text.final` と `text.sink` の両方を網羅しています。
+
+| サンプル | 言語 | 宣言ノードと機能 | 付属データ |
+|---|---|---|---|
+| [`rust-prefix`](plugin-templates/rust-prefix/src/main.rs) | Rust（`astarot-plugin-sdk`） | `text.final` 変換1件（`string`・`int`・`bool`・`select` パラメーター） | `data/dict.tsv` |
+| [`rust-multi-tools`](plugin-templates/rust-multi-tools/src/main.rs) | Rust（`astarot-plugin-sdk`） | 2ノード: `text_cleanup`（`text.final`、`bool`・`float`・`select`・`string` パラメーター）＋`jsonl_archive_sink`（`text.sink`、専用作業フォルダーへJSONL追記） | `data/rules.tsv` |
+| [`go-prefix`](plugin-templates/go-prefix/main.go) | Go（標準ライブラリのみ） | `text.final` 変換1件（`string`・`int`・`bool`・`select` パラメーター） | `data/dict.tsv` |
+
+Rustの公式サンプル2本は `native/plugin-sdk/tests/samples_end_to_end.rs` で `.astarot-plugin` 梱包から `Core` 登録、ワークフロー実行、障害時の枝停止まで一気通貫で自動検証しています。
+
+## 2. パッケージ構成・`.astarot-plugin` アーカイブ・`plugin.json`
+
+`protocol: 2` のプラグインは、`plugin.json` と `program` で指定した実行ファイル、さらに `files` に列挙した付属データファイルを1つのフォルダーにまとめて作成します。利用者へオフライン配布するときは、このフォルダーを単一の `.astarot-plugin` アーカイブへ梱包します。
 
 ```text
 my-plugin/
@@ -126,12 +248,15 @@ my-plugin/
     dict.tsv
 ```
 
-ASTAROTは検証時と登録時にシンボリックリンクをたどらずフォルダーを走査し、次のいずれかに当たる場合は拒否します。
+`.astarot-plugin` アーカイブは、上記のフォルダー構成（ルート直下の `plugin.json`・実行ファイル・宣言された `files[]`）をそのまま収めたgzip圧縮tar形式です。ASTAROTは利用者の同意を求める前にアーカイブ全体をメモリ上で検証し、利用者が許可するまでディスクへ何も書き出しません。
+
+フォルダー検証と `.astarot-plugin` アーカイブ検証のどちらも、次のいずれかに当たる場合は拒否します。
 
 - `plugin.json`・`program`・`files[].path` に列挙されていないファイルや空のサブディレクトリー
-- フォルダー内のシンボリックリンク・ジャンクション・特殊ファイル
-- `files[].sha256` と実物のSHA-256が一致しない付属ファイル
-- `native/core/src/plugin/registry.rs` の `MAX_PROGRAM_BYTES`（8 MiB）を超える実行ファイル、または `MAX_PACKAGE_BYTES`（32 MiB）を超えるパッケージ合計サイズ
+- シンボリックリンク・ハードリンク・ジャンクション・特殊ファイル
+- 危険なアーカイブパス（絶対パス・`..`・バックスラッシュ・ドライブ文字・Windows予約名・制御文字・大文字小文字を無視した重複エントリ）
+- `program_sha256`（指定時）と実行ファイルのSHA-256不一致、または `files[].sha256` と付属ファイルのSHA-256不一致
+- `MAX_PROGRAM_BYTES`（8 MiB）を超える実行ファイル、`MAX_PACKAGE_BYTES`（32 MiB）を超えるパッケージ合計サイズ、`MAX_ARCHIVE_BYTES`（32 MiB）を超える圧縮アーカイブ、`MAX_UNCOMPRESSED_ARCHIVE_BYTES`（34 MiB）を超える展開ストリーム、`MAX_ARCHIVE_ENTRIES`（160件）を超えるエントリ数、gzip終端後の余分なデータ
 
 ### マニフェストの項目
 
@@ -140,8 +265,9 @@ ASTAROTは検証時と登録時にシンボリックリンクをたどらずフ�
 | `id` | 必須 | 先頭が英数字の1〜64文字（ASCII英数字と `._-+`）。`org.astarot.prefix` は予約済みです。 |
 | `version`・`license`・`program` | 必須 | `id` と同じトークン規則です。Windowsでは `program` の末尾に `.exe` が要ります。 |
 | `os`・`arch` | 必須 | Rustのターゲット定数名（`linux`・`windows` と `x86_64`・`aarch64`）を書きます。 |
-| `protocol` | 必須 | `2`（`nodes`・`params`・`files` を使わない場合は `1` も可）。 |
+| `protocol` | 必須 | `2`（`program_sha256`・`nodes`・`params`・`files` を使わない場合は `1` も可）。 |
 | `kind` | 必須 | `"text.final"`（`protocol: 2` の出力専用パッケージでは `"text.sink"` も可）。 |
+| `program_sha256` | 任意（v2） | 実行ファイルの小文字64桁16進SHA-256。指定時はフォルダー検証・`.astarot-plugin` 検証の双方で照合します。 |
 | `nodes` | 必須（v2） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"transform"`・`"sink"`・`"extension"`）・`"kind": "text.final"`（変換）または `"kind": "text.sink"`（出力専用シンク）・任意の `params` を持ちます。 |
 | `files` | 任意（v2） | 最大 `MAX_BUNDLED_FILES`（64件）の `{"path": "...", "sha256": "..."}` 配列。パスはPOSIXの `/` 区切りで `..` やドライブ文字や予約名を禁じます。ハッシュは小文字64桁の16進文字列です。 |
 
@@ -169,33 +295,61 @@ ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオ�
 
 - ノードが `params` を宣言している場合、各キーへワークフローの保存値または既定値を埋めた `params` オブジェクトを渡します。アプリ共通設定やAPIキーや未宣言キーは一切渡しません。
 - 標準出力へ `{"text":"..."}` だけを1件（`text.sink` ノードは `{}` も可）返し、2秒以内（`STAGE_TIMEOUT`）に終了コード0で終了してください。最大 `MAX_SERIAL_STAGES`（4段）の直列チェーンは合算6秒（`MAX_CHAIN_TIMEOUT`）の上限を共有します。入出力とも上限は65,536バイトです。
-- 標準エラー出力は破棄します。異常終了・時間切れ・サイズ超過・不正なJSONは、利用者がワークフローを再適用するまでその枝を止めます。
+- 標準エラー出力は破棄します。異常終了・時間切れ・サイズ超過・不正なJSONは、利用者がワークフローを再適用するまでそのプラグインの枝だけを止め、ほかの枝とアプリ本体は動き続けます。
 - 子プロセスはノードごとの作業フォルダーで動きます。環境変数はWindowsの `SystemRoot` と、付属ファイルを宣言したプラグイン向けの `ASTAROT_PLUGIN_FILES_DIR`（コピー済み `files/` を指すパス）を除き空です。
 - 「すべて停止」時は子プロセスと派生プロセスを即座に終了させます（WindowsはJob Object、Linuxはプロセスグループとseccompフィルター）。
 
-## 4. ローカル検証コマンド
+## 4. ローカルでのビルド・梱包・検証
 
-実行ファイルを `plugin.json` や付属ファイルと一緒にパッケージフォルダーへ配置し、ASTAROTへ登録する前にオフラインで検証できます。
+公式サンプルをクリーンなフォルダーへ配置し、`.astarot-plugin` アーカイブへ梱包してASTAROTへ導入する前にオフラインで検証できます。
+
+### Rustサンプル（`rust-prefix` または `rust-multi-tools`）
 
 ```sh
-# Rustテンプレートの例（Linux）
-mkdir -p /tmp/rust-prefix-pkg/data
-cp docs/internals/plugin-templates/rust-prefix/data/dict.tsv /tmp/rust-prefix-pkg/data/
-cp docs/internals/plugin-templates/rust-prefix/plugin.json.example /tmp/rust-prefix-pkg/plugin.json
-cargo build --release --manifest-path docs/internals/plugin-templates/rust-prefix/Cargo.toml
-cp docs/internals/plugin-templates/rust-prefix/target/release/rust_prefix /tmp/rust-prefix-pkg/rust_prefix
+# 例: Linux x86_64 で rust-multi-tools をビルド・梱包・検証する
+STAGE=/tmp/rust-multi-tools-pkg
+rm -rf "$STAGE"
+mkdir -p "$STAGE/data"
+cp docs/internals/plugin-templates/rust-multi-tools/data/rules.tsv "$STAGE/data/"
+cp docs/internals/plugin-templates/rust-multi-tools/plugin.json.example "$STAGE/plugin.json"
+cargo build --release --manifest-path docs/internals/plugin-templates/rust-multi-tools/Cargo.toml
+cp docs/internals/plugin-templates/rust-multi-tools/target/release/rust_multi_tools "$STAGE/rust_multi_tools"
 
-# ASTAROT本体と同じ検証器で確かめる（コピーも実行もしません）
-mise run plugin:validate -- /tmp/rust-prefix-pkg
-# CLIを直接呼ぶ場合（--json で機械可読出力）
-cargo run -p astarot-graph -- --json plugin validate /tmp/rust-prefix-pkg
+# フォルダーを検証し、オフラインの .astarot-plugin アーカイブへ梱包する
+mise run plugin:validate -- "$STAGE"
+mise run plugin:pack -- "$STAGE" /tmp/rust-multi-tools.astarot-plugin
+mise run plugin:validate -- /tmp/rust-multi-tools.astarot-plugin
+
+# astarot-cli を直接呼ぶ場合（--json で機械可読出力）
+cargo run -p astarot-cli -- --json plugin pack "$STAGE" /tmp/rust-multi-tools.astarot-plugin
+cargo run -p astarot-cli -- --json plugin validate /tmp/rust-multi-tools.astarot-plugin
 ```
 
-終了コードは `astarot-graph` と共通です。正常は `0`、引数の誤りは `2`、マニフェスト不正・宣言外ファイル・ハッシュ不一致・サイズ超過は `3` を返します。
+Windowsでは `"os": "windows"`・`"program": "rust_multi_tools.exe"` に変更し、`target\release\rust_multi_tools.exe` を配置します。単一ノード版を作る場合は `rust-multi-tools` を `rust-prefix`（付属ファイルは `data/dict.tsv`、実行ファイルは `rust_prefix`）に置き換えてください。
+
+### Goサンプル（`go-prefix`）
+
+```sh
+STAGE=/tmp/go-prefix-pkg
+rm -rf "$STAGE"
+mkdir -p "$STAGE/data"
+cp docs/internals/plugin-templates/go-prefix/data/dict.tsv "$STAGE/data/"
+cp docs/internals/plugin-templates/go-prefix/plugin.json.example "$STAGE/plugin.json"
+(cd docs/internals/plugin-templates/go-prefix && go build -o "$STAGE/go_prefix" .)
+
+mise run plugin:pack -- "$STAGE" /tmp/go-prefix.astarot-plugin
+mise run plugin:validate -- /tmp/go-prefix.astarot-plugin
+```
+
+終了コードは `astarot-cli` と共通です。正常は `0`、引数の誤りは `2`、マニフェスト不正・宣言外ファイル・不正アーカイブ・ハッシュ不一致・サイズ超過は `3` を返します。
+
+### ASTAROTへの導入
+
+ASTAROTで **設定 > プラグイン** を開き、**パッケージを選ぶ（.astarot-plugin）**（または **フォルダーを選ぶ**）からファイルを選ぶか、`.astarot-plugin` ファイルをページへ直接ドラッグ＆ドロップします。パッケージSHA-256、実行ファイルSHA-256、宣言ノード一覧、付属ファイル一覧を確認し、4つの同意項目すべてにチェックを付けて **許可する** を押します。
 
 ## 5. 安全境界とワークフロー共有
 
-- 利用者は設定の「プラグイン」ページで実行ファイルのSHA-256、宣言ノード一覧、付属ファイル一覧を確認したうえで登録時に1回だけ許可します。
+- 利用者は設定の「プラグイン」ページでパッケージSHA-256（`.astarot-plugin` 導入時）、実行ファイルのSHA-256、宣言ノード一覧（機能種別と設定項目数つき）、付属ファイル一覧を確認したうえで登録時に1回だけ許可します。同意前には何もコピーしません。
 - ワークフロー上でパラメーターの値を変えても再許可は求めません。
-- 実行ファイル・ノード宣言・付属ファイルのいずれかを更新したときは再登録と再確認が要ります。
+- 実行ファイル・ノード宣言・付属ファイルのいずれかを更新したときは（**パッケージで更新**・**フォルダーで更新**・同じプラグインIDの更新アーカイブのドロップのいずれも）、コピーを差し替える前に改めて同意を求めます。
 - ワークフロー共有（`share.rs`）へ持ち出すのは有効な非秘密の `pluginParams` だけです。プラグインID・実行ファイル名・`requires.plugins`・ローカルの許可はPCの外へ出さず、取り込んだプラグインノードはオフで始まります。

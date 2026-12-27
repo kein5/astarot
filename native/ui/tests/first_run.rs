@@ -174,12 +174,8 @@ fn the_first_step_asks_the_language_and_the_uses_in_both_languages() {
 #[test]
 fn in_a_low_window_tab_goes_round_every_control_of_the_step() {
     let _language = astarot_i18n::testing::use_language("en");
-    // The dialog is higher than the window: its first controls are scrolled out of view.
+    // The language waits for the core, so the first usable control is the environment.
     let mut stage = Stage::with_height(Found::default(), 360.0);
-    assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
-    // From "Next", the last control, Tab goes round to the first one the keyboard can use:
-    // the first place the app is used (the language waits for a core here).
-    stage.key(Key::Tab);
     let first = astarot_ui::settings_frame::usage::Environment::ALL[0].label().to_string();
     assert_eq!(stage.focused(), Some((Role::RadioButton, first)));
     // And back with Shift+Tab, to "Next".
@@ -189,6 +185,8 @@ fn in_a_low_window_tab_goes_round_every_control_of_the_step() {
     stage.ctx.input.shift = false;
     stage.frames(2);
     assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::RadioButton, astarot_ui::settings_frame::usage::Environment::ALL[0].label().to_string())));
 }
 
 #[test]

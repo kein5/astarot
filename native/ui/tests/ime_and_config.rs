@@ -47,18 +47,17 @@ fn open_page(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, p
     let _ = ctx.frame(target, app);
 }
 
-/// Presses Tab until the control named `name` has the keyboard, past the search, the uses and the
-/// menu of pages, and returns the frame that focused it.
-fn tab_to(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, name: &str) -> FrameOutput {
-    for _ in 0..60 {
-        ctx.input.push_key(Key::Tab);
+/// Follow the old settings link through the fold and wait for IME focus.
+fn focus_instructions(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, name: &str) -> FrameOutput {
+    assert!(app.settings_frame_mut().open_setting("translation.instructions"));
+    for _ in 0..8 {
         let output = ctx.frame(target, app);
         let tree = ctx.accessibility();
-        if tree.nodes.iter().any(|(id, node)| *id == tree.focus && node.label() == Some(name)) {
+        if tree.nodes.iter().any(|(id, node)| *id == tree.focus && node.label() == Some(name)) && output.ime {
             return output;
         }
     }
-    panic!("Tab never reached {name}");
+    panic!("The old link did not focus {name}");
 }
 
 fn pixel_diff_count(a: &[u32], b: &[u32]) -> usize {
@@ -120,7 +119,7 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
     ctx.input.push_key(Key::Tab);
     let out_heading_info = ctx.frame(&mut target, &mut app);
     assert!(!out_heading_info.ime, "heading info mark must not enable IME");
-    let out_focused = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
+    let out_focused = focus_instructions(&mut ctx, &mut target, &mut app, "追加の指示");
     assert!(out_focused.ime, "focusing the text input must enable IME");
     let area_empty = out_focused
         .ime_area
@@ -437,7 +436,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     let _ = ctx.frame(&mut target, &mut app);
     // Tab goes past the heading info mark, the search and the menu to the Japanese IME TextInput.
-    let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
+    let _ = focus_instructions(&mut ctx, &mut target, &mut app, "追加の指示");
     ctx.input.text = "変更テスト".to_string();
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.push_key(Key::Enter);
@@ -833,7 +832,8 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     );
     let fields = named(&translation, Role::TextInput);
     assert_eq!(fields.first().map(String::as_str), Some("設定を検索"));
-    for field in ["追加の指示", "LM Studio の URL", "サーバーの URL"] {
+    assert!(!fields.iter().any(|field| field == "追加の指示"));
+    for field in ["LM Studio の URL", "サーバーの URL"] {
         assert!(fields.iter().any(|name| name == field), "{field}: {fields:?}");
     }
     // A key is typed into a field that hides it.
@@ -999,8 +999,10 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         let _ = ctx.frame(&mut target, &mut app);
-        // Move focus past the frame's search, uses and menu to the instructions' field.
-        let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
+        // Select the existing value as a keyboard visit to the field would.
+        let _ = focus_instructions(&mut ctx, &mut target, &mut app, "追加の指示");
+        ctx.input.push_key(Key::SelectAll);
+        let _ = ctx.frame(&mut target, &mut app);
         check(&config, &mut app, &mut target, &mut ctx);
         config.close();
     };
@@ -1135,7 +1137,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     });
     with_field(&|config, app, target, ctx| {
         config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
-        // Tab focus selects the whole text: typing the older save replaces it with the same text.
+        // Replace the entire text after jumping to the field from its old link.
         let typed = type_text(ctx, target, app, SAVED);
         assert_eq!(typed, SAVED);
         press(ctx, target, app, Key::Enter);
@@ -1283,7 +1285,6 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     for words in [
         "Settings",
         "Translation",
-        "Additional instructions",
         "Processing device for AI translation",
         "Processing type",
         "Font family",
@@ -1322,7 +1323,7 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
 
     // Over-long instructions say why in English too.
     open_page(&mut ctx, &mut target, &mut app, PageId::Translation);
-    let _ = tab_to(&mut ctx, &mut target, &mut app, "Additional instructions");
+    let _ = focus_instructions(&mut ctx, &mut target, &mut app, "Additional instructions");
     ctx.input.text = "a".repeat(501);
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.push_key(Key::Enter);
@@ -1470,7 +1471,6 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         "top bar immediate-apply notice should be visible"
     );
     let hidden_descriptions = [
-        "LLM で翻訳するときに添える指示",
         "翻訳の処理に使うデバイス",
         "選んだデバイスで使える処理タイプ",
     ];
@@ -1491,14 +1491,6 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         );
     }
 
-    let label_center = |needle: &str| -> (f32, f32) {
-        let (_, node) = nodes
-            .iter()
-            .find(|(_, n)| n.value() == Some(needle) || n.label() == Some(needle))
-            .unwrap_or_else(|| panic!("label node not found: {needle}"));
-        let b = node.bounds().expect("label bounds");
-        (((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32)
-    };
     let tooltip_text = |ctx: &mut Context| -> Option<String> {
         let nodes = ctx.accessibility().nodes;
         let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip)?;
@@ -1518,14 +1510,16 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     // An idle voice has no Stop speech tab stop. The queued case checks the
     // keyboard tooltip in queued_speech_adds_a_keyboard_stop_without_moving_mute.
     assert!(!nodes.iter().any(|(_, n)| n.label() == Some("読み上げを停止")));
-    let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
+    let _ = focus_instructions(&mut ctx, &mut target, &mut app, "追加の指示");
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
         Some("LLM で翻訳するときに添える指示"),
         "focusing text input must reveal row description tooltip"
     );
-    ctx.input.push_key(Key::Tab);
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
+    assert!(app.settings_frame_mut().open_setting("translation.compute_device"));
+    for ms in 25..=28 {
+        let _ = frame_at(&mut ctx, &mut target, &mut app, ms);
+    }
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
         Some("翻訳の処理に使うデバイス"),
@@ -1549,7 +1543,9 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     // shows the next tooltip at once for a while after one was shown, as for the keyboard
     // above: that while is over first.
     let _ = frame_at(&mut ctx, &mut target, &mut app, 1000);
-    ctx.input.pointer = Some(label_center("AI翻訳の処理デバイス"));
+    let current = ctx.accessibility();
+    let bounds = current.nodes.iter().find(|(_, n)| n.role() == Role::Label && n.value() == Some("AI翻訳の処理デバイス")).unwrap().1.bounds().unwrap();
+    ctx.input.pointer = Some((((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32));
     let _ = frame_at(&mut ctx, &mut target, &mut app, 1048);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 1064);
     assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");

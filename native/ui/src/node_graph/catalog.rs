@@ -656,6 +656,7 @@ pub fn plugin_node_category(manifest: &Manifest, declared_node: Option<&str>) ->
         .and_then(|id| manifest.declared_node(id))
         .map(|node| node.category)
     {
+        Some(NodeCategoryTag::Input) => NodeCategory::Input,
         Some(NodeCategoryTag::Transform) => NodeCategory::RecognizeTransform,
         Some(NodeCategoryTag::Sink) => NodeCategory::Output,
         Some(NodeCategoryTag::Extension) | None => NodeCategory::Extension,

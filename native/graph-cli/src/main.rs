@@ -633,6 +633,18 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
                     .iter()
                     .map(|f| json!({"path": f.path, "sha256": f.sha256}))
                     .collect();
+                let capabilities: Vec<&str> = m.capabilities.iter().map(|c| c.as_str()).collect();
+                let actions: Vec<Value> = m
+                    .actions
+                    .iter()
+                    .map(|a| {
+                        json!({
+                            "id": a.id,
+                            "label": a.label,
+                            "vrMenu": a.vr_menu,
+                        })
+                    })
+                    .collect();
                 println!(
                     "{}",
                     json!({
@@ -650,6 +662,8 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
                             "archiveSha256": candidate.archive_sha256,
                             "nodes": nodes,
                             "files": files,
+                            "capabilities": capabilities,
+                            "actions": actions,
                             "totalBytes": total_bytes,
                             "maxPackageBytes": astarot_core::plugin::MAX_PACKAGE_BYTES,
                         }
@@ -676,6 +690,13 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
                     total_bytes,
                     astarot_core::plugin::MAX_PACKAGE_BYTES
                 );
+                if !m.capabilities.is_empty() {
+                    let caps: Vec<&str> = m.capabilities.iter().map(|c| c.as_str()).collect();
+                    println!("  capabilities: {}", caps.join(", "));
+                }
+                if !m.actions.is_empty() {
+                    println!("  actions: {}", m.actions.len());
+                }
             }
             Ok(())
         }
