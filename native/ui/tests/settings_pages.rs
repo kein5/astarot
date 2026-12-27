@@ -668,10 +668,10 @@ fn the_look_of_the_headsets_captions_is_behind_more_settings() {
     assert!(stage.node(Role::Slider, "Opacity").is_disabled());
 
     // What is saved for the one-line overlay shows, and the other overlay has values of its own.
-    let mut small = stage.app.config.read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    let mut small = stage.app.config.read_json(keys::OVERLAY_SMALL_LOG_SETTINGS);
     small["opacity"] = serde_json::json!(0.35);
     small["y_rotation"] = serde_json::json!(-45.0);
-    stage.app.config.write(keys::OVERLAY_SMALL_LOG_SETTINGS, small).expect("saved");
+    stage.app.config.write_json(keys::OVERLAY_SMALL_LOG_SETTINGS, small).expect("saved");
     stage.frames(3);
     assert!(stage.says("35%") && stage.says("-45°"));
 

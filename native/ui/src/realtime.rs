@@ -67,7 +67,7 @@ impl Default for DesktopCaptionLook {
 impl DesktopCaptionLook {
     /// The look the settings give; a part they do not hold keeps the default.
     pub fn from_config(config: &Config) -> Self {
-        let saved: Value = config.read(keys::OVERLAY_DESKTOP_SETTINGS);
+        let saved: Value = config.read_json(keys::OVERLAY_DESKTOP_SETTINGS);
         let default = Self::default();
         Self {
             top: saved.get("position").and_then(Value::as_str) == Some("top"),

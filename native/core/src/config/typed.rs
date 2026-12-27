@@ -38,6 +38,7 @@
 //! writes the form its check keeps, so `config.json` holds the same bytes. The other objects stay
 //! JSON, shaped by their checks.
 
+use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
     AuthKeys, AvatarParameters, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, MessageFormat, RouteSwitches, TabEngines,
     TargetLanguages, TranscriptionKeys, YourLanguages,
@@ -177,6 +178,34 @@ impl SettingValue for VoiceSettings {
         VoiceSettings::read_fields(value).is_ok_and(|settings| settings.to_value() == *value)
     }
 }
+
+// Reuse the IPC field rules. A stored object has every field, in schema order.
+// An absent field in a partial log or desktop edit must keep its previous value
+// when the schema checks the write, so give it a null placeholder.
+macro_rules! overlay_value {
+    ($ty:ty, $empty:expr, $nullable:literal) => {
+        impl SettingValue for $ty {
+            fn from_stored(value: &Value) -> Self {
+                Option::<Self>::from_request(value).unwrap_or_else(|| $empty)
+            }
+            fn to_stored(&self) -> Value {
+                let fields = Self::FIELDS.into_iter().map(|key| (key.to_owned(), Value::Null)).collect();
+                self.setting(&Value::Object(fields))
+            }
+            fn holds(value: &Value) -> bool {
+                Option::<Self>::from_request(value).is_some_and(|v| {
+                    let stored = v.to_stored();
+                    stored == *value && ($nullable || stored.as_object().is_some_and(|o| o.values().all(|v| !v.is_null())))
+                })
+            }
+        }
+    };
+}
+
+overlay_value!(LogWindow, Self::default(), false);
+overlay_value!(DesktopCaptions, Self::default(), false);
+overlay_value!(DesktopPlacement, Self::Band, true);
+overlay_value!(IoFlowOverlay, Self { desktop: false, count: 1 }, false);
 
 /// An object its check gives the shape of: the check is the one place that knows its fields.
 /// The objects that have a type of their own are read and written as that type instead.
@@ -323,6 +352,7 @@ macro_rules! groups {
                 RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
+            use super::{DesktopCaptions, DesktopPlacement, IoFlowOverlay, LogWindow};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -557,15 +587,15 @@ groups! {
     /// The captions and panels on the desktop and in VR.
     Saved OverlayConfig, fn overlay {
         small_log: bool = OVERLAY_SMALL_LOG,
-        small_log_settings: Value = OVERLAY_SMALL_LOG_SETTINGS,
+        small_log_settings: LogWindow = OVERLAY_SMALL_LOG_SETTINGS,
         large_log: bool = OVERLAY_LARGE_LOG,
-        large_log_settings: Value = OVERLAY_LARGE_LOG_SETTINGS,
+        large_log_settings: LogWindow = OVERLAY_LARGE_LOG_SETTINGS,
         desktop: bool = OVERLAY_DESKTOP,
         /// The launcher on the left wrist inside VR, and the panel it opens.
         vr_launcher: bool = VR_LAUNCHER,
-        desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
-        desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
-        io_flow: Value = IO_FLOW_OVERLAY_SETTINGS,
+        desktop_settings: DesktopCaptions = OVERLAY_DESKTOP_SETTINGS,
+        desktop_placement: DesktopPlacement = OVERLAY_DESKTOP_PLACEMENT,
+        io_flow: IoFlowOverlay = IO_FLOW_OVERLAY_SETTINGS,
         /// The subtitles' font family; empty for automatic.
         font_family: String = OVERLAY_FONT_FAMILY,
         show_only_translated: bool = OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES,
@@ -1074,6 +1104,38 @@ mod tests {
         let mut env = environment();
         env.state_dir = dir.to_path_buf();
         Config::open_with(env, crate::config::secrets::MemoryStore::new())
+    }
+
+    #[test]
+    fn typed_overlay_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for key in [keys::OVERLAY_SMALL_LOG_SETTINGS, keys::OVERLAY_LARGE_LOG_SETTINGS] {
+            let mut log = config.read_json(key);
+            log["tracker"] = json!("RightHand");
+            log["x_pos"] = json!(-0.25);
+            log["display_duration"] = json!(u64::MAX);
+            config.write_json(key, log).unwrap();
+        }
+        config.write_json(keys::OVERLAY_DESKTOP_SETTINGS, json!({"position":"top","font_size":72,"opacity":0.25,"display_duration":60})).unwrap();
+        config.write_json(keys::OVERLAY_DESKTOP_PLACEMENT, json!({"x":-100000,"y":100000})).unwrap();
+        config.write_json(keys::IO_FLOW_OVERLAY_SETTINGS, json!({"desktop":true,"count":3})).unwrap();
+        config.save_now();
+        let before = std::fs::read(config.path()).unwrap();
+        fn check<T: SettingValue>(config: &Config, key: Setting<T>) {
+            let original = config.read_json(key);
+            let typed = config.read(key);
+            assert_eq!(typed.to_stored().to_string(), original.to_string());
+            config.write(key, typed).unwrap();
+        }
+        check(&config, keys::OVERLAY_SMALL_LOG_SETTINGS);
+        check(&config, keys::OVERLAY_LARGE_LOG_SETTINGS);
+        check(&config, keys::OVERLAY_DESKTOP_SETTINGS);
+        check(&config, keys::OVERLAY_DESKTOP_PLACEMENT);
+        check(&config, keys::IO_FLOW_OVERLAY_SETTINGS);
+        config.save_now();
+        assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        config.close();
     }
 
     #[test]
