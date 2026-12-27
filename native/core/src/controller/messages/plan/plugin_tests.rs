@@ -2249,7 +2249,9 @@ fn resident_plugin_keeps_state_handles_actions_and_stops_cleanly_on_stop_switch_
             let mut count: u64 = 0;
             for line in lines.map_while(Result::ok) {
                 if is_ev_sink && line.contains("\"type\":\"event\"") {
-                    let _ = std::fs::write("last_event.json", &line);
+                    // The test waits for the final name. Publish it only after the write completes.
+                    std::fs::write("last_event.tmp", &line).unwrap();
+                    std::fs::rename("last_event.tmp", "last_event.json").unwrap();
                     continue;
                 }
                 let id: u64 = line
