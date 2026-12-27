@@ -29,7 +29,7 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
 
 ### Seeing
 
-- **Chat reading (OCR).** The app reads text in VRChat’s chat bubbles. Turn on the caption route for Chat reading to see the text in desktop captions. You can also show it in multi-line VR captions or the OBS browser source, translate it and adjust its size. The app does not read it aloud.
+- **Chat reading (OCR).** The app reads text in VRChat's chat bubbles. Turn on the caption route for Chat reading to see the text in desktop captions. You can also show it in multi-line VR captions or the OBS browser source, translate it and adjust its size. The app does not read it aloud.
 - **Text size and font.**
   - The app's windows: the UI size (40% to 200%) and the font, under Settings → Appearance.
   - Captions on the desktop: the text size and how dark the background is.
