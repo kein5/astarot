@@ -106,7 +106,9 @@ fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> 
     let mut url = url.to_string();
     for _ in 0..=MAX_VOCABULARY_REDIRECTS {
         let timeouts = deadline.cut(Timeouts::all(10.0)).map_err(|_| UiErrorCode::RealtimeVocabularyFetchFailed)?;
-        let request = Request::get(&url).cancellable(&cancel).max_body(MAX_VOCABULARY_DOWNLOAD);
+        let mut request = Request::get(&url).cancellable(&cancel).max_body(MAX_VOCABULARY_DOWNLOAD);
+        // Recompute this for every hop, including a local dictionary redirecting to a public host.
+        request.nonlocal_https = local(&url) != Some(true);
         let response = transport(&request, timeouts).map_err(|error| match error {
             HttpError::Url => UiErrorCode::RealtimeVocabularyUrlInvalid,
             HttpError::TooLarge => UiErrorCode::RealtimeVocabularyTooLarge,
@@ -320,6 +322,30 @@ mod tests {
         assert_eq!(fetched, Err(UiErrorCode::RealtimeVocabularyFetchFailed));
         let took = started.elapsed();
         assert!(took >= Duration::from_millis(140) && took < Duration::from_secs(3), "{took:?}");
+    }
+
+    #[test]
+    fn dictionary_requests_check_public_names_on_every_hop() {
+        let transport: Transport = Arc::new(|request, _| {
+            match request.url {
+                "http://localhost/start" => {
+                    assert!(!request.nonlocal_https);
+                    Ok(moved("https://example.com/a"))
+                }
+                "https://example.com/a" => {
+                    assert!(request.nonlocal_https);
+                    Ok(moved("https://example.org/b"))
+                }
+                "https://example.org/b" => {
+                    assert!(request.nonlocal_https);
+                    Ok(text(200, "text/plain", b"word"))
+                }
+                _ => panic!("unexpected hop"),
+            }
+        });
+        for start in ["http://localhost/start", "https://example.com/a"] {
+            assert_eq!(fetch_vocabulary_text(&transport, start).unwrap(), "word");
+        }
     }
 
     #[test]
