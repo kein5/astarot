@@ -465,6 +465,11 @@ impl Candidate {
     pub fn validate_archive(path: &Path) -> Result<Self, PackageError> {
         super::archive::validate_archive(path)
     }
+    /// Validates raw `.astarot-plugin` archive bytes completely in memory.
+    /// Nothing is copied, extracted or run.
+    pub fn validate_archive_bytes(bytes: &[u8]) -> Result<Self, PackageError> {
+        super::archive::validate_archive_bytes(bytes)
+    }
     /// Validates either a plugin package folder or an offline `.astarot-plugin` archive file.
     /// Nothing is copied, extracted or run.
     pub fn validate_path(path: &Path) -> Result<Self, PackageError> {

@@ -11,7 +11,7 @@ use rustls::pki_types::ServerName;
 use crate::proxy::{tunnel, Proxy, TunnelError};
 use crate::socket::{connect_address, Cancel, RunAbort, Socket};
 use crate::tls::{client_config, Stream};
-use crate::url::{is_local_ip, Url};
+use crate::url::{is_local_ip, is_public_https_url, is_public_ip, Url};
 
 /// How long each step may take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +221,83 @@ fn open_checked(
         }
         Stream::tls(socket, &url.host, client_config()).map_err(OpenError::Io)?
     };
+    stream.socket_mut().set_deadline(deadline);
+    let _ = stream.socket_mut().tcp().set_read_timeout(Some(timeouts.read));
+    let _ = stream.socket_mut().tcp().set_write_timeout(Some(timeouts.write));
+    Ok(stream)
+}
+
+/// Resolves `url.host` and connects only if every resolved IP address is globally routable
+/// ([`is_public_ip`]). Fails with [`OpenError::Refused`] if any resolved address is non-public.
+fn direct_public_only(url: &Url, wait: Duration, deadline: Option<Instant>) -> Result<TcpStream, OpenError> {
+    let addresses: Vec<SocketAddr> = (url.host.as_str(), url.port)
+        .to_socket_addrs()
+        .map_err(|_| OpenError::Unreachable)?
+        .collect();
+    if addresses.is_empty() {
+        return Err(OpenError::Unreachable);
+    }
+    if addresses.iter().any(|a| !is_public_ip(a.ip())) {
+        return Err(OpenError::Refused);
+    }
+    connect_any(addresses, wait, deadline)
+}
+
+/// Opens an SSRF-safe public HTTPS connection to `url` (plugin stage 6b): requires `https` on port 443,
+/// rejects local hosts and non-public IP literals up front, resolves DNS once, rejects the target
+/// if any resolved IP is non-public (loopback, RFC 1918, ULA, link-local, CGNAT, multicast,
+/// reserved, IPv4-mapped private), connects directly to the verified IP without re-resolving, and
+/// establishes TLS with the Mozilla roots using `url.host` as SNI.
+pub fn open_public_https_ssrf_safe(
+    url: &Url,
+    timeouts: Timeouts,
+    deadline: Option<Instant>,
+    cancel: Option<&Cancel>,
+) -> Result<Stream, OpenError> {
+    if !is_public_https_url(url) {
+        return Err(OpenError::Refused);
+    }
+    if cancel.is_some_and(Cancel::is_cancelled) {
+        return Err(OpenError::Cancelled);
+    }
+    if deadline.is_some_and(|until| Instant::now() >= until) {
+        return Err(OpenError::Io(io::Error::new(io::ErrorKind::TimedOut, "connection timed out")));
+    }
+    if ServerName::try_from(url.host.clone()).is_err() {
+        return Err(OpenError::Refused);
+    }
+    let target = url.clone();
+    let open = move || direct_public_only(&target, timeouts.connect, deadline);
+    let tcp = if cancel.is_some() || deadline.is_some() {
+        let fallback;
+        let runner = match cancel {
+            Some(c) => c,
+            None => {
+                fallback = Cancel::new();
+                &fallback
+            }
+        };
+        match runner.run_until(open, deadline) {
+            Ok(result) => result?,
+            Err(RunAbort::Cancelled) => return Err(OpenError::Cancelled),
+            Err(RunAbort::TimedOut) => return Err(OpenError::Io(io::Error::new(io::ErrorKind::TimedOut, "connection timed out"))),
+            Err(RunAbort::SpawnFailed) => return Err(OpenError::Io(io::Error::other("no thread for the connection"))),
+        }
+    } else {
+        open()?
+    };
+    let handshake_deadline = deadline.unwrap_or_else(|| Instant::now() + timeouts.connect.max(timeouts.read));
+    let remaining = handshake_deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(OpenError::Io(io::Error::new(io::ErrorKind::TimedOut, "connection timed out")));
+    }
+    tcp.set_read_timeout(Some(timeouts.read.min(remaining))).map_err(OpenError::Io)?;
+    tcp.set_write_timeout(Some(timeouts.write.min(remaining))).map_err(OpenError::Io)?;
+    let _ = tcp.set_nodelay(true);
+    let mut socket = Socket::new(tcp, cancel.cloned().unwrap_or_default());
+    socket.set_read_wait(Some(timeouts.read));
+    socket.set_deadline(Some(handshake_deadline));
+    let mut stream = Stream::tls(socket, &url.host, client_config()).map_err(OpenError::Io)?;
     stream.socket_mut().set_deadline(deadline);
     let _ = stream.socket_mut().tcp().set_read_timeout(Some(timeouts.read));
     let _ = stream.socket_mut().tcp().set_write_timeout(Some(timeouts.write));
