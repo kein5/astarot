@@ -14,6 +14,8 @@ VOICEVOX's ONNX Runtime is a build of its own and cannot share a process with th
 
 ## What is in it
 
+The worker treats a missing or empty library or dictionary file as an incomplete runtime. It checks both libraries and all eight dictionary files before loading them.
+
 | Part | What |
 |---|---|
 | `src/protocol.rs` | The "VVX1" packets on the worker's standard input and output: requests (`speak`, `cancel`, `quit`) and events (`ready`, `failed`, `audio`, `end`, `error`, `measured`, `checked`) |
@@ -83,6 +85,8 @@ ASTAROTのアプリ内のVOICEVOX CORE（ADR-019）です。`voicevox_core` 0.17
 VOICEVOXのONNX Runtimeは独自のビルドで、アプリのONNX Runtime 1.31.0と同じプロセスには入れられません。そのため、ワーカーは子プロセスです。ネットワークには一切つながりません。書き出すものには、`protocol::codes`の固定のコードのほかに、文章、音声、パスを入れません。
 
 ## 中身
+
+ワーカーは起動前にライブラリ2個と辞書ファイル8個を確認します。1つでも欠けているか0バイトなら、実行環境が不完全と判断します。
 
 | 部分 | 内容 |
 |---|---|
