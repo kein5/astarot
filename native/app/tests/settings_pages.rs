@@ -559,8 +559,8 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     // What "Reset to default settings" writes is what a new profile has.
     {
         let config = run.link.backend().core().config();
-        assert_eq!(config.read(keys::OVERLAY_SMALL_LOG_SETTINGS), default_look(Log::Small));
-        assert_eq!(config.read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+        assert_eq!(config.read_json(keys::OVERLAY_SMALL_LOG_SETTINGS), default_look(Log::Small));
+        assert_eq!(config.read_json(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     }
     let mut stage = stage_on(&run, PageId::Vr);
     stage.click(Role::Button, "More settings");
@@ -568,28 +568,28 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     // A step by the keyboard holds nothing: it is saved at once, with the rest of the look.
     stage.tab_to(Role::Slider, "Opacity");
     stage.key(Key::Left);
-    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.95));
-    let saved = stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.95));
+    let saved = stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS);
     assert_eq!(saved["tracker"], "HMD", "the other parts are as they were: {saved}");
     assert_eq!(saved["display_duration"], 5);
-    assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large), "the other overlay is not touched");
+    assert_eq!(stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large), "the other overlay is not touched");
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
     assert!(stage.says("95%"));
 
     // A part that something else changed since the editor read the look is not put back: the
     // change names its own part, and the core keeps the others as they are saved now.
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
-    let mut moved = stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    let mut moved = stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS);
     moved["x_pos"] = serde_json::json!(0.25);
-    stage.app.config().write(keys::OVERLAY_SMALL_LOG_SETTINGS, moved).expect("saved");
+    stage.app.config().write_json(keys::OVERLAY_SMALL_LOG_SETTINGS, moved).expect("saved");
     stage.key(Key::Left);
-    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.9));
-    assert_eq!(stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["x_pos"], serde_json::json!(0.25));
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.9));
+    assert_eq!(stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["x_pos"], serde_json::json!(0.25));
 
     // A whole number of seconds is saved as one.
     stage.tab_to(Role::Slider, "Display duration");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["display_duration"] == serde_json::json!(6));
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)["display_duration"] == serde_json::json!(6));
 
     // No overlay is on: the sample text cannot be sent, and nothing was sent by drawing.
     let start = "Check how it looks: Send sample text to the caption overlay";
@@ -597,14 +597,14 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
 
     // Both overlays go back to their defaults: the other one is moved away from them first, so
     // that the reset is seen to reach it too.
-    let mut large = stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS);
+    let mut large = stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS);
     large["opacity"] = serde_json::json!(0.5);
-    stage.app.config().write(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
-    assert_ne!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+    stage.app.config().write_json(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
+    assert_ne!(stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset both single-line and multi-line captions: Reset to default").is_disabled());
     stage.click(Role::Button, "Reset both single-line and multi-line captions: Reset to default");
     stage.frames_until("the core saves both defaults", |stage| {
-        stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
+        stage.app.config().read_json(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read_json(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
     });
     assert!(run.link.shutdown(TIMEOUT));
 }
@@ -614,13 +614,13 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let saved_before = run.link.backend().core().config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    let saved_before = run.link.backend().core().config().read_json(keys::OVERLAY_DESKTOP_SETTINGS);
     assert_eq!(saved_before, serde_json::json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 }));
     let mut stage = stage_on(&run, PageId::Vr);
     // This PC can show them, and they are off.
     stage.app.desktop = Some(false);
     stage.frames(3);
-    assert_eq!(stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS), saved_before, "drawing writes nothing");
+    assert_eq!(stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS), saved_before, "drawing writes nothing");
 
     // The switch asks the realtime controller, which opens the window and saves the choice.
     stage.tab_to(Role::Switch, "Show captions on the desktop");
@@ -634,17 +634,17 @@ fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved
     stage.key(Key::Space);
     stage.tab_to(Role::Slider, "Caption text size");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
+    stage.frames_until("the core saves the size", |stage| stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
     assert!(stage.says("30 px"));
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption background darkness").is_disabled());
     stage.tab_to(Role::Slider, "Caption background darkness");
     stage.key(Key::Left);
-    stage.frames_until("the core saves the darkness", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["opacity"] == serde_json::json!(0.55));
+    stage.frames_until("the core saves the darkness", |stage| stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS)["opacity"] == serde_json::json!(0.55));
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption display duration").is_disabled());
     stage.tab_to(Role::Slider, "Caption display duration");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the time", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["display_duration"] == serde_json::json!(7));
-    let saved = stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    stage.frames_until("the core saves the time", |stage| stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS)["display_duration"] == serde_json::json!(7));
+    let saved = stage.app.config().read_json(keys::OVERLAY_DESKTOP_SETTINGS);
     assert_eq!(saved["position"], "bottom", "the other parts are as they were: {saved}");
     // What the realtime controller draws follows the saved look.
     let look = astarot_ui::realtime::DesktopCaptionLook::from_config(stage.app.config());
