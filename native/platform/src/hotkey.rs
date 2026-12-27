@@ -19,6 +19,7 @@ pub enum HotkeyError {
     Unsupported,
     InvalidAccelerator(String),
     AlreadyRegistered(String),
+    KeymapConflict(String),
     BackendFailure(String),
 }
 
@@ -28,6 +29,7 @@ impl std::fmt::Display for HotkeyError {
             Self::Unsupported => f.write_str("global hotkeys are not available on this platform"),
             Self::InvalidAccelerator(acc) => write!(f, "invalid hotkey accelerator: {acc}"),
             Self::AlreadyRegistered(acc) => write!(f, "hotkey already registered: {acc}"),
+            Self::KeymapConflict(acc) => write!(f, "hotkey overlaps an earlier shortcut on this keyboard: {acc}"),
             Self::BackendFailure(msg) => write!(f, "hotkey backend error: {msg}"),
         }
     }

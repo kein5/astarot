@@ -237,9 +237,22 @@ pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
     })
 }
 
-/// What is said of an action whose saved keys could not be bound.
-pub(crate) fn unbound_words(action: &str, keys: &str) -> String {
-    tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = action_label(action), hotkey = keys).to_string()
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct UnboundHotkey {
+    pub action: String,
+    keys: String,
+    keymap_conflict: bool,
+}
+
+impl UnboundHotkey {
+    pub fn words(&self) -> String {
+        let action = action_label(&self.action);
+        if self.keymap_conflict {
+            tr!(own_text::KEYMAP_CONFLICT, action_name = action, hotkey = &self.keys).to_string()
+        } else {
+            tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = action, hotkey = &self.keys).to_string()
+        }
+    }
 }
 
 /// Replace the saved keys of the actions in `served`. A desktop portal reports
@@ -338,9 +351,9 @@ pub struct HotkeysPage {
     /// Whether the hotkeys were paused for the page.
     paused: bool,
     /// The actions whose saved keys could not be bound the last time, with the keys.
-    unbound: Vec<(String, String)>,
-    /// Those of them whose keys another program holds and that no notice has told yet.
-    newly_unbound: Vec<(String, String)>,
+    unbound: Vec<UnboundHotkey>,
+    /// Conflicts that have not been announced yet.
+    newly_unbound: Vec<UnboundHotkey>,
     /// The button that opens Quick Chat was pressed: its host opens the window.
     open_quick_chat: bool,
 }
@@ -365,10 +378,27 @@ impl HotkeysPage {
         std::mem::take(&mut self.open_quick_chat)
     }
 
-    /// The actions whose keys another program turned out to hold since the last call, with the
-    /// keys. One that still could not be bound the next time is not among them again.
-    pub fn take_newly_unbound(&mut self) -> Vec<(String, String)> {
+    pub(crate) fn take_newly_unbound(&mut self) -> Vec<UnboundHotkey> {
         std::mem::take(&mut self.newly_unbound)
+    }
+
+    pub(crate) fn keymap_changed(&mut self, config: &Config, binding: HotkeyBinding, conflicted: bool) {
+        let action = binding.id.0;
+        let Some(names) = saved_keys(&config.hotkeys().hotkeys, &action) else { return };
+        // The user may have edited the shortcut while the event was in the inbox.
+        if !Chord::from_keys(&names).is_ok_and(|chord| chord.accelerator() == binding.accelerator) {
+            return;
+        }
+        let failed = UnboundHotkey { action, keys: shown_keys(&names), keymap_conflict: true };
+        if conflicted {
+            if !self.unbound.contains(&failed) {
+                self.newly_unbound.push(failed.clone());
+                self.unbound.push(failed);
+            }
+        } else {
+            self.unbound.retain(|item| item != &failed);
+            self.newly_unbound.retain(|item| item != &failed);
+        }
     }
 
     /// Once a frame while the page is shown: takes the core's answers.
@@ -418,8 +448,9 @@ impl HotkeysPage {
                 continue;
             }
             let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
-            let failed = (action, keys);
-            if matches!(error, HotkeyError::AlreadyRegistered(_)) && !self.unbound.contains(&failed) {
+            let keymap_conflict = matches!(error, HotkeyError::KeymapConflict(_));
+            let failed = UnboundHotkey { action, keys, keymap_conflict };
+            if (keymap_conflict || matches!(error, HotkeyError::AlreadyRegistered(_))) && !self.unbound.contains(&failed) {
                 self.newly_unbound.push(failed.clone());
             }
             unbound.push(failed);
@@ -492,7 +523,7 @@ impl HotkeysPage {
         change.insert(action.to_owned(), keys);
         if self.writes.send(link, row_id(action), &endpoint::set_data("hotkeys"), Some(&Value::Object(change))) {
             self.said = None;
-            self.unbound.retain(|(unbound, _)| unbound != action);
+            self.unbound.retain(|item| item.action != action);
         }
     }
 
@@ -689,8 +720,8 @@ impl HotkeysPage {
                 let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
                 status_readout(ui, theme, ReadoutTone::Info, &words);
             }
-            if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
-                status_readout(ui, theme, ReadoutTone::Warning, &unbound_words(action, keys));
+            if let Some(item) = self.unbound.iter().find(|item| item.action == action) {
+                status_readout(ui, theme, ReadoutTone::Warning, &item.words());
             }
         });
     }

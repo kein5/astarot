@@ -323,9 +323,10 @@ pub(crate) fn caption_window_notice(words: Key) -> Notice {
     failed(words.to_string(), CAPTION_WINDOW.to_owned(), true)
 }
 
-/// The notice that another program holds the keys saved for `action`.
-pub(crate) fn unbound_hotkey_notice(action: &str, keys: &str) -> Notice {
-    let text = crate::hotkeys_page::unbound_words(action, keys);
+/// A saved shortcut conflicts with another binding.
+pub(crate) fn unbound_hotkey_notice(failed: &crate::hotkeys_page::UnboundHotkey) -> Notice {
+    let action = &failed.action;
+    let text = failed.words();
     Notice { tone: NoticeTone::Warning, text, key: ["hotkey", action].join(":"), sticky: false, replaces: None }
 }
 

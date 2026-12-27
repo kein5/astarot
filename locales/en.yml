@@ -3818,6 +3818,7 @@ cpui:
             quick_chat_conflict: "Ctrl+Shift+Q is already assigned to “{{action}}”. Choose another shortcut for Quick Chat."
             # Keys another action of ASTAROT has. The second is for an action whose experimental feature is off: it has no row to clear.
             taken: "{{keys}} is already assigned to “{{action}}”. Choose another shortcut, or clear that one first."
+            keymap_conflict: "The hotkey {{hotkey}} for “{{action_name}}” is unavailable. On this keyboard layout, another ASTAROT shortcut already uses the same keys."
             taken_while_off: "{{keys}} is already assigned to “{{action}}”. Choose another shortcut, or turn on “{{feature}}” under Settings → “Experimental” and clear that one first."
             recording_hint: "Esc cancels."
             # A key the app cannot listen for, such as a media key.
