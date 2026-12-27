@@ -165,6 +165,7 @@ pub fn settings_page_for_kind(kind: &str) -> Option<PageId> {
         "core.rvc" => Some(PageId::Rvc),
         "core.ocr" => Some(PageId::Ocr),
         "core.talk_ai" => Some(PageId::TalkAi),
+        "core.avatar_link" => Some(PageId::ExperimentalFeatures),
         "core.plugin" => Some(PageId::Plugins),
         _ => None,
     }
@@ -344,6 +345,7 @@ fn describe_node(
         "tts.self" | "rvc.self" | "out.audio" => ng::dest::VOICE_OUTPUT.to_string(),
         id if id.starts_with("out.file.") => ng::dest::FILE_OUTPUT.to_string(),
         _ => match node.kind.as_str() {
+            "core.trimasel" => ng::stage2::KIND_TRIMASEL.to_string(),
             "core.chatbox" => ng::dest::CHATBOX.to_string(),
             "core.caption" => ng::dest::CAPTION.to_string(),
             "core.output" | "core.speaker_output" => ng::dest::VOICE_OUTPUT.to_string(),

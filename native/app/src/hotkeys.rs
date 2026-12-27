@@ -46,6 +46,8 @@ pub fn install_hotkeys(
             };
         }
     }
+    #[cfg(target_os = "linux")]
+    let layout_commands = Arc::clone(&commands);
     let handler: HotkeyHandler = Arc::new(move |id| {
         if let Some(link) = link.upgrade() {
             commands.send(command_for(id, &link));
@@ -60,7 +62,7 @@ pub fn install_hotkeys(
     }
     #[cfg(target_os = "linux")]
     {
-        match astarot_platform::hotkey_x11::X11Hotkeys::start(handler) {
+        match astarot_platform::hotkey_x11::X11Hotkeys::start(handler, layout_commands) {
             Some(hotkeys) => Arc::new(hotkeys),
             None => Arc::new(NoopHotkeys),
         }

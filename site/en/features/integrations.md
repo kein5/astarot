@@ -1,6 +1,6 @@
 # OBS and WebSocket
 
-In Advanced, enable the OBS browser source or WebSocket server you want to use. Both start off. Copy its URL and paste it into OBS or your WebSocket client. You cannot name speakers in a conversation log.
+In Advanced, enable the OBS browser source or WebSocket server you want to use. Both start off. Copy its URL and paste it into OBS or your WebSocket client. To name a speaker, open their message in Log and press the pencil beside their letter.
 
 You can pass translations and captions to streaming software or your own tools. The settings are under Settings → "Advanced". By default, both can be reached only from the PC that runs ASTAROT (`127.0.0.1`).
 

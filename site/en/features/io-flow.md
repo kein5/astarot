@@ -16,7 +16,9 @@ ASTAROT opens on the graph. To copy the default workflow, press the **Edit a cop
 
 A translation input accepts several wires. A plugin input accepts only one. If you replace a wire by mistake, press **Undo**.
 
-A new card starts on, except Talk AI, VRC chat and plugins, which start off. The first time you turn on Talk AI or VRC chat, ASTAROT asks you to confirm what will happen.
+A new card starts on, except Talk AI, VRC chat, Avatar Link and plugins, which start off. The first time you turn on Talk AI, Avatar Link or VRC chat, ASTAROT asks you to confirm what will happen.
+
+Without an Avatar Link node, the workflow follows your Experimental settings as before. To control the link per workflow, add **Avatar Link** under **Extension**. It needs no wires. Turn on the link in Experimental settings and confirm at least one node when you turn it on. **Stop all** resets the values sent to your avatar before closing OSC.
 
 ### Choose the engine for speech recognition and speech
 

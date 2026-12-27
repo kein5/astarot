@@ -169,6 +169,22 @@ fn main() -> Result<(), cpui::Error> {
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let core = Arc::clone(realtime.backend().core());
+    // Opt-in startup check for the signed official plugin registry and revocation list (stage 6c).
+    // Performs zero network requests when CHECK_SOFTWARE_UPDATES is off and never downloads binaries.
+    if core.config().read(astarot_core::config::keys::CHECK_SOFTWARE_UPDATES) {
+        let plugin_reg_core = Arc::clone(&core);
+        let _ = std::thread::Builder::new()
+            .name("astarot-plugin-registry-check".to_owned())
+            .spawn(move || {
+                let cancel = astarot_core::plugin::PluginCancel::new();
+                if let Err(err) = plugin_reg_core.startup_check_official_plugin_registry(&cancel) {
+                    startup_log::line(&format!(
+                        "Official plugin registry startup check did not complete ({})",
+                        err.code()
+                    ));
+                }
+            });
+    }
     core.live().require_editor_sync();
     if enable_live_cli {
         core.live().enable_for_launch(core.config());
@@ -194,12 +210,13 @@ fn main() -> Result<(), cpui::Error> {
     platform.hotkeys = install_hotkeys(Arc::clone(&platform.commands), Arc::downgrade(realtime.link()));
     let mut unbound_hotkeys = Vec::new();
     if platform.hotkeys.is_supported() {
-        let saved = config.hotkeys().hotkeys;
+        let saved = config.hotkey_bindings();
         unbound_hotkeys = bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &astarot_ui::hotkeys_page::served_actions(&config));
         for (action, error) in &unbound_hotkeys {
             // The action's name and the kind of failure: neither names a key the user typed.
             let reason = match error {
                 HotkeyError::AlreadyRegistered(_) => "already_registered",
+                HotkeyError::KeymapConflict(_) => "keymap_conflict",
                 HotkeyError::InvalidAccelerator(_) => "invalid_keys",
                 HotkeyError::Unsupported => "unsupported",
                 HotkeyError::BackendFailure(_) => "backend",

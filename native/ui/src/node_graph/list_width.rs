@@ -1,7 +1,7 @@
 //! How wide the open sidebar is: by itself, or as the user left its right edge. A UI that is
 //! enlarged past the room for the names folds it.
 use super::rail::{self, Column};
-use super::sidebar::{HEADING_OVER_NAMES, LIST_GUTTER, TOOLS_GAP, TOOLS_INSET};
+use super::sidebar::{HEADING_OVER_NAMES, LIST_GUTTER, LIST_INSET, TOOLS_GAP, TOOLS_INSET};
 use super::*;
 use ng::sidebar as words;
 
@@ -13,7 +13,7 @@ const MOST: f32 = 480.;
 const SHARE: f32 = 0.5;
 
 /// Its own width in a window that is not wide: the name of the default workflow just fits.
-const NARROW: f32 = 246.;
+const NARROW: f32 = 234.;
 
 /// How far one press of an arrow key moves the edge.
 const STEP: f32 = 16.;
@@ -52,21 +52,21 @@ fn automatic(theme: &SegalTheme, scale: f32, window: f32) -> f32 {
     if window < RIGHT_DRAWER_BREAKPOINT {
         return NARROW;
     }
-    // Reserve the original 250 px of content, excluding the two insets.
-    let base = 250. + 2. * pane_inset(theme);
+    // The wide layout adds 28 px at 100% and follows the pane spacing at larger sizes.
+    let base = 238. + 2. * pane_inset(theme);
     // Make room for scaled row controls without crowding the canvas.
     (base * scale).min((window * 0.25).max(base))
 }
 
 /// The room for a name in a sidebar `side` wide.
 fn name_room(theme: &SegalTheme, side: f32) -> f32 {
-    let inset = pane_inset(theme);
+    let inset = LIST_INSET;
     segal_cpui::item_name_room(theme, side - inset - LIST_GUTTER, Column::new(theme, inset).center())
 }
 
 /// The width of the heading with its two buttons.
 fn heading_width(theme: &SegalTheme, base: &cpui::Theme, words: f32) -> f32 {
-    let inset = pane_inset(theme);
+    let inset = LIST_INSET;
     let column = Column::new(theme, inset);
     let tool = column.side.min(base.control_height_sm);
     inset + column.words(theme) + (words * scale(theme)).ceil() + HEADING_OVER_NAMES + 2. * tool + TOOLS_GAP + TOOLS_INSET
@@ -259,6 +259,7 @@ mod tests {
             }
         }
         // The window of a new installation: the default workflow's name is as long as this.
+        assert!(name_room(&SegalTheme::lilac(), NARROW) >= NEEDS.name);
         assert!(!at(200, 870., None, NEEDS).names && !at(150, 870., None, NEEDS).names);
         // Short names stay for longer.
         assert!(at(150, 870., None, Needs { name: 56., ..NEEDS }).names);
@@ -275,14 +276,14 @@ mod tests {
                 assert!(small.least < large.most, "{window} at {scale}%: {small:?}");
             }
         }
-        assert_eq!([870., 960., 1280., 1920.].map(|window| at(100, window, None, NEEDS).shown), [246., 274., 274., 274.]);
+        assert_eq!([870., 960., 1280., 1920.].map(|window| at(100, window, None, NEEDS).shown), [234., 262., 262., 262.]);
     }
 
     #[test]
     fn its_own_width_and_its_limits_grow_with_the_text() {
         // In a wide window the width grows with the text up to a quarter of it. A name that is as
         // long as its room at 100% is what the sidebar has to show.
-        assert_eq!([100, 125, 150, 200].map(|scale| at(scale, 1920., None, NEEDS).shown), [274., 350., 423., 480.]);
+        assert_eq!([100, 125, 150, 200].map(|scale| at(scale, 1920., None, NEEDS).shown), [262., 335., 405., 480.]);
         assert_eq!([100, 150].map(|scale| at(scale, 1920., None, NEEDS).least), [LEAST, 1.5 * LEAST]);
         assert_eq!([100, 150].map(|scale| at(scale, 1920., None, NEEDS).most), [MOST, 1.5 * MOST]);
     }
@@ -477,7 +478,7 @@ mod tests {
         assert!(!shown.0.done.iter().any(|action| matches!(action, NodeGraphAction::Collapse(true) | NodeGraphAction::SidebarWidth(_))));
         shown.click(words::EXPAND);
         assert!(edge(&shown).is_some());
-        assert_eq!(width(&shown), (369., Some(246)));
+        assert_eq!(width(&shown), (351., Some(234)));
         // Shorter names need no other width.
         let mut shown = Shown::new((870., 654.), 100);
         shown.open();
@@ -495,7 +496,7 @@ mod tests {
                 let nodes = shown.1.accessibility().nodes;
                 let row = nodes.iter().find_map(|(_, n)| n.label()?.starts_with("1 / 3  ").then(|| n.bounds()).flatten()).expect("the first row");
                 let theme = shown.0.theme;
-                let start = Column::new(&theme, pane_inset(&theme)).names(&theme);
+                let start = Column::new(&theme, LIST_INSET).names(&theme);
                 let room = name_room(&theme, width(&shown).0);
                 // Where the name starts differs by a pixel or two: the mark is on whole pixels.
                 assert!((row.width() as f32 - start - room).abs() <= 3., "{language} {window} {scale}%: {} beside {room}", row.width() as f32 - start);

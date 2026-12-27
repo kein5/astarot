@@ -81,7 +81,7 @@ pub fn store_expected<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErr
 /// input makes of the saved one, stored through the key's check. A refused input, or a value the
 /// check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with the saved value, as the check's
 /// refusal of the request's object did.
-pub fn store_object(core: &Core, key: Setting<Value>, input: Option<impl ObjectSetting>) -> Reply {
+pub fn store_object<T: ObjectSetting>(core: &Core, key: Setting<T>, input: Option<T>) -> Reply {
     let config = core.config();
     match input.and_then(|input| config.write_json(key, input.setting(&config.read_json(key))).ok()) {
         Some(value) => ok(value),

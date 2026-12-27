@@ -100,10 +100,6 @@ impl Route {
     pub(crate) fn params(&self) -> Option<&BTreeMap<String, Value>> {
         self.params.as_ref()
     }
-    #[allow(dead_code)]
-    pub(crate) fn role(&self) -> PluginNodeRole {
-        self.role
-    }
     pub(crate) fn is_sink(&self) -> bool {
         self.role == PluginNodeRole::Sink
     }
@@ -790,6 +786,9 @@ impl Route {
 impl Entry {
     /// Whether the program can run on this device, apart from the workflow that uses it.
     pub(super) fn check(&self, root: &Path) -> Result<(), Refusal> {
+        if let Some(reason) = self.revocation_reason(root) {
+            return Err(Refusal::Revoked(reason));
+        }
         match self.permitted(root) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == PermissionDenied => Err(Refusal::NotAllowed(Box::new(self.clone()))),

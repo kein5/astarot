@@ -227,6 +227,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/swap_translation_languages",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/next_language_preset",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
       "endpoint": "/run/swap_your_language_and_target_language",
       "wait_for_init": false,
       "immediate": false
@@ -548,6 +558,16 @@
     },
     {
       "endpoint": "/set/data/hotkeys",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/hotkeys_extra",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/hotkeys_extra",
       "wait_for_init": false,
       "immediate": false
     },
@@ -4679,6 +4699,16 @@
         "saved_phrase_6": null,
         "saved_phrase_7": null,
         "saved_phrase_8": null
+      }
+    },
+    {
+      "key": "HOTKEYS_EXTRA",
+      "kind": "immediate",
+      "default": {
+        "swap_translation_languages": null,
+        "next_language_preset": null,
+        "stop_recognition_translation_tts": null,
+        "hold_mic_input": null
       }
     },
     {

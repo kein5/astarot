@@ -241,6 +241,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [038](adr-038-plugin-mic-dsp.md) | Require separate consent for live microphone effects | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [039](adr-039-plugin-screen-region.md) | Send only a consented window region | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [040](adr-040-plugin-audio-ai.md) | Limit audio AI plugins to the user's microphone | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [041](adr-041-trimasel.md) | Send text to TRIMASEL for review over local IPC | 2026-12-27 | 採用 | 一部 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 

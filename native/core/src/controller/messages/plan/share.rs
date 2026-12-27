@@ -275,6 +275,22 @@ mod tests {
     }
 
     #[test]
+    fn trimasel_wiring_survives_sharing_but_the_switch_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut project = core.default_project().duplicate("Review".into());
+        let id = project.graph.add_node("core.trimasel", [0, 0]).unwrap();
+        project.graph.connect_ports("in.chat", "text", &id, "text").unwrap();
+        project.graph.set_node_enabled(&id, true).unwrap();
+        let saved = core.save_project(project).unwrap();
+        assert!(saved.graph.sends_to_trimasel("chat"));
+        let mut imported = read(&core, &core.shared_plan(&saved).unwrap()).unwrap();
+        assert!(!imported.graph.sends_to_trimasel("chat"));
+        imported.graph.set_node_enabled(&id, true).unwrap();
+        assert!(imported.graph.sends_to_trimasel("chat"));
+    }
+
+    #[test]
     fn sharing_keeps_edges_but_neither_the_name_of_the_workflow_nor_a_permission() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());

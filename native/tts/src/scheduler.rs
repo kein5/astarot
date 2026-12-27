@@ -552,7 +552,7 @@ impl VoiceEventBus {
             finish_warm(&self.inner, &token, false);
             return false;
         };
-        let role = if language == "ja" { "japanese" } else { "multilingual" };
+        let role = settings.role_for_tag(language);
         let bundled = if role == "japanese" { settings.japanese_server == "bundled" } else { settings.multilingual_server == "bundled" };
         let auth_key = (!bundled).then(|| self.inner.auth_for_role.as_ref().and_then(|auth| auth(role))).flatten();
         let inner = self.inner.clone();
@@ -1061,7 +1061,7 @@ fn synthesize(inner: &Inner, settings: &VoiceSettings, event: &SpeechMessageEven
     let resolver = resolve.as_ref().map(|resolve| &**resolve as &dyn Fn(&str) -> Result<String, TtsError>);
     let request = settings.request_for(event, resolver)?;
     let provider = if request.engine == SPEECHCPP {
-        let role = if request.language == "ja" { "japanese" } else { "multilingual" };
+        let role = settings.role_for_tag(request.language);
         let bundled = if role == "japanese" { settings.japanese_server == "bundled" } else { settings.multilingual_server == "bundled" };
         if !bundled
             && let Some(key) = inner.auth_for_role.as_ref().and_then(|auth| auth(role))

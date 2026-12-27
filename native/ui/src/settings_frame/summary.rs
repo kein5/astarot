@@ -44,7 +44,7 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
             tr!(text::PERCENT, count = config.read(keys::UI_SCALING)).to_string(),
         ]),
         PageId::Hotkeys => {
-            let saved = config.read(keys::HOTKEYS);
+            let saved = config.hotkey_bindings();
             let served = hotkeys_page::served_actions(config);
             match served.into_iter().filter(|action| hotkeys_page::saved_keys(&saved, action).is_some()).count() {
                 0 => text::HOTKEYS_NONE.to_string(),

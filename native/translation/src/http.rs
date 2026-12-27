@@ -140,11 +140,13 @@ pub struct Request<'a> {
     /// The most bytes of the answer's body to read; a longer body stops the reading there and
     /// fails with [`HttpError::TooLarge`]. `None` reads up to the client's own cap ([`MAX_BODY`]).
     pub max_body: Option<usize>,
+    /// Require direct HTTPS and exclude local addresses after DNS resolution.
+    pub nonlocal_https: bool,
 }
 
 impl<'a> Request<'a> {
     pub fn get(url: &'a str) -> Request<'a> {
-        Request { method: "GET", url, headers: Vec::new(), body: None, cancel: None, max_body: None }
+        Request { method: "GET", url, headers: Vec::new(), body: None, cancel: None, max_body: None, nonlocal_https: false }
     }
 
     pub fn post_json(url: &'a str, body: &serde_json::Value) -> Request<'a> {
@@ -155,6 +157,7 @@ impl<'a> Request<'a> {
             body: Some(serde_json::to_vec(body).unwrap_or_default()),
             cancel: None,
             max_body: None,
+            nonlocal_https: false,
         }
     }
 
@@ -166,6 +169,7 @@ impl<'a> Request<'a> {
             body: Some(body.into().into_bytes()),
             cancel: None,
             max_body: None,
+            nonlocal_https: false,
         }
     }
 
@@ -211,7 +215,14 @@ fn exchange(request: &Request<'_>, timeouts: Timeouts, proxy: Option<&Proxy>) ->
     if request.headers.iter().any(|(_, value)| value.contains(['\r', '\n'])) {
         return Err(HttpError::Url);
     }
-    let mut stream = open_url(&url, timeouts, request.cancel.as_ref(), proxy).map_err(from_open)?;
+    let mut stream = if request.nonlocal_https {
+        if proxy.is_some() {
+            return Err(HttpError::Url);
+        }
+        astarot_net_transport::connection::open_nonlocal_https(&url, timeouts, request.cancel.as_ref())
+    } else {
+        open_url(&url, timeouts, request.cancel.as_ref(), proxy)
+    }.map_err(from_open)?;
     let host = url.host_header();
     let length = match &request.body {
         Some(body) => Some(body.len().to_string()),
@@ -541,6 +552,17 @@ mod tests {
             let _ = sender.send((String::from_utf8_lossy(&head).into_owned(), after[..read].to_vec()));
         });
         (port, receiver)
+    }
+
+    #[test]
+    fn a_nonlocal_request_refuses_loopback_and_cannot_delegate_dns_to_a_proxy() {
+        let mut request = Request::get("https://127.0.0.1:9/");
+        assert!(!request.nonlocal_https);
+        request.nonlocal_https = true;
+        let timeouts = Timeouts::all(1.0);
+        assert_eq!(send(&request, timeouts).unwrap_err(), HttpError::Url);
+        let proxy = Proxy::Http { host: "127.0.0.1".into(), port: 9, authorization: None };
+        assert_eq!(send_through(&request, timeouts, Some(&proxy)).unwrap_err(), HttpError::Url);
     }
 
     #[test]

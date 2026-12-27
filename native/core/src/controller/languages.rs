@@ -275,7 +275,7 @@ impl Core {
         if self.fallback_unsupported_languages(&tab, &engine) {
             selectable = self.selectable_translation_engines();
         }
-        if let Some(project) = self.active_project() {
+        if let Some(project) = self.language_project() {
             let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
             let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
             for preset in project.presets_in_use() {
@@ -491,6 +491,88 @@ pub fn set_tab(core: &Core, value: &Value) -> Reply {
     ok(core.config().read_json(keys::SELECTED_TAB_NO))
 }
 
+pub(super) fn next_tab(tab: &str) -> Option<&'static str> {
+    let index = TABS.iter().position(|item| *item == tab)?;
+    Some(TABS[(index + 1) % TABS.len()])
+}
+
+pub(super) fn swap_first(own: &mut crate::config::YourLanguages, targets: &mut crate::config::TargetLanguages, tab: &str) -> Option<()> {
+    let from = own.tab_mut(tab)?.first_mut()?;
+    let to = targets.tab_mut(tab)?.first_mut()?;
+    if !from.enable || !to.enable { return None }
+    std::mem::swap(from, to);
+    Some(())
+}
+
+/// A shortcut must never silently select a fallback translator or rewrite another target.
+pub(super) fn language_hotkey(core: &Core, next: bool, expected: &Value) -> Reply {
+    let refused = || super::error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
+    // Read Talk AI before taking the language lock. A start or stop invalidates the generation.
+    if expected != &core.language_hotkey_context() { return refused() }
+    let (Some(epoch), Some(generation)) = (expected["epoch"].as_u64(), expected["generation"].as_u64()) else { return refused() };
+    let guard = core.language_lock.lock().unwrap();
+    if epoch != core.delivery_epoch() { return refused() }
+    let config = core.config();
+    let (_, selected, mut own, mut targets, engines) = config.delivery_settings();
+    if expected["tab"] != selected { return refused() }
+    let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
+    let before = [
+        (keys::SELECTED_TAB_NO.name(), json!(selected)),
+        (keys::SELECTED_TRANSLATION_ENGINES.name(), engines.to_stored()),
+        (keys::SELECTED_YOUR_LANGUAGES.name(), own.to_stored()),
+        (keys::SELECTED_TARGET_LANGUAGES.name(), targets.to_stored()),
+        (keys::SELECTABLE_TRANSLATION_ENGINE_STATUS.name(), status.clone()),
+    ];
+    let validate = |tab: &str, from: &TabSlots, to: &TabSlots, engine: &str| {
+        let selectable = core.find_translation_engines(from, to, &status);
+        if engines.engine(tab) != engine || !selectable.iter().any(|item| item == engine)
+            || (same_language(from, to) && engine != LOCAL_ENGINE)
+        {
+            return None;
+        }
+        let languages = format!("{} → {}", enabled(from).join(", "), enabled(to).join(", "));
+        Some((json!({"tab": tab, "languages": languages, "engine": engine}), selectable))
+    };
+    let (result, notify) = if expected["running"] == true && let Some(mut project) = core.language_project() {
+        if project.change_run_languages(next).is_none() { return refused() }
+        let mut presets = Vec::new();
+        for tab in project.presets_in_use() {
+            let (from, to, engine) = project.shared_preset(tab);
+            let Some((result, _)) = validate(tab, from, to, engine) else { return refused() };
+            presets.push(result);
+        }
+        if config.set_many_if(&[], &before).is_err() || !core.apply_run_languages(epoch, generation, project) {
+            return refused();
+        }
+        (json!({"presets": presets}), None)
+    } else {
+        let tab = if next {
+            let Some(tab) = next_tab(&selected) else { return refused() };
+            tab
+        } else {
+            if swap_first(&mut own, &mut targets, &selected).is_none() { return refused() }
+            &selected
+        };
+        let Some((result, selectable)) = validate(tab, own.tab(tab), targets.tab(tab), engines.engine(tab)) else { return refused() };
+        let changes = if next {
+            vec![(keys::SELECTED_TAB_NO.name(), json!(tab))]
+        } else {
+            vec![(keys::SELECTED_YOUR_LANGUAGES.name(), own.to_stored()), (keys::SELECTED_TARGET_LANGUAGES.name(), targets.to_stored())]
+        };
+        if config.set_many_if(&changes, &before).is_err() { return refused() }
+        (result, Some(selectable))
+    };
+    core.invalidate_language_results();
+    for source in SOURCES {
+        core.transcription().revoke(source);
+    }
+    drop(guard);
+    core.cancel_mic_voice();
+    if let Some(selectable) = notify { core.notify("translation_engines", json!(selectable)); }
+    core.preset_languages_changed();
+    ok(result)
+}
+
 pub fn swap_languages(core: &Core) -> Reply {
     {
         let _guard = core.language_lock.lock().unwrap();
@@ -550,6 +632,41 @@ mod tests {
         };
         let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
         Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    #[test]
+    fn language_hotkeys_validate_before_saving_and_never_skip_a_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let config = core.config();
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        for tab in TABS { engines.set(tab, "DeepL_API"); }
+        config.write(keys::SELECTED_TRANSLATION_ENGINES, engines).unwrap();
+        let press = |next, tab: &str| {
+            let mut request = core.language_hotkey_context();
+            request["tab"] = json!(tab);
+            super::language_hotkey(&core, next, &request)
+        };
+        let before = config.delivery_settings();
+        core.set_engine_status("DeepL_API", false);
+        assert_ne!(press(true, "1").status, 200);
+        assert_eq!(before, config.delivery_settings());
+        core.set_engine_status("DeepL_API", true);
+        assert_ne!(press(true, "3").status, 200);
+        assert_eq!(before, config.delivery_settings());
+        assert_eq!(press(false, "1").status, 200);
+        assert_eq!(own_language(&core), "English");
+        assert_eq!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("1").first().unwrap().language, "Japanese");
+        for (now, after) in [("1", "2"), ("2", "3"), ("3", "1")] {
+            assert_eq!(press(true, now).status, 200);
+            assert_eq!(config.read(keys::SELECTED_TAB_NO), after);
+        }
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("2").unwrap().get_mut("3").unwrap() = LanguageChoice::new("Unsupported", "Test", true);
+        config.store_computed(keys::SELECTED_TARGET_LANGUAGES, targets);
+        let before = config.delivery_settings();
+        assert_ne!(press(true, "1").status, 200);
+        assert_eq!(before, config.delivery_settings());
     }
 
     fn own_language(core: &Core) -> String {

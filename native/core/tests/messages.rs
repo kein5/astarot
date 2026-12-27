@@ -1886,11 +1886,16 @@ fn activating_workflow_with_different_tts_language_preset_pushes_feature_readine
     assert_eq!(initial["tts"], json!({ "ready": true }), "{initial}");
 
     let core = ui.backend.core();
-    let mut ja_plan = core.default_project().duplicate("Japanese preset".into());
+    // The source language is the readiness input only on a direct wire.
+    let mut direct = core.default_project();
+    direct.graph.disconnect_edge("tx.send", "text", "tts.self", "text").unwrap();
+    direct.graph.connect_ports("in.chat", "text", "tts.self", "text").unwrap();
+    direct.sync_runtime_from_graph();
+    let mut ja_plan = direct.duplicate("Japanese preset".into());
     ja_plan.tab = "1".into();
     let ja_saved = core.save_project(ja_plan).unwrap();
 
-    let mut en_plan = core.default_project().duplicate("English preset".into());
+    let mut en_plan = direct.duplicate("English preset".into());
     en_plan.tab = "2".into();
     let en_saved = core.save_project(en_plan).unwrap();
 
@@ -2758,4 +2763,63 @@ fn plugin_before_tts_transforms_speech_runs_async_and_never_falls_back_on_filter
     assert!(stop_started.elapsed() < Duration::from_secs(2), "stop_plugins reaped hanging pre-TTS child promptly");
     assert!(speech_rx.try_recv().is_err(), "stopped pre-TTS plugin must not queue speech");
     run.ui.stop();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trimasel_receives_final_text_only_on_the_applied_route() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::process::Command;
+    // Give just this process a private discovery directory. Never use a real receiver.
+    if std::env::var_os("ASTAROT_TEST_TRIMASEL_CHILD").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "trimasel_receives_final_text_only_on_the_applied_route"])
+            .env("ASTAROT_TEST_TRIMASEL_CHILD", "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    let root = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("trimasel");
+    std::fs::create_dir(&root).unwrap();
+    let listener = UnixListener::bind(root.join("astarot.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let run = start(json!({"SEND_MESSAGE_TO_VRC": false}), None);
+    let core = run.ui.backend.core();
+    let mut project = core.default_project().duplicate("Review".into());
+    for source in ["in.chat", "asr.mic"] {
+        let out = project.graph.add_node("core.trimasel", [0, 0]).unwrap();
+        project.graph.connect_ports(source, "text", &out, "text").unwrap();
+        project.graph.set_node_enabled(&out, true).unwrap();
+    }
+    let saved = core.save_project(project).unwrap();
+    run.chat("before", "before");
+    assert!(listener.accept().is_err());
+    assert!(core.select_project(saved, core.revoke_delivery()));
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    let receiver = std::thread::spawn(move || {
+        for expected in ["typed", "spoken"] {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut socket = loop {
+                if let Ok((socket, _)) = listener.accept() { break socket; }
+                assert!(std::time::Instant::now() < deadline, "missing {expected}");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            writeln!(socket, "{}", json!({"protocol":1,"ready":true})).unwrap();
+            let mut line = String::new();
+            BufReader::new(&socket).read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"kind":"review","text":expected}));
+            writeln!(socket, "{}", json!({"ok":true})).unwrap();
+        }
+    });
+    let sent = run.chat("typed", "typed");
+    assert!(sent.get("output_failures").is_none(), "{sent}");
+    core.deliver_transcription(Source::Mic, heard("spoken", "Japanese"), None);
+    receiver.join().unwrap();
+    let failed = run.chat("offline", "offline");
+    assert_eq!(failed["output_failures"][0]["output"], "trimasel", "{failed}");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
 }

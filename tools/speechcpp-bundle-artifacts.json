@@ -1,29 +1,29 @@
 {
   "schema": 1,
   "component": "speech.cpp",
-  "version": "0.20.0",
-  "source_commit": "f1e4765a8d2d4c73f5393df331561af8be32b3f4",
+  "version": "0.20.1",
+  "source_commit": "780b1c32a06b094d4085ed9bee25951651f50a84",
   "assets": {
     "linux-x64-cpu": {
       "id": "linux-x64-cpu",
-      "name": "speech-0.20.0-linux-x64-cpu.zip",
-      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.0/speech-0.20.0-linux-x64-cpu.zip",
-      "size": 7381692,
-      "sha256": "656efca32843612ef119de566b90fbe0599b9d451b647144cdb102903b2ac7e9"
+      "name": "speech-0.20.1-linux-x64-cpu.zip",
+      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.1/speech-0.20.1-linux-x64-cpu.zip",
+      "size": 7603662,
+      "sha256": "109af4a49ecb208b0e9e725ee2e64e1835319d469a4932335efceaa02727a15c"
     },
     "linux-x64-vulkan": {
       "id": "linux-x64-vulkan",
-      "name": "speech-0.20.0-linux-x64-vulkan.zip",
-      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.0/speech-0.20.0-linux-x64-vulkan.zip",
-      "size": 33623729,
-      "sha256": "5f674b2d7ea2303a75f85f28255b30738c66922c9538e5f45c7eb2ad93265389"
+      "name": "speech-0.20.1-linux-x64-vulkan.zip",
+      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.1/speech-0.20.1-linux-x64-vulkan.zip",
+      "size": 33843355,
+      "sha256": "b1a2efefd7887ccd2f1891a4e0e92a69b626ed6094a7d7bae32d3d86cf59002a"
     },
     "windows-x64-vulkan": {
       "id": "windows-x64-vulkan",
-      "name": "speech-0.20.0-windows-x64-vulkan.zip",
-      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.0/speech-0.20.0-windows-x64-vulkan.zip",
-      "size": 21198547,
-      "sha256": "cf375bfb105aa46ec982c041cd03826d7ff8aff98e31d2cc5cb103bafa3f30c2"
+      "name": "speech-0.20.1-windows-x64-vulkan.zip",
+      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.20.1/speech-0.20.1-windows-x64-vulkan.zip",
+      "size": 21354414,
+      "sha256": "a90f76ba7594bdb220557a745602df0082bc1742bcba5fee61fd108233b4ffc9"
     }
   },
   "notices": [
@@ -31,7 +31,7 @@
       "path": "speech.cpp-LICENSE",
       "size": 1067,
       "sha256": "688f8aca0abe167966d277ed00bd594a5a51b028a4fbc1516ff9de7ef05c521a",
-      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/f1e4765a8d2d4c73f5393df331561af8be32b3f4/LICENSE"
+      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/780b1c32a06b094d4085ed9bee25951651f50a84/LICENSE"
     },
     {
       "path": "ggml-LICENSE",
@@ -43,13 +43,13 @@
       "path": "cpp-httplib-LICENSE",
       "size": 1075,
       "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b",
-      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/f1e4765a8d2d4c73f5393df331561af8be32b3f4/vendor/cpp-httplib/LICENSE"
+      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/780b1c32a06b094d4085ed9bee25951651f50a84/vendor/cpp-httplib/LICENSE"
     },
     {
       "path": "miniaudio-LICENSE",
       "size": 2598,
       "sha256": "bde09ed161fef45da2194cba70601aab33ca6fdfe6eed2e3d95efd15b48561f9",
-      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/f1e4765a8d2d4c73f5393df331561af8be32b3f4/vendor/miniaudio/LICENSE"
+      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/780b1c32a06b094d4085ed9bee25951651f50a84/vendor/miniaudio/LICENSE"
     },
     {
       "path": "GCC-COPYING3",
@@ -66,7 +66,7 @@
     {
       "path": "NOTICE.md",
       "size": 2473,
-      "sha256": "2ca8e73aac132d5846ac624b35e46c0e1fbce150e789868a2d796a9df611f555",
+      "sha256": "758868b5b4fe5d373a1cfba698e3bded5c9d6b8dfcffea6723078073c7bba9cf",
       "source_url": "local packaging attribution"
     }
   ]

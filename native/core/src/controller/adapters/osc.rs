@@ -345,7 +345,7 @@ impl Adapters {
                 format!("{AVATAR_PARAMETERS}{ANY_BELOW}"),
                 Arc::new(move |address: &str, args: &[OscArg]| {
                     if let Some(adapters) = parameters.upgrade() {
-                        adapters.hear_avatar(address, args);
+                        adapters.avatar.hear(address, args);
                     }
                 }),
             ),
@@ -361,7 +361,7 @@ impl Adapters {
                 AVATAR_CHANGE.to_string(),
                 Arc::new(move |_address: &str, _args: &[OscArg]| {
                     if let Some(adapters) = avatar.upgrade() {
-                        adapters.hear_avatar(AVATAR_CHANGE, &[]);
+                        adapters.avatar.hear(AVATAR_CHANGE, &[]);
                         adapters.on_avatar_change();
                     }
                 }),

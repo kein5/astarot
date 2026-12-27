@@ -1,8 +1,8 @@
 //! Segal title bar for a window without the system's decorations.
 //!
 //! [`window_frame`] draws the window's border, the title bar and the content below it. The
-//! title bar is 34 logical px high at 100% UI scaling with three 44 px window buttons flush
-//! right (minimize, maximize or restore, close). Each button paints a disc within its full
+//! title bar uses 34 logical px at 100% UI scaling plus the workspace top padding. Its three
+//! 44 px window buttons sit flush right (minimize, maximize or restore, close). Each button paints a disc within its full
 //! rectangular target. The title and icons dim while the window is inactive. The sizes stay
 //! within bounds at any UI scaling, and the icons are drawn on whole pixels.
 //!
@@ -86,6 +86,8 @@ pub struct TitleBarPointer {
 #[derive(Debug, Clone, Copy)]
 pub struct TitleBarConfig<'a> {
     pub title: &'a str,
+    /// Top padding supplied by the workspace. Center the caption across this space too.
+    pub workspace_top_padding: f32,
     /// Decorative window icon beside the title, inside the drag area.
     pub icon: Option<&'a cpui::Bitmap>,
     pub labels: TitleBarLabels<'a>,
@@ -222,7 +224,7 @@ pub fn window_frame<R>(
         }
     }
     shell.children(|ui| {
-        ui.column().fill().pt(metrics.content_top()).children(|ui| {
+        ui.column().fill().pt(metrics.content_top() + config.workspace_top_padding).children(|ui| {
             result = Some(content(ui));
         });
         actions = title_bar(ui, theme, config, state, metrics, window_focused);
@@ -246,9 +248,10 @@ fn title_bar(
     let title_size = (theme.typography.description.max(12.0 * scale)).round().clamp(11.0, 16.0);
     let fade = Motion::new(theme.motion.effective_fast());
 
+    let height = metrics.bar_height + config.workspace_top_padding;
     let mut buttons = [ButtonResult::default(); 3];
     ui.column().w_fill().children(|ui| {
-        ui.row().w_fill().h(metrics.bar_height).bg(p.rail).children(|ui| {
+        ui.row().w_fill().h(height).bg(p.rail).children(|ui| {
             // Title and the free space move the window. The buttons are outside it, so a press
             // on one never starts a move.
             ui.row()
@@ -285,7 +288,8 @@ fn title_bar(
                         button,
                         label: config.labels.of(button),
                         width: metrics.button_width,
-                        height: metrics.bar_height,
+                        height,
+                        diameter: metrics.button_width.min(metrics.bar_height) - 6.0,
                         maximized,
                         resting,
                         hover,
@@ -318,6 +322,7 @@ struct ButtonSpec<'a> {
     label: &'a str,
     width: f32,
     height: f32,
+    diameter: f32,
     maximized: bool,
     /// Icon color while nothing happens on the button.
     resting: cpui::Color,
@@ -388,6 +393,7 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
         label,
         width: w,
         height: h,
+        diameter,
         maximized,
         resting,
         hover,
@@ -423,7 +429,6 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
                 let strength = if hovered && !pressed { strength.max(0.001) } else { strength };
                 // Only the paint is round. Keep the canvas flush with the window edges for
                 // pointer input, the native snap menu, keyboard focus and accessibility.
-                let diameter = w.min(h) - 6.0;
                 let disc = Rect::new((w - diameter) * 0.5, (h - diameter) * 0.5, diameter, diameter);
                 let base = if window_focused { p.surface } else { p.canvas };
                 painter.rounded(disc, diameter * 0.5, base.mix(fill, strength));
@@ -567,6 +572,7 @@ mod tests {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let config = TitleBarConfig {
                 title: "ASTAROT",
+                workspace_top_padding: 0.0,
                 icon: None,
                 labels: LABELS,
                 native_pointer: self.native_pointer,

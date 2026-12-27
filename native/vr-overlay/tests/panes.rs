@@ -672,3 +672,46 @@ fn the_app_is_told_when_the_captions_are_hidden_and_when_they_are_back() {
     rig.wait("the captions show", || rig.alpha("ASTAROT0") == 1.0 && rig.alpha("ASTAROT1") == 1.0);
     rig.overlay.shutdown();
 }
+
+/// The large caption is two centimetres in front of the workflow list on the left wrist.
+fn overlap_launcher(rig: &Rig) -> WindowSettings {
+    let front = math::transform_matrix(&launcher_pose(), [0.0, 0.0, 0.02], [0.0; 3]);
+    let position = math::matrix_to_position(&math::Tracker::LeftHand.base(), &front).unwrap();
+    let settings = WindowSettings { tracker: "LeftHand".into(), ..log(position) };
+    rig.overlay.set_window(Surface::Large, settings.clone());
+    let token = rig.overlay.publication_token(Surface::Large);
+    assert_eq!(rig.overlay.update_image(Surface::Large, &[255; 40_000], 100, 100, token, &|| true), Ok(true));
+    rig.aim(LAUNCHER, (0.085, 0.49));
+    rig.ticks();
+    settings
+}
+
+#[test]
+fn the_trigger_reaches_the_launcher_under_a_visible_caption_but_the_grip_moves_the_caption() {
+    let rig = Rig::start(true);
+    overlap_launcher(&rig);
+    rig.press();
+    rig.ticks();
+    assert!(rig.at(Pane::Launcher, (0.085, 0.49), is_down));
+    rig.hold(0, (0.0, 0.0));
+    rig.ticks();
+    rig.hold(GRIP_MASK, (0.0, 0.0));
+    let handle = rig.vr.handle("ASTAROT1").unwrap();
+    rig.wait("the grip takes the visible caption", || rig.vr.with(|s| s.colors[&handle]) != [1.0; 3]);
+    rig.overlay.shutdown();
+}
+
+#[test]
+fn a_faded_caption_neither_blocks_the_launcher_nor_wakes_on_grip() {
+    let rig = Rig::start(true);
+    let settings = overlap_launcher(&rig);
+    rig.overlay.set_window(Surface::Large, WindowSettings { display_duration: 0.0, fadeout_duration: 0.1, ..settings });
+    rig.wait("the caption fades without being hidden", || rig.alpha("ASTAROT1") == 0.0);
+    rig.press();
+    rig.ticks();
+    assert!(rig.at(Pane::Launcher, (0.085, 0.49), is_down));
+    rig.hold(GRIP_MASK, (0.0, 0.0));
+    rig.ticks();
+    assert_eq!(rig.alpha("ASTAROT1"), 0.0);
+    rig.overlay.shutdown();
+}

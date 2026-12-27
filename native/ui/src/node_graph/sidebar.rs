@@ -194,6 +194,9 @@ const ICON_SIDE: f32 = 16.;
 /// The side of every icon in the bottom bar.
 const BAR_ICON_SIDE: f32 = 20.;
 
+/// The open list shares the window's outer margin. Keep the marks on the rail's axis.
+pub(super) const LIST_INSET: f32 = 6.;
+
 /// The room CPUI keeps for the scrollbar of the list.
 pub(super) const LIST_GUTTER: f32 = 14.;
 
@@ -204,7 +207,7 @@ const HEADING_GAP: f32 = 8.;
 const HEADING_OVER: f32 = 2.;
 
 /// The room right of the last button over the list, which puts its icon over the switches.
-pub(super) const TOOLS_INSET: f32 = 15.;
+pub(super) const TOOLS_INSET: f32 = 11.;
 
 /// The least room between the words of the heading and its buttons.
 pub(super) const HEADING_OVER_NAMES: f32 = 8.;
@@ -380,7 +383,7 @@ impl NodeGraphViewState {
         let scale = (t.ui_scaling_percent as f32 / 100.).max(1.);
         let guides = self.sidebar.setup_open && self.sidebar.setup.is_some();
         let setup = if self.sidebar.setup.is_some() { 48. } else { 0. };
-        let padding = if compact { rail::INSET } else { inset };
+        let padding = if compact { rail::INSET } else { LIST_INSET };
         let column = Column::new(t, padding);
         // Leave space for a complete row, including its controls, and for the page buttons under
         // the first.
@@ -468,7 +471,7 @@ impl NodeGraphViewState {
                     if compact {
                         self.setup_disc(ui, t, column, !by_hand, blocked, actions);
                     } else {
-                        self.setup_card(ui, t, column, width - 2. * padding, blocked, actions);
+                        self.setup_card(ui, t, column, width - padding - LIST_GUTTER, blocked, actions);
                     }
                     if low {
                         ui.column().w_fill().pr(end).children(|ui| self.page_buttons(ui, t, column, compact, blocked, actions));
@@ -492,6 +495,11 @@ impl NodeGraphViewState {
                     });
                 }
             });
+    }
+
+    pub(crate) fn poll_speaker_names(&mut self, link: &crate::core_link::CoreLink, rt: Option<&crate::RealtimeController>, notices: &mut crate::notices::Notices) {
+        let page = &mut self.sidebar.log;
+        page.editor.poll(link, rt, notices, &page.log);
     }
 
     /// Reads what went in and out into the log, whether its page is open or not, up to the core's
@@ -862,7 +870,7 @@ impl NodeGraphViewState {
         self.sidebar.rows.0.context_actions();
         // Beside the graph the marks stand in the column of the sidebar's icons.
         let beside = !self.sidebar.compact;
-        let edge = pane_inset(t);
+        let edge = LIST_INSET;
         self.sidebar.rows.0.align_marks(beside.then(|| Column::new(t, edge).center()));
         if data.is_empty() && beside {
             ListTools::show_none(ui, t, Column::new(t, edge).end());
@@ -1116,6 +1124,8 @@ impl LiveAudienceSummary {
         };
         summary.translation_live = active[0];
         summary.talk_live = core.talk_ai_active();
+        summary.avatar_link_live = project.graph.nodes.iter().any(|node| node.kind == "core.avatar_link")
+            && core.avatar_link_enabled();
         summary.manual_chat_live =
             core.manual_chat_active() && send_to_chatbox && enabled("chat_chatbox");
         let mic_chatbox_live = mic_on && send_to_chatbox && mic_chatbox_route_on;
@@ -1727,9 +1737,9 @@ impl NodeGraphViewState {
         let mut open = self.sidebar.setup_open;
         let mut closed = false;
         let mut keys = false;
-        let ((meter, arrow), row) = ui.row().w_fill().pr(LIST_GUTTER).children(|ui| {
+        let ((meter, arrow), row) = ui.row().w_fill().pr(TOOLS_INSET).children(|ui| {
             let disabled_opacity = ui.theme().disabled_opacity;
-            let line = ui.row().w_fill().h(column.side).pl(left).pr(TOOLS_INSET - LIST_GUTTER).gap(names - left - side).items_center();
+            let line = ui.row().w_fill().h(column.side).pl(left).gap(names - left - side).items_center();
             let line = line.rounded(theme.radii.control).when(!blocked, |line| line.hover(|style| style.bg(theme.palette.surface)));
             line.children_with_response(|ui| {
                 let steps = (progress.completed, progress.total);
