@@ -5095,6 +5095,7 @@ node_graph:
         link_release_text_in: "Nodes that receive text"
         link_release_text_out: "Nodes that output text"
         placement_banner: "Placing {{kind}}"
+        free_move: "Move freely"
         placement_click: "Click to place it"
         step_cancel: "Cancel"
         keyboard_wire_button: "Connect nodes with the keyboard"

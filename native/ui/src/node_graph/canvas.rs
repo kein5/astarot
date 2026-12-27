@@ -3,6 +3,8 @@
 //! wiring with magnetic snap & Link Release, placement mode, inline rename, keyboard 2-step
 //! wiring, marquee multi-selection, roving `tab_stop` (Report C §3), and <= 620px vertical layout.
 
+mod snap;
+
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
@@ -360,7 +362,7 @@ enum DragGesture {
         start_pointer: (f32, f32),
         start_xy: [i32; 2],
         hit_title: bool,
-        moved: bool,
+        preview: Option<[i32; 2]>,
     },
     /// A press on a card's switch, which changes when the click completes. `Response::pressed`
     /// stays true while the button is held, and a frame can build the canvas more than once.
@@ -381,7 +383,7 @@ pub enum CanvasEvent {
     ClearSelection,
     CloseDrawer,
     FocusNode(String),
-    MoveNodePreview { id: String, xy: [i32; 2] },
+    BeginNodeMove { id: String },
     CommitNodeMove { id: String, from_xy: [i32; 2], to_xy: [i32; 2] },
     ToggleNode { id: String },
     CommitInlineRename { id: String, new_name: String },
@@ -518,7 +520,7 @@ pub struct GraphCanvas {
     pub hovered_edge: Option<EdgeKey>,
     /// Active drag or keyboard wire preview target and add/replace classification.
     pub wire_preview: Option<WirePreviewTarget>,
-    /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent 10 px ghost card).
+    /// Active placement mode kind (`Some("core.asr")` -> crosshair + translucent ghost card).
     pub placing_kind: Option<String>,
     /// Custom display title for placement mode (used by registered plugin nodes).
     pub placing_label: Option<String>,
@@ -817,16 +819,10 @@ impl GraphCanvas {
         if vertical_mode {
             // Finalize any active wide-mode drag and clear wide-only placement / inline-rename
             // overlays so shrinking the window never strands banners or blocks Undo/Redo.
-            if let Some(DragGesture::Node { id, start_xy, moved: true, .. }) = self.drag.take()
+            if let Some(DragGesture::Node { id, start_xy, preview: Some(to_xy), .. }) = self.drag.take()
                 && can_edit_graph
             {
-                if let Some(node) = project.graph.nodes.iter().find(|n| n.id == id) {
-                    events.push(CanvasEvent::CommitNodeMove {
-                        id,
-                        from_xy: start_xy,
-                        to_xy: node.xy,
-                    });
-                }
+                events.push(CanvasEvent::CommitNodeMove { id, from_xy: start_xy, to_xy });
             }
             if self.placing_kind.take().is_some() {
                 self.placing_label = None;
@@ -844,12 +840,54 @@ impl GraphCanvas {
             if let Some(node) = preview.graph.nodes.iter_mut().find(|n| &n.id == id) { node.set_card_width(*width); }
             &preview
         } else { project };
-        let nodes_by_id: HashMap<&str, &GraphNode> =
+        // Resolve this frame's pointer before building either cards or wire endpoints.
+        // Only the moving node needs a temporary copy. The workflow changes once on release.
+        let camera = self.camera;
+        let viewport = self.viewport;
+        let snap_at = |raw, size, except: Option<&str>| {
+            let others = project.graph.nodes.iter()
+                .filter(|n| Some(n.id.as_str()) != except)
+                .map(|n| self.card(n))
+                .filter(|r| {
+                    let (x, y) = camera.graph_to_local(r.x, r.y);
+                    x < viewport.w && y < viewport.h && x + r.w * camera.zoom > 0. && y + r.h * camera.zoom > 0.
+                });
+            snap::position(raw, size, others, camera.zoom, ui.input().shift)
+        };
+        let mut position = None;
+        let mut moving = None;
+        if let Some((px, py)) = ui.input().pointer
+            && let Some(kind) = &self.placing_kind
+            && viewport.contains(px, py)
+        {
+            let raw = camera.local_to_graph(px - viewport.x, py - viewport.y);
+            position = Some(snap_at(raw, node_card_size(kind), None));
+        } else if let Some(DragGesture::Node { id, start_pointer, start_xy, preview, .. }) = &self.drag
+            && can_edit_graph && !self.input_blocked
+            && let Some(node) = project.graph.nodes.iter().find(|n| &n.id == id)
+        {
+            if let Some((px, py)) = ui.input().pointer {
+                let (dx, dy) = (px - start_pointer.0, py - start_pointer.1);
+                if preview.is_some() || dx.hypot(dy) > 4. {
+                    let card = self.card(node);
+                    let raw = (start_xy[0] as f32 + dx / camera.zoom, start_xy[1] as f32 + dy / camera.zoom);
+                    position = Some(snap_at(raw, (card.w, card.h), Some(id)));
+                }
+            }
+            if let Some(xy) = position.map(|p| p.xy).or(*preview) {
+                let mut shown = node.clone();
+                shown.xy = xy;
+                moving = Some(shown);
+            }
+        }
+        let mut nodes_by_id: HashMap<&str, &GraphNode> =
             project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        if let Some(node) = &moving {
+            nodes_by_id.insert(&node.id, node);
+        }
         let meta_by_id: HashMap<&str, &NodeMeta> =
             catalog.iter().map(|m| (m.id.as_str(), m)).collect();
 
-        let camera = self.camera;
         let palette = theme.palette;
         // Cancel before computing the preview, even if Escape and release share a frame.
         if matches!(self.drag, Some(DragGesture::Wire(_))) && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
@@ -993,16 +1031,9 @@ impl GraphCanvas {
             let drawer = self.overlay_rect.map(|r| Rect::new(r.x - self.viewport.x, r.y - self.viewport.y, r.w, r.h));
             Some(BadgeLayout { card, occupied, drawer, name })
         });
-        let pointer_for_ghost = ui.input().pointer;
-        let viewport_prev = self.viewport;
         let ghost_preview = placing_kind.as_ref().and_then(|kind| {
-            let (px, py) = pointer_for_ghost?;
-            if !viewport_prev.contains(px, py) {
-                return None;
-            }
-            let (gx, gy) = camera.local_to_graph(px - viewport_prev.x, py - viewport_prev.y);
-            let snapped = (snap_10(gx) as f32, snap_10(gy) as f32);
-            let (lx, ly) = camera.graph_to_local(snapped.0, snapped.1);
+            let [gx, gy] = position?.xy;
+            let (lx, ly) = camera.graph_to_local(gx as f32, gy as f32);
             let (glyph, color) = kind_visual(kind, theme);
             let (in_p, out_p) = ports_for_kind(kind);
             let label = placing_label
@@ -1043,19 +1074,33 @@ impl GraphCanvas {
                 if canvas_needs_keys {
                     bg_canvas = bg_canvas.keys(&CANVAS_KEYS);
                 }
+                // Keep the large grid canvas unchanged while moving a card. Otherwise
+                // one moving endpoint invalidates all the pixels under every other card.
+                let follows = |edge: &PaintedEdge| moving.as_ref().is_some_and(|n| {
+                    edge.key.from_node == n.id || edge.key.to_node == n.id
+                });
                 let bg_resp = bg_canvas.paint(|p| {
-                        let (vw, vh) = p.size();
-                        paint_dot_grid(p, vw, vh, camera, palette.border);
-                        for pe in edges_snapshot.iter().filter(|e| !e.selected && !e.hovered) {
-                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                    let (vw, vh) = p.size();
+                    paint_dot_grid(p, vw, vh, camera, palette.border);
+                    for pe in edges_snapshot.iter().filter(|e| !follows(e) && !e.selected && !e.hovered)
+                        .chain(edges_snapshot.iter().filter(|e| !follows(e) && e.hovered && !e.selected))
+                        .chain(edges_snapshot.iter().filter(|e| !follows(e) && e.selected))
+                    {
+                        paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                    }
+                });
+                if moving.is_some() {
+                    for edge in edges_snapshot.iter().filter(|e| follows(e)) {
+                        if let Some(area) = edge_bounds(edge, camera, viewport) {
+                            let local = Camera { pan_x: camera.pan_x - area.x, pan_y: camera.pan_y - area.y, ..camera };
+                            ui.stack().absolute().left(area.x).top(area.y).w(area.w).h(area.h).children(|ui| {
+                                ui.canvas(area.w, area.h).pointer_events_none().paint(|p| {
+                                    paint_edge(p, edge, local, area.w, area.h, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                                });
+                            });
                         }
-                        for pe in edges_snapshot.iter().filter(|e| e.hovered && !e.selected) {
-                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
-                        }
-                        for pe in edges_snapshot.iter().filter(|e| e.selected) {
-                            paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
-                        }
-                    });
+                    }
+                }
                 if self.pending_canvas_focus {
                     ui.focus(&bg_resp);
                     self.pending_canvas_focus = false;
@@ -1161,29 +1206,42 @@ impl GraphCanvas {
 
                 // Layer 2.5: Foreground overlay for active wire drag, placement ghost card,
                 // and marquee box so dragged wires are NEVER hidden beneath node cards.
-                if temp_wire_preview.is_some() || ghost_preview.is_some() || marquee_rect.is_some() {
+                let mut over_preview = false;
+                if temp_wire_preview.is_some() || position.is_some() || marquee_rect.is_some() {
                     let badge_theme = *theme;
-                    let _overlay = ui.canvas(Sizing::FILL, Sizing::FILL).paint(|p| {
+                    if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
+                        let pad = 8.;
+                        let w = CARD_WIDTH * camera.zoom + 2. * pad;
+                        let h = card_height(in_c, out_c) * camera.zoom + 2. * pad;
+                        ui.stack().absolute().left(lx - pad).top(ly - pad).w(w).h(h).children(|ui| {
+                            ui.canvas(w, h).pointer_events_none().paint(|p| {
+                                let size = camera.zoom * if camera.zoom >= LOD_DETAIL_THRESHOLD { 1.1 } else { 1.5 };
+                                paint_ghost_card(
+                                    p,
+                                    &ghost_theme,
+                                    (pad, pad),
+                                    camera.zoom,
+                                    title,
+                                    |p, center, color| super::card_frame::draw_kind_icon_zoomed(p, glyph, center, size, color),
+                                    color,
+                                    in_c,
+                                    out_c,
+                                );
+                            });
+                        });
+                    }
+                    if let Some(pos) = position {
+                        pos.paint(ui, camera, viewport, palette.primary);
+                    }
+                    // The preview covers the canvas, including any open settings. Track
+                    // motion here and count its hover as canvas input, not a popup.
+                    let overlay = ui.canvas(Sizing::FILL, Sizing::FILL).track_pointer().paint(|p| {
                         if let Some((from_g, to_g, color, badge)) = temp_wire_preview {
                             paint_temp_wire(p, from_g, to_g, color, camera);
                             if let (Some((mode, at_g)), Some(layout)) = (badge, &badge_layout) {
                                 let (x, _) = camera.graph_to_local(at_g.0, at_g.1);
                                 paint_wire_preview_badge(p, &badge_theme, mode, x, layout);
                             }
-                        }
-                        if let Some((lx, ly, ref title, glyph, color, in_c, out_c)) = ghost_preview {
-                            let size = camera.zoom * if camera.zoom >= LOD_DETAIL_THRESHOLD { 1.1 } else { 1.5 };
-                            paint_ghost_card(
-                                p,
-                                &ghost_theme,
-                                (lx, ly),
-                                camera.zoom,
-                                title,
-                                |p, center, color| super::card_frame::draw_kind_icon_zoomed(p, glyph, center, size, color),
-                                color,
-                                in_c,
-                                out_c,
-                            );
                         }
                         if let Some(mr) = marquee_rect {
                             p.rect(mr, palette.primary.alpha(0.14));
@@ -1197,6 +1255,7 @@ impl GraphCanvas {
                             p.stroke_path(&border, StrokeStyle::new(1.2), palette.primary.alpha(0.8));
                         }
                     });
+                    over_preview = overlay.hovered();
                 }
 
                 self.shield_from_second_press(ui);
@@ -1208,10 +1267,11 @@ impl GraphCanvas {
                 // the graph.
                 let menu_open = std::mem::take(&mut self.menu_open);
                 let covered = (settings.state.any_open() || menu_open) && self.drag.is_none() && self.inline_rename.is_none()
-                    && !(used.hovered || bg_resp.hovered() || node_resps.iter().any(|(_, resp)| resp.hovered()));
+                    && !(over_preview || used.hovered || bg_resp.hovered() || node_resps.iter().any(|(_, resp)| resp.hovered()));
                 self.handle_interactions(
                     ui,
                     covered,
+                    position.map(|p| p.xy),
                     &bg_resp,
                     &node_resps,
                     &nodes_by_id,
@@ -1463,6 +1523,7 @@ impl GraphCanvas {
         &mut self,
         ui: &mut Ui<'_>,
         covered: bool,
+        position: Option<[i32; 2]>,
         bg_resp: &Response,
         node_resps: &[(String, Response)],
         nodes_by_id: &HashMap<&str, &GraphNode>,
@@ -1521,7 +1582,7 @@ impl GraphCanvas {
         if pointer_in_viewport {
             if self.placing_kind.is_some() {
                 ui.set_cursor(CursorIcon::Crosshair);
-            } else if matches!(self.drag, Some(DragGesture::Pan { .. } | DragGesture::Node { moved: true, .. })) {
+            } else if matches!(self.drag, Some(DragGesture::Pan { .. } | DragGesture::Node { preview: Some(_), .. })) {
                 ui.set_cursor(CursorIcon::Grabbing);
             } else if self.drag.is_none() && can_edit_graph && pointer.is_some_and(|at| self.over_name(at, node_resps, nodes_by_id)) {
                 ui.set_cursor(CursorIcon::Grab);
@@ -1563,10 +1624,8 @@ impl GraphCanvas {
             if can_edit_graph
                 && pointer_in_viewport
                 && ui.input().pressed
-                && let Some((px, py)) = pointer
+                && let Some(xy) = position
             {
-                let (gx, gy) = self.camera.local_to_graph(px - viewport.x, py - viewport.y);
-                let xy = [snap_10(gx), snap_10(gy)];
                 self.placing_kind = None;
                 self.placing_label = None;
                 events.push(CanvasEvent::PlaceNodeAt { kind, xy });
@@ -1751,7 +1810,7 @@ impl GraphCanvas {
                                 start_pointer: ptr,
                                 start_xy: node.xy,
                                 hit_title: true,
-                                moved: false,
+                                preview: None,
                             });
                         }
                         CardHitZone::Body | CardHitZone::Port { .. } | CardHitZone::Toggle => {
@@ -1760,7 +1819,7 @@ impl GraphCanvas {
                                 start_pointer: ptr,
                                 start_xy: node.xy,
                                 hit_title: false,
-                                moved: false,
+                                preview: None,
                             });
                         }
                     }
@@ -1831,29 +1890,16 @@ impl GraphCanvas {
                         }
                     }
                 }
-                DragGesture::Node { id, start_pointer, start_xy, hit_title, mut moved } => {
-                    let still_down = ui.input().down;
-                    let mut target_xy = start_xy;
-                    if let Some(ptr) = pointer {
-                        let dx = ptr.0 - start_pointer.0;
-                        let dy = ptr.1 - start_pointer.1;
-                        if can_edit_graph && dx.hypot(dy) > 4.0 {
-                            moved = true;
+                DragGesture::Node { id, start_pointer, start_xy, hit_title, preview } => {
+                    let target = position.or(preview);
+                    if ui.input().down {
+                        if preview.is_none() && target.is_some() {
+                            events.push(CanvasEvent::BeginNodeMove { id: id.clone() });
                         }
-                        if moved {
-                            let gx = (dx / self.camera.zoom).round() as i32;
-                            let gy = (dy / self.camera.zoom).round() as i32;
-                            target_xy = [start_xy[0] + gx, start_xy[1] + gy];
-                        }
-                    }
-                    if still_down {
-                        if moved {
-                            events.push(CanvasEvent::MoveNodePreview { id: id.clone(), xy: target_xy });
-                        }
-                        self.drag = Some(DragGesture::Node { id, start_pointer, start_xy, hit_title, moved });
+                        self.drag = Some(DragGesture::Node { id, start_pointer, start_xy, hit_title, preview: target });
                     } else {
                         self.drag = None;
-                        if moved {
+                        if let Some(target_xy) = target {
                             events.push(CanvasEvent::CommitNodeMove {
                                 id,
                                 from_xy: start_xy,
@@ -2633,7 +2679,7 @@ fn hit_test_edges(edges: &[PaintedEdge], camera: Camera, lx: f32, ly: f32) -> Op
     best.map(|(_, k)| k)
 }
 
-/// The dots stand on every second step of the placement grid, so that a card can line up with them.
+/// Base spacing of the dotted grid and its magnetic marks.
 const GRID_SPACING: f32 = 20.;
 /// Closer than this on the screen every second dot is left out. This also bounds how many there are.
 const GRID_CLOSEST: f32 = 15.;
@@ -2663,6 +2709,19 @@ fn paint_dot_grid(p: &mut cpui::Painter<'_>, vw: f32, vh: f32, camera: Camera, c
             p.rect(Rect::new(x - 0.75, y - 0.75, 1.5, 1.5), dot);
         }
     }
+}
+
+/// A cubic stays inside its control points' bounds. Include the selection handle
+/// and clip to the viewport before allocating a drawing area for a moving wire.
+fn edge_bounds(edge: &PaintedEdge, camera: Camera, view: Rect) -> Option<Rect> {
+    let (x, y) = camera.graph_to_local(edge.from.0, edge.from.1);
+    let (u, v) = camera.graph_to_local(edge.to.0, edge.to.1);
+    let ((a, b), (c, d)) = bezier_controls_fanned(x, y, u, v, edge.out_fan, edge.in_fan, camera.zoom);
+    let left = (x.min(u).min(a).min(c) - 12.).floor().max(0.);
+    let top = (y.min(v).min(b).min(d) - 12.).floor().max(0.);
+    let right = (x.max(u).max(a).max(c) + 12.).ceil().min(view.w);
+    let bottom = (y.max(v).max(b).max(d) + 12.).ceil().min(view.h);
+    (right > left && bottom > top).then(|| Rect::new(left, top, right - left, bottom - top))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3179,7 +3238,7 @@ mod tests {
             id: "in.mic".into(),
             start_pointer: (0.0, 0.0),
             start_xy: [24, 36],
-            moved: true,
+            preview: Some([140, 120]),
             hit_title: false,
         });
         host.canvas.request_focus_node("in.mic".into());
