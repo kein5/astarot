@@ -80,6 +80,7 @@ pub(super) struct Line {
     origin: Origin,
     /// Tells it from another line of its origin; empty where the core gives none.
     key: String,
+    speakers: Vec<String>,
     original: String,
     translation: String,
     preview: bool,
@@ -156,6 +157,7 @@ impl SharedState {
                 .unwrap_or_else(|| extract_translations(result).join(" / "));
             Line {
                 origin,
+                speakers: Vec::new(),
                 key: key.unwrap_or_default().to_owned(),
                 original: caption_original.to_owned(),
                 translation: caption_translation,
@@ -181,7 +183,7 @@ impl SharedState {
             return None;
         }
         self.latest_caption_seq += 1;
-        let (seq, text) = (self.latest_caption_seq, overlay_caption(&line.original, &line.translation, self.caption_translation_only));
+        let (seq, text) = (self.latest_caption_seq, self.display_line(&line));
         self.on_window = Some(OnWindow { side: Side::Other, preview: line.preview, until: now + display, seq });
         self.other = Some(line);
         Some(Push { side: Side::Other, text, epoch: self.other_epoch, seq })
@@ -198,6 +200,11 @@ impl SharedState {
         }
         let key = format!("{}:{}", result["namespace"].as_str()?, result["item_id"].as_str()?);
         let same = self.other.as_ref().filter(|other| other.origin == Origin::Listening && other.key == key);
+        let mut speakers: Vec<_> = result["speakers"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).map(String::from).collect();
+        if speakers.is_empty() && let Some(line) = same {
+            speakers.clone_from(&line.speakers);
+        }
         match state {
             "discarded" => {
                 if same.is_some_and(|line| line.preview) {
@@ -205,7 +212,7 @@ impl SharedState {
                 }
                 None
             }
-            "partial" | "final" => Some(Line { origin: Origin::Listening, key, original: said(result).to_owned(), translation: String::new(), preview }),
+            "partial" | "final" => Some(Line { origin: Origin::Listening, key, speakers, original: said(result).to_owned(), translation: String::new(), preview }),
             "translated" => {
                 let original = match result
                     .get("caption_text")
@@ -220,9 +227,19 @@ impl SharedState {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .unwrap_or_else(|| extract_translations(result).join(" / "));
-                Some(Line { origin: Origin::Listening, key, original, translation, preview })
+                Some(Line { origin: Origin::Listening, key, speakers, original, translation, preview })
             }
             _ => None,
+        }
+    }
+
+    fn display_line(&self, line: &Line) -> String {
+        let text = overlay_caption(&line.original, &line.translation, self.caption_translation_only);
+        if line.origin == Origin::Listening && !line.preview {
+            let namespace = line.key.split_once(':').map_or("", |(ns, _)| ns);
+            self.names.prefix(namespace, &line.speakers, &text)
+        } else {
+            text
         }
     }
 
@@ -244,7 +261,7 @@ impl SharedState {
     pub(super) fn caption_now(&self, now: Instant) -> Option<Push> {
         if self.other_on_window(now) {
             let (on, line) = (self.on_window.as_ref()?, self.other.as_ref()?);
-            let text = overlay_caption(&line.original, &line.translation, self.caption_translation_only);
+            let text = self.display_line(line);
             return Some(Push { side: Side::Other, text, epoch: self.other_epoch, seq: on.seq });
         }
         (self.accepting_speech && self.mic_to_captions && self.has_caption()).then(|| Push {
@@ -325,6 +342,20 @@ mod tests {
         fn closed(&self) {
             self.closed.recv_timeout(Duration::from_secs(5)).expect("the window closes");
         }
+    }
+
+    #[test]
+    fn listening_keeps_the_name_when_only_the_translation_arrives() {
+        let desk = Desk::new();
+        assert!(desk.state.lock().unwrap().names.accept(&json!({"namespace":"n","names":{"A":"Mika"}})));
+        desk.line("/run/realtime_caption", json!({
+            "source":"speaker", "generation":1, "namespace":"n", "connection_revision":0,
+            "start_order":1, "item_id":"1", "revision":2, "state":"final",
+            "text":"Hello", "speakers":["A"], "desktop_caption":true
+        }));
+        assert_eq!(desk.after(1), ["Mika  Hello"]);
+        desk.step("speaker", 1, "translated", "Hello", "こんにちは");
+        assert_eq!(desk.after(2)[1], "Mika  こんにちは (Hello)");
     }
 
     #[test]

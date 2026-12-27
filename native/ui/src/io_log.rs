@@ -185,6 +185,7 @@ pub struct Entry {
     pub translations: Vec<String>,
     /// The letters of the voices heard.
     pub speakers: Vec<String>,
+    pub(crate) namespace: String,
     pub outcome: Outcome,
     /// The tone of a notification.
     pub tone: Tone,
@@ -438,6 +439,7 @@ impl IoLog {
             text: text.trim().to_owned(),
             translations: Vec::new(),
             speakers: Vec::new(),
+            namespace: String::new(),
             outcome: Outcome::Done,
             tone: Tone::Plain,
             trace: None,
@@ -486,8 +488,12 @@ impl IoLog {
                     }
                     let entry = self.add(kind, said, at.clone());
                     entry.outcome = Outcome::Working;
-                    entry.speakers = strings(&result["speakers"]);
+                    entry.namespace = connection.to_owned();
                     entry.line = Some(line.clone());
+                }
+                let speakers = strings(&result["speakers"]);
+                if !speakers.is_empty() && let Some(entry) = self.of_line(&line) {
+                    entry.speakers = speakers;
                 }
                 let translated = translations(result);
                 if !translated.is_empty()

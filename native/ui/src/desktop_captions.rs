@@ -115,7 +115,7 @@ impl DesktopCaptions {
             self.sent = None;
         }
         let pending = writes.is_pending(WRITE_ID);
-        let look: Value = self.sent.clone().unwrap_or_else(|| config.read(keys::OVERLAY_DESKTOP_SETTINGS));
+        let look: Value = self.sent.clone().unwrap_or_else(|| config.read_json(keys::OVERLAY_DESKTOP_SETTINGS));
         let disabled = !ready || pending;
         let mut changed: Option<(&str, Value)> = None;
         let sliders = &mut self.sliders;

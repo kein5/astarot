@@ -37,6 +37,9 @@ pub const CORE_EVENT_TOPICS: &[&str] = &[
 /// In a copy's folder, the SHA-256 of the program (and, for protocol 2/3, its declared nodes,
 /// bundled files, capabilities and actions manifests) that the user allowed.
 const ALLOWED: &str = "allowed";
+/// Written beside a copy when the official signed revocation list marks it `revoked`.
+/// Prevents launch and blind re-allow while preserving the copy's files on disk for inspection.
+const REVOKED_MARKER: &str = "revoked.json";
 /// In a protocol 2/3 copy's folder, the declared nodes list stored apart from `registry.json`
 /// so older versions can still read `registry.json` without failing on unknown fields.
 const NODES_FILE: &str = "nodes.json";
@@ -1417,6 +1420,9 @@ impl Entry {
             _ => e,
         })?;
         let dir = self.dir(root)?;
+        if dir.join(REVOKED_MARKER).exists() {
+            return Err(PermissionDenied.into());
+        }
         let expected = self.allowed_token(&dir)?;
         let allowed = read(&dir.join(ALLOWED));
         if allowed.is_ok_and(|token| token == expected.as_bytes()) {
@@ -1424,6 +1430,49 @@ impl Entry {
         } else {
             Err(PermissionDenied.into())
         }
+    }
+    /// Returns the recorded emergency revocation reason if this copy was revoked by the official
+    /// signed revocation list.
+    pub(super) fn revocation_reason(&self, root: &Path) -> Option<String> {
+        let dir = self.dir(root).ok()?;
+        let raw = fs::read_to_string(dir.join(REVOKED_MARKER)).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        Some(
+            parsed
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("revoked")
+                .to_owned(),
+        )
+    }
+    /// Automatically invalidates local permission for a copy marked `revoked` by the official
+    /// signed revocation list, without deleting the plugin's files on disk.
+    pub(super) fn revoke_permission(
+        &self,
+        root: &Path,
+        reason: &str,
+        sha256: &str,
+        issued_at: &str,
+    ) -> io::Result<()> {
+        let dir = self.dir(root)?;
+        if !dir.is_dir() {
+            return Ok(());
+        }
+        match fs::remove_file(dir.join(ALLOWED)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let marker = serde_json::json!({
+            "reason": reason,
+            "sha256": sha256,
+            "issued_at": issued_at,
+        });
+        let bytes = serde_json::to_vec_pretty(&marker)
+            .map_err(|e| io::Error::new(InvalidData, e.to_string()))?;
+        let mut file = fs::File::create(dir.join(REVOKED_MARKER))?;
+        file.write_all(&bytes)?;
+        file.sync_all()
     }
     /// Records that the user allowed this copy after acknowledging every declared capability
     /// (ADR-034, Decision 4).
@@ -1437,6 +1486,9 @@ impl Entry {
         }
         self.verify(root)?;
         let dir = self.dir(root)?;
+        if dir.join(REVOKED_MARKER).exists() {
+            return Err(PermissionDenied.into());
+        }
         let token = self.allowed_token(&dir)?;
         let mut file = fs::File::create(dir.join(ALLOWED))?;
         file.write_all(token.as_bytes())?;

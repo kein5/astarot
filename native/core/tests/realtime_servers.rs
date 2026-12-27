@@ -478,6 +478,31 @@ fn published_recognizer(run: &Run, content: &[u8]) -> (String, String) {
     (row["id"].as_str().unwrap().to_owned(), path.to_str().unwrap().to_owned())
 }
 
+#[test]
+fn japanese_on_parakeet_v3_launches_only_the_chosen_local_fallback() {
+    let run = Run::start("asr_mic", "");
+    let catalog = run.ui.ok("/get/data/model_download_catalog", None);
+    let publish = |name: &str| {
+        let row = catalog["models"].as_array().unwrap().iter().find(|row| row["speech"]["name"] == name).unwrap();
+        let folder = Path::new(row["destination"].as_str().unwrap());
+        std::fs::create_dir_all(folder).unwrap();
+        let path = folder.join(row["artifacts"][0]["filename"].as_str().unwrap());
+        std::fs::write(&path, b"GGUF00000000").unwrap();
+        (row["id"].clone(), path.to_str().unwrap().to_owned())
+    };
+    let (_, primary) = publish("parakeet-tdt-0.6b-v3");
+    let (id, fallback) = publish("qwen3-asr-0.6b");
+    use_mic_model(&run, &primary);
+    run.ui.ok("/set/data/realtime_asr_settings", Some(json!({"mic":{"language":"ja","follow_preset":false,"fallback_model":id}})));
+    let reply = run.turn_on(MIC);
+    assert!(Path::new(&format!("{fallback}.started")).exists(), "{reply}");
+    assert!(!Path::new(&format!("{primary}.started")).exists());
+    assert_eq!(run.ui.ok("/get/data/speech_server_settings", None)["profiles"]["asr"]["model"], primary);
+    let cleared = run.ui.ok("/set/data/realtime_asr_settings", Some(json!({"mic":{"fallback_model":""}})));
+    assert!(cleared["mic"].get("fallback_model").is_none());
+    run.ui.stop();
+}
+
 fn unreadable(run: &Run) -> Value {
     run.ui.ok("/get/data/model_download_state", None)["unreadable"].clone()
 }

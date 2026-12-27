@@ -37,6 +37,7 @@ const STRIP: f32 = 96.;
 #[derive(Debug, Default)]
 pub(super) struct LogPage {
     pub(super) log: IoLog,
+    pub(super) editor: crate::conversation::Editor,
     /// Whether Talk AI is on. Off, its kind is offered only while the log has an answer of it.
     pub(super) talk_ai: bool,
     /// The kinds listed. None chosen lists them all.
@@ -372,7 +373,7 @@ impl LogPage {
             drawn = Some(drawn.map_or((row, row), |(first, _)| (first, row)));
             let is_open = open == Some(entry.id);
             ui.column().w_fill().when(is_open, |row| row.bg(theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
-                let response = show_row(ui, theme, &columns, entry, &today, now, is_open, row == current);
+                let response = show_row(ui, theme, &columns, entry, &today, now, is_open, row == current, &self.editor.names);
                 if focus == Some(entry.id) {
                     ui.focus(&response);
                     given = true;
@@ -384,7 +385,7 @@ impl LogPage {
                     held = Some((entry.id, response));
                 }
                 if is_open {
-                    show_details(ui, theme, &columns, entry, now);
+                    show_details(ui, theme, &columns, entry, now, &mut self.editor, blocked);
                 }
             });
         });
@@ -447,11 +448,13 @@ fn show_row(
     now: Instant,
     open: bool,
     reached: bool,
+    names: &crate::conversation::Names,
 ) -> Response {
     let time = local_time::log_time(&entry.at, today);
     let mark = entry.mark(now);
     let translation = entry.translations.join(" / ");
-    let mut name = [time.as_str(), &entry.kind.name().to_string(), &entry.text, &translation].join("  ");
+    let original = names.prefix(&entry.namespace, &entry.speakers, &entry.text);
+    let mut name = [time.as_str(), &entry.kind.name().to_string(), &original, &translation].join("  ");
     if let Some(mark) = &mark {
         name.push_str("  ");
         name.push_str(&mark.text);
@@ -561,11 +564,12 @@ fn show_row(
             let name = if columns.cramped { time.clone() } else { entry.kind.name().to_string() };
             fit(p, columns.text, (x, line(columns.text)), room, &name, palette.secondary_text);
         } else if !translation.is_empty() && half >= TEXT_BESIDE * columns.scale {
-            fit(p, columns.text, (x, line(columns.text)), half, &entry.text, text_color);
+            fit(p, columns.text, (x, line(columns.text)), half, &original, text_color);
             let x = x + half + BESIDE;
             fit(p, columns.text, (x, line(columns.text)), end - x, &translation, translation_color);
         } else {
-            fit(p, columns.text, (x, line(columns.text)), room, if own { &entry.text } else { &translation }, palette.text);
+            let shown = if own { original } else { names.prefix(&entry.namespace, &entry.speakers, &translation) };
+            fit(p, columns.text, (x, line(columns.text)), room, &shown, palette.text);
         }
     })
 }
@@ -593,7 +597,7 @@ fn fit(p: &mut Painter<'_>, font: Font, at: (f32, f32), room: f32, text: &str, c
 
 /// All there is of an entry: the whole text and its translations, why it went no further, and the
 /// times of its way to the outputs.
-fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &Entry, now: Instant) {
+fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &Entry, now: Instant, editor: &mut crate::conversation::Editor, blocked: bool) {
     let palette = &theme.palette;
     let small = theme.typography.description;
     let indent = if ui.available_width() >= columns.indent() * 4. { columns.indent() } else { INSET };
@@ -609,7 +613,8 @@ fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &
             let tone = entry.mark(now).map_or(Tone::Plain, |mark| mark.tone);
             ui.text(why).w_fill().text_size(small).text_color(tone_color(palette, tone, palette.text));
         }
-        let mut facts: Vec<(String, String)> = entry.speaker_words().map(|speakers| (words::VOICE.to_string(), speakers)).into_iter().collect();
+        editor.show(ui, theme, entry, blocked);
+        let mut facts: Vec<(String, String)> = Vec::new();
         let mut steps = entry.trace.as_ref().map(Trace::steps).unwrap_or_default();
         if why.is_some() {
             // The sentence above says one of them already.
