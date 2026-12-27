@@ -31,7 +31,7 @@ pub mod socket;
 pub mod tls;
 pub mod url;
 
-pub use connection::{open_url, open_url_by, OpenError, Timeouts};
+pub use connection::{open_public_https_ssrf_safe, open_url, open_url_by, OpenError, Timeouts};
 pub use socket::{connect, connect_address, Cancel, RunAbort, Socket};
 pub use tls::{client_config, open, Stream};
 pub use url::Url;
