@@ -88,13 +88,26 @@ fn connect_any(addresses: Vec<SocketAddr>, wait: Duration, deadline: Option<Inst
 /// Looks the URL's host up and connects to the first of its addresses that answers within
 /// `wait` (and `deadline`, when set). Plain HTTP stays on this PC and the LAN even when a name
 /// (`localhost`, `.local`) is looked up to somewhere else.
-fn direct(url: &Url, wait: Duration, deadline: Option<Instant>) -> Result<TcpStream, OpenError> {
+fn direct(url: &Url, public_only: bool, wait: Duration, deadline: Option<Instant>) -> Result<TcpStream, OpenError> {
     let addresses = (url.host.as_str(), url.port).to_socket_addrs().map_err(|_| OpenError::Unreachable)?;
-    let addresses: Vec<_> = addresses.filter(|a| url.tls || is_local_ip(a.ip())).collect();
-    if addresses.is_empty() && !url.tls {
+    let addresses = permitted_addresses(addresses, url.tls, public_only)?;
+    connect_any(addresses, wait, deadline)
+}
+
+// Filter the actual candidates passed to connect_any. Never resolve a checked name a second time.
+fn permitted_addresses(addresses: impl Iterator<Item = SocketAddr>, tls: bool, public_only: bool) -> Result<Vec<SocketAddr>, OpenError> {
+    let addresses: Vec<_> = addresses.filter(|a| {
+        if public_only {
+            let ip = a.ip().to_canonical();
+            tls && !is_local_ip(ip) && !ip.is_unspecified() && !ip.is_multicast() && ip != std::net::Ipv4Addr::BROADCAST
+        } else {
+            tls || is_local_ip(a.ip())
+        }
+    }).collect();
+    if addresses.is_empty() && (!tls || public_only) {
         return Err(OpenError::Refused);
     }
-    connect_any(addresses, wait, deadline)
+    Ok(addresses)
 }
 
 /// Looks a proxy up and connects to the first of its addresses that answers within `wait` (and
@@ -124,6 +137,26 @@ pub fn open_url_by(
     cancel: Option<&Cancel>,
     proxy: Option<&Proxy>,
 ) -> Result<Stream, OpenError> {
+    open_checked(url, timeouts, deadline, cancel, proxy, false)
+}
+
+/// Direct HTTPS without local destinations. A proxy resolves the destination itself,
+/// so a caller that requires this check cannot use a proxy.
+pub fn open_nonlocal_https(url: &Url, timeouts: Timeouts, cancel: Option<&Cancel>) -> Result<Stream, OpenError> {
+    if !url.tls {
+        return Err(OpenError::Refused);
+    }
+    open_checked(url, timeouts, None, cancel, None, true)
+}
+
+fn open_checked(
+    url: &Url,
+    timeouts: Timeouts,
+    deadline: Option<Instant>,
+    cancel: Option<&Cancel>,
+    proxy: Option<&Proxy>,
+    public_only: bool,
+) -> Result<Stream, OpenError> {
     if cancel.is_some_and(Cancel::is_cancelled) {
         return Err(OpenError::Cancelled);
     }
@@ -133,7 +166,7 @@ pub fn open_url_by(
     let (open, authorization): (Box<dyn FnOnce() -> Result<TcpStream, OpenError> + Send>, _) = match proxy {
         None => {
             let target = url.clone();
-            (Box::new(move || direct(&target, timeouts.connect, deadline)), None)
+            (Box::new(move || direct(&target, public_only, timeouts.connect, deadline)), None)
         }
         // Only HTTPS goes through a proxy: plain HTTP stays on this PC and the LAN.
         Some(Proxy::Http { host, port, authorization }) if url.tls => {
@@ -192,4 +225,24 @@ pub fn open_url_by(
     let _ = stream.socket_mut().tcp().set_read_timeout(Some(timeouts.read));
     let _ = stream.socket_mut().tcp().set_write_timeout(Some(timeouts.write));
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nonlocal_request_never_tries_a_local_fallback() {
+        let local = ["127.0.0.1", "10.0.0.1", "192.168.0.1", "172.16.0.1", "169.254.1.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"];
+        let addresses = || local.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 443));
+        let remote: SocketAddr = "192.0.2.1:443".parse().unwrap();
+        assert!(matches!(permitted_addresses(addresses(), true, true), Err(OpenError::Refused)));
+        assert_eq!(permitted_addresses(addresses().chain([remote]).chain(addresses()), true, true).unwrap(), [remote]);
+        assert_eq!(permitted_addresses(addresses(), true, false).unwrap().len(), local.len());
+        assert!(matches!(permitted_addresses([remote].into_iter(), false, false), Err(OpenError::Refused)));
+        for ip in ["0.0.0.0", "::", "::ffff:10.0.0.1", "255.255.255.255", "ff02::1"] {
+            let addr = SocketAddr::new(ip.parse().unwrap(), 443);
+            assert!(matches!(permitted_addresses([addr].into_iter(), true, true), Err(OpenError::Refused)));
+        }
+    }
 }
