@@ -355,4 +355,45 @@ mod tests {
             assert_eq!(parse_options(&document), Err(code), "{document}");
         }
     }
+
+    #[test]
+    fn codec_decoder_instructions_type_and_single_point_seed_bounds() {
+        let dec = parse_options(&card(json!([
+            {"name": "codec_decoder", "type": "string", "choices": ["w384-48k", "other", 123, "w768-48k"]}
+        ])))
+        .unwrap();
+        assert_eq!(dec.codec_decoders, vec!["w384-48k", "w768-48k"]);
+        let wrong_dec = parse_options(&card(json!([
+            {"name": "codec_decoder", "type": "int", "choices": ["w384-48k"]}
+        ])))
+        .unwrap();
+        assert!(wrong_dec.codec_decoders.is_empty());
+
+        assert!(!parse_options(&card(json!([{"name": "instructions", "type": "int"}]))).unwrap().instructions);
+
+        let single = parse_options(&card(json!([{"name": "seed", "type": "int", "minimum": 5, "maximum": 5}]))).unwrap();
+        assert_eq!(single.seed, Some(SeedRange { minimum: 5, maximum: 5 }));
+    }
+
+    #[test]
+    fn exact_inclusive_limits_are_accepted() {
+        let synthesis = json!({"id": "a", "speech": {"task": "synthesis", "options": []}});
+        let recognition = json!({"id": "b", "speech": {"task": "recognition"}});
+        let mut rows = vec![synthesis];
+        rows.extend(std::iter::repeat_n(recognition, 31));
+        assert_eq!(parse_options(&json!({"data": rows})).unwrap().model, "a");
+
+        let opts: Vec<Value> = (0..128).map(|i| json!({"name": format!("o{i}")})).collect();
+        assert_eq!(parse_options(&card(Value::Array(opts))).unwrap().model, "tts-test");
+
+        let n64 = "v".repeat(64);
+        let d256 = "d".repeat(256);
+        let doc = json!({"data": [{"id": "m", "speech": {"task": "synthesis",
+            "voices": [{"name": n64, "language": "ja", "gender": "f", "description": d256}],
+            "options": []}}]});
+        assert_eq!(
+            parse_options(&doc).unwrap().voices,
+            vec![Voice { name: n64, language: "ja".into(), gender: "f".into(), description: d256 }]
+        );
+    }
 }

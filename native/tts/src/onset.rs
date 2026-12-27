@@ -247,4 +247,22 @@ mod tests {
         let rates: Vec<u32> = skip_leading_silence(Box::new(items.into_iter())).map(|f| f.unwrap().sample_rate()).collect();
         assert_eq!(rates, vec![RATE, 48_000]);
     }
+
+    #[test]
+    fn eof_does_not_pull_past_none() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+        struct CountingEmpty(Arc<AtomicUsize>);
+        impl Iterator for CountingEmpty {
+            type Item = Result<AudioFrame, SpeechError>;
+            fn next(&mut self) -> Option<Self::Item> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        }
+        let pulls = Arc::new(AtomicUsize::new(0));
+        let mut stream = skip_leading_silence(Box::new(CountingEmpty(Arc::clone(&pulls))));
+        assert!(stream.next().is_none());
+        assert_eq!(pulls.load(Ordering::SeqCst), 1);
+    }
 }
