@@ -1711,19 +1711,24 @@ impl GraphCanvas {
 
         if !handled_press && self.drag.is_none() && !pointer_over_overlay {
             for (id, resp) in node_resps {
-                if resp.pressed()
+                // A short click can arrive in one frame, with no held frame to start a drag.
+                let tap = ui.input().pressed && ui.input().released && resp.clicked();
+                if (resp.pressed() || tap)
                     && let Some(ptr) = pointer
                     && let Some(node) = nodes_by_id.get(id.as_str())
                 {
-                    handled_press = true;
-                    self.selected_edge = None;
-                    self.roving_focus_id = Some(id.clone());
                     let (gx, gy) = self.camera.local_to_graph(ptr.0 - viewport.x, ptr.1 - viewport.y);
                     let card_x = gx - node.xy[0] as f32;
                     let card_y = gy - node.xy[1] as f32;
                     let (in_ports, out_ports) = ports_for_kind(&node.kind);
                     let start = node.card_width();
                     let zone = hit_test_at(start as f32, card_x, card_y, in_ports.len(), out_ports.len());
+                    if tap && (!can_edit_graph || zone != CardHitZone::Toggle) {
+                        continue;
+                    }
+                    handled_press = true;
+                    self.selected_edge = None;
+                    self.roving_focus_id = Some(id.clone());
                     if can_edit_graph && (card_x - start as f32).abs() <= 9. && !matches!(zone, CardHitZone::Port { .. }) {
                         self.drag = Some(DragGesture::Resize { id: id.clone(), origin: ptr.0, start, width: start });
                         return;

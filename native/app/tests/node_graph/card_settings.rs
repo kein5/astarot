@@ -1281,3 +1281,59 @@ fn a_long_node_name_stays_inside_the_setup_and_is_read_whole() {
     assert!(setup.x0 < button.x0 && button.x1 < setup.x1, "{button:?} in {setup:?}");
     desk.done();
 }
+
+fn chat_with_speech(desk: &mut Desk) -> String {
+    let core = desk.run.realtime.backend().core().clone();
+    let mut p = core.default_project().duplicate("空のワークフロー".into());
+    p.graph = Default::default();
+    let input = p.graph.add_node("core.chat", [30, 140]).unwrap();
+    let output = p.graph.add_node("core.tts.speechcpp", [560, 310]).unwrap();
+    p.graph.connect_ports(&input, "text", &output, "text").unwrap();
+    p.sync_runtime_from_graph();
+    let p = core.save_project(p).unwrap();
+    desk.show_workflow(&p.name);
+    desk.until("the workflow opens", |desk| desk.app.node_graph().current_plan_id() == p.id);
+    desk.frames(5);
+    desk.app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 60., pan_y: 40. };
+    desk.frames(4);
+    output
+}
+
+#[test]
+fn newly_wired_chatbox_switch_asks_before_enabling() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::sized(1480., 1010., 100);
+    let speech = chat_with_speech(&mut desk);
+    let slot = desk.on_card(&speech, 0., -220.);
+    desk.app.node_graph_mut().canvas.placing_kind = Some("core.chatbox".into());
+    desk.ctx.input.pointer = Some(slot);
+    desk.frames(3);
+    desk.click(slot);
+    let id = desk.app.node_graph().selected_node_id().unwrap().to_owned();
+    let p = desk.project();
+    let input = p.graph.nodes.iter().find(|n| n.kind == "core.chat").unwrap();
+    let from = port_screen_pos(&desk.app, &p, &input.id, PortDirection::Out, "text");
+    let to = port_screen_pos(&desk.app, &p, &id, PortDirection::In, "text");
+    desk.drag(from, to);
+    assert!(desk.project().graph.edges.iter().any(|e| e.to[0] == id));
+    for quick in [false, true] {
+        let at = desk.on_card(&id, CARD_WIDTH - 30., CARD_HEADER_HEIGHT * 0.5);
+        if quick {
+            desk.ctx.input.pointer = Some(at);
+            desk.frame();
+            (desk.ctx.input.pressed, desk.ctx.input.released) = (true, true);
+            desk.frame();
+            (desk.ctx.input.pressed, desk.ctx.input.released) = (false, false);
+        } else {
+            desk.click(at);
+        }
+        desk.frames(3);
+        save_offscreen_png(&desk.target, &format!("chat-{quick}.png"));
+        assert!(!desk.node(&id).consent_confirmed());
+        assert_eq!(desk.app.node_graph().pending_consent.as_ref().map(|c| &c.node_id), Some(&id), "quick {quick}");
+        desk.key(Key::Escape);
+        assert!(desk.app.node_graph().pending_consent.is_none());
+        assert!(!desk.project().graph.node_is_enabled(&id, &desk.project().routes));
+    }
+    desk.done();
+}
