@@ -139,6 +139,10 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 - **downloads:** Report a size mismatch when a missing model cannot be replaced ([057f039](https://github.com/kein5/astarot/commit/057f0395d1fec54dcd234a47a407cfc135fc286c))
 - **ui:** Prevent unintended wiring edits and keep graph hints and settings readable ([6144e3d](https://github.com/kein5/astarot/commit/6144e3d0fdbc653a7dfa2f1dd8dd36e2aa7f4d91))
 
+#### Security
+
+- **security:** Update direct Linux D-Bus connections to zbus 6.9.0 ([1a335f0](https://github.com/kein5/astarot/commit/1a335f003d7f20eb14c0a10ef497adee57b6b5d0))
+
 ### Internal Changes
 
 #### Refactoring
@@ -197,6 +201,7 @@ Changes since [v0.10.0](https://github.com/kein5/astarot/compare/v0.10.0...v0.11
 
 #### Documentation
 
+- **release:** Include Avatar Link, sound captions and fixes in the 0.11.0 changelog ([10b6acd](https://github.com/kein5/astarot/commit/10b6acd5ac47f31b6d7402724a60870d53248490))
 - **spec:** Show the switch turning off when the microphone is missing ([1df75f8](https://github.com/kein5/astarot/commit/1df75f894b4538daeca0706872934c64ecc10990))
 - **spec:** Distinguish microphone start failures and their replies ([09b5660](https://github.com/kein5/astarot/commit/09b56609a79c7101fa0e54f123dcb4ab8cab11b1))
 - **readme:** Remove the speech, translation and UI prototype charts ([66a4024](https://github.com/kein5/astarot/commit/66a402421d23d2e6f1db0a90e7d0e79e03071c18))
