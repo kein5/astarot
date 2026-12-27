@@ -775,4 +775,77 @@ mod tests {
         // ナースロボ＿タイプＴ's terms forbid turning its audio into another voice with an AI voice changer.
         assert_eq!(character_of_style(47).map(|(_, c)| c.restrictions), Some([NO_VOICE_CONVERSION].as_slice()));
     }
+
+    fn pack_with(characters: &'static [Character]) -> VoicePack {
+        VoicePack { model: VOICE_PACKS[0].model, release: VVM_RELEASE, characters }
+    }
+
+    const fn stub_character(restrictions: &'static [&'static str]) -> Character {
+        Character {
+            speaker_uuid: "00000000-0000-0000-0000-000000000000",
+            name: "stub",
+            credit: "VOICEVOX:stub",
+            terms: VVM_TERMS,
+            restrictions,
+            styles: &[],
+        }
+    }
+
+    #[test]
+    fn restrictions_keep_first_seen_order_across_non_adjacent_duplicates() {
+        const ACROSS: &[Character] = &[
+            stub_character(&[NO_AUDIO_WORKS]),
+            stub_character(&[NO_VOICE_CONVERSION]),
+            stub_character(&[NO_AUDIO_WORKS, PERSONAL_NON_COMMERCIAL]),
+        ];
+        assert_eq!(pack_with(ACROSS).restrictions(), [NO_AUDIO_WORKS, NO_VOICE_CONVERSION, PERSONAL_NON_COMMERCIAL]);
+
+        const WITHIN: &[Character] = &[stub_character(&[
+            NO_VOICE_CONVERSION,
+            NO_VOICE_CONVERSION,
+            NO_AUDIO_WORKS,
+            NO_VOICE_CONVERSION,
+        ])];
+        assert_eq!(pack_with(WITHIN).restrictions(), [NO_VOICE_CONVERSION, NO_AUDIO_WORKS]);
+    }
+
+    #[test]
+    fn restrictions_cover_empty_packs_and_five_character_packs() {
+        assert!(pack_with(&[]).restrictions().is_empty());
+        const FIVE: &[Character] = &[
+            stub_character(&[COMPANY_USE_NEEDS_PERMISSION, NO_AUDIO_WORKS]),
+            stub_character(&[NO_VOICE_CONVERSION]),
+            stub_character(&[]),
+            stub_character(&[PERSONAL_NON_COMMERCIAL]),
+            stub_character(&[COMMERCIAL_USE_NEEDS_PERMISSION]),
+        ];
+        assert_eq!(
+            pack_with(FIVE).restrictions(),
+            [
+                COMPANY_USE_NEEDS_PERMISSION,
+                NO_AUDIO_WORKS,
+                NO_VOICE_CONVERSION,
+                PERSONAL_NON_COMMERCIAL,
+                COMMERCIAL_USE_NEEDS_PERMISSION,
+            ]
+        );
+    }
+
+    #[test]
+    fn every_style_round_trips_to_its_pack_and_character() {
+        for pack in VOICE_PACKS {
+            for character in pack.characters {
+                for s in character.styles {
+                    assert_eq!(character_of_style(s.id), Some((pack, character)), "style {}", s.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unregistered_style_ids_return_none() {
+        for id in [128, 256, u32::MAX] {
+            assert_eq!(character_of_style(id), None, "style {id}");
+        }
+    }
 }
