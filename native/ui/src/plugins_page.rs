@@ -121,6 +121,8 @@ impl std::fmt::Debug for PluginsPage {
 impl Default for PluginsPage {
     fn default() -> Self {
         Self {
+            region: String::new(),
+            media: HashMap::new(),
             state: ListState::default(),
             generation: 0,
             loading: None,
@@ -1296,8 +1298,10 @@ impl PluginsPage {
     }
 
     fn commit_consent(&mut self, core: &Arc<Core>, asked: PluginConsent) {
-        let manifest = asked.program().0;
-        let grants = if manifest.kind == "media" { manifest.required_capabilities() } else { Default::default() };
+        let grants = asked.program()
+            .filter(|(manifest, _)| manifest.kind == "media")
+            .map(|(manifest, _)| manifest.required_capabilities())
+            .unwrap_or_default();
         match asked {
             PluginConsent::Register { program, replace } => {
                 let is_update = replace.is_some();

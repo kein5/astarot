@@ -87,13 +87,21 @@ pub(crate) fn route(g: &FreeGraph, id: &str, entry: &Entry) -> Result<Route, Ref
     if !output.is_enabled() || input.is_some_and(|e| !e.is_enabled()) {
         return Err(Refusal::Off);
     }
-    let target = find(&output.to[0])?.kind.as_str();
+    let destination = find(&output.to[0])?;
+    if destination.explicit_enabled() == Some(false) {
+        return Err(Refusal::Off);
+    }
+    let target = destination.kind.as_str();
     let source = |port: &str| -> Result<&str, Refusal> {
         let edge = input.ok_or(Refusal::NoInput)?;
         if edge.from[1] != port || edge.to[1] != port {
             return Err(Refusal::Input);
         }
-        Ok(find(&edge.from[0])?.kind.as_str())
+        let upstream = find(&edge.from[0])?;
+        if upstream.explicit_enabled() == Some(false) {
+            return Err(Refusal::Off);
+        }
+        Ok(upstream.kind.as_str())
     };
     let (port, approved) = match d.kind.as_str() {
         "screen.region" if input.is_none() => ("text", target == "core.caption"),
@@ -171,7 +179,11 @@ impl Core {
     pub(crate) fn start_media_plugin(&self, id: &str, start: Start) -> Result<Arc<Session>, Fault> {
         let generation = self.plugins.lock_state().generation;
         let project = self.active_project().ok_or(Fault::Stopped)?;
-        if !project.graph.node_is_enabled_in_graph(id) {
+        if !project.graph.node_is_enabled_in_graph(id)
+            || self
+                .read_project(project.id)
+                .is_none_or(|saved| !project.is_run_of(&saved))
+        {
             return Err(Fault::Permission);
         }
         let entry = project.graph.programs.get(id).ok_or(Fault::Permission)?;
