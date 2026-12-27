@@ -94,31 +94,29 @@ fn reviewed() -> &'static Reviewed {
     REVIEWED.get_or_init(|| serde_json::from_str(OFFERS_TEXT).unwrap_or_else(|e| panic!("speechcpp_asr.json: {e}")))
 }
 
+#[cfg(test)]
 fn profiles() -> &'static std::collections::BTreeMap<String, Profile> {
     &reviewed().profiles
 }
 
-fn tiers() -> &'static [(String, u64)] {
-    &reviewed().tiers
-}
-
 /// The models measured more accurate than `name`, the most accurate first ([`Reviewed::stronger`]).
-fn stronger(name: &str) -> &'static [String] {
-    reviewed().stronger.get(name).map_or(&[], Vec::as_slice)
+fn stronger_in<'a>(reviewed: &'a Reviewed, name: &str) -> &'a [String] {
+    reviewed.stronger.get(name).map_or(&[], Vec::as_slice)
 }
 
 /// The languages for which `name` is the talk AI's recognizer ([`Reviewed::talk_ai`]).
+#[cfg(test)]
 fn talk_ai_languages(name: &str) -> Vec<&'static str> {
-    reviewed().talk_ai.iter().filter(|(_, other)| other.as_str() == name).map(|(code, _)| code.as_str()).collect()
+    talk_ai_languages_in(reviewed(), name)
+}
+
+fn talk_ai_languages_in<'a>(reviewed: &'a Reviewed, name: &str) -> Vec<&'a str> {
+    reviewed.talk_ai.iter().filter(|(_, other)| other.as_str() == name).map(|(code, _)| code.as_str()).collect()
 }
 
 fn snapshot() -> &'static Snapshot {
     static SNAPSHOT: OnceLock<Snapshot> = OnceLock::new();
     SNAPSHOT.get_or_init(|| serde_json::from_str(SNAPSHOT_TEXT).unwrap_or_else(|e| panic!("speechcpp_models.json: {e}")))
-}
-
-fn offers() -> &'static [Offer] {
-    &reviewed().offers
 }
 
 fn slug(text: &str) -> String {
@@ -144,19 +142,28 @@ fn type_slug(kind: &str) -> String {
 }
 
 /// The id prefix of a name whose entry existed before the table ("haas-ja-q8").
-fn id_prefix(name: &str) -> String {
-    reviewed().id_prefixes.get(name).cloned().unwrap_or_else(|| slug(name))
+fn id_prefix_in(reviewed: &Reviewed, name: &str) -> String {
+    reviewed.id_prefixes.get(name).cloned().unwrap_or_else(|| slug(name))
 }
 
 fn entry_id(name: &str, kind: &str) -> String {
-    format!("{}-{}", id_prefix(name), type_slug(kind))
+    entry_id_in(reviewed(), name, kind)
+}
+
+fn entry_id_in(reviewed: &Reviewed, name: &str, kind: &str) -> String {
+    format!("{}-{}", id_prefix_in(reviewed, name), type_slug(kind))
 }
 
 fn offered() -> Vec<(&'static Offer, &'static SpeechModel)> {
-    offers()
+    offered_in(reviewed(), snapshot())
+}
+
+fn offered_in<'a>(reviewed: &'a Reviewed, snapshot: &'a Snapshot) -> Vec<(&'a Offer, &'a SpeechModel)> {
+    reviewed
+        .offers
         .iter()
         .map(|offer| {
-            let model = snapshot().models.iter().find(|m| m.name == offer.name).expect("an offered name is in speech.cpp's catalog");
+            let model = snapshot.models.iter().find(|m| m.name == offer.name).expect("an offered name is in speech.cpp's catalog");
             assert_eq!(model.task, "recognition", "{} recognizes speech", offer.name);
             (offer, model)
         })
@@ -193,8 +200,13 @@ pub fn asr_models() -> Vec<Model> {
 
 /// What a user compares before choosing an entry, or null for entries outside speech.cpp.
 pub fn model_profile(id: &str) -> Json {
-    for (name, profile) in profiles() {
-        let model = snapshot().models.iter().find(|m| &m.name == name).expect("a profiled name is in speech.cpp's catalog");
+    model_profile_in(reviewed(), snapshot(), id)
+}
+
+fn model_profile_in(reviewed: &Reviewed, snapshot: &Snapshot, id: &str) -> Json {
+    let stronger = |name: &str| stronger_in(reviewed, name);
+    for (name, profile) in &reviewed.profiles {
+        let model = snapshot.models.iter().find(|m| &m.name == name).expect("a profiled name is in speech.cpp's catalog");
         let wanted = |f: &&SpeechFile| match &profile.ids {
             Some(ids) => ids.contains_key(&f.kind),
             None => profile.id.is_none() || f.kind == model.kind,
@@ -202,19 +214,19 @@ pub fn model_profile(id: &str) -> Json {
         for file in model.files.iter().filter(wanted) {
             let entry = match &profile.ids {
                 Some(ids) => ids[&file.kind].clone(),
-                None => profile.id.clone().unwrap_or_else(|| entry_id(name, &file.kind)),
+                None => profile.id.clone().unwrap_or_else(|| entry_id_in(reviewed, name, &file.kind)),
             };
             if entry != id {
                 continue;
             }
             let words = |list: &[String]| list.iter().map(|w| Json::from(w.as_str())).collect::<Vec<_>>();
             let memory = profile.memory.as_ref().and_then(|m| m.get(&file.kind)).copied();
-            let tier = memory.map(|bytes| tiers().iter().find(|(_, limit)| bytes <= *limit).map_or("heavy", |(name, _)| name.as_str()));
+            let tier = memory.map(|bytes| reviewed.tiers.iter().find(|(_, limit)| bytes <= *limit).map_or("heavy", |(name, _)| name.as_str()));
             let start = if file.kind == model.kind { words(profile.recommended_for.as_ref().unwrap_or(&model.start)) } else { Vec::new() };
             // Like the recommendation, on the file the name fetches first (#517).
             let better = if file.kind == model.kind { words(stronger(name)) } else { Vec::new() };
             // The talk AI's recommendation too.
-            let talk_ai: Vec<Json> = if file.kind == model.kind { talk_ai_languages(name).into_iter().map(Json::from).collect() } else { Vec::new() };
+            let talk_ai: Vec<Json> = if file.kind == model.kind { talk_ai_languages_in(reviewed, name).into_iter().map(Json::from).collect() } else { Vec::new() };
             return Object::new()
                 // speech.cpp's name, which `stronger` names: a voice has no `speech` to say it.
                 .with("name", name.as_str())
@@ -243,9 +255,13 @@ pub fn recognition_languages(id: &str) -> Option<&'static [String]> {
 
 /// What speech.cpp's catalog says of an entry (its name, type, languages), or null.
 pub fn speech_model(id: &str) -> Json {
-    for (offer, model) in offered() {
+    speech_model_in(reviewed(), snapshot(), id)
+}
+
+fn speech_model_in(reviewed: &Reviewed, snapshot: &Snapshot, id: &str) -> Json {
+    for (offer, model) in offered_in(reviewed, snapshot) {
         for file in &model.files {
-            if entry_id(&model.name, &file.kind) == id {
+            if entry_id_in(reviewed, &model.name, &file.kind) == id {
                 let words = |list: &[String]| list.iter().map(|w| Json::from(w.as_str())).collect::<Vec<_>>();
                 return Object::new()
                     .with("name", model.name.as_str())
@@ -259,7 +275,7 @@ pub fn speech_model(id: &str) -> Json {
                     // single language does not.
                     .with("detects", model.languages.len() > 1)
                     .with("start", words(&model.start))
-                    .with("version", snapshot().version.as_str())
+                    .with("version", snapshot.version.as_str())
                     .into();
             }
         }
@@ -544,5 +560,209 @@ mod tests {
         for (kind, slug) in [("q4_1", "q41"), ("x8_0", "x80"), ("qx_0", "qx0"), ("q8x0", "q8x0"), ("q8_00", "q800"), ("Q8_0", "80")] {
             assert_eq!(type_slug(kind), slug, "{kind}");
         }
+        assert_eq!(type_slug("q0_0"), "q0");
+        assert_eq!(type_slug("q9_k"), "q9");
+        assert_eq!(type_slug("q/_0"), "q0");
+        assert_eq!(type_slug("q:_0"), "q0");
+        assert_eq!(type_slug("az09"), "az09");
+        assert_eq!(type_slug("Q_Z!"), "");
+    }
+
+    #[test]
+    fn slug_and_license_url_handle_boundaries_and_unicode() {
+        assert_eq!(super::slug(".._A__.-B.9--"), "a-b9");
+        assert_eq!(super::slug("Z...0"), "z0");
+        assert_eq!(super::slug("---"), "");
+        assert_eq!(super::slug("声KİX"), "ki-x");
+        assert_eq!(super::slug("A声９B"), "a-b");
+
+        let model = super::SpeechModel {
+            name: "m".into(),
+            repository: "a/b".into(),
+            revision: "v1".into(),
+            task: "recognition".into(),
+            languages: vec![],
+            start: vec![],
+            kind: "q8_0".into(),
+            files: vec![],
+        };
+        assert_eq!(super::license_url(&model, "https://"), "https://");
+        assert_eq!(super::license_url(&model, "https://x?q=1#f"), "https://x?q=1#f");
+        assert_eq!(super::license_url(&model, "HTTPS://x"), "https://huggingface.co/a/b/blob/v1/HTTPS://x");
+        assert_eq!(super::license_url(&model, "http://x"), "https://huggingface.co/a/b/blob/v1/http://x");
+        assert_eq!(super::license_url(&model, ""), "https://huggingface.co/a/b/blob/v1/");
+        assert_eq!(super::license_url(&model, "/LICENSE"), "https://huggingface.co/a/b/blob/v1//LICENSE");
+    }
+
+    #[test]
+    fn synthetic_reviewed_data_covers_profile_prefix_talk_ai_and_speech_model_boundaries() {
+        use std::collections::BTreeMap;
+        use super::{Offer, Profile, Reviewed, Snapshot, SpeechFile, SpeechModel};
+
+        let reviewed = Reviewed {
+            offers: vec![
+                Offer { name: "multi".into(), label: "Multi".into(), provider: "P".into(), license: "MIT".into(), licenses: vec![], notice: "asr".into() },
+                Offer { name: "zero".into(), label: "Zero".into(), provider: "P".into(), license: "MIT".into(), licenses: vec![], notice: "asr".into() },
+            ],
+            id_prefixes: BTreeMap::from([
+                ("haas-ja-v1.0".into(), "haas-ja".into()),
+                ("empty-pref".into(), String::new()),
+            ]),
+            tiers: vec![("light".into(), 1_000), ("medium".into(), 2_000)],
+            stronger: BTreeMap::from([("multi".into(), vec!["s1".into(), "s2".into(), "s3".into()])]),
+            talk_ai: BTreeMap::from([("de".into(), "multi".into()), ("en".into(), "other".into()), ("ja".into(), "multi".into())]),
+            profiles: BTreeMap::from([
+                (
+                    "multi".into(),
+                    Profile {
+                        summary: "s".into(),
+                        id: None,
+                        ids: None,
+                        recommended_for: Some(vec![]),
+                        memory_measured_on: Some("CPU".into()),
+                        cpu: "ok".into(),
+                        gpu: "ok".into(),
+                        memory: Some(BTreeMap::from([("f16".into(), 1_000), ("q8_0".into(), 1_001)])),
+                    },
+                ),
+                (
+                    "rec-case".into(),
+                    Profile {
+                        summary: "s".into(),
+                        id: None,
+                        ids: None,
+                        recommended_for: Some(vec!["en".into()]),
+                        memory_measured_on: None,
+                        cpu: "ok".into(),
+                        gpu: "ok".into(),
+                        memory: None,
+                    },
+                ),
+                (
+                    "map-wins".into(),
+                    Profile {
+                        summary: "s".into(),
+                        id: Some("fixed".into()),
+                        ids: Some(BTreeMap::from([("q8_0".into(), "mapped-id".into())])),
+                        recommended_for: None,
+                        memory_measured_on: None,
+                        cpu: "ok".into(),
+                        gpu: "ok".into(),
+                        memory: None,
+                    },
+                ),
+                (
+                    "empty-id".into(),
+                    Profile {
+                        summary: "s".into(),
+                        id: Some(String::new()),
+                        ids: None,
+                        recommended_for: None,
+                        memory_measured_on: None,
+                        cpu: "ok".into(),
+                        gpu: "ok".into(),
+                        memory: None,
+                    },
+                ),
+            ]),
+        };
+
+        let file = |kind: &str| SpeechFile { kind: kind.into(), file: format!("{kind}.gguf"), size: 1, sha256: "0".repeat(64) };
+        let snapshot = Snapshot {
+            version: "1.0.0".into(),
+            models: vec![
+                SpeechModel {
+                    name: "multi".into(),
+                    repository: "o/r".into(),
+                    revision: "0".repeat(40),
+                    task: "recognition".into(),
+                    languages: vec!["ja".into(), "en".into()],
+                    start: vec!["ja".into()],
+                    kind: "f16".into(),
+                    files: vec![file("f16"), file("F16"), file("q8_0")],
+                },
+                SpeechModel {
+                    name: "zero".into(),
+                    repository: "o/r".into(),
+                    revision: "0".repeat(40),
+                    task: "recognition".into(),
+                    languages: vec![],
+                    start: vec![],
+                    kind: "f16".into(),
+                    files: vec![file("f16")],
+                },
+                SpeechModel {
+                    name: "rec-case".into(),
+                    repository: "o/r".into(),
+                    revision: "0".repeat(40),
+                    task: "recognition".into(),
+                    languages: vec!["en".into()],
+                    start: vec![],
+                    kind: "f16".into(),
+                    files: vec![file("f16"), file("F16")],
+                },
+                SpeechModel {
+                    name: "map-wins".into(),
+                    repository: "o/r".into(),
+                    revision: "0".repeat(40),
+                    task: "recognition".into(),
+                    languages: vec!["ja".into()],
+                    start: vec![],
+                    kind: "q8_0".into(),
+                    files: vec![file("q8_0")],
+                },
+                SpeechModel {
+                    name: "empty-id".into(),
+                    repository: "o/r".into(),
+                    revision: "0".repeat(40),
+                    task: "recognition".into(),
+                    languages: vec!["ja".into()],
+                    start: vec![],
+                    kind: "q8_0".into(),
+                    files: vec![file("q8_0")],
+                },
+            ],
+        };
+
+        // 123-A / 123-B: multiple talk_ai matches and exact case-sensitive name match.
+        assert_eq!(super::talk_ai_languages_in(&reviewed, "multi"), ["de", "ja"]);
+        assert!(super::talk_ai_languages_in(&reviewed, "MULTI").is_empty());
+
+        // 124-A / 125-A / 127-B: explicit empty recommended_for overrides start; exact tier boundary; >2 stronger entries preserved.
+        let p_default = super::model_profile_in(&reviewed, &snapshot, "multi-f16");
+        assert_eq!(p_default.get("recommended_for"), Some(&Json::Array(vec![])));
+        assert_eq!(p_default.get("tier").and_then(Json::as_str), Some("light"));
+        assert_eq!(p_default.get("stronger"), Some(&Json::Array(vec![Json::from("s1"), Json::from("s2"), Json::from("s3")])));
+        assert_eq!(p_default.get("talk_ai"), Some(&Json::Array(vec![Json::from("de"), Json::from("ja")])));
+
+        // 124-B / 125-B / 127-A: case-sensitive file.kind matching for recommended_for, memory lookup, and stronger.
+        let p_upper = super::model_profile_in(&reviewed, &snapshot, "multi-16");
+        assert_eq!(p_upper.get("memory_bytes"), Some(&Json::Null));
+        assert_eq!(p_upper.get("stronger"), Some(&Json::Array(vec![])));
+        assert_eq!(p_upper.get("talk_ai"), Some(&Json::Array(vec![])));
+        assert_eq!(super::model_profile_in(&reviewed, &snapshot, "rec-case-f16").get("recommended_for"), Some(&Json::Array(vec![Json::from("en")])));
+        assert_eq!(super::model_profile_in(&reviewed, &snapshot, "rec-case-16").get("recommended_for"), Some(&Json::Array(vec![])));
+
+        // 125-A: 1 byte above light limit moves to medium.
+        let p_q8 = super::model_profile_in(&reviewed, &snapshot, "multi-q8");
+        assert_eq!(p_q8.get("tier").and_then(Json::as_str), Some("medium"));
+
+        // 126-A / 126-B: ids map takes precedence over profile.id; empty profile.id stays empty instead of falling back.
+        assert_eq!(super::model_profile_in(&reviewed, &snapshot, "mapped-id").get("name").and_then(Json::as_str), Some("map-wins"));
+        assert_eq!(super::model_profile_in(&reviewed, &snapshot, "fixed"), Json::Null);
+        assert_eq!(super::model_profile_in(&reviewed, &snapshot, "").get("name").and_then(Json::as_str), Some("empty-id"));
+
+        // 128-A / 128-B: detects requires >1 languages (exact 2 passes, 0 fails); default is case-sensitive.
+        let sm_two = super::speech_model_in(&reviewed, &snapshot, "multi-f16");
+        assert_eq!(sm_two.get("detects"), Some(&Json::Bool(true)));
+        assert_eq!(sm_two.get("default"), Some(&Json::Bool(true)));
+        let sm_upper = super::speech_model_in(&reviewed, &snapshot, "multi-16");
+        assert_eq!(sm_upper.get("default"), Some(&Json::Bool(false)));
+        let sm_zero = super::speech_model_in(&reviewed, &snapshot, "zero-f16");
+        assert_eq!(sm_zero.get("detects"), Some(&Json::Bool(false)));
+
+        // 129-A / 129-B: id_prefixes is case-sensitive and keeps an explicit empty prefix.
+        assert_eq!(super::entry_id_in(&reviewed, "Haas-ja-v1.0", "q8_0"), "haas-ja-v10-q8");
+        assert_eq!(super::entry_id_in(&reviewed, "empty-pref", "f16"), "-f16");
     }
 }
