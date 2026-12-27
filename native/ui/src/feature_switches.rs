@@ -640,8 +640,11 @@ impl FeatureSwitches {
         let (on, pending, starting) = match feature {
             Feature::Translation => {
                 let on = snap.is_some_and(|snap| snap.translation_enabled);
-                let pending = self.translation.pending(on, now);
-                (on, pending, pending && self.translation.target() == Some(true))
+                let target = snap
+                    .and_then(|snap| snap.translation_pending_target)
+                    .or_else(|| self.translation.pending(on, now).then(|| self.translation.target()).flatten());
+                let pending = target.is_some();
+                (on, pending, target == Some(true))
             }
             Feature::MicInput => {
                 let on = snap.is_some_and(|snap| snap.mic_active);
@@ -656,8 +659,11 @@ impl FeatureSwitches {
             }
             Feature::Tts => {
                 let on = snap.is_some_and(|snap| snap.tts_enabled);
-                let pending = self.tts.pending(on, now);
-                (on, pending, pending && self.tts.target() == Some(true))
+                let target = snap
+                    .and_then(|snap| snap.tts_pending_target.or(snap.tts_server_starting.then_some(true)))
+                    .or_else(|| self.tts.pending(on, now).then(|| self.tts.target()).flatten());
+                let pending = target.is_some();
+                (on, pending, target == Some(true))
             }
             Feature::Rvc => {
                 let on = self.direct.converted && self.direct.requested;
@@ -798,7 +804,7 @@ impl FeatureSwitches {
             Feature::Tts => {
                 let Some(realtime) = realtime else { return false };
                 // A press while an "on" is on its way takes it back.
-                let target = !(view.on || (view.pending && self.tts.0.is_some_and(|(target, _)| target)));
+                let target = !(view.on || (view.pending && view.starting));
                 self.tts = Asked(Some((target, now)));
                 realtime.set_tts_enabled(target);
             }

@@ -40,7 +40,8 @@ const HELP: &str = r#"astarot-cli [--config-dir DIR] [--mode file|live] [--json]
   live start translation|listening|ocr|mic|tts|rvc (live mode only)
   live voice mute (live mode only)
   live voice unmute --expected-observation TOKEN (live mode only)
-  plugin validate FOLDER
+  plugin validate PATH
+  plugin pack FOLDER OUTPUT.astarot-plugin
 PLAN is default, an ID or a unique name. Resolve conflicts with id:2, name:2,
 id:0 (the default) or name:default. Use file:PATH to validate a file explicitly.
 Use - for Schema 3 graph JSON or batch ops JSON array on stdin. Before applying
@@ -608,67 +609,109 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
         return Err(Usage);
     }
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
-    let ["plugin", "validate", folder] = words.as_slice() else {
-        return Err(Usage);
-    };
-    let candidate = astarot_core::plugin::Candidate::validate_folder(Path::new(folder))
-        .map_err(|err| PlanError::ValidationFailed(vec![err.to_string()]))?;
-    let m = &candidate.manifest;
-    let total_bytes = candidate.total_bytes();
-    if json_mode {
-        let nodes: Vec<Value> = m
-            .nodes
-            .iter()
-            .map(|n| {
-                json!({
-                    "id": n.id,
-                    "name": n.name,
-                    "kind": n.kind,
-                    "paramCount": n.params.len(),
-                })
-            })
-            .collect();
-        let files: Vec<Value> = m
-            .files
-            .iter()
-            .map(|f| json!({"path": f.path, "sha256": f.sha256}))
-            .collect();
-        println!(
-            "{}",
-            json!({
-                "ok": true,
-                "schema": SCHEMA_VERSION,
-                "data": {
-                    "id": m.id,
-                    "version": m.version,
-                    "license": m.license,
-                    "os": m.os,
-                    "arch": m.arch,
-                    "protocol": m.protocol,
-                    "program": m.program,
-                    "sha256": candidate.sha256,
-                    "nodes": nodes,
-                    "files": files,
-                    "totalBytes": total_bytes,
-                    "maxPackageBytes": astarot_core::plugin::MAX_PACKAGE_BYTES,
+    match words.as_slice() {
+        ["plugin", "validate", target] => {
+            let candidate = astarot_core::plugin::Candidate::validate_path(Path::new(target))
+                .map_err(|err| PlanError::ValidationFailed(vec![err.to_string()]))?;
+            let m = &candidate.manifest;
+            let total_bytes = candidate.total_bytes();
+            if json_mode {
+                let nodes: Vec<Value> = m
+                    .nodes
+                    .iter()
+                    .map(|n| {
+                        json!({
+                            "id": n.id,
+                            "name": n.name,
+                            "kind": n.kind,
+                            "paramCount": n.params.len(),
+                        })
+                    })
+                    .collect();
+                let files: Vec<Value> = m
+                    .files
+                    .iter()
+                    .map(|f| json!({"path": f.path, "sha256": f.sha256}))
+                    .collect();
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "schema": SCHEMA_VERSION,
+                        "data": {
+                            "id": m.id,
+                            "version": m.version,
+                            "license": m.license,
+                            "os": m.os,
+                            "arch": m.arch,
+                            "protocol": m.protocol,
+                            "program": m.program,
+                            "sha256": candidate.sha256,
+                            "archiveSha256": candidate.archive_sha256,
+                            "nodes": nodes,
+                            "files": files,
+                            "totalBytes": total_bytes,
+                            "maxPackageBytes": astarot_core::plugin::MAX_PACKAGE_BYTES,
+                        }
+                    })
+                );
+            } else {
+                let source_kind = if candidate.archive_sha256.is_some() {
+                    "archive"
+                } else {
+                    "package"
+                };
+                println!(
+                    "Valid plugin {source_kind}: {} {} (protocol v{}, {}/{})",
+                    m.id, m.version, m.protocol, m.os, m.arch
+                );
+                if let Some(archive_sha) = &candidate.archive_sha256 {
+                    println!("  archive sha256: {archive_sha}");
                 }
-            })
-        );
-    } else {
-        println!(
-            "Valid plugin package: {} {} (protocol v{}, {}/{})",
-            m.id, m.version, m.protocol, m.os, m.arch
-        );
-        println!("  program: {} (sha256: {})", m.program, candidate.sha256);
-        println!(
-            "  nodes: {}  bundled files: {}  total size: {} / {} bytes",
-            m.nodes.len(),
-            m.files.len(),
-            total_bytes,
-            astarot_core::plugin::MAX_PACKAGE_BYTES
-        );
+                println!("  program: {} (sha256: {})", m.program, candidate.sha256);
+                println!(
+                    "  nodes: {}  bundled files: {}  total size: {} / {} bytes",
+                    m.nodes.len(),
+                    m.files.len(),
+                    total_bytes,
+                    astarot_core::plugin::MAX_PACKAGE_BYTES
+                );
+            }
+            Ok(())
+        }
+        ["plugin", "pack", folder, output] => {
+            let packed = astarot_core::plugin::pack_archive(Path::new(folder), Path::new(output))
+                .map_err(|err| PlanError::ValidationFailed(vec![err.to_string()]))?;
+            let m = &packed.candidate.manifest;
+            if json_mode {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "schema": SCHEMA_VERSION,
+                        "data": {
+                            "id": m.id,
+                            "version": m.version,
+                            "output": output,
+                            "archiveBytes": packed.archive_bytes,
+                            "archiveSha256": packed.archive_sha256,
+                            "programSha256": packed.candidate.sha256,
+                            "totalBytes": packed.candidate.total_bytes(),
+                        }
+                    })
+                );
+            } else {
+                println!(
+                    "Packed plugin archive: {} ({} bytes)",
+                    output, packed.archive_bytes
+                );
+                println!("  id: {} {}  program sha256: {}", m.id, m.version, packed.candidate.sha256);
+                println!("  archive sha256: {}", packed.archive_sha256);
+            }
+            Ok(())
+        }
+        _ => Err(Usage),
     }
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1479,5 +1522,47 @@ mod tests {
             run(vec!["--dry-run".into(), "plugin".into(), "validate".into(), folder], false),
             Err(Error::Usage)
         ));
+    }
+
+    #[test]
+    fn plugin_pack_creates_archive_and_validate_verifies_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let out_dir = tempfile::tempdir().unwrap();
+        let prog = if cfg!(windows) { "tool.exe" } else { "tool" };
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        let dict = b"vrchat\tVRChat\n";
+        let dict_hash = "57099702c35dd85cd1039eaf42fac7a0227a27052fcece97606a19766cbaefda";
+        std::fs::write(dir.path().join("data/dict.tsv"), dict).unwrap();
+        std::fs::write(dir.path().join(prog), b"#!/bin/sh\necho '{\"text\":\"ok\"}'\n").unwrap();
+        let manifest = json!({
+            "id": "org.example.cli_pack",
+            "version": "1",
+            "license": "MIT",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "program": prog,
+            "protocol": 2,
+            "kind": "text.final",
+            "nodes": [{"id": "n1", "name": "Pack", "kind": "text.final"}],
+            "files": [{"path": "data/dict.tsv", "sha256": dict_hash}]
+        });
+        std::fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
+
+        let archive = out_dir.path().join("cli-pack.astarot-plugin");
+        let folder_str = dir.path().to_str().unwrap().to_owned();
+        let archive_str = archive.to_str().unwrap().to_owned();
+
+        assert!(run(vec!["plugin".into(), "pack".into(), folder_str.clone(), archive_str.clone()], false).is_ok());
+        assert!(archive.is_file());
+        assert!(run(vec!["plugin".into(), "validate".into(), archive_str.clone()], false).is_ok());
+        assert!(run(vec!["plugin".into(), "validate".into(), archive_str.clone()], true).is_ok());
+
+        // Bad output extension fails with ValidationFailed (exit 3).
+        let bad_out = out_dir.path().join("cli-pack.zip").to_str().unwrap().to_owned();
+        let err = run(vec!["plugin".into(), "pack".into(), folder_str, bad_out], true).unwrap_err();
+        assert!(matches!(err, Error::Plan(PlanError::ValidationFailed(ref msgs)) if msgs[0].contains(".astarot-plugin")));
+
+        // Missing output argument is a usage error (exit 2).
+        assert!(matches!(run(vec!["plugin".into(), "pack".into(), archive_str], false), Err(Error::Usage)));
     }
 }
