@@ -683,18 +683,18 @@ impl TtsPage {
         page.section(ui, sections::TTS_MAIN, |ui, page| {
             setting_group(ui, theme, &astarot_i18n::keys::cpui::TTS_GROUP.to_string(), |ui| {
                 describe(ui, theme, &own_text::DESCRIPTION.to_string());
-                let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
-                let mode = of("mode");
-                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MODE, label: voice::MODE, description: None, value: &mode, options: &modes, disabled: off, refusal: mode_refused.as_deref() }) {
+                let modes = [("off", voice::OFF), ("original", voice::WIRED)].map(|(id, name)| (id.to_owned(), name.to_string()));
+                let mode = source_switch(&of("mode"));
+                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MODE, label: voice::MODE, description: None, value: mode, options: &modes, disabled: off, refusal: mode_refused.as_deref() }) {
                     change = Some((Changed::Mode, json!({ "mode": chosen })));
                 }
-                // The slot matters only while something translated is read.
-                let translated = of("mode") == "translated" || of("mic_mode") == "translated";
+                // Multiple translations share a port. Keep the selected destination independent of wiring.
+                let enabled = mode != "off" || of("mic_mode") != "off";
                 let tab = config.read(keys::SELECTED_TAB_NO);
                 let targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
                 let slots = translation_slots(targets.tab(&tab));
                 let slot = of("target_slot");
-                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: (!translated).then_some(feedback::TRANSLATED_ONLY), id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: slot_refused.as_deref() }) {
+                if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: (!enabled).then_some(voice::ENABLE_INPUT), id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !enabled, refusal: slot_refused.as_deref() }) {
                     change = Some((Changed::Slot, json!({ "target_slot": chosen })));
                 }
                 if let Some(fields) = self.show_output(ui, theme, page, &voice, link, off) {
@@ -1785,9 +1785,9 @@ impl TtsPage {
     fn show_mic(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, voice: &Value, off: bool) -> Option<Value> {
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let mut change = None;
-        let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
-        let mic_mode = of("mic_mode");
-        if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MIC_MODE, label: voice::MIC_MODE, description: Some(voice::MIC_HINT), value: &mic_mode, options: &modes, disabled: off, refusal: None }) {
+        let modes = [("off", voice::OFF), ("original", voice::WIRED)].map(|(id, name)| (id.to_owned(), name.to_string()));
+        let mic_mode = source_switch(&of("mic_mode"));
+        if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MIC_MODE, label: voice::MIC_MODE, description: Some(voice::MIC_HINT), value: mic_mode, options: &modes, disabled: off, refusal: None }) {
             change = Some(json!({ "mic_mode": chosen }));
         }
         // Mixing the direct input with speech is not offered while the conversion is on: the
@@ -2009,6 +2009,11 @@ fn voice_words(error: &crate::core_link::CoreError, endpoint: &str) -> String {
         Some(key) => key.to_string(),
         None => refusal_words(error, endpoint),
     }
+}
+
+/// Older files distinguish two enabled modes. The applied graph picks the actual input.
+fn source_switch(saved: &str) -> &'static str {
+    if matches!(saved, "original" | "translated") { "original" } else { "off" }
 }
 
 /// Keep the saved slot numbers stable when the current preset changes.

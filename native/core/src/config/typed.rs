@@ -164,7 +164,7 @@ impl SettingValue for SpeechServerSettings {
     }
 }
 
-/// The speech settings (`VOICE_SETTINGS`): every field a string, as their check keeps them. The
+/// The speech settings (`VOICE_SETTINGS`): string fields and optional language assignments. The
 /// check applies the rules of the core's platform; the value in memory passed it, so it is read
 /// back without them (#1477).
 impl SettingValue for VoiceSettings {

@@ -101,6 +101,12 @@ impl Run {
     }
 }
 
+fn wire_chat(plan: &mut astarot_core::controller::messages::plan::Project) {
+    plan.graph.disconnect_edge("tx.send", "text", "tts.self", "text").unwrap();
+    plan.graph.connect_ports("in.chat", "text", "tts.self", "text").unwrap();
+    plan.sync_runtime_from_graph();
+}
+
 /// Speech of the original chat, to `OUTPUT`, from a fake speech.cpp server for Japanese.
 fn speaking(run: &Run, server: &FakeTts) {
     let answer = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": server.url }));
@@ -1321,13 +1327,15 @@ fn a_workflow_reads_with_the_engine_of_its_node() {
     let back = json!({ "japanese_engine": "speechcpp", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "" });
     assert_eq!(run.settings(back)["status"], 200);
     let mut plan = core.default_project().duplicate("VOICEVOX".into());
+    wire_chat(&mut plan);
     let node = plan.graph.nodes.iter_mut().find(|node| node.id == "tts.self").unwrap();
     (node.kind, node.version) = ("core.tts.voicevox_app".into(), astarot_core::controller::messages::plan::runtimes::OWN_RUNTIME);
     let plan = core.save_project(plan).unwrap();
 
     let asked = |id: &str| {
         let before = [server.requests().len(), engine.requests().len()];
-        assert_eq!(run.enable()["result"]["tts_enabled"], true);
+        let enabled = run.enable();
+        assert_eq!(enabled["result"]["tts_enabled"], true, "{id}: {enabled}");
         run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "こんにちは" })));
         let now = || [server.requests()[before[0]..].to_vec(), engine.requests()[before[1]..].to_vec()];
         eventually("an engine is asked for the speech", || now().iter().any(|requests| !requests.is_empty()));
@@ -1339,7 +1347,9 @@ fn a_workflow_reads_with_the_engine_of_its_node() {
     let [other, own] = asked("e-2");
     assert!(other.is_empty(), "VOICEVOX, as the node says");
     assert!(own[0].as_str().unwrap().contains("speaker=3"), "{own:?}");
-    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    let mut other = core.default_project().duplicate("Common voice".into());
+    wire_chat(&mut other);
+    assert!(core.select_project(core.save_project(other).unwrap(), core.delivery_epoch()));
     assert!(asked("e-3")[1].is_empty());
     run.ui.ok("/run/shutdown", None);
     assert_eq!(run.ui.saved()["TTS_ENGINE_VOICES"], json!({ "voicevox": { "id": "3", "speaker": "Speaker A", "style": "Normal" } }));
@@ -1660,6 +1670,7 @@ fn a_workflow_reads_and_converts_with_the_values_of_its_nodes() {
     assert_eq!(run.settings(common)["status"], 200);
     let core = run.ui.backend.core().clone();
     let mut plan = core.default_project().duplicate("Own voice".into());
+    wire_chat(&mut plan);
     for (id, value) in [
         ("tts.self", NodeValue::Voice("ono_anna".into())),
         ("rvc.self", NodeValue::Pitch(-7)),
@@ -1670,7 +1681,8 @@ fn a_workflow_reads_and_converts_with_the_values_of_its_nodes() {
     let plan = core.save_project(plan).unwrap();
     let spoken = |id: &str, device: &str| {
         let (heard, requests) = (run.voice.played().len(), server.requests().len());
-        assert_eq!(run.enable()["result"]["tts_enabled"], true);
+        let enabled = run.enable();
+        assert_eq!(enabled["result"]["tts_enabled"], true, "{id}: {enabled}");
         run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "こんにちは" })));
         eventually("the speech is played", || run.voice.played()[heard..].iter().any(|played| played.closed && !played.bytes.is_empty()));
         assert!(run.voice.played()[heard..].iter().all(|played| played.device == device), "{device}");
@@ -1701,7 +1713,9 @@ fn a_workflow_reads_and_converts_with_the_values_of_its_nodes() {
     assert_eq!(spoken("m-3", HEADPHONES), "ono_anna");
     assert_eq!(run.settings(json!({ "output_device": OUTPUT }))["status"], 200);
 
-    assert!(core.select_project(core.default_project(), core.delivery_epoch()));
+    let mut other = core.default_project().duplicate("Common voice".into());
+    wire_chat(&mut other);
+    assert!(core.select_project(core.save_project(other).unwrap(), core.delivery_epoch()));
     assert_eq!(spoken("m-4", OUTPUT), "other");
     assert_eq!(converted(), "5 0");
     run.ui.stop();
@@ -2939,6 +2953,39 @@ fn a_repair_the_old_libraries_hold_up_says_they_are_in_use_and_keeps_them() {
     run.ui.stop();
 }
 
+#[test]
+fn wired_chat_uses_the_language_of_the_text_at_the_speech_input() {
+    let (run, _fake) = translating(FakeVoice::new());
+    let core = run.ui.backend.core().clone();
+    let japanese = FakeTts::speechcpp(0.1);
+    let multilingual = FakeTts::speechcpp(0.1);
+    let saved = run.settings(json!({
+        "mode":"original", "output_device":OUTPUT, "japanese_url":japanese.url, "multilingual_url":multilingual.url,
+        "language_voices":{"ja":{"model":"multilingual","voice":"hana"}, "en":{"model":"multilingual","voice":"amy"}}
+    }));
+    assert_eq!(saved["status"], 200, "{saved}");
+    for (index, lang, voice, expected) in [(0, "en", "amy", "deepl-free:EN-US:test"), (1, "ja", "hana", "test")] {
+        run.ui.ok("/set/disable/translation", None);
+        let mut plan = core.default_project().duplicate(format!("Input {index}"));
+        if index == 1 {
+            wire_chat(&mut plan);
+        }
+        assert!(core.select_project(core.save_project(plan).unwrap(), core.delivery_epoch()));
+        run.ui.ok("/set/enable/translation", None);
+        let enabled = run.enable();
+        assert_eq!(enabled["result"]["tts_enabled"], true, "{enabled}");
+        run.ui.ok("/run/send_message_box", Some(json!({"id":format!("input-{index}"), "message":"test"})));
+        eventually("the wired text reaches the chosen model", || spoken(&multilingual.requests()).len() > index);
+        let request = &spoken(&multilingual.requests())[index];
+        assert_eq!(request["input"], expected);
+        assert_eq!(request["language"], lang);
+        assert_eq!(request["voice"], voice);
+        run.ui.ok("/run/disable_tts", None);
+    }
+    assert!(japanese.requests().is_empty());
+    run.ui.stop();
+}
+
 /// Translation through DeepL at a fake provider: Japanese to English (`deepl-free:EN-US:<text>`).
 fn translating(voice: FakeVoice) -> (Run, astarot_translation::fake::FakeProviders) {
     let fake = astarot_translation::fake::FakeProviders::start();
@@ -3328,6 +3375,7 @@ fn saving_speech_is_explicit_and_a_lost_folder_does_not_interrupt_the_device() {
     let server = FakeTts::speechcpp(0.2);
     let core = run.ui.backend.core();
     let mut plan = core.default_project().duplicate("Local".into());
+    wire_chat(&mut plan);
     plan.files[1] = TXT | WAV;
     let plan = core.save_project(plan).unwrap();
     assert!(core.select_project(plan.clone(), core.revoke_delivery()));

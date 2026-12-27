@@ -112,6 +112,8 @@ pub struct NodeValues {
     pub recognition: [Option<&'static str>; 2],
     /// The engine that reads Japanese aloud.
     pub speech: Option<&'static str>,
+    /// Chat and microphone input stages, resolved only when a workflow is applied.
+    pub speech_inputs: Option<[&'static str; 2]>,
 }
 
 fn plain(text: &str, most: usize) -> bool {
@@ -464,6 +466,16 @@ impl Project {
         self.graph.used_instead(id)
     }
 
+    /// Bind input stages at the same time as devices and engine choices.
+    pub(super) fn runtime_values(&self) -> NodeValues {
+        let mut values = self.node_values();
+        let speech = self.graph.node_in_use(SPEECH);
+        values.speech_inputs = Some([TextSource::Chat, TextSource::Mic].map(|source| {
+            speech.map_or("off", |node| self.graph.speech_input(source.node_kind(), &node.id))
+        }));
+        values
+    }
+
     /// What this workflow's nodes say for the runtime.
     pub fn node_values(&self) -> NodeValues {
         let of = |kind: &str| self.graph.node_in_use(kind);
@@ -480,6 +492,7 @@ impl Project {
             index_rate: conversion.and_then(GraphNode::own_index_rate),
             recognition: [heard(TextSource::Mic), heard(TextSource::Speaker)],
             speech: speech.and_then(GraphNode::own_engine),
+            speech_inputs: None,
         }
     }
 }
@@ -498,6 +511,15 @@ impl NodeValues {
     /// reads with the voice last chosen for it, in `voices`.
     pub(crate) fn over_voice(&self, common: &VoiceSettings, voices: &EngineVoices) -> VoiceSettings {
         let mut settings = common.clone();
+        // The saved modes only opt each source in. Wiring selects the stage, even on an
+        // older workflow whose global preference used to disagree with the input wire.
+        if let Some([chat, mic]) = self.speech_inputs {
+            for (mode, stage) in [(&mut settings.mode, chat), (&mut settings.mic_mode, mic)] {
+                if mode != "off" {
+                    stage.clone_into(mode);
+                }
+            }
+        }
         if let Some(engine) = self.speech {
             engine.clone_into(&mut settings.japanese_engine);
             let common_voice = engine == common.japanese_engine && !common.engine_voice_id.is_empty();
@@ -569,6 +591,56 @@ mod tests {
             *routes.get_mut(id).unwrap() = on;
         }
         FreeGraph::canonical(&routes, "1", [0; 4], &Default::default())
+    }
+
+    #[test]
+    fn speech_follows_the_applied_wires_without_changing_the_saved_opt_ins() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        let mut plan = core.default_project().duplicate("Speech".into());
+        plan.graph = canonical();
+        let saved = VoiceSettings { mode: "translated".into(), mic_mode: "original".into(), ..Default::default() };
+        let read = |p: &Project, common: &VoiceSettings| {
+            let v = p.runtime_values().over_voice(common, &EngineVoices::default());
+            (v.mode, v.mic_mode)
+        };
+        plan.graph.disconnect_edge("in.chat", "text", "tx.send", "text").unwrap();
+        plan.graph.connect_ports("in.chat", "text", "tts.self", "text").unwrap();
+        plan.sync_runtime_from_graph();
+        let plan = core.save_project(plan).unwrap();
+        assert_eq!(read(&plan, &saved), ("original".into(), "translated".into()));
+        assert_eq!(read(&plan, &VoiceSettings::default()), ("off".into(), "off".into()));
+        let mut graph = plan.graph;
+        graph.connect_ports("in.chat", "text", "tx.send", "text").unwrap();
+        assert_eq!(graph.speech_input("core.chat", "tts.self"), "off", "both stages arrive");
+        graph.disconnect_edge("in.chat", "text", "tx.send", "text").unwrap();
+        graph.disconnect_edge("in.chat", "text", "tts.self", "text").unwrap();
+        assert_eq!(graph.speech_input("core.chat", "tts.self"), "off");
+        node(&mut graph, "tx.send").settings.insert("translate".into(), json!(false));
+        assert_eq!(graph.speech_input("core.mic", "tts.self"), "original");
+    }
+
+    #[test]
+    fn template_speech_inputs_start_off_and_follow_only_their_own_branch() {
+        use super::super::free_graph::WorkflowTemplate;
+        for template in WorkflowTemplate::ALL {
+            let mut graph = template.build_graph("1");
+            let Some(id) = graph.nodes.iter().find(|n| SPEECH_KINDS.contains(&n.kind.as_str())).map(|n| n.id.clone()) else {
+                assert!(!matches!(template, WorkflowTemplate::Streaming | WorkflowTemplate::CaptionAndSpeech));
+                continue;
+            };
+            let inputs = |g: &FreeGraph| ["core.chat", "core.mic"].map(|source| g.speech_input(source, &id));
+            assert_eq!(inputs(&graph), ["off", "off"]);
+            for node in &mut graph.nodes {
+                node.settings.insert("enabled".into(), json!(true));
+            }
+            let expected = match template {
+                WorkflowTemplate::Streaming => ["original", "off"],
+                WorkflowTemplate::CaptionAndSpeech => ["off", "translated"],
+                _ => panic!("unexpected speech template"),
+            };
+            assert_eq!(inputs(&graph), expected);
+        }
     }
 
     #[test]
@@ -756,6 +828,7 @@ mod tests {
             index_rate: Some(0.5),
             recognition: [Some("SpeechCpp"); 2],
             speech: Some("speechcpp"),
+            speech_inputs: None,
         });
         assert_eq!(read.graph.nodes.iter().find(|node| node.id == copy).unwrap().own_pitch(), Some(-5));
         // The format is the one an older version reads: only the open settings of a node grew.

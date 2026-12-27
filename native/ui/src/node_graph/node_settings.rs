@@ -5,7 +5,7 @@
 //! - A node without a value of its own follows the common settings, and its row shows theirs. A
 //!   translation follows the language preset of its workflow. The first change gives the node its own.
 //! - Every change is an edit of the workflow like any other: it is undone, saved and applied with
-//!   it. Nothing is sent to the core from here.
+//!   it. The separate language routing section edits common model settings across workflows.
 //! - What is typed is kept only while its field has the keyboard ([`Draft`]). Enter, leaving the
 //!   field or a step takes it once; Escape drops it.
 //! - A node has a row only for what one press can change. The models have a list of their own in the
@@ -13,6 +13,8 @@
 //! - A voice of VOICEVOX and the other engines comes with a credit and terms, which have to stand
 //!   under its choice. The panel has room for them, so it alone changes the voice
 //!   ([`SettingId::on_card`]); the card says which one is chosen.
+
+mod language_voices;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -239,6 +241,7 @@ pub struct CardSettings<'a> {
 /// The main settings of the nodes over the common settings, and which cards show them.
 #[derive(Default)]
 pub struct NodeSettings {
+    language_voices: language_voices::Editor,
     /// The opened cards of each workflow. Kept while the app runs.
     open: HashMap<u64, BTreeSet<String>>,
     plan: u64,
@@ -538,6 +541,7 @@ impl NodeSettings {
             self.read_lists(link);
         }
         self.read_values(config);
+        self.language_voices.frame(config, link.filter(|_| ready));
     }
 
     fn read_lists(&mut self, link: &CoreLink) {
@@ -1095,6 +1099,10 @@ impl NodeSettings {
             .cloned()
             .collect();
         if rows.is_empty() {
+            if matches!(meta.kind.as_str(), "core.tts" | "core.tts.irodori") {
+                self.drew.text = true;
+                self.drew.typing |= self.language_voices.show(ui, theme, layout, &self.values.voice, &meta.kind, !self.was_ready || !unlocked);
+            }
             return None;
         }
         self.drew.panel = true;
@@ -1203,6 +1211,10 @@ impl NodeSettings {
                 });
             }
         });
+        if rows.iter().any(|row| matches!(row.id, SettingId::Voice | SettingId::EngineVoice)) {
+            self.drew.text = true;
+            self.drew.typing |= self.language_voices.show(ui, theme, layout, &self.values.voice, &meta.kind, !self.was_ready || !unlocked);
+        }
         open
     }
 
