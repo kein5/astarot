@@ -36,14 +36,17 @@
 //! boolean, keeps the saved slot, and the setting's check keeps the saved engine of a tab whose
 //! engine cannot be selected now.
 
-pub(crate) mod actions;
+pub mod actions;
 pub(crate) mod catalog;
 pub(crate) mod connections;
-pub(crate) mod controls;
+pub mod controls;
 pub(crate) mod downloads;
 pub(crate) mod settings_objects;
 pub(crate) mod settings_scalars;
 pub(crate) mod talk_ai;
+
+pub use actions::{SendMessageBoxRequest, VirtualMicTestRequest};
+pub use controls::{DeviceIdInput, DeviceNameInput};
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
@@ -506,6 +509,25 @@ impl SpeechServerSettingsChange {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoiceSettingsChange(Map<String, Value>);
 
+impl VoiceSettingsChange {
+    /// Builds a validated patch from partial voice settings fields.
+    pub fn from_value(data: &Value) -> Option<Self> {
+        Option::<Self>::from_request(data)
+    }
+
+    /// Returns the validated field map as a JSON object value.
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.0.clone())
+    }
+
+    /// Merges fields from an earlier queued patch that are not overwritten by `self`.
+    pub fn fill_missing_from(&mut self, earlier: &Self) {
+        for (key, value) in &earlier.0 {
+            self.0.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+}
+
 impl FromRequest for Option<VoiceSettingsChange> {
     fn from_request(data: &Value) -> Self {
         // Validate only the supplied fields, including any language assignments.
@@ -923,6 +945,14 @@ pub struct DirectStart {
 }
 
 impl DirectStart {
+    /// Builds a validated direct-voice start request from a source endpoint JSON value and mode
+    /// options; the dispatcher stamps `generation` before queuing.
+    pub fn new(source: &Value, mode: DirectMode, options: &Value) -> Option<Self> {
+        let source = parse_source(source).ok()?;
+        let options = Self::options(mode, options)?;
+        Some(Self { source, generation: 0, mode, options })
+    }
+
     /// The options of a start in `mode`, or `None` when they do not fit it.
     fn options(mode: DirectMode, options: &Value) -> Option<Value> {
         if mode == DirectMode::Passthrough {

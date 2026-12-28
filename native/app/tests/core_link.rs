@@ -181,7 +181,7 @@ impl Run {
                 kept.lock().unwrap().push(line);
                 passed.pass(&endpoint);
             })),
-            exit: None,
+            ..Hooks::default()
         };
         let link = CoreLink::start(options, hooks);
         let wakes = Arc::new(AtomicUsize::new(0));

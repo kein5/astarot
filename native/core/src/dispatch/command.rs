@@ -8,10 +8,70 @@
 
 use super::LockKey;
 use crate::protocol::input::{
-    DirectStart, RealtimeSource, RealtimeStart, SpeechServerStop, TranscriptionOff, TranscriptionOn, TtsOn,
+    DeviceIdInput, DeviceNameInput, DirectStart, RealtimeSource, RealtimeStart,
+    SendMessageBoxRequest, SpeechServerStop, TranscriptionOff, TranscriptionOn, TtsOn,
+    VirtualMicTestRequest, VoiceSettingsChange,
 };
 use serde_json::{Value, json};
 use std::borrow::Cow;
+
+/// A typed boolean toggle handled through [`CoreCommand::SetSwitch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CoreSwitch {
+    AutoMicSelect,
+    SendMessageToVrc,
+    OverlayDesktop,
+    CheckMicThreshold,
+    CheckSpeakerThreshold,
+}
+
+impl CoreSwitch {
+    /// All defined switch variants, for exhaustive lock-key and route tests.
+    pub const ALL: [Self; 5] = [
+        Self::AutoMicSelect,
+        Self::SendMessageToVrc,
+        Self::OverlayDesktop,
+        Self::CheckMicThreshold,
+        Self::CheckSpeakerThreshold,
+    ];
+
+    /// The canonical switch name suffix (after `/set/enable/` or `/set/disable/`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AutoMicSelect => "auto_mic_select",
+            Self::SendMessageToVrc => "send_message_to_vrc",
+            Self::OverlayDesktop => "overlay_desktop",
+            Self::CheckMicThreshold => "check_mic_threshold",
+            Self::CheckSpeakerThreshold => "check_speaker_threshold",
+        }
+    }
+
+    /// The canonical `/set/enable/<name>` or `/set/disable/<name>` endpoint.
+    pub const fn endpoint(self, enabled: bool) -> &'static str {
+        match (self, enabled) {
+            (Self::AutoMicSelect, true) => "/set/enable/auto_mic_select",
+            (Self::AutoMicSelect, false) => "/set/disable/auto_mic_select",
+            (Self::SendMessageToVrc, true) => "/set/enable/send_message_to_vrc",
+            (Self::SendMessageToVrc, false) => "/set/disable/send_message_to_vrc",
+            (Self::OverlayDesktop, true) => "/set/enable/overlay_desktop",
+            (Self::OverlayDesktop, false) => "/set/disable/overlay_desktop",
+            (Self::CheckMicThreshold, true) => "/set/enable/check_mic_threshold",
+            (Self::CheckMicThreshold, false) => "/set/disable/check_mic_threshold",
+            (Self::CheckSpeakerThreshold, true) => "/set/enable/check_speaker_threshold",
+            (Self::CheckSpeakerThreshold, false) => "/set/disable/check_speaker_threshold",
+        }
+    }
+
+    /// The typed [`LockKey`] this switch serializes under.
+    pub const fn lock_key(self) -> LockKey {
+        LockKey::Toggle(Cow::Borrowed(self.name()))
+    }
+
+    /// Whether toggling this switch waits for start-up (`WAIT`) before running.
+    pub const fn wait_for_init(self) -> bool {
+        false
+    }
+}
 
 /// A typed command handled by [`super::Dispatcher`].
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +88,17 @@ pub enum CoreCommand {
     EnableTts(TtsOn),
     StartDirectVoice(DirectStart),
     StartRealtimeAsr(RealtimeStart),
+    DisableTalkAi,
+
+    // Typed boolean switches
+    SetSwitch { switch: CoreSwitch, enabled: bool },
+
+    // Voice, device, and message actions
+    SetVoiceSettings(Option<VoiceSettingsChange>),
+    SetSelectedMicDeviceId(Option<DeviceIdInput>),
+    SetSelectedMicDevice(Option<DeviceNameInput>),
+    SendMessageBox(SendMessageBoxRequest),
+    RunVirtualMicTest(VirtualMicTestRequest),
 
     // CT-20 immediate stop, mute, and resume controls
     StopVoice,
@@ -42,10 +113,14 @@ pub enum CoreCommand {
 
     // Read queries
     GetVoiceStatus,
+    GetVoiceAuditionState,
     GetVoiceRoute,
     GetDirectVoiceSources,
     GetDirectVoiceState,
     GetRealtimeAsrState,
+    GetFeatureReadiness,
+    GetRecorderLevel,
+    GetVirtualMicStatus,
 }
 
 impl CoreCommand {
@@ -63,6 +138,13 @@ impl CoreCommand {
             Self::EnableTts(_) => "/run/enable_tts",
             Self::StartDirectVoice(_) => "/run/start_direct_voice",
             Self::StartRealtimeAsr(_) => "/run/start_realtime_asr",
+            Self::DisableTalkAi => "/set/disable/talk_ai",
+            Self::SetSwitch { switch, enabled } => switch.endpoint(*enabled),
+            Self::SetVoiceSettings(_) => "/set/data/voice_settings",
+            Self::SetSelectedMicDeviceId(_) => "/set/data/selected_mic_device_id",
+            Self::SetSelectedMicDevice(_) => "/set/data/selected_mic_device",
+            Self::SendMessageBox(_) => "/run/send_message_box",
+            Self::RunVirtualMicTest(_) => "/run/virtual_mic_test",
             Self::StopVoice => "/run/stop_voice",
             Self::DisableTts => "/run/disable_tts",
             Self::MuteVoice => "/run/mute_voice",
@@ -73,10 +155,14 @@ impl CoreCommand {
             Self::StopVoiceAudition => "/run/stop_voice_audition",
             Self::StopSavedPhrasesRecording => "/run/stop_saved_phrases_recording",
             Self::GetVoiceStatus => "/get/data/voice_status",
+            Self::GetVoiceAuditionState => "/get/data/voice_audition_state",
             Self::GetVoiceRoute => "/get/data/voice_route",
             Self::GetDirectVoiceSources => "/get/data/direct_voice_sources",
             Self::GetDirectVoiceState => "/get/data/direct_voice_state",
             Self::GetRealtimeAsrState => "/get/data/realtime_asr_state",
+            Self::GetFeatureReadiness => "/get/data/feature_readiness",
+            Self::GetRecorderLevel => "/get/data/recorder_level",
+            Self::GetVirtualMicStatus => "/get/data/virtual_mic_status",
         }
     }
 
@@ -95,23 +181,27 @@ impl CoreCommand {
             Self::EnableOcrCapture | Self::DisableOcrCapture => {
                 LockKey::Toggle(Cow::Borrowed("ocr_capture"))
             }
+            Self::DisableTalkAi => LockKey::Toggle(Cow::Borrowed("talk_ai")),
+            Self::SetSwitch { switch, .. } => switch.lock_key(),
             other => LockKey::Endpoint(Cow::Borrowed(other.endpoint())),
         }
     }
 
     /// Whether this command waits for start-up (`WAIT`) before running.
     pub const fn wait_for_init(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::EnableTranslation
-                | Self::DisableTranslation
-                | Self::EnableTranscriptionSend(_)
-                | Self::DisableTranscriptionSend(_)
-                | Self::EnableTranscriptionReceive(_)
-                | Self::DisableTranscriptionReceive(_)
-                | Self::EnableOcrCapture
-                | Self::DisableOcrCapture
-        )
+            | Self::DisableTranslation
+            | Self::EnableTranscriptionSend(_)
+            | Self::DisableTranscriptionSend(_)
+            | Self::EnableTranscriptionReceive(_)
+            | Self::DisableTranscriptionReceive(_)
+            | Self::EnableOcrCapture
+            | Self::DisableOcrCapture
+            | Self::SendMessageBox(_) => true,
+            Self::SetSwitch { switch, .. } => switch.wait_for_init(),
+            _ => false,
+        }
     }
 
     /// Whether this command skips the worker queue and runs immediately on receipt (CT-20).
@@ -138,7 +228,13 @@ impl CoreCommand {
 
     /// Optional row identity echoed in 404/423/500 error results without echoing private text.
     pub fn error_identity(&self) -> Option<Value> {
-        None
+        match self {
+            Self::SendMessageBox(
+                SendMessageBoxRequest::Text { id, .. }
+                | SendMessageBoxRequest::AvatarPhrase { id, .. },
+            ) => id.as_str().map(|id| json!({ "id": id })),
+            _ => None,
+        }
     }
 
     /// Safe non-secret payload summary for `Output::received` (`process.log`).
@@ -163,6 +259,13 @@ impl CoreCommand {
             Self::StartRealtimeAsr(start) => json!({ "source": start.source.as_str() }),
             Self::StopRealtimeAsr(RealtimeSource(source)) => json!({ "source": source.as_str() }),
             Self::StopSpeechServer(SpeechServerStop(profile)) => json!({ "profile": profile.name() }),
+            Self::SendMessageBox(SendMessageBoxRequest::Text { id, .. }) => json!({ "id": id }),
+            Self::SendMessageBox(SendMessageBoxRequest::AvatarPhrase { slot, id, .. }) => {
+                json!({ "avatar_phrase": slot, "id": id })
+            }
+            Self::SetSelectedMicDeviceId(Some(DeviceIdInput(id))) => json!(id),
+            Self::SetSelectedMicDevice(Some(DeviceNameInput(name))) => json!(name),
+            Self::RunVirtualMicTest(VirtualMicTestRequest { playback }) => json!({ "playback": playback }),
             _ => Value::Null,
         }
     }
@@ -179,7 +282,7 @@ mod tests {
     use std::collections::HashSet;
 
     fn all_sample_commands() -> Vec<CoreCommand> {
-        vec![
+        let mut commands = vec![
             CoreCommand::EnableTranslation,
             CoreCommand::DisableTranslation,
             CoreCommand::EnableTranscriptionSend(TranscriptionOn::plain()),
@@ -204,6 +307,19 @@ mod tests {
                 source: Source::Mic,
                 generation: crate::protocol::input::RealtimeGeneration::Unstamped,
             }),
+            CoreCommand::DisableTalkAi,
+            CoreCommand::SetVoiceSettings(VoiceSettingsChange::from_value(&json!({ "routing": "managed" }))),
+            CoreCommand::SetSelectedMicDeviceId(Some(DeviceIdInput("mic-1".into()))),
+            CoreCommand::SetSelectedMicDevice(Some(DeviceNameInput("Mic 1".into()))),
+            CoreCommand::SendMessageBox(SendMessageBoxRequest::Text {
+                id: json!("msg-1"),
+                message: "hello".into(),
+                voice_generation: None,
+                saved_phrase: None,
+            }),
+            CoreCommand::RunVirtualMicTest(VirtualMicTestRequest {
+                playback: Some("VB-Cable".into()),
+            }),
             CoreCommand::StopVoice,
             CoreCommand::DisableTts,
             CoreCommand::MuteVoice,
@@ -214,11 +330,20 @@ mod tests {
             CoreCommand::StopVoiceAudition,
             CoreCommand::StopSavedPhrasesRecording,
             CoreCommand::GetVoiceStatus,
+            CoreCommand::GetVoiceAuditionState,
             CoreCommand::GetVoiceRoute,
             CoreCommand::GetDirectVoiceSources,
             CoreCommand::GetDirectVoiceState,
             CoreCommand::GetRealtimeAsrState,
-        ]
+            CoreCommand::GetFeatureReadiness,
+            CoreCommand::GetRecorderLevel,
+            CoreCommand::GetVirtualMicStatus,
+        ];
+        for switch in CoreSwitch::ALL {
+            commands.push(CoreCommand::SetSwitch { switch, enabled: true });
+            commands.push(CoreCommand::SetSwitch { switch, enabled: false });
+        }
+        commands
     }
 
     #[test]

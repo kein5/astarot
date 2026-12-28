@@ -332,6 +332,9 @@ pub struct Hooks {
     /// One line, before the link hears the change it carries. Called while the core holds the
     /// order of its lines: the next line waits until this returns.
     pub line: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// One structured [`UiLine`], before the link hears the change it carries. Preferred over
+    /// [`Hooks::line`] for in-process callers so they never re-parse JSON lines.
+    pub ui_line: Option<Arc<dyn Fn(&UiLine) + Send + Sync>>,
     /// The run's end, after its last line and after the link has heard it
     /// ([`CoreLink::exit_code`] is known). The core's stop is not over until this returns, so a
     /// wait for it from here ([`CoreLink::shutdown`]) only runs out.
@@ -854,16 +857,19 @@ impl CoreLink {
     /// own start-up leaves them.
     pub fn start(mut options: Options, hooks: Hooks) -> Arc<Self> {
         let shared = Arc::new(Shared::new(options.first_generation));
+        let Hooks { line, ui_line, exit } = hooks;
         let observed = Arc::clone(&shared);
         let earlier = options.ui_observer.take();
         options.ui_observer = Some(Arc::new(move |change: &UiChange| {
             if let Some(earlier) = &earlier {
                 earlier(change);
             }
+            if let (Some(ui_line), Some(line)) = (&ui_line, &change.line) {
+                ui_line(line);
+            }
             observed.observe(change);
         }));
         let ended = Arc::clone(&shared);
-        let Hooks { line, exit } = hooks;
         let sink = Sink {
             line: Arc::new(move |raw| {
                 if let Some(line) = &line {

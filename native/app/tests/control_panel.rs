@@ -1111,7 +1111,7 @@ fn saved_phrase_hotkey_does_not_send_stale_text_while_edit_is_pending_or_failed(
             }
             passed.pass(&ep);
         })),
-        exit: None,
+        ..Hooks::default()
     };
     let link = CoreLink::start(options, hooks);
     assert!(link.backend().wait_ready(Duration::from_secs(60)));
@@ -1329,7 +1329,7 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
                 kept_messages.lock().unwrap().push(msg.to_owned());
             }
         })),
-        exit: None,
+        ..Hooks::default()
     };
     let link = CoreLink::start(options, hooks);
     assert!(link.backend().wait_ready(Duration::from_secs(60)));
@@ -1495,7 +1495,7 @@ fn losing_focus_before_poll_cancels_record_after_save() {
             }
             passed.pass(&ep);
         })),
-        exit: None,
+        ..Hooks::default()
     };
     let link = CoreLink::start(options, hooks);
     assert!(link.backend().wait_ready(Duration::from_secs(60)));

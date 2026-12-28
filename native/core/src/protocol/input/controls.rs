@@ -95,7 +95,7 @@ impl FromRequest for Option<ObsNumericInput> {
 
 /// `/set/data/selected_{mic,speaker}_device`: a device display name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeviceNameInput(pub String);
+pub struct DeviceNameInput(pub String);
 
 impl FromRequest for Option<DeviceNameInput> {
     fn from_request(data: &Value) -> Self {
@@ -105,7 +105,7 @@ impl FromRequest for Option<DeviceNameInput> {
 
 /// `/set/data/selected_{mic,speaker}_device_id`: a non-empty device identifier.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeviceIdInput(pub String);
+pub struct DeviceIdInput(pub String);
 
 impl FromRequest for Option<DeviceIdInput> {
     fn from_request(data: &Value) -> Self {

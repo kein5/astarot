@@ -348,7 +348,7 @@ impl Transcription {
     /// piece of audio in the last half second ([`Recorder::level`]). `None` while it does not
     /// recognise (off, the volume meter alone, or realtime captions in its place), and while it is
     /// being changed: a start or a stop can wait seconds for an engine, and the screens do not.
-    fn recorder_level(&self, source: Source) -> Option<u32> {
+    pub(crate) fn recorder_level(&self, source: Source) -> Option<u32> {
         let legacy = match self.legacy[index(source)].try_lock() {
             Ok(legacy) => legacy,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -1166,7 +1166,7 @@ impl Core {
     }
 
     /// `setEnableCheck*Threshold`.
-    fn set_enable_check(self: &Arc<Self>, source: Source) -> Reply {
+    pub(crate) fn set_enable_check(self: &Arc<Self>, source: Source) -> Reply {
         self.audio_devices().refresh();
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
@@ -1181,7 +1181,7 @@ impl Core {
     }
 
     /// `setDisableCheck*Threshold`.
-    fn set_disable_check(self: &Arc<Self>, source: Source) -> Reply {
+    pub(crate) fn set_disable_check(self: &Arc<Self>, source: Source) -> Reply {
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
         guard.advance();

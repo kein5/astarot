@@ -206,7 +206,7 @@ impl Adapters {
 
     /// Turning sending off also ends the typing indicator, under the typing lock. That it was on is
     /// remembered: the desktop is where it is turned on for the first time.
-    fn set_send_message_to_vrc(&self, on: bool) -> Reply {
+    pub(crate) fn set_send_message_to_vrc(&self, on: bool) -> Reply {
         let mut active = self.typing.lock().unwrap();
         let was_on = self.config.read(keys::SEND_MESSAGE_TO_VRC);
         if (on || was_on) && !self.config.read(keys::SEND_MESSAGE_TO_VRC_CONFIRMED) {

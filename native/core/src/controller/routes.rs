@@ -11,7 +11,7 @@ use super::settings::{
 use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
 use crate::errors::UiErrorCode;
-use crate::dispatch::{CommandHooks, CoreCommand, Routes};
+use crate::dispatch::{CommandHooks, CoreCommand, CoreSwitch, Routes};
 use crate::protocol::Reply;
 use crate::protocol::input::settings_objects::{
     AvatarParametersChange, ComputeDeviceChoice, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
@@ -677,6 +677,14 @@ impl Core {
                     start.generation = generation;
                 }
             }
+            CoreCommand::SendMessageBox(
+                crate::protocol::input::SendMessageBoxRequest::Text { voice_generation, .. }
+                | crate::protocol::input::SendMessageBoxRequest::AvatarPhrase { voice_generation, .. },
+            ) => {
+                if let Some(generation) = self.voice_bus_generation() {
+                    *voice_generation = Some(generation);
+                }
+            }
             _ => {}
         }
     }
@@ -697,6 +705,22 @@ impl Core {
             CoreCommand::EnableTts(on) => self.enable_tts_command(*on),
             CoreCommand::StartDirectVoice(start) => self.start_direct_voice_command(start.clone()),
             CoreCommand::StartRealtimeAsr(start) => self.start_realtime(Some(*start)),
+            CoreCommand::DisableTalkAi => {
+                self.stop_talk_ai();
+                ok(self.talk_ai_status())
+            }
+            CoreCommand::SetSwitch { switch, enabled } => self.execute_switch(*switch, *enabled),
+            CoreCommand::SetVoiceSettings(change) => self.set_voice_settings_command(change.clone()),
+            CoreCommand::SetSelectedMicDeviceId(id) => {
+                self.audio_devices().set_device_by_id(Source::Mic, id.clone())
+            }
+            CoreCommand::SetSelectedMicDevice(name) => {
+                self.audio_devices().set_device_by_name(Source::Mic, name.clone())
+            }
+            CoreCommand::SendMessageBox(request) => self.send_message_box(request.clone()),
+            CoreCommand::RunVirtualMicTest(request) => {
+                self.audio_devices().virtual_mic_test(request.clone())
+            }
             CoreCommand::StopVoice => self.stop_voice_command(),
             CoreCommand::DisableTts => self.disable_tts_command(),
             CoreCommand::MuteVoice => self.mute_voice_command(),
@@ -707,10 +731,48 @@ impl Core {
             CoreCommand::StopVoiceAudition => self.stop_voice_audition_command(),
             CoreCommand::StopSavedPhrasesRecording => self.stop_saved_phrases_recording(),
             CoreCommand::GetVoiceStatus => self.voice_status_reply(),
+            CoreCommand::GetVoiceAuditionState => self.voice_audition_state_reply(),
             CoreCommand::GetVoiceRoute => self.voice_route_reply(),
             CoreCommand::GetDirectVoiceSources => self.direct_voice_sources_reply(),
             CoreCommand::GetDirectVoiceState => self.direct_voice_state_reply(),
             CoreCommand::GetRealtimeAsrState => ok(self.realtime_state()),
+            CoreCommand::GetFeatureReadiness => ok(self.feature_readiness()),
+            CoreCommand::GetRecorderLevel => {
+                let area = &self.transcription;
+                ok(json!({
+                    "mic": area.recorder_level(Source::Mic),
+                    "speaker": area.recorder_level(Source::Speaker),
+                }))
+            }
+            CoreCommand::GetVirtualMicStatus => ok(self.audio_devices().virtual_mic_status()),
+        }
+    }
+
+    fn execute_switch(self: &Arc<Self>, switch: CoreSwitch, enabled: bool) -> Reply {
+        use astarot_audio_routing::selection::Source;
+        match switch {
+            CoreSwitch::AutoMicSelect => self.audio_devices().set_auto(Source::Mic, enabled),
+            CoreSwitch::SendMessageToVrc => match self.adapters() {
+                Some(adapters) => adapters.set_send_message_to_vrc(enabled),
+                None => Reply::status(500, "Internal error"),
+            },
+            CoreSwitch::OverlayDesktop => {
+                super::settings::set_switch(self, keys::OVERLAY_DESKTOP, enabled)
+            }
+            CoreSwitch::CheckMicThreshold => {
+                if enabled {
+                    self.set_enable_check(Source::Mic)
+                } else {
+                    self.set_disable_check(Source::Mic)
+                }
+            }
+            CoreSwitch::CheckSpeakerThreshold => {
+                if enabled {
+                    self.set_enable_check(Source::Speaker)
+                } else {
+                    self.set_disable_check(Source::Speaker)
+                }
+            }
         }
     }
 

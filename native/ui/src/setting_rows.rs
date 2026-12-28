@@ -25,6 +25,7 @@ use segal_cpui::{
 };
 use serde_json::Value;
 
+use astarot_core::dispatch::CoreCommand;
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
 use crate::settings_frame::PageUi;
 
@@ -80,13 +81,41 @@ impl Destination {
     }
 }
 
+enum QueuedWrite {
+    Wire { endpoint: String, data: Option<Value> },
+    Command { command: CoreCommand, draft: Option<Value> },
+}
+
+impl QueuedWrite {
+    fn endpoint(&self) -> &str {
+        match self {
+            Self::Wire { endpoint, .. } => endpoint,
+            Self::Command { command, .. } => command.endpoint(),
+        }
+    }
+
+    fn draft(&self) -> Option<&Value> {
+        match self {
+            Self::Wire { data, .. } => data.as_ref(),
+            Self::Command { draft, .. } => draft.as_ref(),
+        }
+    }
+}
+
+fn command_draft(command: &CoreCommand) -> Option<Value> {
+    match command {
+        CoreCommand::SetVoiceSettings(Some(change)) => Some(change.to_value()),
+        _ => None,
+    }
+}
+
 struct Pending {
     slot: RequestSlot,
     since: Instant,
     expired: bool,
     endpoint: String,
     draft: Option<Value>,
-    next: Option<(String, Option<Value>)>,
+    next: Option<QueuedWrite>,
 }
 
 impl Pending {
@@ -103,7 +132,7 @@ impl Pending {
     }
 
     fn switch(&self) -> Option<bool> {
-        let endpoint = self.next.as_ref().map_or(self.endpoint.as_str(), |(name, _)| name);
+        let endpoint = self.next.as_ref().map_or(self.endpoint.as_str(), QueuedWrite::endpoint);
         if endpoint.starts_with("/set/enable/") { Some(true) }
         else if endpoint.starts_with("/set/disable/") { Some(false) }
         else { None }
@@ -151,12 +180,21 @@ impl Writes {
             self.refusals.remove(id);
             self.codes.remove(id);
             if let Some(reply) = reply {
-                if let Some((endpoint, data)) = request.next.take()
+                if let Some(queued) = request.next.take()
                     && link.is_ready()
                 {
-                    *request = Pending::new(&endpoint);
-                    request.slot.send(link, &endpoint, data.as_ref());
-                    request.draft = data;
+                    match queued {
+                        QueuedWrite::Wire { endpoint, data } => {
+                            *request = Pending::new(&endpoint);
+                            request.slot.send(link, &endpoint, data.as_ref());
+                            request.draft = data;
+                        }
+                        QueuedWrite::Command { command, draft } => {
+                            *request = Pending::new(command.endpoint());
+                            request.slot.send_command(link, command);
+                            request.draft = draft;
+                        }
+                    }
                     return true;
                 }
                 if let Err(error) = &reply.outcome {
@@ -175,6 +213,52 @@ impl Writes {
     }
 
     /// Never replay an action or a credential. Ordinary edits are serialized per row.
+    pub fn send_command(&mut self, link: &CoreLink, id: &'static str, mut command: CoreCommand) -> bool {
+        if !link.is_ready() {
+            self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
+            return false;
+        }
+        let endpoint = command.endpoint();
+        if self.is_pending(id) {
+            if !endpoint.starts_with("/set/") || endpoint.contains("auth_key") {
+                return false;
+            }
+            if let Some(request) = self.pending.get_mut(id) {
+                if let CoreCommand::SetVoiceSettings(Some(ref mut patch)) = command {
+                    match &request.next {
+                        Some(QueuedWrite::Command {
+                            command: CoreCommand::SetVoiceSettings(Some(previous)),
+                            ..
+                        }) => patch.fill_missing_from(previous),
+                        Some(QueuedWrite::Wire {
+                            endpoint,
+                            data: Some(previous),
+                        }) if endpoint == "/set/data/voice_settings" => {
+                            if let Some(previous) =
+                                astarot_core::protocol::input::VoiceSettingsChange::from_value(previous)
+                            {
+                                patch.fill_missing_from(&previous);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let draft = command_draft(&command);
+                request.next = Some(QueuedWrite::Command { command, draft });
+            }
+            return true;
+        }
+        self.clear_refusal(id);
+        self.take_ended(id);
+        let mut request = Pending::new(endpoint);
+        let draft = command_draft(&command);
+        request.slot.send_command(link, command);
+        request.draft = draft;
+        self.pending.insert(id, request);
+        true
+    }
+
+    /// Never replay an action or a credential. Ordinary edits are serialized per row.
     pub fn send(&mut self, link: &CoreLink, id: &'static str, endpoint: &str, data: Option<&Value>) -> bool {
         if !link.is_ready() {
             self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
@@ -185,12 +269,18 @@ impl Writes {
             if let Some(request) = self.pending.get_mut(id) {
                 let mut next = data.cloned();
                 if endpoint == "/set/data/voice_settings"
-                    && let Some((_, Some(Value::Object(previous)))) = &request.next
                     && let Some(Value::Object(patch)) = &mut next
                 {
-                    for (key, value) in previous { patch.entry(key).or_insert_with(|| value.clone()); }
+                    let previous = match &request.next {
+                        Some(QueuedWrite::Wire { data: Some(Value::Object(prev)), .. }) => Some(prev.clone()),
+                        Some(QueuedWrite::Command { draft: Some(Value::Object(prev)), .. }) => Some(prev.clone()),
+                        _ => None,
+                    };
+                    if let Some(previous) = previous {
+                        for (key, value) in previous { patch.entry(key).or_insert(value); }
+                    }
                 }
-                request.next = Some((endpoint.to_owned(), next));
+                request.next = Some(QueuedWrite::Wire { endpoint: endpoint.to_owned(), data: next });
             }
             return true;
         }
@@ -210,12 +300,12 @@ impl Writes {
 
     pub(crate) fn latest(&self, id: &str) -> Option<&Value> {
         let request = self.pending.get(id).filter(|p| !p.expired)?;
-        request.next.as_ref().and_then(|(_, value)| value.as_ref()).or(request.draft.as_ref())
+        request.next.as_ref().and_then(QueuedWrite::draft).or(request.draft.as_ref())
     }
 
     pub(crate) fn apply_patch(&self, id: &str, saved: &mut Value) {
         if let Some(request) = self.pending.get(id).filter(|p| !p.expired) {
-            for patch in [request.draft.as_ref(), request.next.as_ref().and_then(|(_, data)| data.as_ref())].into_iter().flatten() {
+            for patch in [request.draft.as_ref(), request.next.as_ref().and_then(QueuedWrite::draft)].into_iter().flatten() {
                 if let (Some(settings), Some(fields)) = (saved.as_object_mut(), patch.as_object()) {
                     settings.extend(fields.clone());
                 }
@@ -1547,8 +1637,16 @@ mod tests {
     fn a_save_expires_once_at_five_seconds_and_keeps_the_latest_switch_position() {
         let mut save = Pending::new("/set/enable/example");
         assert_eq!(save.switch(), Some(true));
-        save.next = Some(("/set/disable/example".into(), None));
+        save.next = Some(QueuedWrite::Wire { endpoint: "/set/disable/example".into(), data: None });
         assert_eq!(save.switch(), Some(false));
+        save.next = Some(QueuedWrite::Command {
+            command: CoreCommand::SetSwitch {
+                switch: astarot_core::dispatch::CoreSwitch::OverlayDesktop,
+                enabled: true,
+            },
+            draft: None,
+        });
+        assert_eq!(save.switch(), Some(true));
         assert!(!save.expire(save.since + Duration::from_millis(4999)));
         assert!(save.expire(save.since + Duration::from_secs(5)));
         assert!(!save.expire(save.since + Duration::from_secs(6)));

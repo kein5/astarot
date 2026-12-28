@@ -1,14 +1,13 @@
 //! Speech playback and output mute. Neither operation changes the input switches.
+use astarot_core::dispatch::CoreCommand;
 use super::{CoreError, CoreLink, RequestSlot};
 use crate::setting_rows::Writes;
 use serde_json::Value;
 
-const STOP: &str = "/run/stop_voice";
-
 impl CoreLink {
     /// The microphone stop path needs no reply. Call outside the realtime state lock.
     pub(crate) fn stop_speech(&self) {
-        self.send(STOP, None);
+        self.send_command(CoreCommand::StopVoice);
     }
 }
 
@@ -19,15 +18,15 @@ pub enum OutputMute {
 }
 
 impl OutputMute {
-    fn endpoint(self) -> &'static str {
+    fn command(self) -> CoreCommand {
         match self {
-            Self::Mute => "/run/mute_voice",
-            Self::Resume => "/run/resume_voice",
+            Self::Mute => CoreCommand::MuteVoice,
+            Self::Resume => CoreCommand::ResumeVoice,
         }
     }
 
     pub(crate) fn write(self, link: &CoreLink, writes: &mut Writes, row: &'static str) {
-        writes.send(link, row, self.endpoint(), None);
+        writes.send_command(link, row, self.command());
     }
 }
 
@@ -36,7 +35,7 @@ pub(crate) struct SpeechStop(RequestSlot);
 
 impl SpeechStop {
     pub fn send(&mut self, link: &CoreLink) {
-        self.0.send(link, STOP, None);
+        self.0.send_command(link, CoreCommand::StopVoice);
     }
 
     pub fn poll(&mut self, link: &CoreLink) -> Option<Result<SpeechStatus, CoreError>> {
@@ -49,7 +48,7 @@ pub(crate) struct MuteRequest(RequestSlot);
 
 impl MuteRequest {
     pub fn send(&mut self, link: &CoreLink, action: OutputMute) {
-        self.0.send(link, action.endpoint(), None);
+        self.0.send_command(link, action.command());
     }
 
     pub fn poll(&mut self, link: &CoreLink) -> Option<Result<VoiceRoute, CoreError>> {
