@@ -1,5 +1,5 @@
 //! What the overlay engine asks of SteamVR. [`crate::openvr`] is the real one; tests use
-//! [`fake::FakeVr`].
+//! `fake::FakeVr` (enabled with the `test-support` feature).
 
 use crate::math::{Mat34, Mat4, Vec3};
 
@@ -172,6 +172,7 @@ pub trait Session: Send {
 /// A stand-in SteamVR for tests: records what is asked and lets a test choose what runs, where
 /// the devices are and what the controllers press. Laser tests are answered from where the
 /// overlays were placed, as SteamVR would.
+#[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use super::*;
     use crate::math;

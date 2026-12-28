@@ -2585,7 +2585,8 @@ fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
 }
 
 fn sha(data: &[u8]) -> String {
-    astarot_voice_conversion::runtime::sha256_hex(data)
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A small runtime of the same shape as the pinned one, served by the fake transport.

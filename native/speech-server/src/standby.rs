@@ -55,7 +55,7 @@ impl LowLatencyStandby {
         LowLatencyStandby::with_interval(port, Duration::from_millis(100))
     }
 
-    pub fn with_interval(port: u16, interval: Duration) -> LowLatencyStandby {
+    fn with_interval(port: u16, interval: Duration) -> LowLatencyStandby {
         let health = Health { state: "warming", completed: 0, error_code: None };
         let shared = Shared { health, token: None, thread: None, started: false, finished: false, written: false, unreported: None };
         LowLatencyStandby {

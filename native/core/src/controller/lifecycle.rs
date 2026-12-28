@@ -253,31 +253,7 @@ impl Core {
         // Safe mode's limit needs the memories' sizes: read now, off this thread, so that they
         // are known before a switch can be pressed or safe mode is turned on (#1971).
         self.start_reading_machine();
-        if self.services().translation.retire_legacy_weights {
-            self.retire_legacy_translation_weights();
-        }
         self.start_speech_servers_at_launch();
-    }
-
-    /// Removes the Python backend's CTranslate2 weights, after start-up and off the request
-    /// threads (they can be several GB). Fixed log lines only.
-    fn retire_legacy_translation_weights(&self) {
-        let data_dir = self.config().environment().data_dir.clone();
-        if super::legacy_weights::present(&data_dir).is_empty() {
-            return;
-        }
-        let log = std::sync::Arc::clone(self.log());
-        std::thread::Builder::new()
-            .name("retire_legacy_weights".into())
-            .spawn(move || {
-                let removed = super::legacy_weights::remove(&data_dir);
-                log.step(if removed.failed == 0 {
-                    "Removed the CTranslate2 weights of the Python backend"
-                } else {
-                    "Some CTranslate2 weights of the Python backend could not be removed"
-                }, None);
-            })
-            .ok();
     }
 
     /// What Python's start-up does for a recognition engine whose check failed

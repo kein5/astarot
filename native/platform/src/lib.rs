@@ -1,7 +1,7 @@
 //! OS integration boundaries for the CPUI ASTAROT desktop application.
 //!
 //! Each OS-specific capability (system tray, global hotkeys, native dialogs, automatic updates,
-//! accessibility preferences, screen sharing, and the window work of a custom title bar) is
+//! accessibility preferences, and the window work of a custom title bar) is
 //! defined behind a trait so UI code stays testable and platform-agnostic. The crate holds
 //! the traits, no-op implementations ([`noop`]) for tests and for an OS without the capability, and
 //! the parts that need no window of the app: the Linux tray ([`tray_sni`]), the hotkeys of X11 and
@@ -20,7 +20,6 @@ pub mod noop;
 pub mod opener;
 #[cfg(target_os = "linux")]
 pub mod portal;
-pub mod screen_share;
 pub mod tray;
 pub mod tray_sni;
 pub mod updater;
@@ -40,11 +39,9 @@ pub use hotkey::{
     HotkeyThread,
 };
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
-pub use opener::{OpenUrlError, RecordingUrlOpener, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};
-pub use screen_share::{
-    NoopScreenShare, ScreenShareEnded, ScreenShareEndedHandler, ScreenShareError, ScreenShareReply,
-    ScreenShareService, ScreenShareStarted, ScreenShareSupport,
-};
+#[cfg(any(test, feature = "test-support"))]
+pub use opener::RecordingUrlOpener;
+pub use opener::{OpenUrlError, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};
 pub use tray::{
     MAX_TRAY_PLUGIN_ACTIONS, TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayMic, TrayOutcome,
     TrayPicture, TrayPictures, TrayPluginAction, TrayRun, TrayService, TrayState, TrayVoice, TrayWorkflow,
@@ -67,9 +64,6 @@ pub struct Platform {
     pub urls: Arc<dyn UrlOpener>,
     /// Window work for a title bar the app draws itself; a no-op until the host sets one.
     pub chrome: Arc<dyn WindowChrome>,
-    /// Sharing one window with the app through the desktop's dialog (Wayland). Not supported
-    /// anywhere until its portal is implemented.
-    pub screen_share: Arc<dyn ScreenShareService>,
     /// What the OS side asks of the running app (a second launch, the tray, a hotkey), for the
     /// UI thread to carry out.
     pub commands: Arc<AppCommands>,
@@ -87,7 +81,6 @@ impl Platform {
             accessibility: Arc::new(OsAccessibility),
             urls: Arc::new(system_url_opener()),
             chrome: Arc::new(NoopWindowChrome),
-            screen_share: Arc::new(NoopScreenShare),
             commands: Arc::new(AppCommands::new()),
         }
     }
@@ -101,9 +94,8 @@ impl Platform {
             updater: Arc::new(NoopUpdater::new(current_version)),
             accessibility: Arc::new(StaticAccessibility::new(reduced_motion)),
             // Opens nothing: a headless run must not start a browser.
-            urls: Arc::new(RecordingUrlOpener::default()),
+            urls: Arc::new(ScopedUrlOpener::new(UrlScope::app(), |_url: &str| Ok(()))),
             chrome: Arc::new(NoopWindowChrome),
-            screen_share: Arc::new(NoopScreenShare),
             commands: Arc::new(AppCommands::new()),
         }
     }
@@ -191,7 +183,6 @@ mod tests {
         assert!(!platform.tray.is_available());
         assert!(!platform.hotkeys.is_supported());
         assert!(!platform.updater.can_self_update());
-        assert!(!platform.screen_share.support().supported);
         // Links are checked against the app's scope, and none reaches a browser.
         assert_eq!(platform.urls.open("https://example.com/"), Err(OpenUrlError::NotAllowed));
         assert_eq!(platform.urls.open("https://github.com/kein5/astarot"), Ok(()));

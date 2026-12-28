@@ -6,6 +6,7 @@
 //! v0.8.0) and are matched the same way (`glob::Pattern::matches`, denials first). Only `https`
 //! links pass; nothing here starts a program, opens a file or follows another scheme.
 
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 
 /// The lists, kept as data so that they can be compared with the Tauri shell's.
@@ -161,18 +162,21 @@ fn launch_in_browser(_url: &str) -> Result<(), OpenUrlError> {
 
 /// Opens nothing and remembers what it was asked, for headless runs and tests. It checks the
 /// app's scope as the real opener does, so a test sees the same refusals.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug)]
 pub struct RecordingUrlOpener {
     scope: UrlScope,
     opened: Mutex<Vec<String>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Default for RecordingUrlOpener {
     fn default() -> Self {
         Self { scope: UrlScope::app(), opened: Mutex::new(Vec::new()) }
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl RecordingUrlOpener {
     /// The links that passed the scope, in order.
     pub fn opened(&self) -> Vec<String> {
@@ -180,6 +184,7 @@ impl RecordingUrlOpener {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl UrlOpener for RecordingUrlOpener {
     fn open(&self, url: &str) -> Result<(), OpenUrlError> {
         if !self.scope.allows(url) {

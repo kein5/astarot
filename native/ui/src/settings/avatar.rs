@@ -276,76 +276,10 @@ impl Avatar {
     }
 }
 
-#[test]
-fn only_a_ready_direct_session_owns_a_window() {
-    let mut view = Snapshot {
-        session_id: Some(7),
-        mode: Some(Mode::Direct),
-        phase: Phase::Ready,
-        ..Default::default()
-    };
-    assert_eq!(direct(&view), Some(7));
-    view.mode = Some(Mode::Proxy);
-    assert_eq!(direct(&view), None);
-    view.mode = Some(Mode::Direct);
-    view.phase = Phase::Stopping;
-    assert_eq!(direct(&view), None);
-}
-
 fn current_cue(push: &crate::core_link::Push, id: u64) -> bool {
     push.status == 200
         && push.endpoint == "/run/talk_ai_avatar"
         && push.result["session_id"].as_u64() == Some(id)
-}
-
-#[test]
-fn a_previous_session_and_other_notifications_cannot_move_the_face() {
-    let mut cue = crate::core_link::Push {
-        seq: 1,
-        status: 200,
-        endpoint: "/run/talk_ai_avatar".into(),
-        result: json!({"session_id":9}),
-    };
-    assert!(current_cue(&cue, 9));
-    assert!(!current_cue(&cue, 10));
-    cue.endpoint = "/run/talk_ai_status".into();
-    assert!(!current_cue(&cue, 9));
-}
-
-#[test]
-fn saturation_never_drops_a_stop_even_when_another_answer_follows() {
-    let mut pending = Pending::default();
-    for _ in 0..32 {
-        pending.push(json!({"state":"speaking"}));
-    }
-    pending.push(json!({"state":"listening"}));
-    assert_eq!(pending.0.len(), 1);
-    for _ in 0..64 {
-        pending.push(json!({"state":"speaking"}));
-    }
-    assert_eq!(pending.0.len(), 32);
-    assert_eq!(pending.0[0]["state"], "listening");
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn leaving_waits_for_an_already_retired_renderer() {
-    let mut avatar = Avatar::default();
-    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
-    // Keep stdin open to simulate a writer stuck in the pipe until the deadline.
-    let _open = child.stdin.take().unwrap();
-    let worker = Worker {
-        child,
-        pending: Default::default(),
-        wake: None,
-    };
-    let pid = worker.child.id();
-    avatar.worker = Some(worker);
-    assert!(!avatar.ready_to_replace());
-    assert!(!avatar.ready_to_replace());
-    assert!(avatar.running() && avatar.worker.is_none());
-    drop(avatar);
-    assert!(!Path::new(&format!("/proc/{pid}")).exists());
 }
 
 #[derive(Clone, Copy)]
@@ -436,69 +370,140 @@ fn physical_origin(screens: &[(Rect, f32)], target: Rect, scale: f32) -> (f32, f
     (target.x * scale, target.y * scale)
 }
 
-#[test]
-fn mixed_dpi_preserves_the_screen_origin_and_scales_local_insets() {
-    let main = Rect::new(0., 0., 1920., 1080.);
-    for (x, scale, expected) in [
-        (1920., 1.5, 1920.),
-        (1920., 2., 1920.),
-        (-1280., 2., -2560.),
-    ] {
-        let other = Rect::new(x, 160., 1280., 720.);
-        let origin = physical_origin(&[(main, 1.), (other, scale)], other, scale);
-        let a = Areas::from_origin(other, Rect::new(x + 8., 180., 1272., 700.), scale, origin);
-        assert_eq!(a.output, [x as i32, 160]);
-        assert_eq!(
-            a.physical,
-            [
-                expected + 8. * scale,
-                160. + 20. * scale,
-                1272. * scale,
-                700. * scale
-            ]
-        );
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn switching_windows_preserves_only_the_current_sessions_state_and_feeling() {
-    let mut avatar = Avatar::default();
-    for (seq, state) in [(1, "thinking"), (2, "speaking")] {
-        let push = crate::core_link::Push {
+    #[test]
+    fn only_a_ready_direct_session_owns_a_window() {
+        let mut view = Snapshot {
+            session_id: Some(7),
+            mode: Some(Mode::Direct),
+            phase: Phase::Ready,
+            ..Default::default()
+        };
+        assert_eq!(direct(&view), Some(7));
+        view.mode = Some(Mode::Proxy);
+        assert_eq!(direct(&view), None);
+        view.mode = Some(Mode::Direct);
+        view.phase = Phase::Stopping;
+        assert_eq!(direct(&view), None);
+    }
+
+    #[test]
+    fn a_previous_session_and_other_notifications_cannot_move_the_face() {
+        let mut cue = crate::core_link::Push {
+            seq: 1,
+            status: 200,
+            endpoint: "/run/talk_ai_avatar".into(),
+            result: json!({"session_id":9}),
+        };
+        assert!(current_cue(&cue, 9));
+        assert!(!current_cue(&cue, 10));
+        cue.endpoint = "/run/talk_ai_status".into();
+        assert!(!current_cue(&cue, 9));
+    }
+
+    #[test]
+    fn saturation_never_drops_a_stop_even_when_another_answer_follows() {
+        let mut pending = Pending::default();
+        for _ in 0..32 {
+            pending.push(json!({"state":"speaking"}));
+        }
+        pending.push(json!({"state":"listening"}));
+        assert_eq!(pending.0.len(), 1);
+        for _ in 0..64 {
+            pending.push(json!({"state":"speaking"}));
+        }
+        assert_eq!(pending.0.len(), 32);
+        assert_eq!(pending.0[0]["state"], "listening");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn leaving_waits_for_an_already_retired_renderer() {
+        let mut avatar = Avatar::default();
+        let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        // Keep stdin open to simulate a writer stuck in the pipe until the deadline.
+        let _open = child.stdin.take().unwrap();
+        let worker = Worker {
+            child,
+            pending: Default::default(),
+            wake: None,
+        };
+        let pid = worker.child.id();
+        avatar.worker = Some(worker);
+        assert!(!avatar.ready_to_replace());
+        assert!(!avatar.ready_to_replace());
+        assert!(avatar.running() && avatar.worker.is_none());
+        drop(avatar);
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    }
+
+    #[test]
+    fn mixed_dpi_preserves_the_screen_origin_and_scales_local_insets() {
+        let main = Rect::new(0., 0., 1920., 1080.);
+        for (x, scale, expected) in [
+            (1920., 1.5, 1920.),
+            (1920., 2., 1920.),
+            (-1280., 2., -2560.),
+        ] {
+            let other = Rect::new(x, 160., 1280., 720.);
+            let origin = physical_origin(&[(main, 1.), (other, scale)], other, scale);
+            let a = Areas::from_origin(other, Rect::new(x + 8., 180., 1272., 700.), scale, origin);
+            assert_eq!(a.output, [x as i32, 160]);
+            assert_eq!(
+                a.physical,
+                [
+                    expected + 8. * scale,
+                    160. + 20. * scale,
+                    1272. * scale,
+                    700. * scale
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn switching_windows_preserves_only_the_current_sessions_state_and_feeling() {
+        let mut avatar = Avatar::default();
+        for (seq, state) in [(1, "thinking"), (2, "speaking")] {
+            let push = crate::core_link::Push {
+                seq,
+                status: 200,
+                endpoint: "/run/talk_ai_avatar".into(),
+                result: json!({"session_id":7,"state":state,"emotion":"happy","tone":{"level":[1]}}),
+            };
+            avatar.collect(7, [push]);
+            assert_eq!(avatar.seq, seq);
+            let state_at_restart = avatar.resume(7, Instant::now()).unwrap();
+            assert_eq!(state_at_restart["state"], state);
+            assert_eq!(state_at_restart["emotion"], "happy");
+            assert!(state_at_restart["tone"].is_null());
+            assert!(avatar.resume(8, Instant::now()).is_none());
+        }
+        let listening = |seq| crate::core_link::Push {
             seq,
             status: 200,
             endpoint: "/run/talk_ai_avatar".into(),
-            result: json!({"session_id":7,"state":state,"emotion":"happy","tone":{"level":[1]}}),
+            result: json!({"session_id":7,"state":"listening","emotion":"happy","emotion_weight":1}),
         };
-        avatar.collect(7, [push]);
-        assert_eq!(avatar.seq, seq);
-        let state_at_restart = avatar.resume(7, Instant::now()).unwrap();
-        assert_eq!(state_at_restart["state"], state);
-        assert_eq!(state_at_restart["emotion"], "happy");
-        assert!(state_at_restart["tone"].is_null());
-        assert!(avatar.resume(8, Instant::now()).is_none());
-    }
-    let listening = |seq| crate::core_link::Push {
-        seq,
-        status: 200,
-        endpoint: "/run/talk_ai_avatar".into(),
-        result: json!({"session_id":7,"state":"listening","emotion":"happy","emotion_weight":1}),
-    };
-    avatar.collect(7, [listening(3)]);
-    let ended = avatar.speech_ended.unwrap();
-    avatar.collect(7, [listening(4)]);
-    let resumed = avatar.resume(7, ended + Duration::from_secs(6)).unwrap();
-    assert_eq!(resumed["elapsed_since_speech_ms"], 6000);
+        avatar.collect(7, [listening(3)]);
+        let ended = avatar.speech_ended.unwrap();
+        avatar.collect(7, [listening(4)]);
+        let resumed = avatar.resume(7, ended + Duration::from_secs(6)).unwrap();
+        assert_eq!(resumed["elapsed_since_speech_ms"], 6000);
 
-    let mut enabled = Avatar::default();
-    let mut snapshot = listening(5);
-    snapshot.result["elapsed_since_speech_ms"] = json!(6000);
-    let before = Instant::now();
-    enabled.collect(7, [snapshot, listening(6)]);
-    let resumed = enabled
-        .resume(7, Instant::now() + Duration::from_secs(1))
-        .unwrap();
-    assert!(resumed["elapsed_since_speech_ms"].as_u64().unwrap() >= 7000);
-    assert!(enabled.speech_ended.unwrap() >= before - Duration::from_secs(6));
-    assert!(resumed["tone"].is_null());
+        let mut enabled = Avatar::default();
+        let mut snapshot = listening(5);
+        snapshot.result["elapsed_since_speech_ms"] = json!(6000);
+        let before = Instant::now();
+        enabled.collect(7, [snapshot, listening(6)]);
+        let resumed = enabled
+            .resume(7, Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        assert!(resumed["elapsed_since_speech_ms"].as_u64().unwrap() >= 7000);
+        assert!(enabled.speech_ended.unwrap() >= before - Duration::from_secs(6));
+        assert!(resumed["tone"].is_null());
+    }
 }

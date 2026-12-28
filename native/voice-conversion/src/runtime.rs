@@ -772,11 +772,6 @@ pub fn version_of(runtime: &Runtime) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The SHA-256 of `data` as lowercase hex, as the pins are written.
-pub fn sha256_hex(data: &[u8]) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Whether an NVIDIA driver is there (only a file is looked for; the runtime answers for itself
 /// once installed).
 pub fn nvidia_driver() -> bool {
@@ -2614,7 +2609,5 @@ mod tests {
         let mut text = String::new();
         python_json(&value, &mut text);
         assert_eq!(text, r#"{"a": "q\" b\\ n\n r\r t\t bs\b ff\f c\u0001 us\u001f del\u007f ~ \u00e9 \u65e5 \ud83d\ude00", "b": [1, 2.5, null, true, false, -3], "c": {}, "d": []}"#);
-        // The pins' form of a digest: SHA-256 of "abc" (FIPS 180-2), 64 lowercase hex digits.
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

@@ -9,6 +9,9 @@ publish = false
 [lib]
 name = "astarot_platform"
 
+[features]
+test-support = []
+
 [dependencies]
 astarot-app-identity = { path = "../app-identity" }
 # Match the allowed URL patterns.

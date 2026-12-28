@@ -20,7 +20,7 @@
 //!
 //! The crates call the library's function tables by position. They declare each position with
 //! the name of its function ([`fn_table!`]), and their tests check every one against pyopenvr's
-//! tables ([`REFERENCE_FN_TABLES`]).
+//! tables (`REFERENCE_FN_TABLES`, enabled with the `test-support` feature).
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
@@ -95,6 +95,7 @@ impl FnTable {
 /// pyopenvr 2.12.1401's function tables, as JSON: for each interface version the crates call,
 /// the names of its functions in table order (`tables`). Written by
 /// `reference/dump_reference.py`; for the tests of the crates that call the tables.
+#[cfg(any(test, feature = "test-support"))]
 pub const REFERENCE_FN_TABLES: &str = include_str!("../tests/data/pyopenvr_fn_tables.json");
 
 /// Declares positions in an OpenVR function table, each with the name of the function there.
@@ -104,7 +105,7 @@ pub const REFERENCE_FN_TABLES: &str = include_str!("../tests/data/pyopenvr_fn_ta
 /// arguments and no error: #610 called `GetHiddenAreaMesh` (33) for `GetControllerState` (34),
 /// which took the controller's index for the address of its result and crashed the app. The
 /// macro makes a constant for each position and a [`FnTable`] that lists them all with their
-/// names, so that the tests can check every one against [`REFERENCE_FN_TABLES`].
+/// names, so that the tests can check every one against `REFERENCE_FN_TABLES`.
 ///
 /// ```
 /// astarot_openvr_client::fn_table! {

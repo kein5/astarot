@@ -18,6 +18,11 @@ use astarot_voice_conversion::runtime::{self, Asset, Library, Runtime, RuntimeSe
 use astarot_voice_conversion::Code;
 use common::{eventually, TIMEOUT};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 const LIBRARY: &str = "https://api.nuget.org/v3-flatcontainer/ort/1/ort.zip";
 const MEMBER: &str = "runtimes/linux-x64/native/libonnxruntime.so";
@@ -27,7 +32,7 @@ const NETWORK: &[u8] = b"the network";
 const ACTIVE: [&str; 5] = ["queued", "libraries", "assets", "verifying", "cancelling"];
 
 fn library(url: &str, archive: &[u8], members: &[(&str, &str)]) -> Library {
-    Library { url: url.into(), size: archive.len() as u64, sha256: runtime::sha256_hex(archive), members: members.iter().map(|(member, name)| (member.to_string(), name.to_string())).collect() }
+    Library { url: url.into(), size: archive.len() as u64, sha256: sha256_hex(archive), members: members.iter().map(|(member, name)| (member.to_string(), name.to_string())).collect() }
 }
 
 /// The archive of [`small`]'s libraries: ONNX Runtime's library and a file the setup leaves out.
@@ -44,7 +49,7 @@ fn small(served: &Served, id: &'static str, device: &'static str) -> Runtime {
     Runtime {
         id,
         name: "A runtime",
-        assets: vec![Asset { url: ASSET.into(), path: "rmvpe/rmvpe.onnx".into(), size: NETWORK.len() as u64, sha256: runtime::sha256_hex(NETWORK) }],
+        assets: vec![Asset { url: ASSET.into(), path: "rmvpe/rmvpe.onnx".into(), size: NETWORK.len() as u64, sha256: sha256_hex(NETWORK) }],
         license: "MIT",
         licenses: vec!["https://example.invalid/LICENSE".into()],
         notice: "rvc_cpu",

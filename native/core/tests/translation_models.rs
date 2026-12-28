@@ -19,7 +19,8 @@ use astarot_ops::downloads::{Downloads, Error, Options};
 const FILES: [(&str, &str); 4] = [("encoder.onnx", "a"), ("decoder.onnx", "b"), ("tokenizer.json", "c"), ("vocab.json", "d")];
 
 fn sha(data: &[u8]) -> String {
-    astarot_voice_conversion::runtime::sha256_hex(data)
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A manifest of the fake files, as `export.py` writes it.

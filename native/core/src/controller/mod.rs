@@ -23,7 +23,6 @@ pub mod resource_forecast;
 pub mod resource_usage;
 mod overlay;
 mod languages;
-pub mod legacy_weights;
 mod lifecycle;
 pub mod live;
 pub mod remote;
