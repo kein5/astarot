@@ -66,7 +66,7 @@ fn is_speaker_label(label: &str) -> bool {
 
 /// `/set/data/speaker_names`: `{"namespace": <session>, "names": {"A": "Mika", "B": ""}}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SpeakerNamesRequest {
+pub struct SpeakerNamesRequest {
     pub namespace: String,
     pub names: Vec<(String, String)>,
 }

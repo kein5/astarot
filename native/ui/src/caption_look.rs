@@ -23,6 +23,8 @@
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, Setting, keys};
+use astarot_core::dispatch::{CoreCommand, OverlayLogKind};
+use astarot_core::protocol::input::{FromRequest, LogWindow, OverlaySampleText};
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::vr as text;
 use astarot_i18n::{Key, tr};
@@ -30,7 +32,7 @@ use cpui::Ui;
 use segal_cpui::{SegalTheme, setting_group};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::setting_rows::{ButtonRow, ChoiceRow, SliderRow, Sliders, Writes, button_row, choice_row, slider_row};
 use crate::settings_frame::{PageUi, sections};
 
@@ -271,7 +273,11 @@ impl CaptionLook {
         }
         let sample = self.sample.as_mut()?;
         if now >= sample.next {
-            self.sample_request.send(link, &endpoint::run("send_text_overlay"), Some(&json!(sample_text(sample.turn))));
+            let sample_value = json!(sample_text(sample.turn));
+            self.sample_request.send_command(
+                link,
+                CoreCommand::SendTextOverlay(OverlaySampleText::from_request(&sample_value)),
+            );
             sample.turn = sample.turn.wrapping_add(1);
             sample.next = now + SAMPLE_EVERY;
         }
@@ -402,20 +408,36 @@ impl CaptionLook {
             ui.request_repaint();
         }
         let Some(link) = link else { return };
+        let log_kind = |log: Log| match log {
+            Log::Small => OverlayLogKind::Small,
+            Log::Large => OverlayLogKind::Large,
+        };
         if restore {
             // The defaults name every part: a reset is the whole look.
             for log in Log::ALL {
-                if writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&default_look(log))) {
-                    self.sent[log.index()] = Some(default_look(log));
+                let default = default_look(log);
+                let settings = Option::<LogWindow>::from_request(&default);
+                if writes.send_command(
+                    link,
+                    log.write_id(),
+                    CoreCommand::SetOverlayLogSettings { kind: log_kind(log), settings },
+                ) {
+                    self.sent[log.index()] = Some(default);
                 }
             }
             self.sliders.clear();
             ui.request_repaint();
-        } else if let Some((field, value)) = changed
-            && writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&change_of(field, value.clone())))
-        {
-            self.sent[log.index()] = Some(with_part(&look, field, value));
-            ui.request_repaint();
+        } else if let Some((field, value)) = changed {
+            let patch = change_of(field, value.clone());
+            let settings = Option::<LogWindow>::from_request(&patch);
+            if writes.send_command(
+                link,
+                log.write_id(),
+                CoreCommand::SetOverlayLogSettings { kind: log_kind(log), settings },
+            ) {
+                self.sent[log.index()] = Some(with_part(&look, field, value));
+                ui.request_repaint();
+            }
         }
     }
 }

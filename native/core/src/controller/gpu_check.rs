@@ -506,6 +506,19 @@ impl Core {
         }
         self.gpu_check.status()
     }
+
+    pub(crate) fn gpu_check_state_reply(&self) -> crate::protocol::Reply {
+        ok(self.gpu_check.status())
+    }
+
+    pub(crate) fn start_gpu_check_reply(self: &Arc<Self>) -> crate::protocol::Reply {
+        ok(brief(&self.start_gpu_check()))
+    }
+
+    pub(crate) fn stop_gpu_check_reply(&self) -> crate::protocol::Reply {
+        self.gpu_check.stop();
+        ok(brief(&self.gpu_check.status()))
+    }
 }
 
 /// `{state, run}`: what a start or a stop answers. The report comes only with the polled state,

@@ -787,7 +787,7 @@ impl AudioDevices {
     }
 
     /// A host change alone must not select a different manual microphone.
-    fn set_mic_host(&self, host: crate::protocol::input::controls::MicHostInput) -> Reply {
+    pub(crate) fn set_mic_host(&self, host: crate::protocol::input::controls::MicHostInput) -> Reply {
         use crate::protocol::input::controls::MicHostInput;
         let host = match host {
             MicHostInput::Name(host) => host,

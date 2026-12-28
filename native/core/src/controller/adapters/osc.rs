@@ -223,7 +223,7 @@ impl Adapters {
 
     /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell. With
     /// the check turned off (#1662), "unknown" without asking discovery or VRChat.
-    fn vrchat_presence(&self) -> Value {
+    pub(crate) fn vrchat_presence(&self) -> Value {
         if !self.config.read(keys::VRCHAT_PRESENCE_CHECK) {
             return json!("unknown");
         }
@@ -441,7 +441,7 @@ impl Adapters {
 
     // ---------------------------------------------------------------- mic mute sync
 
-    fn enable_mute_sync(self: &Arc<Self>) -> Reply {
+    pub(crate) fn enable_mute_sync(self: &Arc<Self>) -> Reply {
         let step = {
             let _control = self.osc_control.lock().unwrap();
             // Setting up receiving may wait on the network: ask before taking the mic lock.
@@ -468,7 +468,7 @@ impl Adapters {
         }
     }
 
-    fn disable_mute_sync(&self) -> Reply {
+    pub(crate) fn disable_mute_sync(&self) -> Reply {
         self.with_mute(|state| {
             if self.config.read(keys::VRC_MIC_MUTE_SYNC) {
                 let _ = self.config.write(keys::VRC_MIC_MUTE_SYNC, false);

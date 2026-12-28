@@ -38,9 +38,11 @@ use astarot_i18n::{Key, tr};
 use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService, UrlOpener};
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, progress, setting_group, status_readout};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::Text;
+use crate::core_link::CoreLink;
 use crate::setting_rows::{ChoiceRow, LeadSwitchRow, Writes, choice_row, switch_row_with_lead};
 use crate::settings_frame::{PageUi, sections};
 
@@ -831,7 +833,7 @@ impl UpdaterPage {
         }
 
         if let (Some(chosen), Some(link)) = (channel_chosen, link) {
-            self.writes.send(link, CHANNEL_SETTING, &endpoint::set_data("release_channel"), Some(&json!(chosen)));
+            self.writes.send_command(link, CHANNEL_SETTING, CoreCommand::SetReleaseChannel(Text(chosen)));
             ui.request_repaint();
         }
         if check {

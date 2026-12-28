@@ -22,6 +22,11 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{
+    CaptureRegionInput, FromRequest, OcrBubbleMinTextLengthInput, OcrMinConfidenceInput,
+    OcrPollIntervalMsInput, Text, Trimmed,
+};
 use astarot_i18n::keys::config_page::ocr as text;
 use astarot_i18n::keys::cpui::settings::ocr as own_text;
 use astarot_i18n::{Key, tr};
@@ -30,7 +35,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
     ChoiceRow, SliderRow, SliderSpec, Sliders, SwitchRow, TextRow, Texts, Writes, choice_row, example_placeholder, land, said_under, slider_field, slider_row, switch_row, text_row,
@@ -322,7 +327,7 @@ impl OcrPage {
         if self.readiness_read.is_pending() {
             self.again = true;
         } else {
-            self.readiness_read.send(link, &endpoint::get_data("ocr_readiness"), None);
+            self.readiness_read.send_command(link, CoreCommand::GetOcrReadiness);
         }
     }
 
@@ -349,7 +354,7 @@ impl OcrPage {
                 self.readiness = Some(answer);
             }
             if std::mem::take(&mut self.again) {
-                self.readiness_read.send(link, &endpoint::get_data("ocr_readiness"), None);
+                self.readiness_read.send_command(link, CoreCommand::GetOcrReadiness);
             }
         }
         if let Some(Ok(answer)) = self.capture_read.poll(link).map(|reply| reply.outcome) {
@@ -371,7 +376,7 @@ impl OcrPage {
         let due = self.capture_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= CAPTURE_EVERY);
         if due && !self.capture_read.is_pending() {
             self.capture_asked = Some(now);
-            self.capture_read.send(link, &endpoint::get_data("ocr_capture_status"), None);
+            self.capture_read.send_command(link, CoreCommand::GetOcrCaptureStatus);
         }
         let next = self.capture_asked.map_or(CAPTURE_EVERY, |asked| (asked + CAPTURE_EVERY).saturating_duration_since(now));
         // A read that is due while the one before still waits for its answer is not sent: the
@@ -416,7 +421,7 @@ impl OcrPage {
             return;
         }
         if let Some(link) = link
-            && self.writes.send(link, rows::WINDOW_TITLE, &endpoint::set_data("ocr_window_title"), Some(&json!(trimmed)))
+            && self.writes.send_command(link, rows::WINDOW_TITLE, CoreCommand::SetOcrWindowTitle(Trimmed(trimmed.to_owned())))
         {
             self.texts.sent(rows::WINDOW_TITLE);
         }
@@ -579,7 +584,7 @@ impl OcrPage {
             },
         );
         if let (Some(language), Some(link)) = (chosen, link) {
-            self.writes.send(link, rows::SOURCE_LANGUAGE, &endpoint::set_data("ocr_source_language"), Some(&json!(language)));
+            self.writes.send_command(link, rows::SOURCE_LANGUAGE, CoreCommand::SetOcrSourceLanguage(Text(language)));
             ui.request_repaint();
         }
     }
@@ -628,10 +633,10 @@ impl OcrPage {
     /// A reading area: of the window, or of the headset's view.
     fn show_region(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, vr: bool) {
         let ready = link.is_some_and(CoreLink::is_ready);
-        let (row, name, label, description, reset) = if vr {
-            (rows::VR_REGION, "ocr_vr_capture_region", text::region::VR_LABEL, text::region::VR_DESC, text::region::VR_RESET)
+        let (row, label, description, reset) = if vr {
+            (rows::VR_REGION, text::region::VR_LABEL, text::region::VR_DESC, text::region::VR_RESET)
         } else {
-            (rows::REGION, "ocr_capture_region", text::region::WINDOW_LABEL, text::region::DESC, text::region::RESET)
+            (rows::REGION, text::region::WINDOW_LABEL, text::region::DESC, text::region::RESET)
         };
         let saved = config
             .read(if vr { keys::OCR_VR_CAPTURE_REGION } else { keys::OCR_CAPTURE_REGION })
@@ -694,7 +699,13 @@ impl OcrPage {
         });
         let wanted = if put_back { Some(Region::WHOLE) } else { changed.filter(|region| *region != saved) };
         if let (Some(region), Some(link)) = (wanted, link) {
-            self.writes.send(link, row, &endpoint::set_data(name), Some(&region.to_value()));
+            let input = Option::<CaptureRegionInput>::from_request(&region.to_value());
+            let command = if vr {
+                CoreCommand::SetOcrVrCaptureRegion(input)
+            } else {
+                CoreCommand::SetOcrCaptureRegion(input)
+            };
+            self.writes.send_command(link, row, command);
             ui.request_repaint();
         }
     }
@@ -723,12 +734,14 @@ impl OcrPage {
                 SliderRow { blocked: None, id, label, description: Some(description), value, min, max, step, said, disabled: !ready || self.writes.is_pending(id), refusal: refusal.as_deref() },
             );
             let (Some(saved), Some(link)) = (saved, link) else { continue };
-            let (name, data) = match id {
-                rows::POLL_INTERVAL => ("ocr_poll_interval_ms", json!(saved)),
-                rows::MIN_CONFIDENCE => ("ocr_min_confidence", json!(saved as f64 / 100.0)),
-                _ => ("ocr_bubble_min_text_length", json!(saved)),
+            let command = match id {
+                rows::POLL_INTERVAL => CoreCommand::SetOcrPollIntervalMs(Some(OcrPollIntervalMsInput(saved))),
+                rows::MIN_CONFIDENCE => CoreCommand::SetOcrMinConfidence(
+                    serde_json::Number::from_f64(saved as f64 / 100.0).map(OcrMinConfidenceInput),
+                ),
+                _ => CoreCommand::SetOcrBubbleMinTextLength(Some(OcrBubbleMinTextLengthInput(saved))),
             };
-            self.writes.send(link, id, &endpoint::set_data(name), Some(&data));
+            self.writes.send_command(link, id, command);
             ui.request_repaint();
         }
     }

@@ -16,14 +16,16 @@
 //! - The setting shows off while the notice is unanswered, as nothing is sent then. Turning it
 //!   on then is the answer "send". After the answer it is a plain switch.
 
+use astarot_core::dispatch::{CoreCommand, CoreSwitch};
+use astarot_core::protocol::input::TelemetryAnswer;
 use astarot_i18n::keys::config_page::advanced_settings as setting_text;
 use astarot_i18n::keys::{telemetry_contents as contents_text, telemetry_notice as text};
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, dialog, focus_when_shown, fold, scaled_switch, status_readout};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 
 pub(crate) const NOTICE_DIALOG: &str = "telemetry-notice";
 /// The fields of an event that are shown as they are sent.
@@ -240,7 +242,7 @@ impl Telemetry {
         }
         if !self.asked && !self.read.is_pending() && !self.answer.is_pending() {
             self.asked = true;
-            self.read.send(link, &endpoint::get_data("telemetry_notice"), None);
+            self.read.send_command(link, CoreCommand::GetTelemetryNotice);
         }
     }
 
@@ -260,7 +262,7 @@ impl Telemetry {
         if !link.is_ready() {
             return false;
         }
-        self.answer.send(link, &endpoint::set_data("telemetry_notice"), Some(&json!({ "send": send })));
+        self.answer.send_command(link, CoreCommand::SetTelemetryNotice(Some(TelemetryAnswer { send })));
         true
     }
 
@@ -275,7 +277,7 @@ impl Telemetry {
         if state.pending {
             return self.answer(link, NoticeAnswer::Send);
         }
-        self.answer.send(link, &endpoint::set_enabled("telemetry", !state.enabled), None);
+        self.answer.send_command(link, CoreCommand::SetSwitch { switch: CoreSwitch::Telemetry, enabled: !state.enabled });
         true
     }
 
@@ -285,7 +287,7 @@ impl Telemetry {
             && !self.preview_read.is_pending()
             && let Some(link) = link.filter(|link| link.is_ready())
         {
-            self.preview_read.send(link, &endpoint::get_data("telemetry_preview"), None);
+            self.preview_read.send_command(link, CoreCommand::GetTelemetryPreview);
         }
     }
 
@@ -481,6 +483,7 @@ impl Telemetry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_switch_shows_off_until_the_notice_is_answered() {

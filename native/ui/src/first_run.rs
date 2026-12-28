@@ -29,8 +29,10 @@ use cpui::{Font, FontWeight, Rect, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, separator, status_readout, step_meter};
 use serde_json::{Value, json};
 
+use astarot_core::dispatch::{CoreCommand, CoreSwitch};
+use astarot_core::protocol::input::{DesktopCaptions, FromRequest, UiLanguageInput};
 use crate::appearance_page::LANGUAGES;
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::feature_switches::Feature;
 use crate::node_graph::search::{open_node_button, outline_button_in_room};
 use crate::settings_frame::{PageId, block};
@@ -281,19 +283,25 @@ impl FirstRun {
         let _ = self.desktop_look.poll(link);
         if !self.asked {
             self.asked = true;
-            self.read_pending.send(link, &endpoint::get_data("first_run_setup"), None);
-            self.read_auto_open.send(link, &endpoint::get_data("first_run_setup_auto_open"), None);
+            self.read_pending.send_command(link, CoreCommand::GetFirstRunSetup);
+            self.read_auto_open.send_command(link, CoreCommand::GetFirstRunSetupAutoOpen);
         }
         if self.auto_open == Some(true) && notice_settled && !self.opened && !self.read_auto_open.is_pending() {
             self.auto_open = Some(false);
-            self.stop_auto_open.send(link, &endpoint::set_enabled("first_run_setup_auto_open", false), None);
+            self.stop_auto_open.send_command(
+                link,
+                CoreCommand::SetSwitch { switch: CoreSwitch::FirstRunSetupAutoOpen, enabled: false },
+            );
             self.open();
         }
         // Opened by hand before it opened by itself: that was its first showing, and it does
         // not open by itself after "Later" either. Also while its flag is still being read.
         if self.opened && self.auto_open != Some(false) && !self.stop_auto_open.is_pending() {
             self.auto_open = Some(false);
-            self.stop_auto_open.send(link, &endpoint::set_enabled("first_run_setup_auto_open", false), None);
+            self.stop_auto_open.send_command(
+                link,
+                CoreCommand::SetSwitch { switch: CoreSwitch::FirstRunSetupAutoOpen, enabled: false },
+            );
         }
     }
 
@@ -379,7 +387,10 @@ impl FirstRun {
         if language != saved
             && let Some(link) = link
         {
-            self.language.send(link, &endpoint::set_data("ui_language"), Some(&json!(language)));
+            self.language.send_command(
+                link,
+                CoreCommand::SetUiLanguage(Option::<UiLanguageInput>::from_request(&json!(language))),
+            );
         }
 
         // Where the app is used.
@@ -485,12 +496,18 @@ impl FirstRun {
     fn turn_on(&mut self, config: &Config, link: Option<&CoreLink>, offers: &[DisplayDefault]) {
         let Some(link) = link.filter(|link| link.is_ready()) else { return };
         if offers.contains(&DisplayDefault::VrCaptions) {
-            self.vr_captions.send(link, &endpoint::set_enabled("overlay_small_log", true), None);
+            self.vr_captions.send_command(
+                link,
+                CoreCommand::SetSwitch { switch: CoreSwitch::OverlaySmallLog, enabled: true },
+            );
         }
         let desktop = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT)) != Environment::Vr;
         if offers.contains(&DisplayDefault::LargerText) && desktop {
             let change = larger_desktop_change(&config.read_json(keys::OVERLAY_DESKTOP_SETTINGS));
-            self.desktop_look.send(link, &endpoint::set_data("overlay_desktop_settings"), Some(&change));
+            self.desktop_look.send_command(
+                link,
+                CoreCommand::SetOverlayDesktopSettings(Option::<DesktopCaptions>::from_request(&change)),
+            );
         }
     }
 
@@ -713,7 +730,10 @@ impl FirstRun {
             if done.clicked() {
                 // Ends the suggestion; nothing is turned on.
                 if let Some(link) = link.filter(|link| link.is_ready()) {
-                    self.end.send(link, &endpoint::set_enabled("first_run_setup", false), None);
+                    self.end.send_command(
+                        link,
+                        CoreCommand::SetSwitch { switch: CoreSwitch::FirstRunSetup, enabled: false },
+                    );
                 }
                 *close = true;
             }

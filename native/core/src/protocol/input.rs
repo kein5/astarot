@@ -38,15 +38,29 @@
 
 pub mod actions;
 pub(crate) mod catalog;
-pub(crate) mod connections;
+pub mod connections;
 pub mod controls;
 pub(crate) mod downloads;
-pub(crate) mod settings_objects;
-pub(crate) mod settings_scalars;
+pub mod settings_objects;
+pub mod settings_scalars;
 pub(crate) mod talk_ai;
 
-pub use actions::{SendMessageBoxRequest, VirtualMicTestRequest};
-pub use controls::{DeviceIdInput, DeviceNameInput};
+pub use actions::{SendMessageBoxRequest, SpeakerNamesRequest, VirtualMicTestRequest};
+pub use connections::{
+    KeyAndUrl, KeyAndUrlError, SpeechRemoteAuthKey, SpeechRemoteAuthKeyError, WebSocketTlsFiles,
+};
+pub use controls::{
+    CaptureRegionInput, DeviceIdInput, DeviceNameInput, MicHostInput, ObsNumericInput,
+    OverlayFontFamily, OverlaySampleText, PortNumber, WebSocketHostInput,
+};
+pub use settings_objects::{
+    AvatarParametersChange, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
+    MessageFormatInput, ThemeInput,
+};
+pub use settings_scalars::{
+    OcrBubbleMinTextLengthInput, OcrMinConfidenceInput, OcrPollIntervalMsInput,
+    SendMessageButtonTypeInput, UiLanguageInput,
+};
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
@@ -268,6 +282,23 @@ impl LogWindow {
         "x_pos", "y_pos", "z_pos", "x_rotation", "y_rotation", "z_rotation", "display_duration", "fadeout_duration", "opacity",
         "ui_scaling", "tracker",
     ];
+
+    /// Serializes this partial log window patch into a JSON object (preserving `None` as `null`).
+    pub fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        map.insert("tracker".into(), self.tracker.map_or(Value::Null, |t| json!(t.name())));
+        map.insert("x_pos".into(), self.x_pos.map_or(Value::Null, |n| json!(n)));
+        map.insert("y_pos".into(), self.y_pos.map_or(Value::Null, |n| json!(n)));
+        map.insert("z_pos".into(), self.z_pos.map_or(Value::Null, |n| json!(n)));
+        map.insert("x_rotation".into(), self.x_rotation.map_or(Value::Null, |n| json!(n)));
+        map.insert("y_rotation".into(), self.y_rotation.map_or(Value::Null, |n| json!(n)));
+        map.insert("z_rotation".into(), self.z_rotation.map_or(Value::Null, |n| json!(n)));
+        map.insert("opacity".into(), self.opacity.map_or(Value::Null, |n| json!(n)));
+        map.insert("ui_scaling".into(), self.ui_scaling.map_or(Value::Null, |n| json!(n)));
+        map.insert("display_duration".into(), self.display_duration.clone().map_or(Value::Null, Value::Number));
+        map.insert("fadeout_duration".into(), self.fadeout_duration.clone().map_or(Value::Null, Value::Number));
+        Value::Object(map)
+    }
 }
 
 impl FromRequest for Option<LogWindow> {
@@ -662,6 +693,11 @@ impl RealtimeSettingsChange {
 /// are not read. Anything else is `None`, which the endpoint refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RealtimeSource(pub Source);
+
+impl RealtimeSource {
+    pub const MIC: Self = Self(Source::Mic);
+    pub const SPEAKER: Self = Self(Source::Speaker);
+}
 
 impl FromRequest for Option<RealtimeSource> {
     fn from_request(data: &Value) -> Self {
