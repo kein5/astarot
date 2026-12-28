@@ -2512,9 +2512,17 @@ impl Voice {
             &event.target_slots,
             &settings.target_slot,
         );
-        if event.kind == "trimasel_input" && mode_original && settings.mode == "translated" {
-            message.translated_text = Some(message.original_text.clone());
-            message.target_language = message.source_language.clone();
+        if event.kind == "trimasel_input" {
+            if mode_original && settings.mode == "translated" {
+                message.translated_text = Some(message.original_text.clone());
+                message.target_language = message.source_language.clone();
+            } else if !mode_original && settings.mode == "original" {
+                let Some(translated_text) = message.translated_text.clone() else {
+                    return Ok(());
+                };
+                message.original_text = translated_text;
+                message.source_language = message.target_language.clone();
+            }
         }
         message.file_run = event.file_run;
         if let Some(core) = self.core.upgrade() {

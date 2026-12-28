@@ -5,7 +5,7 @@ use std::{
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Read, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
         net::{UnixListener, UnixStream},
     },
@@ -22,13 +22,14 @@ const MAX_UNIX_SOCKET_PATH_BYTES: usize = 96;
 pub(super) struct Listener {
     inner: UnixListener,
     endpoint: String,
+    identity: Option<(u64, u64)>,
 }
 
 impl Listener {
     pub(super) fn bind(state_dir: &Path, pid: u32) -> io::Result<Self> {
         let hash16 = state_dir_hash16(state_dir);
         let socket_path = select_socket_path(&hash16, pid)?;
-        Self::bind_socket(&socket_path)
+        Self::bind_socket(&socket_path, false)
     }
 
     pub(super) fn bind_path(socket_path: &Path) -> io::Result<Self> {
@@ -46,16 +47,38 @@ impl Listener {
                 "unix socket path exceeds safe sun_path limit",
             ));
         }
-        Self::bind_socket(socket_path)
+        Self::bind_socket(socket_path, true)
     }
 
-    fn bind_socket(socket_path: &Path) -> io::Result<Self> {
+    fn bind_socket(socket_path: &Path, check_live: bool) -> io::Result<Self> {
         match fs::symlink_metadata(socket_path) {
             Ok(meta) if meta.file_type().is_dir() => {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "unix socket path is a directory",
                 ));
+            }
+            Ok(meta) if check_live => {
+                if !meta.file_type().is_socket() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "unix socket path already exists and is not a socket",
+                    ));
+                }
+                match UnixStream::connect(socket_path) {
+                    Ok(stream) => {
+                        drop(stream);
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "unix socket is already active",
+                        ));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
+                        fs::remove_file(socket_path)?;
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
             }
             Ok(_) => {
                 let _ = fs::remove_file(socket_path);
@@ -65,10 +88,14 @@ impl Listener {
         }
         let inner = UnixListener::bind(socket_path)?;
         fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))?;
+        let identity = fs::symlink_metadata(socket_path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()));
         inner.set_nonblocking(true)?;
         Ok(Self {
             inner,
             endpoint: socket_path.to_string_lossy().into_owned(),
+            identity,
         })
     }
 
@@ -105,6 +132,15 @@ impl Listener {
     }
 
     pub(super) fn cleanup(&self) {
+        if let Some((dev, ino)) = self.identity {
+            if let Ok(meta) = fs::symlink_metadata(&self.endpoint) {
+                if (meta.dev(), meta.ino()) != (dev, ino) {
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
         cleanup_endpoint(&self.endpoint);
     }
 }
@@ -138,6 +174,34 @@ impl PlatformStream for Stream {
 
     fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
         self.0.set_write_timeout(dur)
+    }
+
+    fn has_pending_bytes(&self) -> io::Result<bool> {
+        let mut byte = 0u8;
+        loop {
+            let rc = unsafe {
+                libc::recv(
+                    self.0.as_raw_fd(),
+                    (&mut byte as *mut u8).cast::<libc::c_void>(),
+                    1,
+                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                )
+            };
+            if rc > 0 {
+                return Ok(true);
+            }
+            if rc == 0 {
+                return Ok(false);
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            if err.kind() == io::ErrorKind::WouldBlock {
+                return Ok(false);
+            }
+            return Err(err);
+        }
     }
 }
 

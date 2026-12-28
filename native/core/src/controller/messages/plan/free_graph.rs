@@ -1891,6 +1891,53 @@ impl FreeGraph {
             .collect()
     }
 
+    /// Computes chatbox delivery and translation flags for a specific input node ID:
+    /// `on` requires an enabled path to an enabled consent-confirmed `core.chatbox`;
+    /// `translate` requires an enabled path through an enabled `core.translate` that itself
+    /// reaches an enabled consent-confirmed `core.chatbox`.
+    pub(crate) fn chatbox_route_for_node(&self, node_id: &str) -> crate::config::RouteSwitch {
+        let on = self.nodes.iter().any(|cb| {
+            cb.kind == "core.chatbox"
+                && cb.consent_confirmed()
+                && self.node_is_enabled_in_graph(&cb.id)
+                && self.has_enabled_path_in_graph(node_id, &cb.id)
+        });
+        let translate = on
+            && self.nodes.iter().any(|tx| {
+                tx.kind == "core.translate"
+                    && self.node_is_enabled_in_graph(&tx.id)
+                    && self.has_enabled_path_in_graph(node_id, &tx.id)
+                    && self.nodes.iter().any(|cb| {
+                        cb.kind == "core.chatbox"
+                            && cb.consent_confirmed()
+                            && self.node_is_enabled_in_graph(&cb.id)
+                            && self.has_enabled_path_in_graph(&tx.id, &cb.id)
+                    })
+            });
+        crate::config::RouteSwitch { on, translate }
+    }
+
+    /// Evaluates whether any enabled `core.trimasel_input` node has an unambiguous speech stage
+    /// to `sink`, checking each input node individually so distinct TRIMASEL inputs wired to
+    /// original vs translated branches do not cancel each other out.
+    pub(crate) fn trimasel_speech_stage(&self, sink: &str) -> &'static str {
+        let mut saw_original = false;
+        let mut saw_translated = false;
+        for id in self.enabled_trimasel_input_ids() {
+            match self.speech_input_for_node(&id, sink) {
+                "original" => saw_original = true,
+                "translated" => saw_translated = true,
+                _ => {}
+            }
+        }
+        match (saw_original, saw_translated) {
+            (true, false) => "original",
+            (false, true) => "translated",
+            (true, true) => "original",
+            (false, false) => "off",
+        }
+    }
+
     /// Whether the text of a node of `source` reaches the captions, over nodes and lines that are
     /// on. Talk AI gives on an answer of its own and not what it hears, so no text passes it.
     pub fn text_reaches_captions(&self, source: &str) -> bool {
@@ -3660,5 +3707,44 @@ mod tests {
             Err(GraphEditError::IncompatiblePortTypes { from: PortKind::Event, to: PortKind::Text })
         ));
         assert!(g.validate().is_ok());
+    }
+
+    #[test]
+    fn trimasel_chatbox_route_requires_translate_path_to_chatbox_and_keeps_per_node_speech_stages() {
+        let mut g = FreeGraph::default();
+        let in_a = g.add_node(TRIMASEL_INPUT_KIND, [0, 0]).unwrap();
+        let in_b = g.add_node(TRIMASEL_INPUT_KIND, [0, 140]).unwrap();
+        g.set_node_enabled(&in_a, true).unwrap();
+        g.set_node_enabled(&in_b, true).unwrap();
+        let replace = g.add_node("core.text_replace", [140, 0]).unwrap();
+        let tx = g.add_node("core.translate", [140, 140]).unwrap();
+        let cap = g.add_node("core.caption", [320, 140]).unwrap();
+        let chatbox = g.add_node("core.chatbox", [320, 0]).unwrap();
+        let tts = g.add_node("core.tts.speechcpp", [320, 280]).unwrap();
+        g.nodes.iter_mut().find(|n| n.id == chatbox).unwrap().confirm_consent();
+        g.set_node_enabled(&chatbox, true).unwrap();
+
+        // A -> replace -> chatbox (direct, no translation) and A -> tx -> caption (unrelated translation branch).
+        g.connect_ports(&in_a, "text", &replace, "text").unwrap();
+        g.connect_ports(&replace, "text", &chatbox, "text").unwrap();
+        g.connect_ports(&in_a, "text", &tx, "text").unwrap();
+        g.connect_ports(&tx, "text", &cap, "translated").unwrap();
+        let route_a = g.chatbox_route_for_node(&in_a);
+        assert!(route_a.on);
+        assert!(!route_a.translate, "tx leading only to caption must not mark chatbox as translated");
+
+        // Distinct TRIMASEL inputs A -> tts (original) and B -> tx -> tts (translated) stay active.
+        g.connect_ports(&in_a, "text", &tts, "text").unwrap();
+        g.connect_ports(&in_b, "text", &tx, "text").unwrap();
+        g.connect_ports(&tx, "text", &tts, "text").unwrap();
+        assert_eq!(g.speech_input_for_node(&in_a, &tts), "off", "in_a reaches tts both directly and via tx");
+        assert_eq!(g.speech_input_for_node(&in_b, &tts), "translated");
+        assert_eq!(g.trimasel_speech_stage(&tts), "translated");
+
+        // Remove A -> tx edge so A is purely original and B is purely translated.
+        g.edges.retain(|e| !(e.from[0] == in_a && e.to[0] == tx));
+        assert_eq!(g.speech_input_for_node(&in_a, &tts), "original");
+        assert_eq!(g.speech_input_for_node(&in_b, &tts), "translated");
+        assert_ne!(g.trimasel_speech_stage(&tts), "off");
     }
 }

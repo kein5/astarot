@@ -92,22 +92,34 @@ struct InputFrame {
     text: String,
 }
 
+/// Delivery scope stamped onto each accepted TRIMASEL input at enqueue time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeliveryScope {
+    pub epoch: u64,
+    pub project_id: u64,
+}
+
+struct QueuedInput {
+    text: String,
+    scope: DeliveryScope,
+}
+
 /// Callback invoked sequentially on the receiver's delivery worker for each accepted line.
-pub type InputHandler = Arc<dyn Fn(String) + Send + Sync>;
+pub type InputHandler = Arc<dyn Fn(String, DeliveryScope) + Send + Sync>;
 
 /// Running local OS-native IPC receiver accepting confirmed text from TRIMASEL (ADR-044).
 pub struct TrimaselInputServer {
     endpoint: String,
     nonce_cleanup: Option<(PathBuf, String)>,
     stopped: Arc<AtomicBool>,
-    sender: Mutex<Option<SyncSender<String>>>,
+    sender: Mutex<Option<SyncSender<QueuedInput>>>,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
     delivery_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl TrimaselInputServer {
     /// Binds the platform-standard TRIMASEL input endpoint and starts accepting connections.
-    pub fn start_default(on_text: InputHandler) -> io::Result<Self> {
+    pub fn start_default(scope: DeliveryScope, on_text: InputHandler) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         {
             let root = std::env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
@@ -115,7 +127,7 @@ impl TrimaselInputServer {
             if !root.is_absolute() {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
-            Self::start_at_path(&root.join(LINUX_SOCKET_REL_PATH), on_text)
+            Self::start_at_path(&root.join(LINUX_SOCKET_REL_PATH), scope, on_text)
         }
         #[cfg(windows)]
         {
@@ -143,40 +155,45 @@ impl TrimaselInputServer {
                 return Err(err);
             }
             let nonce_path = nonce_dir.join(WINDOWS_NONCE_FILE);
-            Self::start_with_listener(listener, Some((nonce_path, nonce)), on_text)
+            Self::start_with_listener(listener, Some((nonce_path, nonce)), scope, on_text)
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
-            let _ = on_text;
+            let _ = (scope, on_text);
             Err(io::ErrorKind::Unsupported.into())
         }
     }
 
     /// Binds an explicit Unix domain socket path (used by Linux runtime and hermetic tests).
     #[cfg(unix)]
-    pub fn start_at_path(socket_path: &std::path::Path, on_text: InputHandler) -> io::Result<Self> {
+    pub fn start_at_path(
+        socket_path: &std::path::Path,
+        scope: DeliveryScope,
+        on_text: InputHandler,
+    ) -> io::Result<Self> {
         let listener = platform::Listener::bind_path(socket_path)?;
-        Self::start_with_listener(listener, None, on_text)
+        Self::start_with_listener(listener, None, scope, on_text)
     }
 
     fn start_with_listener(
         listener: platform::Listener,
         nonce_cleanup: Option<(PathBuf, String)>,
+        scope: DeliveryScope,
         on_text: InputHandler,
     ) -> io::Result<Self> {
         let endpoint = listener.endpoint().to_owned();
         let stopped = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::sync_channel::<String>(MAX_QUEUED_MESSAGES);
+        let (tx, rx) = mpsc::sync_channel::<QueuedInput>(MAX_QUEUED_MESSAGES);
 
         let stopped_delivery = Arc::clone(&stopped);
         let delivery_thread = thread::Builder::new()
             .name("astarot-trimasel-delivery".into())
             .spawn(move || {
-                while let Ok(text) = rx.recv() {
+                while let Ok(item) = rx.recv() {
                     if stopped_delivery.load(Ordering::Acquire) {
                         break;
                     }
-                    on_text(text);
+                    on_text(item.text, item.scope);
                 }
             })?;
 
@@ -190,6 +207,7 @@ impl TrimaselInputServer {
                 accept_loop(
                     listener,
                     nonce_bg,
+                    scope,
                     tx_accept,
                     stopped_accept,
                     active_connections,
@@ -210,23 +228,26 @@ impl TrimaselInputServer {
         &self.endpoint
     }
 
-    /// Stops accepting connections, drains and joins background threads, and cleans up the
-    /// endpoint (and Windows nonce file if it still matches this instance).
-    pub fn stop(&self) {
+    /// Signals background threads to stop accepting or delivering new items without blocking.
+    /// Call before cancelling in-flight translations so [`Self::stop`] can join immediately.
+    pub fn request_stop(&self) {
         if self.stopped.swap(true, Ordering::AcqRel) {
             return;
         }
-        // Drop the main sender copy; once the accept thread exits its sender copy drops too,
-        // closing the channel so the delivery worker exits promptly.
         let _ = self.sender.lock().unwrap().take();
         platform::wake_listener(&self.endpoint);
+    }
+
+    /// Stops accepting connections, drains and joins background threads, and cleans up the
+    /// endpoint (and Windows nonce file if it still matches this instance).
+    pub fn stop(&self) {
+        self.request_stop();
         if let Some(handle) = self.accept_thread.lock().unwrap().take() {
             let _ = handle.join();
         }
         if let Some(handle) = self.delivery_thread.lock().unwrap().take() {
             let _ = handle.join();
         }
-        platform::cleanup_endpoint(&self.endpoint);
         if let Some((path, expected_nonce)) = &self.nonce_cleanup {
             remove_nonce_if_matching(path, expected_nonce);
         }
@@ -255,7 +276,8 @@ fn remove_nonce_if_matching(path: &std::path::Path, expected_nonce: &str) {
 fn accept_loop(
     listener: platform::Listener,
     nonce: Option<String>,
-    tx: SyncSender<String>,
+    scope: DeliveryScope,
+    tx: SyncSender<QueuedInput>,
     stopped: Arc<AtomicBool>,
     active_connections: Arc<AtomicUsize>,
 ) {
@@ -279,7 +301,7 @@ fn accept_loop(
                     .name("astarot-trimasel-conn".into())
                     .spawn(move || {
                         let _guard = guard;
-                        handle_connection(stream, nonce_c.as_deref(), &tx_c, &stopped_c);
+                        handle_connection(stream, nonce_c.as_deref(), scope, &tx_c, &stopped_c);
                     });
             }
             Ok(None) => continue,
@@ -297,7 +319,8 @@ fn accept_loop(
 fn handle_connection(
     stream: platform::Stream,
     nonce: Option<&str>,
-    tx: &SyncSender<String>,
+    scope: DeliveryScope,
+    tx: &SyncSender<QueuedInput>,
     stopped: &AtomicBool,
 ) {
     let mut reader = BufReader::new(Channel(stream, Instant::now() + EXCHANGE_LIMIT));
@@ -322,7 +345,9 @@ fn handle_connection(
         Err(_) => return,
     };
 
-    if !reader.buffer().is_empty() {
+    // Reject pipelined trailing frames already buffered in BufReader or in the OS stream buffer
+    // without blocking on EOF. Bytes sent after the reply are discarded when the connection closes.
+    if !reader.buffer().is_empty() || reader.get_ref().0.has_pending_bytes().unwrap_or(false) {
         let _ = write_ndjson_line(
             reader.get_mut(),
             &serde_json::json!({ "ok": false, "reason": "invalid_request" }),
@@ -370,7 +395,7 @@ fn handle_connection(
         return;
     }
 
-    match tx.try_send(frame.text) {
+    match tx.try_send(QueuedInput { text: frame.text, scope }) {
         Ok(()) => {
             let _ = write_ndjson_line(reader.get_mut(), &serde_json::json!({ "ok": true }));
         }
@@ -411,9 +436,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket_path = dir.path().join("astarot/trimasel-input.sock");
         let (tx, rx) = mpsc::channel::<String>();
+        let scope = DeliveryScope { epoch: 1, project_id: 1 };
         let server = TrimaselInputServer::start_at_path(
             &socket_path,
-            Arc::new(move |text| {
+            scope,
+            Arc::new(move |text, _| {
                 let _ = tx.send(text);
             }),
         )
@@ -477,8 +504,50 @@ mod tests {
         assert_eq!(reply["ok"], false);
         assert_eq!(reply["reason"], "too_large");
 
-        // 4. Stopping the server removes the socket file.
+        // 4. Rejects pipelined second frame even when frame 1 is exactly 8192 bytes (BufReader boundary).
+        let prefix = r#"{"kind":"input","text":""#;
+        let suffix = "\"}\n";
+        let pad_len = 8192 - prefix.len() - suffix.len();
+        let exact_8192 = format!("{prefix}{}{suffix}", "a".repeat(pad_len));
+        assert_eq!(exact_8192.len(), 8192);
+        let pipelined_8192 = format!(
+            "{exact_8192}{}\n",
+            serde_json::json!({"kind": "input", "text": "after-8192"})
+        );
+        let (_, reply) = send_raw(&socket_path, &pipelined_8192);
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["reason"], "invalid_request");
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+        // 5. Rejects second live binder on the same fixed socket path without unlinking the first.
+        let conflict = TrimaselInputServer::start_at_path(
+            &socket_path,
+            scope,
+            Arc::new(|_, _| {}),
+        );
+        let err = conflict.err().expect("second live bind must fail");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert!(socket_path.exists());
+        let (_, reply) = send_raw(
+            &socket_path,
+            &format!("{}\n", serde_json::json!({"kind": "input", "text": "still-alive"})),
+        );
+        assert_eq!(reply["ok"], true);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "still-alive");
+
+        // 6. Stopping the server removes the socket file, and a stale socket is cleaned up on bind.
         server.stop();
+        assert!(!socket_path.exists());
+        let stale = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+        drop(stale);
+        assert!(socket_path.exists());
+        let rebound = TrimaselInputServer::start_at_path(
+            &socket_path,
+            scope,
+            Arc::new(|_, _| {}),
+        )
+        .unwrap();
+        rebound.stop();
         assert!(!socket_path.exists());
     }
 }

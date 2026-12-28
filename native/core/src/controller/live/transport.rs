@@ -1045,6 +1045,7 @@ trait PlatformStream: Read + Write + Send {
         Self: Sized;
     fn set_read_timeout(&self, dur: Option<Duration>) -> io::Result<()>;
     fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()>;
+    fn has_pending_bytes(&self) -> io::Result<bool>;
 }
 
 #[cfg(test)]

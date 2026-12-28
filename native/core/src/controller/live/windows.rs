@@ -46,7 +46,7 @@ use windows_sys::Win32::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
         },
         Threading::{CreateEventW, GetCurrentProcess, OpenProcessToken, WaitForSingleObject},
     },
@@ -507,6 +507,28 @@ impl PlatformStream for Stream {
     fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
         *self.inner.write_timeout.lock().unwrap() = dur;
         Ok(())
+    }
+
+    fn has_pending_bytes(&self) -> io::Result<bool> {
+        let mut avail = 0u32;
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.inner.handle as HANDLE,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                &mut avail,
+                ptr::null_mut(),
+            )
+        };
+        if ok != 0 {
+            return Ok(avail > 0);
+        }
+        let code = unsafe { GetLastError() };
+        if is_pipe_disconnected(code) {
+            return Ok(false);
+        }
+        Err(io::Error::from_raw_os_error(code as i32))
     }
 }
 

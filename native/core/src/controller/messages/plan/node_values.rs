@@ -1183,7 +1183,7 @@ impl Project {
                 if chat != "off" {
                     chat
                 } else {
-                    self.graph.speech_input(super::free_graph::TRIMASEL_INPUT_KIND, &node.id)
+                    self.graph.trimasel_speech_stage(&node.id)
                 }
             }),
             speech.map_or("off", |node| {
