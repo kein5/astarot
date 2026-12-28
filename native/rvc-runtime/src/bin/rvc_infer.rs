@@ -88,7 +88,7 @@ fn run(arguments: Arguments) -> astarot_rvc_runtime::Result<()> {
     let index = arguments.index.as_deref().map(FeatureIndex::load).transpose()?;
     let mut converter = Converter {
         features: FeatureExtractor::load(&arguments.hubert, arguments.device)?,
-        pitch: Box::new(Rmvpe::load(&arguments.rmvpe, arguments.device)?),
+        pitch: Rmvpe::load(&arguments.rmvpe, arguments.device)?,
         synthesizer: Synthesizer::new(&model, arguments.device)?,
         index,
         version: model.version,

@@ -31,18 +31,7 @@ pub trait OutputSink: Send {
 }
 
 /// Opens an output device for one utterance's format.
-pub trait OutputFactory: Send + Sync {
-    fn open(&self, device: &str, sample_rate: u32, channels: u16) -> Result<Box<dyn OutputSink>, TtsError>;
-}
-
-impl<F> OutputFactory for F
-where
-    F: Fn(&str, u32, u16) -> Result<Box<dyn OutputSink>, TtsError> + Send + Sync,
-{
-    fn open(&self, device: &str, sample_rate: u32, channels: u16) -> Result<Box<dyn OutputSink>, TtsError> {
-        self(device, sample_rate, channels)
-    }
-}
+pub type OutputFactory = dyn Fn(&str, u32, u16) -> Result<Box<dyn OutputSink>, TtsError> + Send + Sync;
 
 /// An optional local copy of the speech (Python's `MonitorTee`).
 /// A monitor problem is reported by the monitor itself and never fails speech.
@@ -64,11 +53,11 @@ pub trait SpeechRouter: Send + Sync {
 
 /// The device-independent half of Python's `AudioRouter.play`.
 pub struct AudioRouter {
-    factory: Arc<dyn OutputFactory>,
+    factory: Arc<OutputFactory>,
 }
 
 impl AudioRouter {
-    pub fn new(factory: Arc<dyn OutputFactory>) -> Self {
+    pub fn new(factory: Arc<OutputFactory>) -> Self {
         Self { factory }
     }
 }
@@ -91,7 +80,7 @@ impl SpeechRouter for AudioRouter {
 }
 
 fn play_frames(
-    factory: &dyn OutputFactory,
+    factory: &OutputFactory,
     frames: Frames,
     device: &str,
     token: &CancelToken,
@@ -109,7 +98,7 @@ fn play_frames(
             return Err(SpeechError::new(Code::FormatChanged).into());
         }
         if sink.is_none() {
-            *sink = Some(factory.open(device, current.0, current.1)?);
+            *sink = Some(factory(device, current.0, current.1)?);
             format = Some(current);
         }
         let output = sink.as_mut().expect("opened above");

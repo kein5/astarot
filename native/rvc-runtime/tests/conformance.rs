@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use common::{case, case_json, cosine, log_spectral_distance, max_abs_error, npy, relative_error};
-use astarot_rvc_runtime::f0::{prepare_pitch, F0Estimator};
+use astarot_rvc_runtime::f0::prepare_pitch;
 use astarot_rvc_runtime::noise::Generator;
 use astarot_rvc_runtime::{audio, Chunking, Converter, Device, FeatureExtractor, FeatureIndex, NoiseMode, Options, Rmvpe, Synthesizer, Trace, Version, VoiceModel};
 
@@ -83,7 +83,7 @@ impl Case {
         let index = self.json["index"].as_str().map(|path| FeatureIndex::load(Path::new(path)).unwrap());
         Converter {
             features: hubert().expect("the fixtures exist, so the networks must"),
-            pitch: Box::new(rmvpe().expect("the fixtures exist, so the networks must")),
+            pitch: rmvpe().expect("the fixtures exist, so the networks must"),
             synthesizer: Synthesizer::new(&model, Device::Cpu).unwrap(),
             index,
             version: model.version,

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use astarot_audio_routing::Error;
 use astarot_audio_routing::graph::OutputOption;
 use astarot_audio_routing::identity::Device;
-use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch};
+use astarot_audio_routing::manager::{DeviceBackend, Topology};
 use astarot_audio_routing::naming::output_identity;
 use astarot_audio_routing::platform::AudioPlatform;
 use astarot_audio_routing::report::Reporter;
@@ -168,8 +168,6 @@ pub fn wasapi_id(name: &str) -> String {
 /// A device monitor's registration and its number.
 struct Registered(Arc<Inner>, u64);
 
-impl Watch for Registered {}
-
 impl Drop for Registered {
     fn drop(&mut self) {
         let mut handler = self.0.handler.lock().unwrap();
@@ -201,7 +199,7 @@ impl DeviceBackend for FakeAudio {
         HashMap::new()
     }
 
-    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         let number = self.0.registrations.fetch_add(1, Ordering::SeqCst) + 1;
         *self.0.handler.lock().unwrap() = Some((number, notify));
         Some(Box::new(Registered(Arc::clone(&self.0), number)))
