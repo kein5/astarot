@@ -572,6 +572,21 @@ impl SegalTheme {
             disabled_opacity: 0.5,
         }
     }
+
+    /// Projects this theme onto a [`cpui::Theme`] with tightened control heights for dense
+    /// settings pages: 30 px fields and primary buttons, 26 px compact controls and rows
+    /// (scaled evenly with UI scaling).
+    pub fn to_settings_cpui_theme(&self) -> cpui::Theme {
+        let scale = (self.ui_scaling_percent as f32 / 100.0).max(0.4);
+        let even = |base: f32| ((base * scale).max(20.0) / 2.0).round() * 2.0;
+        cpui::Theme {
+            control_height_sm: even(26.0),
+            control_height: even(30.0),
+            control_height_lg: even(30.0),
+            row_height: even(26.0),
+            ..self.to_cpui_theme()
+        }
+    }
 }
 
 /// Computes the WCAG 2.x contrast ratio (`1.0..=21.0`) between two opaque sRGB colors.
@@ -650,6 +665,22 @@ mod tests {
             let t = at(percent);
             for height in [t.control_height_sm, t.control_height, t.control_height_lg, t.row_height] {
                 assert!(height >= 24.0 && height % 2.0 == 0.0, "{height} at {percent}%");
+            }
+            assert!(t.control_height_sm <= t.control_height && t.control_height <= t.control_height_lg);
+        }
+    }
+
+    #[test]
+    fn settings_theme_tightens_controls_for_dense_settings_pages() {
+        let at = |percent: i64| SegalTheme::lilac().with_ui_scaling(percent).to_settings_cpui_theme();
+        let normal = at(100);
+        assert_eq!((normal.control_height_sm, normal.control_height, normal.control_height_lg), (26.0, 30.0, 30.0));
+        assert_eq!(normal.row_height, 26.0);
+        assert_eq!((at(200).control_height_sm, at(200).control_height), (52.0, 60.0));
+        for percent in [40, 70, 90, 110, 125, 150, 175, 200] {
+            let t = at(percent);
+            for height in [t.control_height_sm, t.control_height, t.control_height_lg, t.row_height] {
+                assert!(height >= 20.0 && height % 2.0 == 0.0, "{height} at {percent}%");
             }
             assert!(t.control_height_sm <= t.control_height && t.control_height <= t.control_height_lg);
         }
