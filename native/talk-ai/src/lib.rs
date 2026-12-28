@@ -18,6 +18,7 @@
 //! The crate is independent of the application core. Diagnostics contain fixed codes and no
 //! credentials or conversation data.
 
+pub mod codex;
 pub mod connection;
 pub mod conversation;
 pub mod gemini;

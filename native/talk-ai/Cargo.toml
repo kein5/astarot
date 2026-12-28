@@ -24,3 +24,11 @@ proptest = { workspace = true, features = ["std"] }
 # The state machine's definition (tools/state_machines/talk-ai-conversation.toml), which
 # tests/state_machine.rs checks against the code.
 toml = { workspace = true }
+
+# A stand-in for `codex app-server --listen stdio://` started by the protocol contract tests.
+# It is never part of an application build: a dependent crate does not build this target.
+[[bin]]
+name = "fake-codex-app-server"
+path = "tests/fixture/fake_codex_app_server.rs"
+test = false
+doc = false

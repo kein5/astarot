@@ -680,6 +680,8 @@ groups! {
         chatgpt_plan_consent: bool = TALK_AI_CHATGPT_PLAN_CONSENT,
         /// Optional model override for ChatGPT Plan in Talk AI; empty uses the signed-in default.
         chatgpt_plan_model: String = TALK_AI_CHATGPT_PLAN_MODEL,
+        /// Explicit user consent for using a local Codex app-server session with Talk AI (ADR-043).
+        codex_consent: bool = TALK_AI_CODEX_CONSENT,
         /// The answer's voice by the service's name for it; empty for the service's own.
         voice: String = TALK_AI_VOICE,
         /// Short instructions for the AI; empty for none.
@@ -975,13 +977,19 @@ mod tests {
         assert!(!features.is_on("tray_companion"), "an id that is not listed");
         assert_eq!(ExperimentalFeatures::from_stored(&json!([])), ExperimentalFeatures::default());
         // The form the check keeps: every listed id, a bool each.
-        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false })));
+        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false, "talk_ai_codex": false })));
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true })), "an id left out");
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": 1, "avatar_parameters": false })));
         let on = ExperimentalFeatures::from_stored(&json!({ "talk_ai_proxy": true }));
         assert_eq!(config.write(keys::EXPERIMENTAL_FEATURES, on.clone()), Ok(on.clone()));
-        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false }));
+        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false, "talk_ai_codex": false }));
         assert!(config.experimental().is_on("talk_ai_proxy"));
+        assert!(!config.experimental().features.talk_ai_codex_enabled());
+        assert!(!config.talk_ai().codex_consent);
+        let codex_only = ExperimentalFeatures::from_stored(&json!({ "talk_ai_codex": true }));
+        assert!(!codex_only.talk_ai_codex_enabled(), "talk_ai_codex stays dormant while talk_ai_conversation is off");
+        let codex_both = ExperimentalFeatures::from_stored(&json!({ "talk_ai_conversation": true, "talk_ai_codex": true }));
+        assert!(codex_both.talk_ai_codex_enabled());
 
         // A switch is on unless it says false; a name is the default unless one is given.
         let parameters = AvatarParameters::from_stored(&json!({ "state": false, "proxy": "off", "names": { "rvc": "", "speaking": "Talking", "toggle_tts": 3 } }));

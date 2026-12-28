@@ -4813,7 +4813,8 @@
         "avatar_parameters": false,
         "own_voice": false,
         "external_cli_translation": false,
-        "sound_events": false
+        "sound_events": false,
+        "talk_ai_codex": false
       }
     },
     {
@@ -4870,6 +4871,11 @@
       "key": "TALK_AI_CHATGPT_PLAN_MODEL",
       "kind": "saved",
       "default": ""
+    },
+    {
+      "key": "TALK_AI_CODEX_CONSENT",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "TALK_AI_VOICE",

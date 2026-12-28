@@ -812,6 +812,7 @@ pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &[
     "own_voice",
     "external_cli_translation",
     "sound_events",
+    "talk_ai_codex",
 ];
 
 fn experimental_features_default() -> Value {
@@ -1235,6 +1236,8 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_CHATGPT_PLAN_CONSENT", b()),
         // Optional Talk AI model override for ChatGPT Plan; empty falls back to the signed-in account's selected/first model.
         key("TALK_AI_CHATGPT_PLAN_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
+        // Explicit user consent for using a local Codex app-server session with Talk AI (Issue #3038, ADR-043).
+        key("TALK_AI_CODEX_CONSENT", b()),
         key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_voice))),
         key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_local_url))),
@@ -1590,6 +1593,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("TALK_AI_GEMINI_MODEL", json!("")),
         ("TALK_AI_CHATGPT_PLAN_CONSENT", json!(false)),
         ("TALK_AI_CHATGPT_PLAN_MODEL", json!("")),
+        ("TALK_AI_CODEX_CONSENT", json!(false)),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),
         ("TALK_AI_PROXY_NAMES", json!([])),

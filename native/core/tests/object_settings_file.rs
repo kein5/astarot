@@ -359,7 +359,8 @@ const EXPERIMENTAL_DEFAULT: &str = r#"    "EXPERIMENTAL_FEATURES": {
         "avatar_parameters": false,
         "own_voice": false,
         "external_cli_translation": false,
-        "sound_events": false
+        "sound_events": false,
+        "talk_ai_codex": false
     },"#;
 
 const AVATAR_DEFAULT: &str = r#"    "AVATAR_PARAMETERS": {
@@ -453,7 +454,8 @@ fn saved_objects_of_the_store_endpoints_keep_their_checks_form_and_a_change_keep
         "avatar_parameters": true,
         "own_voice": false,
         "external_cli_translation": false,
-        "sound_events": false
+        "sound_events": false,
+        "talk_ai_codex": false
     },"#
     );
     assert_eq!(
@@ -516,7 +518,7 @@ fn saved_objects_of_the_store_endpoints_keep_their_checks_form_and_a_change_keep
     // The pages send what they change; a format comes whole, in the order the page gives it.
     run(dir.path(), None, |ui| {
         let features = ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": true })));
-        assert_eq!(features, json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": true, "own_voice": false, "external_cli_translation": false, "sound_events": false }));
+        assert_eq!(features, json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": true, "own_voice": false, "external_cli_translation": false, "sound_events": false, "talk_ai_codex": false }));
         let avatar = ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "rvc": "Avatar/RVC" }, "proxy": false })));
         assert_eq!((avatar["proxy"].clone(), avatar["names"]["rvc"].clone()), (json!(false), json!("Avatar/RVC")));
         let send = json!({
@@ -546,7 +548,8 @@ fn saved_objects_of_the_store_endpoints_keep_their_checks_form_and_a_change_keep
         "avatar_parameters": true,
         "own_voice": false,
         "external_cli_translation": false,
-        "sound_events": false
+        "sound_events": false,
+        "talk_ai_codex": false
     },"#
     );
     assert_eq!(

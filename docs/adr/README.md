@@ -164,6 +164,8 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-042: Add ChatGPT Plan via Sign in with ChatGPT as a turn-based Talk AI provider sharing OS credentials with separate per-feature consent](adr-042-talk-ai-chatgpt-plan.md) — Adds ChatGPT Plan via Sign in with ChatGPT as the fourth Talk AI provider using a turn-based cascade (local speech recognition, Responses API over SSE, existing speech synthesis), sharing the OS credential store slot with translation SIWC while separating per-feature consent, restricting screen sharing to explicit single-shot capture, stopping without paid API fallback on quota limits (HTTP 429) with a usage link and explicit reset control, and offering an optional Talk AI model override that falls back to the translation model when empty.
 
+[ADR-043: Add Codex via local app-server over stdio as an asynchronous, opt-in Talk AI provider with human-gated approvals](adr-043-talk-ai-codex-provider.md) — Adds a local `codex app-server` over stdio (behind an abstract transport for future shared-daemon support) as an opt-in fifth Talk AI provider gated behind `EXPERIMENTAL_FEATURES.talk_ai_codex` and two-stage consent (`TALK_AI_CODEX_CONSENT` plus per-start confirmation), defaulting to read-only sandbox with `networkAccess: false`, `approvalPolicy: "untrusted"` under Level 1, pinned `approvalsReviewer: "user"`, UI-only single-use approvals, `turn/steer` for mid-task follow-ups, PTT/explicit-send default trigger, own-speech-only input, and official Codex auth delegation that strips `OPENAI_API_KEY` and refuses `apiKey` billing mode.
+
 ## Relocation (2026-11-18)
 
 Until 2026-11-18 the ADRs were in `docs/voice-stack/`. Their subjects had spread beyond voice (the frontend, the brand, secrets and so on), so they were gathered in this directory (Issue #587). The numbers and file names did not change. At the old paths, only pointers to this directory were left.
@@ -245,6 +247,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [040](adr-040-plugin-audio-ai.md) | Limit audio AI plugins to the user's microphone | 2026-12-27 | 採用 | 未着手 | 有効 | Rust の中核 |
 | [041](adr-041-trimasel.md) | Send text to TRIMASEL for review over local IPC | 2026-12-27 | 採用 | 一部 | 有効 | Rust の中核 |
 | [042](adr-042-talk-ai-chatgpt-plan.md) | Add ChatGPT Plan via Sign in with ChatGPT as a turn-based Talk AI provider sharing OS credentials with separate per-feature consent | 2026-12-28 | 採用 | 実装済み | 有効 | Rust の中核 |
+| [043](adr-043-talk-ai-codex-provider.md) | Add Codex via local app-server over stdio as an asynchronous, opt-in Talk AI provider with human-gated approvals | 2026-12-28 | 採用 | 一部 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -402,6 +405,8 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR-035: 同意付きの外部プラグインカタログと失効処理を備えた署名付き静的公式プラグインレジストリを導入する](adr-035-plugin-external-catalogs-and-official-registry.md) — ADR-023の決定1を改訂し、SSRF遮断と両ホスト明示を備えた利用者追加のHTTPS外部カタログ（段階6b）と、専用minisign鍵で署名する静的公式レジストリ（`kein5/astarot-plugin-registry`、段階6c）を導入します。オプトインの更新通知と失効確認、`revoked`時の許可自動無効化（ファイル保持）、サードパーティ向けの14日待機CIゲート、0.11.0公開時の公式厳選運用を定めます。
 
 [ADR-042: Sign in with ChatGPTによるChatGPTプランをOS認証情報共有と機能別同意のターン制おしゃべりAI接続先として追加する](adr-042-talk-ai-chatgpt-plan.md)は、Sign in with ChatGPT による ChatGPT プランを第 4 のおしゃべりAI接続先として追加する判断です。OS 認証情報ストアの資格情報は翻訳 SIWC と共有しつつ同意を機能ごとに分け、ローカル音声認識・Responses API（SSE）・既存読み上げのターン制構成、明示操作ごとの画面 1 枚送信、上限到達（HTTP 429）時の課金経路非フォールバック停止と利用状況リンク・明示解除ボタン、空欄時に翻訳側へ寄せる専用モデル設定を定めます。
+
+[ADR-043: ローカルのcodex app-serverをstdio経由でつなぐ非同期のおしゃべりAI接続先を追加する](adr-043-talk-ai-codex-provider.md)は、ローカルの`codex app-server`をstdio子プロセス（将来の共有デーモン接続を見据えた抽象トランスポート）でつなぐ第5のおしゃべりAI接続先の設計判断です。独立フラグ`EXPERIMENTAL_FEATURES.talk_ai_codex`と二段の同意（`TALK_AI_CODEX_CONSENT`と開始ごとの確認）、既定Level 0の読み取り専用サンドボックス、Level 1での`untrusted`承認ポリシーと`approvalsReviewer: "user"`固定、画面操作のみの単発承認、`turn/steer`による実行中の追記、PTT・明示送信既定、本人の発話限定、および`OPENAI_API_KEY`除去と`apiKey`課金拒否を伴う公式認証委譲を定めます。
 
 ## 配置の移行（2026-11-18）
 

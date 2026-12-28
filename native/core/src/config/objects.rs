@@ -465,6 +465,11 @@ impl ExperimentalFeatures {
         self.talk_ai_enabled() && self.is_on("talk_ai_proxy")
     }
 
+    /// The saved Codex Talk AI preference is dormant while Talk AI is off (Issue #3038, ADR-043).
+    pub fn talk_ai_codex_enabled(&self) -> bool {
+        self.talk_ai_enabled() && self.is_on("talk_ai_codex")
+    }
+
     pub fn external_cli_translation_enabled(&self) -> bool {
         self.is_on("external_cli_translation")
     }
