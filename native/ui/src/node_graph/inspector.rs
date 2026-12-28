@@ -17,7 +17,9 @@
 //! 5. **Consistent button & input placement**: row-level standalone buttons and button
 //!    groups sit flush-right inside their Winc row; input widths follow kind constants.
 
-use astarot_core::controller::messages::plan::free_graph::{GraphNode, default_xy, is_safety_guarded_kind};
+use astarot_core::controller::messages::plan::free_graph::{
+    AUDIO_DELAY_KIND, CAPTION_DELAY_KIND, GraphNode, default_xy, is_safety_guarded_kind,
+};
 use astarot_core::controller::messages::plan::{Project, files};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
@@ -319,7 +321,69 @@ pub enum InspectorAction {
     /// Shows the resources in place of the graph.
     OpenResources,
     Catalog,
+    /// Applies a caption/audio delay pairing preset atomically in the active workflow.
+    ApplyDelayPreset {
+        caption_node_id: String,
+        caption_delay_ms: u64,
+        audio_delay_ms: u64,
+        ensure_audio_delay_node: bool,
+    },
 }
+
+/// Built-in pairing preset combining `core.caption_delay` and `core.audio_delay`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DelaySyncPreset {
+    pub id: &'static str,
+    pub caption_delay_ms: u64,
+    pub audio_delay_ms: u64,
+    pub ensure_audio_delay_node: bool,
+    pub title: astarot_i18n::Key,
+    pub description: astarot_i18n::Key,
+}
+
+/// Common caption/audio delay compensation combinations offered in the `core.caption_delay` inspector.
+pub const DELAY_SYNC_PRESETS: &[DelaySyncPreset] = &[
+    DelaySyncPreset {
+        id: "delay-preset-none",
+        caption_delay_ms: 0,
+        audio_delay_ms: 0,
+        ensure_audio_delay_node: false,
+        title: ng::settings::DELAY_PRESET_NONE_TITLE,
+        description: ng::settings::DELAY_PRESET_NONE_DESC,
+    },
+    DelaySyncPreset {
+        id: "delay-preset-tts",
+        caption_delay_ms: 500,
+        audio_delay_ms: 0,
+        ensure_audio_delay_node: false,
+        title: ng::settings::DELAY_PRESET_TTS_TITLE,
+        description: ng::settings::DELAY_PRESET_TTS_DESC,
+    },
+    DelaySyncPreset {
+        id: "delay-preset-translate",
+        caption_delay_ms: 1200,
+        audio_delay_ms: 0,
+        ensure_audio_delay_node: false,
+        title: ng::settings::DELAY_PRESET_TRANSLATE_TITLE,
+        description: ng::settings::DELAY_PRESET_TRANSLATE_DESC,
+    },
+    DelaySyncPreset {
+        id: "delay-preset-captions-first-light",
+        caption_delay_ms: 0,
+        audio_delay_ms: 300,
+        ensure_audio_delay_node: true,
+        title: ng::settings::DELAY_PRESET_CAPTIONS_FIRST_LIGHT_TITLE,
+        description: ng::settings::DELAY_PRESET_CAPTIONS_FIRST_LIGHT_DESC,
+    },
+    DelaySyncPreset {
+        id: "delay-preset-captions-first-stream",
+        caption_delay_ms: 0,
+        audio_delay_ms: 600,
+        ensure_audio_delay_node: true,
+        title: ng::settings::DELAY_PRESET_CAPTIONS_FIRST_STREAM_TITLE,
+        description: ng::settings::DELAY_PRESET_CAPTIONS_FIRST_STREAM_DESC,
+    },
+];
 
 /// The state of a node in the summary at the top of its panel.
 struct Band {
@@ -648,6 +712,7 @@ pub(super) fn show_inspector(
                                 if let Some(way) = settings.state.show_in_panel(ui, theme, &rows, panel.w, meta, &own, settings.unlocked) {
                                     action = Some(way);
                                 }
+                                delay_pairing_section(ui, theme, &rows, project, node, meta, can_edit, &mut action);
                                 route_section(ui, &rows, project, meta, can_edit, &mut action);
                                 let shared_peers = shared_server_peers(project, catalog, &meta.id);
                                 if !shared_peers.is_empty() {
@@ -862,6 +927,136 @@ fn connected_inputs_section(
                 .text_size(theme.typography.description)
                 .text_color(theme.palette.description_text);
         }
+    });
+}
+
+/// Guidance and combination presets pairing `core.caption_delay` with `core.audio_delay`.
+#[allow(clippy::too_many_arguments)]
+fn delay_pairing_section(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    rows: &InspectorRowLayout<'_>,
+    project: &Project,
+    node: Option<&GraphNode>,
+    meta: &NodeMeta,
+    can_edit: bool,
+    action: &mut Option<InspectorAction>,
+) {
+    if meta.kind == AUDIO_DELAY_KIND {
+        let paired_caption = project.graph.nodes.iter().find(|n| n.kind == CAPTION_DELAY_KIND);
+        rows.section(ui, &ng::settings::DELAY_PAIRING_SECTION.to_string(), |ui| {
+            ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
+                status_readout(ui, theme, ReadoutTone::Info, &ng::settings::DELAY_PAIRING_AUDIO_GUIDE.to_string());
+            });
+            if let Some(cap) = paired_caption {
+                rows.divider(ui);
+                let caption_secs = format!("{:.1}", cap.caption_delay_ms() as f64 / 1000.0);
+                let audio_ms = node.map_or(0, GraphNode::audio_delay_ms);
+                let summary = tr!(
+                    ng::settings::DELAY_PAIRING_WITH_AUDIO,
+                    caption = caption_secs.as_str(),
+                    audio = audio_ms
+                )
+                .to_string();
+                let btn = rows.action_row(
+                    ui,
+                    "delay-jump-caption",
+                    &ng::settings::DELAY_PAIRING_CURRENT.to_string(),
+                    Some(&summary),
+                    &ng::settings::DELAY_PAIRING_JUMP_CAPTION.to_string(),
+                    None,
+                    false,
+                    false,
+                );
+                if btn.clicked() {
+                    *action = Some(InspectorAction::SelectNode(cap.id.clone()));
+                }
+            }
+        });
+        return;
+    }
+
+    if meta.kind != CAPTION_DELAY_KIND {
+        return;
+    }
+
+    let current_caption_ms = node.map_or(0, GraphNode::caption_delay_ms);
+    let paired_audio = project.graph.nodes.iter().find(|n| n.kind == AUDIO_DELAY_KIND);
+    let current_audio_ms = paired_audio.map(GraphNode::audio_delay_ms);
+
+    rows.section(ui, &ng::settings::DELAY_PAIRING_SECTION.to_string(), |ui| {
+        ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
+            status_readout(ui, theme, ReadoutTone::Info, &ng::settings::DELAY_PAIRING_GUIDE.to_string());
+        });
+
+        rows.divider(ui);
+        let caption_secs = format!("{:.1}", current_caption_ms as f64 / 1000.0);
+        if let Some(audio_node) = paired_audio {
+            let summary = tr!(
+                ng::settings::DELAY_PAIRING_WITH_AUDIO,
+                caption = caption_secs.as_str(),
+                audio = audio_node.audio_delay_ms()
+            )
+            .to_string();
+            let jump = rows.action_row(
+                ui,
+                "delay-jump-audio",
+                &ng::settings::DELAY_PAIRING_CURRENT.to_string(),
+                Some(&summary),
+                &ng::settings::DELAY_PAIRING_JUMP_AUDIO.to_string(),
+                None,
+                false,
+                false,
+            );
+            if jump.clicked() {
+                *action = Some(InspectorAction::SelectNode(audio_node.id.clone()));
+            }
+        } else {
+            let summary = tr!(ng::settings::DELAY_PAIRING_NO_AUDIO, caption = caption_secs.as_str()).to_string();
+            rows.info_row(ui, &ng::settings::DELAY_PAIRING_CURRENT.to_string(), &summary);
+        }
+
+        let apply_label = ng::settings::DELAY_PRESET_APPLY.to_string();
+        let active_label = ng::settings::DELAY_PRESET_ACTIVE.to_string();
+        for preset in DELAY_SYNC_PRESETS {
+            rows.divider(ui);
+            let title = preset.title.to_string();
+            let desc = preset.description.to_string();
+            let matches_audio = if preset.audio_delay_ms == 0 {
+                current_audio_ms.unwrap_or(0) == 0
+            } else {
+                current_audio_ms == Some(preset.audio_delay_ms)
+            };
+            let is_active = current_caption_ms == preset.caption_delay_ms && matches_audio;
+            let button_text = if is_active { &active_label } else { &apply_label };
+            let aria = format!("{title}: {button_text}");
+            let resp = rows.action_row(
+                ui,
+                preset.id,
+                &title,
+                Some(&desc),
+                button_text,
+                Some(&aria),
+                false,
+                !can_edit || is_active,
+            );
+            if resp.clicked() && can_edit && !is_active {
+                *action = Some(InspectorAction::ApplyDelayPreset {
+                    caption_node_id: meta.id.clone(),
+                    caption_delay_ms: preset.caption_delay_ms,
+                    audio_delay_ms: preset.audio_delay_ms,
+                    ensure_audio_delay_node: preset.ensure_audio_delay_node,
+                });
+            }
+        }
+
+        rows.divider(ui);
+        ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
+            ui.text(ng::settings::DELAY_PAIRING_NOTE_UNWIRED.to_string())
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.secondary_text);
+        });
     });
 }
 
@@ -1240,5 +1435,126 @@ mod tests {
         app.settings = Default::default();
         app.settings.wiring_hint.seen = true;
         assert!(!empty(&mut app));
+    }
+
+    #[test]
+    fn caption_delay_inspector_shows_pairing_guidance_and_emits_preset_action() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let dir = tempfile::tempdir().unwrap();
+        let env = astarot_core::config::Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: astarot_core::config::Platform::Linux,
+            compute_devices: vec![astarot_core::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = astarot_core::config::Config::open_with(env, astarot_core::config::secrets::MemoryStore::new());
+        let mut project = Project::from_config(&config);
+        let cap_id = project.graph.add_node(CAPTION_DELAY_KIND, [320, 200]).unwrap();
+        let catalog = super::super::search::build_node_catalog(&project);
+
+        struct DelayHarness {
+            theme: SegalTheme,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            node_id: String,
+            plugins: super::super::plugin::Panel,
+            settings: super::super::node_settings::NodeSettings,
+            models: super::super::node_models::NodeModels,
+            action: Option<InspectorAction>,
+        }
+        impl App for DelayHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let meta = self.catalog.iter().find(|m| m.id == self.node_id).unwrap();
+                let mut focus_first = false;
+                let act = show_inspector(
+                    ui,
+                    &self.theme,
+                    &Inspected {
+                        project: &self.project,
+                        catalog: &self.catalog,
+                        meta,
+                        panel: Rect::new(0.0, 0.0, 420.0, 1200.0),
+                        is_editable_copy: true,
+                        unlocked: true,
+                        compact: false,
+                        emergency_stopped: false,
+                    },
+                    &mut focus_first,
+                    &mut self.plugins,
+                    super::super::node_settings::CardSettings {
+                        state: &mut self.settings,
+                        can_edit: true,
+                        unlocked: true,
+                    },
+                    &mut self.models,
+                );
+                if act.is_some() {
+                    self.action = act;
+                }
+            }
+        }
+
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::lilac();
+        let mut target = Offscreen::with_fonts(420.0, 1200.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = DelayHarness {
+            theme,
+            project,
+            catalog,
+            node_id: cap_id.clone(),
+            plugins: Default::default(),
+            settings: Default::default(),
+            models: Default::default(),
+            action: None,
+        };
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+
+        let tree = ctx.accessibility();
+        let texts: Vec<String> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+            .collect();
+        assert!(texts.iter().any(|t| t == &ng::settings::DELAY_PAIRING_SECTION.to_string()), "missing pairing section: {texts:?}");
+        assert!(texts.iter().any(|t| t == &ng::settings::DELAY_PAIRING_GUIDE.to_string()), "missing pairing guide: {texts:?}");
+
+        let target_label = format!(
+            "{}: {}",
+            ng::settings::DELAY_PRESET_CAPTIONS_FIRST_LIGHT_TITLE,
+            ng::settings::DELAY_PRESET_APPLY
+        );
+        let btn = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(target_label.as_str()))
+            .expect("captions-first preset apply button");
+        let bounds = btn.1.bounds().expect("button bounds");
+        let (x, y) = (((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+        ctx.input.pointer = Some((x, y));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.released = false;
+        let _ = ctx.frame(&mut target, &mut app);
+
+        assert_eq!(
+            app.action,
+            Some(InspectorAction::ApplyDelayPreset {
+                caption_node_id: cap_id,
+                caption_delay_ms: 0,
+                audio_delay_ms: 300,
+                ensure_audio_delay_node: true,
+            })
+        );
     }
 }
