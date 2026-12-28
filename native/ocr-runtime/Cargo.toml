@@ -73,4 +73,5 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+astarot-openvr-client = { path = "../openvr-client", features = ["test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }

@@ -9,6 +9,9 @@ publish = false
 [lib]
 name = "astarot_vr_overlay"
 
+[features]
+test-support = []
+
 [dependencies]
 # The names the app goes by outside its code (ADR-014): SteamVR's manifest and the executable.
 astarot-app-identity = { path = "../app-identity" }
@@ -31,3 +34,7 @@ windows = { workspace = true, features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
 ] }
+
+[dev-dependencies]
+astarot-openvr-client = { path = "../openvr-client", features = ["test-support"] }
+astarot-vr-overlay = { path = ".", features = ["test-support"] }

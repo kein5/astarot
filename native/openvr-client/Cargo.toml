@@ -9,6 +9,9 @@ publish = false
 [lib]
 name = "astarot_openvr_client"
 
+[features]
+test-support = []
+
 [dependencies]
 # The variable that names the library (`ASTAROT_OPENVR_API`, ADR-014).
 astarot-app-identity = { path = "../app-identity" }

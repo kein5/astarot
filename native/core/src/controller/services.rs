@@ -92,10 +92,6 @@ pub struct OpsPorts {
 pub struct TranslationPorts {
     /// Whether the local translation model of a weight is present and complete.
     pub weight_available: Arc<dyn Fn(&str) -> bool + Send + Sync>,
-    /// Remove the Python backend's CTranslate2 weights after start-up ([`super::legacy_weights`]).
-    /// Only the host running the core as the default backend sets it: while the Python sidecar
-    /// is the default, its local translation keeps its weights.
-    pub retire_legacy_weights: bool,
     /// How the translation providers reach the network, and speech.cpp's server on this PC is
     /// asked for its models (realtime recognition's model list): through the proxy of the
     /// environment or Windows' Internet Settings, as the recognition engines (#924, item 18).
@@ -251,7 +247,6 @@ impl Default for Services {
             },
             translation: TranslationPorts {
                 weight_available: Arc::new(|_| false),
-                retire_legacy_weights: false,
                 transport: astarot_translation::http::system_proxy(),
                 endpoints: astarot_translation::providers::Endpoints::default(),
                 siwc_endpoints: astarot_translation::siwc::SiwcEndpoints::default(),

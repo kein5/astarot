@@ -43,5 +43,5 @@ pub mod ui_snapshot;
 
 pub use config::voice_settings;
 pub use backend::{Backend, Options, STARTUP_FAILED_EXIT, STARTUP_LIMIT, STARTUP_TIMEOUT_EXIT, Sink};
-/// The VR overlay crate, for the tests' fake SteamVR ([`vr_overlay::runtime::fake::FakeVr`]).
+/// The VR overlay crate, for the tests' fake SteamVR (`vr_overlay::runtime::fake::FakeVr`, enabled with `astarot-vr-overlay/test-support`).
 pub use astarot_vr_overlay as vr_overlay;

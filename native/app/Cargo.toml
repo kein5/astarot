@@ -78,10 +78,12 @@ tungstenite = { workspace = true, features = ["handshake"] }
 astarot-adapters = { path = "../adapters" }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
 astarot-ocr-runtime = { path = "../ocr-runtime", default-features = false }
+astarot-platform = { path = "../platform", features = ["test-support"] }
 astarot-speech-server = { path = "../speech-server" }
 astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
 astarot-voice-conversion = { path = "../voice-conversion" }
+astarot-vr-overlay = { path = "../vr-overlay", features = ["test-support"] }
 tempfile = { workspace = true }
 
 # tests/windows_executable.rs reads the built executable's version information.
