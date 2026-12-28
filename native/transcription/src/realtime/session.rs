@@ -279,7 +279,7 @@ fn capture_waiting(source: Source, opened_for: Option<Duration>) -> bool {
 }
 
 struct Ingress {
-    frames: VecDeque<(Vec<i16>, Instant)>,
+    frames: VecDeque<(Vec<i16>, Instant, crate::sound_events::Epoch)>,
     samples: usize,
     reason: Option<&'static str>,
 }
@@ -783,7 +783,8 @@ impl Session {
             return false;
         }
         ingress.samples += frame.len();
-        ingress.frames.push_back((frame, heard));
+        let epoch = self.sounds.as_ref().map(|o| (o.epoch)()).unwrap_or_default();
+        ingress.frames.push_back((frame, heard, epoch));
         true
     }
 
@@ -1099,7 +1100,7 @@ impl Session {
                     return Ok(());
                 }
                 // Audio first: it must not wait behind the server's events.
-                let frames: Vec<(Vec<i16>, Instant)> = {
+                let frames: Vec<_> = {
                     let mut ingress = self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reason) = ingress.reason {
                         if reason == "stopped" {
@@ -1111,7 +1112,7 @@ impl Session {
                     ingress.samples = 0;
                     ingress.frames.drain(..).collect()
                 };
-                if let Some((_, heard)) = frames.last() {
+                if let Some((_, heard, _)) = frames.last() {
                     last_audio = Some(*heard);
                 } else if self.inner.source == Source::Mic {
                     // A microphone that stopped delivering went away or changed; one that never
@@ -1122,12 +1123,12 @@ impl Session {
                         _ => {}
                     }
                 }
-                for (frame, heard) in frames {
+                for (frame, heard, epoch) in frames {
                     if heard.elapsed() > self.inner.options.limits.audio_age {
                         return Err(Failure::late("stale_capture"));
                     }
                     if let Some(observer) = &self.sounds {
-                        sounds.feed(observer, &frame, 48000, 1);
+                        sounds.feed_in(observer, epoch, &frame, 48000, 1);
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {

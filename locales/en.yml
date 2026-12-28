@@ -1380,10 +1380,12 @@ config_page:
             sound_events:
                 label: "Sound captions"
                 lead: "Show sounds in Listening captions."
-                desc: "While Listening is on, ASTAROT looks for applause, knocks and chimes offline. It may miss sounds or label them incorrectly."
+                desc: "While Listening is on, ASTAROT looks for applause, laughter, knocks, chimes and music offline with CED-Tiny. It may miss sounds or label them incorrectly."
                 applause: "[Applause]"
+                laughter: "[Laughter]"
                 knock: "[Knock]"
                 chime: "[Chime]"
+                music: "[Music]"
             external_cli_translation:
                 label: "External CLI translation"
                 lead: "Translate your own speech with a local CLI tool."

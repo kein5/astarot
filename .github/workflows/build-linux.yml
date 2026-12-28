@@ -120,7 +120,7 @@ jobs:
         run: |
           python tools/build_linux.py \
             --app cpui --include-cpui-fonts \
-            --download-speech \
+            --download-speech --download-ced-tiny \
             --appimage --download-appimage-tools \
             > linux-build.log 2>&1
       # The test tools only (pytest, requests), checked against uv.lock; no app dependencies.

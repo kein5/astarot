@@ -350,6 +350,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
             UiErrorCode::ValidationConfigValueInvalid,
             change.map(|c| c.to_value()),
         );
+        if current.is_on("sound_events") != core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events") {
+            core.transcription().revoke_sounds();
+        }
         drop(pause);
         if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
             core.stop_talk_proxy_unless_enabled();
