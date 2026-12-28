@@ -1274,6 +1274,7 @@ impl Core {
         self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
+        self.stop_utilities();
         self.translation.siwc.stop_with(&self.translation.stop_generation);
         self.translation.cli.stop_with(&self.translation.stop_generation);
         epoch
@@ -1287,6 +1288,7 @@ impl Core {
         self.live.bump_stop_generation();
         self.stop_plugins();
         self.stop_files();
+        self.stop_utilities();
         self.translation.siwc.stop_with(&self.translation.stop_generation);
         self.translation.cli.stop_with(&self.translation.stop_generation);
         Some(next)
@@ -1432,6 +1434,7 @@ impl Core {
 
     fn commit_project(&self, candidate: Project, epoch: u64, workflow: bool) -> bool {
         let Some(Changed { devices, voice }) = self.switch_project(candidate, epoch, workflow) else { return false };
+        self.stop_utilities();
         // The new values count from the switch on. What follows them asks the system for its
         // devices, and so waits for the locks of the switch to go.
         self.audio_devices().follow_node_choices(&devices);

@@ -38,10 +38,18 @@ const ENGINE_VOICE: &str = "engineVoice";
 const PITCH: &str = "pitch";
 const INDEX_RATE: &str = "indexRate";
 const PLUGIN_PARAMS: &str = "pluginParams";
+const RATE_LIMIT_INTERVAL_MS: &str = "intervalMs";
+const RATE_LIMIT_OVERFLOW: &str = "overflow";
+const DEBOUNCE_WINDOW_MS: &str = "windowMs";
+const DEBOUNCE_MODE: &str = "mode";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
 const PITCHES: std::ops::RangeInclusive<i64> = -24..=24;
+pub const DEFAULT_RATE_LIMIT_INTERVAL_MS: u64 = 1500;
+pub const RATE_LIMIT_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 100..=60_000;
+pub const DEFAULT_DEBOUNCE_WINDOW_MS: u64 = 2000;
+pub const DEBOUNCE_WINDOW_RANGE: std::ops::RangeInclusive<u64> = 100..=60_000;
 
 /// Where a text comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +102,14 @@ pub enum NodeValue {
     Pitch(i64),
     /// From 0 to 1.
     IndexRate(f64),
+    /// Minimum interval between forwarded messages for `core.rate_limit` (100..=60000 ms).
+    RateLimitIntervalMs(u64),
+    /// Overflow policy for `core.rate_limit`: `"drop"` or `"queue"`.
+    RateLimitOverflow(String),
+    /// Suppression window for `core.debounce` (100..=60000 ms).
+    DebounceWindowMs(u64),
+    /// Suppression mode for `core.debounce`: `"duplicate"` or `"any"`.
+    DebounceMode(String),
 }
 
 /// What the nodes in use say for the runtime. `None` follows the common settings.
@@ -142,6 +158,8 @@ fn keys(kind: &str) -> &'static [&'static str] {
         kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
         "core.rvc" => &[PITCH, INDEX_RATE],
         "core.translate" => &[LANGUAGES, TRANSLATION_INSTRUCTIONS],
+        "core.rate_limit" => &[RATE_LIMIT_INTERVAL_MS, RATE_LIMIT_OVERFLOW],
+        "core.debounce" => &[DEBOUNCE_WINDOW_MS, DEBOUNCE_MODE],
         _ => &[],
     }
 }
@@ -172,6 +190,10 @@ impl GraphNode {
             ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
             PITCH => self.own_pitch().is_some(),
             INDEX_RATE => self.own_index_rate().is_some(),
+            RATE_LIMIT_INTERVAL_MS => self.own_rate_limit_interval_ms().is_some(),
+            RATE_LIMIT_OVERFLOW => self.own_rate_limit_overflow().is_some(),
+            DEBOUNCE_WINDOW_MS => self.own_debounce_window_ms().is_some(),
+            DEBOUNCE_MODE => self.own_debounce_mode().is_some(),
             PLUGIN_PARAMS => {
                 self.kind == "core.plugin"
                     && self
@@ -243,6 +265,52 @@ impl GraphNode {
         self.own(INDEX_RATE)?.as_f64().filter(|rate| (0.0..=1.0).contains(rate))
     }
 
+    pub fn own_rate_limit_interval_ms(&self) -> Option<u64> {
+        self.own(RATE_LIMIT_INTERVAL_MS)?
+            .as_u64()
+            .filter(|ms| RATE_LIMIT_INTERVAL_RANGE.contains(ms))
+    }
+
+    pub fn rate_limit_interval_ms(&self) -> u64 {
+        self.own_rate_limit_interval_ms()
+            .unwrap_or(DEFAULT_RATE_LIMIT_INTERVAL_MS)
+    }
+
+    pub fn own_rate_limit_overflow(&self) -> Option<&'static str> {
+        match self.own(RATE_LIMIT_OVERFLOW)?.as_str()? {
+            "drop" => Some("drop"),
+            "queue" => Some("queue"),
+            _ => None,
+        }
+    }
+
+    pub fn rate_limit_overflow(&self) -> &'static str {
+        self.own_rate_limit_overflow().unwrap_or("drop")
+    }
+
+    pub fn own_debounce_window_ms(&self) -> Option<u64> {
+        self.own(DEBOUNCE_WINDOW_MS)?
+            .as_u64()
+            .filter(|ms| DEBOUNCE_WINDOW_RANGE.contains(ms))
+    }
+
+    pub fn debounce_window_ms(&self) -> u64 {
+        self.own_debounce_window_ms()
+            .unwrap_or(DEFAULT_DEBOUNCE_WINDOW_MS)
+    }
+
+    pub fn own_debounce_mode(&self) -> Option<&'static str> {
+        match self.own(DEBOUNCE_MODE)?.as_str()? {
+            "duplicate" => Some("duplicate"),
+            "any" => Some("any"),
+            _ => None,
+        }
+    }
+
+    pub fn debounce_mode(&self) -> &'static str {
+        self.own_debounce_mode().unwrap_or("duplicate")
+    }
+
     /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
     /// node's to hold, or that breaks the limits, changes nothing.
     pub fn set_own(&mut self, value: &NodeValue) -> bool {
@@ -272,6 +340,10 @@ impl GraphNode {
             NodeValue::EngineVoice(voice) => (ENGINE_VOICE, stored_voice(voices_of(&self.kind).unwrap_or_default(), voice)),
             NodeValue::Pitch(pitch) => (PITCH, json!(pitch)),
             NodeValue::IndexRate(rate) => (INDEX_RATE, json!(rate)),
+            NodeValue::RateLimitIntervalMs(ms) => (RATE_LIMIT_INTERVAL_MS, json!(ms)),
+            NodeValue::RateLimitOverflow(mode) => (RATE_LIMIT_OVERFLOW, json!(mode)),
+            NodeValue::DebounceWindowMs(ms) => (DEBOUNCE_WINDOW_MS, json!(ms)),
+            NodeValue::DebounceMode(mode) => (DEBOUNCE_MODE, json!(mode)),
         };
         if self.settings.get(key) == Some(&stored) {
             return false;
@@ -289,6 +361,10 @@ impl GraphNode {
             NodeValue::EngineVoice(_) => next.own_engine_voice().is_some(),
             NodeValue::Pitch(_) => next.own_pitch().is_some(),
             NodeValue::IndexRate(_) => next.own_index_rate().is_some(),
+            NodeValue::RateLimitIntervalMs(_) => next.own_rate_limit_interval_ms().is_some(),
+            NodeValue::RateLimitOverflow(_) => next.own_rate_limit_overflow().is_some(),
+            NodeValue::DebounceWindowMs(_) => next.own_debounce_window_ms().is_some(),
+            NodeValue::DebounceMode(_) => next.own_debounce_mode().is_some(),
         };
         if holds {
             *self = next;
@@ -307,6 +383,10 @@ impl GraphNode {
             || self.own_engine_voice().is_some()
             || self.own_pitch().is_some()
             || self.own_index_rate().is_some()
+            || self.own_rate_limit_interval_ms().is_some()
+            || self.own_rate_limit_overflow().is_some()
+            || self.own_debounce_window_ms().is_some()
+            || self.own_debounce_mode().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.

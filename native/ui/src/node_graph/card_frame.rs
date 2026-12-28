@@ -12,6 +12,8 @@ pub enum CardIconGlyph {
     Asr,
     Translate,
     Glossary,
+    RateLimit,
+    Debounce,
     VoiceChanger,
     TalkAi,
     Speech,
@@ -176,6 +178,29 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .cubic_to(cx + 3.0, cy - 7.0, cx + 6.0, cy - 7.0, cx + 7.5, cy - 5.5)
                 .line_to(cx + 7.5, cy + 5.5)
                 .cubic_to(cx + 5.0, cy + 4.5, cx + 2.0, cy + 5.0, cx, cy + 6.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::RateLimit => {
+            // Hourglass throttle symbol.
+            path.move_to(cx - 5.5, cy - 7.0)
+                .line_to(cx + 5.5, cy - 7.0)
+                .move_to(cx - 5.5, cy + 7.0)
+                .line_to(cx + 5.5, cy + 7.0)
+                .move_to(cx - 4.5, cy - 7.0)
+                .line_to(cx + 4.5, cy + 7.0)
+                .move_to(cx + 4.5, cy - 7.0)
+                .line_to(cx - 4.5, cy + 7.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::Debounce => {
+            // Filter funnel narrowing repeated pulses into a single output stem.
+            path.move_to(cx - 6.5, cy - 6.5)
+                .line_to(cx + 6.5, cy - 6.5)
+                .line_to(cx + 1.5, cy + 0.5)
+                .line_to(cx + 1.5, cy + 7.0)
+                .line_to(cx - 1.5, cy + 5.0)
+                .line_to(cx - 1.5, cy + 0.5)
+                .close();
             p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::VoiceChanger => {

@@ -457,6 +457,32 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             }
             Ok(NodeValue::IndexRate(rate))
         }
+        "intervalMs" => {
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("intervalMs must be an integer in 100..=60000"))?;
+            if !super::node_values::RATE_LIMIT_INTERVAL_RANGE.contains(&ms) {
+                return Err(invalid("intervalMs must be an integer in 100..=60000"));
+            }
+            Ok(NodeValue::RateLimitIntervalMs(ms))
+        }
+        "overflow" => match value {
+            "drop" | "queue" => Ok(NodeValue::RateLimitOverflow(value.to_owned())),
+            _ => Err(invalid("overflow must be `drop` or `queue`")),
+        },
+        "windowMs" => {
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("windowMs must be an integer in 100..=60000"))?;
+            if !super::node_values::DEBOUNCE_WINDOW_RANGE.contains(&ms) {
+                return Err(invalid("windowMs must be an integer in 100..=60000"));
+            }
+            Ok(NodeValue::DebounceWindowMs(ms))
+        }
+        "mode" => match value {
+            "duplicate" | "any" => Ok(NodeValue::DebounceMode(value.to_owned())),
+            _ => Err(invalid("mode must be `duplicate` or `any`")),
+        },
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -478,6 +504,10 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::EngineVoice(voice) => node.own_engine_voice().is_some_and(|(_, cur)| &cur == voice),
         NodeValue::Pitch(pitch) => node.own_pitch() == Some(*pitch),
         NodeValue::IndexRate(rate) => node.own_index_rate() == Some(*rate),
+        NodeValue::RateLimitIntervalMs(ms) => node.own_rate_limit_interval_ms() == Some(*ms),
+        NodeValue::RateLimitOverflow(mode) => node.own_rate_limit_overflow() == Some(mode.as_str()),
+        NodeValue::DebounceWindowMs(ms) => node.own_debounce_window_ms() == Some(*ms),
+        NodeValue::DebounceMode(mode) => node.own_debounce_mode() == Some(mode.as_str()),
     }
 }
 

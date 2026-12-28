@@ -19,6 +19,15 @@ use super::{files, runtimes};
 /// Schema version for free-placement graph plans.
 pub const FREE_GRAPH_SCHEMA: u64 = 3;
 
+/// Built-in text flow-control utility node kinds.
+pub const RATE_LIMIT_KIND: &str = "core.rate_limit";
+pub const DEBOUNCE_KIND: &str = "core.debounce";
+
+/// Whether `kind` is a built-in in-process text flow-control / utility node.
+pub fn is_text_utility_kind(kind: &str) -> bool {
+    matches!(kind, RATE_LIMIT_KIND | DEBOUNCE_KIND)
+}
+
 /// Built-in node kinds recognized by this version. Any other `kind` (including third-party
 /// `external.*` declarations outside the built-in plugin node) marks a plan unresolved
 /// and keeps the original file read-only.
@@ -36,6 +45,8 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.asr.custom",
     "core.translate",
     "core.glossary",
+    RATE_LIMIT_KIND,
+    DEBOUNCE_KIND,
     "core.talk_ai",
     // The same. The two names chose nothing.
     "core.tts",
@@ -79,6 +90,8 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.glossary",
     "core.rvc",
     "core.talk_ai",
+    RATE_LIMIT_KIND,
+    DEBOUNCE_KIND,
     // Speech (TTS)
     "core.tts.speechcpp",
     "core.tts.irodori_cpu",
@@ -123,9 +136,13 @@ impl NodeCategory {
 pub fn category_for_kind(kind: &str) -> NodeCategory {
     match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" | "core.chat" | "core.ocr" => NodeCategory::Input,
-        runtimes::RECOGNITION | "core.translate" | "core.glossary" | "core.rvc" | "core.talk_ai" => {
-            NodeCategory::RecognizeTransform
-        }
+        runtimes::RECOGNITION
+        | "core.translate"
+        | "core.glossary"
+        | RATE_LIMIT_KIND
+        | DEBOUNCE_KIND
+        | "core.rvc"
+        | "core.talk_ai" => NodeCategory::RecognizeTransform,
         runtimes::SPEECH => NodeCategory::Speech,
         "core.caption"
         | "core.chatbox"
@@ -543,7 +560,9 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
         "core.chat" | "core.ocr" => (EMPTY, TEXT_OUT),
         runtimes::RECOGNITION => (AUDIO_IN_SINGLE, TEXT_OUT),
-        "core.translate" | "core.glossary" => (TEXT_IN_MULTI, TEXT_OUT),
+        "core.translate" | "core.glossary" | RATE_LIMIT_KIND | DEBOUNCE_KIND => {
+            (TEXT_IN_MULTI, TEXT_OUT)
+        }
         "core.plugin" => (TEXT_IN_SINGLE, TEXT_OUT),
         "core.rvc" => (AUDIO_IN_SINGLE, AUDIO_OUT),
         "core.talk_ai" => (AUDIO_IN_SINGLE, TALK_AI_OUT),

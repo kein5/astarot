@@ -2823,3 +2823,274 @@ fn trimasel_receives_final_text_only_on_the_applied_route() {
     assert_eq!(failed["output_failures"][0]["output"], "trimasel", "{failed}");
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
 }
+
+#[test]
+fn rate_limit_drop_mode_suppresses_burst_to_chatbox_without_affecting_caption() {
+    use astarot_core::controller::messages::plan::free_graph::RATE_LIMIT_KIND;
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+    let (overlay_tx, overlay_rx) = std::sync::mpsc::channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |msg: &OverlayMessage| {
+            let _ = overlay_tx.send(msg.message.clone().unwrap_or_default());
+            Ok(())
+        })),
+        None,
+    );
+
+    let mut project = core.default_project().duplicate("Rate limit drop".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    // Confirm chatbox and rewire in.chat -> rl -> chatbox, leaving caption direct.
+    let chatbox = project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap();
+    chatbox.confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+    let rl_id = project.graph.add_node(RATE_LIMIT_KIND, [320, 120]).unwrap();
+    let rl = project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == rl_id)
+        .unwrap();
+    assert!(rl.set_own(&NodeValue::RateLimitIntervalMs(10_000)));
+    assert!(rl.set_own(&NodeValue::RateLimitOverflow("drop".into())));
+    project.graph.connect_ports("in.chat", "text", &rl_id, "text").unwrap();
+    project.graph.connect_ports(&rl_id, "text", &chatbox_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    let first = run.chat("one", "first");
+    assert!(first.get("output_failures").is_none(), "{first}");
+    let second = run.chat("two", "second");
+    assert!(second.get("output_failures").is_none(), "{second}");
+
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("first"));
+    assert_eq!(run.chatbox_text(Duration::from_millis(120)), None);
+    assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(2)).unwrap(), "first");
+    assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(2)).unwrap(), "second");
+    run.ui.stop();
+}
+
+#[test]
+fn rate_limit_queue_mode_delivers_fifo_and_cancels_on_stop_all() {
+    use astarot_core::controller::messages::plan::free_graph::RATE_LIMIT_KIND;
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+
+    let mut project = core.default_project().duplicate("Rate limit queue".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+    let rl_id = project.graph.add_node(RATE_LIMIT_KIND, [320, 120]).unwrap();
+    {
+        let rl = project
+            .graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == rl_id)
+            .unwrap();
+        assert!(rl.set_own(&NodeValue::RateLimitIntervalMs(100)));
+        assert!(rl.set_own(&NodeValue::RateLimitOverflow("queue".into())));
+    }
+    project.graph.connect_ports("in.chat", "text", &rl_id, "text").unwrap();
+    project.graph.connect_ports(&rl_id, "text", &chatbox_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    let _ = run.chat("q1", "queued-first");
+    let _ = run.chat("q2", "queued-second");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("queued-first"));
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("queued-second"));
+
+    // Now test Stop All cancellation with a long queue interval.
+    let mut long_project = core.default_project().duplicate("Rate limit cancel".into());
+    long_project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    long_project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    long_project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+    let long_rl = long_project.graph.add_node(RATE_LIMIT_KIND, [320, 120]).unwrap();
+    {
+        let rl = long_project
+            .graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == long_rl)
+            .unwrap();
+        assert!(rl.set_own(&NodeValue::RateLimitIntervalMs(10_000)));
+        assert!(rl.set_own(&NodeValue::RateLimitOverflow("queue".into())));
+    }
+    long_project.graph.connect_ports("in.chat", "text", &long_rl, "text").unwrap();
+    long_project.graph.connect_ports(&long_rl, "text", &chatbox_id, "text").unwrap();
+    long_project.sync_runtime_from_graph();
+    let saved_long = core.save_project(long_project).unwrap();
+    assert!(core.select_project(saved_long, core.revoke_delivery()));
+
+    let _ = run.chat("c1", "keep-now");
+    let _ = run.chat("c2", "must-cancel");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("keep-now"));
+    core.revoke_delivery();
+    assert_eq!(run.chatbox_text(Duration::from_millis(150)), None);
+    run.ui.stop();
+}
+
+#[test]
+fn debounce_fanout_deduplicates_once_and_enforces_safety_and_export() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        DEBOUNCE_KIND, GraphEditError, RATE_LIMIT_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+    let (overlay_tx, overlay_rx) = std::sync::mpsc::channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |msg: &OverlayMessage| {
+            let _ = overlay_tx.send(msg.message.clone().unwrap_or_default());
+            Ok(())
+        })),
+        None,
+    );
+
+    let mut project = core.default_project().duplicate("Debounce fanout".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    let caption_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.caption")
+        .unwrap()
+        .id
+        .clone();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+            && !(e.to[0] == caption_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+    let db_id = project.graph.add_node(DEBOUNCE_KIND, [320, 120]).unwrap();
+    {
+        let db = project
+            .graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == db_id)
+            .unwrap();
+        assert!(db.set_own(&NodeValue::DebounceWindowMs(10_000)));
+        assert!(db.set_own(&NodeValue::DebounceMode("duplicate".into())));
+    }
+    project.graph.connect_ports("in.chat", "text", &db_id, "text").unwrap();
+    project.graph.connect_ports(&db_id, "text", &chatbox_id, "text").unwrap();
+    project.graph.connect_ports(&db_id, "text", &caption_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    // Private source -> utility node -> public chatbox must still be refused (ADR-022).
+    let mut unsafe_graph = project.graph.clone();
+    let rl_id = unsafe_graph.add_node(RATE_LIMIT_KIND, [100, 100]).unwrap();
+    unsafe_graph.connect_ports("in.ocr", "text", &rl_id, "text").unwrap();
+    let err = unsafe_graph.connect_ports(&rl_id, "text", &chatbox_id, "text");
+    assert!(
+        matches!(err, Err(GraphEditError::PrivateSourceToPublicSink { .. })),
+        "private source must never reach public sink through utility node: {err:?}"
+    );
+
+    let saved = core.save_project(project).unwrap();
+    // Export round-trip preserves utility node settings.
+    let exported = core.shared_plan(&saved).unwrap();
+    assert!(exported.contains("\"windowMs\": 10000"), "{exported}");
+    assert!(exported.contains("\"mode\": \"duplicate\""), "{exported}");
+
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    // First occurrence reaches BOTH chatbox and caption (shared node evaluated once).
+    let _ = run.chat("d1", "same-line");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("same-line"));
+    assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(2)).unwrap(), "same-line");
+
+    // Duplicate is suppressed on BOTH branches.
+    let _ = run.chat("d2", "same-line");
+    assert_eq!(run.chatbox_text(Duration::from_millis(120)), None);
+    assert!(overlay_rx.recv_timeout(Duration::from_millis(120)).is_err());
+
+    // Distinct text passes BOTH branches.
+    let _ = run.chat("d3", "different-line");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("different-line"));
+    assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(2)).unwrap(), "different-line");
+
+    run.ui.stop();
+}
