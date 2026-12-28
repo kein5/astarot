@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(reply["reason"], "invalid_request");
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
 
-        // 4b. Accepts a single frame sent across split writes, and rejects 8192-byte frame + split second frame.
+        // 4b. Accepts a single frame sent across split writes.
         {
             let stream = platform::connect_verified(&socket_path, Duration::from_secs(2)).unwrap();
             let mut reader = BufReader::new(stream);
@@ -618,6 +618,30 @@ mod tests {
             let reply: serde_json::Value = serde_json::from_str(&reply_line).unwrap();
             assert_eq!(reply, serde_json::json!({"ok": true}));
             assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "分割送信");
+        }
+
+        // 4c. Rejects an 8192-byte frame followed by a split trailing frame when the trailing
+        // bytes arrive with the terminating LF (synchronizing arrival before the trailing check).
+        {
+            let stream = platform::connect_verified(&socket_path, Duration::from_secs(2)).unwrap();
+            let mut reader = BufReader::new(stream);
+            let _ = read_ndjson_line(&mut reader, 1024).unwrap().unwrap();
+            let (first_8191, lf) = exact_8192.as_bytes().split_at(8191);
+            assert_eq!(lf, b"\n");
+            reader.get_mut().write_all(first_8191).unwrap();
+            reader.get_mut().flush().unwrap();
+            thread::sleep(Duration::from_millis(20));
+            let trailing = format!(
+                "\n{}\n",
+                serde_json::json!({"kind": "input", "text": "split-after-8192"})
+            );
+            reader.get_mut().write_all(trailing.as_bytes()).unwrap();
+            reader.get_mut().flush().unwrap();
+            let reply_line = read_ndjson_line(&mut reader, 1024).unwrap().unwrap();
+            let reply: serde_json::Value = serde_json::from_str(&reply_line).unwrap();
+            assert_eq!(reply["ok"], false);
+            assert_eq!(reply["reason"], "invalid_request");
+            assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
         }
 
         // 5. Rejects second live binder on the same fixed socket path without unlinking the first.

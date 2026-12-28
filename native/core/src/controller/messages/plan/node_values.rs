@@ -1174,7 +1174,7 @@ impl Project {
     }
 
     /// Bind input stages at the same time as devices and engine choices.
-    pub(super) fn runtime_values(&self) -> NodeValues {
+    pub(in crate::controller) fn runtime_values(&self) -> NodeValues {
         let mut values = self.node_values();
         let speech = self.graph.node_in_use(SPEECH);
         values.speech_inputs = Some([
