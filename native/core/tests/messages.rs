@@ -3094,3 +3094,88 @@ fn debounce_fanout_deduplicates_once_and_enforces_safety_and_export() {
 
     run.ui.stop();
 }
+
+#[test]
+fn text_shaping_chain_replaces_formats_splits_and_triggers_phrase_source() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        PHRASE_SOURCE_KIND, TEXT_REPLACE_KIND, TEXT_SPLIT_KIND, TEXT_TEMPLATE_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+
+    let mut project = core.default_project().duplicate("Text shaping".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+
+    let rep_id = project.graph.add_node(TEXT_REPLACE_KIND, [300, 120]).unwrap();
+    {
+        let rep = project.graph.nodes.iter_mut().find(|n| n.id == rep_id).unwrap();
+        assert!(rep.set_own(&NodeValue::TextFind("VRChat".into())));
+        assert!(rep.set_own(&NodeValue::TextReplace("VRC".into())));
+        assert!(rep.set_own(&NodeValue::TextMaskWords("secret".into())));
+    }
+    let tpl_id = project.graph.add_node(TEXT_TEMPLATE_KIND, [520, 120]).unwrap();
+    {
+        let tpl = project.graph.nodes.iter_mut().find(|n| n.id == tpl_id).unwrap();
+        assert!(tpl.set_own(&NodeValue::TextTemplate("#{seq} {text}".into())));
+    }
+    let sp_id = project.graph.add_node(TEXT_SPLIT_KIND, [740, 120]).unwrap();
+    {
+        let sp = project.graph.nodes.iter_mut().find(|n| n.id == sp_id).unwrap();
+        assert!(sp.set_own(&NodeValue::TextMaxChars(16)));
+        assert!(sp.set_own(&NodeValue::SplitIntervalMs(50)));
+    }
+    let phrase_id = project.graph.add_node(PHRASE_SOURCE_KIND, [80, 260]).unwrap();
+    {
+        let ph = project.graph.nodes.iter_mut().find(|n| n.id == phrase_id).unwrap();
+        assert!(ph.set_own(&NodeValue::PhraseText("Hello VRChat!".into())));
+    }
+
+    project.graph.connect_ports("in.chat", "text", &rep_id, "text").unwrap();
+    project.graph.connect_ports(&phrase_id, "text", &rep_id, "text").unwrap();
+    project.graph.connect_ports(&rep_id, "text", &tpl_id, "text").unwrap();
+    project.graph.connect_ports(&tpl_id, "text", &sp_id, "text").unwrap();
+    project.graph.connect_ports(&sp_id, "text", &chatbox_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    // Triggering the phrase source emits "Hello VRChat!" -> "Hello VRC!" -> "#1 Hello VRC!".
+    assert!(core.trigger_phrase_node(&phrase_id));
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("#1 Hello VRC!"));
+
+    // Long chat message is masked, formatted with #2, and split across two timed chunks.
+    let _ = run.chat("s1", "secret message. Another part here.");
+    let c1 = run.chatbox_text(Duration::from_secs(2)).unwrap();
+    let c2 = run.chatbox_text(Duration::from_secs(2)).unwrap();
+    assert!(c1.contains("***") && !c1.contains("secret"), "c1={c1}");
+    assert!(c1.chars().count() <= 16 && c2.chars().count() <= 16, "c1={c1}, c2={c2}");
+
+    run.ui.stop();
+}

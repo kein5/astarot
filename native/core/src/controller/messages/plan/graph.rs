@@ -458,6 +458,15 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             Ok(NodeValue::IndexRate(rate))
         }
         "intervalMs" => {
+            if kind == "core.text_split" {
+                let ms = value
+                    .parse::<u64>()
+                    .map_err(|_| invalid("intervalMs must be an integer in 0..=10000"))?;
+                if !super::node_values::SPLIT_INTERVAL_RANGE.contains(&ms) {
+                    return Err(invalid("intervalMs must be an integer in 0..=10000"));
+                }
+                return Ok(NodeValue::SplitIntervalMs(ms));
+            }
             let ms = value
                 .parse::<u64>()
                 .map_err(|_| invalid("intervalMs must be an integer in 100..=60000"))?;
@@ -483,6 +492,23 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             "duplicate" | "any" => Ok(NodeValue::DebounceMode(value.to_owned())),
             _ => Err(invalid("mode must be `duplicate` or `any`")),
         },
+        "find" => Ok(NodeValue::TextFind(value.to_owned())),
+        "replace" => Ok(NodeValue::TextReplace(value.to_owned())),
+        "caseSensitive" => {
+            let flag = value
+                .parse::<bool>()
+                .map_err(|_| invalid("caseSensitive must be true or false"))?;
+            Ok(NodeValue::TextCaseSensitive(flag))
+        }
+        "maskWords" => Ok(NodeValue::TextMaskWords(value.to_owned())),
+        "maxChars" => {
+            let n = value
+                .parse::<u64>()
+                .map_err(|_| invalid("maxChars must be a non-negative integer"))?;
+            Ok(NodeValue::TextMaxChars(n))
+        }
+        "template" => Ok(NodeValue::TextTemplate(value.to_owned())),
+        "phrase" => Ok(NodeValue::PhraseText(value.to_owned())),
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -508,6 +534,16 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::RateLimitOverflow(mode) => node.own_rate_limit_overflow() == Some(mode.as_str()),
         NodeValue::DebounceWindowMs(ms) => node.own_debounce_window_ms() == Some(*ms),
         NodeValue::DebounceMode(mode) => node.own_debounce_mode() == Some(mode.as_str()),
+        NodeValue::TextFind(text) => node.own_text_find() == Some(text.as_str()),
+        NodeValue::TextReplace(text) => node.own_text_replace() == Some(text.as_str()),
+        NodeValue::TextCaseSensitive(flag) => node.own_text_case_sensitive() == Some(*flag),
+        NodeValue::TextMaskWords(words) => node.own_text_mask_words() == Some(words.as_str()),
+        NodeValue::TextMaxChars(n) => {
+            node.own_text_max_chars() == Some(*n) || node.own_split_max_chars() == Some(*n)
+        }
+        NodeValue::TextTemplate(tpl) => node.own_text_template() == Some(tpl.as_str()),
+        NodeValue::SplitIntervalMs(ms) => node.own_split_interval_ms() == Some(*ms),
+        NodeValue::PhraseText(phrase) => node.own_phrase_text() == Some(phrase.as_str()),
     }
 }
 

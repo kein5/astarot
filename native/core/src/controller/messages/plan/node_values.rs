@@ -42,6 +42,15 @@ const RATE_LIMIT_INTERVAL_MS: &str = "intervalMs";
 const RATE_LIMIT_OVERFLOW: &str = "overflow";
 const DEBOUNCE_WINDOW_MS: &str = "windowMs";
 const DEBOUNCE_MODE: &str = "mode";
+const TEXT_FIND: &str = "find";
+const TEXT_REPLACE: &str = "replace";
+const TEXT_CASE_SENSITIVE: &str = "caseSensitive";
+const TEXT_MASK_WORDS: &str = "maskWords";
+const TEXT_MAX_CHARS: &str = "maxChars";
+const TEXT_TEMPLATE: &str = "template";
+const SPLIT_MAX_CHARS: &str = "maxChars";
+const SPLIT_INTERVAL_MS: &str = "intervalMs";
+const PHRASE_TEXT: &str = "phrase";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
@@ -50,6 +59,15 @@ pub const DEFAULT_RATE_LIMIT_INTERVAL_MS: u64 = 1500;
 pub const RATE_LIMIT_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 100..=60_000;
 pub const DEFAULT_DEBOUNCE_WINDOW_MS: u64 = 2000;
 pub const DEBOUNCE_WINDOW_RANGE: std::ops::RangeInclusive<u64> = 100..=60_000;
+pub const TEXT_FIND_MAX_CHARS: usize = 256;
+pub const TEXT_MASK_MAX_CHARS: usize = 512;
+pub const TEXT_REPLACE_MAX_CHARS_LIMIT: std::ops::RangeInclusive<u64> = 0..=2000;
+pub const TEXT_TEMPLATE_MAX_CHARS: usize = 512;
+pub const DEFAULT_TEXT_TEMPLATE: &str = "{text}";
+pub const DEFAULT_SPLIT_MAX_CHARS: u64 = 144;
+pub const SPLIT_MAX_CHARS_RANGE: std::ops::RangeInclusive<u64> = 10..=1000;
+pub const SPLIT_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 0..=10_000;
+pub const PHRASE_MAX_CHARS: usize = 500;
 
 /// Where a text comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +128,22 @@ pub enum NodeValue {
     DebounceWindowMs(u64),
     /// Suppression mode for `core.debounce`: `"duplicate"` or `"any"`.
     DebounceMode(String),
+    /// Search pattern for `core.text_replace` (empty clears replacement).
+    TextFind(String),
+    /// Replacement string for `core.text_replace`.
+    TextReplace(String),
+    /// Case sensitivity toggle for `core.text_replace`.
+    TextCaseSensitive(bool),
+    /// Comma/newline separated words masked with `***` in `core.text_replace`.
+    TextMaskWords(String),
+    /// Maximum character length for `core.text_replace` (`0` = unlimited) or `core.text_split` (`10..=1000`).
+    TextMaxChars(u64),
+    /// Template format string for `core.text_template`.
+    TextTemplate(String),
+    /// Delay between split chunks for `core.text_split` (`0..=10000` ms).
+    SplitIntervalMs(u64),
+    /// Fixed phrase emitted by `core.phrase_source`.
+    PhraseText(String),
 }
 
 /// What the nodes in use say for the runtime. `None` follows the common settings.
@@ -160,6 +194,10 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.translate" => &[LANGUAGES, TRANSLATION_INSTRUCTIONS],
         "core.rate_limit" => &[RATE_LIMIT_INTERVAL_MS, RATE_LIMIT_OVERFLOW],
         "core.debounce" => &[DEBOUNCE_WINDOW_MS, DEBOUNCE_MODE],
+        "core.text_replace" => &[TEXT_FIND, TEXT_REPLACE, TEXT_CASE_SENSITIVE, TEXT_MASK_WORDS, TEXT_MAX_CHARS],
+        "core.text_template" => &[TEXT_TEMPLATE],
+        "core.text_split" => &[SPLIT_MAX_CHARS, SPLIT_INTERVAL_MS],
+        "core.phrase_source" => &[PHRASE_TEXT],
         _ => &[],
     }
 }
@@ -190,10 +228,17 @@ impl GraphNode {
             ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
             PITCH => self.own_pitch().is_some(),
             INDEX_RATE => self.own_index_rate().is_some(),
-            RATE_LIMIT_INTERVAL_MS => self.own_rate_limit_interval_ms().is_some(),
+            RATE_LIMIT_INTERVAL_MS => self.own_rate_limit_interval_ms().is_some() || self.own_split_interval_ms().is_some(),
             RATE_LIMIT_OVERFLOW => self.own_rate_limit_overflow().is_some(),
             DEBOUNCE_WINDOW_MS => self.own_debounce_window_ms().is_some(),
             DEBOUNCE_MODE => self.own_debounce_mode().is_some(),
+            TEXT_FIND => self.own_text_find().is_some(),
+            TEXT_REPLACE => self.own_text_replace().is_some(),
+            TEXT_CASE_SENSITIVE => self.own_text_case_sensitive().is_some(),
+            TEXT_MASK_WORDS => self.own_text_mask_words().is_some(),
+            TEXT_MAX_CHARS => self.own_text_max_chars().is_some() || self.own_split_max_chars().is_some(),
+            TEXT_TEMPLATE => self.own_text_template().is_some(),
+            PHRASE_TEXT => self.own_phrase_text().is_some(),
             PLUGIN_PARAMS => {
                 self.kind == "core.plugin"
                     && self
@@ -311,6 +356,91 @@ impl GraphNode {
         self.own_debounce_mode().unwrap_or("duplicate")
     }
 
+    pub fn own_text_find(&self) -> Option<&str> {
+        self.own(TEXT_FIND)?.as_str().filter(|s| plain(s, TEXT_FIND_MAX_CHARS))
+    }
+
+    pub fn text_find(&self) -> &str {
+        self.own_text_find().unwrap_or("")
+    }
+
+    pub fn own_text_replace(&self) -> Option<&str> {
+        self.own(TEXT_REPLACE)?.as_str().filter(|s| plain(s, TEXT_FIND_MAX_CHARS))
+    }
+
+    pub fn text_replace(&self) -> &str {
+        self.own_text_replace().unwrap_or("")
+    }
+
+    pub fn own_text_case_sensitive(&self) -> Option<bool> {
+        self.own(TEXT_CASE_SENSITIVE)?.as_bool()
+    }
+
+    pub fn text_case_sensitive(&self) -> bool {
+        self.own_text_case_sensitive().unwrap_or(false)
+    }
+
+    pub fn own_text_mask_words(&self) -> Option<&str> {
+        self.own(TEXT_MASK_WORDS)?
+            .as_str()
+            .filter(|s| s.chars().count() <= TEXT_MASK_MAX_CHARS && !s.chars().any(|c| c.is_control() && c != '\n'))
+    }
+
+    pub fn text_mask_words(&self) -> &str {
+        self.own_text_mask_words().unwrap_or("")
+    }
+
+    pub fn own_text_max_chars(&self) -> Option<u64> {
+        (self.kind == "core.text_replace")
+            .then(|| self.own(TEXT_MAX_CHARS)?.as_u64())
+            .flatten()
+            .filter(|n| TEXT_REPLACE_MAX_CHARS_LIMIT.contains(n))
+    }
+
+    pub fn text_max_chars(&self) -> u64 {
+        self.own_text_max_chars().unwrap_or(0)
+    }
+
+    pub fn own_text_template(&self) -> Option<&str> {
+        self.own(TEXT_TEMPLATE)?
+            .as_str()
+            .filter(|s| !s.is_empty() && plain(s, TEXT_TEMPLATE_MAX_CHARS))
+    }
+
+    pub fn text_template(&self) -> &str {
+        self.own_text_template().unwrap_or(DEFAULT_TEXT_TEMPLATE)
+    }
+
+    pub fn own_split_max_chars(&self) -> Option<u64> {
+        (self.kind == "core.text_split")
+            .then(|| self.own(SPLIT_MAX_CHARS)?.as_u64())
+            .flatten()
+            .filter(|n| SPLIT_MAX_CHARS_RANGE.contains(n))
+    }
+
+    pub fn split_max_chars(&self) -> u64 {
+        self.own_split_max_chars().unwrap_or(DEFAULT_SPLIT_MAX_CHARS)
+    }
+
+    pub fn own_split_interval_ms(&self) -> Option<u64> {
+        (self.kind == "core.text_split")
+            .then(|| self.own(SPLIT_INTERVAL_MS)?.as_u64())
+            .flatten()
+            .filter(|ms| SPLIT_INTERVAL_RANGE.contains(ms))
+    }
+
+    pub fn split_interval_ms(&self) -> u64 {
+        self.own_split_interval_ms().unwrap_or(0)
+    }
+
+    pub fn own_phrase_text(&self) -> Option<&str> {
+        self.own(PHRASE_TEXT)?.as_str().filter(|s| plain(s, PHRASE_MAX_CHARS))
+    }
+
+    pub fn phrase_text(&self) -> &str {
+        self.own_phrase_text().unwrap_or("")
+    }
+
     /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
     /// node's to hold, or that breaks the limits, changes nothing.
     pub fn set_own(&mut self, value: &NodeValue) -> bool {
@@ -344,6 +474,14 @@ impl GraphNode {
             NodeValue::RateLimitOverflow(mode) => (RATE_LIMIT_OVERFLOW, json!(mode)),
             NodeValue::DebounceWindowMs(ms) => (DEBOUNCE_WINDOW_MS, json!(ms)),
             NodeValue::DebounceMode(mode) => (DEBOUNCE_MODE, json!(mode)),
+            NodeValue::TextFind(text) => (TEXT_FIND, json!(text)),
+            NodeValue::TextReplace(text) => (TEXT_REPLACE, json!(text)),
+            NodeValue::TextCaseSensitive(flag) => (TEXT_CASE_SENSITIVE, json!(flag)),
+            NodeValue::TextMaskWords(words) => (TEXT_MASK_WORDS, json!(words)),
+            NodeValue::TextMaxChars(n) => (TEXT_MAX_CHARS, json!(n)),
+            NodeValue::TextTemplate(tpl) => (TEXT_TEMPLATE, json!(tpl)),
+            NodeValue::SplitIntervalMs(ms) => (SPLIT_INTERVAL_MS, json!(ms)),
+            NodeValue::PhraseText(phrase) => (PHRASE_TEXT, json!(phrase)),
         };
         if self.settings.get(key) == Some(&stored) {
             return false;
@@ -365,6 +503,14 @@ impl GraphNode {
             NodeValue::RateLimitOverflow(_) => next.own_rate_limit_overflow().is_some(),
             NodeValue::DebounceWindowMs(_) => next.own_debounce_window_ms().is_some(),
             NodeValue::DebounceMode(_) => next.own_debounce_mode().is_some(),
+            NodeValue::TextFind(_) => next.own_text_find().is_some(),
+            NodeValue::TextReplace(_) => next.own_text_replace().is_some(),
+            NodeValue::TextCaseSensitive(_) => next.own_text_case_sensitive().is_some(),
+            NodeValue::TextMaskWords(_) => next.own_text_mask_words().is_some(),
+            NodeValue::TextMaxChars(_) => next.own_text_max_chars().is_some() || next.own_split_max_chars().is_some(),
+            NodeValue::TextTemplate(_) => next.own_text_template().is_some(),
+            NodeValue::SplitIntervalMs(_) => next.own_split_interval_ms().is_some(),
+            NodeValue::PhraseText(_) => next.own_phrase_text().is_some(),
         };
         if holds {
             *self = next;
@@ -387,6 +533,15 @@ impl GraphNode {
             || self.own_rate_limit_overflow().is_some()
             || self.own_debounce_window_ms().is_some()
             || self.own_debounce_mode().is_some()
+            || self.own_text_find().is_some()
+            || self.own_text_replace().is_some()
+            || self.own_text_case_sensitive().is_some()
+            || self.own_text_mask_words().is_some()
+            || self.own_text_max_chars().is_some()
+            || self.own_text_template().is_some()
+            || self.own_split_max_chars().is_some()
+            || self.own_split_interval_ms().is_some()
+            || self.own_phrase_text().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.

@@ -16,15 +16,35 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::plan::free_graph::{
-    DEBOUNCE_KIND, FreeGraph, GraphNode, RATE_LIMIT_KIND, is_text_utility_kind,
+    DEBOUNCE_KIND, FreeGraph, GraphNode, PHRASE_SOURCE_KIND, RATE_LIMIT_KIND, TEXT_REPLACE_KIND,
+    TEXT_SPLIT_KIND, TEXT_TEMPLATE_KIND, is_text_utility_kind,
 };
 use super::plan::runtimes;
 
 /// Maximum pending queued messages allowed per rate-limit node before overflow drops.
 pub const MAX_QUEUED_PER_NODE: u64 = 16;
 
+/// Maximum chunks produced by a single `core.text_split` evaluation.
+pub const MAX_SPLIT_CHUNKS: usize = 16;
+
 /// Maximum distinct recent messages tracked per debounce node before pruning.
 const MAX_DEBOUNCE_ENTRIES: usize = 128;
+
+/// Per-message metadata available to text-shaping utility nodes (e.g. `core.text_template`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct UtilityContext {
+    pub(crate) speaker: String,
+    pub(crate) language: String,
+    pub(crate) time_hms: String,
+}
+
+impl UtilityContext {
+    pub(crate) fn with_local_time(speaker: String, language: String) -> Self {
+        let now = crate::local_time::now();
+        let time_hms = format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second());
+        Self { speaker, language, time_hms }
+    }
+}
 
 /// Monotonic millisecond clock used by stateful utility nodes.
 pub trait UtilityClock: Send + Sync {
@@ -114,6 +134,7 @@ struct DebounceState {
 struct NodeStates {
     rate_limits: HashMap<String, RateLimitState>,
     debounces: HashMap<String, DebounceState>,
+    template_seqs: HashMap<String, u64>,
 }
 
 struct ScheduledTask {
@@ -286,6 +307,7 @@ impl UtilityRuntime {
         let mut states = self.states.lock().unwrap();
         states.rate_limits.clear();
         states.debounces.clear();
+        states.template_seqs.clear();
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -325,6 +347,7 @@ impl UtilityRuntime {
         &self,
         chain: &[GraphNode],
         input: &str,
+        ctx: &UtilityContext,
         cache: &mut UtilityEvalCache,
     ) -> UtilityOutcome {
         if chain.is_empty() {
@@ -336,7 +359,7 @@ impl UtilityRuntime {
             let mut next = Vec::new();
             for (delay_so_far, text) in current {
                 let effective_now = base_now.saturating_add(delay_so_far);
-                let step = self.evaluate_node_cached(node, &text, delay_so_far, effective_now, cache);
+                let step = self.evaluate_node_cached(node, &text, delay_so_far, effective_now, ctx, cache);
                 match step {
                     UtilityOutcome::Immediate(outs) => {
                         for out in outs {
@@ -369,22 +392,52 @@ impl UtilityRuntime {
         text: &str,
         delay_so_far: u64,
         now_ms: u64,
+        ctx: &UtilityContext,
         cache: &mut UtilityEvalCache,
     ) -> UtilityOutcome {
         let key = (node.id.clone(), text.to_owned(), delay_so_far);
         if let Some(cached) = cache.entries.get(&key) {
             return cached.clone();
         }
-        let outcome = self.evaluate_node(node, text, now_ms);
+        let outcome = self.evaluate_node(node, text, now_ms, ctx);
         cache.entries.insert(key, outcome.clone());
         outcome
     }
 
-    fn evaluate_node(&self, node: &GraphNode, text: &str, now_ms: u64) -> UtilityOutcome {
+    fn evaluate_node(
+        &self,
+        node: &GraphNode,
+        text: &str,
+        now_ms: u64,
+        ctx: &UtilityContext,
+    ) -> UtilityOutcome {
         match node.kind.as_str() {
             RATE_LIMIT_KIND => self.evaluate_rate_limit(node, text, now_ms),
             DEBOUNCE_KIND => self.evaluate_debounce(node, text, now_ms),
+            TEXT_REPLACE_KIND => evaluate_text_replace(node, text),
+            TEXT_TEMPLATE_KIND => self.evaluate_text_template(node, text, ctx),
+            TEXT_SPLIT_KIND => evaluate_text_split(node, text),
             _ => UtilityOutcome::Immediate(vec![text.to_owned()]),
+        }
+    }
+
+    fn evaluate_text_template(
+        &self,
+        node: &GraphNode,
+        text: &str,
+        ctx: &UtilityContext,
+    ) -> UtilityOutcome {
+        let seq = {
+            let mut states = self.states.lock().unwrap();
+            let entry = states.template_seqs.entry(node.id.clone()).or_insert(0);
+            *entry = entry.saturating_add(1);
+            *entry
+        };
+        let rendered = render_template(node.text_template(), text, ctx, seq);
+        if rendered.trim().is_empty() {
+            UtilityOutcome::Dropped
+        } else {
+            UtilityOutcome::Immediate(vec![rendered])
         }
     }
 
@@ -447,6 +500,163 @@ impl UtilityRuntime {
         state.last_passed_ms = Some(now_ms);
         UtilityOutcome::Immediate(vec![text.to_owned()])
     }
+}
+
+// ------------------------------------------------------------------------- pure text shapers
+
+fn replace_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_owned();
+    }
+    let hay_chars: Vec<char> = haystack.chars().collect();
+    let needle_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if needle_lower.is_empty() {
+        return haystack.to_owned();
+    }
+    let hay_lower: Vec<char> = hay_chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    // Fast char-aligned case-insensitive replacement (safe for all UTF-8).
+    let n_len = needle_lower.len();
+    let mut out = String::with_capacity(haystack.len());
+    let mut i = 0;
+    while i < hay_chars.len() {
+        if i + n_len <= hay_lower.len() && hay_lower[i..i + n_len] == needle_lower[..] {
+            out.push_str(replacement);
+            i += n_len;
+        } else {
+            out.push(hay_chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn evaluate_text_replace(node: &GraphNode, text: &str) -> UtilityOutcome {
+    let mut current = text.to_owned();
+    let find = node.text_find();
+    if !find.is_empty() {
+        let replacement = node.text_replace();
+        if node.text_case_sensitive() {
+            current = current.replace(find, replacement);
+        } else {
+            current = replace_case_insensitive(&current, find, replacement);
+        }
+    }
+    let mask_raw = node.text_mask_words();
+    if !mask_raw.trim().is_empty() {
+        for word in mask_raw.split([',', '\n', '、']).map(str::trim).filter(|w| !w.is_empty()) {
+            current = replace_case_insensitive(&current, word, "***");
+        }
+    }
+    let max_chars = node.text_max_chars() as usize;
+    if max_chars > 0 && current.chars().count() > max_chars {
+        let keep = max_chars.saturating_sub(1);
+        let mut truncated: String = current.chars().take(keep).collect();
+        truncated.push('…');
+        current = truncated;
+    }
+    if current.trim().is_empty() {
+        UtilityOutcome::Dropped
+    } else {
+        UtilityOutcome::Immediate(vec![current])
+    }
+}
+
+/// Single-pass placeholder substitution so substituted `{text}` is never re-expanded.
+fn render_template(template: &str, text: &str, ctx: &UtilityContext, seq: u64) -> String {
+    let mut out = String::with_capacity(template.len() + text.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let token = &after_open[..close];
+        match token {
+            "text" => out.push_str(text),
+            "speaker" => out.push_str(&ctx.speaker),
+            "time" => out.push_str(&ctx.time_hms),
+            "seq" => out.push_str(&seq.to_string()),
+            "lang" => out.push_str(&ctx.language),
+            _ => {
+                out.push('{');
+                out.push_str(token);
+                out.push('}');
+            }
+        }
+        rest = &after_open[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn split_text_chunks(text: &str, max_chars: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= max_chars {
+        return vec![trimmed.to_owned()];
+    }
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < chars.len() && chunks.len() < MAX_SPLIT_CHUNKS {
+        while start < chars.len() && chars[start].is_whitespace() {
+            start += 1;
+        }
+        if start >= chars.len() {
+            break;
+        }
+        let end_limit = (start + max_chars).min(chars.len());
+        if end_limit == chars.len() {
+            let piece: String = chars[start..end_limit].iter().collect();
+            let piece = piece.trim();
+            if !piece.is_empty() {
+                chunks.push(piece.to_owned());
+            }
+            break;
+        }
+        // Prefer sentence end within the second half of the window, then whitespace, then hard cut.
+        let half = start + max_chars / 2;
+        let sentence_cut = (half..end_limit)
+            .rev()
+            .find(|&i| matches!(chars[i], '。' | '！' | '？' | '.' | '!' | '?' | '\n'))
+            .map(|i| i + 1);
+        let space_cut = (half..end_limit)
+            .rev()
+            .find(|&i| chars[i].is_whitespace());
+        let cut = sentence_cut.or(space_cut).unwrap_or(end_limit);
+        let piece: String = chars[start..cut].iter().collect();
+        let piece = piece.trim();
+        if !piece.is_empty() {
+            chunks.push(piece.to_owned());
+        }
+        start = cut;
+    }
+    chunks
+}
+
+fn evaluate_text_split(node: &GraphNode, text: &str) -> UtilityOutcome {
+    let max_chars = node.split_max_chars() as usize;
+    let interval_ms = node.split_interval_ms();
+    let chunks = split_text_chunks(text, max_chars);
+    if chunks.is_empty() {
+        return UtilityOutcome::Dropped;
+    }
+    if chunks.len() == 1 || interval_ms == 0 {
+        return UtilityOutcome::Immediate(chunks);
+    }
+    let delayed = chunks
+        .into_iter()
+        .enumerate()
+        .map(|(idx, chunk)| ((idx as u64).saturating_mul(interval_ms), chunk))
+        .collect();
+    UtilityOutcome::Delayed(delayed)
 }
 
 // ------------------------------------------------------------------------- graph chain resolution
@@ -584,6 +794,8 @@ fn nodes_between_filtered(
 fn matches_source_node(node: &GraphNode, source: &str) -> bool {
     if let Some(plugin_id) = source.strip_prefix("plugin_input:") {
         node.id == plugin_id && node.kind == "core.plugin"
+    } else if let Some(phrase_id) = source.strip_prefix("phrase_source:") {
+        node.id == phrase_id && node.kind == PHRASE_SOURCE_KIND
     } else {
         source_node_kind(source).is_some_and(|kind| node.kind == kind)
     }
@@ -709,31 +921,32 @@ mod tests {
         let runtime = UtilityRuntime::default();
         runtime.set_clock(clock.clone());
         let chain = vec![rate_limit_node("rl.1", 1000, "drop")];
+        let ctx = UtilityContext::default();
 
         let mut cache = runtime.begin_message_eval();
         assert_eq!(
-            runtime.evaluate_chain(&chain, "first", &mut cache),
+            runtime.evaluate_chain(&chain, "first", &ctx, &mut cache),
             UtilityOutcome::Immediate(vec!["first".into()])
         );
 
         clock.advance(500);
         let mut cache = runtime.begin_message_eval();
         assert_eq!(
-            runtime.evaluate_chain(&chain, "second", &mut cache),
+            runtime.evaluate_chain(&chain, "second", &ctx, &mut cache),
             UtilityOutcome::Dropped
         );
 
         clock.advance(499);
         let mut cache = runtime.begin_message_eval();
         assert_eq!(
-            runtime.evaluate_chain(&chain, "still-too-early", &mut cache),
+            runtime.evaluate_chain(&chain, "still-too-early", &ctx, &mut cache),
             UtilityOutcome::Dropped
         );
 
         clock.advance(1);
         let mut cache = runtime.begin_message_eval();
         assert_eq!(
-            runtime.evaluate_chain(&chain, "third", &mut cache),
+            runtime.evaluate_chain(&chain, "third", &ctx, &mut cache),
             UtilityOutcome::Immediate(vec!["third".into()])
         );
     }
@@ -744,28 +957,29 @@ mod tests {
         let runtime = UtilityRuntime::default();
         runtime.set_clock(clock.clone());
         let chain = vec![rate_limit_node("rl.q", 500, "queue")];
+        let ctx = UtilityContext::default();
 
         assert_eq!(
-            runtime.evaluate_chain(&chain, "m0", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "m0", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["m0".into()])
         );
         for i in 1..=MAX_QUEUED_PER_NODE {
             let msg = format!("m{i}");
             assert_eq!(
-                runtime.evaluate_chain(&chain, &msg, &mut runtime.begin_message_eval()),
+                runtime.evaluate_chain(&chain, &msg, &ctx, &mut runtime.begin_message_eval()),
                 UtilityOutcome::Delayed(vec![(i * 500, msg)])
             );
         }
         // Beyond MAX_QUEUED_PER_NODE, excess messages are dropped rather than growing unboundedly.
         assert_eq!(
-            runtime.evaluate_chain(&chain, "overflow", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "overflow", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Dropped
         );
 
         // Once time passes beyond the reserved horizon, immediate delivery resumes cleanly.
         clock.advance((MAX_QUEUED_PER_NODE + 2) * 500);
         assert_eq!(
-            runtime.evaluate_chain(&chain, "fresh", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "fresh", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["fresh".into()])
         );
     }
@@ -776,26 +990,27 @@ mod tests {
         let runtime = UtilityRuntime::default();
         runtime.set_clock(clock.clone());
         let chain = vec![debounce_node("db.1", 2000, "duplicate")];
+        let ctx = UtilityContext::default();
 
         assert_eq!(
-            runtime.evaluate_chain(&chain, "hello", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "hello", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["hello".into()])
         );
         clock.advance(500);
         // Same text (even with surrounding whitespace) is suppressed within window.
         assert_eq!(
-            runtime.evaluate_chain(&chain, " hello ", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, " hello ", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Dropped
         );
         // Distinct text passes immediately.
         assert_eq!(
-            runtime.evaluate_chain(&chain, "world", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "world", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["world".into()])
         );
         // After window elapses since "hello", it passes again.
         clock.advance(1500);
         assert_eq!(
-            runtime.evaluate_chain(&chain, "hello", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "hello", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["hello".into()])
         );
     }
@@ -806,19 +1021,20 @@ mod tests {
         let runtime = UtilityRuntime::default();
         runtime.set_clock(clock.clone());
         let chain = vec![debounce_node("db.any", 1500, "any")];
+        let ctx = UtilityContext::default();
 
         assert_eq!(
-            runtime.evaluate_chain(&chain, "one", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "one", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["one".into()])
         );
         clock.advance(1000);
         assert_eq!(
-            runtime.evaluate_chain(&chain, "different", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "different", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Dropped
         );
         clock.advance(500);
         assert_eq!(
-            runtime.evaluate_chain(&chain, "after-window", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "after-window", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["after-window".into()])
         );
     }
@@ -829,15 +1045,16 @@ mod tests {
         let runtime = UtilityRuntime::default();
         runtime.set_clock(clock);
         let chain = vec![debounce_node("db.shared", 2000, "any")];
+        let ctx = UtilityContext::default();
 
         let mut cache = runtime.begin_message_eval();
         assert_eq!(
-            runtime.evaluate_chain(&chain, "line", &mut cache),
+            runtime.evaluate_chain(&chain, "line", &ctx, &mut cache),
             UtilityOutcome::Immediate(vec!["line".into()])
         );
         // Second branch for the same message hits cache instead of tripping the cooldown.
         assert_eq!(
-            runtime.evaluate_chain(&chain, "line", &mut cache),
+            runtime.evaluate_chain(&chain, "line", &ctx, &mut cache),
             UtilityOutcome::Immediate(vec!["line".into()])
         );
     }
@@ -851,22 +1068,111 @@ mod tests {
             debounce_node("db.1", 5000, "duplicate"),
             rate_limit_node("rl.1", 1000, "drop"),
         ];
+        let ctx = UtilityContext::default();
 
         assert_eq!(
-            runtime.evaluate_chain(&chain, "dup", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "dup", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["dup".into()])
         );
         clock.advance(1000);
         // "dup" is dropped by debounce, so rl.1 does NOT advance its slot.
         assert_eq!(
-            runtime.evaluate_chain(&chain, "dup", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "dup", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Dropped
         );
         // Immediately after, a distinct message passes rl.1 because its slot was not burned.
         assert_eq!(
-            runtime.evaluate_chain(&chain, "fresh", &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&chain, "fresh", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["fresh".into()])
         );
+    }
+
+    #[test]
+    fn text_replace_masks_replaces_and_truncates_safely() {
+        let mut node = GraphNode {
+            id: "rep.1".into(),
+            kind: TEXT_REPLACE_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(node.set_own(&NodeValue::TextFind("VRChat".into())));
+        assert!(node.set_own(&NodeValue::TextReplace("VRC".into())));
+        assert!(node.set_own(&NodeValue::TextMaskWords("secret, 秘密".into())));
+        assert!(node.set_own(&NodeValue::TextMaxChars(18)));
+
+        let runtime = UtilityRuntime::default();
+        let ctx = UtilityContext::default();
+        assert_eq!(
+            runtime.evaluate_chain(
+                &[node],
+                "hello vrchat secret 秘密 world",
+                &ctx,
+                &mut runtime.begin_message_eval(),
+            ),
+            UtilityOutcome::Immediate(vec!["hello VRC *** ***…".into()])
+        );
+    }
+
+    #[test]
+    fn text_template_expands_placeholders_in_single_pass_with_sequence() {
+        let mut node = GraphNode {
+            id: "tpl.1".into(),
+            kind: TEXT_TEMPLATE_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(node.set_own(&NodeValue::TextTemplate("[{time} #{seq} {speaker}/{lang}] {text}".into())));
+
+        let runtime = UtilityRuntime::default();
+        let ctx = UtilityContext {
+            speaker: "Alice".into(),
+            language: "Japanese".into(),
+            time_hms: "12:34:56".into(),
+        };
+        // Input containing `{time}` must NOT be expanded again (single-pass safety).
+        assert_eq!(
+            runtime.evaluate_chain(&[node.clone()], "say {time}", &ctx, &mut runtime.begin_message_eval()),
+            UtilityOutcome::Immediate(vec!["[12:34:56 #1 Alice/Japanese] say {time}".into()])
+        );
+        assert_eq!(
+            runtime.evaluate_chain(&[node], "next", &ctx, &mut runtime.begin_message_eval()),
+            UtilityOutcome::Immediate(vec!["[12:34:56 #2 Alice/Japanese] next".into()])
+        );
+    }
+
+    #[test]
+    fn text_split_respects_sentence_boundaries_and_optional_interval() {
+        let mut node = GraphNode {
+            id: "sp.1".into(),
+            kind: TEXT_SPLIT_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(node.set_own(&NodeValue::TextMaxChars(12)));
+        assert!(node.set_own(&NodeValue::SplitIntervalMs(500)));
+
+        let runtime = UtilityRuntime::default();
+        let ctx = UtilityContext::default();
+        let out = runtime.evaluate_chain(
+            &[node],
+            "こんにちは。お元気ですか？今日はいい天気です。",
+            &ctx,
+            &mut runtime.begin_message_eval(),
+        );
+        match out {
+            UtilityOutcome::Delayed(items) => {
+                assert!(items.len() >= 2, "{items:?}");
+                assert_eq!(items[0].0, 0);
+                assert_eq!(items[1].0, 500);
+                for (_, chunk) in &items {
+                    assert!(chunk.chars().count() <= 12, "chunk too long: {chunk}");
+                }
+            }
+            other => panic!("expected delayed split chunks, got {other:?}"),
+        }
     }
 
     #[test]

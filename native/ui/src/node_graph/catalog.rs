@@ -133,9 +133,13 @@ pub(super) fn multi_input_rule(kind: &str) -> Option<astarot_i18n::Key> {
         SPEECH => Some(ng::multi_input::RULE_TTS_PRIORITY),
         "core.chatbox" => Some(ng::multi_input::RULE_CHATBOX_ORDER),
         "core.caption" => Some(ng::multi_input::RULE_CAPTION_APPEND),
-        "core.translate" | "core.glossary" | "core.rate_limit" | "core.debounce" => {
-            Some(ng::multi_input::RULE_INDEPENDENT)
-        }
+        "core.translate"
+        | "core.glossary"
+        | "core.rate_limit"
+        | "core.debounce"
+        | "core.text_replace"
+        | "core.text_template"
+        | "core.text_split" => Some(ng::multi_input::RULE_INDEPENDENT),
         _ => None,
     }
 }
@@ -154,6 +158,10 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.glossary" => CardIconGlyph::Glossary,
         "core.rate_limit" => CardIconGlyph::RateLimit,
         "core.debounce" => CardIconGlyph::Debounce,
+        "core.text_replace" => CardIconGlyph::TextReplace,
+        "core.text_template" => CardIconGlyph::TextTemplate,
+        "core.text_split" => CardIconGlyph::TextSplit,
+        "core.phrase_source" => CardIconGlyph::PhraseSource,
         "core.rvc" => CardIconGlyph::VoiceChanger,
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
@@ -181,6 +189,10 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::Translate
         | CardIconGlyph::RateLimit
         | CardIconGlyph::Debounce
+        | CardIconGlyph::TextReplace
+        | CardIconGlyph::TextTemplate
+        | CardIconGlyph::TextSplit
+        | CardIconGlyph::PhraseSource
         | CardIconGlyph::File => PORT_TEXT_COLOR,
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
@@ -256,6 +268,10 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.glossary" => ng::stage2::KIND_GLOSSARY.to_string(),
         "core.rate_limit" => ng::stage2::KIND_RATE_LIMIT.to_string(),
         "core.debounce" => ng::stage2::KIND_DEBOUNCE.to_string(),
+        "core.text_replace" => ng::stage2::KIND_TEXT_REPLACE.to_string(),
+        "core.text_template" => ng::stage2::KIND_TEXT_TEMPLATE.to_string(),
+        "core.text_split" => ng::stage2::KIND_TEXT_SPLIT.to_string(),
+        "core.phrase_source" => ng::stage2::KIND_PHRASE_SOURCE.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
@@ -299,6 +315,10 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.glossary" => short::GLOSSARY,
         "core.rate_limit" => short::RATE_LIMIT,
         "core.debounce" => short::DEBOUNCE,
+        "core.text_replace" => short::TEXT_REPLACE,
+        "core.text_template" => short::TEXT_TEMPLATE,
+        "core.text_split" => short::TEXT_SPLIT,
+        "core.phrase_source" => short::PHRASE_SOURCE,
         "core.rvc" => short::RVC,
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
@@ -331,6 +351,10 @@ pub fn kind_description(kind: &str) -> String {
         "core.glossary" => ng::stage2::DESC_GLOSSARY.to_string(),
         "core.rate_limit" => ng::stage2::DESC_RATE_LIMIT.to_string(),
         "core.debounce" => ng::stage2::DESC_DEBOUNCE.to_string(),
+        "core.text_replace" => ng::stage2::DESC_TEXT_REPLACE.to_string(),
+        "core.text_template" => ng::stage2::DESC_TEXT_TEMPLATE.to_string(),
+        "core.text_split" => ng::stage2::DESC_TEXT_SPLIT.to_string(),
+        "core.phrase_source" => ng::stage2::DESC_PHRASE_SOURCE.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
@@ -570,6 +594,32 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
                 ng::settings::DEBOUNCE_DUPLICATE.to_string()
             };
             format!("{secs:.1}s ・ {mode}")
+        }
+        "core.text_replace" => {
+            let max_chars = node.text_max_chars();
+            if max_chars > 0 {
+                format!("≤{max_chars}")
+            } else {
+                ng::stage2::KIND_TEXT_REPLACE.to_string()
+            }
+        }
+        "core.text_template" => node.text_template().to_owned(),
+        "core.text_split" => {
+            let max_chars = node.split_max_chars();
+            let interval_ms = node.split_interval_ms();
+            if interval_ms > 0 {
+                format!("{max_chars} ・ {:.1}s", interval_ms as f64 / 1000.0)
+            } else {
+                format!("{max_chars}")
+            }
+        }
+        "core.phrase_source" => {
+            let phrase = node.phrase_text().trim();
+            if phrase.is_empty() {
+                ng::stage2::KIND_PHRASE_SOURCE.to_string()
+            } else {
+                phrase.to_owned()
+            }
         }
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {

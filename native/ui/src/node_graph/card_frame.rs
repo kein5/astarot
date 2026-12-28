@@ -14,6 +14,10 @@ pub enum CardIconGlyph {
     Glossary,
     RateLimit,
     Debounce,
+    TextReplace,
+    TextTemplate,
+    TextSplit,
+    PhraseSource,
     VoiceChanger,
     TalkAi,
     Speech,
@@ -201,6 +205,59 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .line_to(cx - 1.5, cy + 5.0)
                 .line_to(cx - 1.5, cy + 0.5)
                 .close();
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TextReplace => {
+            // Two opposite replacement arrows.
+            path.move_to(cx - 6.5, cy - 3.0)
+                .line_to(cx + 6.5, cy - 3.0)
+                .line_to(cx + 3.5, cy - 6.0)
+                .move_to(cx + 6.5, cy + 3.0)
+                .line_to(cx - 6.5, cy + 3.0)
+                .line_to(cx - 3.5, cy + 6.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TextTemplate => {
+            // Curly braces `{}` for template placeholders.
+            path.move_to(cx - 2.5, cy - 6.5)
+                .line_to(cx - 5.0, cy - 6.5)
+                .line_to(cx - 5.0, cy - 1.5)
+                .line_to(cx - 7.0, cy)
+                .line_to(cx - 5.0, cy + 1.5)
+                .line_to(cx - 5.0, cy + 6.5)
+                .line_to(cx - 2.5, cy + 6.5)
+                .move_to(cx + 2.5, cy - 6.5)
+                .line_to(cx + 5.0, cy - 6.5)
+                .line_to(cx + 5.0, cy - 1.5)
+                .line_to(cx + 7.0, cy)
+                .line_to(cx + 5.0, cy + 1.5)
+                .line_to(cx + 5.0, cy + 6.5)
+                .line_to(cx + 2.5, cy + 6.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TextSplit => {
+            // Split line into two stacked segments with a dashed divider.
+            path.move_to(cx - 6.5, cy - 5.0)
+                .line_to(cx + 6.5, cy - 5.0)
+                .move_to(cx - 7.0, cy)
+                .line_to(cx - 2.0, cy)
+                .move_to(cx + 2.0, cy)
+                .line_to(cx + 7.0, cy)
+                .move_to(cx - 6.5, cy + 5.0)
+                .line_to(cx + 4.0, cy + 5.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::PhraseSource => {
+            // Quote card emitting a preset line.
+            path.move_to(cx - 6.5, cy - 5.5)
+                .line_to(cx + 6.5, cy - 5.5)
+                .line_to(cx + 6.5, cy + 4.5)
+                .line_to(cx - 6.5, cy + 4.5)
+                .close()
+                .move_to(cx - 3.5, cy - 1.5)
+                .line_to(cx + 3.5, cy - 1.5)
+                .move_to(cx - 3.5, cy + 1.5)
+                .line_to(cx + 1.5, cy + 1.5);
             p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::VoiceChanger => {
