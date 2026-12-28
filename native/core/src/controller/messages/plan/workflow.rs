@@ -164,8 +164,11 @@ impl Core {
         expected_rev: u64,
         confirm_name: &str,
         dry_run: bool,
-    ) -> Result<Value, super::graph::PlanError> {
+    ) -> Result<crate::controller::live::protocol::DeleteWorkflowResponse, super::graph::PlanError> {
         use super::graph::PlanError::*;
+        use crate::controller::live::protocol::{
+            CliUndoRef, DeleteWorkflowCommitted, DeleteWorkflowDryRun, DeleteWorkflowResponse,
+        };
         if id == 0 {
             return Err(PolicyDenied);
         }
@@ -188,20 +191,18 @@ impl Core {
             return Err(RevisionConflict);
         }
 
-        let replaces_cli_undo = self.live.peek_cli_undo().map(|(uid, uname)| {
-            json!({
-                "id": uid,
-                "name": uname,
-            })
-        });
+        let replaces_cli_undo = self
+            .live
+            .peek_cli_undo()
+            .map(|(uid, uname)| CliUndoRef { id: uid, name: uname });
         if dry_run {
-            return Ok(json!({
-                "dryRun": true,
-                "id": current.id,
-                "revision": current.revision,
-                "name": current.name,
-                "nodeCount": current.graph.nodes.len(),
-                "replacesCliUndo": replaces_cli_undo,
+            return Ok(DeleteWorkflowResponse::DryRun(DeleteWorkflowDryRun {
+                dry_run: true,
+                id: current.id,
+                revision: current.revision,
+                name: current.name,
+                node_count: current.graph.nodes.len(),
+                replaces_cli_undo,
             }));
         }
 
@@ -250,14 +251,14 @@ impl Core {
         }
 
         let token = self.live.store_cli_undo(id, current.name.clone(), data);
-        Ok(json!({
-            "deleted": true,
-            "id": current.id,
-            "revision": current.revision,
-            "name": current.name,
-            "nodeCount": current.graph.nodes.len(),
-            "undoToken": token,
-            "replacedCliUndo": replaces_cli_undo,
+        Ok(DeleteWorkflowResponse::Deleted(DeleteWorkflowCommitted {
+            deleted: true,
+            id: current.id,
+            revision: current.revision,
+            name: current.name,
+            node_count: current.graph.nodes.len(),
+            undo_token: token,
+            replaced_cli_undo: replaces_cli_undo,
         }))
     }
 

@@ -1,7 +1,7 @@
 //! Agent-launched stdio adapter. Only the adapter chooses the live request.
 use astarot_core::controller::{
     live::{
-        LiveRequest, MAX_LIVE_FRAME_BYTES,
+        LiveStatus, MAX_LIVE_FRAME_BYTES, McpPipelineFlags,
         transport::{LiveClient, read_ndjson_line, write_ndjson_line},
     },
     messages::plan::graph::PlanError,
@@ -29,7 +29,7 @@ pub(super) fn serve(directory: &Path) -> Result<(), PlanError> {
     while let Some(line) = read_ndjson_line(&mut input, MAX_LIVE_FRAME_BYTES)? {
         let reply = match serde_json::from_str(&line) {
             Ok(message) => handle(&mut phase, message, || {
-                LiveClient::connect(directory)?.request(LiveRequest::Status)
+                LiveClient::connect(directory)?.status()
             }),
             Err(_) => Some(error(Value::Null, -32700, "Parse error")),
         };
@@ -53,26 +53,15 @@ fn tool(name: &str, description: &str) -> Value {
 }
 
 // Rebuild the result from booleans. Status also includes workflow names and route details.
-fn project(status: &Value, readiness: bool) -> Option<Value> {
-    let flag = |active: &str, feature: &str| {
-        if readiness {
-            status["featureReadiness"][feature]["ready"].as_bool()
-        } else {
-            status["features"][active].as_bool()
-        }
-    };
-    Some(json!({
-        "tts":flag("tts","tts")?, "rvc":flag("rvc","rvc")?,
-        "asrMic":flag("mic","transcription_send")?,
-        "asrListening":flag("listening","transcription_receive")?,
-        "translation":flag("translation","translation")?
-    }))
+fn project(status: &LiveStatus, readiness: bool) -> Value {
+    serde_json::to_value(McpPipelineFlags::from_status(status, readiness))
+        .expect("McpPipelineFlags serializes")
 }
 
 fn handle(
     phase: &mut Phase,
     msg: Value,
-    status: impl FnOnce() -> Result<Value, PlanError>,
+    status: impl FnOnce() -> Result<LiveStatus, PlanError>,
 ) -> Option<Value> {
     let invalid = || Some(error(Value::Null, -32600, "Invalid Request"));
     let Some(method) = msg["method"].as_str() else {
@@ -130,7 +119,7 @@ fn handle(
             {
                 return bad_params();
             }
-            match status().ok().and_then(|s| project(&s, readiness)) {
+            match status().ok().map(|s| project(&s, readiness)) {
                 Some(flags) => {
                     json!({"content":[{"type":"text","text":flags.to_string()}],"structuredContent":flags})
                 }
@@ -174,7 +163,7 @@ mod tests {
         notification.as_object_mut().unwrap().remove("id");
         assert!(handle(&mut phase, notification, || panic!()).is_none());
         let reply = handle(&mut phase, call, || {
-            Ok(json!({"features":{"tts":"secret"}}))
+            Err(PlanError::ProtocolMismatch)
         })
         .unwrap();
         assert_eq!(reply["result"]["isError"], true);

@@ -98,11 +98,11 @@ fn round_trip_handshake_requests_watch_and_permissions() {
     assert!(client.handshake().capabilities.unwrap().workflow_write);
     assert!(!client.handshake().capabilities.unwrap().workflow_switch);
 
-    let status = client.request(LiveRequest::Status).unwrap();
-    assert_eq!(status["protocol"], json!(LIVE_PROTOCOL_VERSION));
+    let status = client.status().unwrap();
+    assert_eq!(status.protocol, LIVE_PROTOCOL_VERSION);
 
-    let plans = client.request(LiveRequest::ListPlans).unwrap();
-    assert!(plans.as_array().is_some());
+    let plans = client.list_plans().unwrap();
+    assert!(!plans.is_empty());
 
     // Start a watch subscriber on a second connection.
     let watcher = LiveClient::connect(&state_dir).unwrap();
@@ -110,13 +110,13 @@ fn round_trip_handshake_requests_watch_and_permissions() {
 
     // Perform a Stage 3 mute via the first client; watcher receives an event.
     let muted = client.request(LiveRequest::MuteVoice).unwrap();
-    assert_eq!(muted["muted"], json!(true));
+    assert_eq!(muted.to_value()["muted"], json!(true));
 
     let event = watch_stream
         .next_event(Duration::from_secs(3))
         .unwrap()
         .expect("watch should receive voice_muted event");
-    assert_eq!(event.kind, "voice_muted");
+    assert_eq!(event.kind(), "voice_muted");
     assert_eq!(event.boot_generation, core.live().boot_generation());
     assert!(event.seq >= 1);
 

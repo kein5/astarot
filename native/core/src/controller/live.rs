@@ -6,7 +6,22 @@
 //! transcripts) are structurally absent from [`LiveRequest`].
 
 use super::Core;
+pub mod protocol;
 pub mod transport;
+pub use protocol::{
+    ApplyWorkflowResponse, CLI_SCHEMA_V1, CliErrorBody, CliErrorDetails, CliErrorEnvelope,
+    CliSuccessEnvelope, CliUndoRef, CliWarning, DefaultLivePlanDocument, DeleteWorkflowCommitted,
+    DeleteWorkflowDryRun, DeleteWorkflowResponse, FeatureReadinessEntry, FeatureReadinessMap,
+    LanguageSlotDto, LegacyProjectDocument, LiveActiveFeatures, LiveEvent, LiveEventBody,
+    LiveResponse, LiveStatus, LiveVoiceStatus, McpPipelineFlags, MuteVoiceResponse,
+    MutatedWorkflowDocument, NodePortsDto, PlanDocumentResponse, PluginPackResponse,
+    PluginValidateActionDto, PluginValidateFileDto, PluginValidateNodeDto, PluginValidateResponse,
+    PortSpecDto, PresetDocument, ProjectDocument, ReorderWorkflowsResponse, RouteSwitchDto,
+    SavedPlanDocument, Schema3GraphDocument, Schema3GraphNode, StartFeatureResponse,
+    StartFeatureResult, StoredWorkflowDocument, UndoDeleteWorkflowResponse, UnmuteVoiceCommitted,
+    UnmuteVoiceResponse, UnmuteVoiceUnchanged, UnresolvedPlanDocument, ValidResponse,
+    VoiceRouteSnapshot, WatchAckResponse, WorkflowDryRunDocument, WorkflowRef,
+};
 use super::messages::plan::{
     Project,
     graph::{GraphOp, Library, PlanError, Request as FileRequest, Response as FileResponse, Summary},
@@ -253,16 +268,6 @@ pub enum LiveRequest {
     },
 }
 
-/// Monotonic watch event emitted to `live watch` subscribers.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LiveEvent {
-    pub seq: u64,
-    pub boot_generation: u64,
-    pub kind: String,
-    pub payload: Value,
-}
-
 /// UI notifications emitted by live operations (routed through `AppCommands` in PR 5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LiveUiEvent {
@@ -355,7 +360,7 @@ impl LiveUiSink for NoopUiSink {
 /// Injectable feature starter so live Stage 3 start can invoke the real Dispatcher in production
 /// and deterministic fakes in tests (e.g., racing a user stop mid-start).
 pub trait LiveFeatureStarter: Send + Sync {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError>;
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError>;
 }
 
 /// Real Dispatcher-backed feature starter (start endpoints only; never stop).
@@ -371,7 +376,7 @@ impl DispatcherFeatureStarter {
 }
 
 impl LiveFeatureStarter for DispatcherFeatureStarter {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError> {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
         use crate::dispatch::CoreCommand;
         use crate::protocol::input::{DirectStart, TranscriptionOn, TtsOn};
 
@@ -448,7 +453,8 @@ impl LiveFeatureStarter for DispatcherFeatureStarter {
                     "feature_not_active_after_start".into(),
                 ]));
             }
-            Ok(result)
+            StartFeatureResult::try_from(result)
+                .map_err(|reason| PlanError::ValidationFailed(vec![reason.to_owned()]))
         } else if status == 409 || status == 423 {
             Err(PlanError::WorkflowBusy(vec![
                 result
@@ -598,7 +604,7 @@ impl LiveState {
         policy.startup_enabled = false;
         policy.last_config = Some((false, LiveCapabilities::from_config(config)));
         self.bump_capability_generation();
-        self.emit_event("live_disabled", json!({}));
+        self.emit_event(LiveEventBody::LiveDisabled {});
     }
 
     /// Computes effective `(accepted, capabilities, capability_generation)` from live in-memory config.
@@ -729,7 +735,7 @@ impl LiveState {
         rx
     }
 
-    pub fn emit_event(&self, kind: &str, payload: Value) -> LiveEvent {
+    pub fn emit_event(&self, body: LiveEventBody) -> LiveEvent {
         let mut bus = self
             .event_bus
             .lock()
@@ -738,8 +744,7 @@ impl LiveState {
         let event = LiveEvent {
             seq: bus.seq,
             boot_generation: self.boot_generation,
-            kind: kind.to_owned(),
-            payload,
+            body,
         };
         if bus.ring.len() >= 64 {
             bus.ring.pop_front();
@@ -902,56 +907,64 @@ impl LiveService {
         self.core.voice().is_some_and(|v| v.muted())
     }
 
-    fn status_payload(&self, caps: LiveCapabilities, cap_gen: u64) -> Value {
+    fn status_payload(&self, caps: LiveCapabilities, cap_gen: u64) -> LiveStatus {
         let active = self.core.active_project();
         let running = self.core.running_workflow();
         let busy_reasons = self.core.live_busy_reasons();
         let editor = self.core.live().editor_snapshot();
         let route_id = self.current_route_id();
         let (obs_token, mute_origin, obs_gen) = self.core.live().voice_observation(&route_id);
-        let voice_route = self
-            .core
-            .voice()
-            .map(|v| v.live_route_snapshot())
-            .unwrap_or(Value::Null);
+        let voice_route = self.core.voice().map(|v| v.live_route_snapshot());
         let file_status = self.core.file_status();
         let active_features = self.core.active_features();
-        json!({
-            "protocol": LIVE_PROTOCOL_VERSION,
-            "bootGeneration": self.core.live().boot_generation(),
-            "capabilityGeneration": cap_gen,
-            "capabilities": caps,
-            "uiLanguage": self.core.config().read(keys::UI_LANGUAGE),
-            "deliveryEpoch": self.core.delivery_epoch(),
-            "canSwitchNow": busy_reasons.is_empty(),
-            "busyReasons": busy_reasons,
-            "activeWorkflow": active.as_ref().map(|p| json!({"id": p.id, "revision": p.revision, "name": p.name})),
-            "runningWorkflow": running.as_ref().map(|p| json!({"id": p.id, "revision": p.revision, "name": p.name})),
-            "features": {
-                "translation": active_features[0],
-                "mic": active_features[1],
-                "listening": active_features[2],
-                "ocr": active_features[3],
-                "tts": active_features[4],
-                "rvc": active_features[5],
+        LiveStatus {
+            protocol: LIVE_PROTOCOL_VERSION,
+            boot_generation: self.core.live().boot_generation(),
+            capability_generation: cap_gen,
+            capabilities: caps,
+            ui_language: self.core.config().read(keys::UI_LANGUAGE),
+            delivery_epoch: self.core.delivery_epoch(),
+            can_switch_now: busy_reasons.is_empty(),
+            busy_reasons,
+            active_workflow: active.map(|p| WorkflowRef {
+                id: p.id,
+                revision: p.revision,
+                name: p.name,
+            }),
+            running_workflow: running.map(|p| WorkflowRef {
+                id: p.id,
+                revision: p.revision,
+                name: p.name,
+            }),
+            features: LiveActiveFeatures {
+                translation: active_features[0],
+                mic: active_features[1],
+                listening: active_features[2],
+                ocr: active_features[3],
+                tts: active_features[4],
+                rvc: active_features[5],
             },
-            "featureReadiness": self.core.feature_readiness(),
-            "savingFiles": self.core.saving_files(),
-            "finalizingFiles": !file_status.finalizing.is_empty(),
-            "stoppingFiles": file_status.stopping,
-            "talkAiActive": self.core.talk_ai_active(),
-            "recordingPhrase": self.core.recording_phrase(),
-            "editor": editor,
-            "voice": {
-                "muted": self.current_muted(),
-                "muteOrigin": mute_origin,
-                "routeId": route_id,
-                "observationGeneration": obs_gen,
-                "observationToken": obs_token,
-                "route": voice_route,
+            feature_readiness: self.core.feature_readiness_typed(),
+            saving_files: self.core.saving_files(),
+            finalizing_files: !file_status.finalizing.is_empty(),
+            stopping_files: file_status.stopping,
+            talk_ai_active: self.core.talk_ai_active(),
+            recording_phrase: self.core.recording_phrase(),
+            editor,
+            voice: LiveVoiceStatus {
+                muted: self.current_muted(),
+                mute_origin,
+                route_id,
+                observation_generation: obs_gen,
+                observation_token: obs_token,
+                route: voice_route,
             },
-            "cliUndo": self.core.live().peek_cli_undo().map(|(id, name)| json!({"id": id, "name": name})),
-        })
+            cli_undo: self
+                .core
+                .live()
+                .peek_cli_undo()
+                .map(|(id, name)| CliUndoRef { id, name }),
+        }
     }
 
     fn plans_summary(&self) -> Vec<Summary> {
@@ -996,9 +1009,9 @@ impl LiveService {
         request: FileRequest,
         expected_rev: Option<u64>,
         dry_run: bool,
-        event_kind: &str,
+        make_event: impl FnOnce(u64, u64) -> LiveEventBody,
         explicit_id: Option<u64>,
-    ) -> Result<Value, PlanError> {
+    ) -> Result<LiveResponse, PlanError> {
         let _workflow_op = self.core.lock_workflow_op();
         let start_cap = self.require_capability("workflowWrite")?;
         let recheck = || {
@@ -1019,50 +1032,61 @@ impl LiveService {
             }
             other => library.execute_checked(other, expected_rev, dry_run, recheck)?,
         };
-        let FileResponse::Document(doc) = res else {
-            return Err(PlanError::Io);
+        let (response, committed_meta) = match res {
+            FileResponse::WorkflowDryRun(preview) => (LiveResponse::WorkflowDryRun(preview), None),
+            FileResponse::WorkflowMutated(mutated) => {
+                let meta = (mutated.document.project_id, mutated.document.revision);
+                (LiveResponse::WorkflowMutated(mutated), Some(meta))
+            }
+            FileResponse::WorkflowSaved(saved) => {
+                let meta = (saved.project_id, saved.revision);
+                (LiveResponse::WorkflowSaved(saved), Some(meta))
+            }
+            _ => return Err(PlanError::Io),
         };
-        if !dry_run {
+        if !dry_run
+            && let Some((doc_id, revision)) = committed_meta
+        {
             self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
-            let id_value = explicit_id
-                .map(|v| json!(v))
-                .unwrap_or_else(|| doc["projectId"].clone());
-            self.core.live().emit_event(
-                event_kind,
-                json!({"id": id_value, "revision": doc["revision"]}),
-            );
+            let id = explicit_id.unwrap_or(doc_id);
+            self.core.live().emit_event(make_event(id, revision));
         }
-        Ok(doc)
+        Ok(response)
     }
 
     /// Executes one allowlisted [`LiveRequest`].
-    pub fn handle(&self, req: LiveRequest) -> Result<Value, PlanError> {
+    pub fn handle(&self, req: LiveRequest) -> Result<LiveResponse, PlanError> {
         let (caps, cap_gen) = self.require_enabled()?;
         let state_dir = self.core.config().environment().state_dir.clone();
         let library = Library { directory: &state_dir };
         match req {
             // ---------------- Stage 1 ----------------
-            LiveRequest::Status => Ok(self.status_payload(caps, cap_gen)),
-            LiveRequest::ListPlans => Ok(json!(self.plans_summary())),
+            LiveRequest::Status => Ok(LiveResponse::Status(self.status_payload(caps, cap_gen))),
+            LiveRequest::ListPlans => Ok(LiveResponse::Plans(self.plans_summary())),
             LiveRequest::GetPlan { id } => {
                 if id == 0 {
                     let p = self.core.default_project();
-                    let mut doc = p.schema3_graph_json(false);
-                    doc["providerMatches"] = json!(true);
-                    doc["unresolved"] = json!(false);
-                    return Ok(doc);
+                    return Ok(LiveResponse::Plan(PlanDocumentResponse::DefaultLive(
+                        DefaultLivePlanDocument {
+                            graph: p.schema3_graph_document(false),
+                            provider_matches: true,
+                            unresolved: false,
+                        },
+                    )));
                 }
                 match library.execute(FileRequest::GetPlan(id), None, false)? {
-                    FileResponse::Document(doc) => Ok(doc),
+                    FileResponse::Plan(plan) => Ok(LiveResponse::Plan(plan)),
                     _ => Err(PlanError::Io),
                 }
             }
             LiveRequest::GetGraph { id, with_ports } => {
                 if id == 0 {
-                    return Ok(self.core.default_project().schema3_graph_json(with_ports));
+                    return Ok(LiveResponse::Graph(
+                        self.core.default_project().schema3_graph_document(with_ports),
+                    ));
                 }
                 match library.execute(FileRequest::GetGraph { id, with_ports }, None, false)? {
-                    FileResponse::Document(doc) => Ok(doc),
+                    FileResponse::Graph(graph) => Ok(LiveResponse::Graph(graph)),
                     _ => Err(PlanError::Io),
                 }
             }
@@ -1073,16 +1097,16 @@ impl LiveService {
                         .graph
                         .validate()
                         .map_err(|_| PlanError::ValidationFailed(vec!["invalid default plan".into()]))?;
-                    return Ok(json!({"valid": true}));
+                    return Ok(LiveResponse::Valid(ValidResponse { valid: true }));
                 }
                 match library.execute(FileRequest::ValidatePlan(id), None, false)? {
-                    FileResponse::Valid { valid } => Ok(json!({"valid": valid})),
+                    FileResponse::Valid(valid) => Ok(LiveResponse::Valid(valid)),
                     _ => Err(PlanError::Io),
                 }
             }
             LiveRequest::ValidateDocument { bytes, graph } => {
                 match library.execute(FileRequest::ValidateDocument { bytes, graph }, None, false)? {
-                    FileResponse::Valid { valid } => Ok(json!({"valid": valid})),
+                    FileResponse::Valid(valid) => Ok(LiveResponse::Valid(valid)),
                     _ => Err(PlanError::Io),
                 }
             }
@@ -1098,7 +1122,7 @@ impl LiveService {
                 FileRequest::MutateGraph { id, ops },
                 expected_rev,
                 dry_run,
-                "workflow_saved",
+                |id, revision| LiveEventBody::WorkflowSaved { id, revision },
                 Some(id),
             ),
             LiveRequest::SavePlan {
@@ -1111,7 +1135,7 @@ impl LiveService {
                 FileRequest::SavePlan { id, name },
                 expected_rev,
                 dry_run,
-                "workflow_created",
+                |id, revision| LiveEventBody::WorkflowCreated { id, revision },
                 None,
             ),
             LiveRequest::ExportPreset { id, expected_rev } => {
@@ -1119,10 +1143,10 @@ impl LiveService {
                     if expected_rev.is_some_and(|r| r != 0) {
                         return Err(PlanError::RevisionConflict);
                     }
-                    return Ok(self.core.default_project().share());
+                    return Ok(LiveResponse::Preset(self.core.default_project().share_document()));
                 }
                 match library.execute(FileRequest::ExportPreset(id), expected_rev, false)? {
-                    FileResponse::Document(doc) => Ok(doc),
+                    FileResponse::Preset(preset) => Ok(LiveResponse::Preset(preset)),
                     _ => Err(PlanError::Io),
                 }
             }
@@ -1131,7 +1155,7 @@ impl LiveService {
                 FileRequest::ImportPreset { bytes, name },
                 None,
                 dry_run,
-                "workflow_imported",
+                |id, revision| LiveEventBody::WorkflowImported { id, revision },
                 None,
             ),
             LiveRequest::DeleteWorkflow {
@@ -1148,23 +1172,23 @@ impl LiveService {
                     self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
                     self.core
                         .live()
-                        .emit_event("workflow_deleted", json!({"id": id}));
+                        .emit_event(LiveEventBody::WorkflowDeleted { id });
                 }
-                Ok(result)
+                Ok(LiveResponse::DeleteWorkflow(result))
             }
             LiveRequest::UndoDeleteWorkflow { token } => {
                 self.require_capability("workflowWrite")?;
                 let restored = self.core.undo_delete_workflow_from_cli(&token)?;
                 self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
-                self.core.live().emit_event(
-                    "workflow_restored",
-                    json!({"id": restored.id, "revision": restored.revision}),
-                );
-                Ok(json!({
-                    "restored": true,
-                    "id": restored.id,
-                    "revision": restored.revision,
-                    "name": restored.name,
+                self.core.live().emit_event(LiveEventBody::WorkflowRestored {
+                    id: restored.id,
+                    revision: restored.revision,
+                });
+                Ok(LiveResponse::UndoDeleteWorkflow(UndoDeleteWorkflowResponse {
+                    restored: true,
+                    id: restored.id,
+                    revision: restored.revision,
+                    name: restored.name,
                 }))
             }
             LiveRequest::ReorderWorkflows { ids, expected_order } => {
@@ -1175,8 +1199,8 @@ impl LiveService {
                 self.core.live().ui_sink().notify(LiveUiEvent::WorkflowsChanged);
                 self.core
                     .live()
-                    .emit_event("workflows_reordered", json!({"order": order}));
-                Ok(json!({"order": order}))
+                    .emit_event(LiveEventBody::WorkflowsReordered { order: order.clone() });
+                Ok(LiveResponse::ReorderWorkflows(ReorderWorkflowsResponse { order }))
             }
             LiveRequest::ApplyWorkflow { id, expected_rev } => {
                 let _start_cap = self.require_capability("workflowSwitch")?;
@@ -1185,29 +1209,32 @@ impl LiveService {
                     id: applied.id,
                     revision: applied.revision,
                 });
-                self.core.live().emit_event(
-                    "workflow_applied",
-                    json!({"id": applied.id, "revision": applied.revision, "name": applied.name}),
-                );
-                Ok(json!({
-                    "applied": true,
-                    "id": applied.id,
-                    "revision": applied.revision,
-                    "name": applied.name,
-                    "deliveryEpoch": self.core.delivery_epoch(),
+                self.core.live().emit_event(LiveEventBody::WorkflowApplied {
+                    id: applied.id,
+                    revision: applied.revision,
+                    name: applied.name.clone(),
+                });
+                Ok(LiveResponse::ApplyWorkflow(ApplyWorkflowResponse {
+                    applied: true,
+                    id: applied.id,
+                    revision: applied.revision,
+                    name: applied.name,
+                    delivery_epoch: self.core.delivery_epoch(),
                 }))
             }
 
             // ---------------- Stage 3 ----------------
-            LiveRequest::StartFeature { feature } => self.handle_start_feature(feature),
-            LiveRequest::MuteVoice => self.handle_mute_voice(),
-            LiveRequest::UnmuteVoice { expected_observation } => {
-                self.handle_unmute_voice(&expected_observation)
+            LiveRequest::StartFeature { feature } => {
+                self.handle_start_feature(feature).map(LiveResponse::StartFeature)
             }
+            LiveRequest::MuteVoice => self.handle_mute_voice().map(LiveResponse::MuteVoice),
+            LiveRequest::UnmuteVoice { expected_observation } => self
+                .handle_unmute_voice(&expected_observation)
+                .map(LiveResponse::UnmuteVoice),
         }
     }
 
-    fn handle_start_feature(&self, feature: LiveFeature) -> Result<Value, PlanError> {
+    fn handle_start_feature(&self, feature: LiveFeature) -> Result<StartFeatureResponse, PlanError> {
         let (caps, start_cap_gen) = self.require_enabled()?;
         let applied = self
             .core
@@ -1222,11 +1249,11 @@ impl LiveService {
 
         // Already running: return unchanged without restarting.
         if self.core.active_features()[feature.active_index()] {
-            return Ok(json!({
-                "feature": feature,
-                "started": true,
-                "unchanged": true,
-            }));
+            return Ok(StartFeatureResponse::Unchanged {
+                feature,
+                started: true,
+                unchanged: true,
+            });
         }
 
         // Prevent Voice::start_direct from preempting user audition or phrase recording (D1).
@@ -1292,16 +1319,16 @@ impl LiveService {
             .notify(LiveUiEvent::FeatureStarted { feature });
         self.core
             .live()
-            .emit_event("feature_started", json!({"feature": feature}));
-        Ok(json!({
-            "feature": feature,
-            "started": true,
-            "unchanged": false,
-            "result": starter_result,
-        }))
+            .emit_event(LiveEventBody::FeatureStarted { feature });
+        Ok(StartFeatureResponse::Started {
+            feature,
+            started: true,
+            unchanged: false,
+            result: starter_result,
+        })
     }
 
-    fn handle_mute_voice(&self) -> Result<Value, PlanError> {
+    fn handle_mute_voice(&self) -> Result<MuteVoiceResponse, PlanError> {
         self.require_capability("voiceMute")?;
         let voice = self.core.voice().ok_or(PlanError::LiveUnavailable)?;
         let (route_id, was_muted, route_status, obs_token, origin, obs_gen) = {
@@ -1332,30 +1359,30 @@ impl LiveService {
         if !was_muted {
             self.core.live().ui_sink().notify(LiveUiEvent::VoiceMutedByCli);
         }
-        self.core.live().emit_event(
-            "voice_muted",
-            json!({"origin": origin, "observationToken": obs_token}),
-        );
-        Ok(json!({
-            "muted": true,
-            "unchanged": was_muted,
-            "muteOrigin": origin,
-            "routeId": route_id,
-            "observationGeneration": obs_gen,
-            "observationToken": obs_token,
-            "route": route_status,
-        }))
+        self.core.live().emit_event(LiveEventBody::VoiceMuted {
+            origin,
+            observation_token: obs_token.clone(),
+        });
+        Ok(MuteVoiceResponse {
+            muted: true,
+            unchanged: was_muted,
+            mute_origin: origin,
+            route_id,
+            observation_generation: obs_gen,
+            observation_token: obs_token,
+            route: route_status,
+        })
     }
 
-    fn handle_unmute_voice(&self, expected_observation: &str) -> Result<Value, PlanError> {
+    fn handle_unmute_voice(&self, expected_observation: &str) -> Result<UnmuteVoiceResponse, PlanError> {
         let start_cap_gen = self.require_capability("voiceUnmute")?;
         let voice = self.core.voice().ok_or(PlanError::LiveUnavailable)?;
         let route_id = voice.live_route_id();
         let route_status = voice.live_route_snapshot();
-        if route_status["closed"].as_bool() == Some(true)
-            || route_status["preparing"].as_bool() == Some(true)
-            || route_status["pending"].as_bool() == Some(true)
-            || !route_status["error"].is_null()
+        if route_status.closed
+            || route_status.preparing
+            || route_status.pending
+            || route_status.error.is_some()
         {
             return Err(PlanError::WorkflowBusy(vec!["voice_route_transitioning".into()]));
         }
@@ -1365,11 +1392,11 @@ impl LiveService {
             return Err(PlanError::RevisionConflict);
         }
         if !voice.muted() {
-            return Ok(json!({
-                "unmuted": true,
-                "unchanged": true,
-                "routeId": route_id,
-                "observationToken": current_obs,
+            return Ok(UnmuteVoiceResponse::Unchanged(UnmuteVoiceUnchanged {
+                unmuted: true,
+                unchanged: true,
+                route_id,
+                observation_token: current_obs,
             }));
         }
 
@@ -1458,21 +1485,15 @@ impl LiveService {
         let confirm_deadline = Instant::now() + Duration::from_secs(3);
         let after_route = loop {
             let snap = voice.live_route_snapshot();
-            let gen_now = snap["generation"].as_u64().unwrap_or(0);
-            if gen_now > target_gen {
+            if snap.generation > target_gen {
                 abort_unmute("failed", "superseded_by_mute");
                 return Err(PlanError::RevisionConflict);
             }
-            if gen_now == target_gen
-                && snap["pending"].as_bool() != Some(true)
-                && snap["preparing"].as_bool() != Some(true)
-            {
-                if snap["closed"].as_bool() == Some(true)
-                    || !snap["error"].is_null()
-                    || snap["observed_muted"].as_bool() != Some(false)
-                {
-                    let reason = snap["error"]
-                        .as_str()
+            if snap.generation == target_gen && !snap.pending && !snap.preparing {
+                if snap.closed || snap.error.is_some() || snap.observed_muted != Some(false) {
+                    let reason = snap
+                        .error
+                        .as_deref()
                         .unwrap_or("voice_route_unmute_failed")
                         .to_owned();
                     abort_unmute("failed", &reason);
@@ -1490,9 +1511,7 @@ impl LiveService {
         let (new_obs, new_obs_gen) = {
             let _commit = self.core.live().lock_voice_mute_commit();
             let snap_now = voice.live_route_snapshot();
-            if snap_now["generation"].as_u64().unwrap_or(0) != target_gen
-                || snap_now["observed_muted"].as_bool() != Some(false)
-            {
+            if snap_now.generation != target_gen || snap_now.observed_muted != Some(false) {
                 drop(_commit);
                 abort_unmute("failed", "superseded_by_mute");
                 return Err(PlanError::RevisionConflict);
@@ -1536,30 +1555,24 @@ impl LiveService {
                 "recordingErrors": recording_errors,
             }),
         );
-        self.core.live().emit_event(
-            "voice_unmuted",
-            json!({
-                "requestId": request_id,
-                "previousMuteOrigin": prev_origin,
-                "observationToken": new_obs,
-            }),
-        );
-
-        let mut response = json!({
-            "unmuted": true,
-            "committed": true,
-            "unchanged": false,
-            "requestId": request_id,
-            "previousMuteOrigin": prev_origin,
-            "routeId": route_id_now,
-            "observationGeneration": new_obs_gen,
-            "observationToken": new_obs,
-            "route": after_route,
+        self.core.live().emit_event(LiveEventBody::VoiceUnmuted {
+            request_id,
+            previous_mute_origin: prev_origin,
+            observation_token: new_obs.clone(),
         });
-        if !recording_errors.is_empty() {
-            response["recordingError"] = json!(recording_errors);
-        }
-        Ok(response)
+
+        Ok(UnmuteVoiceResponse::Committed(UnmuteVoiceCommitted {
+            unmuted: true,
+            committed: true,
+            unchanged: false,
+            request_id,
+            previous_mute_origin: prev_origin,
+            route_id: route_id_now,
+            observation_generation: new_obs_gen,
+            observation_token: new_obs,
+            route: after_route,
+            recording_error: recording_errors,
+        }))
     }
 }
 

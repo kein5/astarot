@@ -900,6 +900,100 @@ impl Project {
         data
     }
 
+    pub(crate) fn routes_dto(&self) -> std::collections::BTreeMap<String, crate::controller::live::protocol::RouteSwitchDto> {
+        Self::ROUTE_IDS
+            .iter()
+            .map(|id| {
+                let route = self.routes.get(id);
+                (
+                    (*id).to_owned(),
+                    crate::controller::live::protocol::RouteSwitchDto {
+                        on: route.on,
+                        translate: route.translate,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn own_dto(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, crate::controller::live::protocol::LanguageSlotDto>> {
+        self.own
+            .tabs()
+            .map(|(tab, slots)| {
+                (
+                    tab.to_owned(),
+                    slots
+                        .iter()
+                        .map(|(slot, choice)| {
+                            (
+                                slot.to_owned(),
+                                crate::controller::live::protocol::LanguageSlotDto {
+                                    language: choice.language.clone(),
+                                    country: choice.country.clone(),
+                                    enable: choice.enable,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn targets_dto(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, crate::controller::live::protocol::LanguageSlotDto>> {
+        self.targets
+            .tabs()
+            .map(|(tab, slots)| {
+                (
+                    tab.to_owned(),
+                    slots
+                        .iter()
+                        .map(|(slot, choice)| {
+                            (
+                                slot.to_owned(),
+                                crate::controller::live::protocol::LanguageSlotDto {
+                                    language: choice.language.clone(),
+                                    country: choice.country.clone(),
+                                    enable: choice.enable,
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn engines_dto(&self) -> std::collections::BTreeMap<String, String> {
+        self.engines
+            .iter()
+            .map(|(tab, engine)| (tab.to_owned(), engine.to_owned()))
+            .collect()
+    }
+
+    pub(crate) fn encode_document(&self) -> crate::controller::live::protocol::ProjectDocument {
+        crate::controller::live::protocol::ProjectDocument {
+            schema: free_graph::FREE_GRAPH_SCHEMA,
+            project_id: self.id,
+            revision: self.revision,
+            name: self.name.clone(),
+            nodes: self.graph.nodes.clone(),
+            edges: self.graph.edges.clone(),
+            requires: self.graph.requires.clone(),
+            tab: self.tab.clone(),
+            routes: self.routes_dto(),
+            own: self.own_dto(),
+            targets: self.targets_dto(),
+            engines: self.engines_dto(),
+            files: self.files,
+            template_origin: self.graph.template_origin.clone(),
+        }
+    }
+
     fn encode(&self) -> Value {
         let mut doc = json!({
             "schema": free_graph::FREE_GRAPH_SCHEMA,

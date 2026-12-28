@@ -926,24 +926,36 @@ impl Voice {
         status
     }
 
-    fn route_status(&self) -> Value {
+    fn route_status_typed(&self) -> crate::controller::live::protocol::VoiceRouteSnapshot {
         let status = self.route.status();
-        let mut reply = json!({
+        // The virtual microphone has a new name: VRChat has to be pointed at it once (ADR-014, 2.8).
+        let notice = self
+            .core()
+            .is_some_and(|core| core.config().read(RENAME_NOTICE_KEY))
+            .then(|| "managed_route_renamed".to_owned());
+        crate::controller::live::protocol::VoiceRouteSnapshot {
             // The state of the mute control as one value (RoutePhase, #1670): the UI reads whether the
             // route has settled and whether a resume may be asked for from it.
-            "phase": status.phase().name(),
-            "managed": status.managed, "requested_muted": status.requested_muted, "observed_muted": status.observed_muted,
-            "ready": status.ready, "pending": status.pending, "error": status.error, "preparing": status.preparing,
-            "generation": status.generation, "closed": status.closed,
-            "requested_direct_suppressed": status.requested_direct_suppressed,
-            "observed_direct_suppressed": status.observed_direct_suppressed,
-            "observation_id": status.observation_id, "covers_direct": self.windows,
-        });
-        // The virtual microphone has a new name: VRChat has to be pointed at it once (ADR-014, 2.8).
-        if self.core().is_some_and(|core| core.config().read(RENAME_NOTICE_KEY)) {
-            reply["notice"] = json!("managed_route_renamed");
+            phase: status.phase().name().to_owned(),
+            managed: status.managed,
+            requested_muted: status.requested_muted,
+            observed_muted: status.observed_muted,
+            ready: status.ready,
+            pending: status.pending,
+            error: status.error,
+            preparing: status.preparing,
+            generation: status.generation,
+            closed: status.closed,
+            requested_direct_suppressed: status.requested_direct_suppressed,
+            observed_direct_suppressed: status.observed_direct_suppressed,
+            observation_id: status.observation_id,
+            covers_direct: self.windows,
+            notice,
         }
-        reply
+    }
+
+    fn route_status(&self) -> Value {
+        serde_json::to_value(self.route_status_typed()).expect("voice route status serializes")
     }
 
     /// The user closed the notice of the virtual microphone's new name.
@@ -1831,7 +1843,9 @@ impl Voice {
 
     /// Output-only mute for live CLI: blocks the voice output route without cancelling audition,
     /// Talk AI replies, or virtual microphone checks.
-    pub(crate) fn mute_output_only(&self) -> Result<Value, &'static str> {
+    pub(crate) fn mute_output_only(
+        &self,
+    ) -> Result<crate::controller::live::protocol::VoiceRouteSnapshot, &'static str> {
         if let Some(core) = self.core.upgrade() { core.stop_microphone_plugins(); }
         let status = self.route.status();
         if status.closed {
@@ -1841,12 +1855,14 @@ impl Voice {
         if self.route.mute().is_err() {
             return Err("voice_route_mute_failed");
         }
-        Ok(self.route_status())
+        Ok(self.route_status_typed())
     }
 
     /// Output-only unmute for live CLI: resumes the voice output route only, returning the
     /// route generation to wait on for OS confirmation.
-    pub(crate) fn resume_output_only(&self) -> Result<(u64, Value), String> {
+    pub(crate) fn resume_output_only(
+        &self,
+    ) -> Result<(u64, crate::controller::live::protocol::VoiceRouteSnapshot), String> {
         let status = self.route.status();
         if status.closed || status.preparing || status.pending || status.error.is_some() {
             return Err(RouteCode::VoiceRouteUnavailable.as_str().into());
@@ -1854,7 +1870,7 @@ impl Voice {
         self.skip_audition_stop.store(false, Ordering::Release);
         self.route.resume().map_err(|err| err.code().to_owned())?;
         let after = self.route.status();
-        Ok((after.generation, self.route_status()))
+        Ok((after.generation, self.route_status_typed()))
     }
 
     /// Internal route identifier used to bind live CLI observation tokens to the active output route.
@@ -1874,8 +1890,10 @@ impl Voice {
         }
     }
 
-    pub(crate) fn live_route_snapshot(&self) -> Value {
-        self.route_status()
+    pub(crate) fn live_route_snapshot(
+        &self,
+    ) -> crate::controller::live::protocol::VoiceRouteSnapshot {
+        self.route_status_typed()
     }
 
     pub(crate) fn audition_active(&self) -> bool {
