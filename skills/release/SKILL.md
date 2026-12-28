@@ -98,7 +98,7 @@ Check the four points in "Check after publishing" in `release-candidates.md`: th
 
 ## 7. Update the support matrix and the verification records
 
-After a stable release or a patch, bring these up to the published version in pull requests into `main`. `main` publishes the site and shows the README, so prepare them before the release and merge them after the version is published. The steps, and the work that waits for 0.10.0, are in the sections of `release-candidates.md` named here.
+After a stable release or a patch, bring these up to the published version in pull requests into `main`. `main` publishes the site and shows the README, so prepare them before the release and merge them after the version is published. The steps are in the sections of `release-candidates.md` named here.
 
 - The support matrix (`site/*/guide/support.md`) and the records behind it, `docs/internals/platform-verification.md`: "Update the support matrix after publishing". Do not mark a cell that has only an earlier version's record as checked on this version.
 - The README (`README.md` and `docs/readmes/README.ja.md`): "Update the README after publishing".

@@ -36,4 +36,14 @@ mod tests {
         assert_eq!(uv_to_pixel(-1.0, 3.0, 100, 50), (0, 0));
         assert_eq!(uv_to_pixel(2.0, -3.0, 100, 50), (99, 49));
     }
+
+    #[test]
+    fn round4_preserves_negative_zero_sign() {
+        assert_eq!(round4(-0.00004).to_bits(), (-0.0f64).to_bits());
+    }
+
+    #[test]
+    fn uv_to_pixel_truncates_interior_coordinates() {
+        assert_eq!(uv_to_pixel(0.319, 0.625, 100, 51), (31, 13));
+    }
 }

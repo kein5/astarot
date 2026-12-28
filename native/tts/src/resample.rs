@@ -199,4 +199,61 @@ mod tests {
         let peak = out[200..out.len() - 200].iter().map(|v| v.unsigned_abs()).max().unwrap();
         assert!(peak < 80, "alias peak {peak}");
     }
+
+    fn inspect_window(from: u32, to: u32, count: usize, block: usize) -> (usize, u64, usize, u64) {
+        let mut resampler = Resampler::new(from, to);
+        let input = vec![0i16; count];
+        let mut before_finish = 0usize;
+        for chunk in input.chunks(block) {
+            before_finish += resampler.process(chunk).len();
+        }
+        let base_before = resampler.base;
+        let after_finish = resampler.finish().len();
+        (before_finish, base_before, before_finish + after_finish, resampler.base)
+    }
+
+    #[test]
+    fn streaming_window_waits_for_full_filter_width_and_drops_unreachable_input() {
+        assert_eq!(inspect_window(48000, 48000, 0, 1), (0, 0, 0, 0));
+        assert_eq!(inspect_window(48000, 48000, 17, 1), (0, 0, 17, 0));
+        assert_eq!(inspect_window(48000, 48000, 18, 1), (0, 0, 18, 0));
+        assert_eq!(inspect_window(48000, 48000, 19, 1), (1, 0, 19, 1));
+        assert_eq!(inspect_window(48000, 48000, 36, 1), (18, 0, 36, 18));
+        assert_eq!(inspect_window(48000, 48000, 37, 1), (19, 1, 37, 19));
+        assert_eq!(inspect_window(24000, 48000, 19, 8), (2, 0, 38, 1));
+
+        assert_eq!(inspect_window(96000, 48000, 201, 7), (83, 131, 101, 167));
+        assert_eq!(inspect_window(44100, 48000, 401, 97), (417, 365, 437, 383));
+        assert_eq!(inspect_window(191_999, 48000, 199, 31), (33, 62, 50, 130));
+        assert_eq!(inspect_window(48000, 8000, 1000, 127), (150, 797, 167, 899));
+    }
+
+    #[test]
+    fn kaiser_sinc_kernel_matches_configured_rolloff_window_and_bessel_series() {
+        let up = Resampler::new(24000, 48000);
+        let down = Resampler::new(96000, 48000);
+        let unity = Resampler::new(48000, 48000);
+        assert_eq!(up.kernel(0.0), 0.95);
+        assert_eq!(down.kernel(0.0), 0.475);
+        assert_eq!(unity.kernel(16.0 / 0.95), 0.0);
+        assert_eq!(unity.kernel(-17.0), 0.0);
+        for (offset, expected) in [
+            (0.5, 0.6324001164936346),
+            (-8.0, -0.014403922403243815),
+            (16.5, -0.00004150639119176083),
+        ] {
+            assert!((up.kernel(offset) - expected).abs() < 1e-14, "offset {offset}: got {}", up.kernel(offset));
+        }
+    }
+
+    #[test]
+    fn pcm_output_clamps_to_i16_bounds_rounds_half_away_from_zero_and_keeps_first_sample() {
+        assert_eq!(run(24000, 48000, &[i16::MAX; 4], 4)[1], i16::MAX);
+        assert_eq!(run(24000, 48000, &[i16::MIN; 4], 4)[1], i16::MIN);
+        for (sample, expected) in [(10, 10), (-10, -10), (30, 29)] {
+            assert_eq!(run(24000, 48000, &[sample], 1)[0], expected, "input {sample}");
+        }
+        assert!(run(24000, 48000, &[], 1).is_empty());
+        assert_eq!(run(24000, 48000, &[1000, -2000, 3000], 3), vec![712, -1232, -1704, 433, 2705, 2404]);
+    }
 }

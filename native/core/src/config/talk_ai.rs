@@ -294,4 +294,75 @@ mod tests {
         assert_eq!((changed.resume_after_ms(), changed.unattended_ms()), (45_000, Some(60_000)));
         assert_eq!(ProxyOptions { auto_stop_minutes: 0, ..options }.unattended_ms(), None, "0 keeps the session open");
     }
+
+    #[test]
+    fn talk_ai_direct_validators_check_lengths_characters_and_local_urls() {
+        let s128 = "a".repeat(128);
+        assert!(valid_model(""));
+        assert!(valid_model("models/gemini-2.5_flash.1"));
+        assert!(valid_model(&format!("models/{s128}")));
+        assert!(!valid_model("models/"));
+        assert!(!valid_model(&format!("models/{s128}a")));
+        assert!(!valid_model("bad space"));
+
+        let s64 = "z".repeat(64);
+        assert!(valid_voice(""));
+        assert!(valid_voice("Kore_1-2.3"));
+        assert!(valid_voice(&s64));
+        assert!(!valid_voice(&format!("{s64}z")));
+        assert!(!valid_voice("bad voice"));
+
+        let ok1000 = "あ".repeat(1000);
+        assert!(valid_instructions("line1\nline2"));
+        assert!(valid_instructions(&ok1000));
+        assert!(!valid_instructions(&format!("{ok1000}あ")));
+        assert!(!valid_instructions("a\rb"));
+        assert!(!valid_instructions("a\u{007f}b"));
+
+        let vrm1024 = format!("{}.vrm", "x".repeat(1020));
+        assert!(valid_avatar_model(""));
+        assert!(valid_avatar_model("a.vrm"));
+        assert!(valid_avatar_model("C:\\models\\Mio.VRM"));
+        assert!(valid_avatar_model(&vrm1024));
+        assert!(!valid_avatar_model(&format!("x{vrm1024}")));
+        assert!(!valid_avatar_model(".vrm"));
+        assert!(!valid_avatar_model("a.glb"));
+        assert!(!valid_avatar_model("//server/share/a.vrm"));
+        assert!(!valid_avatar_model("\\\\server\\share\\a.vrm"));
+        assert!(!valid_avatar_model("file:///a.vrm"));
+        assert!(!valid_avatar_model(" a.vrm"));
+        assert!(!valid_avatar_model("a\nb.vrm"));
+
+        assert!(valid_local_url("ws://127.0.0.1:8080/v1"));
+        assert!(valid_local_url("ws://localhost:8080/v1"));
+        assert!(valid_local_url("ws://studio.local:8080/v1"));
+        assert!(valid_local_url("wss://127.0.0.1:8443/v1"));
+        assert!(valid_local_url("wss://[::1]:8443/v1"));
+        assert!(!valid_local_url("wss://localhost:8443/v1"));
+        assert!(!valid_local_url("wss://8.8.8.8:8443/v1"));
+        assert!(!valid_local_url("ws://8.8.8.8:8080/v1"));
+        assert!(!valid_local_url("http://127.0.0.1:8080/v1"));
+        assert!(!valid_local_url("ws://127.0.0.1:8080/v1?foo=1"));
+        assert!(!valid_local_url("ws://127.0.0.1:8080/v1#frag"));
+        assert!(!valid_local_url("no-scheme"));
+    }
+
+    #[test]
+    fn proxy_options_preserve_current_drop_stale_keys_and_reject_unknown_booleans() {
+        assert!(valid_proxy_model(&"a".repeat(128)));
+        assert!(!valid_proxy_local_url("http://127.0.0.1:11434/v1?foo=1"));
+
+        let def = proxy_options_default();
+        let non_default = proxy_options(&json!({"resume_seconds": 5}), &def, false).unwrap();
+        let patched = proxy_options(&json!({"chatbox": true}), &non_default, false).unwrap();
+        assert_eq!(patched["resume_seconds"], 5);
+        assert_eq!(patched["chatbox"], true);
+
+        let dirty_current = json!({"resume_seconds": 5, "stale": 1});
+        let cleaned = proxy_options(&json!({}), &dirty_current, false).unwrap();
+        assert!(cleaned.get("stale").is_none());
+        assert_eq!(cleaned["resume_seconds"], 5);
+
+        assert_eq!(proxy_options(&json!({"unknown": true}), &def, false), None);
+    }
 }

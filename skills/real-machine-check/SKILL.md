@@ -20,8 +20,8 @@ Before you touch the real PC, always finish the three steps below.
 
 ## 2. Getting the installer, checking its hash and installing silently
 
-1. Download the installer of the release (`ASTAROT_setup.exe`) and `SHA256SUMS-windows` from GitHub Releases to a working folder.
-2. Compute the SHA-256 of the downloaded `ASTAROT_setup.exe`, and check that it matches its line in `SHA256SUMS-windows`. If it does not match, do not run the file. Stop at once and report it.
+1. Download the installer of the release (for example, `ASTAROT-0.11.0-windows-x64-setup.exe` for 0.11.0) and `SHA256SUMS-windows` from GitHub Releases to a working folder.
+2. Compute the SHA-256 of the downloaded installer, and check that it matches its line in `SHA256SUMS-windows`. If it does not match, do not run the file. Stop at once and report it.
 3. If ASTAROT is running, make sure it has exited. Then run the silent install (`/S`, plus options such as `/UPDATE` as needed when you check an update), and note the exit code of the process.
    - Treat exit code `0` as success.
    - Exit code `2` means that the guard against running twice stopped the installer because another installer was running at the same time. Find out what it conflicted with, then try again.
@@ -99,7 +99,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 ## Results of the check on a real Windows PC (ASTAROT <version>)
 
 - Date and time: YYYY-MM-DD HH:MM JST
-- Build: ASTAROT <version> (commit `<short SHA>`, `ASTAROT_setup.exe`)
+- Build: ASTAROT <version> (commit `<short SHA>`, `<installer file name>`)
 - Environment: Windows <OS name and build number> (leave out information that identifies a person)
 - Scope and handover: done in this session = <scope> / left to another session or a maintainer = <scope>
 

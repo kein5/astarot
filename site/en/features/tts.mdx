@@ -80,9 +80,9 @@ Japanese can also be read in the voices of a speech engine you install and run y
 4. When it says "Connected", choose a voice in "Voice". Your choice is saved at once.
 5. Turn on "Text to speech (TTS)" on the control panel.
 
-Only `http://` addresses that point to the PC running ASTAROT (`127.0.0.1`, `localhost` or `::1`), with no path or query string, can be used. The engine's default URL works unless you changed its port. Choosing another engine in Settings clears the voice saved there. If you add new voices inside an engine while it runs, press "Check again" to reload the voice list.
+You can use `http://` for your PC (`127.0.0.1`, `localhost` or `::1`) or another PC on your LAN, or `https://` for any host, with an optional base path and no query string. The engine's default URL works unless you changed its port. Choosing another engine in Settings clears the voice saved there. If you add new voices inside an engine while it runs, press "Check again" to reload the voice list.
 
-In 0.10.0, a saved workflow reads with the engine of its card: "TTS (external VOICEVOX)", "TTS (COEIROINK)", "TTS (AivisSpeech)" or "TTS (SHAREVOX)". Select the card in the graph, press "Check again" in the details panel on the right while the engine is running, and choose "Voice" for that card. If you leave it unset there, the card uses the voice you last chose for that engine in Settings ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)). "Engine URL" is still set under Settings → "Text to speech (TTS)" → "External servers and engines".
+From 0.10.0, a saved workflow reads with the engine of its card: "TTS (external VOICEVOX)", "TTS (COEIROINK)", "TTS (AivisSpeech)" or "TTS (SHAREVOX)". Select the card in the graph, press "Check again" in the details panel on the right while the engine is running, and choose "Voice" for that card. If you leave it unset there, the card uses the voice you last chose for that engine in Settings ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)). "Engine URL" is still set under Settings → "Text to speech (TTS)" → "External servers and engines".
 
 While an external engine is chosen, Japanese speech uses neither the speech.cpp server nor its model. Other languages are read by speech.cpp as before.
 
@@ -103,7 +103,6 @@ Download the desktop app from the [AivisSpeech website](https://aivis-project.co
 Start the AivisSpeech app, which starts the local engine on `http://127.0.0.1:10101` automatically. If you use `AivisSpeech-Engine` on its own, unpack the `.7z.001` archive with 7-Zip or another tool that opens `.7z`, then run `run.exe` on Windows or `run` on Linux.
 
 - On first launch, AivisSpeech and `AivisSpeech-Engine` automatically download default voice models and the models needed for reading (about 1.3 GB in total). This needs an internet connection, enough free disk space and at least 1.5 GB of free RAM. Until the download finishes, ASTAROT shows "Not connected". Wait until AivisSpeech finishes starting, then press "Check again".
-- In ASTAROT 0.10.0, choosing an AivisSpeech voice with a 10-digit style ID fails to save. AivisSpeech assigns style IDs up to 10 digits, including `1878365376` for the default voice Kohaku (コハク), so roughly half of AivisSpeech voices cannot be saved in 0.10.0. Choose a voice whose style ID has 9 digits or fewer in 0.10.0.
 - After adding a `.aivmx` voice model in AivisSpeech, press "Check again" in ASTAROT to show it in "Voice".
 - AivisSpeech Engine itself (LGPL-3.0) requires no credit. Each voice model (`.aivmx`) has its own license, such as [ACML](https://github.com/Aivis-Project/ACML), ACML-NC (non-commercial only), CC0 or custom terms. Check the model's license and prohibited uses before using it.
 
@@ -172,7 +171,7 @@ All can be assigned to [hotkeys](./quick-chat#hotkeys). After a restart, speech 
 
 ### Stop from the workflow editor
 
-When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. "Stop speech" is also in the menu of the tray icon. In later versions, the control panel has the same speaker button.
+When speech is playing or queued, "Stop speech" appears at the top of the settings window. In the workflow editor, the speaker button next to "Stop all" in the bottom bar mutes or unmutes audio. "Stop speech" is also in the menu of the tray icon, and the control panel has the same speaker button.
 
 ## Check that it works
 

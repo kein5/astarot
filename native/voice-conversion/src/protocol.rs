@@ -727,4 +727,50 @@ mod tests {
         stamped.remove("start_ns");
         assert_eq!(require_input(&stamped, &pcm, SESSION, 4, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_input_invalid");
     }
+
+    #[test]
+    fn top_level_keys_handles_strings_escapes_and_empty_key() {
+        let wire = |header: &str| {
+            let mut out = b"VVC1".to_vec();
+            out.extend((header.len() as u32).to_le_bytes());
+            out.extend(header.as_bytes());
+            out
+        };
+        let (h1, _) = read_packet(&mut &wire(r#"{"a":"\"x,y\"","pcm_bytes":0}"#)[..]).unwrap();
+        assert_eq!(h1.len(), 2);
+        let (h2, _) = read_packet(&mut &wire(r#"{"":1,"pcm_bytes":0}"#)[..]).unwrap();
+        assert_eq!(h2.len(), 2);
+        let (h3, _) = read_packet(&mut &wire(r#"{"note":"}","pcm_bytes":0}"#)[..]).unwrap();
+        assert_eq!(h3.len(), 2);
+    }
+
+    #[test]
+    fn require_fresh_rejects_zero_end_ns() {
+        assert_eq!(require_fresh(0, 100, MAX_AGE_NS).unwrap_err().code(), "vc_block_expired");
+    }
+
+    #[test]
+    fn invalid_failed_output_fails_output_invalid_even_when_source_is_expired() {
+        let block = Block::default();
+        let bytes = block.pcm_bytes();
+        let now = 10_000_000_000;
+        let source = with_pcm(input_info(SESSION, 1, now - block.ns() - MAX_AGE_NS - 10, block).unwrap(), bytes);
+        let invalid_failed = with_pcm(failed_info(SESSION, Code::VcCaptureOverrun).unwrap(), 2);
+        assert_eq!(
+            require_output(&invalid_failed, &[0, 0], &source, &vec![1u8; bytes], now, MAX_AGE_NS, block).unwrap_err().code(),
+            "vc_output_invalid"
+        );
+    }
+
+    #[test]
+    fn wire_builders_include_all_fixed_contract_keys() {
+        let block = Block::default();
+        let ri = ready_info(SESSION, "low", 10, block).unwrap();
+        assert_eq!((ri["type"].as_str(), ri["protocol"].as_u64(), ri["session"].as_str()), (Some("ready"), Some(1), Some(SESSION)));
+        assert_eq!((ri["engine"].as_str(), ri["rate"].as_u64(), ri["channels"].as_u64()), (Some("rvc"), Some(48000), Some(1)));
+        let ii = input_info(SESSION, 0, 1000, block).unwrap();
+        assert_eq!((ii["type"].as_str(), ii["rate"].as_u64(), ii["channels"].as_u64()), (Some("input"), Some(48000), Some(1)));
+        let fi = failed_info(SESSION, Code::VcGpuUnavailable).unwrap();
+        assert_eq!((fi["protocol"].as_u64(), fi["session"].as_str()), (Some(1), Some(SESSION)));
+    }
 }

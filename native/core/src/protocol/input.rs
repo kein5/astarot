@@ -37,6 +37,7 @@
 //! engine cannot be selected now.
 
 pub(crate) mod catalog;
+pub(crate) mod connections;
 pub(crate) mod settings_objects;
 pub(crate) mod talk_ai;
 
