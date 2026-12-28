@@ -326,38 +326,18 @@ fn answer(result: Result<astarot_ops::json::Json, Error>, other: &str) -> Reply 
     }
 }
 
-/// `_modelDownloadRequest`: exactly `{id, job_id}` (and `expected` to apply), both non-empty
-/// strings. An apply may also name `"source": "speaker"`: a recognition model for Listening alone
-/// (#1242).
-fn request(data: &Value, apply: bool) -> Option<(&str, &str)> {
-    let fields = data.as_object()?;
-    let required: &[&str] = if apply { &["id", "job_id", "expected"] } else { &["id", "job_id"] };
-    let listening = apply && listening_source(data)?;
-    let select = apply && data.get("select_if_empty") == Some(&Value::Bool(true));
-    if fields.len() != required.len() + usize::from(listening) + usize::from(select) || !required.iter().all(|k| fields.contains_key(*k)) {
-        return None;
-    }
-    let text = |key: &str| fields[key].as_str().filter(|s| !s.is_empty());
-    Some((text("id")?, text("job_id")?))
-}
-
-/// Whether an apply names Listening (`"source": "speaker"`); `None` for another source or value.
-fn listening_source(data: &Value) -> Option<bool> {
-    match data.get("source") {
-        None => Some(false),
-        Some(Value::String(source)) if source == "speaker" => Some(true),
-        Some(_) => None,
-    }
-}
-
 pub(crate) fn add(b: &mut Builder<'_>) {
+    use crate::protocol::input::downloads::{
+        ApplyModelDownloadRequest, ApplyUserModelRequest, CancelModelDownloadRequest, HardwareRefreshRequest, ModelCatalogRequest,
+        RegisterUserModelRequest, RemoveUserModelRequest, StartModelDownloadRequest,
+    };
     // The built-in CTranslate2 download and its reviews (`legacy_models`) are gone: the core
     // retired the download in 0.5.0, and the UI's half of it went with #1015.
     b.with("/get/data/model_download_catalog", OPEN, |core, _| ok(to_value(core.ops().downloads.catalog())));
     b.with("/get/data/model_download_hardware", OPEN, |core, _| ok(to_value(core.ops().hardware.state())));
-    b.with("/run/refresh_model_download_hardware", OPEN, |core, data| {
+    b.command("/run/refresh_model_download_hardware", OPEN, |core, request: Option<HardwareRefreshRequest>| {
         // The probe takes nothing from the UI: no binary, no options.
-        if !(data.is_null() || *data == json!({})) {
+        if request.is_none() {
             return failure(UiErrorCode::DownloadRequestInvalid.as_str());
         }
         match core.ops().hardware.refresh() {
@@ -366,11 +346,15 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         }
     });
     b.with("/get/data/model_download_state", OPEN, |core, _| ok(to_value(core.ops().downloads.state())));
-    b.with("/run/start_model_download", OPEN, |core, data| {
+    b.command("/run/start_model_download", OPEN, |core, request: Result<StartModelDownloadRequest, &'static str>| {
+        let request = match request {
+            Ok(request) => request,
+            Err(code) => return failure(code),
+        };
         // Translation has no path setting to apply. The model picker and the
         // control panel need the verified weight even if the review page closed.
         let owner = Arc::downgrade(core);
-        let result = core.ops().downloads.start_with(data, move |entry| {
+        let result = core.ops().downloads.start_with(&request.raw, move |entry| {
             if entry.target == catalog::TRANSLATION_TARGET && let Some(core) = owner.upgrade() {
                 core.translation_model_downloaded(&entry.id);
             }
@@ -379,23 +363,29 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     });
     // A model already on the PC (#1263): its files are checked, never downloaded, and no consent is
     // asked. The job then applies as a download's does.
-    b.with("/run/check_model_download", OPEN, |core, data| answer(core.ops().downloads.check(data), UiErrorCode::DownloadFailed.as_str()));
+    b.command("/run/check_model_download", OPEN, |core, request: Option<ModelCatalogRequest>| match request {
+        Some(request) => answer(core.ops().downloads.check(&request.raw), UiErrorCode::DownloadFailed.as_str()),
+        None => failure(UiErrorCode::DownloadRequestInvalid.as_str()),
+    });
     // The files of a model on the PC verified when the user asks (#517): the check above with
     // nothing applied after it, for bytes that changed while the size did not. The job ends
     // `verified`, or fails with `model_files_changed` and leaves the files for a download.
-    b.with("/run/verify_model_download", OPEN, |core, data| answer(core.ops().downloads.verify(data), UiErrorCode::DownloadFailed.as_str()));
-    b.with("/run/cancel_model_download", OPEN, |core, data| match request(data, false) {
-        Some((id, job_id)) => answer(core.ops().downloads.cancel(id, job_id), UiErrorCode::DownloadFailed.as_str()),
+    b.command("/run/verify_model_download", OPEN, |core, request: Option<ModelCatalogRequest>| match request {
+        Some(request) => answer(core.ops().downloads.verify(&request.raw), UiErrorCode::DownloadFailed.as_str()),
         None => failure(UiErrorCode::DownloadRequestInvalid.as_str()),
     });
-    b.with("/run/apply_model_download", OPEN, |core, data| {
-        let Some((id, job_id)) = request(data, true) else { return failure(UiErrorCode::DownloadRequestInvalid.as_str()) };
-        let expected = &data["expected"];
-        let listening = listening_source(data) == Some(true);
+    b.command("/run/cancel_model_download", OPEN, |core, request: Option<CancelModelDownloadRequest>| match request {
+        Some(CancelModelDownloadRequest { id, job_id }) => answer(core.ops().downloads.cancel(&id, &job_id), UiErrorCode::DownloadFailed.as_str()),
+        None => failure(UiErrorCode::DownloadRequestInvalid.as_str()),
+    });
+    b.command("/run/apply_model_download", OPEN, |core, request: Option<ApplyModelDownloadRequest>| {
+        let Some(ApplyModelDownloadRequest { id, job_id, expected, listening, select_if_empty }) = request else {
+            return failure(UiErrorCode::DownloadRequestInvalid.as_str());
+        };
         let mut select = false;
-        let result = core.ops().downloads.apply(id, job_id, |entry, paths| {
-            select = data["select_if_empty"] == true && matches!(entry.target.as_str(), "asr" | "vad");
-            core.apply_model_paths(&entry.target, &entry.id, paths, expected, listening)
+        let result = core.ops().downloads.apply(&id, &job_id, |entry, paths| {
+            select = select_if_empty && matches!(entry.target.as_str(), "asr" | "vad");
+            core.apply_model_paths(&entry.target, &entry.id, paths, &expected, listening)
         });
         if let Ok(state) = &result
             && select && !core.select_local_engine_if_empty()
@@ -411,20 +401,28 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // Models the user registers under a name (#403). The routes carry "user_model" so the
     // process log masks their names and paths (`log::SENSITIVE_ENDPOINT_MARKERS`).
     b.with("/get/data/user_models", OPEN, |core, _| ok(core.ops().user_models.state()));
-    b.with("/run/register_user_model", OPEN, |core, data| match core.ops().user_models.register(data) {
-        Ok(state) => ok(state),
-        Err(error) => failure(error.code().unwrap_or(UiErrorCode::UserModelsWriteFailed.as_str())),
+    b.command("/run/register_user_model", OPEN, |core, request: Result<RegisterUserModelRequest, &'static str>| {
+        let request = match request {
+            Ok(request) => request,
+            Err(code) => return failure(code),
+        };
+        match core.ops().user_models.register(&request.raw) {
+            Ok(state) => ok(state),
+            Err(error) => failure(error.code().unwrap_or(UiErrorCode::UserModelsWriteFailed.as_str())),
+        }
     });
-    b.with("/run/remove_user_model", OPEN, |core, data| match core.ops().user_models.remove(data) {
-        Ok(state) => ok(state),
-        Err(error) => failure(error.code().unwrap_or(UiErrorCode::UserModelsWriteFailed.as_str())),
+    b.command("/run/remove_user_model", OPEN, |core, request: Option<RemoveUserModelRequest>| {
+        let Some(request) = request else { return failure(UiErrorCode::UserModelInvalid.as_str()) };
+        match core.ops().user_models.remove(&request.raw) {
+            Ok(state) => ok(state),
+            Err(error) => failure(error.code().unwrap_or(UiErrorCode::UserModelsWriteFailed.as_str())),
+        }
     });
-    b.with("/run/apply_user_model", OPEN, |core, data| {
+    b.command("/run/apply_user_model", OPEN, |core, request: Option<ApplyUserModelRequest>| {
         // `{id, expected}`: switches the registered model's target as `applyModelDownload` does.
-        let id = data.as_object().filter(|o| o.len() == 2 && o.contains_key("expected")).and_then(|o| o.get("id")).and_then(Value::as_str).filter(|s| !s.is_empty());
-        let Some(id) = id else { return failure(UiErrorCode::UserModelInvalid.as_str()) };
+        let Some(ApplyUserModelRequest { id, expected }) = request else { return failure(UiErrorCode::UserModelInvalid.as_str()) };
         let ops = core.ops();
-        let result = ops.user_models.usable(id).and_then(|(target, paths)| core.apply_model_paths(&target, id, &paths, &data["expected"], false));
+        let result = ops.user_models.usable(&id).and_then(|(target, paths)| core.apply_model_paths(&target, &id, &paths, &expected, false));
         match result {
             Ok(()) => ok(ops.user_models.state()),
             Err(Error::Code(code)) => failure(code),
