@@ -1,4 +1,6 @@
 //! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-1`).
+mod mcp;
+
 use astarot_core::controller::live::{LiveFeature, LiveRequest, transport::LiveClient};
 use astarot_core::controller::messages::plan::graph::{
     self, GraphOp, Library, PlanError, Request, Response, Summary,
@@ -1024,6 +1026,10 @@ fn run_live(
     };
 
     let cmd = match words.as_slice() {
+        ["live", "mcp"] if !json_mode => {
+            check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
+            return mcp::serve(directory).map_err(Error::from);
+        }
         ["live", "status"] => {
             check_unused(false, false, false, false, false, false, false, false, false, false, false, false)?;
             LiveCommandKind::Status
