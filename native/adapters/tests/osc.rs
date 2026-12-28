@@ -917,20 +917,29 @@ impl LoopbackPeer {
                         let mut heard = heard.lock().unwrap();
                         for record in &message.answers {
                             if let mdns::RData::Ptr(instance) = &record.data {
-                                let port =
-                                    message.answers.iter().chain(&message.additionals).find_map(|r| match &r.data {
-                                        mdns::RData::Srv { port, .. } if r.name.eq_ignore_ascii_case(instance) => {
-                                            Some(*port)
-                                        }
-                                        _ => None,
-                                    });
+                                // Match vrc-oscquery-lib's MeaModDiscovery (0.0.6, before PR #59):
+                                // SRV and A records must appear in `additionals`, not only `answers`.
+                                let srv = message.additionals.iter().find_map(|r| match &r.data {
+                                    mdns::RData::Srv { port, target, .. } if r.name.eq_ignore_ascii_case(instance) => {
+                                        Some((*port, target, r.ttl))
+                                    }
+                                    _ => None,
+                                });
+                                let Some((port, target, srv_ttl)) = srv else { continue };
+                                let has_address = message.additionals.iter().any(|r| {
+                                    r.name.eq_ignore_ascii_case(target)
+                                        && matches!(r.data, mdns::RData::A(Ipv4Addr::LOCALHOST))
+                                });
+                                if !has_address {
+                                    continue;
+                                }
                                 let before = heard.get(instance).copied();
                                 heard.insert(
                                     instance.clone(),
                                     Heard {
-                                        ttl: record.ttl,
+                                        ttl: srv_ttl.min(record.ttl),
                                         count: before.map_or(0, |h| h.count) + 1,
-                                        port: port.or(before.and_then(|h| h.port)),
+                                        port: Some(port),
                                         first: before.map_or_else(Instant::now, |h| h.first),
                                     },
                                 );
