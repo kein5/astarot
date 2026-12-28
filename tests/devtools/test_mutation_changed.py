@@ -15,7 +15,7 @@ class MutationChangedTests(unittest.TestCase):
     def test_a_rust_crate_counts_when_its_sources_changed(self):
         changed = ["native/ops/src/downloads/catalog.rs", "native/ops/tests/downloads.rs", "native/core/src/config/voice_settings.rs",
                    "native/core/Cargo.toml", "unrelated/src/lib.rs"]
-        self.assertEqual(subject.rust_crates(changed), ["native/ops", "native/core"])
+        self.assertEqual(subject.rust_crates(changed), ["native/core", "native/ops"])
 
     def test_the_core_runs_in_place_with_its_unit_tests_and_the_others_in_parallel(self):
         diff = Path("change.diff")
