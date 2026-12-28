@@ -472,6 +472,7 @@ mod tests {
                     seen.lock().unwrap().push(endpoint.to_owned());
                 }
             })),
+            ui_line: None,
             exit: None,
         };
         let link = CoreLink::start(options, hooks);
