@@ -142,6 +142,12 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.glossary",
     "core.rvc",
     "core.talk_ai",
+    TEXT_REPLACE_KIND,
+    TEXT_TEMPLATE_KIND,
+    TEXT_SPLIT_KIND,
+    AUDIO_GAIN_KIND,
+    AUDIO_DELAY_KIND,
+    AUDIO_MIXER_KIND,
     // Speech (TTS)
     "core.tts.speechcpp",
     "core.tts.irodori_cpu",
@@ -157,7 +163,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.output",
     "core.speaker_output",
     "core.file.srt",
-    // Control & Utilities
+    // Triggers & Control
     TRIGGER_HOTKEY_KIND,
     TRIGGER_INTERVAL_KIND,
     TRIGGER_AUDIO_LEVEL_KIND,
@@ -169,13 +175,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     SWITCH_KIND,
     LANGUAGE_DETECT_KIND,
     RANDOM_CHOICE_KIND,
-    TEXT_REPLACE_KIND,
-    TEXT_TEMPLATE_KIND,
-    TEXT_SPLIT_KIND,
     CAPTION_DELAY_KIND,
-    AUDIO_GAIN_KIND,
-    AUDIO_DELAY_KIND,
-    AUDIO_MIXER_KIND,
     // Extension
     "core.avatar_link",
     "core.plugin",
@@ -216,7 +216,13 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | "core.translate"
         | "core.glossary"
         | "core.rvc"
-        | "core.talk_ai" => NodeCategory::RecognizeTransform,
+        | "core.talk_ai"
+        | TEXT_REPLACE_KIND
+        | TEXT_TEMPLATE_KIND
+        | TEXT_SPLIT_KIND
+        | AUDIO_GAIN_KIND
+        | AUDIO_DELAY_KIND
+        | AUDIO_MIXER_KIND => NodeCategory::RecognizeTransform,
         runtimes::SPEECH => NodeCategory::Speech,
         "core.caption"
         | "core.chatbox"
@@ -232,19 +238,13 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | TRIGGER_AUDIO_LEVEL_KIND
         | RATE_LIMIT_KIND
         | DEBOUNCE_KIND
-        | TEXT_REPLACE_KIND
-        | TEXT_TEMPLATE_KIND
-        | TEXT_SPLIT_KIND
         | SLEEP_KIND
         | COUNTER_KIND
         | TOGGLE_GATE_KIND
         | SWITCH_KIND
         | LANGUAGE_DETECT_KIND
         | RANDOM_CHOICE_KIND
-        | CAPTION_DELAY_KIND
-        | AUDIO_GAIN_KIND
-        | AUDIO_DELAY_KIND
-        | AUDIO_MIXER_KIND => NodeCategory::Utility,
+        | CAPTION_DELAY_KIND => NodeCategory::Utility,
         _ => NodeCategory::Extension,
     }
 }

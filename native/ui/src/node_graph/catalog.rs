@@ -2797,11 +2797,23 @@ mod tests {
         for kind in ["core.mic", "core.speaker", "core.chat", "core.ocr", "core.phrase_source", "core.screen_region"] {
             assert_eq!(category_for_kind(kind), NodeCategory::Input, "{kind}");
         }
-        // Recognition & Transform stays focused on core AI / media transforms.
-        for kind in ["core.asr.speechcpp", "core.translate", "core.glossary", "core.rvc", "core.talk_ai"] {
+        // Recognition & Transform keeps core AI transforms plus text shaping and audio DSP nodes (Option B).
+        for kind in [
+            "core.asr.speechcpp",
+            "core.translate",
+            "core.glossary",
+            "core.rvc",
+            "core.talk_ai",
+            "core.text_replace",
+            "core.text_template",
+            "core.text_split",
+            "core.audio_gain",
+            "core.audio_delay",
+            "core.audio_mixer",
+        ] {
             assert_eq!(category_for_kind(kind), NodeCategory::RecognizeTransform, "{kind}");
         }
-        // All 18 triggers, flow control, text shaping, timing, and audio utility nodes live in Utility.
+        // Triggers, flow control, and caption timing control live in the 6th category (Triggers & Control).
         for kind in [
             "core.trigger.hotkey",
             "core.trigger.interval",
@@ -2814,13 +2826,7 @@ mod tests {
             "core.switch",
             "core.language_detect",
             "core.random_choice",
-            "core.text_replace",
-            "core.text_template",
-            "core.text_split",
             "core.caption_delay",
-            "core.audio_gain",
-            "core.audio_delay",
-            "core.audio_mixer",
         ] {
             assert_eq!(category_for_kind(kind), NodeCategory::Utility, "{kind}");
         }
@@ -2828,8 +2834,8 @@ mod tests {
         for kind in ["core.avatar_link", "core.plugin"] {
             assert_eq!(category_for_kind(kind), NodeCategory::Extension, "{kind}");
         }
-        // Searching by the 6th category label in both languages finds utility nodes.
-        for (lang, query) in [("ja", "ユーティリティ"), ("en", "Utilities")] {
+        // Searching by the 6th category label in both languages finds trigger & control nodes.
+        for (lang, query) in [("ja", "トリガと制御"), ("en", "Triggers & Control")] {
             let _guard = astarot_i18n::testing::use_language(lang);
             let mut dialog = AddNodeDialog::default();
             dialog.open(AddDialogMode::Palette);
@@ -2838,6 +2844,8 @@ mod tests {
             assert!(kinds.contains(&"core.trigger.hotkey"), "{lang}: missing hotkey trigger");
             assert!(kinds.contains(&"core.rate_limit"), "{lang}: missing rate_limit");
             assert!(kinds.contains(&"core.caption_delay"), "{lang}: missing caption_delay");
+            assert!(!kinds.contains(&"core.text_replace"), "{lang}: text_replace belongs in RecognizeTransform");
+            assert!(!kinds.contains(&"core.audio_gain"), "{lang}: audio_gain belongs in RecognizeTransform");
             assert!(!kinds.contains(&"core.mic"), "{lang}: unexpected input node");
         }
     }
