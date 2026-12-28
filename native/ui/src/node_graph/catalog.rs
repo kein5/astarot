@@ -133,7 +133,19 @@ pub(super) fn multi_input_rule(kind: &str) -> Option<astarot_i18n::Key> {
         SPEECH => Some(ng::multi_input::RULE_TTS_PRIORITY),
         "core.chatbox" => Some(ng::multi_input::RULE_CHATBOX_ORDER),
         "core.caption" => Some(ng::multi_input::RULE_CAPTION_APPEND),
-        "core.translate" | "core.glossary" => Some(ng::multi_input::RULE_INDEPENDENT),
+        "core.translate"
+        | "core.glossary"
+        | "core.rate_limit"
+        | "core.debounce"
+        | "core.text_replace"
+        | "core.text_template"
+        | "core.text_split"
+        | "core.sleep"
+        | "core.counter"
+        | "core.toggle_gate"
+        | "core.switch"
+        | "core.language_detect"
+        | "core.random_choice" => Some(ng::multi_input::RULE_INDEPENDENT),
         _ => None,
     }
 }
@@ -150,6 +162,18 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         _ if runtimes::is_recognition(kind) => CardIconGlyph::Asr,
         "core.translate" => CardIconGlyph::Translate,
         "core.glossary" => CardIconGlyph::Glossary,
+        "core.rate_limit" => CardIconGlyph::RateLimit,
+        "core.debounce" => CardIconGlyph::Debounce,
+        "core.text_replace" => CardIconGlyph::TextReplace,
+        "core.text_template" => CardIconGlyph::TextTemplate,
+        "core.text_split" => CardIconGlyph::TextSplit,
+        "core.phrase_source" => CardIconGlyph::PhraseSource,
+        "core.sleep" => CardIconGlyph::Sleep,
+        "core.counter" => CardIconGlyph::Counter,
+        "core.toggle_gate" => CardIconGlyph::ToggleGate,
+        "core.switch" => CardIconGlyph::Switch,
+        "core.language_detect" => CardIconGlyph::LanguageDetect,
+        "core.random_choice" => CardIconGlyph::RandomChoice,
         "core.rvc" => CardIconGlyph::VoiceChanger,
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
@@ -171,7 +195,23 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let glyph = kind_glyph(kind);
     let color = match glyph {
         CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
-        CardIconGlyph::Trimasel | CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
+        CardIconGlyph::Trimasel
+        | CardIconGlyph::TextInput
+        | CardIconGlyph::Ocr
+        | CardIconGlyph::Translate
+        | CardIconGlyph::RateLimit
+        | CardIconGlyph::Debounce
+        | CardIconGlyph::TextReplace
+        | CardIconGlyph::TextTemplate
+        | CardIconGlyph::TextSplit
+        | CardIconGlyph::PhraseSource
+        | CardIconGlyph::Sleep
+        | CardIconGlyph::Counter
+        | CardIconGlyph::ToggleGate
+        | CardIconGlyph::Switch
+        | CardIconGlyph::LanguageDetect
+        | CardIconGlyph::RandomChoice
+        | CardIconGlyph::File => PORT_TEXT_COLOR,
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
@@ -244,6 +284,18 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.asr" => ng::stage2::KIND_ASR_SHORT.to_string(),
         "core.translate" => ng::node_kind::TRANSLATE.to_string(),
         "core.glossary" => ng::stage2::KIND_GLOSSARY.to_string(),
+        "core.rate_limit" => ng::stage2::KIND_RATE_LIMIT.to_string(),
+        "core.debounce" => ng::stage2::KIND_DEBOUNCE.to_string(),
+        "core.text_replace" => ng::stage2::KIND_TEXT_REPLACE.to_string(),
+        "core.text_template" => ng::stage2::KIND_TEXT_TEMPLATE.to_string(),
+        "core.text_split" => ng::stage2::KIND_TEXT_SPLIT.to_string(),
+        "core.phrase_source" => ng::stage2::KIND_PHRASE_SOURCE.to_string(),
+        "core.sleep" => ng::stage2::KIND_SLEEP.to_string(),
+        "core.counter" => ng::stage2::KIND_COUNTER.to_string(),
+        "core.toggle_gate" => ng::stage2::KIND_TOGGLE_GATE.to_string(),
+        "core.switch" => ng::stage2::KIND_SWITCH.to_string(),
+        "core.language_detect" => ng::stage2::KIND_LANGUAGE_DETECT.to_string(),
+        "core.random_choice" => ng::stage2::KIND_RANDOM_CHOICE.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
@@ -285,6 +337,18 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.asr" => short::ASR,
         "core.translate" => short::TRANSLATE,
         "core.glossary" => short::GLOSSARY,
+        "core.rate_limit" => short::RATE_LIMIT,
+        "core.debounce" => short::DEBOUNCE,
+        "core.text_replace" => short::TEXT_REPLACE,
+        "core.text_template" => short::TEXT_TEMPLATE,
+        "core.text_split" => short::TEXT_SPLIT,
+        "core.phrase_source" => short::PHRASE_SOURCE,
+        "core.sleep" => short::SLEEP,
+        "core.counter" => short::COUNTER,
+        "core.toggle_gate" => short::TOGGLE_GATE,
+        "core.switch" => short::SWITCH,
+        "core.language_detect" => short::LANGUAGE_DETECT,
+        "core.random_choice" => short::RANDOM_CHOICE,
         "core.rvc" => short::RVC,
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
@@ -315,6 +379,18 @@ pub fn kind_description(kind: &str) -> String {
         "core.asr" => ng::stage2::DESC_ASR.to_string(),
         "core.translate" => ng::stage2::DESC_TRANSLATE.to_string(),
         "core.glossary" => ng::stage2::DESC_GLOSSARY.to_string(),
+        "core.rate_limit" => ng::stage2::DESC_RATE_LIMIT.to_string(),
+        "core.debounce" => ng::stage2::DESC_DEBOUNCE.to_string(),
+        "core.text_replace" => ng::stage2::DESC_TEXT_REPLACE.to_string(),
+        "core.text_template" => ng::stage2::DESC_TEXT_TEMPLATE.to_string(),
+        "core.text_split" => ng::stage2::DESC_TEXT_SPLIT.to_string(),
+        "core.phrase_source" => ng::stage2::DESC_PHRASE_SOURCE.to_string(),
+        "core.sleep" => ng::stage2::DESC_SLEEP.to_string(),
+        "core.counter" => ng::stage2::DESC_COUNTER.to_string(),
+        "core.toggle_gate" => ng::stage2::DESC_TOGGLE_GATE.to_string(),
+        "core.switch" => ng::stage2::DESC_SWITCH.to_string(),
+        "core.language_detect" => ng::stage2::DESC_LANGUAGE_DETECT.to_string(),
+        "core.random_choice" => ng::stage2::DESC_RANDOM_CHOICE.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
@@ -349,6 +425,8 @@ pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_ki
     match (kind, dir, port_id) {
         ("core.caption", PortDirection::In, "text") => ng::PORT_TEXT_ORIGINAL,
         ("core.caption", PortDirection::In, "translated") => ng::PORT_TEXT_TRANSLATED,
+        ("core.switch", PortDirection::Out, "match") => ng::settings::PORT_TEXT_MATCH,
+        ("core.switch", PortDirection::Out, "else") => ng::settings::PORT_TEXT_ELSE,
         _ => super::search::port_label(port_kind),
     }
     .to_string()
@@ -537,6 +615,82 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             };
             let dev = format_compute_device(&cfg.rvc_device);
             tr!(ng::stage2::SUMMARY_RVC_PITCH, pitch = pitch, device = dev).to_string()
+        }
+        "core.rate_limit" => {
+            let secs = node.rate_limit_interval_ms() as f64 / 1000.0;
+            let overflow = if node.rate_limit_overflow() == "queue" {
+                ng::settings::RATE_LIMIT_QUEUE.to_string()
+            } else {
+                ng::settings::RATE_LIMIT_DROP.to_string()
+            };
+            format!("{secs:.1}s ・ {overflow}")
+        }
+        "core.debounce" => {
+            let secs = node.debounce_window_ms() as f64 / 1000.0;
+            let mode = if node.debounce_mode() == "any" {
+                ng::settings::DEBOUNCE_ANY.to_string()
+            } else {
+                ng::settings::DEBOUNCE_DUPLICATE.to_string()
+            };
+            format!("{secs:.1}s ・ {mode}")
+        }
+        "core.text_replace" => {
+            let max_chars = node.text_max_chars();
+            if max_chars > 0 {
+                format!("≤{max_chars}")
+            } else {
+                ng::stage2::KIND_TEXT_REPLACE.to_string()
+            }
+        }
+        "core.text_template" => node.text_template().to_owned(),
+        "core.text_split" => {
+            let max_chars = node.split_max_chars();
+            let interval_ms = node.split_interval_ms();
+            if interval_ms > 0 {
+                format!("{max_chars} ・ {:.1}s", interval_ms as f64 / 1000.0)
+            } else {
+                format!("{max_chars}")
+            }
+        }
+        "core.phrase_source" => {
+            let phrase = node.phrase_text().trim();
+            if phrase.is_empty() {
+                ng::stage2::KIND_PHRASE_SOURCE.to_string()
+            } else {
+                phrase.to_owned()
+            }
+        }
+        "core.sleep" => format!("{:.1}s", node.sleep_delay_ms() as f64 / 1000.0),
+        "core.counter" => format!("1/{}", node.counter_every()),
+        "core.toggle_gate" => {
+            if node.gate_open() {
+                ng::settings::GATE_OPEN_STATE.to_string()
+            } else {
+                ng::settings::GATE_CLOSED_STATE.to_string()
+            }
+        }
+        "core.switch" => {
+            let by = match node.switch_match_by() {
+                "language" => ng::settings::SWITCH_BY_LANGUAGE.to_string(),
+                "speaker" => ng::settings::SWITCH_BY_SPEAKER.to_string(),
+                _ => ng::settings::SWITCH_BY_KEYWORD.to_string(),
+            };
+            let pat = node.switch_pattern().trim();
+            if pat.is_empty() { by } else { format!("{by} ・ {pat}") }
+        }
+        "core.language_detect" => ng::stage2::KIND_LANGUAGE_DETECT.to_string(),
+        "core.random_choice" => {
+            let count = node
+                .random_candidates()
+                .split(['\n', '|'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .count();
+            if count > 0 {
+                format!("{count}")
+            } else {
+                ng::stage2::KIND_RANDOM_CHOICE.to_string()
+            }
         }
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
@@ -2534,5 +2688,30 @@ mod tests {
         assert_eq!(ids, vec!["esrc".to_owned()]);
 
         let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn rate_limit_and_debounce_appear_in_catalog_with_summaries_and_settings() {
+        let mut dialog = AddNodeDialog::default();
+        dialog.open(AddDialogMode::Palette);
+        let kinds = dialog.filtered_kinds();
+        assert!(kinds.contains(&"core.rate_limit"));
+        assert!(kinds.contains(&"core.debounce"));
+        assert_eq!(category_for_kind("core.rate_limit"), NodeCategory::RecognizeTransform);
+        assert_eq!(category_for_kind("core.debounce"), NodeCategory::RecognizeTransform);
+        assert!(!display_kind_name("core.rate_limit").is_empty());
+        assert!(!display_kind_name("core.debounce").is_empty());
+        assert!(!kind_description("core.rate_limit").is_empty());
+        assert!(!kind_description("core.debounce").is_empty());
+
+        let (_dir, config) = crate::model_downloads::choices::tests::memory_config();
+        let mut project = Project::from_config(&config);
+        let rl_id = project.graph.add_node("core.rate_limit", [0, 0]).unwrap();
+        let db_id = project.graph.add_node("core.debounce", [100, 0]).unwrap();
+        let rl_node = project.graph.nodes.iter().find(|n| n.id == rl_id).unwrap();
+        let db_node = project.graph.nodes.iter().find(|n| n.id == db_id).unwrap();
+        let cfg = NodeConfigSummary::default();
+        assert!(real_status_summary(rl_node, &project, &cfg).contains("1.5s"));
+        assert!(real_status_summary(db_node, &project, &cfg).contains("2.0s"));
     }
 }

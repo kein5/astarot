@@ -12,6 +12,18 @@ pub enum CardIconGlyph {
     Asr,
     Translate,
     Glossary,
+    RateLimit,
+    Debounce,
+    TextReplace,
+    TextTemplate,
+    TextSplit,
+    PhraseSource,
+    Sleep,
+    Counter,
+    ToggleGate,
+    Switch,
+    LanguageDetect,
+    RandomChoice,
     VoiceChanger,
     TalkAi,
     Speech,
@@ -177,6 +189,148 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .line_to(cx + 7.5, cy + 5.5)
                 .cubic_to(cx + 5.0, cy + 4.5, cx + 2.0, cy + 5.0, cx, cy + 6.5);
             p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::RateLimit => {
+            // Hourglass throttle symbol.
+            path.move_to(cx - 5.5, cy - 7.0)
+                .line_to(cx + 5.5, cy - 7.0)
+                .move_to(cx - 5.5, cy + 7.0)
+                .line_to(cx + 5.5, cy + 7.0)
+                .move_to(cx - 4.5, cy - 7.0)
+                .line_to(cx + 4.5, cy + 7.0)
+                .move_to(cx + 4.5, cy - 7.0)
+                .line_to(cx - 4.5, cy + 7.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::Debounce => {
+            // Filter funnel narrowing repeated pulses into a single output stem.
+            path.move_to(cx - 6.5, cy - 6.5)
+                .line_to(cx + 6.5, cy - 6.5)
+                .line_to(cx + 1.5, cy + 0.5)
+                .line_to(cx + 1.5, cy + 7.0)
+                .line_to(cx - 1.5, cy + 5.0)
+                .line_to(cx - 1.5, cy + 0.5)
+                .close();
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TextReplace => {
+            // Two opposite replacement arrows.
+            path.move_to(cx - 6.5, cy - 3.0)
+                .line_to(cx + 6.5, cy - 3.0)
+                .line_to(cx + 3.5, cy - 6.0)
+                .move_to(cx + 6.5, cy + 3.0)
+                .line_to(cx - 6.5, cy + 3.0)
+                .line_to(cx - 3.5, cy + 6.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TextTemplate => {
+            // Curly braces `{}` for template placeholders.
+            path.move_to(cx - 2.5, cy - 6.5)
+                .line_to(cx - 5.0, cy - 6.5)
+                .line_to(cx - 5.0, cy - 1.5)
+                .line_to(cx - 7.0, cy)
+                .line_to(cx - 5.0, cy + 1.5)
+                .line_to(cx - 5.0, cy + 6.5)
+                .line_to(cx - 2.5, cy + 6.5)
+                .move_to(cx + 2.5, cy - 6.5)
+                .line_to(cx + 5.0, cy - 6.5)
+                .line_to(cx + 5.0, cy - 1.5)
+                .line_to(cx + 7.0, cy)
+                .line_to(cx + 5.0, cy + 1.5)
+                .line_to(cx + 5.0, cy + 6.5)
+                .line_to(cx + 2.5, cy + 6.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TextSplit => {
+            // Split line into two stacked segments with a dashed divider.
+            path.move_to(cx - 6.5, cy - 5.0)
+                .line_to(cx + 6.5, cy - 5.0)
+                .move_to(cx - 7.0, cy)
+                .line_to(cx - 2.0, cy)
+                .move_to(cx + 2.0, cy)
+                .line_to(cx + 7.0, cy)
+                .move_to(cx - 6.5, cy + 5.0)
+                .line_to(cx + 4.0, cy + 5.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::PhraseSource => {
+            // Quote card emitting a preset line.
+            path.move_to(cx - 6.5, cy - 5.5)
+                .line_to(cx + 6.5, cy - 5.5)
+                .line_to(cx + 6.5, cy + 4.5)
+                .line_to(cx - 6.5, cy + 4.5)
+                .close()
+                .move_to(cx - 3.5, cy - 1.5)
+                .line_to(cx + 3.5, cy - 1.5)
+                .move_to(cx - 3.5, cy + 1.5)
+                .line_to(cx + 1.5, cy + 1.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::Sleep => {
+            // Clock face with hands.
+            path.move_to(cx, cy - 7.0)
+                .cubic_to(cx + 9.0, cy - 7.0, cx + 9.0, cy + 7.0, cx, cy + 7.0)
+                .cubic_to(cx - 9.0, cy + 7.0, cx - 9.0, cy - 7.0, cx, cy - 7.0)
+                .move_to(cx, cy - 4.0)
+                .line_to(cx, cy)
+                .line_to(cx + 3.5, cy + 2.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::Counter => {
+            // Hash / tally grid `#`.
+            path.move_to(cx - 2.5, cy - 6.5)
+                .line_to(cx - 4.0, cy + 6.5)
+                .move_to(cx + 4.0, cy - 6.5)
+                .line_to(cx + 2.5, cy + 6.5)
+                .move_to(cx - 6.5, cy - 2.2)
+                .line_to(cx + 6.5, cy - 2.2)
+                .move_to(cx - 6.5, cy + 2.2)
+                .line_to(cx + 6.5, cy + 2.2);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::ToggleGate => {
+            // Gate posts with hinged bar.
+            path.move_to(cx - 6.0, cy - 6.5)
+                .line_to(cx - 6.0, cy + 6.5)
+                .move_to(cx + 6.0, cy - 6.5)
+                .line_to(cx + 6.0, cy + 6.5)
+                .move_to(cx - 6.0, cy)
+                .line_to(cx + 4.5, cy - 4.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::Switch => {
+            // Forking branch path splitting to two outputs.
+            path.move_to(cx - 7.0, cy)
+                .line_to(cx - 1.5, cy)
+                .line_to(cx + 6.0, cy - 5.0)
+                .move_to(cx - 1.5, cy)
+                .line_to(cx + 6.0, cy + 5.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::LanguageDetect => {
+            // Globe outline with meridian and equator.
+            path.move_to(cx, cy - 7.0)
+                .cubic_to(cx + 9.0, cy - 7.0, cx + 9.0, cy + 7.0, cx, cy + 7.0)
+                .cubic_to(cx - 9.0, cy + 7.0, cx - 9.0, cy - 7.0, cx, cy - 7.0)
+                .move_to(cx - 6.8, cy)
+                .line_to(cx + 6.8, cy)
+                .move_to(cx, cy - 7.0)
+                .cubic_to(cx + 3.5, cy - 3.0, cx + 3.5, cy + 3.0, cx, cy + 7.0)
+                .move_to(cx, cy - 7.0)
+                .cubic_to(cx - 3.5, cy - 3.0, cx - 3.5, cy + 3.0, cx, cy + 7.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::RandomChoice => {
+            // Die square with three diagonal pips.
+            path.move_to(cx - 6.0, cy - 6.0)
+                .line_to(cx + 6.0, cy - 6.0)
+                .line_to(cx + 6.0, cy + 6.0)
+                .line_to(cx - 6.0, cy + 6.0)
+                .close();
+            p.stroke_path(&path.path, stroke, color);
+            for (dx, dy) in [(-3.0, -3.0), (0.0, 0.0), (3.0, 3.0)] {
+                p.rounded(place(Rect::new(cx + dx - 1.1, cy + dy - 1.1, 2.2, 2.2)), 1.1 * zoom, color);
+            }
         }
         CardIconGlyph::VoiceChanger => {
             // Three audio mixer sliders.

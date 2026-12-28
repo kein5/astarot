@@ -209,6 +209,123 @@ fn multi_input_single_edge_removal_preserves_siblings_coords_and_settings() {
 }
 
 #[test]
+fn rate_limit_and_debounce_nodes_can_be_added_configured_and_exported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "FlowControl"], 0);
+
+    let rl = run(
+        d,
+        &["graph", "add", "1", "core.rate_limit", "--xy", "420,120"],
+        0,
+    );
+    let rl_id = rl["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &rl_id, "intervalMs=2500"], 0);
+    run(d, &["graph", "node", "set", "1", &rl_id, "overflow=queue"], 0);
+
+    let db = run(
+        d,
+        &["graph", "add", "1", "core.debounce", "--xy", "640,120"],
+        0,
+    );
+    let db_id = db["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &db_id, "windowMs=3000"], 0);
+    run(d, &["graph", "node", "set", "1", &db_id, "mode=any"], 0);
+
+    run(d, &["graph", "connect", "1", "in.chat:text", &format!("{rl_id}:text")], 0);
+    run(d, &["graph", "connect", "1", &format!("{rl_id}:text"), &format!("{db_id}:text")], 0);
+
+    let doc = run(d, &["graph", "json", "1"], 0);
+    let rl_node = doc["nodes"].as_array().unwrap().iter().find(|n| n["id"] == rl_id).unwrap();
+    assert_eq!(rl_node["settings"]["intervalMs"], 2500);
+    assert_eq!(rl_node["settings"]["overflow"], "queue");
+    let db_node = doc["nodes"].as_array().unwrap().iter().find(|n| n["id"] == db_id).unwrap();
+    assert_eq!(db_node["settings"]["windowMs"], 3000);
+    assert_eq!(db_node["settings"]["mode"], "any");
+
+    let preset = d.join("flow-control.json");
+    let path = preset.to_str().unwrap();
+    run(d, &["plan", "save", "1", "--preset", path], 0);
+    run(d, &["plan", "validate", path], 0);
+    let imported = run(d, &["plan", "apply", "--preset", path, "--name", "FlowCopy"], 0);
+    let imported_rl = imported["nodes"].as_array().unwrap().iter().find(|n| n["kind"] == "core.rate_limit").unwrap();
+    assert_eq!(imported_rl["settings"]["intervalMs"], 2500);
+    assert_eq!(imported_rl["settings"]["overflow"], "queue");
+    let imported_db = imported["nodes"].as_array().unwrap().iter().find(|n| n["kind"] == "core.debounce").unwrap();
+    assert_eq!(imported_db["settings"]["windowMs"], 3000);
+    assert_eq!(imported_db["settings"]["mode"], "any");
+}
+
+#[test]
+fn text_shaping_and_phrase_source_nodes_roundtrip_via_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "TextShaping"], 0);
+
+    let rep = run(d, &["graph", "add", "1", "core.text_replace", "--xy", "300,120"], 0);
+    let rep_id = rep["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &rep_id, "find=VRChat"], 0);
+    run(d, &["graph", "node", "set", "1", &rep_id, "replace=VRC"], 0);
+    run(d, &["graph", "node", "set", "1", &rep_id, "maxChars=120"], 0);
+
+    let tpl = run(d, &["graph", "add", "1", "core.text_template", "--xy", "500,120"], 0);
+    let tpl_id = tpl["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &tpl_id, "template=[{time}] {text}"], 0);
+
+    let sp = run(d, &["graph", "add", "1", "core.text_split", "--xy", "700,120"], 0);
+    let sp_id = sp["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &sp_id, "maxChars=144"], 0);
+    run(d, &["graph", "node", "set", "1", &sp_id, "intervalMs=250"], 0);
+
+    let ph = run(d, &["graph", "add", "1", "core.phrase_source", "--xy", "100,240"], 0);
+    let ph_id = ph["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &ph_id, "phrase=BRB"], 0);
+
+    let preset = d.join("text-shaping.json");
+    let path = preset.to_str().unwrap();
+    run(d, &["plan", "save", "1", "--preset", path], 0);
+    run(d, &["plan", "validate", path], 0);
+    let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
+    let nodes = imported["nodes"].as_array().unwrap();
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.text_replace").unwrap()["settings"]["maxChars"], 120);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.text_template").unwrap()["settings"]["template"], "[{time}] {text}");
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.text_split").unwrap()["settings"]["intervalMs"], 250);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.phrase_source").unwrap()["settings"]["phrase"], "BRB");
+}
+
+#[test]
+fn flow_control_nodes_configure_and_roundtrip_via_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "FlowControls"], 0);
+
+    let sl = run(d, &["graph", "add", "1", "core.sleep", "--xy", "300,120"], 0);
+    run(d, &["graph", "node", "set", "1", sl["nodeId"].as_str().unwrap(), "delayMs=1200"], 0);
+    let cnt = run(d, &["graph", "add", "1", "core.counter", "--xy", "450,120"], 0);
+    run(d, &["graph", "node", "set", "1", cnt["nodeId"].as_str().unwrap(), "every=3"], 0);
+    let gt = run(d, &["graph", "add", "1", "core.toggle_gate", "--xy", "600,120"], 0);
+    run(d, &["graph", "node", "set", "1", gt["nodeId"].as_str().unwrap(), "open=false"], 0);
+    let sw = run(d, &["graph", "add", "1", "core.switch", "--xy", "750,120"], 0);
+    run(d, &["graph", "node", "set", "1", sw["nodeId"].as_str().unwrap(), "matchBy=language"], 0);
+    run(d, &["graph", "node", "set", "1", sw["nodeId"].as_str().unwrap(), "pattern=Japanese"], 0);
+    let _ld = run(d, &["graph", "add", "1", "core.language_detect", "--xy", "900,120"], 0);
+    let rn = run(d, &["graph", "add", "1", "core.random_choice", "--xy", "1050,120"], 0);
+    run(d, &["graph", "node", "set", "1", rn["nodeId"].as_str().unwrap(), "candidates=a|b|c"], 0);
+
+    let preset = d.join("flow-controls.json");
+    let path = preset.to_str().unwrap();
+    run(d, &["plan", "save", "1", "--preset", path], 0);
+    run(d, &["plan", "validate", path], 0);
+    let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
+    let nodes = imported["nodes"].as_array().unwrap();
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.sleep").unwrap()["settings"]["delayMs"], 1200);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.counter").unwrap()["settings"]["every"], 3);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.toggle_gate").unwrap()["settings"]["open"], false);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.switch").unwrap()["settings"]["matchBy"], "language");
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.random_choice").unwrap()["settings"]["candidates"], "a|b|c");
+}
+
+#[test]
 fn legacy_four_translation_schema3_workflow_is_preserved_across_cli_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

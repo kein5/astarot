@@ -457,6 +457,88 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             }
             Ok(NodeValue::IndexRate(rate))
         }
+        "intervalMs" => {
+            if kind == "core.text_split" {
+                let ms = value
+                    .parse::<u64>()
+                    .map_err(|_| invalid("intervalMs must be an integer in 0..=10000"))?;
+                if !super::node_values::SPLIT_INTERVAL_RANGE.contains(&ms) {
+                    return Err(invalid("intervalMs must be an integer in 0..=10000"));
+                }
+                return Ok(NodeValue::SplitIntervalMs(ms));
+            }
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("intervalMs must be an integer in 100..=60000"))?;
+            if !super::node_values::RATE_LIMIT_INTERVAL_RANGE.contains(&ms) {
+                return Err(invalid("intervalMs must be an integer in 100..=60000"));
+            }
+            Ok(NodeValue::RateLimitIntervalMs(ms))
+        }
+        "overflow" => match value {
+            "drop" | "queue" => Ok(NodeValue::RateLimitOverflow(value.to_owned())),
+            _ => Err(invalid("overflow must be `drop` or `queue`")),
+        },
+        "windowMs" => {
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("windowMs must be an integer in 100..=60000"))?;
+            if !super::node_values::DEBOUNCE_WINDOW_RANGE.contains(&ms) {
+                return Err(invalid("windowMs must be an integer in 100..=60000"));
+            }
+            Ok(NodeValue::DebounceWindowMs(ms))
+        }
+        "mode" => match value {
+            "duplicate" | "any" => Ok(NodeValue::DebounceMode(value.to_owned())),
+            _ => Err(invalid("mode must be `duplicate` or `any`")),
+        },
+        "find" => Ok(NodeValue::TextFind(value.to_owned())),
+        "replace" => Ok(NodeValue::TextReplace(value.to_owned())),
+        "caseSensitive" => {
+            let flag = value
+                .parse::<bool>()
+                .map_err(|_| invalid("caseSensitive must be true or false"))?;
+            Ok(NodeValue::TextCaseSensitive(flag))
+        }
+        "maskWords" => Ok(NodeValue::TextMaskWords(value.to_owned())),
+        "maxChars" => {
+            let n = value
+                .parse::<u64>()
+                .map_err(|_| invalid("maxChars must be a non-negative integer"))?;
+            Ok(NodeValue::TextMaxChars(n))
+        }
+        "template" => Ok(NodeValue::TextTemplate(value.to_owned())),
+        "phrase" => Ok(NodeValue::PhraseText(value.to_owned())),
+        "delayMs" => {
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("delayMs must be an integer in 0..=30000"))?;
+            if !super::node_values::SLEEP_DELAY_RANGE.contains(&ms) {
+                return Err(invalid("delayMs must be an integer in 0..=30000"));
+            }
+            Ok(NodeValue::SleepDelayMs(ms))
+        }
+        "every" => {
+            let n = value
+                .parse::<u64>()
+                .map_err(|_| invalid("every must be an integer in 1..=1000"))?;
+            if !super::node_values::COUNTER_EVERY_RANGE.contains(&n) {
+                return Err(invalid("every must be an integer in 1..=1000"));
+            }
+            Ok(NodeValue::CounterEvery(n))
+        }
+        "open" => {
+            let flag = value
+                .parse::<bool>()
+                .map_err(|_| invalid("open must be true or false"))?;
+            Ok(NodeValue::GateOpen(flag))
+        }
+        "matchBy" => match value {
+            "keyword" | "language" | "speaker" => Ok(NodeValue::SwitchMatchBy(value.to_owned())),
+            _ => Err(invalid("matchBy must be `keyword`, `language`, or `speaker`")),
+        },
+        "pattern" => Ok(NodeValue::SwitchPattern(value.to_owned())),
+        "candidates" => Ok(NodeValue::RandomCandidates(value.to_owned())),
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -478,6 +560,26 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::EngineVoice(voice) => node.own_engine_voice().is_some_and(|(_, cur)| &cur == voice),
         NodeValue::Pitch(pitch) => node.own_pitch() == Some(*pitch),
         NodeValue::IndexRate(rate) => node.own_index_rate() == Some(*rate),
+        NodeValue::RateLimitIntervalMs(ms) => node.own_rate_limit_interval_ms() == Some(*ms),
+        NodeValue::RateLimitOverflow(mode) => node.own_rate_limit_overflow() == Some(mode.as_str()),
+        NodeValue::DebounceWindowMs(ms) => node.own_debounce_window_ms() == Some(*ms),
+        NodeValue::DebounceMode(mode) => node.own_debounce_mode() == Some(mode.as_str()),
+        NodeValue::TextFind(text) => node.own_text_find() == Some(text.as_str()),
+        NodeValue::TextReplace(text) => node.own_text_replace() == Some(text.as_str()),
+        NodeValue::TextCaseSensitive(flag) => node.own_text_case_sensitive() == Some(*flag),
+        NodeValue::TextMaskWords(words) => node.own_text_mask_words() == Some(words.as_str()),
+        NodeValue::TextMaxChars(n) => {
+            node.own_text_max_chars() == Some(*n) || node.own_split_max_chars() == Some(*n)
+        }
+        NodeValue::TextTemplate(tpl) => node.own_text_template() == Some(tpl.as_str()),
+        NodeValue::SplitIntervalMs(ms) => node.own_split_interval_ms() == Some(*ms),
+        NodeValue::PhraseText(phrase) => node.own_phrase_text() == Some(phrase.as_str()),
+        NodeValue::SleepDelayMs(ms) => node.own_sleep_delay_ms() == Some(*ms),
+        NodeValue::CounterEvery(n) => node.own_counter_every() == Some(*n),
+        NodeValue::GateOpen(open) => node.own_gate_open() == Some(*open),
+        NodeValue::SwitchMatchBy(by) => node.own_switch_match_by() == Some(by.as_str()),
+        NodeValue::SwitchPattern(pat) => node.own_switch_pattern() == Some(pat.as_str()),
+        NodeValue::RandomCandidates(cands) => node.own_random_candidates() == Some(cands.as_str()),
     }
 }
 

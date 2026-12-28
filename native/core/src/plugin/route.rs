@@ -301,6 +301,20 @@ impl Route {
                         )
                     }
                 }
+                kind if crate::controller::messages::plan::free_graph::is_text_utility_kind(kind) => {
+                    if target.explicit_enabled() == Some(false) {
+                        Err(Refusal::Off)
+                    } else {
+                        Self::collect_downstream(
+                            g,
+                            &target.id,
+                            via_translate,
+                            downstream_plugins,
+                            visiting,
+                            out,
+                        )
+                    }
+                }
                 "core.plugin" => {
                     let bound = target
                         .settings
@@ -657,6 +671,9 @@ impl Route {
                     cursor = &prev.id;
                 }
                 runtimes::RECOGNITION | "core.glossary" => cursor = &prev.id,
+                kind if crate::controller::messages::plan::free_graph::is_text_utility_kind(kind) => {
+                    cursor = &prev.id;
+                }
                 "core.plugin" => {
                     let bound = prev
                         .settings

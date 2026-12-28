@@ -19,6 +19,38 @@ use super::{files, runtimes};
 /// Schema version for free-placement graph plans.
 pub const FREE_GRAPH_SCHEMA: u64 = 3;
 
+/// Built-in text flow-control and shaping utility node kinds.
+pub const RATE_LIMIT_KIND: &str = "core.rate_limit";
+pub const DEBOUNCE_KIND: &str = "core.debounce";
+pub const TEXT_REPLACE_KIND: &str = "core.text_replace";
+pub const TEXT_TEMPLATE_KIND: &str = "core.text_template";
+pub const TEXT_SPLIT_KIND: &str = "core.text_split";
+pub const PHRASE_SOURCE_KIND: &str = "core.phrase_source";
+pub const SLEEP_KIND: &str = "core.sleep";
+pub const COUNTER_KIND: &str = "core.counter";
+pub const TOGGLE_GATE_KIND: &str = "core.toggle_gate";
+pub const SWITCH_KIND: &str = "core.switch";
+pub const LANGUAGE_DETECT_KIND: &str = "core.language_detect";
+pub const RANDOM_CHOICE_KIND: &str = "core.random_choice";
+
+/// Whether `kind` is a built-in in-process text flow-control / shaping utility node.
+pub fn is_text_utility_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        RATE_LIMIT_KIND
+            | DEBOUNCE_KIND
+            | TEXT_REPLACE_KIND
+            | TEXT_TEMPLATE_KIND
+            | TEXT_SPLIT_KIND
+            | SLEEP_KIND
+            | COUNTER_KIND
+            | TOGGLE_GATE_KIND
+            | SWITCH_KIND
+            | LANGUAGE_DETECT_KIND
+            | RANDOM_CHOICE_KIND
+    )
+}
+
 /// Built-in node kinds recognized by this version. Any other `kind` (including third-party
 /// `external.*` declarations outside the built-in plugin node) marks a plan unresolved
 /// and keeps the original file read-only.
@@ -27,6 +59,7 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.chat",
     "core.speaker",
     "core.ocr",
+    PHRASE_SOURCE_KIND,
     // Without a runtime, as versions before the split wrote it.
     "core.asr",
     "core.asr.speechcpp",
@@ -36,6 +69,17 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.asr.custom",
     "core.translate",
     "core.glossary",
+    RATE_LIMIT_KIND,
+    DEBOUNCE_KIND,
+    TEXT_REPLACE_KIND,
+    TEXT_TEMPLATE_KIND,
+    TEXT_SPLIT_KIND,
+    SLEEP_KIND,
+    COUNTER_KIND,
+    TOGGLE_GATE_KIND,
+    SWITCH_KIND,
+    LANGUAGE_DETECT_KIND,
+    RANDOM_CHOICE_KIND,
     "core.talk_ai",
     // The same. The two names chose nothing.
     "core.tts",
@@ -69,6 +113,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.mic",
     "core.speaker",
     "core.chat",
+    PHRASE_SOURCE_KIND,
     // Recognize & Transform
     "core.asr.speechcpp",
     "core.asr.groq",
@@ -79,6 +124,17 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.glossary",
     "core.rvc",
     "core.talk_ai",
+    RATE_LIMIT_KIND,
+    DEBOUNCE_KIND,
+    TEXT_REPLACE_KIND,
+    TEXT_TEMPLATE_KIND,
+    TEXT_SPLIT_KIND,
+    SLEEP_KIND,
+    COUNTER_KIND,
+    TOGGLE_GATE_KIND,
+    SWITCH_KIND,
+    LANGUAGE_DETECT_KIND,
+    RANDOM_CHOICE_KIND,
     // Speech (TTS)
     "core.tts.speechcpp",
     "core.tts.irodori_cpu",
@@ -122,10 +178,25 @@ impl NodeCategory {
 /// Returns the UI category for a built-in node `kind`.
 pub fn category_for_kind(kind: &str) -> NodeCategory {
     match runtimes::feature_of(kind) {
-        "core.mic" | "core.speaker" | "core.chat" | "core.ocr" => NodeCategory::Input,
-        runtimes::RECOGNITION | "core.translate" | "core.glossary" | "core.rvc" | "core.talk_ai" => {
-            NodeCategory::RecognizeTransform
+        "core.mic" | "core.speaker" | "core.chat" | "core.ocr" | PHRASE_SOURCE_KIND => {
+            NodeCategory::Input
         }
+        runtimes::RECOGNITION
+        | "core.translate"
+        | "core.glossary"
+        | RATE_LIMIT_KIND
+        | DEBOUNCE_KIND
+        | TEXT_REPLACE_KIND
+        | TEXT_TEMPLATE_KIND
+        | TEXT_SPLIT_KIND
+        | SLEEP_KIND
+        | COUNTER_KIND
+        | TOGGLE_GATE_KIND
+        | SWITCH_KIND
+        | LANGUAGE_DETECT_KIND
+        | RANDOM_CHOICE_KIND
+        | "core.rvc"
+        | "core.talk_ai" => NodeCategory::RecognizeTransform,
         runtimes::SPEECH => NodeCategory::Speech,
         "core.caption"
         | "core.chatbox"
@@ -530,6 +601,15 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     const TEXT_IN_SINGLE: &[PortSpec] = &[PortSpec::single("text", PortKind::Text)];
     const TEXT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
     const TEXT_OUT: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
+    const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
+    const TOGGLE_GATE_IN: &[PortSpec] = &[
+        PortSpec::multi("text", PortKind::Text),
+        PortSpec::multi("toggle", PortKind::Event),
+    ];
+    const SWITCH_OUT: &[PortSpec] = &[
+        PortSpec::multi("match", PortKind::Text),
+        PortSpec::multi("else", PortKind::Text),
+    ];
     const TALK_AI_OUT: &[PortSpec] = &[
         PortSpec::multi("audio", PortKind::Audio),
         PortSpec::multi("text", PortKind::Text),
@@ -542,8 +622,21 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
         "core.chat" | "core.ocr" => (EMPTY, TEXT_OUT),
+        PHRASE_SOURCE_KIND => (EVENT_IN_MULTI, TEXT_OUT),
         runtimes::RECOGNITION => (AUDIO_IN_SINGLE, TEXT_OUT),
-        "core.translate" | "core.glossary" => (TEXT_IN_MULTI, TEXT_OUT),
+        "core.translate"
+        | "core.glossary"
+        | RATE_LIMIT_KIND
+        | DEBOUNCE_KIND
+        | TEXT_REPLACE_KIND
+        | TEXT_TEMPLATE_KIND
+        | TEXT_SPLIT_KIND
+        | SLEEP_KIND
+        | COUNTER_KIND
+        | LANGUAGE_DETECT_KIND
+        | RANDOM_CHOICE_KIND => (TEXT_IN_MULTI, TEXT_OUT),
+        TOGGLE_GATE_KIND => (TOGGLE_GATE_IN, TEXT_OUT),
+        SWITCH_KIND => (TEXT_IN_MULTI, SWITCH_OUT),
         "core.plugin" => (TEXT_IN_SINGLE, TEXT_OUT),
         "core.rvc" => (AUDIO_IN_SINGLE, AUDIO_OUT),
         "core.talk_ai" => (AUDIO_IN_SINGLE, TALK_AI_OUT),
@@ -1563,6 +1656,9 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
+        if node.kind == PHRASE_SOURCE_KIND {
+            return false;
+        }
         let (in_ports, _) = ports_for_node(node);
         if in_ports.is_empty() {
             return false;
