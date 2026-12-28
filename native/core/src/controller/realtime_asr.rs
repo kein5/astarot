@@ -974,7 +974,7 @@ impl Core {
     /// `getRealtimeASRModels`: the models of the server a source uses (`{"source": "speaker"}`,
     /// Mic input's without one), which is Listening's own bundled server while Listening has a
     /// model of its own (#1242).
-    fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
+    pub(crate) fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
         let Some(ModelsSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let profile = self.recognition_profile(source);
         let (server, base_url) = {

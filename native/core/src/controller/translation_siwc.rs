@@ -550,7 +550,7 @@ impl Core {
 
     // ------------------------------------------------------------------------- IPC handlers
 
-    fn chatgpt_plan_status(&self) -> Reply {
+    pub(crate) fn chatgpt_plan_status(&self) -> Reply {
         let consent = self.config().read(keys::CHATGPT_PLAN_CONSENT);
         let tokens = self.read_chatgpt_plan_tokens();
         let signed_in = tokens.is_some();
@@ -585,7 +585,7 @@ impl Core {
         }))
     }
 
-    fn set_chatgpt_plan_consent(&self, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
+    pub(crate) fn set_chatgpt_plan_consent(&self, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
         let Some(crate::protocol::input::StrictBool(accepted)) = consent else {
             return error(UiErrorCode::ValidationConfigValueInvalid, self.config().read_json(keys::CHATGPT_PLAN_CONSENT));
         };
@@ -606,7 +606,7 @@ impl Core {
         ok(json!(accepted))
     }
 
-    fn set_chatgpt_plan_model(&self, Text(model): Text) -> Reply {
+    pub(crate) fn set_chatgpt_plan_model(&self, Text(model): Text) -> Reply {
         let offered = self.config().read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST);
         if !offered.iter().any(|m| m.as_str() == Some(model.as_str())) {
             return error(
@@ -618,7 +618,7 @@ impl Core {
         ok(self.config().read_json(keys::SELECTED_CHATGPT_PLAN_MODEL))
     }
 
-    fn chatgpt_plan_sign_in(&self) -> Reply {
+    pub(crate) fn chatgpt_plan_sign_in(&self) -> Reply {
         if !self.config().read(keys::CHATGPT_PLAN_CONSENT) {
             return error(UiErrorCode::ChatgptPlanConsentRequired, Value::Null);
         }
@@ -810,7 +810,7 @@ impl Core {
         }
     }
 
-    fn chatgpt_plan_sign_out(&self) -> Reply {
+    pub(crate) fn chatgpt_plan_sign_out(&self) -> Reply {
         self.perform_chatgpt_plan_sign_out();
         self.chatgpt_plan_status()
     }

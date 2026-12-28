@@ -334,6 +334,11 @@ impl Core {
         }
         ok(view)
     }
+
+    pub(crate) fn translation_catalog_reply(&self) -> Reply {
+        self.refresh_translation_weights();
+        ok(self.translation_catalog_view())
+    }
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {

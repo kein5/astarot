@@ -106,6 +106,9 @@ impl QueuedWrite {
 fn command_draft(command: &CoreCommand) -> Option<Value> {
     match command {
         CoreCommand::SetVoiceSettings(Some(change)) => Some(change.to_value()),
+        CoreCommand::SetDirectVoiceSettings(Some(
+            astarot_core::protocol::input::DirectVoiceSettings::Change(change),
+        )) => Some(change.to_value()),
         CoreCommand::SetOverlayLogSettings { settings: Some(window), .. } => Some(window.to_value()),
         _ => None,
     }

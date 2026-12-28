@@ -103,7 +103,7 @@ fn saved_phrase_slot(value: &Value) -> Option<&'static str> {
 
 /// `/run/remove_saved_phrases_audio` and `/run/record_saved_phrases_audio`: `{"slot"}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SavedPhraseSlotRequest {
+pub struct SavedPhraseSlotRequest {
     pub slot: &'static str,
 }
 
@@ -116,7 +116,7 @@ impl FromRequest for Option<SavedPhraseSlotRequest> {
 
 /// `/run/import_saved_phrases_audio`: `{"slot", "path"}` where `path` is an absolute path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ImportSavedPhraseAudioRequest {
+pub struct ImportSavedPhraseAudioRequest {
     pub slot: &'static str,
     pub path: PathBuf,
 }
@@ -132,7 +132,7 @@ impl FromRequest for Option<ImportSavedPhraseAudioRequest> {
 
 /// `/run/play_saved_phrases_audio`: `{"slot"}` with optional queue-stamped `"_voice_generation"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PlaySavedPhraseAudioRequest {
+pub struct PlaySavedPhraseAudioRequest {
     pub slot: &'static str,
     pub voice_generation: Option<u64>,
 }
@@ -162,7 +162,7 @@ impl FromRequest for Option<VocabularyExportRequest> {
 
 /// `/run/fetch_vocabulary`: `{"url": "..."}` with whitespace trimmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VocabularyFetchRequest {
+pub struct VocabularyFetchRequest {
     pub url: String,
 }
 

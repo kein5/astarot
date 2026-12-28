@@ -2821,6 +2821,61 @@ impl Core {
         with_voice(self, |voice| ok(voice.direct_state()))
     }
 
+    pub(crate) fn tts_model_options_reply(self: &Arc<Self>, query: Option<TtsModelQuery>) -> Reply {
+        with_voice(self, |voice| voice.model_options(self, query))
+    }
+
+    pub(crate) fn tts_engine_voices_reply(self: &Arc<Self>, query: Option<EngineVoicesQuery>) -> Reply {
+        with_voice(self, |voice| voice.engine_voices(query))
+    }
+
+    pub(crate) fn voice_output_devices_reply(
+        self: &Arc<Self>,
+        query: crate::protocol::input::connections::VoiceOutputDevicesQuery,
+    ) -> Reply {
+        with_voice(self, |voice| voice.output_devices(self, query.talk_ai))
+    }
+
+    pub(crate) fn set_direct_voice_settings_reply(
+        self: &Arc<Self>,
+        settings: Option<DirectVoiceSettings>,
+    ) -> Reply {
+        with_voice(self, |voice| voice.set_direct_settings(self, settings))
+    }
+
+    pub(crate) fn vc_runtime_catalog_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.runtimes.catalog()))
+    }
+
+    pub(crate) fn vc_runtime_state_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.runtimes.state()))
+    }
+
+    pub(crate) fn start_vc_runtime_setup_reply(self: &Arc<Self>, request: Option<SetupRequest>) -> Reply {
+        with_voice(self, |voice| {
+            let Some(request) = request else { return runtime_refused(VcCode::VcRuntimeRequestInvalid) };
+            match voice.runtimes.start(&request) {
+                Ok(state) => ok(state),
+                Err(code) => runtime_refused(code),
+            }
+        })
+    }
+
+    pub(crate) fn cancel_vc_runtime_setup_reply(
+        self: &Arc<Self>,
+        cancel: Option<VcRuntimeCancel>,
+    ) -> Reply {
+        with_voice(self, |voice| {
+            let Some(VcRuntimeCancel { id, job_id }) = cancel else {
+                return refused(400, UiErrorCode::DownloadRequestInvalid.as_str());
+            };
+            match voice.runtimes.cancel(&id, &job_id) {
+                Ok(state) => ok(state),
+                Err(code) => runtime_refused(code),
+            }
+        })
+    }
+
     /// Stamps a request before it waits in the queue: a stop meanwhile invalidates its speech
     /// (`_voice_generation`) or its direct voice start (`_direct_generation`).
     pub(crate) fn stamp_voice(&self, endpoint: &str, data: &mut Value) {

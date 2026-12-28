@@ -169,7 +169,7 @@ impl FromRequest for Option<OverlayFontFamily> {
 
 /// `/set/data/selected_tab_no`: one of [`TABS`] (`"1"`, `"2"`, `"3"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TabNoChoice(pub &'static str);
+pub struct TabNoChoice(pub &'static str);
 
 impl FromRequest for Option<TabNoChoice> {
     fn from_request(data: &Value) -> Self {

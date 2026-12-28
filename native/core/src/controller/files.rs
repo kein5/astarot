@@ -165,7 +165,7 @@ impl Core {
     /// core, and the core's network goes through the system's proxy. A refusal is a 400 with the
     /// code the page says it by. Neither the URL nor the text reaches the log: the endpoint's name
     /// holds "vocabulary".
-    fn fetch_vocabulary(&self, request: crate::protocol::input::actions::VocabularyFetchRequest) -> Reply {
+    pub(crate) fn fetch_vocabulary(&self, request: crate::protocol::input::actions::VocabularyFetchRequest) -> Reply {
         match fetch_vocabulary_text(&self.services().translation.transport, &request.url) {
             Ok(text) => ok(json!({ "text": text })),
             Err(code) => Reply::status(400, json!({ "error_code": code.as_str() })),

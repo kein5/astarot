@@ -40,26 +40,37 @@ pub mod actions;
 pub(crate) mod catalog;
 pub mod connections;
 pub mod controls;
-pub(crate) mod downloads;
+pub mod downloads;
 pub mod settings_objects;
 pub mod settings_scalars;
 pub(crate) mod talk_ai;
 
-pub use actions::{SendMessageBoxRequest, SpeakerNamesRequest, VirtualMicTestRequest};
+pub use actions::{
+    ImportSavedPhraseAudioRequest, PlaySavedPhraseAudioRequest, SavedPhraseSlotRequest,
+    SendMessageBoxRequest, SpeakerNamesRequest, VirtualMicTestRequest, VocabularyFetchRequest,
+};
+pub use astarot_voice_conversion::runtime::SetupRequest;
 pub use connections::{
-    KeyAndUrl, KeyAndUrlError, SpeechRemoteAuthKey, SpeechRemoteAuthKeyError, WebSocketTlsFiles,
+    ApiUrlInput, KeyAndUrl, KeyAndUrlError, PapagoClientIdInput, SpeechRemoteAuthKey,
+    SpeechRemoteAuthKeyError, VoiceOutputDevicesQuery, WebSocketTlsFiles,
 };
 pub use controls::{
     CaptureRegionInput, DeviceIdInput, DeviceNameInput, MicHostInput, ObsNumericInput,
-    OverlayFontFamily, OverlaySampleText, PortNumber, WebSocketHostInput,
+    OverlayFontFamily, OverlaySampleText, PortNumber, TabNoChoice, WebSocketHostInput,
+};
+pub use downloads::{
+    ApplyModelDownloadRequest, ApplyUserModelRequest, CancelModelDownloadRequest,
+    HardwareRefreshRequest, ModelCatalogRequest, RegisterUserModelRequest,
+    RemoveUserModelRequest, StartModelDownloadRequest,
 };
 pub use settings_objects::{
-    AvatarParametersChange, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
-    MessageFormatInput, ThemeInput,
+    AvatarParametersChange, ExperimentalFeaturesChange, ExternalCliTranslationChange,
+    ExternalCliTranslationRequest, HotkeysChange, HotkeysExtraChange, MessageFormatInput,
+    SavedPhrasesChange, ThemeInput, WordFilterList,
 };
 pub use settings_scalars::{
-    OcrBubbleMinTextLengthInput, OcrMinConfidenceInput, OcrPollIntervalMsInput,
-    SendMessageButtonTypeInput, UiLanguageInput,
+    LlmTemperatureInput, OcrBubbleMinTextLengthInput, OcrMinConfidenceInput,
+    OcrPollIntervalMsInput, SendMessageButtonTypeInput, UiLanguageInput,
 };
 
 use super::coerce::{python_float, python_int, python_str, truthy};
@@ -71,7 +82,6 @@ use astarot_audio_routing::selection::Source;
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::{Settings as SpeechServerSettings, normalize_settings};
 use astarot_tts::settings::{VOICEVOX_CORE, VoiceSettings};
-use astarot_voice_conversion::runtime::SetupRequest;
 use serde_json::{Map, Number, Value, json};
 use std::marker::PhantomData;
 
@@ -621,6 +631,11 @@ impl ObjectSetting for DirectVoiceChange {
 }
 
 impl DirectVoiceChange {
+    /// Returns the validated field map as a JSON object value.
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.0.clone())
+    }
+
     /// The settings the change makes of the saved ones, as [`normalize_direct`] keeps them: `None`
     /// when they are refused, which the boundary's check leaves only to a saved value of another
     /// shape.
@@ -714,6 +729,11 @@ impl FromRequest for Option<RealtimeSource> {
 /// a null one). A `source` that names neither is `None`, which the endpoint refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelsSource(pub Source);
+
+impl ModelsSource {
+    pub const MIC: Self = Self(Source::Mic);
+    pub const SPEAKER: Self = Self(Source::Speaker);
+}
 
 impl FromRequest for Option<ModelsSource> {
     fn from_request(data: &Value) -> Self {

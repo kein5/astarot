@@ -7,12 +7,14 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, ModelCatalogRequest};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
 use segal_cpui::SegalTheme;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestId, RequestSlot};
 
 /// How often the state is read while something runs or a request waits.
 pub const POLL_EVERY: Duration = Duration::from_millis(750);
@@ -221,17 +223,17 @@ impl Fetch {
 
     /// Reads the catalog once, and the state at first and then while `busy`. Returns how long
     /// until the next read is due, or none while nothing runs.
-    pub fn ask(&mut self, link: &CoreLink, now: Instant, catalog: &str, state: &str, busy: bool) -> Option<Duration> {
+    pub fn ask(&mut self, link: &CoreLink, now: Instant, catalog: CoreCommand, state: CoreCommand, busy: bool) -> Option<Duration> {
         if self.catalog == Catalog::Initial {
             self.catalog = Catalog::Loading;
-            self.catalog_read.send(link, &endpoint::get_data(catalog), None);
+            self.catalog_read.send_command(link, catalog);
         }
         if self.progress_paused { return None; }
         let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
         if self.should_read_progress(busy) && due && !self.state_read.is_pending() {
             self.state_asked = Some(now);
             self.state_sent = Some(now);
-            self.state_read.send(link, &endpoint::get_data(state), None);
+            self.state_read.send_command(link, state);
         }
         // A read on its way is not sent again: its answer wakes the screen, so until then no
         // frame is asked for sooner than the next read would be.
@@ -286,19 +288,21 @@ impl Fetch {
         self.state_asked = None;
     }
 
-    /// Sends a start or a stop (`/run/<name>`).
-    pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) -> RequestId {
-        self.resumable_start = name == "start_model_download";
+    /// Sends a typed start, check, or cancel command.
+    pub fn send_command(&mut self, link: &CoreLink, command: CoreCommand, requested_model: Option<String>, now: Instant) -> RequestId {
+        self.resumable_start = matches!(command, CoreCommand::StartModelDownload(_));
         self.accepted_job = None;
-        self.requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
-        let id = self.request.send(link, &endpoint::run(name), Some(request));
+        self.requested_model = requested_model;
+        let id = self.request.send_command(link, command);
         self.request_sent = Some((now, id));
         id
     }
 
     /// The ASR review also covered this local check. Standalone checks still expire.
     pub fn check_companion_vad(&mut self, link: &CoreLink, request: &Value, now: Instant) {
-        self.send(link, "check_model_download", request, now);
+        let requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
+        let parsed = Option::<ModelCatalogRequest>::from_request(request);
+        self.send_command(link, CoreCommand::CheckModelDownload(parsed), requested_model, now);
         self.resumable_start = true;
     }
 
@@ -311,17 +315,17 @@ impl Fetch {
         self.accepted_job.as_deref()
     }
 
-    /// Stops the job `job_id` of `id` (`/run/<name>`).
-    pub fn cancel(&mut self, link: &CoreLink, name: &str, id: &str, job_id: &str, now: Instant) {
-        self.send(link, name, &json!({ "id": id, "job_id": job_id }), now);
+    /// Stops a job using a typed cancel command.
+    pub fn cancel_command(&mut self, link: &CoreLink, command: CoreCommand, requested_model: Option<String>, now: Instant) {
+        self.send_command(link, command, requested_model, now);
     }
 }
 
 /// A list of things to fetch, as far as the models and the runtimes are alike.
 pub(crate) trait Fetched: Default {
-    /// The names of the catalog's and the state's reads (`/get/data/<name>`).
-    const CATALOG: &'static str;
-    const STATE: &'static str;
+    /// The typed commands that read the catalog and state.
+    fn catalog_command() -> CoreCommand;
+    fn state_command() -> CoreCommand;
     /// The code said of a refusal the core gave no code for.
     const FAILED: &'static str;
     /// The dialog of the review.
@@ -345,10 +349,14 @@ pub(crate) trait Fetched: Default {
 
 /// Makes a list [`Fetched`] from its own methods of the same names, its `fetch` and its `review`.
 macro_rules! fetched {
-    ($list:ty, $review:ty, $catalog:literal, $state:literal, $failed:literal, $dialog:expr) => {
+    ($list:ty, $review:ty, $catalog:expr, $state:expr, $failed:literal, $dialog:expr) => {
         impl $crate::fetch_flow::Fetched for $list {
-            const CATALOG: &'static str = $catalog;
-            const STATE: &'static str = $state;
+            fn catalog_command() -> astarot_core::dispatch::CoreCommand {
+                $catalog
+            }
+            fn state_command() -> astarot_core::dispatch::CoreCommand {
+                $state
+            }
             const FAILED: &'static str = $failed;
             const DIALOG: &'static str = $dialog;
             type Review = $review;
@@ -441,7 +449,7 @@ pub(crate) fn poll_while<T: Fetched>(
         list.accepted(request);
     }
     let busy = keep_reading(list);
-    list.fetch().ask(link, now, T::CATALOG, T::STATE, busy)
+    list.fetch().ask(link, now, T::catalog_command(), T::state_command(), busy)
 }
 
 /// Takes a catalog and a state as given, the state unless a newer one was taken already: for a
@@ -520,6 +528,7 @@ pub(crate) fn review_buttons(ui: &mut Ui<'_>, gap: f32, back: &str, start: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_cancel_and_a_check_have_independent_deadlines() {
