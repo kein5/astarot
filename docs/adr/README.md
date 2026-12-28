@@ -168,7 +168,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR-044: Receive confirmed text from TRIMASEL as a workflow input over local IPC](adr-044-trimasel-input.md) — Supersedes ADR-041 (Issue #3047). Reverses the one-way TRIMASEL integration so TRIMASEL sends confirmed text into an ASTAROT workflow input node (`core.trimasel_input`) over OS-native local IPC (Protocol 2), abolishes the old `core.trimasel` output node, binds the receiver only while an applied workflow enables the node, and routes received text strictly along wired graph paths without bundling TRIMASEL or adding bidirectional mode.
 
-[ADR-045: Unify internal UI-to-core IPC on typed Rust commands while keeping typed external boundaries independent](adr-045-typed-internal-ipc.md) — Proposed record for Issue #3001. Unifies in-process UI/app-to-core communication on typed Rust commands and typed state/event channels while retiring string-endpoint request helpers from the UI link, keeping all external interfaces (live CLI, plugins, TRIMASEL local IPC, keyboard IME, OSC, WebSocket, and OBS) on their own independent typed contracts.
+[ADR-045: Unify internal UI-to-core IPC on typed Rust commands while keeping typed external boundaries independent](adr-045-typed-internal-ipc.md) — Adopted on 2026-12-29 (Issue #3001). Unifies in-process UI/app-to-core communication on typed Rust commands and typed state/event channels while retiring string-endpoint request helpers from the UI link, keeping all external interfaces (live CLI, plugins, TRIMASEL local IPC, keyboard IME, OSC, WebSocket, and OBS) on their own independent typed contracts, and retiring the remaining core-internal legacy wire layer and legacy IPC contracts in phased follow-up work.
 
 ## Relocation (2026-11-18)
 
@@ -253,7 +253,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [042](adr-042-talk-ai-chatgpt-plan.md) | Add ChatGPT Plan via Sign in with ChatGPT as a turn-based Talk AI provider sharing OS credentials with separate per-feature consent | 2026-12-28 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [043](adr-043-talk-ai-codex-provider.md) | Add Codex via local app-server over stdio as an asynchronous, opt-in Talk AI provider with human-gated approvals | 2026-12-28 | 採用 | 一部 | 有効 | Rust の中核 |
 | [044](adr-044-trimasel-input.md) | Receive confirmed text from TRIMASEL as a workflow input over local IPC | 2026-12-28 | 採用 | 一部 | 有効 | Rust の中核 |
-| [045](adr-045-typed-internal-ipc.md) | Unify internal UI-to-core IPC on typed Rust commands while keeping typed external boundaries independent | 2026-12-29 | 提案 | 一部 | 有効 | Rust の中核 |
+| [045](adr-045-typed-internal-ipc.md) | Unify internal UI-to-core IPC on typed Rust commands while keeping typed external boundaries independent | 2026-12-29 | 採用 | 一部 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
@@ -416,7 +416,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 
 [ADR-044: ローカルIPCでTRIMASELの確定テキストをワークフロー入力として受け取る](adr-044-trimasel-input.md)は、ADR-041を置き換える設計判断です（Issue #3047）。TRIMASEL連携の向きを片方向の入力のみへ反転し、旧出力ノード`core.trimasel`を廃止して入力ノード`core.trimasel_input`とOSネイティブのローカルIPC受信（プロトコル2）を新設します。受け口は有効なノードを含むワークフロー適用中だけ開き、受け取った文は配線された経路にだけ流します。TRIMASELの同梱や双方向化は行いません。
 
-[ADR-045: 内部のUI・中核間IPCを型付きRustコマンドへ一本化し外部境界は独立した型定義で保つ](adr-045-typed-internal-ipc.md)は、Issue #3001 に向けた提案です。同一プロセス内の UI・アプリ層と中核の通信を型付き Rust コマンドおよび型付き状態・イベント経路へ一本化して UI リンクから文字列エンドポイント要求 API を退役させ、外部境界（ライブ CLI・プラグイン・TRIMASEL ローカル IPC・ローカル IME・OSC・WebSocket・OBS）はそれぞれ独立した型付き契約として切り離して保ちます。
+[ADR-045: 内部のUI・中核間IPCを型付きRustコマンドへ一本化し外部境界は独立した型定義で保つ](adr-045-typed-internal-ipc.md)は、2026-12-29 に採用した設計判断です（Issue #3001）。同一プロセス内の UI・アプリ層と中核の通信を型付き Rust コマンドおよび型付き状態・イベント経路へ一本化して UI リンクから文字列エンドポイント要求 API を退役させ、外部境界（ライブ CLI・プラグイン・TRIMASEL ローカル IPC・ローカル IME・OSC・WebSocket・OBS）はそれぞれ独立した型付き契約として切り離して保ちます。中核内部に残る旧ワイヤー層と旧 IPC 契約も、テスト基盤と仕様生成の型付き移行を経て完全削除します。
 
 ## 配置の移行（2026-11-18）
 

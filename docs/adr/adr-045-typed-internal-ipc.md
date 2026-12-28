@@ -1,10 +1,10 @@
 ---
 date: 2026-12-29
-status: proposed
+status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_note: "All in-process UI and desktop app callers dispatch typed Rust commands and the UI link's string-endpoint request API is removed. The core's internal JSON-plus-Base64 line parser, string route table, and notification name table remain for core integration tests, the specification catalog generator, and full settings snapshots pending maintainer sign-off on test-harness migration and contract retirement."
+implementation_note: "All in-process UI and desktop app callers dispatch typed Rust commands and the UI link's string-endpoint request API is removed. Phased migration of core integration tests, the specification catalog generator, full settings snapshots, examples, and legacy IPC contracts toward full removal of the core's internal JSON-plus-Base64 line parser, string route table, and notification name table is decided and tracked as follow-up work."
 implementation_checked: 2026-12-29
 evidence:
   - docs/adr/adr-045-typed-internal-ipc.md
@@ -20,6 +20,7 @@ evidence:
 
 Decision owners: the repository maintainers
 Related: Issue #3001 (unify internal IPC on typed Rust method calls), [ADR-021](adr-021-native-ui-on-cpui.md), [ADR-029](adr-029-live-graph-cli-and-shipping-contract.md), [ADR-034](adr-034-resident-plugins-inputs-events-and-actions.md), [ADR-044](adr-044-trimasel-input.md), [IPC protocol](../spec/ipc-protocol.md), [Contracts](../spec/contracts.md)
+Status: Accepted on 2026-12-29 (Issue #3001). The maintainers also confirmed full phased retirement of the core-internal legacy wire layer (line parser, string route table, and notification name table) and legacy IPC contracts after migrating the test harness and specification catalog generator as follow-up work.
 
 ## 1. Context
 
@@ -43,7 +44,7 @@ Unify internal in-process communication between the Rust UI/app layer and the Ru
 - **No string-endpoint request API on the UI boundary**: The UI link exposes only typed command dispatch and typed state/event observation. Untyped string-endpoint request helpers are retired from the UI boundary so new screen code cannot reintroduce stringly-typed requests.
 - **Preserved runtime guarantees**: Moving from string endpoints to typed commands preserves all existing concurrency, ordering, startup-wait, immediate-stop, mute, consent, and secret-redaction guarantees. Secrets and private speech or chat text are never printed in debug representations or diagnostic logs.
 - **Strict isolation of external boundaries**: External interfaces — including the shipped live CLI contract (ADR-029, Decision), plugin protocols (ADR-034, Decision), TRIMASEL local IPC (ADR-044, Decision), local keyboard IME transport, VRChat OSC, WebSocket, and OBS — remain decoupled from the internal command enum and keep their own versioned, typed schemas. Internal refactors must not alter external response shapes or wire formats.
-- **Transition property for core internals**: While core integration tests, the specification reference generator, and full-snapshot readers still rely on the core's internal line parser and route table, both dispatch paths share the exact same lock keys, handler logic, and startup/stop semantics until full retirement of the core-side wire layer is decided.
+- **Transition property for core internals**: While core integration tests, the specification reference generator, and full-snapshot readers are migrated in phases toward full removal of the core-side wire layer and legacy IPC contracts, both dispatch paths share the exact same lock keys, handler logic, and startup/stop semantics.
 
 ## 3. Alternatives considered
 
@@ -72,12 +73,11 @@ Unify internal in-process communication between the Rust UI/app layer and the Ru
 ## 6. Revisit triggers
 
 - Revisit this decision if ASTAROT ever reintroduces an out-of-process or non-Rust UI frontend that must speak to the core over a process boundary.
-- Revisit the transition property once the maintainers decide how to retire the core-internal line parser, string route table, and legacy IPC contracts.
+- Remove the transition property once phased migration of the core test harness, specification catalog generator, and legacy IPC contracts completes and the core-side wire layer is deleted.
 
 ## 7. Open questions
 
-- **Full retirement of core-internal wire layer and legacy IPC contracts**: Whether and how to migrate or isolate the core integration test suite, benchmark examples, full settings snapshot helper, specification catalog generator, and legacy IPC contracts (`CT-01`, `CT-02`, the IPC endpoint clause of `CT-03`, and `CT-31`) so the core-side line parser and string route table can be removed completely. To be decided by the repository maintainers in Issue #3001.
-- **Structured core-to-UI push events**: Whether unsolicited core-to-UI notifications that still carry canonical `/run/...` endpoint tags and JSON payloads should be replaced by a fully typed Rust event enum once `CT-02` and its notification table are retired. To be decided by the repository maintainers in Issue #3001.
+- **Structured core-to-UI push events**: Whether unsolicited core-to-UI notifications that still carry canonical `/run/...` endpoint tags and JSON payloads should be replaced by a fully typed Rust event enum as part of retiring `CT-02` and its notification table in follow-up work under Issue #3001.
 
 ---
 
@@ -85,6 +85,7 @@ Unify internal in-process communication between the Rust UI/app layer and the Ru
 
 Decision owners: リポジトリの保守担当者
 Related: Issue #3001（内部 IPC の型付き Rust メソッド呼び出しへの一本化）、[ADR-021](adr-021-native-ui-on-cpui.md)、[ADR-029](adr-029-live-graph-cli-and-shipping-contract.md)、[ADR-034](adr-034-resident-plugins-inputs-events-and-actions.md)、[ADR-044](adr-044-trimasel-input.md)、[IPCプロトコル](../spec/ipc-protocol.md)、[契約](../spec/contracts.md)
+Status: 2026-12-29 に採用（Issue #3001）。中核内部の旧ワイヤー層（行パーサー、文字列ルート表、通知名テーブル）および旧 IPC 契約についても、テスト基盤と仕様カタログ生成の型付き移行を経て完全削除する方針を確定し、後続作業として進めます。
 
 ## 1. Context（背景）
 
@@ -108,7 +109,7 @@ Rust 製 UI・アプリ層と Rust 中核の間の同一プロセス内通信を
 - **UI 境界からの文字列エンドポイント要求 API の廃止**: UI リンクは型付きコマンド送信と型付き状態・イベント観測だけを公開します。型なしの文字列エンドポイント要求 API は UI 境界から取り除き、新規の画面コードが文字列ベースの要求を再導入できないようにします。
 - **実行時保証の維持**: 文字列エンドポイントから型付きコマンドへ移行しても、既存の並行性・順序保証・起動完了待ち・即時停止・ミュート・同意確認・秘密情報の伏字化をすべて保ちます。秘密情報や利用者の音声・チャット内容は、デバッグ出力や診断ログへ一切出しません。
 - **外部境界の厳格な分離**: 外部インターフェース（同梱ライブ CLI 契約［ADR-029 の Decision］、プラグインプロトコル［ADR-034 の Decision］、TRIMASEL ローカル IPC［ADR-044 の Decision］、ローカル IME 通信、VRChat OSC、WebSocket、OBS）は内部コマンド列挙型から切り離し、各自のバージョン付き型定義契約を維持します。内部のリファクタリングで外部応答形状やワイヤー形式を変えてはいけません。
-- **中核内部の移行期間における不変条件**: 中核の統合テスト、仕様リファレンス生成、全設定スナップショット読み取りが中核内部の行パーサーと文字列ルート表に依存している間は、中核側ワイヤー層の完全退役が決まるまで、両経路が同一のロックキー、処理本体、起動待ち・停止仕様を共有します。
+- **中核内部の移行期間における不変条件**: 中核の統合テスト、仕様リファレンス生成、全設定スナップショット読み取りを型付き呼び出しへ段階移行し、中核側の旧ワイヤー層と旧 IPC 契約を完全削除するまでの間は、両経路が同一のロックキー、処理本体、起動待ち・停止仕様を共有します。
 
 ## 3. Alternatives considered（検討した案）
 
@@ -137,9 +138,8 @@ Rust 製 UI・アプリ層と Rust 中核の間の同一プロセス内通信を
 ## 6. Revisit triggers（見直す条件）
 
 - 将来、別プロセスまたは Rust 以外の UI フロントエンドを再導入し、プロセス境界を越えて中核と通信する必要が生じた場合に見直します。
-- 中核内部の行パーサー、文字列ルート表、旧 IPC 契約の退役方針を保守担当者が決定した時点で、移行期間中の不変条件を見直します。
+- 中核のテスト基盤、仕様カタログ生成、旧 IPC 契約の段階移行と中核側ワイヤー層の完全削除が完了した時点で、移行期間中の不変条件を外します。
 
 ## 7. 未決のこと
 
-- **中核内部の旧ワイヤー層および旧 IPC 契約の完全退役**: 中核の統合テスト群、ベンチマーク例、全設定スナップショット補助、仕様カタログ生成、および旧 IPC 契約（`CT-01`・`CT-02`・`CT-03` の IPC エンドポイント条項・`CT-31`）をどのように移行・隔離し、中核側の行パーサーと文字列ルート表を完全削除するか。Issue #3001 でリポジトリの保守担当者が決定します。
-- **中核→UI 通知イベントの完全型付き化**: 正規の `/run/...` エンドポイント名と JSON ペイロードを運ぶ未要求通知を、`CT-02` および通知名テーブルの退役と合わせて完全な型付き Rust イベント列挙型へ置き換えるか。Issue #3001 でリポジトリの保守担当者が決定します。
+- **中核→UI 通知イベントの完全型付き化**: 正規の `/run/...` エンドポイント名と JSON ペイロードを運ぶ未要求通知を、Issue #3001 の後続作業で `CT-02` および通知名テーブルを退役させる際に完全な型付き Rust イベント列挙型へ置き換えるか。
