@@ -349,13 +349,6 @@ impl UtilityRuntime {
         true
     }
 
-    pub(crate) fn set_gate_open(&self, node_id: &str, open: bool) {
-        self.states
-            .lock()
-            .unwrap()
-            .gate_overrides
-            .insert(node_id.to_owned(), open);
-    }
 
     pub(crate) fn toggle_gate(&self, node_id: &str, default_open: bool) -> bool {
         let mut states = self.states.lock().unwrap();

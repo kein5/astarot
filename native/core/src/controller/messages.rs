@@ -1269,15 +1269,6 @@ impl Core {
         self.messages().trimasel_receiver.lock().unwrap().is_some()
     }
 
-    /// Delivers confirmed text received from TRIMASEL into all enabled `core.trimasel_input`
-    /// nodes of the active workflow (ADR-044).
-    pub fn deliver_trimasel_input(self: &Arc<Self>, text: &str) -> bool {
-        let Some(project) = self.active_project() else {
-            return false;
-        };
-        self.deliver_trimasel_input_for(text, self.delivery_epoch(), project.id)
-    }
-
     fn deliver_trimasel_input_for(
         self: &Arc<Self>,
         text: &str,
@@ -1557,22 +1548,6 @@ impl Core {
         Some(self.messages().utilities.toggle_gate(node_id, node.gate_open()))
     }
 
-    /// Sets a `core.toggle_gate` node in the active workflow explicitly open or closed.
-    pub fn set_gate_node_open(&self, node_id: &str, open: bool) -> bool {
-        let Some(project) = self.active_project() else {
-            return false;
-        };
-        let exists = project
-            .graph
-            .nodes
-            .iter()
-            .any(|n| n.id == node_id && n.kind == plan::free_graph::TOGGLE_GATE_KIND && project.graph.node_is_enabled_in_graph(node_id));
-        if !exists {
-            return false;
-        }
-        self.messages().utilities.set_gate_open(node_id, open);
-        true
-    }
 
     /// Dispatches an internal event emitted by `from_node_id` along enabled `PortKind::Event`
     /// edges to built-in receivers (`core.toggle_gate`, `core.phrase_source`, and explicit
@@ -1904,16 +1879,6 @@ impl Core {
             None,
         );
         true
-    }
-
-    #[cfg(test)]
-    pub fn set_utility_clock(&self, clock: Arc<dyn utility::UtilityClock>) {
-        self.messages().utilities.set_clock(clock);
-    }
-
-    #[cfg(test)]
-    pub fn pending_utility_timers(&self) -> usize {
-        self.messages().utilities.pending_timers()
     }
 
     /// Triggers a built-in `core.phrase_source` node in the active workflow, emitting its

@@ -780,11 +780,6 @@ impl Project {
         }
     }
 
-    /// Serializes this workflow as a Schema 3 graph JSON object, optionally embedding port specs.
-    pub fn schema3_graph_json(&self, with_ports: bool) -> Value {
-        serde_json::to_value(self.schema3_graph_document(with_ports))
-            .expect("Schema3GraphDocument serializes")
-    }
 
     fn checked(self) -> Result<Self> {
         if !self.unresolved.is_empty() {
