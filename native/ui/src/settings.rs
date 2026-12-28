@@ -2029,6 +2029,17 @@ impl App for SettingsApp {
         if !whisper {
             absent_sections.push(sections::TRANSCRIPTION_FILTER);
         }
+        // Talk AI screen sharing is unavailable on Windows, and the proxy section needs a live core.
+        if self.config.environment().platform == astarot_core::config::Platform::Windows {
+            absent_sections.push(sections::TALK_AI_SCREEN);
+        }
+        if self.core_link.is_none() {
+            absent_sections.push(sections::TALK_AI_PROXY);
+        }
+        // External TTS engine / server settings are drawn only when an installed engine or external server is chosen.
+        if !crate::tts_page::has_external_section(&self.config.get("VOICE_SETTINGS")) {
+            absent_sections.push(sections::TTS_EXTERNAL);
+        }
         if let Some(controller) = &self.realtime {
             self.node_graph.sync_workflows(controller);
         }

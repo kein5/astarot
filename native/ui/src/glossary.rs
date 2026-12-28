@@ -1,7 +1,7 @@
 //! Edit the effective vocabulary. Only explicit saves change the core settings.
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::notices::{Notice, NoticeTone, Notices};
-use crate::settings_frame::PageUi;
+use crate::settings_frame::{PageUi, sections};
 use astarot_core::config::{Config, keys};
 use astarot_core::voice_settings::{Vocabulary, normalize_vocabulary, parse_term};
 use astarot_i18n::{keys::cpui::glossary as t, tr};
@@ -127,7 +127,7 @@ impl Editor {
         config: &Config,
         link: Option<&CoreLink>,
     ) {
-        page.section(ui, "glossary", |ui, page| {
+        page.section(ui, sections::GLOSSARY, |ui, page| {
             setting_group(ui, theme, &t::TITLE.to_string(), |ui| {
                 let v = config.read(keys::REALTIME_ASR_SETTINGS).vocabulary;
                 let busy = self.fetch.is_pending() || self.save.is_pending();

@@ -277,6 +277,10 @@ pub struct SettingsFrame {
     /// The page and the search went into the host's scroll area in this frame, or out of it.
     /// Their controls then have other ids, and the one with the keyboard hands it over.
     moved: bool,
+    /// When enabled by a coverage test, records every `(page, section)` and `(page, row_id)` drawn.
+    record_drawn: bool,
+    drawn_sections: HashSet<(PageId, &'static str)>,
+    drawn_rows: HashSet<(PageId, String)>,
 }
 
 impl SettingsFrame {
@@ -411,6 +415,20 @@ impl SettingsFrame {
         self.layout
     }
 
+    /// Enables recording of drawn `(PageId, section)` and `(PageId, row_id)` pairs for search-index
+    /// coverage tests.
+    #[doc(hidden)]
+    pub fn record_drawn_for_test(&mut self, on: bool) {
+        self.record_drawn = on;
+    }
+
+    /// Returns the recorded `(PageId, section)` and `(PageId, row_id)` pairs drawn while recording
+    /// was enabled.
+    #[doc(hidden)]
+    pub fn drawn_ids_for_test(&self) -> (&HashSet<(PageId, &'static str)>, &HashSet<(PageId, String)>) {
+        (&self.drawn_sections, &self.drawn_rows)
+    }
+
     /// Draws the frame into the space of the current container. `content` draws the page open
     /// now; see the [module](self).
     pub fn show(
@@ -440,6 +458,10 @@ impl SettingsFrame {
         }
         if !usage.has_page(PageId::TalkAi) || usage.features["talk_ai_proxy"] != true {
             self.absent_sections.push(sections::HOTKEYS_PROXY);
+            self.absent_sections.push(sections::TALK_AI_PROXY);
+        }
+        if usage.features["external_cli_translation"] != true {
+            self.absent_sections.push(sections::TRANSLATION_EXTERNAL_CLI);
         }
         for page in cx.kept_pages {
             if !usage.surfaced.contains(page) {
@@ -457,7 +479,10 @@ impl SettingsFrame {
             });
         }
         if self.reveal.is_some_and(|reveal| {
-            self.absent_sections.contains(&reveal.entry.section) || !usage.has_page(reveal.entry.page)
+            self.absent_sections.contains(&reveal.entry.section)
+                || !usage.has_page(reveal.entry.page)
+                || !crate::tts_page::row_visible(reveal.entry.id, &cx.config.get("VOICE_SETTINGS"))
+                || !crate::transcription_page::row_visible(reveal.entry.id, &cx.config.get("REALTIME_ASR_SETTINGS"))
         }) {
             self.reveal = None;
         }
@@ -606,11 +631,19 @@ impl SettingsFrame {
             return (region.rect(), None);
         }
 
+        let host_absent = cx.absent_sections;
         let absent = &self.absent_sections;
         let voice = cx.config.get("VOICE_SETTINGS");
+        let asr = cx.config.get("REALTIME_ASR_SETTINGS");
         let settings = search::search(&self.query, astarot_i18n::language(), |entry| {
-            prerequisite(entry, usage).is_some() || (usage.has_page(entry.page)
-                && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice))
+            if host_absent.contains(&entry.section) {
+                return false;
+            }
+            prerequisite(entry, usage).is_some()
+                || (usage.has_page(entry.page)
+                    && !absent.contains(&entry.section)
+                    && crate::tts_page::row_visible(entry.id, &voice)
+                    && crate::transcription_page::row_visible(entry.id, &asr))
         });
         let mut results: Vec<_> = settings.into_iter().map(|entry| SearchResult::Setting {
             entry,
@@ -1156,6 +1189,8 @@ impl SettingsFrame {
                     has_content: false,
                     waiting_for_content: false,
                     in_row: false,
+                    drawn_sections: this.record_drawn.then_some(&mut this.drawn_sections),
+                    drawn_rows: this.record_drawn.then_some(&mut this.drawn_rows),
                 };
                 page_ui.stops.begin();
                 page_ui.anchors.begin();
@@ -1234,6 +1269,8 @@ pub struct PageUi<'f> {
     waiting_for_content: bool,
     /// Whether a [row](Self::row) is being drawn: a row in it is part of it.
     in_row: bool,
+    drawn_sections: Option<&'f mut HashSet<(PageId, &'static str)>>,
+    drawn_rows: Option<&'f mut HashSet<(PageId, String)>>,
 }
 
 /// Takes the repeats of a key held since [`PageUi::hand_over`], before the page sees them. A
@@ -1315,6 +1352,9 @@ impl<'f> PageUi<'f> {
         body: impl FnOnce(&mut Ui<'_>, &mut PageUi<'f>) -> R,
     ) -> R {
         self.has_content = true;
+        if let Some(drawn) = &mut self.drawn_sections {
+            drawn.insert((self.id, name));
+        }
         let theme = self.theme;
         let id = self.id;
         let led_here = |reveal: &Reveal| reveal.entry.page == id && reveal.entry.section == name;
@@ -1388,6 +1428,9 @@ impl<'f> PageUi<'f> {
         body: impl FnOnce(&mut Ui<'_>, &mut PageUi<'f>) -> R,
     ) -> R {
         let outer = !std::mem::replace(&mut self.in_row, true);
+        if let Some(drawn) = &mut self.drawn_rows {
+            drawn.insert((self.id, setting.to_owned()));
+        }
         let led_here = |reveal: &&mut Reveal| outer && reveal.entry.id == setting && reveal.landing;
         // The name keeps the row the same one while rows over it come and go as the page is read.
         // CPUI scrolls to no control that is disabled, so what is shown is what holds it.
@@ -1404,11 +1447,12 @@ impl<'f> PageUi<'f> {
         self.in_row = !outer;
         // Unless the control took the keyboard itself.
         if let (Some(landing), Some(reveal)) = (landing, self.reveal.as_mut().filter(led_here)) {
-            if !std::mem::replace(&mut reveal.at_row, true) {
+            let newly_at_row = !std::mem::replace(&mut reveal.at_row, true);
+            if newly_at_row {
                 reveal.focus = false;
                 ui.focus(&landing);
             }
-            if std::mem::take(&mut reveal.scroll) {
+            if std::mem::take(&mut reveal.scroll) || newly_at_row {
                 self.anchors.reveal(&response);
             }
         }
@@ -1459,6 +1503,9 @@ impl<'f> PageUi<'f> {
     /// can, unless the user has moved it since.
     pub fn reveal_target(&mut self, ui: &mut Ui<'_>, setting: &str, control: &Response) {
         self.stops.add(control);
+        if let Some(drawn) = &mut self.drawn_rows {
+            drawn.insert((self.id, setting.to_owned()));
+        }
         let Some(reveal) = self.reveal.as_mut().filter(|reveal| reveal.entry.id == setting) else {
             return;
         };
@@ -1477,7 +1524,7 @@ impl<'f> PageUi<'f> {
                 ui.scroll_into_view(control);
             }
         }
-        if std::mem::take(&mut reveal.scroll) {
+        if std::mem::take(&mut reveal.scroll) || waits_at_the_head {
             self.anchors.reveal(control);
         }
     }
@@ -1667,10 +1714,12 @@ fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingE
     if (entry.page == PageId::TalkAi || entry.id == "experimental_features.talk_ai_proxy"
         || matches!(entry.section, sections::HOTKEYS_TALK | sections::HOTKEYS_PROXY)) && !usage.has_page(PageId::TalkAi) {
         SettingEntry::find("experimental_features.talk_ai_conversation")
-    } else if entry.section == sections::HOTKEYS_PROXY && usage.features["talk_ai_proxy"] != true {
+    } else if matches!(entry.section, sections::HOTKEYS_PROXY | sections::TALK_AI_PROXY) && usage.features["talk_ai_proxy"] != true {
         SettingEntry::find("experimental_features.talk_ai_proxy")
     } else if entry.page == PageId::SavedPhrases && !usage.has_page(PageId::SavedPhrases) {
         SettingEntry::find("experimental_features.saved_phrases")
+    } else if entry.section == sections::TRANSLATION_EXTERNAL_CLI && usage.features["external_cli_translation"] != true {
+        SettingEntry::find("experimental_features.external_cli_translation")
     } else {
         None
     }
@@ -1774,6 +1823,8 @@ mod tests {
                     has_content: false,
                     waiting_for_content: false,
                     in_row: false,
+                    drawn_sections: None,
+                    drawn_rows: None,
                 };
                 let (_, area) = ui.scroll().fill().children_with_response(|ui| {
                     // A row over the card takes two lines a pass after the models were loaded.
