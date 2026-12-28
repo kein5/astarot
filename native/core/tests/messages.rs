@@ -3181,6 +3181,61 @@ fn text_shaping_chain_replaces_formats_splits_and_triggers_phrase_source() {
 }
 
 #[test]
+fn text_replace_regex_mode_transforms_chatbox_messages_end_to_end() {
+    use astarot_core::controller::messages::plan::free_graph::TEXT_REPLACE_KIND;
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+
+    let mut project = core.default_project().duplicate("Regex replace".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+
+    let rep_id = project.graph.add_node(TEXT_REPLACE_KIND, [300, 120]).unwrap();
+    {
+        let rep = project.graph.nodes.iter_mut().find(|n| n.id == rep_id).unwrap();
+        assert!(rep.set_own(&NodeValue::TextUseRegex(true)));
+        assert!(rep.set_own(&NodeValue::TextFind(r"(\w+)#(\d+)".into())));
+        assert!(rep.set_own(&NodeValue::TextReplace("$2-$1".into())));
+    }
+    project.graph.connect_ports("in.chat", "text", &rep_id, "text").unwrap();
+    project.graph.connect_ports(&rep_id, "text", &chatbox_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    let _ = run.chat("rx1", "tag#42 ready");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("42-tag ready"));
+
+    run.ui.stop();
+}
+
+#[test]
 fn flow_control_nodes_route_sleep_gate_counter_and_switch_end_to_end() {
     use astarot_core::controller::messages::plan::free_graph::{
         COUNTER_KIND, LANGUAGE_DETECT_KIND, SLEEP_KIND, SWITCH_KIND, TOGGLE_GATE_KIND,

@@ -2455,6 +2455,13 @@ impl FreeGraph {
             {
                 return Err(GraphValidationError::Invalid("automatic cloud or model fallback is forbidden".into()));
             }
+            if node.kind == TEXT_REPLACE_KIND
+                && node.text_use_regex()
+                && !node.text_find().is_empty()
+                && let Err(err) = crate::controller::messages::regex_lite::validate_regex_pattern(node.text_find())
+            {
+                return Err(GraphValidationError::Invalid(format!("invalid regex in {}: {}", node.id, err)));
+            }
             by_id.insert(node.id.as_str(), node);
         }
         if !unknown.is_empty() {
