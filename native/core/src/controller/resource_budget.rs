@@ -29,7 +29,7 @@ use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -181,7 +181,7 @@ fn steady(placement: Placement) -> CpuLoad {
 }
 
 /// The memory a held switch would pass the line of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resource {
     Vram,
@@ -189,7 +189,7 @@ pub enum Resource {
 }
 
 /// Why a switch is held: the memory, the predicted total with the switch on, and the line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverBudget {
     pub resource: Resource,
     pub predicted_bytes: u64,

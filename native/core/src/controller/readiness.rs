@@ -15,6 +15,7 @@
 use super::Core;
 use super::audio_devices::Source;
 use super::realtime_asr::pinned_endpoint;
+use super::live::protocol::{FeatureReadinessEntry, FeatureReadinessMap};
 use super::resource_budget::{self, Budget, OverBudget};
 use super::voice::Voice;
 use crate::config::keys;
@@ -25,8 +26,8 @@ use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_transcription::speechcpp;
 use astarot_tts::client::SpeechCppTts;
 use astarot_tts::settings::VoiceSettings;
-use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -73,7 +74,7 @@ impl Feature {
 }
 
 /// Why a switch cannot be turned on yet. The UI words each as `main_page.switch_blocked.<reason>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     /// The local translation model is not on this PC.
@@ -125,7 +126,7 @@ pub enum Reason {
 /// steps ("translation" the translation model's review, "translator" the translator list,
 /// "recognition_setup" the first-run setup's speech recognition models, "ocr_models" and
 /// "tts_models" a section of their page).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Translation,
@@ -344,28 +345,27 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
     blocks
 }
 
+/// Typed readiness map matching the wire representation of `/get/data/feature_readiness`.
+pub fn answer_typed(blocks: &BTreeMap<Feature, Block>) -> FeatureReadinessMap {
+    let entry = |feature: Feature| match blocks.get(&feature) {
+        None => FeatureReadinessEntry::ready(),
+        Some(block) => FeatureReadinessEntry::from_block(block),
+    };
+    FeatureReadinessMap {
+        translation: entry(Feature::Translation),
+        transcription_send: entry(Feature::TranscriptionSend),
+        transcription_receive: entry(Feature::TranscriptionReceive),
+        ocr: entry(Feature::Ocr),
+        tts: entry(Feature::Tts),
+        rvc: entry(Feature::Rvc),
+    }
+}
+
 /// The answer on the wire: every switch by its id, `{"ready": true}`, or `{"ready": false,
 /// "reason", "action", "missing"}` with `action` null when there is nothing to do but wait and
 /// `missing` only when more than one thing is.
 pub fn answer(blocks: &BTreeMap<Feature, Block>) -> Value {
-    let mut answer = Map::new();
-    for feature in Feature::ALL {
-        let value = match blocks.get(&feature) {
-            None => json!({ "ready": true }),
-            Some(block) => {
-                let mut value = json!({ "ready": false, "reason": block.reason, "action": block.action });
-                if !block.missing.is_empty() {
-                    value["missing"] = json!(block.missing);
-                }
-                if let Some(over) = block.over_budget {
-                    value["budget"] = json!(over);
-                }
-                value
-            }
-        };
-        answer.insert(feature.id().into(), value);
-    }
-    Value::Object(answer)
+    serde_json::to_value(answer_typed(blocks)).expect("feature readiness map serializes")
 }
 
 pub(crate) fn add(b: &mut super::routes::Builder<'_>) {
@@ -440,11 +440,16 @@ impl Core {
         }
     }
 
-    /// `/get/data/feature_readiness`.
-    pub fn feature_readiness(&self) -> Value {
+    /// Typed `/get/data/feature_readiness` snapshot.
+    pub fn feature_readiness_typed(&self) -> FeatureReadinessMap {
         let computed = blocks(&self.readiness_inputs());
         self.record_safe_mode_holds(&computed);
-        answer(&computed)
+        answer_typed(&computed)
+    }
+
+    /// `/get/data/feature_readiness`.
+    pub fn feature_readiness(&self) -> Value {
+        serde_json::to_value(self.feature_readiness_typed()).expect("feature readiness map serializes")
     }
 
     /// The local translation model the selected translator needs, if it is missing.

@@ -99,6 +99,29 @@ impl Project {
             && self.graph.validate().is_ok()
     }
 
+    /// Typed portable preset document (`astarot-workflow-1`) for `astarot-cli-1`.
+    pub(crate) fn share_document(&self) -> crate::controller::live::protocol::PresetDocument {
+        let mut plan = self.clone();
+        plan.sync_graph();
+        // No permission goes along: what waits for consent is off.
+        plan.enforce_consent(true);
+        let nodes: Vec<_> = plan.graph.nodes.iter().map(shared_node).collect();
+        let routes = plan.routes_dto();
+        let own = plan.own_dto();
+        let targets = plan.targets_dto();
+        let engines = plan.engines_dto();
+        crate::controller::live::protocol::PresetDocument {
+            format: WORKFLOW.to_owned(),
+            nodes,
+            edges: plan.graph.edges,
+            tab: plan.tab,
+            routes,
+            own,
+            targets,
+            engines,
+        }
+    }
+
     /// The document of a file of [`WORKFLOW`].
     pub(crate) fn share(&self) -> Value {
         let mut plan = self.clone();

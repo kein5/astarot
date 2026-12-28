@@ -128,36 +128,29 @@ fn editor_sync_and_live_unmute_banner_persist_and_quick_remute_works() {
     // External CLI reads status observation token (waiting for VoiceRoute worker to settle)
     // and unmutes via real IPC.
     let mut client = LiveClient::connect(dir.path()).unwrap();
-    let wait_route_settled = |client: &mut LiveClient| -> serde_json::Value {
+    let wait_route_settled = |client: &mut LiveClient| -> astarot_core::controller::live::LiveStatus {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let status = client.request(LiveRequest::Status).unwrap();
-            let route = &status["voice"]["route"];
-            if route["closed"].as_bool() != Some(true)
-                && route["preparing"].as_bool() != Some(true)
-                && route["pending"].as_bool() != Some(true)
-                && route["error"].is_null()
-            {
+            let status = client.status().unwrap();
+            let route = status.voice.route.as_ref().expect("voice route snapshot");
+            if !route.closed && !route.preparing && !route.pending && route.error.is_none() {
                 return status;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "voice route stayed transitioning: {route}"
+                "voice route stayed transitioning: {route:?}"
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     };
     let status = wait_route_settled(&mut client);
-    let obs = status["voice"]["observationToken"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let obs = status.voice.observation_token;
     let unmuted = client
         .request(LiveRequest::UnmuteVoice {
             expected_observation: obs,
         })
         .unwrap();
-    assert_eq!(unmuted["committed"], json!(true));
+    assert_eq!(unmuted.to_value()["committed"], json!(true));
     let _ = wait_route_settled(&mut client);
     assert!(!core.live_voice_muted());
 

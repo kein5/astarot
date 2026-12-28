@@ -10,6 +10,11 @@ use super::{
     share,
 };
 use crate::config::project_file;
+use crate::controller::live::protocol::{
+    MutatedWorkflowDocument, NodePortsDto, PlanDocumentResponse, PortSpecDto, PresetDocument,
+    ProjectDocument, SavedPlanDocument, Schema3GraphDocument, Schema3GraphNode,
+    StoredWorkflowDocument, UnresolvedPlanDocument, ValidResponse, WorkflowDryRunDocument,
+};
 use PlanError::*;
 use astarot_tts::settings::EngineVoice;
 pub use files::PresetLocation;
@@ -246,7 +251,7 @@ pub enum Request {
     ImportPreset { bytes: Vec<u8>, name: String },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub id: u64,
@@ -257,32 +262,41 @@ pub struct Summary {
     pub unresolved: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Response {
     Plans(Vec<Summary>),
-    Valid { valid: bool },
-    Document(Value),
+    WorkflowDryRun(WorkflowDryRunDocument),
+    WorkflowMutated(MutatedWorkflowDocument),
+    Plan(PlanDocumentResponse),
+    WorkflowSaved(ProjectDocument),
+    Graph(Schema3GraphDocument),
+    Preset(PresetDocument),
+    Valid(ValidResponse),
 }
 
 fn engines() -> Value {
     json!(crate::languages::translation_engines())
 }
 
-fn encode_port(spec: &PortSpec) -> Value {
-    json!({
-        "id": spec.id,
-        "kind": spec.kind,
-        "cardinality": spec.cardinality,
-    })
+fn port_spec_dto(spec: &PortSpec) -> PortSpecDto {
+    PortSpecDto {
+        id: spec.id.to_owned(),
+        kind: spec.kind,
+        cardinality: spec.cardinality,
+    }
+}
+
+fn ports_metadata_dto_for_kind(kind: &str) -> NodePortsDto {
+    let (inputs, outputs) = ports_for_kind(kind);
+    NodePortsDto {
+        inputs: inputs.iter().map(port_spec_dto).collect(),
+        outputs: outputs.iter().map(port_spec_dto).collect(),
+    }
 }
 
 fn ports_metadata_for_kind(kind: &str) -> Value {
-    let (inputs, outputs) = ports_for_kind(kind);
-    json!({
-        "inputs": inputs.iter().map(encode_port).collect::<Vec<_>>(),
-        "outputs": outputs.iter().map(encode_port).collect::<Vec<_>>(),
-    })
+    serde_json::to_value(ports_metadata_dto_for_kind(kind)).expect("NodePortsDto serializes")
 }
 
 fn resolve_node_ref(raw: &str, created: &[String], aliases: &HashMap<String, String>) -> Result<String> {
@@ -741,37 +755,37 @@ fn reachable_sources(graph: &FreeGraph, node_id: &str) -> BTreeSet<String> {
 }
 
 impl Project {
-    /// Serializes this workflow as a Schema 3 graph JSON object, optionally embedding port specs.
-    pub fn schema3_graph_json(&self, with_ports: bool) -> Value {
-        let nodes: Vec<Value> = self
+    /// Builds the typed Schema 3 graph document, optionally embedding port specs.
+    pub fn schema3_graph_document(&self, with_ports: bool) -> Schema3GraphDocument {
+        let nodes = self
             .graph
             .nodes
             .iter()
-            .map(|node| {
-                let mut val = serde_json::to_value(node).unwrap_or(Value::Null);
-                if with_ports && let Some(obj) = val.as_object_mut() {
-                    obj.insert("ports".into(), ports_metadata_for_kind(&node.kind));
-                }
-                val
+            .map(|node| Schema3GraphNode {
+                node: node.clone(),
+                ports: with_ports.then(|| ports_metadata_dto_for_kind(&node.kind)),
             })
             .collect();
-        let mut doc = json!({
-            "schema": FREE_GRAPH_SCHEMA,
-            "projectId": self.id,
-            "revision": self.revision,
-            "name": self.name,
-            "nodes": nodes,
-            "edges": self.graph.edges,
-            "requires": self.graph.requires,
-            "tab": self.tab,
-            "own": self.own.to_stored(),
-            "targets": self.targets.to_stored(),
-            "engines": self.engines.to_stored(),
-        });
-        if let Some(origin) = &self.graph.template_origin {
-            doc["templateOrigin"] = json!(origin);
+        Schema3GraphDocument {
+            schema: FREE_GRAPH_SCHEMA,
+            project_id: self.id,
+            revision: self.revision,
+            name: self.name.clone(),
+            nodes,
+            edges: self.graph.edges.clone(),
+            requires: self.graph.requires.clone(),
+            tab: self.tab.clone(),
+            own: self.own_dto(),
+            targets: self.targets_dto(),
+            engines: self.engines_dto(),
+            template_origin: self.graph.template_origin.clone(),
         }
-        doc
+    }
+
+    /// Serializes this workflow as a Schema 3 graph JSON object, optionally embedding port specs.
+    pub fn schema3_graph_json(&self, with_ports: bool) -> Value {
+        serde_json::to_value(self.schema3_graph_document(with_ports))
+            .expect("Schema3GraphDocument serializes")
     }
 
     fn checked(self) -> Result<Self> {
@@ -1277,6 +1291,15 @@ pub fn read_document(path: &Path) -> Result<Vec<u8>> {
     Ok(project_file::read_bytes(path)?)
 }
 
+pub fn write_preset_document(
+    path: &Path,
+    preset: &PresetDocument,
+    dry_run: bool,
+) -> Result<PresetLocation> {
+    let value = serde_json::to_value(preset).map_err(|_| Io)?;
+    write_preset(path, &value, dry_run)
+}
+
 pub fn write_preset(path: &Path, preset: &Value, dry_run: bool) -> Result<PresetLocation> {
     check_document_path(path, true)?;
     if path.extension().is_none_or(|ext| ext != "json") {
@@ -1471,6 +1494,12 @@ impl Library<'_> {
         Some(p.provider_matches(&self.default_plan().ok()?))
     }
 
+    /// Compare a typed saved workflow document without another read of the numbered file.
+    pub fn saved_provider_matches_document(&self, document: &ProjectDocument) -> Option<bool> {
+        let value = serde_json::to_value(document).ok()?;
+        self.saved_provider_matches(&value)
+    }
+
     fn save(
         &self,
         mut p: Project,
@@ -1494,7 +1523,8 @@ impl Library<'_> {
         p.enforce_consent(false);
         p.revision = p.revision.checked_add(1).ok_or(RevisionConflict)?;
         let path = self.path(p.id);
-        let data = p.checked()?.encode();
+        let checked = p.checked()?;
+        let data = checked.encode();
         if crate::config::to_python_json(&data).len() as u64 > project_file::LIMIT {
             return Err(SizeLimitExceeded);
         }
@@ -1502,25 +1532,36 @@ impl Library<'_> {
             fs::create_dir_all(self.directory)?;
             crate::config::write_project_checked(&path, previous.as_ref(), &data, check)?;
         }
+        let document = checked.encode_document();
         if dry_run {
-            let mut preview = json!({"before": previous, "after": data, "valid": true});
-            if let Some(outcomes) = outcomes {
-                preview["outcomes"] = json!(outcomes);
+            let before = previous
+                .map(serde_json::from_value::<StoredWorkflowDocument>)
+                .transpose()
+                .map_err(|_| Io)?;
+            Ok(Response::WorkflowDryRun(WorkflowDryRunDocument {
+                before,
+                after: document,
+                valid: true,
+                outcomes,
+            }))
+        } else if let Some(outcomes) = outcomes {
+            let mut node_id = None;
+            let mut connect_outcome = None;
+            if let [OpOutcome::AddNode { node_id: id } | OpOutcome::DuplicateNode { node_id: id }] =
+                outcomes.as_slice()
+            {
+                node_id = Some(id.clone());
+            } else if let [OpOutcome::Connect { outcome }] = outcomes.as_slice() {
+                connect_outcome = Some(outcome.clone());
             }
-            Ok(Response::Document(preview))
+            Ok(Response::WorkflowMutated(MutatedWorkflowDocument {
+                document,
+                node_id,
+                connect_outcome,
+                outcomes,
+            }))
         } else {
-            let mut response = data;
-            if let Some(outcomes) = outcomes {
-                if let [OpOutcome::AddNode { node_id } | OpOutcome::DuplicateNode { node_id }] =
-                    outcomes.as_slice()
-                {
-                    response["nodeId"] = json!(node_id);
-                } else if let [OpOutcome::Connect { outcome }] = outcomes.as_slice() {
-                    response["connectOutcome"] = json!(outcome);
-                }
-                response["outcomes"] = json!(outcomes);
-            }
-            Ok(Response::Document(response))
+            Ok(Response::WorkflowSaved(document))
         }
     }
 
@@ -1560,24 +1601,39 @@ impl Library<'_> {
         match request {
             ListPlans => Ok(Response::Plans(self.ids()?.into_iter().map(|id| self.summary(id)).collect())),
             GetPlan(id) => {
-                let (p, mut data) = self.load(id)?;
+                let (p, data) = self.load(id)?;
                 if !p.unresolved.is_empty() {
-                    return Ok(Response::Document(
-                        json!({"projectId":id,"revision":p.revision,"name":p.name,"schema":data["schema"].as_u64(),"unresolved":true}),
-                    ));
+                    return Ok(Response::Plan(PlanDocumentResponse::Unresolved(
+                        UnresolvedPlanDocument {
+                            project_id: id,
+                            revision: p.revision,
+                            name: p.name,
+                            schema: data["schema"].as_u64(),
+                            unresolved: true,
+                        },
+                    )));
                 }
                 let p = p.checked()?;
-                data["providerMatches"] = if id == 0 {
-                    Value::Bool(true)
+                let document: StoredWorkflowDocument =
+                    serde_json::from_value(data).map_err(|_| Io)?;
+                let provider_matches = if id == 0 {
+                    Some(true)
                 } else {
-                    json!(self.default_plan().ok().map(|default| p.provider_matches(&default)))
+                    self.default_plan()
+                        .ok()
+                        .map(|default| p.provider_matches(&default))
                 };
-                data["unresolved"] = json!(false);
-                Ok(Response::Document(data))
+                Ok(Response::Plan(PlanDocumentResponse::Saved(
+                    SavedPlanDocument {
+                        document,
+                        provider_matches,
+                        unresolved: false,
+                    },
+                )))
             }
             GetGraph { id, with_ports } => {
                 let (p, _) = read(id)?;
-                Ok(Response::Document(p.schema3_graph_json(with_ports)))
+                Ok(Response::Graph(p.schema3_graph_document(with_ports)))
             }
             ValidatePlan(id) => {
                 let (p, _) = read(id)?;
@@ -1585,7 +1641,7 @@ impl Library<'_> {
                     GraphValidationError::UnknownKinds(_) => UnresolvedNodes,
                     GraphValidationError::Invalid(reason) => invalid(reason),
                 })?;
-                Ok(Response::Valid { valid: true })
+                Ok(Response::Valid(ValidResponse { valid: true }))
             }
             ValidateDocument { bytes, graph } => {
                 let data = parse(&bytes)?;
@@ -1604,7 +1660,7 @@ impl Library<'_> {
                         .ok_or_else(|| invalid("invalid saved plan"))?
                         .checked()?;
                 }
-                Ok(Response::Valid { valid: true })
+                Ok(Response::Valid(ValidResponse { valid: true }))
             }
             MutateGraph { id, ops } => {
                 if id == 0 {
@@ -1615,7 +1671,7 @@ impl Library<'_> {
                 self.save(p, Some(old), dry_run, Some(outcomes), check)
             }
             SavePlan { id, name } => self.save(read(id)?.0.duplicate(name), None, dry_run, None, check),
-            ExportPreset(id) => Ok(Response::Document(read(id)?.0.share())),
+            ExportPreset(id) => Ok(Response::Preset(read(id)?.0.share_document())),
             ImportPreset { bytes, name } => {
                 self.save(share::decode_preset(&parse(&bytes)?, name, &engines())?, None, dry_run, None, check)
             }
@@ -1733,7 +1789,7 @@ mod tests {
         assert_eq!(fs::read(library.path(1)).unwrap(), before);
 
         // Valid batch with $new0 and node setting succeeds in one revision.
-        let Response::Document(doc) = library
+        let Response::WorkflowMutated(doc) = library
             .execute(
                 Request::MutateGraph {
                     id: 1,
@@ -1760,10 +1816,10 @@ mod tests {
             )
             .unwrap()
         else {
-            panic!("expected document");
+            panic!("expected mutated workflow document");
         };
-        assert_eq!(doc["revision"], 2);
-        assert_eq!(doc["outcomes"].as_array().unwrap().len(), 3);
+        assert_eq!(doc.document.revision, 2);
+        assert_eq!(doc.outcomes.len(), 3);
     }
 
     #[test]

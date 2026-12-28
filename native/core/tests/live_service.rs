@@ -11,8 +11,9 @@ mod common;
 use astarot_core::config::{Platform, keys};
 use astarot_core::controller::Core;
 use astarot_core::controller::live::{
-    LiveAuditRecord, LiveAuditSink, LiveFeature, LiveFeatureStarter, LiveRequest, LiveService,
-    LiveUiEvent, LiveUiSink, MuteOrigin,
+    DeleteWorkflowResponse, LiveAuditRecord, LiveAuditSink, LiveFeature, LiveFeatureStarter,
+    LiveRequest, LiveResponse, LiveService, LiveStatus, LiveUiEvent, LiveUiSink, MuteOrigin,
+    StartFeatureResponse, StartFeatureResult, UnmuteVoiceResponse,
 };
 use astarot_core::controller::messages::plan::graph::{GraphOp, PlanError};
 use common::fake_audio::FakeAudio;
@@ -137,7 +138,7 @@ fn live_cli_is_disabled_by_default_and_startup_flag_respects_preapproved_cap_and
     // `--enable-live-cli` enables acceptance for this launch ONLY, capped by pre-approved settings.
     core.live().enable_for_launch(core.config());
     assert!(!core.config().read(keys::LIVE_CLI_ENABLED), "must not write back to config");
-    let status = svc.handle(LiveRequest::Status).unwrap();
+    let status = svc.handle(LiveRequest::Status).unwrap().to_value();
     assert_eq!(status["capabilities"]["workflowWrite"], true);
     assert_eq!(status["capabilities"]["voiceMute"], true);
     assert_eq!(status["capabilities"]["workflowSwitch"], false);
@@ -146,13 +147,13 @@ fn live_cli_is_disabled_by_default_and_startup_flag_respects_preapproved_cap_and
     // Even if another toggle is turned on later in config while still under startup-flag mode,
     // the startup cap holds (intersection of pre-approved at launch and current config).
     core.config().write(keys::LIVE_CLI_ALLOW_WORKFLOW_SWITCH, true).unwrap();
-    let status = svc.handle(LiveRequest::Status).unwrap();
+    let status = svc.handle(LiveRequest::Status).unwrap().to_value();
     assert_eq!(status["capabilities"]["workflowSwitch"], false);
 
     // Revoking a pre-approved capability takes effect immediately and advances capabilityGeneration.
     let gen_before = status["capabilityGeneration"].as_u64().unwrap();
     core.config().write(keys::LIVE_CLI_ALLOW_WORKFLOW_WRITE, false).unwrap();
-    let status_after = svc.handle(LiveRequest::Status).unwrap();
+    let status_after = svc.handle(LiveRequest::Status).unwrap().to_value();
     assert_eq!(status_after["capabilities"]["workflowWrite"], false);
     assert!(status_after["capabilityGeneration"].as_u64().unwrap() > gen_before);
     assert!(matches!(
@@ -180,43 +181,55 @@ fn idle_standby_switch_succeeds_while_busy_and_dirty_editor_are_refused() {
     let core = svc.core();
 
     // Create two workflows via live Stage 2.
-    let w1 = svc
+    let LiveResponse::WorkflowSaved(w1) = svc
         .handle(LiveRequest::SavePlan {
             id: 0,
             name: "First".into(),
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap();
-    let id1 = w1["projectId"].as_u64().unwrap();
-    let w2 = svc
+        .unwrap()
+    else {
+        panic!("expected WorkflowSaved");
+    };
+    let id1 = w1.project_id;
+    let LiveResponse::WorkflowSaved(w2) = svc
         .handle(LiveRequest::SavePlan {
             id: 0,
             name: "Second".into(),
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap();
-    let id2 = w2["projectId"].as_u64().unwrap();
+        .unwrap()
+    else {
+        panic!("expected WorkflowSaved");
+    };
+    let id2 = w2.project_id;
 
     // Apply workflow 1 while completely idle -> succeeds (sets lifecycle.running = true).
-    let applied1 = svc
+    let LiveResponse::ApplyWorkflow(applied1) = svc
         .handle(LiveRequest::ApplyWorkflow {
             id: id1,
             expected_rev: Some(1),
         })
-        .unwrap();
-    assert_eq!(applied1["applied"], true);
+        .unwrap()
+    else {
+        panic!("expected ApplyWorkflow");
+    };
+    assert!(applied1.applied);
     assert_eq!(core.active_project().unwrap().id, id1);
 
     // D4: `lifecycle.running == true` with all features off is still idle -> switching to 2 succeeds!
-    let applied2 = svc
+    let LiveResponse::ApplyWorkflow(applied2) = svc
         .handle(LiveRequest::ApplyWorkflow {
             id: id2,
             expected_rev: Some(1),
         })
-        .unwrap();
-    assert_eq!(applied2["id"], id2);
+        .unwrap()
+    else {
+        panic!("expected ApplyWorkflow");
+    };
+    assert_eq!(applied2.id, id2);
     assert_eq!(core.active_project().unwrap().id, id2);
 
     // D5: Unsaved edits on workflow 1 in UI reject switching to 1 with EditorDirty (exit 4).
@@ -254,7 +267,8 @@ fn idle_standby_switch_succeeds_while_busy_and_dirty_editor_are_refused() {
             id: id1,
             expected_rev: Some(1),
         })
-        .unwrap()["id"],
+        .unwrap()
+        .to_value()["id"],
         id1
     );
 }
@@ -274,7 +288,8 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap()["projectId"]
+        .unwrap()
+        .to_value()["projectId"]
         .as_u64()
         .unwrap();
     let id_cli = svc
@@ -284,7 +299,8 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap()["projectId"]
+        .unwrap()
+        .to_value()["projectId"]
         .as_u64()
         .unwrap();
     let id_extra = svc
@@ -294,7 +310,8 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap()["projectId"]
+        .unwrap()
+        .to_value()["projectId"]
         .as_u64()
         .unwrap();
 
@@ -332,16 +349,19 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
     core.live().update_editor_state(Some(id_cli), false);
 
     // Dry-run previews without deleting.
-    let preview = svc
+    let LiveResponse::DeleteWorkflow(DeleteWorkflowResponse::DryRun(preview)) = svc
         .handle(LiveRequest::DeleteWorkflow {
             id: id_cli,
             expected_rev: 1,
             confirm_name: "CLI Target".into(),
             dry_run: true,
         })
-        .unwrap();
-    assert_eq!(preview["dryRun"], true);
-    assert_eq!(preview["id"], id_cli);
+        .unwrap()
+    else {
+        panic!("expected DeleteWorkflow DryRun");
+    };
+    assert!(preview.dry_run);
+    assert_eq!(preview.id, id_cli);
     assert!(core.saved_projects().iter().any(|p| p.id == id_cli));
 
     // User deletes `id_ui` from the UI sidebar first.
@@ -353,15 +373,18 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
     core.delete_workflow(&ui_proj).unwrap();
 
     // Immediately after, CLI deletes `id_cli`. This MUST NOT overwrite the UI undo slot!
-    let deleted = svc
+    let LiveResponse::DeleteWorkflow(DeleteWorkflowResponse::Deleted(deleted)) = svc
         .handle(LiveRequest::DeleteWorkflow {
             id: id_cli,
             expected_rev: 1,
             confirm_name: "CLI Target".into(),
             dry_run: false,
         })
-        .unwrap();
-    let token = deleted["undoToken"].as_str().unwrap().to_owned();
+        .unwrap()
+    else {
+        panic!("expected DeleteWorkflow Deleted");
+    };
+    let token = deleted.undo_token;
     assert!(!core.saved_projects().iter().any(|p| p.id == id_cli));
 
     // UI undo still restores `id_ui` intact!
@@ -376,10 +399,13 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
         }),
         Err(PlanError::RevisionConflict)
     );
-    let restored_cli = svc
+    let LiveResponse::UndoDeleteWorkflow(restored_cli) = svc
         .handle(LiveRequest::UndoDeleteWorkflow { token: token.clone() })
-        .unwrap();
-    assert_eq!(restored_cli["id"], id_cli);
+        .unwrap()
+    else {
+        panic!("expected UndoDeleteWorkflow");
+    };
+    assert_eq!(restored_cli.id, id_cli);
     assert_eq!(core.active_project(), None);
 
     // Slot is now empty -> second undo returns NotFound.
@@ -399,13 +425,16 @@ fn delete_requires_exact_confirmation_and_keeps_ui_and_cli_undo_slots_separate()
         }),
         Err(PlanError::RevisionConflict)
     );
-    let reordered = svc
+    let LiveResponse::ReorderWorkflows(reordered) = svc
         .handle(LiveRequest::ReorderWorkflows {
             ids: vec![id_extra, id_cli, id_ui],
             expected_order: current,
         })
-        .unwrap();
-    assert_eq!(reordered["order"], json!([id_extra, id_cli, id_ui]));
+        .unwrap()
+    else {
+        panic!("expected ReorderWorkflows");
+    };
+    assert_eq!(reordered.order, vec![id_extra, id_cli, id_ui]);
     assert_eq!(
         core.saved_projects().iter().map(|p| p.id).collect::<Vec<_>>(),
         vec![id_extra, id_cli, id_ui]
@@ -432,10 +461,10 @@ fn stage3_start_checks_graph_capabilities_and_user_stop_wins_race() {
     // Inject a fake starter that simulates a user stop occurring mid-start: user stop must win!
     struct RacingStopStarter;
     impl LiveFeatureStarter for RacingStopStarter {
-        fn start(&self, core: &Core, _feature: LiveFeature) -> Result<Value, PlanError> {
+        fn start(&self, core: &Core, _feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
             // Simulate user pressing Stop All while start is in flight.
             core.revoke_delivery();
-            Ok(json!(true))
+            Ok(StartFeatureResult::Flag(true))
         }
     }
     core.live().set_feature_starter(Arc::new(RacingStopStarter));
@@ -452,20 +481,27 @@ fn stage3_start_checks_graph_capabilities_and_user_stop_wins_race() {
     // Clean start succeeds and emits UI notice.
     struct OkStarter;
     impl LiveFeatureStarter for OkStarter {
-        fn start(&self, _core: &Core, _feature: LiveFeature) -> Result<Value, PlanError> {
-            Ok(json!(true))
+        fn start(&self, _core: &Core, _feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
+            Ok(StartFeatureResult::Flag(true))
         }
     }
     let ui_sink = Arc::new(TestUiSink::default());
     core.live().set_ui_sink(ui_sink.clone());
     core.live().set_feature_starter(Arc::new(OkStarter));
-    let started = svc
+    let LiveResponse::StartFeature(StartFeatureResponse::Started {
+        started,
+        unchanged,
+        ..
+    }) = svc
         .handle(LiveRequest::StartFeature {
             feature: LiveFeature::Translation,
         })
-        .unwrap();
-    assert_eq!(started["started"], true);
-    assert_eq!(started["unchanged"], false);
+        .unwrap()
+    else {
+        panic!("expected StartFeature::Started");
+    };
+    assert!(started);
+    assert!(!unchanged);
     assert!(
         ui_sink
             .events
@@ -490,21 +526,24 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
     core.live().set_audit_sink(audit.clone());
     core.live().set_ui_sink(ui_sink.clone());
 
+    let status_of = || -> LiveStatus {
+        let LiveResponse::Status(s) = svc.handle(LiveRequest::Status).unwrap() else {
+            panic!("expected Status");
+        };
+        s
+    };
+
     let wait_route_settled = || {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let s = svc.handle(LiveRequest::Status).unwrap();
-            let route = &s["voice"]["route"];
-            if route["closed"].as_bool() != Some(true)
-                && route["preparing"].as_bool() != Some(true)
-                && route["pending"].as_bool() != Some(true)
-                && route["error"].is_null()
-            {
+            let s = status_of();
+            let route = s.voice.route.as_ref().expect("voice route snapshot");
+            if !route.closed && !route.preparing && !route.pending && route.error.is_none() {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "voice route stayed transitioning: {route}"
+                "voice route stayed transitioning: {route:?}"
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -514,17 +553,19 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
     // User mutes output via UI/hotkey endpoint, then wait for VoiceRoute worker to confirm mute.
     let _ = ui.ok("/run/mute_voice", None);
     wait_route_settled();
-    let status = svc.handle(LiveRequest::Status).unwrap();
-    assert_eq!(status["voice"]["muted"], true);
-    assert_eq!(status["voice"]["muteOrigin"], "user");
-    let token_user = status["voice"]["observationToken"].as_str().unwrap().to_owned();
+    let status = status_of();
+    assert!(status.voice.muted);
+    assert_eq!(status.voice.mute_origin, MuteOrigin::User);
+    let token_user = status.voice.observation_token;
 
     // Repeated CLI mute keeps `user` as original mute origin while advancing observation generation!
-    let mute_again = svc.handle(LiveRequest::MuteVoice).unwrap();
+    let LiveResponse::MuteVoice(mute_again) = svc.handle(LiveRequest::MuteVoice).unwrap() else {
+        panic!("expected MuteVoice");
+    };
     wait_route_settled();
-    assert_eq!(mute_again["unchanged"], true);
-    assert_eq!(mute_again["muteOrigin"], "user");
-    let token_after_remute = mute_again["observationToken"].as_str().unwrap().to_owned();
+    assert!(mute_again.unchanged);
+    assert_eq!(mute_again.mute_origin, MuteOrigin::User);
+    let token_after_remute = mute_again.observation_token;
     assert_ne!(token_user, token_after_remute);
 
     // Stale token from before re-mute is rejected with RevisionConflict (exit 4), output stays muted.
@@ -534,7 +575,7 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
         }),
         Err(PlanError::RevisionConflict)
     );
-    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], true);
+    assert!(status_of().voice.muted);
 
     // Audit failure before unmute keeps output muted and returns Io (exit 6).
     let failing_audit = TestAuditSink::fail_first();
@@ -545,7 +586,7 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
         }),
         Err(PlanError::Io)
     );
-    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], true);
+    assert!(status_of().voice.muted);
 
     // UI notice registration failure before unmute also keeps output muted and returns Io (exit 6).
     core.live().set_audit_sink(audit.clone());
@@ -556,7 +597,7 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
         }),
         Err(PlanError::Io)
     );
-    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], true);
+    assert!(status_of().voice.muted);
     ui_sink.fail_register.store(false, Ordering::Release);
 
     // Re-mute occurring DURING UI notice registration causes pre-commit recheck to refuse (exit 4).
@@ -572,24 +613,24 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
         }),
         Err(PlanError::RevisionConflict)
     );
-    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], true);
+    assert!(status_of().voice.muted);
     *ui_sink.on_register.lock().unwrap() = None;
 
     // Fresh observation token succeeds in unmuting user-applied mute, with audit record + UI notice.
-    let fresh_token = svc.handle(LiveRequest::Status).unwrap()["voice"]["observationToken"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let res = svc
+    let fresh_token = status_of().voice.observation_token;
+    let LiveResponse::UnmuteVoice(UnmuteVoiceResponse::Committed(res)) = svc
         .handle(LiveRequest::UnmuteVoice {
             expected_observation: fresh_token,
         })
-        .unwrap();
-    assert_eq!(res["unmuted"], true);
-    assert_eq!(res["committed"], true);
-    assert_eq!(res["previousMuteOrigin"], "user");
+        .unwrap()
+    else {
+        panic!("expected UnmuteVoice::Committed");
+    };
+    assert!(res.unmuted);
+    assert!(res.committed);
+    assert_eq!(res.previous_mute_origin, MuteOrigin::User);
     wait_route_settled();
-    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], false);
+    assert!(!status_of().voice.muted);
     assert!(
         audit
             .records
@@ -602,20 +643,20 @@ fn voice_unmute_handles_user_mute_stale_observation_audit_and_notice_failures() 
     // Post-commit audit & notice failure reports committed unmute + recordingError and queues notice recovery.
     let _ = svc.handle(LiveRequest::MuteVoice).unwrap();
     wait_route_settled();
-    let tok = svc.handle(LiveRequest::Status).unwrap()["voice"]["observationToken"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let tok = status_of().voice.observation_token;
     core.live().set_audit_sink(TestAuditSink::fail_second());
     ui_sink.fail_commit.store(true, Ordering::Release);
-    let post_err = svc
+    let LiveResponse::UnmuteVoice(UnmuteVoiceResponse::Committed(post_err)) = svc
         .handle(LiveRequest::UnmuteVoice {
             expected_observation: tok,
         })
-        .unwrap();
-    assert_eq!(post_err["committed"], true);
-    assert_eq!(post_err["unmuted"], true);
-    assert!(post_err["recordingError"].as_array().unwrap().len() == 2);
+        .unwrap()
+    else {
+        panic!("expected UnmuteVoice::Committed");
+    };
+    assert!(post_err.committed);
+    assert!(post_err.unmuted);
+    assert_eq!(post_err.recording_error.len(), 2);
     assert!(!core.live().pending_notice_recoveries().is_empty());
 }
 
@@ -635,58 +676,74 @@ fn noop_ui_sink_refuses_unmute_and_switch_does_not_deadlock_with_tts_mode_set() 
 
     // Without a real UI sink installed, NoopUiSink must refuse unmute notice registration (Io)
     // and keep output muted.
-    let muted = svc.handle(LiveRequest::MuteVoice).unwrap();
+    let LiveResponse::MuteVoice(muted) = svc.handle(LiveRequest::MuteVoice).unwrap() else {
+        panic!("expected MuteVoice");
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
-        let s = svc.handle(LiveRequest::Status).unwrap();
-        let r = &s["voice"]["route"];
-        if r["pending"].as_bool() != Some(true) && r["preparing"].as_bool() != Some(true) {
+        let LiveResponse::Status(s) = svc.handle(LiveRequest::Status).unwrap() else {
+            panic!("expected Status");
+        };
+        let r = s.voice.route.as_ref().expect("voice route snapshot");
+        if !r.pending && !r.preparing {
             break;
         }
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let obs = muted["observationToken"].as_str().unwrap().to_owned();
+    let obs = muted.observation_token;
     assert_eq!(
         svc.handle(LiveRequest::UnmuteVoice {
             expected_observation: obs,
         }),
         Err(PlanError::Io)
     );
-    assert_eq!(svc.handle(LiveRequest::Status).unwrap()["voice"]["muted"], true);
+    let LiveResponse::Status(after_fail) = svc.handle(LiveRequest::Status).unwrap() else {
+        panic!("expected Status");
+    };
+    assert!(after_fail.voice.muted);
 
     // In-memory SavePlan(0) and ExportPreset(0) reflect current in-memory SELECTED_TAB_NO ("2").
-    let saved = svc
+    let LiveResponse::WorkflowSaved(saved) = svc
         .handle(LiveRequest::SavePlan {
             id: 0,
             name: "FromMem".into(),
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap();
-    assert_eq!(saved["tab"], "2");
-    let exported = svc
+        .unwrap()
+    else {
+        panic!("expected WorkflowSaved");
+    };
+    assert_eq!(saved.tab, "2");
+    let LiveResponse::Preset(exported) = svc
         .handle(LiveRequest::ExportPreset {
             id: 0,
             expected_rev: None,
         })
-        .unwrap();
-    assert_eq!(exported["tab"], "2");
+        .unwrap()
+    else {
+        panic!("expected Preset");
+    };
+    assert_eq!(exported.tab, "2");
 
     // Configure a non-off TTS mode so `active_features()` would acquire `selected.read()`;
     // `activate_workflow_if_idle` must use `active_features_without_selected()` and not deadlock.
     let mut voice_cfg = core.config().get("VOICE_SETTINGS");
     voice_cfg["mode"] = json!("chat");
     let _ = core.config().write_json(keys::VOICE_SETTINGS, voice_cfg);
-    let id = saved["projectId"].as_u64().unwrap();
-    let applied = svc
+    let id = saved.project_id;
+    let LiveResponse::ApplyWorkflow(applied) = svc
         .handle(LiveRequest::ApplyWorkflow {
             id,
             expected_rev: None,
         })
-        .unwrap();
-    assert_eq!(applied["applied"], true);
-    assert_eq!(applied["id"], id);
+        .unwrap()
+    else {
+        panic!("expected ApplyWorkflow");
+    };
+    assert!(applied.applied);
+    assert_eq!(applied.id, id);
 }
 
 #[test]
@@ -695,18 +752,21 @@ fn live_mutate_graph_shares_schema3_engine_and_rejects_consent_forgery() {
         "LIVE_CLI_ENABLED": true,
         "LIVE_CLI_ALLOW_WORKFLOW_WRITE": true
     })));
-    let created = svc
+    let LiveResponse::WorkflowSaved(created) = svc
         .handle(LiveRequest::SavePlan {
             id: 0,
             name: "LiveEdit".into(),
             expected_rev: None,
             dry_run: false,
         })
-        .unwrap();
-    let id = created["projectId"].as_u64().unwrap();
+        .unwrap()
+    else {
+        panic!("expected WorkflowSaved");
+    };
+    let id = created.project_id;
 
     // Valid Schema 3 edit via live service.
-    let edited = svc
+    let LiveResponse::WorkflowMutated(edited) = svc
         .handle(LiveRequest::MutateGraph {
             id,
             ops: vec![GraphOp::AddNode {
@@ -718,9 +778,12 @@ fn live_mutate_graph_shares_schema3_engine_and_rejects_consent_forgery() {
             expected_rev: Some(1),
             dry_run: false,
         })
-        .unwrap();
-    assert_eq!(edited["revision"], 2);
-    assert!(edited["nodeId"].as_str().is_some());
+        .unwrap()
+    else {
+        panic!("expected WorkflowMutated");
+    };
+    assert_eq!(edited.document.revision, 2);
+    assert!(edited.node_id.is_some());
 
     // Attempting to enable unconsented chatbox fails with ConsentRequired.
     assert!(matches!(
@@ -783,6 +846,6 @@ fn dispatcher_feature_starter_uses_typed_commands_and_respects_wait_gate() {
     // After startup finishes, the typed CoreCommand runs without relying on legacy Routes.
     dispatcher.open();
     let started = starter.start(core, LiveFeature::Translation).unwrap();
-    assert_eq!(started, json!(true));
+    assert_eq!(started, StartFeatureResult::Flag(true));
     assert_eq!(*seen.lock().unwrap(), vec!["/set/enable/translation"]);
 }

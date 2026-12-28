@@ -21,14 +21,13 @@ pub(crate) use platform::protect_directory;
 pub mod trimasel;
 
 use super::{
-    LIVE_PROTOCOL_VERSION, LiveCapabilities, LiveEvent, LiveRequest, LiveService,
-    MAX_LIVE_CONNECTIONS, MAX_LIVE_FRAME_BYTES,
+    LIVE_PROTOCOL_VERSION, LiveCapabilities, LiveEvent, LiveRequest, LiveResponse, LiveService,
+    LiveStatus, MAX_LIVE_CONNECTIONS, MAX_LIVE_FRAME_BYTES, WatchAckResponse,
 };
 use crate::config::keys;
 use crate::controller::Core;
-use crate::controller::messages::plan::graph::PlanError;
+use crate::controller::messages::plan::graph::{PlanError, Summary};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -105,14 +104,14 @@ pub enum ClientFrame {
 }
 
 /// NDJSON frame sent by the server after a successful handshake.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ServerFrame {
     Response {
         id: u64,
         ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        data: Option<Value>,
+        data: Option<LiveResponse>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<PlanError>,
     },
@@ -770,7 +769,7 @@ fn handle_connection(
                     &ServerFrame::Response {
                         id: 0,
                         ok: true,
-                        data: Some(serde_json::json!({"watching": true})),
+                        data: Some(LiveResponse::WatchAck(WatchAckResponse { watching: true })),
                         error: None,
                     },
                 )
@@ -882,8 +881,8 @@ impl LiveClient {
         &self.handshake
     }
 
-    /// Sends one typed [`LiveRequest`] and reads one response without ever retrying.
-    pub fn request(&mut self, request: LiveRequest) -> Result<Value, PlanError> {
+    /// Sends one typed [`LiveRequest`] and reads one typed [`LiveResponse`] without ever retrying.
+    pub fn request(&mut self, request: LiveRequest) -> Result<LiveResponse, PlanError> {
         let timeout = match request {
             LiveRequest::StartFeature { .. } => START_FEATURE_TIMEOUT,
             _ => DEFAULT_IO_TIMEOUT,
@@ -891,18 +890,40 @@ impl LiveClient {
         self.request_with_timeout(request, timeout)
     }
 
+    /// Queries [`LiveRequest::Status`] and returns the typed [`LiveStatus`] payload.
+    pub fn status(&mut self) -> Result<LiveStatus, PlanError> {
+        match self.request(LiveRequest::Status)? {
+            LiveResponse::Status(status) => Ok(status),
+            _ => Err(PlanError::ProtocolMismatch),
+        }
+    }
+
+    /// Queries [`LiveRequest::ListPlans`] and returns the typed workflow summary list.
+    pub fn list_plans(&mut self) -> Result<Vec<Summary>, PlanError> {
+        match self.request(LiveRequest::ListPlans)? {
+            LiveResponse::Plans(plans) => Ok(plans),
+            _ => Err(PlanError::ProtocolMismatch),
+        }
+    }
+
     /// Sends one typed [`LiveRequest`] with an explicit timeout (no retries).
     pub fn request_with_timeout(
         &mut self,
         request: LiveRequest,
         timeout: Duration,
-    ) -> Result<Value, PlanError> {
+    ) -> Result<LiveResponse, PlanError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         let _ = self.writer.set_write_timeout(Some(timeout));
         let _ = self.reader.get_ref().set_read_timeout(Some(timeout));
-        write_ndjson_line(&mut self.writer, &ClientFrame::Request { id, request })
-            .map_err(PlanError::from)?;
+        write_ndjson_line(
+            &mut self.writer,
+            &ClientFrame::Request {
+                id,
+                request: request.clone(),
+            },
+        )
+        .map_err(PlanError::from)?;
 
         let line = match read_ndjson_line(&mut self.reader, MAX_LIVE_FRAME_BYTES) {
             Ok(Some(line)) => line,
@@ -914,9 +935,10 @@ impl LiveClient {
         match frame {
             ServerFrame::Response {
                 ok: true,
-                data,
+                data: Some(data),
                 ..
-            } => Ok(data.unwrap_or(Value::Null)),
+            } if data.matches_request(&request) => Ok(data),
+            ServerFrame::Response { ok: true, .. } => Err(PlanError::ProtocolMismatch),
             ServerFrame::Response {
                 ok: false,
                 error,
@@ -993,9 +1015,14 @@ impl LiveClient {
         let ack: ServerFrame =
             serde_json::from_str(&line).map_err(|_| PlanError::ProtocolMismatch)?;
         match ack {
-            ServerFrame::Response { ok: true, .. } => Ok(WatchStream {
+            ServerFrame::Response {
+                ok: true,
+                data: Some(LiveResponse::WatchAck(WatchAckResponse { watching: true })),
+                ..
+            } => Ok(WatchStream {
                 reader: self.reader,
             }),
+            ServerFrame::Response { ok: true, .. } => Err(PlanError::ProtocolMismatch),
             ServerFrame::Response {
                 ok: false, error, ..
             } => Err(error.unwrap_or(PlanError::LiveDisabled)),

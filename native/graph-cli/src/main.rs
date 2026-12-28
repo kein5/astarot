@@ -1,20 +1,22 @@
 //! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-1`).
 mod mcp;
 
-use astarot_core::controller::live::{LiveFeature, LiveRequest, transport::LiveClient};
+use astarot_core::controller::live::{
+    CliErrorDetails, CliErrorEnvelope, CliSuccessEnvelope, CliWarning, LiveFeature, LiveRequest,
+    LiveResponse, PluginPackResponse, PluginValidateActionDto, PluginValidateFileDto,
+    PluginValidateNodeDto, PluginValidateResponse, transport::LiveClient,
+};
 use astarot_core::controller::messages::plan::graph::{
     self, GraphOp, Library, PlanError, Request, Response, Summary,
 };
 use astarot_i18n::keys::cli as cli_text;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     env,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
-
-const SCHEMA_VERSION: &str = "astarot-cli-1";
 
 fn parse_explicit_lang(raw: &str) -> Result<&'static str> {
     match raw {
@@ -76,143 +78,136 @@ impl From<PlanError> for Error {
 impl Error {
     fn report(self, json_mode: bool, lang: &str) -> ExitCode {
         use PlanError::*;
-        let (status, code, message, details) = match self {
+        let (status, code, message, details): (u8, &str, String, Option<CliErrorDetails>) = match self {
             Usage => (
                 2,
                 "Usage",
                 cli_text::errors::USAGE.text_for(lang).to_owned(),
-                Value::Null,
+                None,
             ),
             Error::Plan(e) => match e {
                 NotFound => (
                     3,
                     "NotFound",
                     cli_text::errors::NOT_FOUND.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 RevisionConflict => (
                     4,
                     "RevisionConflict",
                     cli_text::errors::REVISION_CONFLICT.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 EditorDirty => (
                     4,
                     "EditorDirty",
                     cli_text::errors::EDITOR_DIRTY.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 OutputExists => (
                     4,
                     "OutputExists",
                     cli_text::errors::OUTPUT_EXISTS.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 UnresolvedNodes => (
                     3,
                     "UnresolvedNodes",
                     cli_text::errors::UNRESOLVED_NODES.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 ValidationFailed(issues) => (
                     3,
                     "ValidationFailed",
                     cli_text::errors::VALIDATION_FAILED.text_for(lang).to_owned(),
-                    json!(issues),
+                    Some(CliErrorDetails::ValidationIssues(issues)),
                 ),
                 GraphEditError(reason) => (
                     3,
                     "GraphEditError",
                     reason.clone(),
-                    json!({"reason": reason}),
+                    Some(CliErrorDetails::Reason { reason }),
                 ),
                 ConsentRequired(reason) => (
                     3,
                     "ConsentRequired",
                     cli_text::errors::CONSENT_REQUIRED.text_for(lang).to_owned(),
-                    json!({"reason": reason}),
+                    Some(CliErrorDetails::Reason { reason }),
                 ),
                 SizeLimitExceeded => (
                     3,
                     "SizeLimitExceeded",
                     cli_text::errors::SIZE_LIMIT_EXCEEDED.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 PolicyDenied => (
                     3,
                     "PolicyDenied",
                     cli_text::errors::POLICY_DENIED.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 LiveUnavailable => (
                     5,
                     "LiveUnavailable",
                     cli_text::errors::LIVE_UNAVAILABLE.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 LiveDisabled => (
                     5,
                     "LiveDisabled",
                     cli_text::errors::LIVE_DISABLED.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
-                CapabilityDenied(cap) => (
+                CapabilityDenied(capability) => (
                     5,
                     "CapabilityDenied",
                     cli_text::errors::CAPABILITY_DENIED.text_for(lang).to_owned(),
-                    json!({"capability": cap}),
+                    Some(CliErrorDetails::Capability { capability }),
                 ),
                 ProtocolMismatch => (
                     5,
                     "ProtocolMismatch",
                     cli_text::errors::PROTOCOL_MISMATCH.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 WorkflowBusy(reasons) => (
                     5,
                     "WorkflowBusy",
                     cli_text::errors::WORKFLOW_BUSY.text_for(lang).to_owned(),
-                    json!({"reasons": reasons}),
+                    Some(CliErrorDetails::Reasons { reasons }),
                 ),
                 LockTimeout => (
                     6,
                     "LockTimeout",
                     cli_text::errors::LOCK_TIMEOUT.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 Timeout => (
                     6,
                     "Timeout",
                     cli_text::errors::TIMEOUT.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
                 Io => (
                     6,
                     "Io",
                     cli_text::errors::IO.text_for(lang).to_owned(),
-                    Value::Null,
+                    None,
                 ),
             },
         };
         if json_mode {
+            let envelope = CliErrorEnvelope::v1(code, message, details);
             let _ = writeln!(
                 io::stdout(),
                 "{}",
-                json!({
-                    "ok": false,
-                    "schema": SCHEMA_VERSION,
-                    "error": {
-                        "code": code,
-                        "message": message,
-                        "details": details,
-                    }
-                })
+                serde_json::to_string(&envelope).expect("CliErrorEnvelope serializes")
             );
         } else {
             eprintln!("{code}: {message}");
-            if let Some(issues) = details.as_array() {
+            if let Some(CliErrorDetails::ValidationIssues(issues)) = details {
                 for issue in issues {
-                    eprintln!("{issue}");
+                    eprintln!("{}", Value::String(issue));
                 }
             }
         }
@@ -624,7 +619,7 @@ fn execute(library: &Library, a: &Args, request: Request, observed: Option<u64>)
     })?)
 }
 
-fn preset_warning(location: Option<&Path>, json_mode: bool, lang: &str) -> Value {
+fn preset_warning(location: Option<&Path>, json_mode: bool, lang: &str) -> CliWarning {
     let message = match location {
         Some(path) => cli_text::notices::PRESET_PUBLISHED_AT.format_for(
             lang,
@@ -637,7 +632,11 @@ fn preset_warning(location: Option<&Path>, json_mode: bool, lang: &str) -> Value
     if !json_mode {
         eprintln!("{message}");
     }
-    json!({"code":"PresetPublished","message":message,"path":location.and_then(Path::to_str)})
+    CliWarning {
+        code: "PresetPublished".to_owned(),
+        message,
+        path: location.and_then(Path::to_str).map(str::to_owned),
+    }
 }
 
 fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
@@ -666,58 +665,55 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
             let m = &candidate.manifest;
             let total_bytes = candidate.total_bytes();
             if json_mode {
-                let nodes: Vec<Value> = m
-                    .nodes
-                    .iter()
-                    .map(|n| {
-                        json!({
-                            "id": n.id,
-                            "name": n.name,
-                            "kind": n.kind,
-                            "paramCount": n.params.len(),
+                let data = PluginValidateResponse {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                    license: m.license.clone(),
+                    os: m.os.clone(),
+                    arch: m.arch.clone(),
+                    protocol: m.protocol,
+                    program: m.program.clone(),
+                    sha256: candidate.sha256.clone(),
+                    archive_sha256: candidate.archive_sha256.clone(),
+                    nodes: m
+                        .nodes
+                        .iter()
+                        .map(|n| PluginValidateNodeDto {
+                            id: n.id.clone(),
+                            name: n.name.clone(),
+                            kind: n.kind.clone(),
+                            param_count: n.params.len(),
                         })
-                    })
-                    .collect();
-                let files: Vec<Value> = m
-                    .files
-                    .iter()
-                    .map(|f| json!({"path": f.path, "sha256": f.sha256}))
-                    .collect();
-                let capabilities: Vec<&str> = m.capabilities.iter().map(|c| c.as_str()).collect();
-                let actions: Vec<Value> = m
-                    .actions
-                    .iter()
-                    .map(|a| {
-                        json!({
-                            "id": a.id,
-                            "label": a.label,
-                            "vrMenu": a.vr_menu,
+                        .collect(),
+                    files: m
+                        .files
+                        .iter()
+                        .map(|f| PluginValidateFileDto {
+                            path: f.path.clone(),
+                            sha256: f.sha256.clone(),
                         })
-                    })
-                    .collect();
+                        .collect(),
+                    capabilities: m
+                        .capabilities
+                        .iter()
+                        .map(|c| c.as_str().to_owned())
+                        .collect(),
+                    actions: m
+                        .actions
+                        .iter()
+                        .map(|a| PluginValidateActionDto {
+                            id: a.id.clone(),
+                            label: a.label.clone(),
+                            vr_menu: a.vr_menu,
+                        })
+                        .collect(),
+                    total_bytes,
+                    max_package_bytes: astarot_core::plugin::MAX_PACKAGE_BYTES,
+                };
+                let envelope = CliSuccessEnvelope::v1(data, Vec::new());
                 println!(
                     "{}",
-                    json!({
-                        "ok": true,
-                        "schema": SCHEMA_VERSION,
-                        "data": {
-                            "id": m.id,
-                            "version": m.version,
-                            "license": m.license,
-                            "os": m.os,
-                            "arch": m.arch,
-                            "protocol": m.protocol,
-                            "program": m.program,
-                            "sha256": candidate.sha256,
-                            "archiveSha256": candidate.archive_sha256,
-                            "nodes": nodes,
-                            "files": files,
-                            "capabilities": capabilities,
-                            "actions": actions,
-                            "totalBytes": total_bytes,
-                            "maxPackageBytes": astarot_core::plugin::MAX_PACKAGE_BYTES,
-                        }
-                    })
+                    serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
                 );
             } else {
                 let source_kind = if candidate.archive_sha256.is_some() {
@@ -755,21 +751,19 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
                 .map_err(|err| PlanError::ValidationFailed(vec![err.to_string()]))?;
             let m = &packed.candidate.manifest;
             if json_mode {
+                let data = PluginPackResponse {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                    output: (*output).to_owned(),
+                    archive_bytes: packed.archive_bytes,
+                    archive_sha256: packed.archive_sha256.clone(),
+                    program_sha256: packed.candidate.sha256.clone(),
+                    total_bytes: packed.candidate.total_bytes(),
+                };
+                let envelope = CliSuccessEnvelope::v1(data, Vec::new());
                 println!(
                     "{}",
-                    json!({
-                        "ok": true,
-                        "schema": SCHEMA_VERSION,
-                        "data": {
-                            "id": m.id,
-                            "version": m.version,
-                            "output": output,
-                            "archiveBytes": packed.archive_bytes,
-                            "archiveSha256": packed.archive_sha256,
-                            "programSha256": packed.candidate.sha256,
-                            "totalBytes": packed.candidate.total_bytes(),
-                        }
-                    })
+                    serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
                 );
             } else {
                 println!(
@@ -837,8 +831,7 @@ fn resolve_live_plan(
         (_, "default") => Some(0),
         _ => selector.parse::<u64>().ok(),
     };
-    let listed = client.request(LiveRequest::ListPlans)?;
-    let plans: Vec<Summary> = serde_json::from_value(listed).map_err(|_| PlanError::ProtocolMismatch)?;
+    let plans = client.list_plans()?;
     let mut named_matches = plans
         .iter()
         .filter(|p| p.id != 0 && p.name.as_deref() == Some(name));
@@ -1310,27 +1303,28 @@ fn run_live(
         }
     };
 
-    let data = client.request(live_req)?;
-    let mut warnings: Vec<Value> = Vec::new();
-    if let Some(preset_path) = export_target
-        && let graph::PresetLocation::Changed(location) =
-            graph::write_preset(&preset_path, &data, a.dry)?
-    {
-        warnings.push(preset_warning(location.as_deref(), json_mode, active_lang));
+    let response = client.request(live_req)?;
+    let mut warnings: Vec<CliWarning> = Vec::new();
+    if let Some(preset_path) = export_target {
+        let LiveResponse::Preset(preset) = &response else {
+            return Err(PlanError::ProtocolMismatch.into());
+        };
+        if let graph::PresetLocation::Changed(location) =
+            graph::write_preset_document(&preset_path, preset, a.dry)?
+        {
+            warnings.push(preset_warning(location.as_deref(), json_mode, active_lang));
+        }
     }
 
     let text = if json_mode {
-        let mut result = json!({"ok": true, "schema": SCHEMA_VERSION, "data": data});
-        if !warnings.is_empty() {
-            result["warnings"] = json!(warnings);
-        }
-        result.to_string()
+        let envelope = CliSuccessEnvelope::v1(response, warnings);
+        serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
     } else if is_list_plans
-        && let Ok(rows) = serde_json::from_value::<Vec<Summary>>(data.clone())
+        && let LiveResponse::Plans(rows) = &response
     {
-        format_plan_table(&rows)
+        format_plan_table(rows)
     } else {
-        serde_json::to_string_pretty(&data).map_err(|_| PlanError::Io)?
+        serde_json::to_string_pretty(&response).map_err(|_| PlanError::Io)?
     };
     writeln!(io::stdout(), "{text}").map_err(|_| PlanError::Io)?;
     Ok(())
@@ -1398,17 +1392,22 @@ fn run(args: Vec<String>, json_mode: bool, active_lang: &mut &'static str) -> Re
         return Err(PlanError::RevisionConflict.into());
     }
     let response = execute(&library, &a, request, observed)?;
-    let mut warnings: Vec<Value> = Vec::new();
+    let mut warnings: Vec<CliWarning> = Vec::new();
     if export
-        && let Response::Document(data) = &response
+        && let Response::Preset(preset) = &response
         && let graph::PresetLocation::Changed(location) =
-            graph::write_preset(a.preset.as_deref().ok_or(Usage)?, data, a.dry)?
+            graph::write_preset_document(a.preset.as_deref().ok_or(Usage)?, preset, a.dry)?
     {
         warnings.push(preset_warning(location.as_deref(), json_mode, active_lang));
     }
     if update && !a.dry {
-        if let Response::Document(data) = &response
-            && library.saved_provider_matches(data) == Some(false)
+        let saved_doc = match &response {
+            Response::WorkflowSaved(doc) => Some(doc),
+            Response::WorkflowMutated(mutated) => Some(&mutated.document),
+            _ => None,
+        };
+        if let Some(doc) = saved_doc
+            && library.saved_provider_matches_document(doc) == Some(false)
         {
             eprintln!("{}", cli_text::notices::ENGINE_DIFFERS.text_for(active_lang));
         }
@@ -1419,11 +1418,8 @@ fn run(args: Vec<String>, json_mode: bool, active_lang: &mut &'static str) -> Re
         }
     }
     let text = if json_mode {
-        let mut result = json!({"ok": true, "schema": SCHEMA_VERSION, "data": response});
-        if !warnings.is_empty() {
-            result["warnings"] = json!(warnings);
-        }
-        result.to_string()
+        let envelope = CliSuccessEnvelope::v1(response, warnings);
+        serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
     } else if let Response::Plans(rows) = response {
         format_plan_table(&rows)
     } else {
@@ -1452,6 +1448,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn an_openable_id_missing_from_the_listing_still_conflicts() {
@@ -1528,11 +1525,16 @@ mod tests {
         let request = rename(selected, "changed");
         let result = execute(&library, &args, request, observed);
         assert!(matches!(result, Err(Error::Plan(PlanError::RevisionConflict))), "{result:?}");
-        let Response::Document(plan) = library.execute(Request::GetPlan(2), None, false).unwrap() else {
+        let Response::Plan(astarot_core::controller::live::PlanDocumentResponse::Saved(plan)) =
+            library.execute(Request::GetPlan(2), None, false).unwrap()
+        else {
             panic!()
         };
-        assert_eq!(plan["name"], "target");
-        assert_eq!(plan["revision"], 1);
+        let astarot_core::controller::live::StoredWorkflowDocument::Schema3(doc) = plan.document else {
+            panic!()
+        };
+        assert_eq!(doc.name, "target");
+        assert_eq!(doc.revision, 1);
         let explicit = Args::parse(
             ["graph", "set", "id:2", "plan.name=changed"]
                 .map(String::from)
@@ -1546,9 +1548,9 @@ mod tests {
     #[test]
     fn published_warning_only_reports_a_verified_path() {
         let warning = preset_warning(Some(Path::new("moved/demo.json")), true, "en");
-        assert_eq!(warning["code"], "PresetPublished");
-        assert_eq!(warning["path"], "moved/demo.json");
-        assert_eq!(preset_warning(None, true, "en")["path"], Value::Null);
+        assert_eq!(warning.code, "PresetPublished");
+        assert_eq!(warning.path.as_deref(), Some("moved/demo.json"));
+        assert_eq!(preset_warning(None, true, "en").path, None);
     }
 
     #[test]

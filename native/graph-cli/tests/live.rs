@@ -4,7 +4,8 @@ use astarot_core::backend::{Backend, Options, Sink};
 use astarot_core::config::{Environment, Platform, keys, secrets::MemoryStore};
 use astarot_core::controller::Core;
 use astarot_core::controller::live::{
-    LiveFeature, LiveFeatureStarter, LiveUiEvent, LiveUiSink, MuteOrigin, transport::LiveIpcHost,
+    LiveFeature, LiveFeatureStarter, LiveUiEvent, LiveUiSink, MuteOrigin, StartFeatureResult,
+    transport::LiveIpcHost,
 };
 use astarot_core::controller::messages::plan::graph::PlanError;
 use serde_json::{Value, json};
@@ -28,11 +29,13 @@ impl LiveUiSink for OkUiSink {
 
 struct OkFeatureStarter;
 impl LiveFeatureStarter for OkFeatureStarter {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError> {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
         if feature == LiveFeature::Translation {
             let _ = core.config().write(keys::ENABLE_TRANSLATION, true);
         }
-        Ok(json!({"started": feature.as_str()}))
+        let mut map = serde_json::Map::new();
+        map.insert("started".into(), json!(feature.as_str()));
+        Ok(StartFeatureResult::Object(map))
     }
 }
 
