@@ -5,12 +5,12 @@ mod common;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use common::{fixture, reference_dir};
 use astarot_ocr_runtime::chatbox::{build_chatbox_detector, is_allowed_model_path, ChatboxDetector, UPSTREAM_FILE_NAME};
 use astarot_ocr_runtime::failure::Log;
-use astarot_ocr_runtime::languages::{resolve_model_spec, selectable_languages, BASE_MODEL_ID};
+use astarot_ocr_runtime::languages::{is_supported, resolve_model_spec, selectable_languages, OcrModelSpec, BASE_MODEL_ID};
 use astarot_ocr_runtime::models::{catalog, catalog_entry, characters, is_installed, missing_models, resolve_artifact, resolve_model_files, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID};
 use astarot_ocr_runtime::Error;
+use common::{fixture, reference_dir};
 
 // CT-11 (docs/spec/contracts.md): the models chat reading downloads are entries of the catalog,
 // which pins them.
@@ -156,6 +156,10 @@ fn character_lists_refuse_what_they_cannot_read_exactly() {
     assert_eq!(characters(&write("PostProcess:\n  character_dict:\n  - a\n  - b\n  name: CTCLabelDecode\n  - c\n")).unwrap(), vec!["a", "b"]);
     // A quoted line break would be folded by YAML: refused, not guessed.
     assert!(matches!(characters(&write("PostProcess:\n  character_dict:\n  - '\r'\n")), Err(Error::ModelsInvalid(_))));
+    // Multibyte single-character plain scalars and empty single-quoted scalars are accepted.
+    assert_eq!(characters(&write("PostProcess:\n  character_dict:\n  - あ\n  - ''\n")).unwrap(), vec!["あ", ""]);
+    // An invalid entry after valid entries fails instead of silently truncating the list.
+    assert!(matches!(characters(&write("PostProcess:\n  character_dict:\n  - a\n  - yes\n")), Err(Error::ModelsInvalid(_))));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -166,10 +170,18 @@ fn languages_map_to_models() {
     let auto = resolve_model_spec("auto").unwrap();
     assert_eq!(auto.model_ids(), vec![BASE_MODEL_ID]);
     assert_eq!(auto.label(), "PP-OCRv6/small/default");
-    for covered in ["Japanese", "English", "Chinese Simplified", "Chinese Traditional", "German", "Indonesian"] {
+    for covered in ["Japanese", "English", "Chinese Simplified", "Chinese Traditional", "French", "German", "Indonesian"] {
         assert_eq!(resolve_model_spec(covered), Some(auto), "{covered}");
+        assert!(is_supported(covered), "{covered}");
     }
+    assert!(is_supported("auto"));
+    assert!(!is_supported(""));
+    assert!(!is_supported("Klingon"));
     assert_eq!(resolve_model_spec("Russian"), resolve_model_spec("Ukrainian"));
+    let thai = resolve_model_spec("Thai").unwrap();
+    assert_eq!(thai.lang_rec, Some("th"));
+    assert_eq!(thai.rec_model_id, "ppocrv5-thai");
+    assert!(!thai.right_to_left());
     let arabic = resolve_model_spec("Arabic").unwrap();
     assert!(arabic.right_to_left());
     assert!(!auto.right_to_left());
@@ -177,4 +189,10 @@ fn languages_map_to_models() {
     assert_eq!(resolve_model_spec("Hindi").unwrap().label(), "PP-OCRv5/mobile/devanagari");
     assert_eq!(resolve_model_spec(""), None);
     assert_eq!(resolve_model_spec("Klingon"), None);
+
+    // Persian and Urdu language codes are also right-to-left.
+    for rtl in ["fa", "ur"] {
+        let spec = OcrModelSpec { ocr_version: "PP-OCRv5", model_type: "mobile", lang_rec: Some(rtl), rec_model_id: "ppocrv5-arabic" };
+        assert!(spec.right_to_left(), "{rtl}");
+    }
 }

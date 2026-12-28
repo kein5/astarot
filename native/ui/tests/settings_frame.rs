@@ -1687,7 +1687,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
         let config = open_config(dir.path());
         show_every_page(&config);
         config
-            .write(keys::THEME, json!({ "preset": "custom", "custom": { "base": "#142736", "accent": "#4fd1c5" } }))
+            .write_json(keys::THEME, json!({ "preset": "custom", "custom": { "base": "#142736", "accent": "#4fd1c5" } }))
             .expect("custom theme");
         config.write(keys::UI_SCALING, 120).expect("scaling");
         let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
@@ -2052,8 +2052,8 @@ fn tab_goes_through_every_control_of_a_page_that_scrolls() {
 fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
     use astarot_ui::settings_frame::SETTINGS;
     // The rows that say another description than the one the search knows: the chosen mode's,
-    // or the route's own for an output device.
-    let says_its_own = ["device.mic_sensitivity_mode", "device.speaker_sensitivity_mode", "device.voice_route"];
+    // the route's own for an output device, or the Windows-only screen-sharing note on Talk AI.
+    let says_its_own = ["device.mic_sensitivity_mode", "device.speaker_sensitivity_mode", "device.voice_route", astarot_ui::talk_ai_page::rows::LOCAL_VISION];
     // The list of models says its help in the page once the core has listed them: this window
     // has no core.
     let said_once_listed = ["models.catalog"];
@@ -2095,7 +2095,7 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
             }
             // A switch with a sentence under it says the sentence first.
             let holders: Vec<Role> = tree.nodes.iter().filter(|(_, node)| node.description().is_some_and(|told| told.contains(words))).map(|(_, node)| node.role()).collect();
-            let control = |role: &Role| matches!(role, Role::Button | Role::Switch | Role::ComboBox | Role::TextInput | Role::PasswordInput | Role::Slider);
+            let control = |role: &Role| matches!(role, Role::Button | Role::Switch | Role::ComboBox | Role::TextInput | Role::MultilineTextInput | Role::PasswordInput | Role::Slider);
             assert!(!holders.is_empty() && holders.iter().all(control), "{language}: {} is told by {holders:?}", entry.id);
             told += 1;
             // The control the result put the keyboard on tells it. A row whose controls take no
@@ -2234,12 +2234,13 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
     use astarot_i18n::keys::app_update;
     use astarot_i18n::keys::config_page::experimental_features::items;
     use astarot_i18n::keys::cpui::settings::experimental_features as cpui_experimental;
-    let rows: [LeadRow; 6] = [
+    let rows: [LeadRow; 7] = [
         ("experimental_features.talk_ai_conversation", items::talk_ai_conversation::LABEL, items::talk_ai_conversation::LEAD, items::talk_ai_conversation::DESC),
         ("experimental_features.talk_ai_proxy", items::talk_ai_proxy::LABEL, items::talk_ai_proxy::LEAD, items::talk_ai_proxy::DESC),
         ("experimental_features.saved_phrases", items::saved_phrases::LABEL, items::saved_phrases::LEAD, cpui_experimental::SAVED_PHRASES_DESC),
         ("experimental_features.avatar_parameters", items::avatar_parameters::LABEL, items::avatar_parameters::LEAD, items::avatar_parameters::DESC),
         ("experimental_features.external_cli_translation", items::external_cli_translation::LABEL, items::external_cli_translation::LEAD, items::external_cli_translation::DESC),
+        ("experimental_features.sound_events", items::sound_events::LABEL, items::sound_events::LEAD, items::sound_events::DESC),
         ("updater.check_at_start", app_update::CHECK_AT_START, app_update::CHECK_AT_START_LEAD, app_update::CHECK_AT_START_DESC),
     ];
     for language in ["ja", "en"] {
@@ -2270,4 +2271,50 @@ fn a_locked_proxy_result_leads_to_its_switch_without_enabling_it() {
         assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.talk_ai_conversation");
         assert_eq!(stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES), saved);
     }
+}
+
+#[test]
+fn talk_ai_and_experimental_items_follow_their_prerequisites_in_search() {
+    let _language = astarot_i18n::testing::use_language("en");
+
+    // 1. With Talk AI off, searching "ai service" lists "AI service" as locked and leads to the toggle.
+    let mut stage = Stage::new();
+    stage.app.absent_sections.clear();
+    stage.app.config.write_json(keys::EXPERIMENTAL_FEATURES, json!({"talk_ai_conversation": false, "talk_ai_proxy": false, "external_cli_translation": false})).unwrap();
+    let saved = stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES);
+    stage.frames(3);
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("ai service");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["AI service"]);
+    stage.key(Key::Down);
+    assert!(stage.labels(Role::Status).iter().any(|s| s.contains("AI service") && s.contains("Requires")), "{:?}", stage.labels(Role::Status));
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().page(), PageId::ExperimentalFeatures);
+    assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.talk_ai_conversation");
+    assert_eq!(stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES), saved);
+
+    // 2. With Talk AI on and proxy off, "ai service" opens Talk AI directly, while "call names"
+    //    leads to the proxy feature toggle without turning it on.
+    stage.app.config.write_json(keys::EXPERIMENTAL_FEATURES, json!({"talk_ai_conversation": true, "talk_ai_proxy": false, "external_cli_translation": false})).unwrap();
+    stage.frames(3);
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("ai service");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["AI service"]);
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().page(), PageId::TalkAi);
+
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("call names");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["Call names"]);
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().page(), PageId::ExperimentalFeatures);
+    assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.talk_ai_proxy");
+
+    // 3. With External CLI translation off, "cli preset" leads to its experimental toggle.
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("cli preset");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["CLI preset"]);
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().page(), PageId::ExperimentalFeatures);
+    assert_eq!(stage.frame().revealed_setting().unwrap().id, "experimental_features.external_cli_translation");
 }

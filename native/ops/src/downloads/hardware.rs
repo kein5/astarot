@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -81,13 +81,23 @@ struct ProbeState {
     error_code: Option<&'static str>,
 }
 
+impl ProbeState {
+    fn apply(&mut self, outcome: Result<Option<Vec<Device>>, &'static str>) {
+        *self = match outcome {
+            Ok(Some(devices)) => ProbeState { phase: "ready", devices, measured_at_ms: Some(now_ms()), error_code: None },
+            Ok(None) => return,
+            Err(code) => ProbeState { phase: "failed", devices: Vec::new(), measured_at_ms: self.measured_at_ms, error_code: Some(code) },
+        };
+    }
+}
+
 struct Shared {
     binary: BinarySource,
     timeout: Duration,
     state: Mutex<ProbeState>,
     closed: AtomicBool,
     child: Mutex<Option<Arc<OwnedChild>>>,
-    worker: Mutex<Option<(thread::JoinHandle<()>, Arc<AtomicBool>)>>,
+    worker: Mutex<Option<(thread::JoinHandle<()>, Arc<OnceLock<Instant>>)>>,
 }
 
 /// Asks speech.cpp for its devices in the background, one probe at a time.
@@ -124,23 +134,27 @@ impl HardwareProbe {
 
     /// Starts a probe unless one is running. After [`close`](Self::close): `hardware_closed`.
     pub fn refresh(&self) -> Result<Json, &'static str> {
+        self.refresh_with(|shared, finished| {
+            thread::Builder::new().name("model-hardware".into()).spawn(move || {
+                shared.run();
+                finished.set(Instant::now()).expect("one completion per probe");
+            })
+        })
+    }
+
+    fn refresh_with(&self, spawn: impl FnOnce(Arc<Shared>, Arc<OnceLock<Instant>>) -> std::io::Result<thread::JoinHandle<()>>) -> Result<Json, &'static str> {
         {
             let mut worker = self.shared.worker.lock().unwrap();
             if self.shared.closed.load(Ordering::SeqCst) {
                 return Err("hardware_closed");
             }
-            let running = worker.as_ref().is_some_and(|(_, done)| !done.load(Ordering::SeqCst));
+            let running = worker.as_ref().is_some_and(|(_, done)| done.get().is_none());
             if !running {
-                *self.shared.state.lock().unwrap() = ProbeState { phase: "probing", devices: Vec::new(), measured_at_ms: None, error_code: None };
-                let done = Arc::new(AtomicBool::new(false));
-                let (shared, finished) = (self.shared.clone(), done.clone());
-                let handle = thread::Builder::new()
-                    .name("model-hardware".into())
-                    .spawn(move || {
-                        shared.run();
-                        finished.store(true, Ordering::SeqCst);
-                    })
-                    .map_err(|_| "hardware_unavailable")?;
+                // Publish probing only after spawn succeeds, before the worker can publish its result.
+                let mut state = self.shared.state.lock().unwrap();
+                let done = Arc::new(OnceLock::new());
+                let handle = spawn(self.shared.clone(), done.clone()).map_err(|_| "hardware_unavailable")?;
+                *state = ProbeState { phase: "probing", devices: Vec::new(), measured_at_ms: None, error_code: None };
                 *worker = Some((handle, done));
             }
         }
@@ -155,7 +169,10 @@ impl HardwareProbe {
     /// Stops a running probe (terminate, then kill after 0.2 s) and refuses new ones. `false`
     /// if the probe thread is still running at the deadline.
     pub fn close(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
+        self.close_until(Instant::now() + timeout)
+    }
+
+    fn close_until(&self, deadline: Instant) -> bool {
         {
             let _worker = self.shared.worker.lock().unwrap();
             self.shared.closed.store(true, Ordering::SeqCst);
@@ -170,7 +187,7 @@ impl HardwareProbe {
         let done = self.shared.worker.lock().unwrap().as_ref().map(|(_, done)| done.clone());
         let Some(done) = done else { return true };
         let wait_until = |until: Instant| {
-            while !done.load(Ordering::SeqCst) && Instant::now() < until {
+            while done.get().is_none() && Instant::now() < until {
                 thread::sleep(Duration::from_millis(5));
             }
         };
@@ -179,7 +196,7 @@ impl HardwareProbe {
             child.kill();
         }
         wait_until(deadline);
-        done.load(Ordering::SeqCst)
+        done.get().is_some_and(|finished| *finished <= deadline)
     }
 }
 
@@ -188,11 +205,7 @@ impl Shared {
         let outcome = self.probe();
         let mut state = self.state.lock().unwrap();
         if !self.closed.load(Ordering::SeqCst) {
-            *state = match outcome {
-                Ok(Some(devices)) => ProbeState { phase: "ready", devices, measured_at_ms: Some(now_ms()), error_code: None },
-                Ok(None) => return,
-                Err(code) => ProbeState { phase: "failed", devices: Vec::new(), measured_at_ms: state.measured_at_ms, error_code: Some(code) },
-            };
+            state.apply(outcome);
         }
     }
 
@@ -248,11 +261,56 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn a_failed_thread_start_preserves_the_previous_probe_state() {
+        let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+        let result = probe.refresh_with(|_, _| Err(std::io::ErrorKind::WouldBlock.into()));
+        assert_eq!(result.unwrap_err(), "hardware_unavailable");
+        assert_eq!(probe.shared.state.lock().unwrap().phase, "unknown");
+        assert!(probe.shared.worker.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn close_checks_when_the_probe_finished_even_if_the_last_poll_is_late() {
+        let start = Instant::now() - Duration::from_millis(10);
+        let deadline = start + Duration::from_millis(6);
+        for (elapsed, expected) in [(Some(5), true), (Some(6), true), (Some(9), false), (None, false)] {
+            let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+            probe
+                .refresh_with(|_, finished| {
+                    if let Some(ms) = elapsed {
+                        finished.set(start + Duration::from_millis(ms)).unwrap();
+                    }
+                    thread::Builder::new().spawn(|| {})
+                })
+                .unwrap();
+            assert_eq!(probe.close_until(deadline), expected, "finished after {elapsed:?} ms");
+        }
+    }
+
     fn devices() -> serde_json::Value {
         json!({"devices": [
             {"name": "CPU", "description": "host CPU", "kind": "cpu", "memory_total": 0, "memory_free": 0},
             {"name": "Vulkan0", "description": "test GPU", "kind": "gpu", "memory_total": 8u64 << 30, "memory_free": 3u64 << 30},
         ]})
+    }
+
+    #[test]
+    fn cancelling_before_the_probe_starts_leaves_the_previous_state_intact() {
+        let probe = HardwareProbe::new(Arc::new(|| Ok(PathBuf::new())), Duration::ZERO);
+        assert!(probe.close(Duration::ZERO));
+        let cancelled = probe.shared.probe();
+        assert_eq!(cancelled, Ok(None));
+
+        // The closed flag normally prevents run from applying this result at all.
+        // Exercise cancellation independently of that guard.
+        let rows = parse_devices(&devices()).unwrap();
+        let mut state = ProbeState { phase: "probing", devices: rows.clone(), measured_at_ms: Some(7), error_code: Some("hardware_timeout") };
+        state.apply(cancelled);
+        assert_eq!(state.phase, "probing");
+        assert_eq!(state.devices, rows);
+        assert_eq!(state.measured_at_ms, Some(7));
+        assert_eq!(state.error_code, Some("hardware_timeout"));
     }
 
     #[test]
@@ -297,5 +355,47 @@ mod tests {
         let copy = data["devices"][1].clone();
         data["devices"].as_array_mut().unwrap().push(copy);
         assert_eq!(parse_devices(&data), Err("hardware_invalid"));
+    }
+
+    #[test]
+    fn parse_devices_enforces_character_count_memory_limits_and_unknown_totals() {
+        for n in [0, MAX_DEVICES] {
+            let rows: Vec<_> = (0..n).map(|i| json!({"name": format!("D{i}"), "description": "d", "kind": "gpu"})).collect();
+            assert_eq!(parse_devices(&json!({"devices": rows})).unwrap().len(), n);
+        }
+        let mut data = devices();
+        data["devices"][1]["name"] = json!("猫".repeat(MAX_TEXT));
+        data["devices"][1]["memory_total"] = json!(MAX_MEMORY);
+        data["devices"][1]["memory_free"] = json!(MAX_MEMORY);
+        let rows = parse_devices(&data).unwrap();
+        assert_eq!(rows[1].memory_total, Some(MAX_MEMORY));
+        assert_eq!(rows[1].memory_free, Some(MAX_MEMORY));
+
+        data["devices"][1]["memory_total"] = json!(MAX_MEMORY + 1);
+        assert_eq!(parse_devices(&data), Err("hardware_invalid"));
+
+        // Zero total rejects non-zero free; null total drops non-zero free to (None, None).
+        let mut unknown = devices();
+        unknown["devices"][0]["memory_free"] = json!(1);
+        assert_eq!(parse_devices(&unknown), Err("hardware_invalid"));
+        unknown["devices"][0]["memory_total"] = json!(null);
+        let rows = parse_devices(&unknown).unwrap();
+        assert_eq!((rows[0].memory_total, rows[0].memory_free), (None, None));
+        unknown["devices"][0]["memory_total"] = json!(42);
+        unknown["devices"][0]["memory_free"] = json!(null);
+        let rows = parse_devices(&unknown).unwrap();
+        assert_eq!((rows[0].memory_total, rows[0].memory_free), (Some(42), None));
+    }
+
+    #[test]
+    fn refresh_clears_previous_error_state() {
+        let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+        probe.shared.state.lock().unwrap().apply(Err("hardware_timeout"));
+        assert_eq!(probe.state().get("error_code").and_then(Json::as_str), Some("hardware_timeout"));
+
+        let state = probe.refresh_with(|_, _| thread::Builder::new().spawn(|| {})).unwrap();
+        assert_eq!(state.get("phase").and_then(Json::as_str), Some("probing"));
+        assert_eq!(state.get("error_code"), Some(&Json::Null));
+        assert_eq!(state.get("measured_at_ms"), Some(&Json::Null));
     }
 }

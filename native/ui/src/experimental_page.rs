@@ -17,6 +17,8 @@
 //!
 //! The page changes nothing by being shown.
 
+use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+use astarot_core::controller::VoiceEnrollment;
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
@@ -40,11 +42,18 @@ pub const FEATURES: &[(&str, Key, Key, Key)] = &[
     ("talk_ai_conversation", text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::DESC, text::items::talk_ai_conversation::LEAD),
     ("talk_ai_proxy", text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::DESC, text::items::talk_ai_proxy::LEAD),
     ("avatar_parameters", avatar_text::LABEL, avatar_text::DESC, avatar_text::LEAD),
+    ("own_voice", text::items::own_voice::LABEL, text::items::own_voice::DESC, text::items::own_voice::LEAD),
     (
         "external_cli_translation",
         text::items::external_cli_translation::LABEL,
         text::items::external_cli_translation::DESC,
         text::items::external_cli_translation::LEAD,
+    ),
+    (
+        "sound_events",
+        text::items::sound_events::LABEL,
+        text::items::sound_events::DESC,
+        text::items::sound_events::LEAD,
     ),
 ];
 
@@ -89,8 +98,10 @@ pub fn feature_row_id(feature: &str) -> &'static str {
         "saved_phrases" => "experimental_features.saved_phrases",
         "talk_ai_conversation" => "experimental_features.talk_ai_conversation",
         "talk_ai_proxy" => "experimental_features.talk_ai_proxy",
+        "own_voice" => "experimental_features.own_voice",
         "avatar_parameters" => "experimental_features.avatar_parameters",
         "external_cli_translation" => "experimental_features.external_cli_translation",
+        "sound_events" => "experimental_features.sound_events",
         _ => "experimental_features.other",
     }
 }
@@ -200,11 +211,25 @@ pub fn avatar_name_problem(name: &str, others: &[&str]) -> Option<Key> {
     None
 }
 
+struct Recording {
+    enrollment: Arc<VoiceEnrollment>,
+    seconds: Arc<AtomicU32>,
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.enrollment.cancel();
+    }
+}
+
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct ExperimentalPage {
     writes: Writes,
     texts: Texts,
+    voice_task: Option<std::thread::JoinHandle<bool>>,
+    recording: Option<Recording>,
+    voice_error: bool,
 }
 
 impl ExperimentalPage {
@@ -226,6 +251,9 @@ impl ExperimentalPage {
     /// The page is no longer shown: a name typed and not saved yet is saved now, as when the
     /// keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        if let Some(recording) = &self.recording {
+            recording.enrollment.cancel();
+        }
         let left = self.texts.take_left();
         if left.is_empty() {
             return;
@@ -279,6 +307,9 @@ impl ExperimentalPage {
                         }
                         ui.request_repaint();
                     }
+                    if id == "own_voice" && let Some(link) = link {
+                        self.voice(ui, theme, link, on);
+                    }
                     if !on {
                         continue;
                     }
@@ -297,6 +328,58 @@ impl ExperimentalPage {
             });
         });
         open
+    }
+
+    fn voice(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: &CoreLink, on: bool) {
+        use text::items::own_voice as words;
+        let core = link.backend().core();
+        if let Some(task) = self.voice_task.take() {
+            if !task.is_finished() {
+                self.voice_task = Some(task);
+                let mut message = words::WORKING.to_string();
+                if let Some(recording) = &self.recording {
+                    if !on || ui.button(&words::CANCEL.to_string()).outline().response().clicked() {
+                        recording.enrollment.cancel();
+                    }
+                    let seconds = recording.seconds.load(Ordering::Acquire);
+                    if seconds < 10 {
+                        message = tr!(words::RECORDING, seconds = seconds).to_string();
+                    } else if seconds == u32::MAX {
+                        message = words::STARTING.to_string();
+                    }
+                }
+                status_readout(ui, theme, ReadoutTone::Info, &message);
+                ui.request_repaint();
+                return;
+            }
+            let cancelled = self.recording.take().is_some_and(|recording| recording.enrollment.is_cancelled());
+            self.voice_error = !task.join().unwrap_or(false) && !cancelled;
+        }
+        let registered = core.has_own_voice_data();
+        if on && !registered && cfg!(any(windows, target_os = "linux")) {
+            status_readout(ui, theme, ReadoutTone::Info, &words::CONSENT.to_string());
+            if ui.button(&words::ENROLL.to_string()).outline().disabled(!core.recognition_stopped()).response().clicked() {
+                let recording = Recording { enrollment: Arc::default(), seconds: Arc::new(AtomicU32::new(u32::MAX)) };
+                self.voice_task = core.start_voice_enrollment(recording.enrollment.clone(), recording.seconds.clone());
+                self.voice_error = self.voice_task.is_none();
+                self.recording = self.voice_task.as_ref().map(|_| recording);
+                ui.request_repaint();
+            }
+        }
+        if registered {
+            if core.own_voice_registered() {
+                status_readout(ui, theme, ReadoutTone::Info, &words::REGISTERED.to_string());
+            }
+            if ui.button(&words::DELETE.to_string()).outline().response().clicked() {
+                let core = core.clone();
+                self.voice_task = std::thread::Builder::new().spawn(move || core.delete_own_voice()).ok();
+                self.voice_error = self.voice_task.is_none();
+                ui.request_repaint();
+            }
+        }
+        if self.voice_error {
+            status_readout(ui, theme, ReadoutTone::Warning, &words::FAILED.to_string());
+        }
     }
 
     /// The avatar link's parts and, under each part that is on, its parameters' names.
@@ -397,6 +480,18 @@ impl ExperimentalPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_the_page_cancels_pending_enrollment() {
+        let cancel = Arc::new(VoiceEnrollment::default());
+        let page = ExperimentalPage {
+            recording: Some(Recording { enrollment: cancel.clone(), seconds: Arc::default() }),
+            ..Default::default()
+        };
+        assert!(!cancel.is_cancelled());
+        drop(page);
+        assert!(cancel.is_cancelled());
+    }
 
     #[test]
     fn switches_match_the_core() {

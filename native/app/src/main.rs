@@ -201,9 +201,7 @@ fn main() -> Result<(), cpui::Error> {
     install_ui_language(&config);
     let mut platform = Platform::detect(version);
     platform.commands = Arc::clone(&commands);
-    if CUSTOM_TITLE_BAR {
-        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
-    }
+    platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
 
     // Global hotkeys: a press leaves its action in the inbox for the UI thread. Only the
     // actions the screen can carry out are bound, from the keys the settings hold.

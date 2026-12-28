@@ -11,13 +11,15 @@ Design decisions are not written here. The decisions drawn from these constraint
 
 ## 1. Code signing
 
-- The current Windows installer (`ASTAROT_setup.exe`, named `VRCT-VOX_setup.exe` up to 0.6.x) is not signed.
+- The Windows installer is not signed.
 - OV and EV code signing certificates from the major certificate authorities assume verification that the business or organization exists.
 - Microsoft's Azure Artifact Signing (formerly Trusted Signing) is offered only in a limited set of regions (the United States and Canada at the time of research).
 - There are also code signing certificates for open source developers (for example, Certum's Open Source Code Signing). The publisher is shown in the form "Open Source Developer, (full name)". They come with terms under which commercial use can get the certificate revoked.
 - When an MSIX is distributed through the Microsoft Store, the Store re-signs it. No certificate of your own is needed.
 
 ## 2. Microsoft Store and MSIX
+
+Work on Microsoft Store distribution is on hold. The Windows release provides an installer and a ZIP archive. The constraints below apply if work on MSIX resumes.
 
 - Individuals can also register a developer account. The registration fee for individuals was dropped in 2025, and identity verification with an ID document is required. Company accounts have different terms.
 - An MSIX cannot install drivers, and there is no manifest extension for installing them. There is no way to bundle a virtual microphone driver in an MSIX.
@@ -59,7 +61,7 @@ The register is in [licensing.md](licensing.md) and `NOTICE.md`.
 
 ## 6. Distribution and the site
 
-- GitHub Releases is the reference source of the release files. Asset names mix fixed names (`ASTAROT_setup.exe` and others; `VRCT-VOX_setup.exe` up to 0.6.x) and names that include the version (the Linux AppImage). For direct downloads from the site, get the latest release through the API and match the names against patterns (PR #319).
+- GitHub Releases is the reference source of the release files. In 0.11.0 the Windows files include the version and architecture, as the Linux packages do. For direct downloads from the site, get the latest release through the API and match the names against patterns (PR #319).
 - A push to `main` deploys the guide site to production (`pages.yml`, moved from `develop` in ADR-020). Merging a site change publishes it as it is.
 
 How release candidates are built is in [release-candidates.md](release-candidates.md).
@@ -77,13 +79,15 @@ How release candidates are built is in [release-candidates.md](release-candidate
 
 ## 1. コード署名
 
-- 現在の Windows インストーラー（`ASTAROT_setup.exe`、0.6.x までは `VRCT-VOX_setup.exe`）は署名していない。
+- Windows のインストーラーは署名していない。
 - 主要な認証局の OV / EV コード署名証明書は、事業者や組織の実在確認を前提にしている。
 - Microsoft の Azure Artifact Signing（旧 Trusted Signing）は、提供する地域が限られる（調査時点では米国とカナダ）。
 - オープンソース開発者向けのコード署名証明書もある（例: Certum の Open Source Code Signing）。発行者の表示は「Open Source Developer, 氏名」の形になる。商用に使うと失効しうる条件が付く。
 - MSIX を Microsoft Store から配布するときは、Store が再署名する。自前の証明書は要らない。
 
 ## 2. Microsoft Store と MSIX
+
+Microsoft Storeでの配布は保留中です。現在のWindows版はインストーラーとZIPファイルで配布しています。以下はMSIXの検討を再開した場合の条件です。
 
 - 開発者アカウントは個人でも登録できる。個人の登録料は 2025 年に廃止され、身分証による本人確認が要る。法人のアカウントは別の条件になる。
 - MSIX はドライバをインストールできない。ドライバを入れるためのマニフェスト拡張もない。仮想マイクのドライバを MSIX に同梱する方法はない。
@@ -125,7 +129,7 @@ Linux では、PipeWire のループバック（`pw-loopback`）で、ドライ�
 
 ## 6. 配布とサイト
 
-- 配布物の正本は GitHub Releases である。アセットの名前には、固定のもの（`ASTAROT_setup.exe` など。0.6.x までは `VRCT-VOX_setup.exe`）と、版を含むもの（Linux の AppImage）が混在する。サイトから直接ダウンロードさせるときは、API で最新のリリースを取得し、名前をパターンで照合する（PR #319）。
+- 配布物のSSoTは GitHub Releases である。0.11.0 では Linux と同様に Windows のファイル名にもバージョンとアーキテクチャが入る。サイトから直接ダウンロードさせるときは、API で最新のリリースを取得し、名前をパターンで照合する（PR #319）。
 - ガイドサイトは、`main` に push すると本番に配信される（`pages.yml`、ADR-020 で `develop` から移行）。サイトの変更をマージすると、そのまま公開される。
 
 配布候補の作り方は [release-candidates.md](release-candidates.md) にある。

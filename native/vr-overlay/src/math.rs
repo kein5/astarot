@@ -98,9 +98,16 @@ pub fn to_mat34(m: &Mat4) -> Mat34 {
     [m[0], m[1], m[2]]
 }
 
+fn finite(m: &Mat4) -> bool {
+    m.iter().flatten().all(|v| v.is_finite())
+}
+
 /// The inverse of a general 4x4 matrix (Gauss-Jordan with partial pivoting).
-/// `None` when the matrix is singular.
+/// `None` for singular matrices or non-finite inputs or results.
 pub fn inverse(m: &Mat4) -> Option<Mat4> {
+    if !finite(m) {
+        return None;
+    }
     let mut a = *m;
     let mut inv = IDENTITY;
     for col in 0..4 {
@@ -127,7 +134,7 @@ pub fn inverse(m: &Mat4) -> Option<Mat4> {
             }
         }
     }
-    Some(inv)
+    (finite(&a) && finite(&inv)).then_some(inv)
 }
 
 fn radians(degrees: f64) -> f64 {
@@ -180,6 +187,9 @@ pub fn transform_matrix(base: &Mat34, translation: Vec3, rotation: Vec3) -> Mat3
 /// (x°, y°, z°))` gives `relative`. At gimbal lock the x rotation folds into z.
 pub fn matrix_to_position(base: &Mat34, relative: &Mat34) -> Option<[f64; 6]> {
     let h = mul(&inverse(&to_homogeneous(base))?, &to_homogeneous(relative));
+    if !finite(&h) {
+        return None;
+    }
     let sy = -h[2][0];
     let (x_rot, y_rot, z_rot) = if sy.abs() < 0.999999 {
         (h[2][1].atan2(h[2][2]), sy.asin(), h[1][0].atan2(h[0][0]))
@@ -254,6 +264,26 @@ pub fn relative_pose(tracker: Tracker, position: [f64; 6]) -> Mat34 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_finite_transforms_have_no_inverse_or_position() {
+        let base = to_mat34(&IDENTITY);
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for i in 0..16 {
+                let mut m = IDENTITY;
+                m[i / 4][i % 4] = value;
+                assert_eq!(inverse(&m), None);
+                if i < 12 {
+                    assert_eq!(matrix_to_position(&base, &to_mat34(&m)), None);
+                    assert_eq!(matrix_to_position(&to_mat34(&m), &base), None);
+                }
+            }
+        }
+        let mut m = IDENTITY;
+        m[0][0] = 1e-200;
+        m[0][1] = 1e200;
+        assert_eq!(inverse(&m), None);
+    }
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9

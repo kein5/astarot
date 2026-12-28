@@ -154,6 +154,7 @@ pub struct Transcription {
     /// `message_delivery`: a revoked epoch refuses what was admitted before. Each source's
     /// recorder reads its epoch too, and drops what it heard before a revocation (RR-02).
     epochs: [Arc<AtomicU64>; 2],
+    sound_switch: AtomicU64,
     /// Whether mic mute sync holds the microphone back now.
     mic_paused: Arc<AtomicBool>,
     /// Even while open, odd while muted. A connection belongs to just one value.
@@ -188,6 +189,7 @@ impl Transcription {
                 core: OnceLock::new(),
                 legacy: [Mutex::default(), Mutex::default()],
                 revisions: [AtomicU64::new(0), AtomicU64::new(0)],
+                sound_switch: AtomicU64::new(0),
                 epochs: [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))],
                 mic_paused: Arc::new(AtomicBool::new(false)),
                 mic_boundary: Arc::default(),
@@ -314,6 +316,18 @@ impl Transcription {
                 Ok(_) => return,
                 Err(now) => seen = now,
             }
+        }
+    }
+
+    pub(super) fn revoke_sounds(&self) {
+        self.sound_switch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(super) fn sound_epoch(&self, delivery: u64) -> astarot_transcription::sound_events::Epoch {
+        astarot_transcription::sound_events::Epoch {
+            publication: self.epochs[index(Source::Speaker)].load(Ordering::SeqCst),
+            switch: self.sound_switch.load(Ordering::SeqCst),
+            delivery,
         }
     }
 
@@ -778,6 +792,12 @@ impl Core {
             }
         });
         let hold = Hold {
+            sounds: (source == Source::Speaker && new_transcript).then(|| {
+                let area = Arc::downgrade(area);
+                self.sound_observer(Arc::new(move || area.upgrade().is_some_and(|a| {
+                    a.revisions[index(source)].load(Ordering::SeqCst) == revision
+                })))
+            }),
             paused: if source == Source::Mic { Arc::clone(&area.mic_paused) } else { Arc::default() },
             epoch: Arc::clone(&area.epochs[index(source)]),
         };
@@ -977,8 +997,9 @@ impl Core {
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
-        let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE.as_str());
+        let microphone = match self.microphone.recognition(source) {
+            Ok(ticket) => ticket,
+            Err(reason) => return Reply::conflict(reason.as_str()),
         };
         // A stop of everything closes the link to VRChat, and mute sync holds the microphone back
         // until VRChat answers on it.
@@ -1268,7 +1289,7 @@ impl Core {
     }
 
     /// `_setEndpointCredential("Custom_Whisper")`: a URL and a key, checked together first.
-    pub(super) fn set_custom_whisper_key_and_url(self: &Arc<Self>, data: &Value) -> Reply {
+    pub(super) fn set_custom_whisper_key_and_url(self: &Arc<Self>, request: Result<crate::protocol::input::connections::KeyAndUrl, crate::protocol::input::connections::KeyAndUrlError>) -> Reply {
         let config = self.config();
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
@@ -1276,20 +1297,12 @@ impl Core {
                 core.config().read_json(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].clone(),
             ))
         };
-        let Some(object) = data.as_object().filter(|o| o.len() == 2 && o.contains_key("url") && o.contains_key("auth_key")) else {
-            return refused(self);
-        };
-        let url = match &object["url"] {
-            Value::String(text) => text.trim().to_string(),
-            _ => String::new(),
-        };
-        if crate::net_policy::validate_api_url(&url, false).is_err() {
-            return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.read_json(keys::TRANSCRIPTION_CUSTOM_URL)));
-        }
-        let key = match &object["auth_key"] {
-            Value::Null => None,
-            Value::String(text) => Some(text.trim().to_string()).filter(|k| !k.is_empty()),
-            _ => return refused(self),
+        let crate::protocol::input::connections::KeyAndUrl { url, key } = match request {
+            Ok(pair) => pair,
+            Err(crate::protocol::input::connections::KeyAndUrlError::InvalidShapeOrKey) => return refused(self),
+            Err(crate::protocol::input::connections::KeyAndUrlError::InvalidUrl) => {
+                return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.read_json(keys::TRANSCRIPTION_CUSTOM_URL)));
+            }
         };
         let previous = {
             let _guard = self.credential_lock.lock().unwrap();
@@ -1570,7 +1583,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let base = core.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
         core.set_transcription_key("Custom_Whisper", key, base)
     });
-    b.with("/set/data/custom_whisper_auth_key_and_url", WAIT, |core, data| core.set_custom_whisper_key_and_url(data));
+    b.command("/set/data/custom_whisper_auth_key_and_url", WAIT, |core, request| core.set_custom_whisper_key_and_url(request));
     b.command("/set/data/deepgram_auth_key", WAIT, |core, key| {
         let base = core.services().transcription.endpoints.deepgram.clone();
         core.set_transcription_key("Deepgram", key, base)

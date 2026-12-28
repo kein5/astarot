@@ -114,7 +114,7 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
         PageId::SavedPhrases => {
             let saved = config.read(keys::SAVED_PHRASES);
             let slots = saved_phrases_page::SLOTS;
-            let written = slots.iter().filter(|slot| saved[**slot]["text"].as_str().is_some_and(|words| !words.trim().is_empty())).count();
+            let written = slots.iter().filter(|slot| saved.get(slot).is_some_and(|phrase| !phrase.text.trim().is_empty())).count();
             tr!(text::PHRASES, count = written, all = slots.len()).to_string()
         }
         PageId::Device => {
@@ -150,8 +150,8 @@ fn switched(name: Key, on: bool) -> String {
     words.message().arg("name", name.to_string()).to_string()
 }
 
-fn theme_name(saved: &Value) -> String {
-    match appearance_page::preset_choice(saved["preset"].as_str().unwrap_or_default()) {
+fn theme_name(saved: &astarot_core::config::Theme) -> String {
+    match appearance_page::preset_choice(&saved.preset) {
         CUSTOM_PRESET => theme_text::CUSTOM.to_string(),
         preset => Key::find(&format!("config_page.appearance.theme.presets.{preset}")).map_or_else(|| preset.to_owned(), |key| key.to_string()),
     }

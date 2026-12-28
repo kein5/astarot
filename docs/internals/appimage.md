@@ -10,12 +10,12 @@ releases published since the
 [`v0.1.0-beta.1` prerelease](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)
 ship an AppImage built by the hosted Linux candidate workflow; an image you
 build locally is an unpublished candidate.
-For Tauri, the builder deploys GTK/WebKit dependencies before adding `_internal` under `usr/lib/astarot/` (`usr/lib/vrct-vox/`
+For the Tauri releases through 0.8.x, the builder deployed GTK/WebKit dependencies before adding `_internal` under `usr/lib/astarot/` (`usr/lib/vrct-vox/`
 up to 0.6.x), so
-GUI library rewriting never changes the engine or helper bytes. The core finds them there
+GUI library rewriting never changed the engine or helper bytes. The core finds them there
 (`native/core/src/resources.rs`).
 
-For the 0.9.0 release, the GUI is the CPUI app (`tools/build_linux.py --app cpui`, the default). Its image is
+Since 0.9.0 the GUI has been the CPUI app (`tools/build_linux.py --app cpui`, the default). Its image is
 built without the GTK plugin or WebKitGTK helpers. Outside `usr/lib/astarot`, `check_no_webkit` in `tools/build_appimage.py` rejects names starting with `libgtk-3`, `libgdk-3`, `libwebkit2gtk`, `libjavascriptcoregtk` or `webkit2gtk-4.1`. It does not check for `libglib`.
 
 What this page says about GTK, WebKit and their input method modules applies
@@ -28,7 +28,7 @@ Use the prerequisites in [the Linux build guide](linux-build-pipeline.md), plus
 on Ubuntu. Build both formats:
 
 ```sh
-python tools/build_linux.py --download-speech \
+python tools/build_linux.py --download-speech --download-ced-tiny \
   --appimage --download-appimage-tools
 ```
 
@@ -215,9 +215,9 @@ as described in [release candidates](release-candidates.md).
 
 # LinuxのAppImageの候補（日本語版）
 
-Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVRが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。Tauri版ではビルダーがGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足します。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありません。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
+Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVRが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。0.8.xまでのTauri版ではビルダーがGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足していました。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありませんでした。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
 
-0.9.0のGUIはCPUI版です（既定の`tools/build_linux.py --app cpui`）。GTKのプラグインとWebKitGTKの補助プログラムを使わずに組みます。`tools/build_appimage.py`の`check_no_webkit`は`usr/lib/astarot`の外に`libgtk-3`、`libgdk-3`、`libwebkit2gtk`、`libjavascriptcoregtk`、`webkit2gtk-4.1`で始まる名前があれば拒みます。`libglib`は検査しません。
+0.9.0からGUIはCPUI版です（既定の`tools/build_linux.py --app cpui`）。GTKのプラグインとWebKitGTKの補助プログラムを使わずに組みます。`tools/build_appimage.py`の`check_no_webkit`は`usr/lib/astarot`の外に`libgtk-3`、`libgdk-3`、`libwebkit2gtk`、`libjavascriptcoregtk`、`webkit2gtk-4.1`で始まる名前があれば拒みます。`libglib`は検査しません。
 
 このページのGTK、WebKit、その入力メソッドのモジュールについての説明は、0.8.xまでのリリースが配ったTauriのアプリのイメージのことです。
 
@@ -226,7 +226,7 @@ Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリ�
 [Linuxのビルドの手順](linux-build-pipeline.md)の前提に加えて、Ubuntuでは`desktop-file-utils`、`libgtk-3-dev`、`libgdk-pixbuf-2.0-dev`、`glib-networking`を入れます。両方の形式をビルドするコマンドは次のとおりです。
 
 ```sh
-python tools/build_linux.py --download-speech \
+python tools/build_linux.py --download-speech --download-ced-tiny \
   --appimage --download-appimage-tools
 ```
 

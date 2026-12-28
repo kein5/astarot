@@ -45,7 +45,7 @@ impl HotkeyService for Keys {
 /// The app as it opens after [`bind_saved_hotkeys`] at launch.
 fn open(run: &Run, keys: &Arc<Keys>) -> Stage<SettingsApp> {
     let config = run.link.backend().core().config();
-    let failed = bind_saved_hotkeys(keys.as_ref(), &config.hotkeys().hotkeys, &served_actions(config));
+    let failed = bind_saved_hotkeys(keys.as_ref(), &config.hotkey_bindings(), &served_actions(config));
     let platform = Platform { hotkeys: Arc::clone(keys) as _, ..Platform::noop("test", true) };
     let app = SettingsApp::new(Arc::clone(config), platform, FontConfig::default())
         .with_graph_workspace(true)

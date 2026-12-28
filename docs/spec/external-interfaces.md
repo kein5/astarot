@@ -107,6 +107,8 @@ The `talk-review` records in the process log use microseconds since the capture 
 
 `native/core/src/controller/avatar.rs`. Avatar parameters between ASTAROT and the user's own avatar. It is the experimental feature `avatar_parameters` ("Link with your avatar's parameters" on the Experimental page of Settings), off by default. Under its switch, while it is on, each part has a switch of its own (`state`, `controls`, `proxy`, saved in `AVATAR_PARAMETERS`, all on by default) and each value a parameter name ([UC-22](use-cases.md#uc-22-show-the-apps-state-on-your-avatar-and-work-it-from-the-avatar)). A name is below `/avatar/parameters/`; an empty name turns that value off.
 
+A confirmed, enabled Avatar Link node adds three fixed names. ASTAROT sends `ASTAROT/Alive` (Int, 1 through 255, wrapping to 1) about every two seconds until the workflow stops. With state updates on, `ASTAROT/TTS` (Bool) tracks synthesized playback from first audio to playback end, including speech from `audio.tts` plugins and excluding recordings. Even when playback ends between checks, ASTAROT sends the start and end in order. With controls on, a change of `ASTAROT/Phrase` (Int) to 1 through 32 selects a workflow phrase. Zero clears the selection. Empty slots, repeated values and invalid numbers do nothing.
+
 | Part | Default name | Type | Value |
 |---|---|---|---|
 | State | `ASTAROT/Speaking` | Bool | On while text to speech is heard: from its first audio until the speech ends, also through the voice changer |
@@ -578,6 +580,7 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 ### Hotkeys
 
 - The two language shortcuts send `{tab, epoch, generation, running}` to `/run/swap_translation_languages` or `/run/next_language_preset`. Reject stale requests and unavailable or unsupported translators. For a running saved workflow, change all effective input presets together for this run only and return `presets`, an array of distinct results. Otherwise save the selected preset change in Settings and return one result. Each result contains `tab`, `languages` and `engine`.
+- The `stop_all` hotkey brings the confirmation to the front. Pressing it again does not confirm or stop the workflow.
 - Group stop leaves the workflow applied. It stops speech and turns off TTS, both directions of recognition and translation. The app waits for their replies and checks the switches before reporting that they stopped. See [the hotkey design](../design/hotkey-actions.md) for the checks a desktop must pass for hold to speak.
 - For the supported action keys, see `HOTKEYS` and `HOTKEYS_EXTRA` in the [generated settings list](reference/config-keys.md), defined by `hotkeys_default` and `EXTRA_HOTKEYS` in `native/core/src/config/schema.rs`. CPUI assigns Ctrl+Shift+Q once to an unassigned Quick Chat. If another action uses it, the Hotkeys page names that action and leaves Quick Chat unassigned. Tauri 0.8.x keeps saved shortcuts and assigns none by default.
 - A saved phrase's key sends the slot's phrase as text typed in the main window is sent ([UC-21](use-cases.md#uc-21-send-a-saved-phrase-with-one-key)); a slot with audio plays it instead of reading the phrase aloud, and a slot with only audio plays it (#1746). The saved phrases are the experimental feature `saved_phrases`: their keys are bound only while it is on. Its key is set beside the phrase on the Saved phrases page, not on the Hotkeys page, which leads there. On Wayland the desktop's confirmation dialog names the action "Send saved phrase 1" to "Send saved phrase 8".
@@ -720,6 +723,8 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 ### アバターとの連携（#382）
 
 `native/core/src/controller/avatar.rs`。ASTAROTと利用者自身のアバターの間のアバターパラメーター。実験的機能`avatar_parameters`（設定の「実験的機能」のページの「アバターのパラメーターと連携する」）で、既定はオフ。オンの間はそのスイッチの下に、部分ごとのスイッチ（`state`、`controls`、`proxy`。`AVATAR_PARAMETERS`に保存し、既定はどれもオン）と、値ごとのパラメーターの名前が出る（[UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)）。名前は`/avatar/parameters/`の下で、空の名前はその値を止める。
+
+確認済みのアバター連携ノードがオンのときは、次の3つの固定名も使う。ワークフローが止まるまで約2秒ごとに`ASTAROT/Alive`（整数）を送る。値は1から255まで増えたら1に戻る。状態の送信がオンなら、合成音声の最初の音から再生終了まで`ASTAROT/TTS`（真偽値）をオンにする。`audio.tts`プラグインで合成した音声も対象とし、録音の再生は含めない。次の確認までに再生が終わった場合も、開始と終了を順に送る。操作がオンなら、`ASTAROT/Phrase`（整数）が1〜32に変わるとワークフローの定型文を選ぶ。0で選択を解除する。空欄、同じ値の連続、範囲外の番号は無視する。
 
 | 部分 | 既定の名前 | 型 | 値 |
 |---|---|---|---|
@@ -1192,6 +1197,7 @@ Waylandでは、おしゃべりAIで共有を始めるたびにScreenCastポー�
 ### ホットキー
 
 - 言語のキーは`{tab, epoch, generation, running}`を`/run/swap_translation_languages`か`/run/next_language_preset`に送る。古い要求や翻訳エンジンが使えない場合、言語に未対応の場合は変更しない。保存したワークフローの実行中は各入力が使うプリセットをまとめて今回の実行中だけ変更し、重複を除いた結果の配列を`presets`で返す。それ以外は選択中のプリセットの変更を設定に保存し、結果を1件返す。各結果は`tab`、`languages`、`engine`を含む。
+- `stop_all`のホットキーは「すべて停止」の確認画面を前に出す。同じキーをもう一度押しても確定せず、ワークフローは止まらない。
 - 一括停止ではワークフローの適用を維持する。読み上げを止め、TTSと双方向の音声認識と翻訳をオフにする。各操作の応答とスイッチの状態を確かめてから停止を知らせる。長押しを使える環境の条件は[ホットキーの設計](../design/hotkey-actions.md)にある。
 - 動作の一覧は[設定キー一覧](reference/config-keys.md)の`HOTKEYS`と`HOTKEYS_EXTRA`を参照。定義元は`native/core/src/config/schema.rs`の`hotkeys_default`と`EXTRA_HOTKEYS`である。CPUIでは初回に限り、キーがない小窓にCtrl+Shift+Qを割り当てる。ほかの操作が使っていれば、ホットキーの設定にその操作名を表示し、小窓は未割り当てのままにする。Tauri版の0.8.xでは保存済みのキーを維持し、既定ではどれも割り当てない。
 - 定型文のキーは、その枠の文をメイン画面の入力と同じように送る（[UC-21](use-cases.md#uc-21-定型文をキー1つで送る)）。音声のある枠は読み上げの代わりにそれを流し、音声だけの枠はそれだけを流す（#1746）。定型文は実験的機能`saved_phrases`で、そのキーはオンの間だけ登録する。キーはホットキーのページではなく、定型文のページで文のそばに設定する。ホットキーのページからはそこへ案内する。Waylandでは、デスクトップの確認画面が動作を「Send saved phrase 1」〜「Send saved phrase 8」と出す。

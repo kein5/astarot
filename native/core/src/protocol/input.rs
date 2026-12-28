@@ -36,7 +36,12 @@
 //! boolean, keeps the saved slot, and the setting's check keeps the saved engine of a tab whose
 //! engine cannot be selected now.
 
+pub(crate) mod actions;
 pub(crate) mod catalog;
+pub(crate) mod connections;
+pub(crate) mod downloads;
+pub(crate) mod settings_objects;
+pub(crate) mod talk_ai;
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
@@ -150,6 +155,19 @@ impl FromRequest for Measure {
     }
 }
 
+/// An answer to the usage notice must contain only the user's explicit choice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelemetryAnswer {
+    pub send: bool,
+}
+
+impl FromRequest for Option<TelemetryAnswer> {
+    fn from_request(data: &Value) -> Self {
+        let fields = exactly(data, &["send"])?;
+        Some(TelemetryAnswer { send: fields["send"].as_bool()? })
+    }
+}
+
 /// A chat reading region as the UI sends it: an object whose decimals are rounded to four places
 /// (`round(value, 4)`), so the slider's jitter does not reach `config.json`. Anything else is kept
 /// as it came, for the key's check to refuse.
@@ -207,10 +225,10 @@ fn some_of<'a>(data: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>
     (!object.is_empty() && object.keys().all(|key| names.contains(&key.as_str()))).then_some(object)
 }
 
-/// A whole number as the JSON carries it, of either sign and up to `u64::MAX`.
-fn whole(value: &Value) -> Option<Number> {
+/// A nonnegative duration in whole seconds, up to `u64::MAX`.
+fn duration(value: &Value) -> Option<Number> {
     match value {
-        Value::Number(number) if !number.is_f64() => Some(number.clone()),
+        Value::Number(number) if number.is_u64() => Some(number.clone()),
         _ => None,
     }
 }
@@ -261,7 +279,7 @@ impl LogTracker {
 /// refused unless it is an object with exactly [`LogWindow::FIELDS`]. A field whose value is not
 /// of its type is `None` here and keeps the saved value: the tracker is one of [`LogTracker`], the
 /// place, the turn, the opacity and the scale are any number (saved as decimals), and the two
-/// durations are any whole number.
+/// durations are nonnegative whole numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LogWindow {
     pub tracker: Option<LogTracker>,
@@ -299,8 +317,8 @@ impl FromRequest for Option<LogWindow> {
             z_rotation: number("z_rotation"),
             opacity: number("opacity"),
             ui_scaling: number("ui_scaling"),
-            display_duration: whole(&object["display_duration"]),
-            fadeout_duration: whole(&object["fadeout_duration"]),
+            display_duration: duration(&object["display_duration"]),
+            fadeout_duration: duration(&object["fadeout_duration"]),
         })
     }
 }
@@ -1163,6 +1181,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_telemetry_notice_accepts_only_a_single_boolean_choice() {
+        for send in [true, false] {
+            assert_eq!(Option::<TelemetryAnswer>::from_request(&json!({"send": send})), Some(TelemetryAnswer { send }));
+        }
+        for data in [json!(null), json!(true), json!({}), json!({"other": true}), json!({"send": true, "extra": 1}), json!({"send": 1}), json!({"send": "false"})] {
+            assert_eq!(Option::<TelemetryAnswer>::from_request(&data), None, "{data}");
+        }
+    }
+
+    #[test]
     fn each_input_reads_a_value_as_its_python_handler_did() {
         assert_eq!(Text::from_request(&json!(null)).0, "None");
         assert_eq!(Text::from_request(&json!(true)).0, "True");
@@ -1264,7 +1292,7 @@ mod tests {
                 z_rotation: None,
                 opacity: Some(u64::MAX as f64),
                 ui_scaling: None,
-                display_duration: Some(Number::from(-3)),
+                display_duration: None,
                 fadeout_duration: None,
             }
         );
@@ -1275,7 +1303,7 @@ mod tests {
         });
         assert_eq!(
             window.setting(&saved).to_string(),
-            r#"{"x_pos":1.0,"y_pos":0.25,"z_pos":0.0,"x_rotation":0.0,"y_rotation":2.5,"z_rotation":0.0,"display_duration":-3,"fadeout_duration":2,"opacity":1.8446744073709552e+19,"ui_scaling":1.0,"tracker":"LeftHand"}"#
+            r#"{"x_pos":1.0,"y_pos":0.25,"z_pos":0.0,"x_rotation":0.0,"y_rotation":2.5,"z_rotation":0.0,"display_duration":5,"fadeout_duration":2,"opacity":1.8446744073709552e+19,"ui_scaling":1.0,"tracker":"LeftHand"}"#
         );
         for (name, tracker) in [("HMD", LogTracker::Hmd), ("LeftHand", LogTracker::LeftHand), ("RightHand", LogTracker::RightHand)] {
             let mut request = log_window();
@@ -1285,7 +1313,7 @@ mod tests {
         }
         let mut big = log_window();
         big["fadeout_duration"] = json!(u64::MAX);
-        assert_eq!(decode(&big).unwrap().fadeout_duration, Some(Number::from(u64::MAX)), "a whole number has no range");
+        assert_eq!(decode(&big).unwrap().fadeout_duration, Some(Number::from(u64::MAX)), "the full unsigned range is valid");
         // A saved value that is not an object is left for the key's check to refuse.
         assert_eq!(decode(&log_window()).unwrap().setting(&json!(null)), json!(null));
     }

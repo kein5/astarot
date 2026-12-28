@@ -1510,7 +1510,7 @@ impl Core {
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
             if let Some(adapters) = self.adapters() {
-                adapters.avatar.allow(avatar);
+                adapters.avatar.allow(avatar, candidate.graph.has_avatar_link());
             }
             *selected = (workflow || candidate.id != 0).then_some(candidate);
             state.languages = None;
@@ -1685,7 +1685,7 @@ impl Core {
             let voice = self.voice().is_some_and(|voice| voice.set_nodes(&values));
             let _ = self.transcription().set_node_engines(values.recognition);
             if let Some(adapters) = self.adapters() {
-                adapters.avatar.allow(avatar);
+                adapters.avatar.allow(avatar, candidate.graph.has_avatar_link());
             }
             *selected = Some(candidate);
             state.languages = None;
@@ -1865,9 +1865,9 @@ mod tests {
         let stale = core.language_hotkey_context();
         assert!(core.select_project(saved.clone(), core.delivery_epoch()));
         let before = core.config().delivery_settings();
-        assert_ne!(language_hotkey(&core, true, &stale).status, 200);
+        assert_ne!(language_hotkey(&core, true, crate::protocol::input::FromRequest::from_request(&stale)).status, 200);
         let request = core.language_hotkey_context();
-        let press = |next| language_hotkey(&core, next, &request);
+        let press = |next| language_hotkey(&core, next, crate::protocol::input::FromRequest::from_request(&request));
         let reply = press(false);
         assert_eq!(reply.status, 200);
         assert_eq!(reply.result["presets"].as_array().unwrap().len(), 2);
@@ -1895,7 +1895,7 @@ mod tests {
         assert_eq!(core.language_project(), Some(saved.clone()));
         assert!(core.select_project(saved.clone(), core.delivery_epoch()));
         assert_eq!(core.language_project(), Some(saved.clone()));
-        assert_eq!(language_hotkey(&core, true, &core.language_hotkey_context()).status, 200);
+        assert_eq!(language_hotkey(&core, true, crate::protocol::input::FromRequest::from_request(&core.language_hotkey_context())).status, 200);
         assert!(core.select_project(saved.clone(), core.delivery_epoch()));
         assert_eq!(core.language_project(), Some(saved));
     }

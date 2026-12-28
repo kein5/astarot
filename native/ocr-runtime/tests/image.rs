@@ -109,3 +109,74 @@ fn a_file_that_is_not_a_png_is_refused() {
     assert!(matches!(BgrImage::read_png(&dir.join("missing.png")), Err(Error::Io(_))));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn oversized_crops_keep_the_remaining_pixels() {
+    let row = counting(2, 1);
+    assert_eq!(row.crop(1, 0, usize::MAX, 1), row.crop(1, 0, 1, 1));
+    let column = counting(1, 2);
+    assert_eq!(column.crop(0, 1, 1, usize::MAX), column.crop(0, 1, 1, 1));
+}
+
+#[test]
+fn image_size_must_fit_in_bytes() {
+    let side = 1usize << (usize::BITS / 2);
+    assert!(BgrImage::new(side, side, vec![]).is_err());
+    assert!(BgrImage::new(usize::MAX / 3 + 1, 1, vec![0; 2]).is_err());
+}
+
+#[test]
+fn rot90_preserves_channel_order_and_empty_crop_keeps_other_axis() {
+    let picture = BgrImage::new(2, 1, vec![10, 20, 30, 40, 50, 60]).unwrap();
+    let turned = picture.rot90();
+    assert_eq!((turned.width, turned.height), (1, 2));
+    assert_eq!(turned.data, vec![40, 50, 60, 10, 20, 30]);
+
+    let clipped = counting(6, 4).crop(7, 1, 2, 2);
+    assert_eq!((clipped.width, clipped.height), (0, 2));
+    assert!(clipped.data.is_empty());
+
+    assert_eq!(format!("{:?}", BgrImage::filled(12, 15, 0)), "BgrImage(12x15)");
+}
+
+#[test]
+fn png_reader_decodes_multiple_rows_and_translucent_pixels() {
+    use png::{BitDepth::*, ColorType::*};
+    let dir = scratch("png-multi");
+    let write_2x2 = |name: &str, color, data: &[u8]| {
+        let path = dir.join(name);
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(&path).unwrap()), 2, 2);
+        encoder.set_color(color);
+        encoder.set_depth(Eight);
+        encoder.write_header().unwrap().write_image_data(data).unwrap();
+        BgrImage::read_png(&path).unwrap()
+    };
+
+    let rgb = write_2x2("rgb2x2.png", Rgb, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!((rgb.width, rgb.height), (2, 2));
+    assert_eq!(rgb.data, vec![3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]);
+
+    let rgba = write_2x2("rgba-semi.png", Rgba, &[10, 20, 30, 128, 40, 50, 60, 64, 70, 80, 90, 200, 100, 110, 120, 1]);
+    assert_eq!((rgba.width, rgba.height), (2, 2));
+    assert_eq!(rgba.data, vec![30, 20, 10, 60, 50, 40, 90, 80, 70, 120, 110, 100]);
+
+    let ga = write_2x2("ga-semi.png", GrayscaleAlpha, &[11, 128, 22, 64, 33, 200, 44, 1]);
+    assert_eq!(ga.data, vec![11, 11, 11, 22, 22, 22, 33, 33, 33, 44, 44, 44]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rotate_crop_handles_exact_ratio_truncates_edges_and_skips_zero_width_rotation() {
+    let picture = counting(12, 10);
+    // Exact 1.5 height/width ratio rotates counter-clockwise.
+    let exact = rotate_crop(&picture, &[(1.0, 1.0), (5.0, 1.0), (5.0, 7.0), (1.0, 7.0)]);
+    assert_eq!(exact, picture.crop(1, 1, 4, 6).rot90());
+
+    // Fractional edge lengths truncate rather than rounding: 2.8 -> 2.
+    let frac = rotate_crop(&picture, &[(1.0, 1.0), (5.0, 1.0), (5.0, 3.8), (1.0, 3.8)]);
+    assert_eq!((frac.width, frac.height), (4, 2));
+
+    // A zero-width quad is not rotated into a zero-height image.
+    let zero_w = rotate_crop(&picture, &[(2.0, 1.0), (2.0, 1.0), (2.0, 5.0), (2.0, 5.0)]);
+    assert_eq!((zero_w.width, zero_w.height), (0, 4));
+}

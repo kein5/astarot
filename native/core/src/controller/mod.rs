@@ -11,7 +11,7 @@ pub mod adapters;
 pub mod audio_devices;
 pub mod avatar;
 pub mod clipboard;
-mod credentials;
+pub(crate) mod credentials;
 pub mod talk_ai;
 mod files;
 pub mod gpu_check;
@@ -59,7 +59,7 @@ pub mod voice;
 pub use adapters::Osc;
 pub use overlay::VrPages;
 pub use astarot_speech_server::server::PreviewMemoryRefusal;
-pub use realtime_asr::{CaptionPermission, RealtimeLimits};
+pub use realtime_asr::{CaptionPermission, RealtimeLimits, VoiceEnrollment};
 pub use routes::routes;
 pub use services::{
     AdapterPorts, MessagePorts, OcrPorts, OpsPorts, Services, TalkAiPorts, TranscriptionCapture, TranscriptionPorts, TranslationPorts,

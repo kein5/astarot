@@ -229,4 +229,18 @@ mod tests {
         let error = router.play(frames(vec![]), "", &CancelToken::new(), &mut |_, _| Ok(()), None).unwrap_err();
         assert_eq!(error.failure_code(), "conversion_unavailable");
     }
+
+    #[test]
+    fn mono_mix_keeps_full_scale_extremes_truncates_positive_halves_and_preserves_mono_order() {
+        let pcm = |vals: &[i16]| vals.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>();
+
+        let extremes = AudioFrame::new(pcm(&[i16::MIN, i16::MIN, i16::MAX, i16::MAX]), 48000, 2).unwrap();
+        assert_eq!(mono(&extremes), vec![i16::MIN, i16::MAX]);
+
+        let mixed_and_odd = AudioFrame::new(pcm(&[i16::MIN, i16::MAX, 0, 3]), 48000, 2).unwrap();
+        assert_eq!(mono(&mixed_and_odd), vec![0, 1]);
+
+        let passthrough = AudioFrame::new(pcm(&[i16::MIN, i16::MAX, 513]), 48000, 1).unwrap();
+        assert_eq!(mono(&passthrough), vec![i16::MIN, i16::MAX, 513]);
+    }
 }

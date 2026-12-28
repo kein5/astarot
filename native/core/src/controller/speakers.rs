@@ -15,11 +15,6 @@ use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
 use std::sync::Mutex;
 
-/// The most voices one request names (the server tells up to eight apart).
-const MAX_LABELS: usize = 8;
-/// The longest name, in characters.
-pub const MAX_NAME: usize = 32;
-const MAX_NAMESPACE: usize = 128;
 const INVALID: UiErrorCode = UiErrorCode::SpeakerNamesInvalid;
 /// The sessions whose names are kept for the WebSocket messages, as many as the VR logs keep.
 const MAX_NAMED_SESSIONS: usize = 4;
@@ -53,42 +48,9 @@ impl SpeakerNames {
     }
 }
 
-/// One to three capital letters, as the speech server labels a voice.
-fn is_label(label: &str) -> bool {
-    (1..=3).contains(&label.len()) && label.bytes().all(|b| b.is_ascii_uppercase())
-}
-
-/// `{"namespace": <session>, "names": {"A": "Mika", "B": ""}}`: the whole set of names of the
-/// session. Spaces inside a name are made single and an empty name leaves its label unnamed.
-fn request(data: &Value) -> Result<(String, Vec<(String, String)>), UiErrorCode> {
-    let object = data.as_object().filter(|o| o.len() == 2).ok_or(INVALID)?;
-    let namespace = object
-        .get("namespace")
-        .and_then(Value::as_str)
-        .filter(|n| !n.is_empty() && n.len() <= MAX_NAMESPACE && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-        .ok_or(INVALID)?;
-    let names = object.get("names").and_then(Value::as_object).filter(|n| n.len() <= MAX_LABELS).ok_or(INVALID)?;
-    let mut result = Vec::new();
-    for (label, name) in names {
-        let name = name.as_str().ok_or(INVALID)?;
-        if !is_label(label) || name.chars().any(char::is_control) {
-            return Err(INVALID);
-        }
-        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if name.chars().count() > MAX_NAME {
-            return Err(INVALID);
-        }
-        if !name.is_empty() {
-            result.push((label.clone(), name));
-        }
-    }
-    Ok((namespace.to_string(), result))
-}
-
-fn set_names(core: &Core, data: &Value) -> Reply {
-    let (namespace, names) = match request(data) {
-        Ok(request) => request,
-        Err(code) => return Reply::status(400, json!({ "error_code": code.as_str() })),
+fn set_names(core: &Core, request: Option<crate::protocol::input::actions::SpeakerNamesRequest>) -> Reply {
+    let Some(crate::protocol::input::actions::SpeakerNamesRequest { namespace, names }) = request else {
+        return Reply::status(400, json!({ "error_code": INVALID.as_str() }));
     };
     let answer: Map<String, Value> = names.iter().map(|(label, name)| (label.clone(), json!(name))).collect();
     core.speaker_names.keep(&namespace, &names);
@@ -97,18 +59,19 @@ fn set_names(core: &Core, data: &Value) -> Reply {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
-    b.with("/set/data/speaker_names", OPEN, |core, data| set_names(core, data));
+    b.command("/set/data/speaker_names", OPEN, |core, request| set_names(core, request));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::input::{FromRequest, actions::SpeakerNamesRequest};
 
     #[test]
     fn names_are_checked_and_tidied() {
-        let (namespace, names) = request(&json!({ "namespace": "0a1b", "names": { "A": "  ミカ   さん ", "B": "" } })).unwrap();
-        assert_eq!(namespace, "0a1b");
-        assert_eq!(names, vec![("A".to_string(), "ミカ さん".to_string())]);
+        let parsed = Option::<SpeakerNamesRequest>::from_request(&json!({ "namespace": "0a1b", "names": { "A": "  ミカ   さん ", "B": "" } })).unwrap();
+        assert_eq!(parsed.namespace, "0a1b");
+        assert_eq!(parsed.names, vec![("A".to_string(), "ミカ さん".to_string())]);
         for bad in [
             json!(null),
             json!({ "namespace": "0a1b" }),
@@ -121,10 +84,10 @@ mod tests {
             json!({ "namespace": "0a1b", "names": { "A": "x".repeat(33) } }),
             json!({ "namespace": "0a1b", "names": {}, "extra": 1 }),
         ] {
-            assert_eq!(request(&bad), Err(INVALID), "{bad}");
+            assert_eq!(Option::<SpeakerNamesRequest>::from_request(&bad), None, "{bad}");
         }
         let nine: Map<String, Value> = (0..9).map(|i| (char::from(b'A' + i).to_string(), json!("x"))).collect();
-        assert_eq!(request(&json!({ "namespace": "n", "names": nine })), Err(INVALID));
+        assert_eq!(Option::<SpeakerNamesRequest>::from_request(&json!({ "namespace": "n", "names": nine })), None);
     }
 
     fn labels(labels: &[&str]) -> Vec<String> {

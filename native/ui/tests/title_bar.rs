@@ -378,15 +378,15 @@ fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
     let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
-    let built_in = json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 });
+    let built_in = astarot_core::config::SavedWindowGeometry { x_pos: 0, y_pos: 0, width: 870, height: 654 };
     assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), built_in, "frames alone save no place");
 
     // The outer rectangle in physical pixels, under the names the setting has.
     chrome.input.lock().unwrap().moved_to = Some(WindowRect { x: -1200, y: 48, width: 1088, height: 818 });
     stage.frame();
-    let saved = json!({ "x_pos": -1200, "y_pos": 48, "width": 1088, "height": 818 });
+    let saved = astarot_core::config::SavedWindowGeometry { x_pos: -1200, y_pos: 48, width: 1088, height: 818 };
     // Saved by a thread of its own, so that the frame does not wait for the file.
-    let saved_soon = |config: &Config, wanted: &serde_json::Value| {
+    let saved_soon = |config: &Config, wanted: &astarot_core::config::SavedWindowGeometry| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while config.read(keys::MAIN_WINDOW_GEOMETRY) != *wanted && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -406,7 +406,7 @@ fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
         stage.frame();
     }
     assert!(stage.app.close_requested(Window::MAIN), "no tray: closing quits");
-    let last = json!({ "x_pos": 30, "y_pos": 48, "width": 1088, "height": 818 });
+    let last = astarot_core::config::SavedWindowGeometry { x_pos: 30, y_pos: 48, width: 1088, height: 818 };
     assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), last, "saved by the time closing returns");
 }
 

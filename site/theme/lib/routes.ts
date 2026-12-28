@@ -1,6 +1,6 @@
 // The route strip at the top of a feature page (components/RouteStrip.tsx): where voice and text go
 // through the part this page sets up. A page names its route in its front matter, e.g.
-// `route: tts`. The lanes and colours follow the flow diagram on how-it-works.
+// `route: tts`. Lane names give the direction. Only the current step is highlighted.
 
 export interface Words {
   ja: string

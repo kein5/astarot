@@ -33,7 +33,7 @@ use libloading::Library;
 use serde_json::Value;
 
 use astarot_voicevox::files;
-use astarot_voicevox::protocol::{codes, Device, Event, Measured, Ready, Request, Style, Synthesis, Voice, MAX_THREADS};
+use astarot_voicevox::protocol::{codes, valid_name, valid_speaker_uuid, Device, Event, Measured, Ready, Request, Style, Synthesis, Voice, MAX_THREADS};
 use astarot_voicevox::synthesis::{measure, serve, Synthesizer};
 
 /// `VoicevoxResultCode`.
@@ -236,12 +236,12 @@ unsafe fn take_bytes(api: &Api, pointer: *mut u8, length: usize) -> Vec<u8> {
 /// The characters of a VVM's metas and their styles that read text (not the singing ones).
 fn voices_of(metas: &str) -> Vec<Voice> {
     let Ok(Value::Array(speakers)) = serde_json::from_str::<Value>(metas) else { return Vec::new() };
-    let name_ok = |name: &&str| (1..=128).contains(&name.chars().count()) && !name.chars().any(char::is_control);
+    let name_ok = |name: &&str| valid_name(name);
     speakers
         .iter()
         .filter_map(|speaker| {
             let name = speaker.get("name").and_then(Value::as_str).filter(name_ok)?;
-            let speaker_uuid = speaker.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| (1..=64).contains(&uuid.len()) && uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))?;
+            let speaker_uuid = speaker.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| valid_speaker_uuid(uuid))?;
             let styles: Vec<Style> = speaker
                 .get("styles")
                 .and_then(Value::as_array)?
@@ -424,6 +424,14 @@ struct Arguments {
     style: Option<u32>,
 }
 
+// Keep non-UTF-8 paths and leading hyphens, but never swallow a worker option as a path.
+fn path_argument(value: OsString) -> Option<PathBuf> {
+    match value.to_str() {
+        Some("--measure" | "--check" | "--runtime" | "--model" | "--device" | "--threads" | "--synthesis" | "--style") => None,
+        _ => Some(value.into()),
+    }
+}
+
 /// The arguments, or `None` when they are not valid. A worker that reads aloud or measures
 /// needs a model; a check takes none.
 fn arguments(raw: impl IntoIterator<Item = OsString>) -> Option<Arguments> {
@@ -436,8 +444,8 @@ fn arguments(raw: impl IntoIterator<Item = OsString>) -> Option<Arguments> {
         match flag.as_str() {
             "--measure" if mode == Mode::Serve => mode = Mode::Measure,
             "--check" if mode == Mode::Serve => mode = Mode::Check,
-            "--runtime" => runtime = Some(PathBuf::from(value()?)),
-            "--model" => model = Some(PathBuf::from(value()?)),
+            "--runtime" => runtime = Some(path_argument(value()?)?),
+            "--model" => model = Some(path_argument(value()?)?),
             "--device" => device = Some(Device::parse(&text(value())?)?),
             "--threads" => threads = Some(text(value())?.parse::<u16>().ok().filter(|n| (1..=MAX_THREADS).contains(n))?),
             "--synthesis" => synthesis = Some(Synthesis::parse(&text(value())?)?),
@@ -554,6 +562,26 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_path_cannot_consume_an_option() {
+        for flag in ["--measure", "--check", "--runtime", "--model", "--device", "--threads", "--synthesis", "--style"] {
+            assert_eq!(parse(&format!("--runtime {flag} --model m --device cpu")), None);
+            assert_eq!(parse(&format!("--runtime r --model {flag} --device cpu")), None);
+        }
+        assert!(parse("--runtime -r --model ./--check --device cpu").is_some());
+    }
+
+    #[test]
+    fn an_overflowing_unused_number_invalidates_all_model_metadata() {
+        let speaker = r#"{"name":"A","speaker_uuid":"388f246b-8c41-4ac1-8e2d-5d79f3ff56d9","styles":[{"name":"S","id":2}]}"#;
+        for field in [r#""name":"A""#, r#""name":"S""#] {
+            let other = speaker.replace(field, &format!(r#"{field},"unused":1e999"#));
+            let metas = format!("[{speaker},{other}]");
+            assert_eq!(voices_of(&metas.replace("1e999", "1e308")).len(), 2);
+            assert!(voices_of(&metas).is_empty());
+        }
+    }
+
+    #[test]
     fn the_arguments_name_one_mode_and_what_it_needs() {
         let serve = parse("--runtime /r --model /m.vvm --device gpu").unwrap();
         assert_eq!((serve.mode, serve.threads, serve.synthesis), (Mode::Serve, 4, Synthesis::Parts), "the GPU route's threads");
@@ -595,5 +623,75 @@ mod tests {
         assert_eq!(request_code(STYLE_NOT_FOUND), codes::STYLE_MISSING);
         assert_eq!(request_code(ANALYZE_TEXT), codes::TEXT_INVALID);
         assert_eq!(request_code(8), codes::SYNTHESIS_FAILED);
+    }
+
+    #[test]
+    fn arguments_check_thread_bounds_device_case_and_mode_combinations() {
+        assert_eq!(parse("--runtime /r --model /m.vvm --device cpu --threads 1").unwrap().threads, 1);
+        assert_eq!(parse("--runtime /r --model /m.vvm --device cpu --threads 64").unwrap().threads, 64);
+        assert_eq!(parse("--runtime /r --model /m.vvm --device cpu --synthesis whole").unwrap().synthesis, Synthesis::Whole);
+        for invalid in [
+            "--runtime /r --model /m.vvm --device GPU",
+            "--runtime /r --model /m.vvm --device CPU",
+            "--runtime /r --model /m.vvm --device cpu --threads 65536",
+            "--check --check --runtime /r --device cpu",
+            "--check --runtime /r --device cpu --style 3",
+            "--model /m.vvm --device cpu",
+        ] {
+            assert_eq!(parse(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn arguments_keep_the_last_value_and_exact_paths() {
+        for path in ["", "a b", "辞書/声", "./--check", "./a//b", "../m", "C:\\voice", "é", "e\u{0301}", " "] {
+            for device in ["cpu", "gpu"] {
+                let opposite = if device == "gpu" { "cpu" } else { "gpu" };
+                let expected_device = Device::parse(device).unwrap();
+                let serve =
+                    arguments(["--runtime", "old", "--model", "old", "--device", opposite, "--runtime", path, "--model", path, "--device", device, "--threads", "3"].map(OsString::from)).unwrap();
+                assert_eq!(serve.mode, Mode::Serve);
+                assert_eq!(serve.device, expected_device);
+                assert_eq!(serve.runtime.as_os_str(), path);
+                assert_eq!(serve.model.as_deref().map(Path::as_os_str), Some(std::ffi::OsStr::new(path)));
+
+                let check = arguments(["--check", "--runtime", "old", "--device", opposite, "--runtime", path, "--device", device].map(OsString::from)).unwrap();
+                assert_eq!(check.mode, Mode::Check);
+                assert_eq!(check.device, expected_device);
+                assert_eq!(check.runtime.as_os_str(), path);
+                assert_eq!(check.model, None);
+            }
+        }
+    }
+
+    #[test]
+    fn request_code_maps_aliases_and_falls_back_on_other_codes() {
+        assert_eq!(request_code(MODEL_NOT_FOUND), codes::STYLE_MISSING);
+        assert_eq!(request_code(INVALID_UTF8), codes::TEXT_INVALID);
+        for code in [0, 5, 8, 10, 13, -1, i32::MIN, i32::MAX] {
+            assert_eq!(request_code(code), codes::SYNTHESIS_FAILED, "code {code}");
+        }
+    }
+
+    #[test]
+    fn voices_of_filters_styles_and_checks_each_speaker_field_separately() {
+        let valid_uuid = "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9";
+        let metas = format!(
+            r#"[
+                {{"name": "話者A", "speaker_uuid": "{valid_uuid}", "styles": [
+                    {{"name": "ストリーミング", "id": 0, "type": "streaming_talk"}},
+                    {{"name": "上限", "id": 4294967295, "type": "talk"}},
+                    {{"name": "超過", "id": 4294967296, "type": "talk"}},
+                    {{"name": "", "id": 1, "type": "talk"}},
+                    {{"name": "制御\u0007", "id": 2, "type": "talk"}}
+                ]}},
+                {{"name": "bad\u0007", "speaker_uuid": "{valid_uuid}", "styles": [{{"name": "ok", "id": 1}}]}},
+                {{"name": "正常名", "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56dx", "styles": [{{"name": "ok", "id": 1}}]}}
+            ]"#
+        );
+        let voices = voices_of(&metas);
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].name, "話者A");
+        assert_eq!(voices[0].styles, vec![Style { id: 0, name: "ストリーミング".into() }, Style { id: u32::MAX, name: "上限".into() }]);
     }
 }

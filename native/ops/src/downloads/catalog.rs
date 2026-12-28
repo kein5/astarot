@@ -61,7 +61,11 @@ pub struct Model {
 
 impl Model {
     pub fn total_bytes(&self) -> u64 {
-        self.artifacts.iter().map(|a| a.size).sum()
+        self.checked_total_bytes().unwrap_or(u64::MAX)
+    }
+
+    fn checked_total_bytes(&self) -> Option<u64> {
+        self.artifacts.iter().try_fold(0_u64, |sum, a| sum.checked_add(a.size))
     }
 
     /// What the user acknowledges for this entry apart from the general consent
@@ -346,6 +350,7 @@ pub fn validate_catalog(catalog: &[Model]) -> Result<(), &'static str> {
             || !hex(&model.revision, 40)
             || !known_target(&model.target)
             || model.artifacts.is_empty()
+            || model.checked_total_bytes().is_none()
         {
             return Err("catalog_invalid");
         }
@@ -519,6 +524,27 @@ mod translation_tests {
         assert_eq!(license_restrictions(&irodori.license), ["gemma_terms"]);
         assert_eq!(irodori.restrictions(), Vec::<&str>::new());
     }
+
+    #[test]
+    fn license_restrictions_match_part_word_boundaries_substrings_and_exact_target() {
+        for license in ["MIT CC-NC", "CC-NCx", "CC,NC", "CC+NC", "non+commercial", "Gemma 2", "Gemma MIT", "Gem ma"] {
+            assert!(license_restrictions(license).is_empty(), "{license}");
+        }
+        assert_eq!(license_restrictions("CC猫NC + CC-NC, Gemma + Gemma"), ["non_commercial", "gemma_terms"]);
+        assert_eq!(license_restrictions("xNonCommercialized"), ["non_commercial"]);
+        assert_eq!(license_restrictions("Non商Commercial"), ["non_commercial"]);
+        assert_eq!(license_restrictions("xGemmaTermsExtra"), ["gemma_terms"]);
+        for target in ["Translation", "translation ", "translation2", ""] {
+            assert!(restrictions_for(target, "Gemma").is_empty(), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn translation_manifest_may_stand_alone_or_appear_after_other_files() {
+        let manifest = file("manifest.json", "manifest");
+        assert_eq!(validate_catalog(&[entry(vec![manifest.clone()])]), Ok(()));
+        assert_eq!(validate_catalog(&[entry(vec![file("weights.json", "encoder"), manifest])]), Ok(()));
+    }
 }
 
 /// `validate_catalog` field by field: one valid entry, then each field broken on its own.
@@ -547,6 +573,15 @@ mod validation_tests {
     #[track_caller]
     fn refused(model: Model, why: &str) {
         assert_eq!(validate_catalog(&[model]), Err("catalog_invalid"), "{why}");
+    }
+
+    #[test]
+    fn the_artifact_total_must_fit_in_the_catalog() {
+        let mut model = speech(vec![Artifact { size: u64::MAX - 1, ..gguf() }, Artifact { filename: "voice.index".into(), role: "index".into(), size: 1, ..gguf() }]);
+        assert_eq!(validate_catalog(std::slice::from_ref(&model)), Ok(()));
+        assert_eq!(model.total_bytes(), u64::MAX);
+        model.artifacts[0].size = u64::MAX;
+        refused(model, "artifact sizes overflow");
     }
 
     #[test]
@@ -607,6 +642,35 @@ mod validation_tests {
         refused(pinned("other/repo", REVISION, "-file.gguf"), "a path that is not a name");
         let entry = pinned("other/repo", REVISION, "sub-folder.v1");
         assert_eq!(artifact_url(&entry, &entry.artifacts[0]), format!("https://huggingface.co/other/repo/resolve/{REVISION}/sub-folder.v1"));
+    }
+
+    #[test]
+    fn catalog_validation_allows_boundary_ids_symbol_repos_and_independent_ocr_roles() {
+        assert_eq!(validate_catalog(&[Model { id: "0".into(), ..valid() }]), Ok(()));
+        assert_eq!(validate_catalog(&[Model { id: "a-".into(), ..valid() }]), Ok(()));
+        assert_eq!(
+            validate_catalog(&[Model { id: "a".into(), ..valid() }, Model { id: "b".into(), ..valid() }, Model { id: "a".into(), ..valid() }]),
+            Err("catalog_invalid"),
+            "non-adjacent duplicate id"
+        );
+        for repo in ["_-/..", "owner/.."] {
+            assert_eq!(validate_catalog(&[Model { repo: repo.into(), ..valid() }]), Ok(()), "{repo}");
+        }
+        let file = |name: &str, role: &str| artifact(name, 10, &sha(), role);
+        let ocr = Model {
+            target: "ocr".into(),
+            ..speech(vec![file("rec.yml", "rec"), file("dict.onnx", "dict"), file("box.onnx", "detector")])
+        };
+        assert_eq!(validate_catalog(&[ocr]), Ok(()));
+    }
+
+    #[test]
+    fn artifact_url_quotes_special_bytes_while_keeping_path_slashes() {
+        let entry = speech(vec![remote("model.gguf", 10, &sha(), "model", ("other/repo", REVISION, "sub/dir name/file+1.gguf"))]);
+        assert_eq!(
+            artifact_url(&entry, &entry.artifacts[0]),
+            format!("https://huggingface.co/other/repo/resolve/{REVISION}/sub/dir%20name/file%2B1.gguf")
+        );
     }
 }
 

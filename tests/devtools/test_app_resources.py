@@ -38,6 +38,9 @@ def _build(base, platform):
     (build / "sudachi").mkdir()
     for name in app_resources.SUDACHI_FILES:
         (build / "sudachi" / name).write_bytes(b"dictionary")
+    (build / "ced-tiny").mkdir()
+    for name in app_resources.CED_TINY_FILES:
+        (build / "ced-tiny" / name).write_bytes(b"ced-tiny")
     return build
 
 
@@ -116,6 +119,22 @@ class AppResourcesTests(unittest.TestCase):
         build = _build(self.base, "windows")
         (build / "sudachi/system.dic").unlink()
         self.assertEqual(app_resources.stage(self.output, "windows", build, ROOT), ["build/sudachi/system.dic"])
+
+    def test_only_declared_sound_classifier_files_ship(self):
+        build = _build(self.base, "windows")
+        (build / "ced-tiny/config.json").write_text("{}")
+        for platform in ("windows", "linux"):
+            paths = {name for _, name in app_resources.pairs(platform, build, ROOT) if name.startswith("build/ced-tiny/")}
+            self.assertEqual(paths, {f"build/ced-tiny/{name}" for name in app_resources.CED_TINY_FILES})
+
+    def test_a_package_without_ced_tiny_is_incomplete(self):
+        for platform in ("windows", "linux"):
+            self.assertIn("build/ced-tiny/model.onnx", app_resources.required(platform))
+            self.assertIn("build/ced-tiny/LICENSE-2.0.txt", app_resources.required(platform))
+            self.assertIn("build/ced-tiny/NOTICE.md", app_resources.required(platform))
+        build = _build(self.base, "windows")
+        (build / "ced-tiny/model.onnx").unlink()
+        self.assertEqual(app_resources.stage(self.output, "windows", build, ROOT), ["build/ced-tiny/model.onnx"])
 
     def test_bundled_noto_sans_jp_font_is_excluded_by_default_and_staged_when_flagged(self):
         from unittest.mock import patch

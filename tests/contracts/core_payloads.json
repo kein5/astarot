@@ -10494,14 +10494,18 @@
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
       "avatar_parameters": false,
-      "external_cli_translation": false
+      "own_voice": false,
+      "external_cli_translation": false,
+      "sound_events": false
     },
     "/set/data/experimental_features": {
       "saved_phrases": false,
       "talk_ai_conversation": false,
       "talk_ai_proxy": false,
       "avatar_parameters": false,
-      "external_cli_translation": false
+      "own_voice": false,
+      "external_cli_translation": false,
+      "sound_events": false
     },
     "/get/data/talk_ai_proxy_options": {
       "resume_seconds": 20,

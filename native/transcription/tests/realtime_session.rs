@@ -5,7 +5,6 @@
 
 mod common;
 
-use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -54,7 +53,7 @@ fn mic_session_streams_audio_corrects_vocabulary_places_levels_and_records_diagn
     options.vocabulary = vec!["猫=ねこ".into()];
     options.silence_duration_ms = Some(300);
     options.vad_threshold_percent = Some(60);
-    options.diarizes = true; // Mic must never request diarization.
+    options.diarizes = true; // Ordinary Mic input does not request diarization.
     options.diagnostics = Some(diag.clone());
 
     let session = Session::new(
@@ -496,7 +495,7 @@ fn mailbox_overflow_fails_with_realtime_updates_overflow() {
 
 #[test]
 fn mid_stream_session_updated_rejection_fails_session() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = astarot_test_fakes::asr::loopback_listener();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     std::thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else { return };
@@ -579,5 +578,56 @@ fn microphone_that_never_delivers_audio_fails_with_start_timeout() {
     session.start().unwrap();
     wait_ready(&session);
     assert_eq!(wait_failed(&session, Duration::from_secs(8)), Code::AsrCaptureStartTimeout);
+    assert!(session.close(Duration::from_secs(2)));
+}
+
+#[test]
+fn verified_mic_binds_the_vad_audio_and_single_speaker_to_one_final() {
+    use astarot_transcription::realtime::session::Verification;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Probe(Mutex<Option<(String, String, usize, bool)>>);
+    impl Verification for Probe {
+        fn start(&self, namespace: &str, item: &str, audio: Vec<i16>) {
+            assert!(audio.iter().any(|v| *v != 0));
+            *self.0.lock().unwrap() = Some((namespace.into(), item.into(), audio.len(), false));
+        }
+        fn single_speaker(&self, namespace: &str, item: &str) {
+            let mut state = self.0.lock().unwrap();
+            let (ns, id, _, alone) = state.as_mut().unwrap();
+            assert_eq!((ns.as_str(), id.as_str()), (namespace, item));
+            *alone = true;
+        }
+        fn matches(&self, namespace: &str, item: &str, _: &str) -> bool {
+            self.0.lock().unwrap().as_ref().is_some_and(|(ns, id, len, alone)| {
+                ns == namespace && id == item && (48000..=105 * 480).contains(len) && *alone
+            })
+        }
+    }
+
+    let asr = FakeAsr::start();
+    *asr.behaviour.text.lock().unwrap() = "test".into();
+    *asr.behaviour.speakers.lock().unwrap() = json!([{"speaker":"A","start_ms":0,"end_ms":2100}]);
+    asr.behaviour.realtime_after.store(105, Ordering::SeqCst);
+    asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.set_format(Source::Mic, 16000, 1);
+    capture.hear(Source::Mic, &[speech(2400)]);
+    let mut options = session_options(&asr.base());
+    options.diarizes = true;
+    let session = Session::new(Source::Mic, options, endpoint("alsa.mic", "Audio/Source"), Arc::new(capture))
+        .with_verification(Arc::new(Probe::default()));
+    session.start().unwrap();
+    wait_ready(&session);
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let row = loop {
+        assert!(Instant::now() < deadline, "no final from the fake server");
+        if let Some(update) = session.pop_update(Duration::from_millis(100)) && update.is_final { break update; }
+    };
+    assert!(row.speakers.is_empty());
+    assert_eq!(asr.diarization.lock().unwrap()[0], json!({}));
+    assert!(session.verified(&row.namespace, &row.item_id, &row.text));
+    assert!(!session.verified("other", &row.item_id, &row.text));
     assert!(session.close(Duration::from_secs(2)));
 }

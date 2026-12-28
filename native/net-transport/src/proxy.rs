@@ -243,13 +243,28 @@ fn registry_match(entry: &str, host: &str) -> bool {
 }
 
 fn wildcard(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|skip| wildcard(rest, &text[skip..])),
-        Some((&wanted, rest)) => {
-            text.split_first().is_some_and(|(&got, others)| (wanted == b'?' || wanted == got) && wildcard(rest, others))
+    let (mut pat, mut at) = (0, 0);
+    let mut star = None;
+    while at < text.len() {
+        match pattern.get(pat) {
+            Some(b'*') => {
+                pat += 1;
+                star = Some((pat, at));
+            }
+            Some(&byte) if byte == b'?' || byte == text[at] => {
+                pat += 1;
+                at += 1;
+            }
+            _ => {
+                // The latest star can absorb any extra bytes an earlier star could consume.
+                let Some((resume, end)) = star else { return false };
+                pat = resume;
+                at = end + 1;
+                star = Some((resume, at));
+            }
         }
     }
+    pattern[pat..].iter().all(|&byte| byte == b'*')
 }
 
 /// Reads a proxy URL: `http://[user:password@]host[:port][/]`, or the same without `http://`.
@@ -291,6 +306,7 @@ fn percent_decoded(text: &str) -> String {
         let escaped = (bytes[at] == b'%')
             .then(|| bytes.get(at + 1..at + 3))
             .flatten()
+            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
             .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
         match escaped {
             Some(byte) => {
@@ -443,6 +459,18 @@ pub fn tunnel(stream: &mut (impl Read + Write), host: &str, port: u16, authoriza
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_two_hex_digits_escape_a_proxy_credential_byte() {
+        assert_eq!(percent_decoded("%+a%+0%2b%4A"), "%+a%+0+J");
+    }
+
+    #[test]
+    fn registry_patterns_retry_only_the_latest_star() {
+        assert!(registry_match("**a*b?c*", "aaabbc"));
+        assert!(!registry_match("a*b?c", "abc"));
+        assert!(!registry_match(&format!("{}b", "*a".repeat(32)), &"a".repeat(64)));
+    }
+
     fn environment(pairs: &[(&str, &str)]) -> Option<Settings> {
         Settings::from_environment(pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())))
     }
@@ -559,6 +587,18 @@ mod tests {
         // SOCKS serves HTTPS when nothing else does; this client cannot use it.
         let socks = Settings::from_registry("socks=socks.corp:1080", None);
         assert_eq!(socks.proxy_for("api.openai.com", 443), Some(Proxy::Unsupported));
+    }
+
+    #[test]
+    fn lowercase_env_proxy_wins_even_before_uppercase() {
+        let both = environment(&[("https_proxy", "lower:3128"), ("HTTPS_PROXY", "http://upper:8080")]).unwrap();
+        assert_eq!(both.proxy_for("api.openai.com", 443), http("lower", 3128));
+    }
+
+    #[test]
+    fn registry_single_server_trims_surrounding_whitespace() {
+        let trimmed = Settings::from_registry(" proxy.corp:8080 ", None);
+        assert_eq!(trimmed.proxy_for("api.openai.com", 443), http("proxy.corp", 8080));
     }
 
     #[test]

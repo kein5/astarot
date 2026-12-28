@@ -14,14 +14,7 @@ pub struct HistoryItem {
     pub speakers: Vec<String>,
 }
 
-const GENERAL: &str = "You are a helpful translation assistant.\nSupported languages:\n{supported_languages}\n\n\
-Translate the user provided text from {input_lang} to {output_lang}.\n\
-Return ONLY the translated text. Do not add quotes or extra commentary.\n";
-
-const PLAMO: &str = "You are a translation assistant that uses the `plamo-translate` tool.\n\
-Translate the following text.Supported languages include:\n{supported_languages}\n\n\
-Translate the following text from {input_lang} to {output_lang}.\n\
-output only the translated text without any additional commentary.\n";
+mod printable;
 
 /// The history settings shared by every prompt file.
 const HISTORY_SOURCES: [&str; 3] = ["chat", "mic", "speaker"];
@@ -42,6 +35,15 @@ fn python_repr(text: &str) -> String {
             c if c == quote => {
                 out.push('\\');
                 out.push(c);
+            }
+            c if !printable::is_printable(c) => {
+                use std::fmt::Write;
+                let code = u32::from(c);
+                match code {
+                    0..=0xff => write!(out, "\\x{code:02x}"),
+                    0x100..=0xffff => write!(out, "\\u{code:04x}"),
+                    _ => write!(out, "\\U{code:08x}"),
+                }.unwrap();
             }
             c => out.push(c),
         }
@@ -146,11 +148,17 @@ pub fn system_prompt(
     instructions: &str,
     speakers: &[String],
 ) -> String {
-    let template = if plamo { PLAMO } else { GENERAL };
-    let prompt = template
-        .replace("{supported_languages}", &python_list(supported))
-        .replace("{input_lang}", input)
-        .replace("{output_lang}", output);
+    let supported_languages = python_list(supported);
+    let prompt = if plamo {
+        format!("You are a translation assistant that uses the `plamo-translate` tool.\n\
+Translate the following text.Supported languages include:\n{supported_languages}\n\n\
+Translate the following text from {input} to {output}.\n\
+output only the translated text without any additional commentary.\n")
+    } else {
+        format!("You are a helpful translation assistant.\nSupported languages:\n{supported_languages}\n\n\
+Translate the user provided text from {input} to {output}.\n\
+Return ONLY the translated text. Do not add quotes or extra commentary.\n")
+    };
     // The header is never empty, so it is always added (as in Python).
     format!(
         "{prompt}\n\n{}{}{}{}",
@@ -361,6 +369,21 @@ mod tests {
         let mut old: Vec<HistoryItem> = vec![said_by("古い", &["A"])];
         old.extend((0..5).map(|i| item("chat", &format!("m{i}"))));
         assert!(!system_prompt(false, &[], "Japanese", "English", &old, &[], "", &[]).contains("voice"));
+    }
+
+    #[test]
+    fn language_names_escape_nonprintable_scalars_like_python() {
+        assert_eq!(python_list(&[" \u{7}\u{a0}\u{200b}\u{e000}\u{10ffff}猫🦊".into()]), r"[' \x07\xa0\u200b\ue000\U0010ffff猫🦊']");
+    }
+
+    #[test]
+    fn inserted_language_names_are_never_expanded_again() {
+        for plamo in [false, true] {
+            let names = ["{input_lang}{output_lang}".into()];
+            let prompt = system_prompt(plamo, &names, "{output_lang}", "X", &[], &[], "", &[]);
+            assert!(prompt.contains("['{input_lang}{output_lang}']"));
+            assert!(prompt.contains("from {output_lang} to X."));
+        }
     }
 
     #[test]

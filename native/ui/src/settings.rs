@@ -395,7 +395,7 @@ pub struct SettingsApp {
     /// The rows of the Appearance page the core keeps, and the font of the headset's captions.
     appearance: AppearancePage,
     /// The saved theme the screen is drawn with: another one saved is taken at the next frame.
-    applied_theme: Value,
+    applied_theme: astarot_core::config::Theme,
     /// The saved UI language last applied: another one saved switches the screen at once.
     applied_language: String,
     /// The last stop of the speech told in the bottom bar (`VoiceState::stops`).
@@ -1795,6 +1795,7 @@ impl App for SettingsApp {
             self.main_on_top = Some(on_top);
             self.foreground = on_top;
             ui.set_always_on_top(on_top);
+            self.platform.chrome.set_always_on_top(on_top);
         }
 
         if should_quit {
@@ -2027,6 +2028,17 @@ impl App for SettingsApp {
         let whisper = self.config.transcription().engine.as_deref().is_some_and(|engine| crate::transcription_page::WHISPER_ENGINES.contains(&engine));
         if !whisper {
             absent_sections.push(sections::TRANSCRIPTION_FILTER);
+        }
+        // Talk AI screen sharing is unavailable on Windows, and the proxy section needs a live core.
+        if self.config.environment().platform == astarot_core::config::Platform::Windows {
+            absent_sections.push(sections::TALK_AI_SCREEN);
+        }
+        if self.core_link.is_none() {
+            absent_sections.push(sections::TALK_AI_PROXY);
+        }
+        // External TTS engine / server settings are drawn only when an installed engine or external server is chosen.
+        if !crate::tts_page::has_external_section(&self.config.get("VOICE_SETTINGS")) {
+            absent_sections.push(sections::TTS_EXTERNAL);
         }
         if let Some(controller) = &self.realtime {
             self.node_graph.sync_workflows(controller);
@@ -2567,6 +2579,7 @@ impl App for SettingsApp {
                     self.foreground = stored;
                     self.main_on_top = Some(stored);
                     ui.set_always_on_top(stored);
+                    self.platform.chrome.set_always_on_top(stored);
                     self.record_row_change("display.foreground", if stored {
                         tr!(text::status::FOREGROUND_ON).to_string()
                     } else {
@@ -2921,7 +2934,10 @@ impl App for SettingsApp {
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
-                CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::FocusMainWindow => {
+                    self.platform.chrome.request_focus();
+                    app.focus_window(Window::MAIN);
+                }
                 CommandEffect::ReopenMainWindow => {
                     if let Some(options) = &self.main_window_options {
                         app.open_window(Window::MAIN, options.clone());
@@ -5261,16 +5277,14 @@ pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
 
 /// [`theme_from_config`], and the `THEME` it was built from: both from one read, so that what is
 /// drawn and what it is compared with are the same.
-fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, Value) {
+fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, astarot_core::config::Theme) {
     let appearance = config.appearance();
     (theme_of(&appearance, reduced_motion), appearance.theme)
 }
 
 /// The theme of the appearance settings that were read.
 fn theme_of(appearance: &astarot_core::config::AppearanceConfig, reduced_motion: bool) -> SegalTheme {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let custom = &appearance.theme["custom"];
-    SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
+    SegalTheme::for_setting(&appearance.theme.preset, &appearance.theme.custom.base, &appearance.theme.custom.accent)
         .with_ui_scaling(appearance.ui_scaling)
         .with_reduced_motion(reduced_motion)
 }
@@ -5433,6 +5447,35 @@ mod tests {
         assert!(visible(&ctx, "Temporary warning"));
         for ms in (8250..=17000).step_by(50) { draw(&mut ctx, &mut app, ms); }
         assert!(!visible(&ctx, "Temporary warning"));
+    }
+
+    #[test]
+    fn the_window_host_gets_the_saved_level_and_each_change_once() {
+        use astarot_platform::{ChromeInput, ChromeMetrics, ChromeWaker, WindowChrome};
+
+        #[derive(Default)]
+        struct Host(std::sync::Mutex<Vec<bool>>);
+        impl WindowChrome for Host {
+            fn sync(&self, _: ChromeMetrics, _: &ChromeWaker) -> ChromeInput { ChromeInput::default() }
+            fn hide_window(&self) -> bool { false }
+            fn show_window(&self) -> bool { false }
+            fn set_always_on_top(&self, enabled: bool) {
+                self.0.lock().unwrap().push(enabled);
+            }
+        }
+
+        let (_dir, mut app) = settings_for_test();
+        let host = Arc::new(Host::default());
+        app.platform.chrome = host.clone();
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        let mut target = cpui::Offscreen::new(870., 654., 1.).unwrap();
+        for enabled in [true, false, true] {
+            app.config.write(keys::ENABLE_FOREGROUND, enabled).unwrap();
+            for _ in 0..3 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+        }
+        assert_eq!(*host.0.lock().unwrap(), [true, false, true]);
     }
 
     #[test]

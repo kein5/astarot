@@ -40,8 +40,8 @@
 
 use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
-    AuthKeys, AvatarParameters, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, Invalid, MessageFormat, RouteSwitches, TabEngines,
-    TargetLanguages, TranscriptionKeys, YourLanguages,
+    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, SavedPhrases, SavedWindowGeometry, TabEngines,
+    TargetLanguages, Theme, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
 use super::voice_settings::{DirectSettings, RealtimeAsrSettings};
@@ -285,9 +285,10 @@ impl Config {
     /// Only known extra actions participate in registration and conflict checks.
     pub fn hotkey_bindings(&self) -> Value {
         let saved = self.hotkeys();
-        let mut bindings = saved.hotkeys;
+        let mut bindings = saved.hotkeys.to_stored();
+        let extra = saved.extra.to_stored();
         for id in super::schema::EXTRA_HOTKEYS {
-            bindings[id] = saved.extra[id].clone();
+            bindings[id] = extra[id].clone();
         }
         bindings
     }
@@ -358,8 +359,8 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, MessageFormat, ProxyOptions,
-                RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
+                AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, LegacyModelConsents, MessageFormat, ModelLanguages, ProxyOptions,
+                RealtimeAsrSettings, RouteSwitches, SavedPhrases, SavedWindowGeometry, Setting, SpeechServerSettings, TabEngines, TargetLanguages, Theme, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
             use super::{DesktopCaptions, DesktopPlacement, IoFlowOverlay, LogWindow};
@@ -424,9 +425,9 @@ groups! {
         /// One of `SELECTABLE_UI_LANGUAGE_LIST`.
         ui_language: String = UI_LANGUAGE,
         /// `x_pos`, `y_pos`, `width` and `height`.
-        main_window_geometry: Value = MAIN_WINDOW_GEOMETRY,
+        main_window_geometry: SavedWindowGeometry = MAIN_WINDOW_GEOMETRY,
         /// `x_pos`, `y_pos`, `width` and `height` (#1236).
-        settings_window_geometry: Value = SETTINGS_WINDOW_GEOMETRY,
+        settings_window_geometry: SavedWindowGeometry = SETTINGS_WINDOW_GEOMETRY,
         /// What the settings menu and the main switches show (#554): what the app is used for.
         usage_presets: Vec<String> = USAGE_PRESETS,
         /// Where the app is used: `vr`, `desktop` or `both` (#1569).
@@ -434,18 +435,18 @@ groups! {
         /// `grid` or `list`.
         catalog_layout: String = CATALOG_LAYOUT,
         /// `preset` and the `custom` colors (#965).
-        theme: Value = THEME,
+        theme: Theme = THEME,
     }
 
     /// The hotkeys, and the saved phrases they send.
     Saved HotkeyConfig, fn hotkeys {
         /// Each action's key combination, or `null`.
-        hotkeys: Value = HOTKEYS,
-        extra: Value = HOTKEYS_EXTRA,
+        hotkeys: HotkeyBindings = HOTKEYS,
+        extra: HotkeyBindings = HOTKEYS_EXTRA,
         /// CPUI has offered its default once, even if another action already had the keys.
         quick_chat_hotkey_migrated: bool = QUICK_CHAT_HOTKEY_MIGRATED,
         /// `{slot: {"text": phrase}}` for the eight slots (#445).
-        saved_phrases: Value = SAVED_PHRASES,
+        saved_phrases: SavedPhrases = SAVED_PHRASES,
     }
 
     /// The experimental features the user turned on, and the avatar link's own settings (#382).
@@ -586,9 +587,9 @@ groups! {
         min_confidence: f64 = OCR_MIN_CONFIDENCE,
         bubble_min_text_length: i64 = OCR_BUBBLE_MIN_TEXT_LENGTH,
         /// `x`, `y`, `width` and `height` as parts of the window.
-        capture_region: Value = OCR_CAPTURE_REGION,
+        capture_region: CaptureRegion = OCR_CAPTURE_REGION,
         /// The same in the headset's view.
-        vr_capture_region: Value = OCR_VR_CAPTURE_REGION,
+        vr_capture_region: CaptureRegion = OCR_VR_CAPTURE_REGION,
         chatbox_filter: bool = OCR_CHATBOX_FILTER,
         use_chatbox_detector: bool = OCR_USE_CHATBOX_DETECTOR,
         /// The screen cast portal's token for the window chosen last (Linux).
@@ -725,7 +726,7 @@ groups! {
         /// What the budget line leaves from each memory's size, in GiB (#1925).
         resource_budget_deduction_gib: i64 = RESOURCE_BUDGET_DEDUCTION_GIB,
         /// The consents to the downloads of the models of earlier versions, by model.
-        legacy_model_download_consents: Value = LEGACY_MODEL_DOWNLOAD_CONSENTS,
+        legacy_model_download_consents: LegacyModelConsents = LEGACY_MODEL_DOWNLOAD_CONSENTS,
         virtual_mic_notice_pending: bool = VIRTUAL_MIC_NOTICE_PENDING,
         /// The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8).
         managed_route_rename_notice_pending: bool = MANAGED_ROUTE_RENAME_NOTICE_PENDING,
@@ -768,9 +769,9 @@ groups! {
     /// are usable.
     Live OfferedChoices, fn offered {
         /// Which built-in weights are downloaded.
-        weight_types: Value = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT,
-        translation_engines: Value = SELECTABLE_TRANSLATION_ENGINE_STATUS,
-        transcription_engines: Value = SELECTABLE_TRANSCRIPTION_ENGINE_STATUS,
+        weight_types: AvailabilityMap = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT,
+        translation_engines: AvailabilityMap = SELECTABLE_TRANSLATION_ENGINE_STATUS,
+        transcription_engines: AvailabilityMap = SELECTABLE_TRANSCRIPTION_ENGINE_STATUS,
         plamo_models: Vec<Value> = SELECTABLE_PLAMO_MODEL_LIST,
         gemini_models: Vec<Value> = SELECTABLE_GEMINI_MODEL_LIST,
         openai_models: Vec<Value> = SELECTABLE_OPENAI_MODEL_LIST,
@@ -785,7 +786,7 @@ groups! {
         custom_whisper_models: Vec<Value> = SELECTABLE_CUSTOM_WHISPER_MODEL_LIST,
         deepgram_models: Vec<Value> = SELECTABLE_DEEPGRAM_MODEL_LIST,
         /// The languages of each Deepgram model.
-        deepgram_model_languages: Value = DEEPGRAM_MODEL_LANGUAGES,
+        deepgram_model_languages: ModelLanguages = DEEPGRAM_MODEL_LANGUAGES,
     }
 
     /// What the core fills in for the run.
@@ -970,12 +971,12 @@ mod tests {
         assert!(!features.is_on("tray_companion"), "an id that is not listed");
         assert_eq!(ExperimentalFeatures::from_stored(&json!([])), ExperimentalFeatures::default());
         // The form the check keeps: every listed id, a bool each.
-        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "external_cli_translation": false })));
+        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false })));
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true })), "an id left out");
         assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": 1, "avatar_parameters": false })));
         let on = ExperimentalFeatures::from_stored(&json!({ "talk_ai_proxy": true }));
         assert_eq!(config.write(keys::EXPERIMENTAL_FEATURES, on.clone()), Ok(on.clone()));
-        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "external_cli_translation": false }));
+        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": true, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false }));
         assert!(config.experimental().is_on("talk_ai_proxy"));
 
         // A switch is on unless it says false; a name is the default unless one is given.
@@ -1115,6 +1116,167 @@ mod tests {
         let mut env = environment();
         env.state_dir = dir.to_path_buf();
         Config::open_with(env, crate::config::secrets::MemoryStore::new())
+    }
+
+    #[test]
+    fn typed_legacy_consents_and_offered_maps_preserve_bytes_and_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for consents in [json!({}), json!({ "whisper_base": "2025-01-01", "ct2_small": "2025-02-02" })] {
+            config.write_json(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS, consents.clone()).unwrap();
+            config.save_now();
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS);
+            assert_eq!(typed.to_stored().to_string(), consents.to_string());
+            config.write(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
+        let status = json!({ "DeepL_API": true, "CTranslate2": false });
+        assert!(AvailabilityMap::holds(&status));
+        assert!(!AvailabilityMap::holds(&json!({ "DeepL_API": "yes" })));
+        let parsed = AvailabilityMap::from_stored(&status);
+        assert!(parsed.is_available("DeepL_API"));
+        assert!(!parsed.is_available("CTranslate2"));
+        assert_eq!(parsed.to_stored().to_string(), status.to_string());
+
+        let langs = json!({ "nova-3": ["ja", "en"], "nova-2": ["en"] });
+        assert!(ModelLanguages::holds(&langs));
+        assert!(!ModelLanguages::holds(&json!({ "nova-3": [1] })));
+        let parsed_langs = ModelLanguages::from_stored(&langs);
+        assert_eq!(parsed_langs.get("nova-3"), Some(&["ja".to_owned(), "en".to_owned()][..]));
+        assert_eq!(parsed_langs.to_stored().to_string(), langs.to_string());
+        config.close();
+    }
+
+    #[test]
+    fn typed_appearance_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for key in [keys::MAIN_WINDOW_GEOMETRY, keys::SETTINGS_WINDOW_GEOMETRY] {
+            for geometry in [
+                config.read_json(key),
+                json!({ "x_pos": -1200, "y_pos": 48, "width": 1088, "height": 818 }),
+            ] {
+                config.write_json(key, geometry.clone()).unwrap();
+                config.save_now();
+                let before = std::fs::read(config.path()).unwrap();
+                let typed = config.read(key);
+                assert_eq!(typed.to_stored().to_string(), geometry.to_string());
+                config.write(key, typed).unwrap();
+                config.save_now();
+                assert_eq!(std::fs::read(config.path()).unwrap(), before);
+            }
+        }
+        for theme in [
+            config.read_json(keys::THEME),
+            json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } }),
+            json!({ "preset": "midnight", "custom": { "base": "#261633", "accent": "#a47af5" } }),
+        ] {
+            config.write_json(keys::THEME, theme.clone()).unwrap();
+            config.save_now();
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(keys::THEME);
+            assert_eq!(typed.to_stored().to_string(), theme.to_string());
+            config.write(keys::THEME, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
+        config.close();
+    }
+
+    #[test]
+    fn typed_hotkeys_and_saved_phrases_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        config.write_json(keys::HOTKEYS, json!({ "stop_voice": ["Ctrl", "Shift", "S"] })).unwrap();
+        config.write_json(keys::HOTKEYS_EXTRA, json!({ "next_language_preset": ["F7"] })).unwrap();
+        config.save_now();
+        for key in [keys::HOTKEYS, keys::HOTKEYS_EXTRA] {
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(key);
+            config.write(key, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
+        config.write_json(keys::SAVED_PHRASES, json!({ "saved_phrase_1": { "text": "hello" }, "saved_phrase_2": { "text": "world" } })).unwrap();
+        config.update(keys::SAVED_PHRASES.name(), |current| {
+            let mut phrases = current.clone();
+            phrases["saved_phrase_1"]["audio"] = json!({
+                "file": "saved_phrase_1-0123456789abcdef.wav",
+                "source": "file",
+                "name": "clip.wav",
+                "ms": 1200,
+            });
+            phrases["saved_phrase_2"]["audio"] = json!({
+                "file": "saved_phrase_2-fedcba9876543210.wav",
+                "source": "recording",
+                "text": "world",
+                "converted": true,
+                "ms": 800,
+            });
+            phrases
+        });
+        config.save_now();
+        let before = std::fs::read(config.path()).unwrap();
+        let typed = config.read(keys::SAVED_PHRASES);
+        assert_eq!(typed.to_stored().to_string(), config.read_json(keys::SAVED_PHRASES).to_string());
+        // Direct update keeps the audio fields (schema check rejects IPC writes carrying "audio").
+        config.update(keys::SAVED_PHRASES.name(), |_| typed.to_stored());
+        config.save_now();
+        assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        config.close();
+    }
+
+    #[test]
+    fn capture_regions_keep_the_readers_fallback_and_the_settings_bounds() {
+        for bad in [json!(null), json!({"x": 0}), json!({"x": 0, "y": 0, "width": "1", "height": 1})] {
+            assert_eq!(CaptureRegion::from_stored(&bad).coordinates(), None);
+            assert!(!CaptureRegion::holds(&bad));
+        }
+        let outside = json!({"x": 0.5, "y": 0, "width": 1, "height": 1});
+        assert!(!CaptureRegion::holds(&outside));
+        let area = json!({"x": 0.25, "y": 0, "width": 0.5, "height": 1});
+        assert!(CaptureRegion::holds(&area));
+        assert_eq!(CaptureRegion::from_stored(&area).coordinates(), Some([0.25, 0.0, 0.5, 1.0]));
+    }
+
+    #[test]
+    fn typed_capture_region_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for key in [keys::OCR_CAPTURE_REGION, keys::OCR_VR_CAPTURE_REGION] {
+            for region in [
+                config.read_json(key),
+                json!({"x": 0, "y": -0.0, "width": 1, "height": 0.1256789}),
+                json!({"x": 0.98, "y": 0.25, "width": 0.0199995, "height": 0.7500005}),
+            ] {
+                config.write_json(key, region.clone()).unwrap();
+                config.save_now();
+                let before = std::fs::read(config.path()).unwrap();
+                let typed = config.read(key);
+                assert_eq!(typed.to_stored().to_string(), region.to_string());
+                config.write(key, typed).unwrap();
+                config.save_now();
+                assert_eq!(std::fs::read(config.path()).unwrap(), before);
+            }
+        }
+        config.close();
+    }
+
+    #[test]
+    fn vr_log_durations_accept_zero_and_keep_the_previous_value_for_negative_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for key in [keys::OVERLAY_SMALL_LOG_SETTINGS, keys::OVERLAY_LARGE_LOG_SETTINGS] {
+            let mut log = config.read_json(key);
+            for field in ["display_duration", "fadeout_duration"] {
+                log[field] = json!(0);
+                assert_eq!(config.write_json(key, log.clone()).unwrap()[field], 0);
+                log[field] = json!(-1);
+                assert_eq!(config.write_json(key, log.clone()).unwrap()[field], 0);
+            }
+        }
     }
 
     #[test]

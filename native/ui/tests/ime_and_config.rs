@@ -1580,7 +1580,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
     let config = open_temp_config(dir.path());
     let brand = json!({ "base": "#261633", "accent": "#a47af5" });
     config
-        .write(keys::THEME, json!({ "preset": "midnight", "custom": brand }))
+        .write_json(keys::THEME, json!({ "preset": "midnight", "custom": brand }))
         .expect("write midnight");
     config.write(keys::UI_SCALING, 125).expect("write ui_scaling=125");
 
@@ -1619,7 +1619,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
 
     // The user's own two colors, picked up when the settings are read again.
     config
-        .write(
+        .write_json(
             keys::THEME,
             json!({ "preset": "custom", "custom": { "base": "#10272b", "accent": "#3fc8c2" } }),
         )
@@ -1632,7 +1632,7 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
 
     // A preset this version does not know is the default theme.
     config
-        .write(
+        .write_json(
             keys::THEME,
             json!({ "preset": "a_newer_preset", "custom": { "base": "#10272b", "accent": "#3fc8c2" } }),
         )

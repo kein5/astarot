@@ -76,18 +76,19 @@ impl LeadingSilence {
         }
         self.format = Some(format);
         let keep = bytes_for(KEEP_MS, format);
+        let remaining = bytes_for(LIMIT_MS, format).saturating_sub(self.dropped);
         match first_sound(frame.pcm(), format.1) {
             Some(at) => {
                 let mut pcm = std::mem::take(&mut self.held);
                 pcm.extend_from_slice(frame.pcm());
                 let start = (pcm.len() - frame.pcm().len() + at).saturating_sub(keep);
-                let pcm = pcm.split_off(start);
+                let pcm = pcm.split_off(start.min(remaining));
                 self.pass(AudioFrame::new(pcm, format.0, format.1).ok());
             }
             None => {
                 self.held.extend_from_slice(frame.pcm());
                 let excess = self.held.len().saturating_sub(keep);
-                let excess = excess.min(bytes_for(LIMIT_MS, format).saturating_sub(self.dropped));
+                let excess = excess.min(remaining);
                 let excess = excess - excess % (2 * format.1 as usize);
                 self.held.drain(..excess);
                 self.dropped += excess;
@@ -175,6 +176,14 @@ mod tests {
     }
 
     #[test]
+    fn the_frame_with_the_first_sound_respects_the_remaining_limit() {
+        let input = [vec![10; ms(1500)], vec![900; ms(10)]].concat();
+        for chunks in [vec![input.clone()], vec![input[..ms(990)].to_vec(), input[ms(990)..].to_vec()]] {
+            assert_eq!(samples(skip_leading_silence(frames(chunks))), input[ms(1000)..]);
+        }
+    }
+
+    #[test]
     fn at_most_one_second_is_dropped() {
         // 1.5 s of near-silence, then the voice: 1 s goes, the rest plays as it came.
         let mut chunks: Vec<Vec<i16>> = (0..15).map(|_| vec![10; ms(100)]).collect();
@@ -237,5 +246,23 @@ mod tests {
         let items: Vec<Result<AudioFrame, SpeechError>> = vec![Ok(AudioFrame::mono(pcm(&vec![0; ms(100)]), RATE).unwrap()), Ok(AudioFrame::mono(pcm(&vec![900; 480]), 48_000).unwrap())];
         let rates: Vec<u32> = skip_leading_silence(Box::new(items.into_iter())).map(|f| f.unwrap().sample_rate()).collect();
         assert_eq!(rates, vec![RATE, 48_000]);
+    }
+
+    #[test]
+    fn eof_does_not_pull_past_none() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+        struct CountingEmpty(Arc<AtomicUsize>);
+        impl Iterator for CountingEmpty {
+            type Item = Result<AudioFrame, SpeechError>;
+            fn next(&mut self) -> Option<Self::Item> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        }
+        let pulls = Arc::new(AtomicUsize::new(0));
+        let mut stream = skip_leading_silence(Box::new(CountingEmpty(Arc::clone(&pulls))));
+        assert!(stream.next().is_none());
+        assert_eq!(pulls.load(Ordering::SeqCst), 1);
     }
 }

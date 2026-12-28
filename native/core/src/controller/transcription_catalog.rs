@@ -152,7 +152,7 @@ impl Core {
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).
             Err(_) => return failure(UiErrorCode::TranscriptionCatalogKeyUnreadable.as_str()),
         };
-        let used = self.set_custom_whisper_key_and_url(&json!({ "url": entry["url"], "auth_key": key }));
+        let used = self.set_custom_whisper_key_and_url(crate::protocol::input::FromRequest::from_request(&json!({ "url": entry["url"], "auth_key": key })));
         if used.status != 200 {
             return failure(UiErrorCode::TranscriptionCatalogConnectFailed.as_str());
         }

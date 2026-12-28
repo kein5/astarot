@@ -122,7 +122,17 @@ impl AvatarControls {
     /// Reads what the core said since the last look. While the controls are off, what was said
     /// and what waits is dropped.
     pub fn hear(&mut self, link: &CoreLink, on: bool) {
-        self.take(link.pushes_since(self.seq), on);
+        let pushes = link.pushes_since(self.seq);
+        for push in &pushes {
+            if on && push.endpoint == CONTROL_LINE && push.status == 200 && push.result["action"] == "phrase" {
+                // Each edge is a separate input, even if two presses arrive in one frame.
+                link.send("/run/send_message_box", Some(&serde_json::json!({
+                    "id": format!("avatar-{}", push.seq),
+                    "avatar_phrase": push.result["slot"], "epoch": push.result["epoch"]
+                })));
+            }
+        }
+        self.take(pushes, on);
     }
 
     /// Takes the lines the core said since the last look, oldest first.

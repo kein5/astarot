@@ -49,10 +49,13 @@ pub fn worker_name() -> &'static str {
     }
 }
 
-/// The files the worker refuses to start without.
+/// Every required library and dictionary file must be a nonempty regular file.
 pub fn runtime_complete(runtime: &Path) -> bool {
     let lib = runtime.join(LIB);
-    [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY).all(|name| lib.join(name).is_file())
+    [core_library(), onnxruntime_library()]
+        .into_iter()
+        .chain(DICTIONARY)
+        .all(|name| lib.join(name).metadata().is_ok_and(|file| file.is_file() && file.len() > 0))
 }
 
 #[cfg(test)]
@@ -69,7 +72,49 @@ mod tests {
             std::fs::write(lib.join(name), b"x").unwrap();
         }
         assert!(runtime_complete(dir.path()));
+        for name in [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY) {
+            std::fs::write(lib.join(name), b"").unwrap();
+            assert!(!runtime_complete(dir.path()), "{name} is empty");
+            std::fs::write(lib.join(name), b"x").unwrap();
+        }
+        assert!(runtime_complete(dir.path()));
         std::fs::remove_file(lib.join("matrix.bin")).unwrap();
         assert!(!runtime_complete(dir.path()), "a dictionary file is missing");
+    }
+
+    #[test]
+    fn runtime_complete_requires_every_expected_file_and_rejects_directories() {
+        let required: Vec<&str> = [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY).collect();
+        for missing in &required {
+            let dir = tempfile::tempdir().unwrap();
+            let lib = dir.path().join(LIB);
+            std::fs::create_dir_all(&lib).unwrap();
+            for name in &required {
+                if name != missing {
+                    std::fs::write(lib.join(name), b"x").unwrap();
+                }
+            }
+            assert!(!runtime_complete(dir.path()), "{missing} is missing");
+            std::fs::create_dir(lib.join(missing)).unwrap();
+            assert!(!runtime_complete(dir.path()), "{missing} is a directory, not a file");
+        }
+    }
+
+    #[test]
+    fn library_names_match_each_platform_and_exact_filenames() {
+        assert_eq!(core_library_on(true), "voicevox_core.dll");
+        assert_eq!(core_library_on(false), "libvoicevox_core.so");
+        assert_eq!(onnxruntime_library_on(true), "voicevox_onnxruntime.dll");
+        assert_eq!(onnxruntime_library_on(false), "libvoicevox_onnxruntime.so.1.17.3");
+
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join(LIB);
+        std::fs::create_dir_all(&lib).unwrap();
+        for name in [core_library()].into_iter().chain(DICTIONARY) {
+            std::fs::write(lib.join(name), b"x").unwrap();
+        }
+        let prefix = &onnxruntime_library()[..onnxruntime_library().len() - 2];
+        std::fs::write(lib.join(prefix), b"x").unwrap();
+        assert!(!runtime_complete(dir.path()), "a prefix match must not satisfy runtime_complete");
     }
 }

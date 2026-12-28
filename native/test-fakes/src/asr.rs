@@ -118,9 +118,29 @@ pub fn recognition_model(id: &str, languages: &[&str], detects: bool, options: &
     json!({ "id": id, "speech": { "task": "recognition", "languages": languages, "options": rows } })
 }
 
+/// Keep the OS's automatic ports for outgoing connections. These ports are also
+/// below the ones reserved by the core tests (native/core/tests/common/net.rs).
+/// Return the bound listener so no other test can take its port before use.
+pub fn loopback_listener() -> TcpListener {
+    const FIRST: u32 = 13_000;
+    const COUNT: u32 = 3_000;
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let start = std::process::id().wrapping_mul(7919) % COUNT;
+    loop {
+        let index = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert!(index < COUNT as usize, "no unused ASR test port left");
+        let port = (FIRST + (start + index as u32) % COUNT) as u16;
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(listener) => return listener,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(e) => panic!("cannot bind ASR test listener on 127.0.0.1:{port}: {e}"),
+        }
+    }
+}
+
 impl FakeAsr {
     pub fn start() -> FakeAsr {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = loopback_listener();
         let port = listener.local_addr().unwrap().port();
         let behaviour = Arc::new(Behaviour::default());
         *behaviour.text.lock().unwrap() = "こんにちは".into();

@@ -499,22 +499,25 @@ impl<Id: Copy + Eq + Hash + 'static> ItemList<Id> {
                 if self.locked || self.popup.is_some() {
                     return;
                 }
-                if moving.is_none() {
-                    if ui.drag_source(&name, || Drag(id, name.id())) {
-                        self.drag = Some(name.id());
-                    }
-                    let mut target = ui.drop_target::<Drag<Id>>(&name);
-                    if let Some(Drag(from, key)) = target.drop()
-                        && self.drag == Some(key)
-                        && from != id
-                        && index(from).is_some()
-                    {
+                // The grip is painted inside the name. While reordering, only
+                // the picked row can start a drag, but every row can receive it.
+                if (moving.is_none() || picked) && ui.drag_source(&name, || Drag(id, name.id())) {
+                    self.drag = Some(name.id());
+                }
+                let mut target = ui.drop_target::<Drag<Id>>(&name);
+                if let Some(Drag(from, key)) = target.drop()
+                    && self.drag == Some(key)
+                    && let Some(original) = index(from)
+                {
+                    self.moving = None;
+                    self.focus_row(from);
+                    // The keyboard preview may already have remapped the rows.
+                    if original != i {
                         event = Some(ItemEvent::Move { id: from, to: i });
-                        self.focus_row(from);
                     }
-                    if name.clicked() {
-                        event = Some(ItemEvent::Select(id));
-                    }
+                }
+                if moving.is_none() && name.clicked() {
+                    event = Some(ItemEvent::Select(id));
                 }
                 if picked && name.lost_focus() {
                     self.moving = None;
@@ -1928,6 +1931,48 @@ mod tests {
                     assert_eq!(row(&seen[4]), to, "home after the motion: {seen:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_grip_moves_the_picked_row_in_either_direction() {
+        let theme = SegalTheme::lilac().with_reduced_motion(true);
+        let mut app = Movable { theme, list: ItemList::default(), names: &MOVABLE, order: vec![0, 1, 2, 3] };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(320., 320., 1.).unwrap();
+        let mut frame = |ctx: &mut Context, app: &mut Movable| {
+            ctx.frame(&mut target, app);
+        };
+        app.list.focus_row(1);
+        for _ in 0..3 {
+            frame(&mut ctx, &mut app);
+        }
+        for (to, expected) in [(2, [0, 2, 1, 3]), (1, [0, 1, 2, 3])] {
+            ctx.input.push_key(Key::Space);
+            frame(&mut ctx, &mut app);
+            frame(&mut ctx, &mut app);
+            assert!(app.list.moving.is_some());
+            let tree = ctx.accessibility();
+            let (_, name) = tree.nodes.iter().find(|(_, n)| {
+                n.role() == Role::Button && n.label().is_some_and(|l| l.contains(MOVABLE[1]))
+            }).unwrap();
+            let rect = name.bounds().unwrap();
+            let grip = (rect.x1 as f32 - DETAIL_HEIGHT / 2., rect.y0 as f32 + ROW_INSET_Y + TITLE_HEIGHT + DETAIL_HEIGHT / 2.);
+            ctx.input.pointer = Some(grip);
+            frame(&mut ctx, &mut app);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            frame(&mut ctx, &mut app);
+            ctx.input.pressed = false;
+            ctx.input.pointer = Some((60., row_height(1.) * (to as f32 + 0.5)));
+            frame(&mut ctx, &mut app);
+            assert_ne!(app.order, expected);
+            (ctx.input.down, ctx.input.released) = (false, true);
+            frame(&mut ctx, &mut app);
+            ctx.input.released = false;
+            assert_eq!(app.order, expected);
+            assert!(app.list.moving.is_none());
+            frame(&mut ctx, &mut app);
         }
     }
 

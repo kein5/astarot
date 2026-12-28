@@ -12,6 +12,7 @@ use std::time::Instant;
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::messages::plan::node_values::{NodeValue, Saved};
 use astarot_platform::{DialogOutcome, DialogService, MAIN_WINDOW_SCOPE, QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
+use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
@@ -19,9 +20,12 @@ use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::experimental_page::{ExperimentalPage, feature_row_id};
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::language_settings::LanguageSettings;
+use astarot_ui::ocr_page::OcrPage;
+use astarot_ui::plugins_page::PluginsPage;
+use astarot_ui::resources_page::ResourcesPage;
 use astarot_ui::rvc_page::RvcPage;
 use astarot_ui::saved_phrases_page::SavedPhrasesPage;
-use astarot_ui::ocr_page::OcrPage;
+use astarot_ui::talk_ai_page::TalkAiPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::tts_page::TtsPage;
@@ -67,6 +71,10 @@ struct Host {
     tts_live_servers: Option<serde_json::Value>,
     rvc: RvcPage,
     saved_phrases: SavedPhrasesPage,
+    talk_ai: TalkAiPage,
+    resources: ResourcesPage,
+    plugins: PluginsPage,
+    about: AboutPage,
     experimental: ExperimentalPage,
 }
 
@@ -173,6 +181,12 @@ impl App for Host {
                 if shown != PageId::ExperimentalFeatures {
                     self.experimental.left(config, Some(&link));
                 }
+                if shown != PageId::TalkAi {
+                    self.talk_ai.left(Some(&link));
+                }
+                if shown != PageId::Resources {
+                    self.resources.left();
+                }
                 match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
@@ -270,7 +284,21 @@ impl App for Host {
                         page_opened(open);
                     }
                 }
-                _ => page.pending(ui),
+                PageId::TalkAi => {
+                    if let Some(open) = self.talk_ai.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref()) {
+                        page_opened(open);
+                    }
+                }
+                PageId::Resources => {
+                    let _ = self.resources.poll(&link, Instant::now());
+                    let _ = self.resources.show(ui, &theme, page, config, Some(&link));
+                }
+                PageId::Plugins => {
+                    let _ = self.plugins.show(ui, &theme, page, Some(link.backend().core()), self.dialogs.as_ref());
+                }
+                PageId::AboutVrct => {
+                    self.about.show(ui, &theme, page, &config.environment().version, &self.urls);
+                }
                 }
             });
         });
@@ -291,7 +319,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
     let applied_language = config.read(keys::UI_LANGUAGE);
-    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), languages: LanguageSettings::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), languages: LanguageSettings::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), talk_ai: TalkAiPage::default(), resources: ResourcesPage::new(), plugins: PluginsPage::default(), about: AboutPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1842,30 +1870,30 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Graphite").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
-    let own = theme_of(&stage)["custom"].clone();
-    assert_eq!(theme_of(&stage)["preset"], "graphite");
+    let own = theme_of(&stage).custom;
+    assert_eq!(theme_of(&stage).preset, "graphite");
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     stage.tab_to(Role::Button, "Midnight");
     stage.key(Key::Space);
-    stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");
+    stage.frames_until("the core saves the theme", |stage| theme_of(stage).preset == "midnight");
     assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
-    assert_eq!(theme_of(&stage)["custom"], own);
+    assert_eq!(theme_of(&stage).custom, own);
 
     // The user's own theme: a color is typed, checked, and saved in lower case on Enter.
-    run.link.backend().core().config().write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": own.clone() })).expect("saved");
+    run.link.backend().core().config().write(keys::THEME, astarot_core::config::Theme { preset: "custom".into(), custom: own.clone() }).expect("saved");
     stage.frames_until("the colors are shown", |stage| stage.find(Role::TextInput, "Accent").is_some_and(|field| !field.is_disabled()));
     stage.click(Role::TextInput, "Accent");
     clear_field(&mut stage, "Accent");
     stage.type_text("#12");
     stage.key(Key::Enter);
     assert!(stage.says("Enter a color as # and six hex digits, such as #a47af5."));
-    assert_eq!(theme_of(&stage)["custom"], own, "what is no color is not sent");
+    assert_eq!(theme_of(&stage).custom, own, "what is no color is not sent");
     clear_field(&mut stage, "Accent");
     stage.type_text("#3FC8C2");
     stage.key(Key::Enter);
-    stage.frames_until("the core saves the color", |stage| theme_of(stage)["custom"]["accent"] == "#3fc8c2");
-    assert_eq!(theme_of(&stage)["preset"], "custom");
-    assert_eq!(theme_of(&stage)["custom"]["base"], own["base"]);
+    stage.frames_until("the core saves the color", |stage| theme_of(stage).custom.accent == "#3fc8c2");
+    assert_eq!(theme_of(&stage).preset, "custom");
+    assert_eq!(theme_of(&stage).custom.base, own.base);
 
     // The language: saved and applied immediately without requiring a restart.
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::ComboBox, "UI language").is_disabled());
@@ -2387,7 +2415,7 @@ fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
     // Saved before, and held by another program: binding them on leaving fails.
     let config = run.link.backend().core().config();
     run.link.request(&endpoint::set_data("hotkeys"), Some(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] })));
-    eventually("the core saves the keys", || config.hotkeys().hotkeys["stop_voice"] == serde_json::json!(["Ctrl", "Alt", "Q"]));
+    eventually("the core saves the keys", || config.hotkeys().hotkeys.keys("stop_voice") == Some(&["Ctrl".to_owned(), "Alt".to_owned(), "Q".to_owned()][..]));
     stage.app.frame.open_page(PageId::Translation);
     stage.frames(3);
     stage.app.frame.open_page(PageId::Hotkeys);
@@ -2446,11 +2474,11 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     // Moving the left edge narrows the area, which stays inside the window.
     stage.tab_to(Role::Slider, "Desktop window reading area: Left (%)");
     stage.key(Key::Right);
-    stage.frames_until("the core saves the area", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
-    assert_eq!(stage.app.config().read(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));
+    stage.frames_until("the core saves the area", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
+    assert_eq!(stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));
     stage.frames_until("the area can be put back", |stage| !stage.node(Role::Button, "Use the whole window").is_disabled());
     stage.click(Role::Button, "Use the whole window");
-    stage.frames_until("the core saves the whole window", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
+    stage.frames_until("the core saves the whole window", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
 
     // Another page chosen while a name is typed and not saved: it is saved as the page goes.
     stage.click(Role::TextInput, name);
@@ -2592,7 +2620,7 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     // A model with a non-commercial license is used only after its license was agreed to.
     let config = run.link.backend().core().config();
     config
-        .write(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, serde_json::json!({ "m2m100_418M-ct2-int8": true, "nllb-200-distilled-600M-ct2-int8": true }))
+        .write_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, serde_json::json!({ "m2m100_418M-ct2-int8": true, "nllb-200-distilled-600M-ct2-int8": true }))
         .expect("the models on this PC are set");
     let model = "Translation model";
     stage.frames_until("the model can be chosen", |stage| !stage.node(Role::ComboBox, model).is_disabled());
@@ -2743,7 +2771,7 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     let config = run.link.backend().core().config();
     assert_eq!(config.transcription().engine, None, "none is chosen in a new profile");
     assert!(stage.says("Groq Whisper: Register its API key"));
-    config.write(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
+    config.write_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
     assert!(stage.app.frame.open_setting("transcription.engine"));
     stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
     stage.key(Key::Down);
@@ -3615,7 +3643,7 @@ fn a_control_that_opens_its_rows_tooltip_is_described_by_its_words() {
     let _language = astarot_i18n::testing::use_language("en");
     use astarot_ui::settings_frame::{PAGES, SETTINGS};
     let run = Run::start_with(|settings, _| {
-        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_conversation": true, "talk_ai_proxy": true, "avatar_parameters": true });
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_conversation": true, "talk_ai_proxy": true, "avatar_parameters": true, "external_cli_translation": true });
     });
     run.ready();
     let mut stage = stage_on(&run, PageId::Translation);
@@ -4110,7 +4138,7 @@ fn every_setting_the_page_draws_is_in_view_when_a_result_leads_to_it() {
     use astarot_ui::settings_frame::SETTINGS;
     let _language = astarot_i18n::testing::use_language("ja");
     let run = Run::start_with(|settings, services| {
-        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_conversation": true, "talk_ai_proxy": true, "avatar_parameters": true });
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_conversation": true, "talk_ai_proxy": true, "avatar_parameters": true, "external_cli_translation": true });
         services.audio = Arc::new(support::TwoOfEach);
     });
     run.ready();
@@ -4151,6 +4179,96 @@ fn every_setting_the_page_draws_is_in_view_when_a_result_leads_to_it() {
     let said = tree.nodes.iter().filter(|(_, n)| n.value() == Some(&why) || n.label() == Some(&why)).filter_map(|(_, n)| n.bounds())
         .find(|b| b.y0 >= model.y1).expect("the reason under the control");
     assert!(view.contains(&said.y1), "{said:?} in {view:?}");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// Every section and row actually drawn across all visible settings pages must be represented in
+/// `SETTINGS` (or in the explicit allowlist of read-only/sub-row controls covered by a parent entry),
+/// and searching for Talk AI's "ai service" must open the Talk AI page on that control.
+#[test]
+fn every_drawn_settings_section_and_row_is_in_the_search_index() {
+    use astarot_ui::settings_frame::{PAGES, SETTINGS, SettingEntry, sections};
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({
+            "saved_phrases": true,
+            "talk_ai_conversation": true,
+            "talk_ai_proxy": true,
+            "avatar_parameters": true,
+            "external_cli_translation": true,
+        });
+        services.audio = Arc::new(support::TwoOfEach);
+    });
+    run.ready();
+    let mut stage = stage_in_the_default_window(&run);
+    stage.app.desktop = Some(true);
+    stage.app.frame.record_drawn_for_test(true);
+
+    for spec in PAGES.iter().filter(|spec| !spec.hidden) {
+        match SETTINGS.iter().find(|entry| entry.page == spec.id && entry.advanced) {
+            Some(entry) => assert!(stage.app.frame.open_setting(entry.id), "{}", entry.id),
+            None => stage.app.frame.open_page(spec.id),
+        }
+        for _ in 0..2 {
+            stage.frames(2);
+            assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+        }
+        stage.frames(3);
+    }
+
+    let (drawn_sections, drawn_rows) = stage.app.frame.drawn_ids_for_test();
+    let unindexed_sections: Vec<_> = drawn_sections
+        .iter()
+        .copied()
+        .filter(|(page, section)| {
+            !matches!(*section, sections::TTS_ROUTE | sections::RESOURCES_MODELS | sections::RESOURCES_HOLDS)
+                && !SETTINGS.iter().any(|entry| entry.page == *page && entry.section == *section)
+        })
+        .collect();
+    assert!(unindexed_sections.is_empty(), "drawn sections missing from SETTINGS: {unindexed_sections:?}");
+
+    let is_intentionally_grouped = |page: PageId, id: &str| -> bool {
+        (page == PageId::SavedPhrases && (id.starts_with("saved_phrase_") || id.starts_with("hotkeys.saved_phrase_")))
+            || (page == PageId::ExperimentalFeatures
+                && (id.starts_with("experimental_features.avatar_parameters.") || id.starts_with("avatar_parameter_")))
+            || (page == PageId::Vr && id.starts_with("vr.look."))
+            || (page == PageId::Ocr && (id.starts_with("ocr.region_") || id.starts_with("ocr.vr_region_")))
+            || matches!(
+                id,
+                "tts.codec_decoder"
+                    | "tts.irodori_cpu_precision"
+                    | "tts.irodori_cpu_threads"
+                    | "tts.irodori_cpu_low_memory"
+                    | "tts.voice_caption"
+                    | "tts.servers"
+                    | "device.mic_of_captions"
+                    | "device.speaker_of_captions"
+                    | "device.mic_threshold_entry"
+                    | "device.speaker_threshold_entry"
+                    | "rvc.select"
+            )
+    };
+    let unindexed_rows: Vec<_> = drawn_rows
+        .iter()
+        .filter(|(page, id)| {
+            !is_intentionally_grouped(*page, id)
+                && !SettingEntry::find(id).is_some_and(|entry| entry.page == *page)
+        })
+        .collect();
+    assert!(unindexed_rows.is_empty(), "drawn setting rows missing from SETTINGS: {unindexed_rows:?}");
+
+    // End-to-end search in the live Settings frame: "ai service" finds Talk AI's provider row and focuses it.
+    stage.app.frame.open_page(PageId::Appearance);
+    stage.frames(3);
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("ai service");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["AI service"]);
+    stage.key(Key::Enter);
+    stage.frames(4);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    stage.frames(4);
+    assert_eq!(stage.app.frame.page(), PageId::TalkAi);
+    assert_eq!(stage.focused(), Some((Role::ComboBox, "AI service".to_owned())));
     assert!(run.link.shutdown(TIMEOUT));
 }
 

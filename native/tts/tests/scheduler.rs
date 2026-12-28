@@ -1095,6 +1095,23 @@ fn clip() -> Arc<astarot_tts::Clip> {
 }
 
 #[test]
+fn only_plugin_speech_counts_as_synthesized_when_playing_identical_clips() {
+    use astarot_tts::scheduler::ClipOrigin;
+    let flags = Arc::new(Mutex::new(Vec::new()));
+    let record = flags.clone();
+    let mut options = BusOptions::new(Arc::new(Played { played: Mutex::default(), available: true }));
+    options.on_first_audio = Some(Arc::new(move |_, start| record.lock().unwrap().push(start.synthesized)));
+    let bus = VoiceEventBus::new(original(), options);
+    let pcm = clip();
+    assert!(bus.publish_clip(chat("recording"), pcm.clone(), None));
+    until2(|| bus.status().completed == 1);
+    assert!(bus.publish_clip_from(chat("plugin"), pcm, ClipOrigin::PluginTts, None));
+    until2(|| bus.status().completed == 2);
+    close(&bus);
+    assert_eq!(*flags.lock().unwrap(), [false, true]);
+}
+
+#[test]
 fn a_saved_phrases_audio_plays_as_it_is_past_the_conversion_and_never_synthesizes() {
     let device = Arc::new(Played { played: Mutex::default(), available: true });
     let converted = Arc::new(Played { played: Mutex::default(), available: true });
@@ -1244,5 +1261,26 @@ fn a_phrase_is_made_into_speech_as_written_without_playing_it_and_its_voice_is_c
         options
     });
     assert_eq!(bus.can_synthesize("こんにちは", Some("Japanese")).unwrap_err().failure_code(), "speech_server_not_ready");
+    close(&bus);
+}
+
+#[test]
+fn runaway_short_utterance_finishes_within_text_budget_and_next_mic_speech_plays() {
+    // #556: a short utterance whose server streams 20 s of runaway PCM is bounded to its 5 s text
+    // budget and completes cleanly, so the queued next microphone utterance plays without expiring.
+    let one_sec = [0x00u8, 0x10].repeat(8_000);
+    let server = PcmServer::start(ServerOptions {
+        rate: Some("8000".into()),
+        chunks: vec![one_sec; 20],
+        ..Default::default()
+    });
+    let sink = Sink::default();
+    let bus = bus(VoiceSettings { multilingual_url: server.url.clone(), ..speech_settings() }, &sink, |_| {});
+    assert!(bus.publish(mic_event("runaway", "Hello"), None, None));
+    assert!(bus.publish(mic_event("next", "World"), None, None));
+    until2(|| bus.status().completed == 2);
+    let status = bus.status();
+    assert_eq!((status.completed, status.errors, status.expired, status.dropped), (2, 0, 0, 0));
+    assert_eq!(sink.bytes().len(), 80_000 * 2, "each 5 s-bounded short utterance wrote exactly 80,000 bytes");
     close(&bus);
 }

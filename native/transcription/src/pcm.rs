@@ -117,8 +117,10 @@ const TABLE_STEPS: f64 = 256.0;
 
 impl Resampler {
     pub fn new(from: u32, to: u32) -> Resampler {
-        let identity = from == to;
-        let ratio = f64::from(to) / f64::from(from.max(1));
+        // Match ratecv: without both rates there is no conversion to apply.
+        let identity = from == to || from == 0 || to == 0;
+        let (from, to) = if identity { (1, 1) } else { (from, to) };
+        let ratio = f64::from(to) / f64::from(from);
         let cutoff = ratio.min(1.0) * 0.95;
         let half = (ZERO_CROSSINGS / cutoff).ceil() as isize;
         // The kernel sinc(x) * Blackman(x / ZERO_CROSSINGS) for x in [0, ZERO_CROSSINGS].
@@ -136,7 +138,7 @@ impl Resampler {
             })
             .collect();
         Resampler {
-            step: f64::from(from) / f64::from(to.max(1)),
+            step: f64::from(from) / f64::from(to),
             cutoff,
             half,
             table,
@@ -233,6 +235,16 @@ mod tests {
     }
 
     #[test]
+    fn zero_rates_pass_input_through_without_buffering() {
+        for (from, to) in [(0, 48000), (48000, 0), (0, 0)] {
+            let mut resampler = Resampler::new(from, to);
+            let input = [0.5; 8];
+            assert_eq!(resampler.process(&input), input);
+            assert_eq!(resampler.pending(), 0);
+        }
+    }
+
+    #[test]
     fn the_resampler_keeps_a_tone_and_its_length() {
         let tone: Vec<f32> = (0..48000).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / 48000.0).sin() * 0.5).collect();
         let mut resampler = Resampler::new(48000, 24000);
@@ -246,5 +258,39 @@ mod tests {
         let mut up = Resampler::new(44100, 48000);
         let produced: usize = (0..100).map(|_| up.process(&[0.0; 441]).len()).sum();
         assert!((produced as i64 - 48000).abs() < 40, "{produced}");
+    }
+
+    #[test]
+    fn ratecv_interpolates_samples_and_passes_through_zero_rates() {
+        assert_eq!(ratecv(&[0, 100, 200, 300], 1, 2), vec![0, 50, 100, 150, 200, 250, 300]);
+        assert_eq!(ratecv(&[10, 20, 30, 40, 50, 60], 48_000, 16_000), vec![10, 40]);
+        assert_eq!(ratecv(&[42], 48_000, 16_000), vec![42]);
+        assert_eq!(ratecv(&[10, 20, 30], 0, 16_000), vec![10, 20, 30]);
+        assert_eq!(ratecv(&[10, 20, 30], 16_000, 0), vec![10, 20, 30]);
+        assert_eq!(to_mono(&[10, -20], 1), vec![10, -20]);
+        assert_eq!(to_mono(&[10, -20], 0), vec![10, -20]);
+    }
+
+    #[test]
+    fn resampler_identity_downsampling_delay_upsample_impulse_and_pcm_helpers() {
+        let mut identity = Resampler::new(24_000, 24_000);
+        assert_eq!(identity.process(&[0.25, -0.5, 0.75]), vec![0.25, -0.5, 0.75]);
+        assert_eq!(identity.pending(), 0);
+
+        let mut down = Resampler::new(48_000, 24_000);
+        assert!(down.process(&[0.0; 30]).is_empty());
+        assert_eq!(down.pending(), 30);
+
+        let mut up = Resampler::new(16_000, 48_000);
+        let mut sig = vec![0.0f32; 40];
+        sig[0] = 1.0;
+        let out = up.process(&sig);
+        assert!(!out.is_empty());
+        assert!((out[0] - 0.95).abs() < 0.05, "out[0]={}", out[0]);
+        assert!(up.pending() > 0 && up.pending() < sig.len());
+
+        let xs = vec![i16::MIN, -1, 0, 1, i16::MAX];
+        assert_eq!(samples(&bytes(&xs)), xs);
+        assert_eq!(to_i16(&to_f32(&xs)), xs);
     }
 }

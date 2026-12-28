@@ -213,12 +213,16 @@ pub fn reclaim_published(root: &Path, destination: &Path, entry: &Model) -> Resu
         Err(error) => return Err(error),
     }
     let aside = root.join(&name);
-    if fs::symlink_metadata(&aside).is_ok() || fs::rename(destination, &aside).is_err() {
+    if !can_move_aside(fs::symlink_metadata(&aside)) || fs::rename(destination, &aside).is_err() {
         return Ok(false);
     }
     // A failure here leaves a staging folder the next owner of the root removes.
     let _ = recover_one(&aside, &name, entries, &[]);
     Ok(true)
+}
+
+fn can_move_aside(metadata: io::Result<fs::Metadata>) -> bool {
+    matches!(metadata, Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
 fn recover_one(path: &Path, name: &str, entries: &[Model], extra_files: &[&str]) -> Result<(), Error> {
@@ -268,6 +272,14 @@ fn check_owned(path: &Path, name: &str, entries: &[Model], extra_files: &[&str])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_missing_staging_path_allows_a_move() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!can_move_aside(fs::symlink_metadata(dir.path())));
+        assert!(!can_move_aside(Err(io::ErrorKind::PermissionDenied.into())));
+        assert!(can_move_aside(fs::symlink_metadata(dir.path().join("missing"))));
+    }
 
     #[test]
     fn a_failed_cleanup_keeps_the_marker_for_the_next_attempt() {
@@ -360,5 +372,129 @@ mod tests {
         lease.acquire().unwrap();
         assert!(starter.join().unwrap().unwrap().success());
         drop(go_end);
+    }
+
+    fn sample_model() -> Model {
+        use super::super::catalog::Artifact;
+        Model {
+            id: "sample-q8".into(),
+            target: "asr".into(),
+            name: "Sample".into(),
+            provider: "Test".into(),
+            repo: "owner/repo".into(),
+            revision: "0123456789abcdef0123456789abcdef01234567".into(),
+            license: "MIT".into(),
+            licenses: vec![],
+            notice: "asr".into(),
+            artifacts: vec![
+                Artifact { filename: "a.gguf".into(), size: 1, sha256: "0".repeat(64), role: "model".into(), remote: None },
+                Artifact { filename: "b.index".into(), size: 1, sha256: "1".repeat(64), role: "index".into(), remote: None },
+            ],
+        }
+    }
+
+    #[test]
+    fn partial_directory_name_requires_exact_prefix_and_32_lowercase_hex_digits() {
+        assert!(is_partial_name(".partial-0123456789abcdef0123456789abcdef"));
+        for bad in [
+            "",
+            ".partial-",
+            ".partial-0123456789abcdef0123456789abcde",
+            ".partial-0123456789abcdef0123456789abcdef0",
+            ".Partial-0123456789abcdef0123456789abcdef",
+            ".partial_0123456789abcdef0123456789abcdef",
+            "x.partial-0123456789abcdef0123456789abcdef",
+            ".partial-A123456789abcdef0123456789abcdef",
+            ".partial-0123456789abcdef0123456789abcdeg",
+            ".partial-0123456789abcdeF0123456789abcdef",
+            ".partial-/123456789abcdef0123456789abcdef",
+            ".partial-:123456789abcdef0123456789abcdef",
+            ".partial-é23456789abcdef0123456789abcdef",
+        ] {
+            assert!(!is_partial_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn check_owned_verifies_extra_files_regular_types_and_exact_marker_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = ".partial-0123456789abcdef0123456789abcdef";
+        let staging = dir.path().join(name);
+        fs::create_dir(&staging).unwrap();
+        let entry = sample_model();
+        mark_owned(&staging, &entry).unwrap();
+        fs::write(staging.join("a.gguf"), b"a").unwrap();
+        fs::write(staging.join("b.index"), b"b").unwrap();
+        fs::write(staging.join("side"), b"s").unwrap();
+
+        // Extra file is allowed only when listed in extra_files.
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_err());
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &["x", "side"]).is_ok());
+
+        // Non-regular entry under an allowed name is rejected.
+        fs::remove_file(staging.join("side")).unwrap();
+        fs::create_dir(staging.join("side")).unwrap();
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &["side"]).is_err());
+        fs::remove_dir(staging.join("side")).unwrap();
+
+        // Marker must match revision, directory, product, and exact file list order and entries.
+        let write_marker = |obj: Object| {
+            fs::write(staging.join(MARKER), Json::from(obj).to_python_default()).unwrap();
+        };
+        let base = || marker(PRODUCT.current(), &entry, name);
+
+        let mut wrong_rev = base();
+        wrong_rev.insert("revision", "ffffffffffffffffffffffffffffffffffffffff");
+        write_marker(wrong_rev);
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_err());
+
+        let mut wrong_dir = base();
+        wrong_dir.insert("directory", ".partial-ffffffffffffffffffffffffffffffff");
+        write_marker(wrong_dir);
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_err());
+
+        let mut reordered_files = base();
+        reordered_files.insert("files", vec![Json::from("b.index"), Json::from("a.gguf")]);
+        write_marker(reordered_files);
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_err());
+
+        let mut duplicate_files = base();
+        duplicate_files.insert("files", vec![Json::from("a.gguf"), Json::from("a.gguf")]);
+        write_marker(duplicate_files);
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_err());
+
+        let mut extra_field = base();
+        extra_field.insert("extra", "1");
+        write_marker(extra_field);
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_err());
+
+        write_marker(base());
+        assert!(check_owned(&staging, name, std::slice::from_ref(&entry), &[]).is_ok());
+    }
+
+    #[test]
+    fn reclaim_published_rejects_non_partial_directory_names_and_rename_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = sample_model();
+
+        // A marker naming a non-partial directory is left untouched.
+        let dest = dir.path().join("published");
+        fs::create_dir(&dest).unwrap();
+        let bad_marker = marker(PRODUCT.current(), &entry, "not-a-partial-dir");
+        fs::write(dest.join(MARKER), Json::from(bad_marker).to_python_default()).unwrap();
+        fs::write(dest.join("a.gguf"), b"a").unwrap();
+        assert!(!reclaim_published(dir.path(), &dest, &entry).unwrap());
+        assert!(dest.exists());
+
+        // When rename fails even though the aside path does not exist, reclaim returns Ok(false).
+        let name = ".partial-0123456789abcdef0123456789abcdef";
+        let dest2 = dir.path().join("published2");
+        fs::create_dir(&dest2).unwrap();
+        let good_marker = marker(PRODUCT.current(), &entry, name);
+        fs::write(dest2.join(MARKER), Json::from(good_marker).to_python_default()).unwrap();
+        fs::write(dest2.join("a.gguf"), b"a").unwrap();
+        let missing_root = dir.path().join("no-such-root");
+        assert!(!reclaim_published(&missing_root, &dest2, &entry).unwrap());
+        assert!(dest2.exists());
     }
 }
