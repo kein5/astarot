@@ -633,3 +633,68 @@ fn saved_decoder_respects_the_running_servers_choices_and_scope() {
     }
     assert!(astarot_tts::VoiceSettings::from_value(&json!({"japanese_codec_decoder":"other"})).is_err());
 }
+
+#[test]
+fn sends_max_seconds_when_model_advertises_it_and_uses_spoken_text_only() {
+    let mut doc = v5_card();
+    doc["data"][0]["speech"]["options"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "max_seconds", "type": "float", "exclusive_minimum": 0, "maximum": 655.36}));
+    let server = PcmServer::start(catalog(doc).0);
+    let client = SpeechCppTts::new(&server.url).unwrap();
+    // 38 ASCII chars -> 3.5 + 38 * 0.15 = 9.2 s; the long style tag must not inflate it.
+    let text = "a".repeat(38);
+    let options = SynthesisOptions { seed: Some(1), style_tag: "very long calm measured narration tag".into(), ..none() };
+    collect(&client, &text, &CancelToken::new(), &options).unwrap();
+    let body = &server.posts()[0].1;
+    assert_eq!(body["max_seconds"], json!(9.2));
+
+    // When the model advertises a tighter maximum, clamp to it; when minimum exceeds budget, omit.
+    let tight = json!({"data": [{"id": "m", "speech": {"task": "synthesis", "options": [
+        {"name": "seed", "type": "int", "minimum": 0, "maximum": MAX},
+        {"name": "max_seconds", "type": "float", "minimum": 1.0, "maximum": 6.5}
+    ]}}]});
+    let server = PcmServer::start(catalog(tight).0);
+    collect(&SpeechCppTts::new(&server.url).unwrap(), &text, &CancelToken::new(), &SynthesisOptions { seed: Some(1), ..none() }).unwrap();
+    assert_eq!(server.posts()[0].1["max_seconds"], json!(6.5));
+
+    let high_min = json!({"data": [{"id": "m", "speech": {"task": "synthesis", "options": [
+        {"name": "seed", "type": "int", "minimum": 0, "maximum": MAX},
+        {"name": "max_seconds", "type": "float", "minimum": 20.0, "maximum": 60.0}
+    ]}}]});
+    let server = PcmServer::start(catalog(high_min).0);
+    collect(&SpeechCppTts::new(&server.url).unwrap(), "Hello", &CancelToken::new(), &SynthesisOptions { seed: Some(1), ..none() }).unwrap();
+    assert_eq!(server.posts()[0].1.get("max_seconds"), None);
+}
+
+#[test]
+fn runaway_short_utterance_stream_stops_cleanly_at_text_budget() {
+    // 8 kHz mono s16le -> 16,000 bytes/s; "Hello" has a 5.0 s budget -> 80,000 bytes.
+    // The server tries to stream 10 s (10 chunks of 1 s each) in basic mode without /v1/models.
+    let one_sec = [1u8, 0].repeat(8_000);
+    let server = PcmServer::start(ServerOptions {
+        rate: Some("8000".into()),
+        chunks: vec![one_sec; 10],
+        ..Default::default()
+    });
+    let client = SpeechCppTts::new(&server.url).unwrap();
+    let frames = collect(&client, "Hello", &CancelToken::new(), &none()).unwrap();
+    let total_bytes: usize = frames.iter().map(|f| f.pcm().len()).sum();
+    assert_eq!(total_bytes, 80_000, "capped cleanly at 5.0 s without error");
+    assert_eq!(server.posts()[0].1.get("max_seconds"), None, "basic mode still omits max_seconds");
+}
+
+#[test]
+fn long_text_exceeding_hard_ceiling_still_reports_audio_duration_limit() {
+    // 1,000 ASCII chars -> budget hits the 60 s hard ceiling; 61 s at 8 kHz triggers AudioDurationLimit.
+    let one_sec = [1u8, 0].repeat(8_000);
+    let server = PcmServer::start(ServerOptions {
+        rate: Some("8000".into()),
+        chunks: vec![one_sec; 61],
+        ..Default::default()
+    });
+    let client = SpeechCppTts::new(&server.url).unwrap();
+    let err = collect(&client, &"a".repeat(1_000), &CancelToken::new(), &none()).unwrap_err();
+    assert_eq!(err.code(), "audio_duration_limit");
+}

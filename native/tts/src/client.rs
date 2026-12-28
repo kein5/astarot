@@ -25,6 +25,30 @@ use crate::code::Code;
 /// 138 ms without it, and 79 ms after six frames (#556, RTX 4080 SUPER).
 const WARM_UP_TEXT: &str = "The speech server gets ready.";
 const WARM_UP_SECONDS: f64 = 0.48;
+/// Hard ceiling on one speech.cpp utterance (matches [`Code::AudioDurationLimit`]).
+const HARD_MAX_AUDIO_SECONDS: u64 = 60;
+
+/// Upper bound on synthesized audio length for `text`, in milliseconds (#556).
+///
+/// Autoregressive TTS models can miss end-of-speech on an unlucky sampling draw and keep
+/// emitting audio far past the sentence's length, blocking the single speech worker until later
+/// microphone utterances expire. The budget leaves generous headroom (roughly 2.2x–4.5x normal
+/// speaking speed plus leading/trailing silence) so normal and slow speech finishes untouched,
+/// while bounding runaway generation well short of [`HARD_MAX_AUDIO_SECONDS`].
+pub(crate) fn max_audio_duration_ms(text: &str) -> u64 {
+    const BASE_MS: u64 = 3_500;
+    const ASCII_MS: u64 = 150;
+    const WIDE_MS: u64 = 350;
+    const MIN_MS: u64 = 5_000;
+    const MAX_MS: u64 = HARD_MAX_AUDIO_SECONDS * 1000;
+
+    let mut total = BASE_MS;
+    for ch in text.trim().chars() {
+        let step = if ch.is_ascii() && !ch.is_ascii_digit() { ASCII_MS } else { WIDE_MS };
+        total = total.saturating_add(step);
+    }
+    total.div_ceil(100).saturating_mul(100).clamp(MIN_MS, MAX_MS)
+}
 
 #[derive(Clone)]
 pub struct SpeechCppTts {
@@ -212,6 +236,8 @@ struct SpeechBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     seed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    max_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     instructions: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     voice_caption: Option<&'a str>,
@@ -232,6 +258,7 @@ struct Streaming {
     rate: u32,
     pending: Vec<u8>,
     samples: u64,
+    budget_ms: u64,
     waiting_for_audio: bool,
     first_audio_deadline: Instant,
     owner: Option<crate::listener::ListenerMonitor>,
@@ -331,6 +358,9 @@ impl PcmStream {
                 style_tag = None;
             }
         }
+        // Compute the duration cap on the spoken text alone, before any silent `[style_tag]`.
+        let budget_ms = max_audio_duration_ms(&text);
+        let max_seconds = capability.as_ref().and_then(|c| c.max_seconds).and_then(|range| range.clamp_seconds(budget_ms));
         let input = match style_tag {
             Some(tag) => format!("[{tag}]{text}"),
             None => text,
@@ -361,7 +391,7 @@ impl PcmStream {
         token.check()?;
         let mut connection: Connection = http::connect(&client.base_url, client.timeout, cancel).map_err(|e| transport(e, false))?;
         token.check()?;
-        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed, instructions, voice_caption, codec_decoder })
+        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed, max_seconds, instructions, voice_caption, codec_decoder })
             .expect("strings and integers always serialize");
         let auth = client.auth_header();
         let headers: Vec<(&str, &str)> = auth.as_deref().map(|v| ("Authorization", v)).into_iter().collect();
@@ -389,10 +419,10 @@ impl PcmStream {
             .and_then(|rate| rate.trim().strip_prefix('+').unwrap_or(rate.trim()).parse::<u32>().ok())
             .filter(|rate| valid_rate(*rate))
             .ok_or(SpeechError::new(Code::InvalidSampleRate))?;
-        Ok(Streaming { requested_at, longest_wait: Duration::ZERO, response, rate, pending: Vec::new(), samples: 0, waiting_for_audio: true, first_audio_deadline, owner, watch_stopped: Event::new(), watch: None })
+        Ok(Streaming { requested_at, longest_wait: Duration::ZERO, response, rate, pending: Vec::new(), samples: 0, budget_ms, waiting_for_audio: true, first_audio_deadline, owner, watch_stopped: Event::new(), watch: None })
     }
 
-    fn next_frame(&mut self, streaming: &mut Streaming) -> Result<Option<AudioFrame>, SpeechError> {
+    fn next_frame(&mut self, streaming: &mut Streaming) -> Result<Option<(AudioFrame, bool)>, SpeechError> {
         let token = &self.token;
         let transport = |error: HttpError, waiting: bool| -> SpeechError {
             if let Err(cancelled) = token.check() {
@@ -438,6 +468,10 @@ impl PcmStream {
                 continue;
             }
             streaming.longest_wait = streaming.longest_wait.max(started.elapsed());
+            let incoming_samples = complete as u64 / 2;
+            let hard_limit = streaming.rate as u64 * HARD_MAX_AUDIO_SECONDS;
+            let soft_limit = (streaming.rate as u64).saturating_mul(streaming.budget_ms).div_ceil(1000).min(hard_limit);
+            let capped = streaming.budget_ms < HARD_MAX_AUDIO_SECONDS * 1000 && streaming.samples.saturating_add(incoming_samples) >= soft_limit;
             if streaming.waiting_for_audio {
                 streaming.waiting_for_audio = false;
                 // Each next_frame sets one absolute deadline across partial reads.
@@ -447,18 +481,29 @@ impl PcmStream {
                 // HTTP read to notice that the server is no longer there.
                 // Remote LAN/HTTPS servers skip local listener-table and 20 ms
                 // reconnect probing and rely on HTTP deadlines instead (ADR-030).
-                if self.client.loopback || streaming.owner.is_some() {
+                if !capped && (self.client.loopback || streaming.owner.is_some()) {
                     streaming.watch = Some(self.client.monitors.watch(&self.client.address(), token, streaming.watch_stopped.clone(), self.client.probe.clone(), streaming.owner.clone()));
                 }
                 token.check()?;
             }
-            streaming.samples += complete as u64 / 2;
-            if streaming.samples > streaming.rate as u64 * 60 {
-                return Err(SpeechError::new(Code::AudioDurationLimit));
-            }
+            let emit_bytes = if capped {
+                let keep_samples = soft_limit.saturating_sub(streaming.samples);
+                streaming.samples = soft_limit;
+                (keep_samples as usize).saturating_mul(2).min(complete)
+            } else {
+                streaming.samples = streaming.samples.saturating_add(incoming_samples);
+                if streaming.samples > hard_limit {
+                    return Err(SpeechError::new(Code::AudioDurationLimit));
+                }
+                complete
+            };
             let rest = streaming.pending.split_off(complete);
-            let pcm = std::mem::replace(&mut streaming.pending, rest);
-            return Ok(Some(AudioFrame::mono(pcm, streaming.rate).expect("whole samples at a validated rate")));
+            let mut pcm = std::mem::replace(&mut streaming.pending, rest);
+            pcm.truncate(emit_bytes);
+            if pcm.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some((AudioFrame::mono(pcm, streaming.rate).expect("whole samples at a validated rate"), capped)));
         }
     }
 }
@@ -509,8 +554,12 @@ impl Iterator for PcmStream {
             State::Streaming(streaming) => streaming,
         };
         match self.next_frame(&mut streaming) {
-            Ok(Some(frame)) => {
+            Ok(Some((frame, false))) => {
                 self.state = State::Streaming(streaming);
+                Some(Ok(frame))
+            }
+            Ok(Some((frame, true))) => {
+                finish(*streaming);
                 Some(Ok(frame))
             }
             Ok(None) => {
@@ -546,6 +595,23 @@ fn transport_error(error: HttpError) -> SpeechError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_audio_duration_scales_with_text_and_respects_bounds() {
+        // Short phrases keep a 5 s floor regardless of surrounding whitespace.
+        assert_eq!(max_audio_duration_ms("  Hi  "), 5_000);
+        assert_eq!(max_audio_duration_ms("はい"), 5_000);
+        // 38 ASCII chars -> 3500 + 38 * 150 = 9200 ms.
+        assert_eq!(max_audio_duration_ms(&"a".repeat(38)), 9_200);
+        // 41 ASCII chars + 1 non-ASCII char -> 3500 + 6150 + 350 = 10000 ms.
+        assert_eq!(max_audio_duration_ms(&format!("{}é", "a".repeat(41))), 10_000);
+        // Digits count as wide characters because each digit is spoken as a word.
+        assert_eq!(max_audio_duration_ms("1234567890"), 7_000);
+        // 25 Japanese chars -> 3500 + 25 * 350 = 12250 -> rounded up to 12300 ms.
+        assert_eq!(max_audio_duration_ms(&"あ".repeat(25)), 12_300);
+        // Very long text saturates at the 60 s hard ceiling.
+        assert_eq!(max_audio_duration_ms(&"a".repeat(1000)), 60_000);
+    }
 
     #[test]
     fn pcm_wait_bounds_both_fast_and_slow_generation() {
