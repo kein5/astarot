@@ -35,8 +35,8 @@ use astarot_i18n::keys::cpui::settings::transcription as own_text;
 use astarot_i18n::keys::{config_page, model_downloads as download_text, realtime as realtime_text, source_models, speech_servers, transcription_consent};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
-use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use cpui::{IconName, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, TrailingControl, setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -543,7 +543,22 @@ impl TranscriptionPage {
         let mut open: Option<&'static str> = None;
 
         page.section(ui, sections::TRANSCRIPTION_ENGINE, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_TRANSCRIPTION_ENGINES).to_string(), |ui| {
+            let usable = config.offered().transcription_engines;
+            let custom_url = config.transcription().custom_url;
+            let unavailable: Vec<String> = engines()
+                .into_iter()
+                .filter(|(id, _)| !usable.is_available(id) && *id != LOCAL_ENGINE)
+                .map(|(id, name)| {
+                    let reason = if id == "Custom_Whisper" && custom_url.trim().is_empty() {
+                        text::select_transcription_engine::NEEDS_URL
+                    } else {
+                        text::select_transcription_engine::NEEDS_KEY
+                    };
+                    tr!(own_text::ENGINE_UNAVAILABLE, engine = name.to_string(), reason = reason.to_string()).to_string()
+                })
+                .collect();
+            let engine_hint = (!unavailable.is_empty()).then(|| unavailable.join("\n"));
+            setting_group_with_hint(ui, theme, &tr!(text::SECTION_LABEL_TRANSCRIPTION_ENGINES).to_string(), engine_hint.as_deref(), |ui| {
                 self.show_engine(ui, theme, page, config, link, ready, engine.as_deref());
             });
         });
@@ -551,8 +566,8 @@ impl TranscriptionPage {
         // Whoever is led to the models finds them listed.
         self.asr_open |= page.arrives_at(rows::DOWNLOADS);
         page.section(ui, sections::TRANSCRIPTION_LOCAL, |ui, page| {
-            setting_group(ui, theme, &tr!(text::speechcpp_section::LABEL).to_string(), |ui| {
-                describe(ui, theme, &own_text::LOCAL_DESC.to_string());
+            let local_hint = own_text::LOCAL_DESC.to_string();
+            setting_group_with_hint(ui, theme, &tr!(text::speechcpp_section::LABEL).to_string(), Some(&local_hint), |ui| {
                 if engine.as_deref().is_some_and(|engine| engine != LOCAL_ENGINE) {
                     note(ui, theme, &text::ENGINE_NOT_IN_USE.to_string(), false);
                 }
@@ -588,8 +603,8 @@ impl TranscriptionPage {
         });
 
         page.section(ui, sections::TRANSCRIPTION_API, |ui, page| {
-            setting_group(ui, theme, &tr!(text::cloud_section::LABEL).to_string(), |ui| {
-                describe(ui, theme, &text::cloud_section::DESC.to_string());
+            let cloud_hint = text::cloud_section::DESC.to_string();
+            setting_group_with_hint(ui, theme, &tr!(text::cloud_section::LABEL).to_string(), Some(&cloud_hint), |ui| {
                 let saved_keys = config.transcription().auth_keys;
                 for service in services() {
                     let has_key = saved_keys.has(service.engine);
@@ -734,24 +749,34 @@ impl TranscriptionPage {
                 let off = checking || self.writes.is_pending(rows::CAPTION_ADDRESS) || self.writes.is_pending(rows::ASR_AUTH_KEY);
                 let mut check_clicked = false;
                 page.row(ui, rows::ASR_CHECK, 0.0, |ui, page| {
-                    setting_row_with_focus(ui, theme, &check_label, None, |ui| {
-                        let mut focused = false;
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let button = ui.button(&check_label).small().outline().disabled(off).aria_label(&check_label).response();
-                            land(ui, page, rows::ASR_CHECK, &button, off);
-                            check_clicked = button.clicked() && !off;
-                            focused = button.focused();
-                            if checking {
-                                status_readout(ui, theme, ReadoutTone::Info, &common_text::connection_check::CHECKING.to_string());
-                            } else if let Some(models) = &self.asr_check_models {
-                                let words = tr!(own_text::EXTERNAL_ASR_CONNECTED, count = models.len()).to_string();
-                                status_readout(ui, theme, ReadoutTone::Active, &words);
-                            } else if let Some(err) = &self.asr_check_error {
-                                status_readout(ui, theme, ReadoutTone::Warning, err);
-                            }
+                    setting_row_trailing(ui, theme, &check_label, None, TrailingControl::Button, |ui| {
+                        let mut style = ui.theme();
+                        let side = style.control_height_sm;
+                        style.spacing = 0.0;
+                        let button = ui.with_theme(style, |ui| {
+                            ui.button("")
+                                .w(side)
+                                .icon(IconName::Refresh)
+                                .icon_only()
+                                .small()
+                                .outline()
+                                .disabled(off)
+                                .aria_label(&check_label)
+                                .tooltip(&check_label)
+                                .response()
                         });
-                        focused
-                    });
+                        land(ui, page, rows::ASR_CHECK, &button, off);
+                        check_clicked = button.clicked() && !off;
+                        button.focused()
+                    }, |_| {});
+                    if checking {
+                        status_readout(ui, theme, ReadoutTone::Info, &common_text::connection_check::CHECKING.to_string());
+                    } else if let Some(models) = &self.asr_check_models {
+                        let words = tr!(own_text::EXTERNAL_ASR_CONNECTED, count = models.len()).to_string();
+                        status_readout(ui, theme, ReadoutTone::Active, &words);
+                    } else if let Some(err) = &self.asr_check_error {
+                        status_readout(ui, theme, ReadoutTone::Warning, err);
+                    }
                 });
                 if check_clicked {
                     self.asr_check.send(link, &endpoint::get_data("realtime_asr_models"), Some(&json!({ "source": "mic" })));
@@ -1124,15 +1149,16 @@ impl TranscriptionPage {
         if self.engine_not_chosen {
             note(ui, theme, &own_text::ENGINE_NOT_CHOSEN.to_string(), true);
         }
-        // The engines that cannot be used now, and what each needs: also the one chosen, which
-        // stays chosen when its key is deleted, and is then said as a warning.
+        // Show an inline warning only when the currently selected engine is unavailable (for
+        // example, after deleting its key); the other API engines' setup notes live in the row's
+        // info hint and the API section below instead of forming a 4-line wall.
         let custom_url = config.transcription().custom_url;
         for (id, name) in engines() {
-            if can_use(id) || id == LOCAL_ENGINE {
+            if can_use(id) || id == LOCAL_ENGINE || id != saved {
                 continue;
             }
             let reason = if id == "Custom_Whisper" && custom_url.trim().is_empty() { text::select_transcription_engine::NEEDS_URL } else { text::select_transcription_engine::NEEDS_KEY };
-            note(ui, theme, &tr!(own_text::ENGINE_UNAVAILABLE, engine = name.to_string(), reason = reason.to_string()).to_string(), id == saved);
+            note(ui, theme, &tr!(own_text::ENGINE_UNAVAILABLE, engine = name.to_string(), reason = reason.to_string()).to_string(), true);
         }
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link

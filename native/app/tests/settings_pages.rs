@@ -2766,18 +2766,26 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.key(Key::Enter);
     stage.frames_until("the core saves the address", |stage| stage.app.config().transcription().custom_url == "http://127.0.0.1:8000/v1");
 
-    // The engine is chosen among the ones the core says it can use; the others are listed with
-    // what they need.
+    // The engine is chosen among the ones the core says it can use; the others are listed in the
+    // engine section's info hint with what they need.
     let config = run.link.backend().core().config();
     assert_eq!(config.transcription().engine, None, "none is chosen in a new profile");
-    assert!(stage.says("Groq Whisper: Register its API key"));
+    let has_hint = |stage: &Stage<Host>, needle: &str| {
+        stage
+            .ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.description().is_some_and(|d| d.contains(needle)))
+    };
+    assert!(has_hint(&stage, "Groq Whisper: Register its API key"));
     config.write_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
     assert!(stage.app.frame.open_setting("transcription.engine"));
     stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
     stage.key(Key::Down);
     stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
     assert!(!stage.app.transcription.engine_not_chosen());
-    assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
+    assert!(!has_hint(&stage, "Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
     drop(stage);
     let restarted = run.restart();
     let saved = restarted.link.backend().core().config().transcription();
