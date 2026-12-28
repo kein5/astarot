@@ -494,7 +494,7 @@ pub struct ButtonRow<'a> {
 }
 
 /// Draws a row with a button. Answers whether it was pressed: its host sends what it does, with
-/// [`Writes::send`] under the row's id, so that the row waits for the answer and says a refusal.
+/// [`Writes::send_command`] under the row's id, so that the row waits for the answer and says a refusal.
 pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &Writes, ready: bool, row: ButtonRow<'_>) -> bool {
     let label = row.label.to_string();
     let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
