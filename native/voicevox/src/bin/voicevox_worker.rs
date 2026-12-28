@@ -424,6 +424,14 @@ struct Arguments {
     style: Option<u32>,
 }
 
+// Keep non-UTF-8 paths and leading hyphens, but never swallow a worker option as a path.
+fn path_argument(value: OsString) -> Option<PathBuf> {
+    match value.to_str() {
+        Some("--measure" | "--check" | "--runtime" | "--model" | "--device" | "--threads" | "--synthesis" | "--style") => None,
+        _ => Some(value.into()),
+    }
+}
+
 /// The arguments, or `None` when they are not valid. A worker that reads aloud or measures
 /// needs a model; a check takes none.
 fn arguments(raw: impl IntoIterator<Item = OsString>) -> Option<Arguments> {
@@ -436,8 +444,8 @@ fn arguments(raw: impl IntoIterator<Item = OsString>) -> Option<Arguments> {
         match flag.as_str() {
             "--measure" if mode == Mode::Serve => mode = Mode::Measure,
             "--check" if mode == Mode::Serve => mode = Mode::Check,
-            "--runtime" => runtime = Some(PathBuf::from(value()?)),
-            "--model" => model = Some(PathBuf::from(value()?)),
+            "--runtime" => runtime = Some(path_argument(value()?)?),
+            "--model" => model = Some(path_argument(value()?)?),
             "--device" => device = Some(Device::parse(&text(value())?)?),
             "--threads" => threads = Some(text(value())?.parse::<u16>().ok().filter(|n| (1..=MAX_THREADS).contains(n))?),
             "--synthesis" => synthesis = Some(Synthesis::parse(&text(value())?)?),
@@ -554,6 +562,26 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_path_cannot_consume_an_option() {
+        for flag in ["--measure", "--check", "--runtime", "--model", "--device", "--threads", "--synthesis", "--style"] {
+            assert_eq!(parse(&format!("--runtime {flag} --model m --device cpu")), None);
+            assert_eq!(parse(&format!("--runtime r --model {flag} --device cpu")), None);
+        }
+        assert!(parse("--runtime -r --model ./--check --device cpu").is_some());
+    }
+
+    #[test]
+    fn an_overflowing_unused_number_invalidates_all_model_metadata() {
+        let speaker = r#"{"name":"A","speaker_uuid":"388f246b-8c41-4ac1-8e2d-5d79f3ff56d9","styles":[{"name":"S","id":2}]}"#;
+        for field in [r#""name":"A""#, r#""name":"S""#] {
+            let other = speaker.replace(field, &format!(r#"{field},"unused":1e999"#));
+            let metas = format!("[{speaker},{other}]");
+            assert_eq!(voices_of(&metas.replace("1e999", "1e308")).len(), 2);
+            assert!(voices_of(&metas).is_empty());
+        }
+    }
+
+    #[test]
     fn the_arguments_name_one_mode_and_what_it_needs() {
         let serve = parse("--runtime /r --model /m.vvm --device gpu").unwrap();
         assert_eq!((serve.mode, serve.threads, serve.synthesis), (Mode::Serve, 4, Synthesis::Parts), "the GPU route's threads");
@@ -616,7 +644,7 @@ mod tests {
 
     #[test]
     fn arguments_keep_the_last_value_and_exact_paths() {
-        for path in ["", "a b", "辞書/声", "--check", "./a//b", "../m", "C:\\voice", "é", "e\u{0301}", " "] {
+        for path in ["", "a b", "辞書/声", "./--check", "./a//b", "../m", "C:\\voice", "é", "e\u{0301}", " "] {
             for device in ["cpu", "gpu"] {
                 let opposite = if device == "gpu" { "cpu" } else { "gpu" };
                 let expected_device = Device::parse(device).unwrap();
