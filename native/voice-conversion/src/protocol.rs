@@ -182,6 +182,7 @@ pub fn ready_block(info: &Info) -> Option<Block> {
 /// The RVC worker's ready packet, or its failure. Returns where it converts (`gpu` or `cpu`) and
 /// its delay in ms. A worker that would use another block than the owner's is refused.
 pub fn require_ready(info: &Info, pcm: &[u8], session_id: &str, block: Block) -> Result<(&'static str, i64)> {
+    session(session_id)?;
     let invalid = || Error::new(Code::VcReadyInvalid);
     if info.get("type").and_then(Value::as_str) == Some("failed") {
         let said = said(info.get("code").and_then(Value::as_str).unwrap_or(""), Stage::WorkerReady);
@@ -416,6 +417,9 @@ mod tests {
         assert_eq!(require_ready(&wrong, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
         let failed = with_pcm(failed_info(SESSION, Code::VcGpuUnavailable).unwrap(), 0);
         assert_eq!(require_ready(&failed, &[], SESSION, block).unwrap_err().code(), "vc_gpu_unavailable");
+        for packet in [&ready, &failed] {
+            assert_eq!(require_ready(packet, &[], "", block).unwrap_err().code(), "vc_session_invalid");
+        }
         let mut other = failed.clone();
         other.insert("code".into(), json!("anything"));
         assert_eq!(require_ready(&other, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
