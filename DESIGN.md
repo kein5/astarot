@@ -1,5 +1,5 @@
 ---
-name: ASTAROT Dark Studio
+name: ASTAROT Design
 description: A quiet dark workspace for connecting speech, translation and voice nodes.
 colors:
   primary: "#a47af5"
@@ -87,9 +87,9 @@ components:
 
 ## Overview
 
-**Creative North Star: "Dark Studio"**
+**Conversation and audio controls come first**
 
-Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. On 2026-12-23 Graphite became the default theme, and those colors stay as the theme Lilac. Dark Studio names the direction that every theme shares, not a theme. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
+Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. Graphite has been the default theme since 2026-12-23. To use the previous colors, select Lilac. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
 
 **What every screen keeps.** A screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3):
 
@@ -538,11 +538,11 @@ The guide is a reading surface in the same Dark Studio direction (chosen on 2026
 
 ## デザインの方向
 
-**目指す方向: 「Dark Studio」**
+**会話と音声の操作を優先**
 
 見た目の演出より会話と音声の操作を優先します。使い慣れた設定とウィンドウの操作は保ちます。
 
-保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。2026-12-23に既定のテーマをGraphiteに変え、それまでの配色はテーマ「Lilac」として残しました。「Dark Studio」はどのテーマにも共通する方向の名前で、テーマの名前ではありません。
+保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。2026-12-23から既定のテーマはGraphiteです。以前の配色はテーマ「Lilac」で選べます。
 
 0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
 
