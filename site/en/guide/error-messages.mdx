@@ -21,7 +21,7 @@ The speech settings do not display these codes. If speech fails, work through th
 | `tts_engine_not_ready` | The external speech engine (VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX) did not answer | Start the engine and wait until it finishes starting. Under Settings → "Text to speech (TTS)" → "External servers and engines", check "Engine URL" and press "Check again" |
 | `tts_engine_voice_unset`, `tts_engine_voice_missing` | No voice is chosen for the external speech engine, or the engine no longer lists the saved voice | Start the engine, press "Check again" under Settings → "Text to speech (TTS)" (or in the workflow card's details), and choose a voice again |
 | `tts_engine_query_failed`, `tts_engine_synthesis_failed` | The external speech engine rejected the text or could not make the voice | Restart the external engine and send the message again |
-| `tts_engine_url_invalid` | "Engine URL" is not a local `http://` address | Enter an address on your PC in the form `http://127.0.0.1:PORT`, with no path or query string |
+| `tts_engine_url_invalid` | "Engine URL" is not an allowed `http://` or `https://` address | Enter an `http://` address on your PC or LAN (such as `http://127.0.0.1:PORT`), or an `https://` address, with no query string |
 
 ### A message is skipped {#skipped}
 
@@ -66,7 +66,7 @@ The server that comes with ASTAROT (speech.cpp) runs both text to speech and spe
 | `vc_block_expired` | Conversion fell too far behind and stopped. | The same as `vc_capture_overrun` |
 | `vc_cpu_too_slow` | Your PC's CPU cannot convert the voice in time, so it did not start. | Use a GPU that can convert ([What you need](../features/voice-conversion#what-you-need)) |
 
-While conversion runs, "Inputs and outputs" shows the voice changer's round trip in ms. A large number means that each piece of your voice takes long to come back.
+For speech sent through the voice changer, open "Log" in the sidebar and select the message to see the conversion time in milliseconds.
 
 ## Hearing it on your own speakers {#monitor}
 

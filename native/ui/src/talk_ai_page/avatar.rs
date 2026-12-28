@@ -4,8 +4,10 @@ use astarot_platform::{
     DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest,
 };
 
-const FILE: &str = "talk_ai_avatar_model";
-const SWITCH: &str = "talk_ai_avatar_overlay";
+use crate::setting_rows::land;
+
+const FILE: &str = rows::AVATAR_MODEL;
+const SWITCH: &str = rows::AVATAR_OVERLAY;
 
 impl TalkAiPage {
     pub(super) fn avatar(
@@ -30,7 +32,7 @@ impl TalkAiPage {
                     }
                     Some(path) if astarot_core::controller::talk_ai::valid_avatar_model(path) => {
                         self.writes
-                            .send(link, FILE, &endpoint::set_data(FILE), Some(&json!(path)));
+                            .send(link, FILE, &endpoint::set_data(endpoint_name(FILE)), Some(&json!(path)));
                         None
                     }
                     _ => Some(model::INVALID),
@@ -48,7 +50,7 @@ impl TalkAiPage {
                 edit,
                 SwitchRow {
                     id: SWITCH,
-                    name: SWITCH,
+                    name: "talk_ai_avatar_overlay",
                     label: enable::LABEL,
                     description: Some(enable::DESC),
                     on: config.read(keys::TALK_AI_AVATAR_OVERLAY),
@@ -61,41 +63,43 @@ impl TalkAiPage {
                 .and_then(|v| v.to_str())
                 .map(str::to_owned)
                 .unwrap_or_else(|| model::NONE.to_string());
-            setting_row_with_focus(
-                ui,
-                theme,
-                &model::LABEL.to_string(),
-                Some(&model::DESC.to_string()),
-                |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().children(|ui| {
-                        ui.text(&file).w_fill();
-                        let disabled = edit.is_none()
-                            || !dialogs.is_available()
-                            || dialogs.is_pending(&key)
-                            || self.writes.is_pending(FILE);
-                        let choose = ui
-                            .button(model::CHOOSE.to_string())
-                            .outline()
-                            .disabled(disabled)
-                            .aria_description(&file)
-                            .response();
-                        if !disabled {
-                            page.tab_stop(&choose);
-                        }
-                        focused = choose.focused();
-                        if !disabled && choose.clicked() {
-                            let request = PickRequest::new(PickKind::File)
-                                .title(model::CHOOSE.to_string())
-                                .filter(FileFilter::new(model::LABEL.to_string(), &["vrm"]));
-                            if dialogs.request(key, request).is_err() {
-                                self.picker_error = Some(path_picker::FILE_PICKER_UNAVAILABLE);
+            let model_desc = model::DESC.to_string();
+            let button_desc = format!("{file} {model_desc}");
+            page.row(ui, FILE, 0.0, |ui, page| {
+                setting_row_with_focus(
+                    ui,
+                    theme,
+                    &model::LABEL.to_string(),
+                    Some(&model_desc),
+                    |ui| {
+                        let mut focused = false;
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(&file).w_fill();
+                            let disabled = edit.is_none()
+                                || !dialogs.is_available()
+                                || dialogs.is_pending(&key)
+                                || self.writes.is_pending(FILE);
+                            let choose = ui
+                                .button(model::CHOOSE.to_string())
+                                .outline()
+                                .disabled(disabled)
+                                .aria_description(&button_desc)
+                                .response();
+                            land(ui, page, FILE, &choose, disabled);
+                            focused = choose.focused();
+                            if !disabled && choose.clicked() {
+                                let request = PickRequest::new(PickKind::File)
+                                    .title(model::CHOOSE.to_string())
+                                    .filter(FileFilter::new(model::LABEL.to_string(), &["vrm"]));
+                                if dialogs.request(key, request).is_err() {
+                                    self.picker_error = Some(path_picker::FILE_PICKER_UNAVAILABLE);
+                                }
                             }
-                        }
-                    });
-                    focused
-                },
-            );
+                        });
+                        focused
+                    },
+                );
+            });
             if let Some(error) = self.picker_error {
                 status_readout(ui, theme, ReadoutTone::Failed, &error.to_string());
             }
@@ -106,7 +110,7 @@ impl TalkAiPage {
             });
             for (id, label, desc, value, options) in [
                 (
-                    "talk_ai_avatar_corner",
+                    rows::AVATAR_CORNER,
                     corner::LABEL,
                     corner::DESC,
                     config.read(keys::TALK_AI_AVATAR_CORNER),
@@ -116,7 +120,7 @@ impl TalkAiPage {
                     ],
                 ),
                 (
-                    "talk_ai_avatar_size",
+                    rows::AVATAR_SIZE,
                     size::LABEL,
                     size::DESC,
                     percent.to_string(),
@@ -144,7 +148,7 @@ impl TalkAiPage {
                         .map(Value::from)
                         .unwrap_or(Value::String(next));
                     self.writes
-                        .send(link, id, &endpoint::set_data(id), Some(&data));
+                        .send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&data));
                 }
             }
         });

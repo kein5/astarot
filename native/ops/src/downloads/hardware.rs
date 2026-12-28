@@ -81,6 +81,16 @@ struct ProbeState {
     error_code: Option<&'static str>,
 }
 
+impl ProbeState {
+    fn apply(&mut self, outcome: Result<Option<Vec<Device>>, &'static str>) {
+        *self = match outcome {
+            Ok(Some(devices)) => ProbeState { phase: "ready", devices, measured_at_ms: Some(now_ms()), error_code: None },
+            Ok(None) => return,
+            Err(code) => ProbeState { phase: "failed", devices: Vec::new(), measured_at_ms: self.measured_at_ms, error_code: Some(code) },
+        };
+    }
+}
+
 struct Shared {
     binary: BinarySource,
     timeout: Duration,
@@ -195,11 +205,7 @@ impl Shared {
         let outcome = self.probe();
         let mut state = self.state.lock().unwrap();
         if !self.closed.load(Ordering::SeqCst) {
-            *state = match outcome {
-                Ok(Some(devices)) => ProbeState { phase: "ready", devices, measured_at_ms: Some(now_ms()), error_code: None },
-                Ok(None) => return,
-                Err(code) => ProbeState { phase: "failed", devices: Vec::new(), measured_at_ms: state.measured_at_ms, error_code: Some(code) },
-            };
+            state.apply(outcome);
         }
     }
 
@@ -290,6 +296,24 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_before_the_probe_starts_leaves_the_previous_state_intact() {
+        let probe = HardwareProbe::new(Arc::new(|| Ok(PathBuf::new())), Duration::ZERO);
+        assert!(probe.close(Duration::ZERO));
+        let cancelled = probe.shared.probe();
+        assert_eq!(cancelled, Ok(None));
+
+        // The closed flag normally prevents run from applying this result at all.
+        // Exercise cancellation independently of that guard.
+        let rows = parse_devices(&devices()).unwrap();
+        let mut state = ProbeState { phase: "probing", devices: rows.clone(), measured_at_ms: Some(7), error_code: Some("hardware_timeout") };
+        state.apply(cancelled);
+        assert_eq!(state.phase, "probing");
+        assert_eq!(state.devices, rows);
+        assert_eq!(state.measured_at_ms, Some(7));
+        assert_eq!(state.error_code, Some("hardware_timeout"));
+    }
+
+    #[test]
     fn device_memory_preserves_zero_and_missing_without_summing_gpus() {
         let mut data = devices();
         data["devices"][1]["memory_free"] = json!(0);
@@ -331,5 +355,47 @@ mod tests {
         let copy = data["devices"][1].clone();
         data["devices"].as_array_mut().unwrap().push(copy);
         assert_eq!(parse_devices(&data), Err("hardware_invalid"));
+    }
+
+    #[test]
+    fn parse_devices_enforces_character_count_memory_limits_and_unknown_totals() {
+        for n in [0, MAX_DEVICES] {
+            let rows: Vec<_> = (0..n).map(|i| json!({"name": format!("D{i}"), "description": "d", "kind": "gpu"})).collect();
+            assert_eq!(parse_devices(&json!({"devices": rows})).unwrap().len(), n);
+        }
+        let mut data = devices();
+        data["devices"][1]["name"] = json!("猫".repeat(MAX_TEXT));
+        data["devices"][1]["memory_total"] = json!(MAX_MEMORY);
+        data["devices"][1]["memory_free"] = json!(MAX_MEMORY);
+        let rows = parse_devices(&data).unwrap();
+        assert_eq!(rows[1].memory_total, Some(MAX_MEMORY));
+        assert_eq!(rows[1].memory_free, Some(MAX_MEMORY));
+
+        data["devices"][1]["memory_total"] = json!(MAX_MEMORY + 1);
+        assert_eq!(parse_devices(&data), Err("hardware_invalid"));
+
+        // Zero total rejects non-zero free; null total drops non-zero free to (None, None).
+        let mut unknown = devices();
+        unknown["devices"][0]["memory_free"] = json!(1);
+        assert_eq!(parse_devices(&unknown), Err("hardware_invalid"));
+        unknown["devices"][0]["memory_total"] = json!(null);
+        let rows = parse_devices(&unknown).unwrap();
+        assert_eq!((rows[0].memory_total, rows[0].memory_free), (None, None));
+        unknown["devices"][0]["memory_total"] = json!(42);
+        unknown["devices"][0]["memory_free"] = json!(null);
+        let rows = parse_devices(&unknown).unwrap();
+        assert_eq!((rows[0].memory_total, rows[0].memory_free), (Some(42), None));
+    }
+
+    #[test]
+    fn refresh_clears_previous_error_state() {
+        let probe = HardwareProbe::new(Arc::new(|| Err("unused".into())), Duration::ZERO);
+        probe.shared.state.lock().unwrap().apply(Err("hardware_timeout"));
+        assert_eq!(probe.state().get("error_code").and_then(Json::as_str), Some("hardware_timeout"));
+
+        let state = probe.refresh_with(|_, _| thread::Builder::new().spawn(|| {})).unwrap();
+        assert_eq!(state.get("phase").and_then(Json::as_str), Some("probing"));
+        assert_eq!(state.get("error_code"), Some(&Json::Null));
+        assert_eq!(state.get("measured_at_ms"), Some(&Json::Null));
     }
 }

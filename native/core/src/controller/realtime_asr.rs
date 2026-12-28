@@ -10,7 +10,7 @@
 
 use super::audio_devices::Source;
 use super::credentials::{
-    REALTIME_ASR_SECRET, apply_speech_remote_key, has_saved_speech_secret, parse_speech_remote_key_value,
+    REALTIME_ASR_SECRET, apply_speech_remote_key, has_saved_speech_secret,
     read_speech_remote_key, speech_secret_status,
 };
 use super::messages::{MicLineCheck, REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
@@ -249,10 +249,14 @@ impl Drop for VadUser {
 
 mod caption_plan;
 mod permission;
+mod own_voice;
+pub use own_voice::VoiceEnrollment;
 pub use permission::CaptionPermission;
 use caption_plan::Resume;
 
 pub(crate) struct Realtime {
+    private: Mutex<Option<Arc<own_voice::Private>>>,
+    voice_edit: Mutex<()>,
     state: Mutex<State>,
     settings_lock: Mutex<()>,
     toggle: Mutex<Toggle>,
@@ -269,8 +273,11 @@ pub(crate) struct Realtime {
 
 impl Realtime {
     pub(crate) fn new(config: &crate::config::Config) -> Realtime {
+        own_voice::cleanup(config.environment());
         let settings = config.read(SETTINGS_KEY);
         Realtime {
+            private: Mutex::new(Some(Arc::default())),
+            voice_edit: Mutex::new(()),
             state: Mutex::new(State {
                 grant: permission::load(config.environment()),
                 manual_mic_start: false,
@@ -1039,6 +1046,7 @@ impl Core {
                 self.invalidate_locked(&mut state, source);
             }
         }
+        if let Some(private) = self.realtime().private.lock().unwrap().take() { private.stop(); }
         let mic = self.drain_realtime(Source::Mic);
         let speaker = self.drain_realtime(Source::Speaker);
         mic && speaker
@@ -1925,8 +1933,9 @@ impl Core {
     fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
         let Some(RealtimeStart { source, generation }) = start else { return refused(400, UiErrorCode::RealtimeStartInvalid.as_str()) };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
-        let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE.as_str());
+        let microphone = match self.microphone.recognition(source) {
+            Ok(ticket) => ticket,
+            Err(reason) => return Reply::conflict(reason.as_str()),
         };
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
@@ -2155,6 +2164,9 @@ impl Core {
             // Announce the replacement before reading any events from that connection.
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
         };
+        let verifier = (source == Source::Mic && !external && self.own_voice_on())
+            .then(|| bundled.as_ref().and_then(|choice| self.verifier(choice, &options.vocabulary)))
+            .flatten();
         let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
         if source == Source::Speaker {
             let weak = Arc::downgrade(self);
@@ -2164,6 +2176,9 @@ impl Core {
                     !state.closed && state.requested[i] && state.generation[i] == generation
                 })
             })));
+        }
+        if let Some(verifier) = verifier {
+            session = session.with_verification(verifier);
         }
         let session = match &speaker_app {
             Some(app) => session.with_speaker_app(app.clone()),
@@ -2312,6 +2327,18 @@ impl Core {
                 let arrival = core.as_ref().map(|core| {
                     core.admit_realtime(update, spec(source), spoken.as_deref(), session.uses_caption_child())
                 });
+                // Decide once, before either the VR log or delivery can use this final.
+                let protected = source == Source::Mic && core.as_ref().is_some_and(|core| core.own_voice_on());
+                let below_threshold = source == Source::Mic
+                    && !update.levels().is_empty()
+                    && core.as_ref().is_some_and(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
+                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
+                    });
+                let quiet = below_threshold && !protected;
+                let review = protected && own_voice::requires_review(below_threshold, || {
+                    !session.uses_caption_child() && session.verified(update.namespace(), update.item_id(), update.text())
+                });
                 // Both sinks must belong to the same admission. Take the lock only once.
                 let (caption, ticket) = plan.as_ref().map_or((None, None), |p| {
                     let runtime = p.lock().unwrap_or_else(|e| e.into_inner());
@@ -2326,7 +2353,7 @@ impl Core {
                         let outcome = payload["state"] == "outcome";
                         let shown = core.publish_caption(
                             source, generation, payload, current.clone(), admitted.clone(), &session,
-                            &CaptionView::from(&arrival.snapshot), caption.clone(),
+                            &CaptionView::from(&arrival.snapshot, !review), caption.clone(),
                         );
                         #[cfg(test)]
                         if outcome { core.received_by("settled"); }
@@ -2341,23 +2368,14 @@ impl Core {
                 // The voice settings when the final arrived (`snapshot_voice`): its speech is
                 // refused if they change before the translation is done.
                 let voice_snapshot = if source == Source::Mic { core.as_ref().and_then(|core| core.mic_voice_snapshot()) } else { None };
-                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
-                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
-                // shown and not sent. A final the server did not place has no levels to tell.
-                let quiet = source == Source::Mic
-                    && !update.levels().is_empty()
-                    && core.as_ref().is_some_and(|core| {
-                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
-                        astarot_transcription::realtime::session::sound_ms(update.levels(), threshold) < QUIET_SOUND_MS
-                    });
                 // While the user checks each line before it is sent (#1622), a microphone's final
                 // waits in the message box, from which it is sent as typed text: it is shown and
-                // not processed. Noise is not held, nor a line the word filter takes, which is
-                // filtered as before. Both are decided here, once, as the recorder's line is: the
+                // not processed. With voice verification even quiet lines go to review.
+                // The word filter still takes precedence. Both are decided here, once: the
                 // pipeline reads the filter again, and a line it no longer took would go out
                 // unchecked.
                 let check = if source == Source::Mic && !quiet {
-                    core.as_ref().and_then(|core| core.mic_line_check(update.text()))
+                    core.as_ref().and_then(|core| core.mic_line_check(update.text(), review))
                 } else {
                     None
                 };
@@ -2470,25 +2488,30 @@ impl Core {
             && self.output_route(spec(source).caption_route()).on)
     }
 
+    /// The bundled CED-Tiny sound-event classifier inside `_internal` (#386).
+    pub const SOUND_EVENTS_MODEL: &str = "build/ced-tiny/model.onnx";
+
     pub(super) fn sound_observer(self: &Arc<Self>, current: super::messages::Guard) -> astarot_transcription::sound_events::Observer {
         use astarot_i18n::keys::config_page::experimental_features::items::sound_events as labels;
         use astarot_transcription::sound_events::{Observer, Sound};
 
         let weak = Arc::downgrade(self);
         let enabled = weak.clone();
-        Observer {
-            enabled: Arc::new(move || enabled.upgrade().is_some_and(|core| core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events"))),
-            show: Arc::new(move |sound| {
+        let capture = weak.clone();
+        let model_path = crate::resources::locate(&self.config().environment().app_dir, Self::SOUND_EVENTS_MODEL);
+        Observer::with_model(
+            Arc::new(move || enabled.upgrade().is_some_and(|core| core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events"))),
+            Arc::new(move || capture.upgrade().map(|core| core.transcription().sound_epoch(core.delivery_epoch())).unwrap_or_default()),
+            Arc::new(move |sound, heard_in| {
                 let Some(core) = weak.upgrade() else { return };
                 if !core.captions_take(spec(Source::Speaker).source()) {
                     return;
                 }
-                let epoch = core.transcription().publication_guard(Source::Speaker);
-                let delivery = core.delivery_epoch();
                 let (weak, current) = (weak.clone(), current.clone());
                 core.draw_after_captions(Box::new(move || {
                     let Some(core) = weak.upgrade() else { return };
-                    let valid = || !core.shutdown_requested() && epoch() && current() && core.delivery_epoch() == delivery
+                    let valid = || !core.shutdown_requested() && current()
+                        && core.transcription().sound_epoch(core.delivery_epoch()) == heard_in
                         && core.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events")
                         && core.captions_take(spec(Source::Speaker).source());
                     if !valid() {
@@ -2496,8 +2519,10 @@ impl Core {
                     }
                     let key = match sound {
                         Sound::Applause => labels::APPLAUSE,
+                        Sound::Laughter => labels::LAUGHTER,
                         Sound::Knock => labels::KNOCK,
                         Sound::Chime => labels::CHIME,
+                        Sound::Music => labels::MUSIC,
                     };
                     let text = key.text_for(&core.config().read(keys::UI_LANGUAGE));
                     // A cue is never an utterance. Keep it out of translation, chat, TTS and the conversation log.
@@ -2511,7 +2536,8 @@ impl Core {
                     }
                 }));
             }),
-        }
+            model_path,
+        )
     }
 
     /// `publish` of `_startRealtime`: a caption row to the UI and the VR large log, drawn with
@@ -2575,7 +2601,7 @@ impl Core {
         }
         // Cleanup cannot remove partials received after it was queued. Keep
         // those updates on the desktop only while the subtitle route is off.
-        if self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
+        if snapshot.allow_overlay && self.config().read(keys::OVERLAY_LARGE_LOG) && self.caption_allowed(source, &state, snapshot) {
             let namespace = if payload["streaming"] == true { format!("preview-{connection}") } else { connection.clone() };
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
@@ -2684,68 +2710,66 @@ impl Core {
     /// Optional Bearer key for an external realtime ASR server (ADR-013, ADR-030).
     /// Accepts a string (set), `null` / blank string (delete), or paired `{"url", "auth_key"}`
     /// to change URL and key together without hitting `CREDENTIAL_REENTRY_REQUIRED`.
-    fn set_realtime_auth_key(self: &Arc<Self>, data: &Value) -> Reply {
-        if let Some(object) = data.as_object() {
-            if object.len() != 2 || !object.contains_key("url") || !object.contains_key("auth_key") {
-                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
-            }
-            let Some(raw_url) = object["url"].as_str() else {
-                return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
-            };
-            let Some(normalized) = speechcpp::local_url(raw_url) else {
-                return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
-            };
-            let Ok(key) = parse_speech_remote_key_value(&object["auth_key"]) else {
-                return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
-            };
-            let vad = self.vad_available();
-            let (configured, stored) = {
-                let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
-                let _cred = self.credential_lock.lock().unwrap();
-                let mut settings = self.realtime().state().settings.clone();
-                settings.base_url = normalized.clone();
-                if !self.expire_caption_permission(&settings) {
-                    return refused(409, UiErrorCode::RealtimeSettingsInvalid.as_str());
-                }
-                {
-                    let mut state = self.realtime().state();
-                    for source in [Source::Mic, Source::Speaker] {
-                        self.invalidate_locked(&mut state, source);
+    fn set_realtime_auth_key(
+        self: &Arc<Self>,
+        request: Result<crate::protocol::input::connections::SpeechRemoteAuthKey, crate::protocol::input::connections::SpeechRemoteAuthKeyError>,
+    ) -> Reply {
+        use crate::protocol::input::connections::{SpeechRemoteAuthKey, SpeechRemoteAuthKeyError};
+        match request {
+            Ok(SpeechRemoteAuthKey::UrlAndKey { url: raw_url, key }) => {
+                let Some(normalized) = speechcpp::local_url(&raw_url) else {
+                    return refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str());
+                };
+                let vad = self.vad_available();
+                let (configured, stored) = {
+                    let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let _cred = self.credential_lock.lock().unwrap();
+                    let mut settings = self.realtime().state().settings.clone();
+                    settings.base_url = normalized.clone();
+                    if !self.expire_caption_permission(&settings) {
+                        return refused(409, UiErrorCode::RealtimeSettingsInvalid.as_str());
                     }
-                    state.settings = settings.clone();
-                }
-                let _ = self.config().write(SETTINGS_KEY, settings);
-                apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref())
-            };
-            self.vad_available_since(vad);
-            for source in [Source::Mic, Source::Speaker] {
-                self.publish_realtime_toggle(source, None);
-            }
-            return ok(json!({ "url": normalized, "configured": configured, "stored": stored }));
-        }
-        let Ok(key) = parse_speech_remote_key_value(data) else {
-            return refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str());
-        };
-        let (configured, stored) = {
-            let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let _cred = self.credential_lock.lock().unwrap();
-            let (configured, stored) = apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref());
-            let mut state = self.realtime().state();
-            if !state.settings.bundled() {
+                    {
+                        let mut state = self.realtime().state();
+                        for source in [Source::Mic, Source::Speaker] {
+                            self.invalidate_locked(&mut state, source);
+                        }
+                        state.settings = settings.clone();
+                    }
+                    let _ = self.config().write(SETTINGS_KEY, settings);
+                    apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref())
+                };
+                self.vad_available_since(vad);
                 for source in [Source::Mic, Source::Speaker] {
-                    self.invalidate_locked(&mut state, source);
+                    self.publish_realtime_toggle(source, None);
                 }
+                ok(json!({ "url": normalized, "configured": configured, "stored": stored }))
             }
-            (configured, stored)
-        };
-        for source in [Source::Mic, Source::Speaker] {
-            self.publish_realtime_toggle(source, None);
+            Ok(SpeechRemoteAuthKey::KeyOnly(key)) => {
+                let (configured, stored) = {
+                    let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let _cred = self.credential_lock.lock().unwrap();
+                    let (configured, stored) = apply_speech_remote_key(self.config(), REALTIME_ASR_SECRET, key.as_deref());
+                    let mut state = self.realtime().state();
+                    if !state.settings.bundled() {
+                        for source in [Source::Mic, Source::Speaker] {
+                            self.invalidate_locked(&mut state, source);
+                        }
+                    }
+                    (configured, stored)
+                };
+                for source in [Source::Mic, Source::Speaker] {
+                    self.publish_realtime_toggle(source, None);
+                }
+                ok(json!({ "configured": configured, "stored": stored }))
+            }
+            Err(SpeechRemoteAuthKeyError::NonStringUrl) => refused(400, UiErrorCode::RealtimeBaseUrlInvalid.as_str()),
+            Err(SpeechRemoteAuthKeyError::InvalidShapeOrKey) => refused(400, UiErrorCode::ValidationConfigValueInvalid.as_str()),
         }
-        ok(json!({ "configured": configured, "stored": stored }))
     }
 
     fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
-        self.set_realtime_auth_key(&Value::Null)
+        self.set_realtime_auth_key(Ok(crate::protocol::input::connections::SpeechRemoteAuthKey::KeyOnly(None)))
     }
 
     /// The end of a bundled ASR server (`_speechServerEnded` for "asr", and for Listening's own,
@@ -2858,7 +2882,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/realtime_asr_settings", OPEN, |core, _| core.get_realtime_settings());
     b.command("/set/data/realtime_asr_settings", OPEN, |core, settings| core.set_realtime_settings(settings));
     b.with("/get/data/realtime_asr_auth_key", OPEN, |core, _| speech_secret_status(core.config(), REALTIME_ASR_SECRET));
-    b.with("/set/data/realtime_asr_auth_key", OPEN, |core, data| core.set_realtime_auth_key(data));
+    b.command("/set/data/realtime_asr_auth_key", OPEN, |core, request| core.set_realtime_auth_key(request));
     b.with("/delete/data/realtime_asr_auth_key", OPEN, |core, _| core.delete_realtime_auth_key());
     b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
     b.with("/get/data/selectable_speaker_app_options", OPEN, |core, _| core.selectable_speaker_app_options());
@@ -2877,6 +2901,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 /// message plan, translation engine, voice settings or chatbox order.
 #[derive(Clone)]
 struct CaptionView {
+    allow_overlay: bool,
     delivery_epoch: u64,
     partial_log_epoch: Option<u64>,
     source_language: Option<String>,
@@ -2895,6 +2920,8 @@ impl CaptionView {
         let config = core.config();
         let on = spec.caption_route().is_none_or(|route| inputs.routes.get(route).on) && config.read(keys::OVERLAY_LARGE_LOG);
         Self {
+            // Previews have no speaker evidence. Keep them on the desktop.
+            allow_overlay: source != Source::Mic || !core.own_voice_on(),
             delivery_epoch: inputs.epoch,
             partial_log_epoch: on.then_some(epoch),
             source_language: language.or_else(|| from.first().map(|first| first.language.clone())),
@@ -2904,8 +2931,9 @@ impl CaptionView {
         }
     }
 
-    fn from(snapshot: &Snapshot) -> Self {
+    fn from(snapshot: &Snapshot, allow_overlay: bool) -> Self {
         Self {
+            allow_overlay,
             delivery_epoch: snapshot.delivery_epoch,
             partial_log_epoch: snapshot.partial_log_epoch,
             source_language: snapshot.source_language.clone(),
@@ -3021,27 +3049,41 @@ mod tests {
         ui.ready();
         let core = ui.backend.core();
         let observer = core.sound_observer(Arc::new(|| true));
-        let send = |observer: &astarot_transcription::sound_events::Observer| {
-            (observer.show)(Sound::Knock);
+        let send = |observer: &astarot_transcription::sound_events::Observer, sound: Sound| {
+            (observer.show)(sound, (observer.epoch)());
             let queued = core.overlay_captions_queued();
             eventually("sound cue processed", || core.overlay_captions_drawn(queued));
         };
         let cues = || ui.on(0, "/run/sound_event");
         assert!(!(observer.enabled)());
-        send(&observer);
+        send(&observer, Sound::Knock);
         ui.ok("/set/data/experimental_features", Some(json!({"sound_events": true})));
         assert!((observer.enabled)());
         ui.ok("/set/data/route_switches", Some(json!({"speaker_caption":{"on":false}})));
-        send(&observer);
+        send(&observer, Sound::Knock);
         ui.ok("/set/data/route_switches", Some(json!({"speaker_caption":{"on":true}})));
-        send(&core.sound_observer(Arc::new(|| false)));
+        send(&core.sound_observer(Arc::new(|| false)), Sound::Knock);
         assert!(cues().is_empty());
         core.config().set("UI_LANGUAGE", json!("ja")).unwrap();
-        send(&observer);
-        assert_eq!(ui.wait_endpoint(0, "/run/sound_event")["result"]["text"], "[ノック]");
+        send(&observer, Sound::Knock);
+        send(&observer, Sound::Laughter);
+        send(&observer, Sound::Music);
+        let texts: Vec<_> = cues().into_iter().map(|e| e["result"]["text"].as_str().unwrap_or("").to_owned()).collect();
+        assert_eq!(texts, ["[ノック]", "[笑い声]", "[音楽]"]);
+        let old = (observer.epoch)();
         ui.ok("/set/data/experimental_features", Some(json!({"sound_events": false})));
-        send(&observer);
-        assert_eq!(cues().len(), 1);
+        ui.ok("/set/data/experimental_features", Some(json!({"sound_events": true})));
+        assert_ne!(old, (observer.epoch)());
+        (observer.show)(Sound::Knock, old);
+        let old = (observer.epoch)();
+        core.transcription().revoke(Source::Speaker);
+        (observer.show)(Sound::Knock, old);
+        let queued = core.overlay_captions_queued();
+        eventually("stale cues processed", || core.overlay_captions_drawn(queued));
+        assert_eq!(cues().len(), 3);
+        ui.ok("/set/data/experimental_features", Some(json!({"sound_events": false})));
+        send(&observer, Sound::Knock);
+        assert_eq!(cues().len(), 3);
         assert!(ui.on(0, "/run/transcription_receive_speaker_message").is_empty());
         ui.stop();
     }
@@ -3430,7 +3472,7 @@ mod tests {
         let expires = astarot_transcription::realtime::delivery::monotonic_ns(deadline);
         for state in ["partial", "final", "translated"] {
             let payload = json!({ "state": state, "expires_ns": expires, "text": "hello" });
-            let message = caption_message(Source::Speaker, &payload, &CaptionView::from(&snapshot), true);
+            let message = caption_message(Source::Speaker, &payload, &CaptionView::from(&snapshot, true), true);
             assert_eq!(message.redraw_until, (state == "partial").then_some(deadline));
         }
     }
@@ -3445,20 +3487,20 @@ mod tests {
             "translations": [{ "message": "Hello", "transliteration": [] }, { "message": "Hallo", "transliteration": [] }],
             "speakers": [],
         });
-        let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false)), true);
+        let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false), true), true);
         assert_eq!(mic.target_languages, ["English", "German"]);
         assert_eq!((mic.source_language.as_deref(), mic.only_translated, mic.received), (Some("Japanese"), false, false));
         assert_eq!(mic.translations, ["Hello", "Hallo"]);
 
         // The speaker's destinations are the own languages; "only the translations" is the one
         // the utterance arrived with.
-        let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true)), true);
+        let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true), true), true);
         assert_eq!(speaker.target_languages, ["Japanese", "French"]);
         assert!(speaker.only_translated && speaker.received);
 
         // A final shown before its translation has the recognised text only.
         let final_ = json!({ "state": "final", "text": "こんにちは", "translations": [] });
-        let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false)), true);
+        let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false), true), true);
         assert_eq!((shown.message.as_str(), shown.translations.len()), ("こんにちは", 0));
     }
 

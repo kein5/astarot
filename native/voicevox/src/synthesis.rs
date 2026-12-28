@@ -57,14 +57,14 @@ pub fn wav_pcm(wav: &[u8]) -> Result<&[u8], &'static str> {
     while position + 8 <= wav.len() {
         let size = u32::from_le_bytes(wav[position + 4..position + 8].try_into().expect("four bytes")) as usize;
         let body = position + 8;
-        let chunk = wav.get(body..body.saturating_add(size).min(wav.len())).ok_or(FAILED)?;
+        let chunk = wav.get(body..body.checked_add(size).ok_or(FAILED)?).ok_or(FAILED)?;
         match &wav[position..position + 4] {
             b"fmt " => {
                 let word = |at: usize| chunk.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
                 let rate = chunk.get(4..8).map(|b| u32::from_le_bytes(b.try_into().expect("four bytes")));
                 format_ok = word(0) == Some(1) && word(2) == Some(1) && rate == Some(RATE) && word(14) == Some(16);
             }
-            b"data" if format_ok => return Ok(&chunk[..chunk.len() / 2 * 2]),
+            b"data" if format_ok && !chunk.is_empty() && chunk.len().is_multiple_of(2) => return Ok(chunk),
             b"data" => return Err(FAILED),
             _ => {}
         }
@@ -452,6 +452,12 @@ mod tests {
 
     #[test]
     fn only_a_24_khz_mono_wav_is_read() {
+        let complete = wav(&[1, 0, 2, 0]);
+        for missing in 1..=4 {
+            assert_eq!(wav_pcm(&complete[..complete.len() - missing]), Err(codes::SYNTHESIS_FAILED));
+        }
+        assert!(wav_pcm(&wav(&[])).is_err());
+        assert!(wav_pcm(&wav(&[1, 0, 2])).is_err());
         assert_eq!(wav_pcm(&wav(&[1, 0, 2, 0])).unwrap(), &[1, 0, 2, 0]);
         let mut stereo = wav(&[1, 0, 2, 0]);
         stereo[22] = 2;
@@ -465,7 +471,7 @@ mod tests {
 
     #[test]
     fn the_measurement_renders_parts_only_and_stops_after_two_seconds_of_audio() {
-        // 28 frames give 112 bytes (56 samples) here, so two seconds need 857 parts; give the
+        // 28 frames give 112 bytes (56 samples) here, so two seconds need 858 parts; give the
         // text fewer frames and count what it rendered.
         let synth = Fake::new(100);
         let now = Cell::new(Duration::ZERO);
@@ -492,5 +498,283 @@ mod tests {
         let mut failing = Fake::new(100);
         failing.fail = Some(("features", codes::STYLE_MISSING));
         assert_eq!(measure(&failing, 3, &clock).unwrap_err(), codes::STYLE_MISSING);
+    }
+
+    #[test]
+    fn wav_pcm_checks_format_tag_bit_depth_and_chunk_order() {
+        let mut float_fmt = wav(&[1, 0, 2, 0]);
+        float_fmt[20..22].copy_from_slice(&3u16.to_le_bytes());
+        assert_eq!(wav_pcm(&float_fmt), Err(codes::SYNTHESIS_FAILED));
+
+        let mut bit24 = wav(&[1, 0, 2, 0]);
+        bit24[34..36].copy_from_slice(&24u16.to_le_bytes());
+        assert_eq!(wav_pcm(&bit24), Err(codes::SYNTHESIS_FAILED));
+
+        let mut data_before_fmt = b"RIFF\0\0\0\0WAVEdata".to_vec();
+        data_before_fmt.extend(4u32.to_le_bytes());
+        data_before_fmt.extend([1, 0, 2, 0]);
+        data_before_fmt.extend(&wav(&[])[12..36]);
+        assert_eq!(wav_pcm(&data_before_fmt), Err(codes::SYNTHESIS_FAILED));
+
+        let mut second_fmt_bad = wav(&[1, 0, 2, 0])[..36].to_vec();
+        second_fmt_bad.extend(b"fmt ");
+        second_fmt_bad.extend(16u32.to_le_bytes());
+        second_fmt_bad.extend(1u16.to_le_bytes());
+        second_fmt_bad.extend(2u16.to_le_bytes());
+        second_fmt_bad.extend(RATE.to_le_bytes());
+        second_fmt_bad.extend((RATE * 4).to_le_bytes());
+        second_fmt_bad.extend(4u16.to_le_bytes());
+        second_fmt_bad.extend(16u16.to_le_bytes());
+        second_fmt_bad.extend(b"data");
+        second_fmt_bad.extend(4u32.to_le_bytes());
+        second_fmt_bad.extend([1, 0, 2, 0]);
+        assert_eq!(wav_pcm(&second_fmt_bad), Err(codes::SYNTHESIS_FAILED));
+    }
+
+    #[test]
+    fn measure_stops_at_exact_two_seconds_and_truncates_non_negative_elapsed_ms() {
+        struct ExactTwoSeconds {
+            renders: Cell<usize>,
+        }
+        impl Synthesizer for ExactTwoSeconds {
+            type Features = usize;
+            fn audio_query(&self, _text: &str, _style: u32) -> Result<String, &'static str> {
+                Ok("{}".into())
+            }
+            fn features(&self, _query: &str, _style: u32) -> Result<usize, &'static str> {
+                Ok(PART_FRAMES * 3)
+            }
+            fn frames(&self, features: &usize) -> usize {
+                *features
+            }
+            fn render(&self, _features: &usize, start: usize, end: usize) -> Result<Vec<u8>, &'static str> {
+                self.renders.set(self.renders.get() + 1);
+                if start == 0 && end == PART_FRAMES {
+                    Ok(vec![0; (MEASURE_AUDIO_MS as usize * RATE as usize / 1000) * 2])
+                } else {
+                    Ok(vec![0; 4])
+                }
+            }
+            fn whole(&self, _query: &str, _style: u32) -> Result<Vec<u8>, &'static str> {
+                unreachable!()
+            }
+        }
+
+        let synth = ExactTwoSeconds { renders: Cell::new(0) };
+        let times = [Duration::from_micros(5_000), Duration::from_micros(6_900), Duration::from_micros(3_000)];
+        let step = Cell::new(0);
+        let clock = || {
+            let i = step.get();
+            step.set(i + 1);
+            times[i]
+        };
+        let (audio_ms, elapsed_ms, first_part_ms) = measure(&synth, 3, &clock).unwrap();
+        assert_eq!(audio_ms, MEASURE_AUDIO_MS);
+        assert_eq!(synth.renders.get(), 2, "one warm-up render and one exact two-second render");
+        assert_eq!(first_part_ms, 1, "1900 us truncates to 1 ms");
+        assert_eq!(elapsed_ms, 0, "clock going backward saturates to 0");
+    }
+
+    #[test]
+    fn inbox_tracks_highest_cancel_and_preserves_id_zero_and_order() {
+        let synth = Fake::new(10);
+        // Without any cancel, id 0 runs normally; duplicate ids keep FIFO order on pipe close.
+        assert_eq!(run(&synth, Synthesis::Parts, vec![speak(0, "あ"), speak(0, "い")]), ["audio 0 40", "end 0", "audio 0 40", "end 0"]);
+
+        // Cancel high-water mark increases on larger through and never shrinks on smaller through.
+        let synth = Fake::new(10);
+        assert_eq!(run(&synth, Synthesis::Parts, vec![Request::Cancel { through: 5 }, Request::Cancel { through: 2 }, speak(4, "あ"), speak(6, "い")]), ["end 4 cancelled", "audio 6 40", "end 6"]);
+        let synth = Fake::new(10);
+        assert_eq!(run(&synth, Synthesis::Parts, vec![Request::Cancel { through: 2 }, Request::Cancel { through: 5 }, speak(4, "あ")]), ["end 4 cancelled"]);
+    }
+
+    #[test]
+    fn in_parts_renders_trailing_single_frame_and_preserves_partial_audio_on_mid_failure() {
+        assert_eq!(run(&Fake::new(0), Synthesis::Parts, vec![speak(1, "あ")]), ["end 1"]);
+        assert_eq!(run(&Fake::new(28), Synthesis::Parts, vec![speak(1, "あ")]), ["audio 1 112", "end 1"]);
+        assert_eq!(run(&Fake::new(29), Synthesis::Parts, vec![speak(1, "あ")]), ["audio 1 112", "audio 1 4", "end 1"]);
+
+        struct FailSecondPart<'a> {
+            on_second: Box<dyn Fn() + 'a>,
+        }
+        impl Synthesizer for FailSecondPart<'_> {
+            type Features = usize;
+            fn audio_query(&self, _text: &str, _style: u32) -> Result<String, &'static str> {
+                Ok("{}".into())
+            }
+            fn features(&self, _query: &str, _style: u32) -> Result<usize, &'static str> {
+                Ok(56)
+            }
+            fn frames(&self, features: &usize) -> usize {
+                *features
+            }
+            fn render(&self, _features: &usize, start: usize, end: usize) -> Result<Vec<u8>, &'static str> {
+                if start == 0 {
+                    Ok(vec![1; (end - start) * 4])
+                } else {
+                    (self.on_second)();
+                    Err(codes::SYNTHESIS_FAILED)
+                }
+            }
+            fn whole(&self, _query: &str, _style: u32) -> Result<Vec<u8>, &'static str> {
+                unreachable!()
+            }
+        }
+
+        let (sender, receiver) = channel();
+        let cancel_sender = Cell::new(Some(sender.clone()));
+        let synth = FailSecondPart {
+            on_second: Box::new(move || {
+                if let Some(tx) = cancel_sender.take() {
+                    tx.send(Request::Cancel { through: 1 }).unwrap();
+                }
+            }),
+        };
+        sender.send(speak(1, "あ")).unwrap();
+        drop(sender);
+        let mut out = Vec::new();
+        serve(&synth, Synthesis::Parts, &receiver, &mut out).unwrap();
+        assert_eq!(events(&out), ["audio 1 112", "error 1 voicevox_synthesis_failed"]);
+    }
+
+    struct FailAfterBytes {
+        limit: usize,
+        written: Vec<u8>,
+    }
+
+    impl Write for FailAfterBytes {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.written.len() + buf.len() > self.limit {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"));
+            }
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_audio_splits_at_max_pcm_bytes_and_propagates_write_errors() {
+        let mut empty_out = Vec::new();
+        write_audio(&mut empty_out, 1, &[]).unwrap();
+        assert!(empty_out.is_empty());
+
+        for (size, expected) in [
+            (MAX_PCM_BYTES - 2, vec![format!("audio 1 {}", MAX_PCM_BYTES - 2)]),
+            (MAX_PCM_BYTES, vec![format!("audio 1 {MAX_PCM_BYTES}")]),
+            (MAX_PCM_BYTES + 2, vec![format!("audio 1 {MAX_PCM_BYTES}"), "audio 1 2".into()]),
+            (MAX_PCM_BYTES * 2, vec![format!("audio 1 {MAX_PCM_BYTES}"), format!("audio 1 {MAX_PCM_BYTES}")]),
+        ] {
+            let mut out = Vec::new();
+            write_audio(&mut out, 1, &vec![0u8; size]).unwrap();
+            assert_eq!(events(&out), expected, "size {size}");
+        }
+
+        let mut single_packet = Vec::new();
+        write_audio(&mut single_packet, 1, &vec![0u8; MAX_PCM_BYTES]).unwrap();
+        let mut writer = FailAfterBytes { limit: single_packet.len(), written: Vec::new() };
+        let err = write_audio(&mut writer, 1, &vec![0u8; MAX_PCM_BYTES + 2]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(events(&writer.written), [format!("audio 1 {MAX_PCM_BYTES}")]);
+    }
+
+    #[test]
+    fn whole_checks_cancel_around_synthesis_prioritizes_wav_error_and_propagates_write_error() {
+        struct WholeControl<'a> {
+            on_query: Box<dyn Fn() + 'a>,
+            on_whole: Box<dyn Fn() -> Result<Vec<u8>, &'static str> + 'a>,
+            whole_called: Cell<bool>,
+        }
+        impl Synthesizer for WholeControl<'_> {
+            type Features = ();
+            fn audio_query(&self, _text: &str, _style: u32) -> Result<String, &'static str> {
+                (self.on_query)();
+                Ok("{}".into())
+            }
+            fn features(&self, _query: &str, _style: u32) -> Result<(), &'static str> {
+                unreachable!()
+            }
+            fn frames(&self, _features: &()) -> usize {
+                unreachable!()
+            }
+            fn render(&self, _features: &(), _start: usize, _end: usize) -> Result<Vec<u8>, &'static str> {
+                unreachable!()
+            }
+            fn whole(&self, _query: &str, _style: u32) -> Result<Vec<u8>, &'static str> {
+                self.whole_called.set(true);
+                (self.on_whole)()
+            }
+        }
+
+        // Cancel during audio_query skips whole().
+        let (sender, receiver) = channel();
+        let cancel_tx = Cell::new(Some(sender.clone()));
+        let synth = WholeControl {
+            on_query: Box::new(move || {
+                if let Some(tx) = cancel_tx.take() {
+                    tx.send(Request::Cancel { through: 1 }).unwrap();
+                }
+            }),
+            on_whole: Box::new(|| Ok(wav(&[1, 0, 2, 0]))),
+            whole_called: Cell::new(false),
+        };
+        sender.send(speak(1, "あ")).unwrap();
+        drop(sender);
+        let mut out = Vec::new();
+        serve(&synth, Synthesis::Whole, &receiver, &mut out).unwrap();
+        assert_eq!(events(&out), ["end 1 cancelled"]);
+        assert!(!synth.whole_called.get());
+
+        // Cancel during whole() drops audio on valid WAV.
+        let (sender, receiver) = channel();
+        let cancel_tx = Cell::new(Some(sender.clone()));
+        let synth = WholeControl {
+            on_query: Box::new(|| {}),
+            on_whole: Box::new(move || {
+                if let Some(tx) = cancel_tx.take() {
+                    tx.send(Request::Cancel { through: 1 }).unwrap();
+                }
+                Ok(wav(&[1, 0, 2, 0]))
+            }),
+            whole_called: Cell::new(false),
+        };
+        sender.send(speak(1, "あ")).unwrap();
+        drop(sender);
+        let mut out = Vec::new();
+        serve(&synth, Synthesis::Whole, &receiver, &mut out).unwrap();
+        assert_eq!(events(&out), ["end 1 cancelled"]);
+        assert!(synth.whole_called.get());
+
+        // Invalid WAV returned while cancelled still reports wav_pcm error.
+        let (sender, receiver) = channel();
+        let cancel_tx = Cell::new(Some(sender.clone()));
+        let synth = WholeControl {
+            on_query: Box::new(|| {}),
+            on_whole: Box::new(move || {
+                if let Some(tx) = cancel_tx.take() {
+                    tx.send(Request::Cancel { through: 1 }).unwrap();
+                }
+                Ok(b"not a wav".to_vec())
+            }),
+            whole_called: Cell::new(false),
+        };
+        sender.send(speak(1, "あ")).unwrap();
+        drop(sender);
+        let mut out = Vec::new();
+        serve(&synth, Synthesis::Whole, &receiver, &mut out).unwrap();
+        assert_eq!(events(&out), ["error 1 voicevox_synthesis_failed"]);
+
+        // Write failure in whole() propagates immediately instead of returning Done.
+        let (_sender, receiver) = channel();
+        let mut inbox = Inbox { requests: &receiver, pending: VecDeque::new(), cancelled: None, quitting: false };
+        let req = Speak { id: 1, style: 3, text: "あ".into(), scales: Scales::default() };
+        let mut failing_out = FailAfterBytes { limit: 0, written: Vec::new() };
+        let Err(err) = whole(&Fake::new(10), &req, &mut inbox, &mut failing_out) else {
+            panic!("expected write error");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 }

@@ -279,7 +279,7 @@ fn capture_waiting(source: Source, opened_for: Option<Duration>) -> bool {
 }
 
 struct Ingress {
-    frames: VecDeque<(Vec<i16>, Instant)>,
+    frames: VecDeque<(Vec<i16>, Instant, crate::sound_events::Epoch)>,
     samples: usize,
     reason: Option<&'static str>,
 }
@@ -359,6 +359,7 @@ impl std::fmt::Debug for AuthKey {
 /// A single-use session. Clone it to share.
 #[derive(Clone)]
 pub struct Session {
+    verification: Option<Arc<dyn Verification>>,
     sounds: Option<crate::sound_events::Observer>,
     preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
@@ -485,7 +486,21 @@ pub(crate) fn open_socket_with_auth(
     Some(socket)
 }
 
+mod verification;
+pub use verification::Verification;
+
 impl Session {
+    pub fn with_verification(mut self, verifier: Arc<dyn Verification>) -> Self {
+        if self.inner.source == Source::Mic && self.inner.options.diarizes {
+            self.verification = Some(verifier);
+        }
+        self
+    }
+
+    pub fn verified(&self, namespace: &str, item: &str, text: &str) -> bool {
+        self.verification.as_ref().is_some_and(|v| v.matches(namespace, item, text))
+    }
+
     pub fn new(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>) -> Session {
         Self::with_boundary(source, options, endpoint, platform, Arc::default(), |_| {})
     }
@@ -494,6 +509,7 @@ impl Session {
     /// Odd values send silence. A new capture also starts with an empty frame builder.
     pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
+            verification: None,
             sounds: None,
             preview: None,
             caption_worker: None,
@@ -767,7 +783,8 @@ impl Session {
             return false;
         }
         ingress.samples += frame.len();
-        ingress.frames.push_back((frame, heard));
+        let epoch = self.sounds.as_ref().map(|o| (o.epoch)()).unwrap_or_default();
+        ingress.frames.push_back((frame, heard, epoch));
         true
     }
 
@@ -824,7 +841,7 @@ impl Session {
             return Err(Failure::Failed(code, None));
         }
         let request = speechcpp::request_options(&options.model.options, &options.vocabulary);
-        Ok((request, options.diarizes && self.inner.source == Source::Speaker))
+        Ok((request, options.diarizes && (self.inner.source == Source::Speaker || self.verification.is_some())))
     }
 
     fn settings(&self, options: &serde_json::Map<String, Value>, diarization: bool) -> Value {
@@ -1069,6 +1086,8 @@ impl Session {
             let mut resampler = Resampler::new(48000, RATE);
             let mut pending_since: HashMap<String, Instant> = HashMap::new();
             let mut sent = Sent::default();
+            let mut window = self.verification.as_ref().map(|_| verification::Window::default());
+            let namespace = events.namespace.clone();
             // Where the server placed each utterance in the audio (`audio_start_ms`, then
             // `audio_end_ms`), for its final's levels (#1516). At most 16, the newest kept.
             let mut placed: VecDeque<(String, f64, Option<f64>)> = VecDeque::new();
@@ -1081,7 +1100,7 @@ impl Session {
                     return Ok(());
                 }
                 // Audio first: it must not wait behind the server's events.
-                let frames: Vec<(Vec<i16>, Instant)> = {
+                let frames: Vec<_> = {
                     let mut ingress = self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reason) = ingress.reason {
                         if reason == "stopped" {
@@ -1093,7 +1112,7 @@ impl Session {
                     ingress.samples = 0;
                     ingress.frames.drain(..).collect()
                 };
-                if let Some((_, heard)) = frames.last() {
+                if let Some((_, heard, _)) = frames.last() {
                     last_audio = Some(*heard);
                 } else if self.inner.source == Source::Mic {
                     // A microphone that stopped delivering went away or changed; one that never
@@ -1104,12 +1123,12 @@ impl Session {
                         _ => {}
                     }
                 }
-                for (frame, heard) in frames {
+                for (frame, heard, epoch) in frames {
                     if heard.elapsed() > self.inner.options.limits.audio_age {
                         return Err(Failure::late("stale_capture"));
                     }
                     if let Some(observer) = &self.sounds {
-                        sounds.feed(observer, &frame, 48000, 1);
+                        sounds.feed_in(observer, epoch, &frame, 48000, 1);
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
@@ -1126,6 +1145,7 @@ impl Session {
                             gated(block)
                         };
                         self.heard(sent.push(&block, heard));
+                        if let Some(w) = &mut window { w.append(&block); }
                         let bytes = pcm::bytes(&block);
                         socket.audio(&bytes).map_err(|_| Failure::session("send_failed"))?;
                         if let Some(relay) = &relay && self.preview_active() {
@@ -1146,7 +1166,16 @@ impl Session {
                     continue;
                 }
                 let updates = events
-                    .accept_with(&event, |event| place(&mut placed, event))
+                    .accept_with(&event, |event| {
+                        place(&mut placed, event);
+                        if let (Some(v), Some(w)) = (&self.verification, &window)
+                            && event["type"] == "input_audio_buffer.speech_stopped"
+                            && let Some((item, start, Some(end))) = placed.iter().find(|(id, _, _)| event["item_id"] == *id)
+                            && let Some(audio) = w.clip(*start, *end)
+                        {
+                            v.start(&namespace, item, audio);
+                        }
+                    })
                     .map_err(|_| Failure::session("invalid_event"))?;
                 let mut first_result = false;
                 for mut update in updates {
@@ -1166,6 +1195,13 @@ impl Session {
                         if update.is_final {
                             update.interval = end.and_then(|end| sent.interval(start, end));
                             update.levels = sent.between(start, end.unwrap_or(f64::MAX));
+                            if let Some(v) = &self.verification {
+                                if update.speakers.len() == 1 && verification::alone(&event) {
+                                    v.single_speaker(&namespace, &update.item_id);
+                                }
+                                // Microphone speaker labels are never output or shared.
+                                update.speakers.clear();
+                            }
                         }
                     }
                     if update.is_final {

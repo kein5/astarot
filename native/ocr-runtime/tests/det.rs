@@ -144,3 +144,78 @@ fn a_picture_that_rounds_to_no_rows_gives_no_input() {
     let max32 = DetConfig { limit_side_len: 32, limit_type_min: false, ..DetConfig::default() };
     assert_eq!(input(10, 1, &max32), None);
 }
+
+#[test]
+fn preprocess_truncates_scaled_height_and_preserves_pixel_order() {
+    // 128×33 scaled down to max 64 gives height 16.5 -> truncated to 16 -> rounds to 0 (None);
+    // rounding 16.5 to 17 would round to 32 instead.
+    let max64 = DetConfig { limit_side_len: 64, limit_type_min: false, ..DetConfig::default() };
+    assert_eq!(input(128, 33, &max64), None);
+
+    // Distinct first and last pixels stay in forward order within each channel plane.
+    let mut data = vec![0u8; 32 * 32 * 3];
+    data[32 * 32 * 3 - 3..].fill(255);
+    let picture = BgrImage::new(32, 32, data).unwrap();
+    let cfg = DetConfig { limit_side_len: 32, limit_type_min: false, ..DetConfig::default() };
+    let (tensor, rh, rw) = preprocess(&picture, &cfg).unwrap();
+    let plane = rh * rw;
+    assert!(tensor[0] < 0.0);
+    assert!(tensor[plane - 1] > 0.0);
+}
+
+#[test]
+fn postprocess_enforces_exact_thresholds_candidate_limit_and_box_filters() {
+    // 74-A: p == thresh (0.3) is strictly excluded.
+    let pred_eq = map(32, 32, &[(4, 4, 28, 20, 0.3)]);
+    let cfg = DetConfig { box_thresh: 0.0, use_dilation: false, ..DetConfig::default() };
+    assert_eq!(postprocess(&pred_eq, 32, 32, 32, 32, &cfg), (vec![], vec![]));
+
+    // 81-B: max_candidates == 0 inspects no contours.
+    let pred_one = map(64, 32, &[(8, 10, 56, 18, 0.9)]);
+    let zero_cap = DetConfig { max_candidates: 0, ..DetConfig::default() };
+    assert_eq!(postprocess(&pred_one, 64, 32, 64, 32, &zero_cap), (vec![], vec![]));
+
+    // 81-A and 84-A: exact sside == 3.0 before unclip and sside == 5.0 after unclip are kept.
+    // 4 pixel rows (y = 10..14) have contour height 3.0; ratio = 64/87 gives unclip distance 1.0,
+    // expanding height to 5.0.
+    let pred_exact = map(64, 32, &[(10, 10, 40, 14, 0.9)]);
+    let exact_cfg = DetConfig { use_dilation: false, unclip_ratio: 64.0 / 87.0, ..DetConfig::default() };
+    let (boxes, _) = postprocess(&pred_exact, 64, 32, 64, 32, &exact_cfg);
+    assert_eq!(boxes.len(), 1);
+
+    // 84-C: box_thresh comes from config rather than a hard-coded 0.5.
+    let pred_mid = map(64, 32, &[(8, 10, 56, 18, 0.6)]);
+    let high_thresh = DetConfig { box_thresh: 0.8, use_dilation: false, ..DetConfig::default() };
+    assert!(postprocess(&pred_mid, 64, 32, 64, 32, &high_thresh).0.is_empty());
+
+    // 72-A and 72-C: a box whose scaled width is exactly 3 is dropped, and the surviving box
+    // keeps its own score rather than shifting from the dropped box's score.
+    // Bottom contour (visited first): x = 10..20 (w_unclip ~12 -> scaled to 16/64 = 3 px -> dropped), p = 0.95.
+    // Top contour (visited second): x = 4..60 (w_unclip ~60 -> scaled to 16/64 = 15 px -> kept), p = 0.7.
+    let pred_pair = map(64, 64, &[(4, 6, 60, 18, 0.7), (10, 40, 20, 52, 0.95)]);
+    let no_dil = DetConfig { use_dilation: false, unclip_ratio: 0.5, ..DetConfig::default() };
+    let (boxes, scores) = postprocess(&pred_pair, 64, 64, 16, 64, &no_dil);
+    assert_eq!(boxes.len(), 1);
+    assert!((scores[0] - 0.6690363235194913).abs() < 1e-12, "expected surviving box's score, got {scores:?}");
+}
+
+#[test]
+fn postprocess_scales_axes_independently_with_half_to_even_and_float32_order() {
+    // 84-B: distinct horizontal (1x) and vertical (2x) scaling from 64×32 to 64×64.
+    let pred = map(64, 32, &[(8, 10, 56, 18, 0.9)]);
+    let (boxes, _) = postprocess(&pred, 64, 32, 64, 64, &DetConfig::default());
+    assert_eq!(boxes, [quad(3.0, 10.0, 61.0, 46.0)]);
+
+    // 73-A: map_w = 64 -> src_w = 32 scales odd map coordinates (3 -> 1.5 -> 2, 5 -> 2.5 -> 2)
+    // using half-to-even rounding rather than half-away-from-zero.
+    let pred_odd = map(64, 64, &[(5, 10, 55, 20, 0.9)]);
+    let cfg = DetConfig { use_dilation: false, unclip_ratio: 0.0, ..DetConfig::default() };
+    let (boxes_half, _) = postprocess(&pred_odd, 64, 64, 32, 64, &cfg);
+    assert_eq!(boxes_half[0][0].0, 2.0);
+
+    // 73-B: v = 5, map_w = 18, src_w = 45: (5.0f32 / 18.0 * 45.0).round_ties_even() == 13,
+    // whereas (5.0f32 * 45.0 / 18.0).round_ties_even() == 12.
+    let pred_18 = map(18, 32, &[(5, 6, 15, 22, 0.9)]);
+    let (boxes_18, _) = postprocess(&pred_18, 18, 32, 45, 32, &cfg);
+    assert_eq!(boxes_18[0][0].0, 13.0);
+}

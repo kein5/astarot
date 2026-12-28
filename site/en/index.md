@@ -1,7 +1,7 @@
 ---
 pageType: home
 titleSuffix: Translation, captions and speech for VRChat
-releaseNote: ASTAROT 0.10.0 is the stable release.
+releaseNote: ASTAROT 0.11.0 is the stable release.
 installLink: Installation instructions
 description: How to use ASTAROT, a translation, speech recognition, text-to-speech, voice conversion and chat-reading app for VRChat
 hero:

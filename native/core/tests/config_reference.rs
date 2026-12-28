@@ -220,6 +220,7 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
         assert_eq!(features.shift_remove("talk_ai_conversation"), Some(Value::Bool(false)));
         features.shift_remove("talk_ai_proxy");
         features.shift_remove("avatar_parameters");
+        assert_eq!(features.shift_remove("own_voice"), Some(Value::Bool(false)));
         features.shift_remove("external_cli_translation");
         assert_eq!(features.shift_remove("sound_events"), Some(Value::Bool(false)));
     }

@@ -1015,11 +1015,11 @@ impl Core {
     /// (`MIC_CONFIRM_BEFORE_SEND`, #1622), whether a line waits in the message box, to be sent from
     /// there as typed text, or the word filter takes it, as before. `None` while lines are not
     /// checked.
-    pub(crate) fn mic_line_check(&self, text: &str) -> Option<MicLineCheck> {
+    pub(crate) fn mic_line_check(&self, text: &str, review: bool) -> Option<MicLineCheck> {
         #[cfg(test)]
         self.received_by("confirm_check");
         let config = self.config();
-        if !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+        if !review && !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
             return None;
         }
         Some(if self.matches_word_filter(text) {
@@ -1296,7 +1296,7 @@ impl Core {
         // before it is sent (#1622): its row says so, and nothing else is done with it here. A
         // realtime final was held or filtered when it arrived (`Core::mic_line_check`).
         let check_line = plan.map_or(mic && spec.push.is_some(), |p| p.confirm);
-        if check_line && config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+        if check_line && (config.read(keys::MIC_CONFIRM_BEFORE_SEND) || self.own_voice_on()) {
             if let Some(name) = spec.push.filter(|_| current()) {
                 self.notify(name, held_line(message, id.as_deref()));
             }
@@ -2434,25 +2434,24 @@ impl Core {
     }
 
     /// `chatMessage`.
-    fn send_message_box(self: &Arc<Self>, data: &Value) -> Reply {
+    fn send_message_box(self: &Arc<Self>, request: crate::protocol::input::actions::SendMessageBoxRequest) -> Reply {
+        use crate::protocol::input::actions::SendMessageBoxRequest;
         // Resolve the menu number only against the workflow that received it.
         // A request waiting behind Stop all or Apply must not enter the next workflow.
         let mut guard: Option<Guard> = None;
-        let phrase;
-        let data = if let Some(slot) = data.get("avatar_phrase") {
-            let Some(epoch) = data["epoch"].as_u64() else { return ok(Value::Null) };
-            let Some(text) = slot.as_u64().and_then(|n| usize::try_from(n).ok())
-                .and_then(|slot| self.avatar_phrase(slot, epoch)) else { return ok(Value::Null) };
-            let core = Arc::clone(self);
-            guard = Some(Arc::new(move || core.delivery_epoch() == epoch));
-            phrase = json!({"id":data["id"], "message":text, "_voice_generation":data["_voice_generation"]});
-            &phrase
-        } else { data };
-        // Python read both keys at once and let a missing one raise: 500.
-        let (Some(id), Some(message)) = (data.get("id"), data.get("message")) else {
-            return Reply::status(500, "Internal error");
+        let (id, text, stamped, saved_phrase_slot) = match request {
+            SendMessageBoxRequest::AvatarPhrase { slot, epoch, id, voice_generation } => {
+                let Some(epoch) = epoch else { return ok(Value::Null) };
+                let Some(text) = slot.and_then(|slot| self.avatar_phrase(slot, epoch)) else { return ok(Value::Null) };
+                let core = Arc::clone(self);
+                guard = Some(Arc::new(move || core.delivery_epoch() == epoch));
+                (id, text, voice_generation, None)
+            }
+            SendMessageBoxRequest::Text { id, message, voice_generation, saved_phrase } => {
+                (id, message, voice_generation, saved_phrase)
+            }
+            SendMessageBoxRequest::Invalid => return Reply::status(500, "Internal error"),
         };
-        let Some(text) = message.as_str() else { return Reply::status(500, "Internal error") };
         if self.shutdown_requested() {
             return ok(Value::Null);
         }
@@ -2464,14 +2463,9 @@ impl Core {
         if text.is_empty() {
             return ok(json!({ "id": id, "original": { "message": "", "transliteration": [] }, "translations": [] }));
         }
-        // The receiver's stamp: a stop while this waited in the queue refuses its speech.
-        let stamped = data.get("_voice_generation").and_then(Value::as_u64);
         // A saved phrase with audio (#1746): the audio plays in place of reading its words aloud.
         // The words go everywhere else as typed text does.
-        let saved_phrase = data
-            .get("saved_phrase")
-            .and_then(Value::as_str)
-            .and_then(|slot| crate::config::schema::SAVED_PHRASE_IDS.iter().copied().find(|id| *id == slot))
+        let saved_phrase = saved_phrase_slot
             .filter(|slot| self.saved_phrase_has_audio(slot))
             .and_then(|slot| self.voice().map(|voice| (voice, slot)));
         if let Some((voice, slot)) = saved_phrase {
@@ -2479,7 +2473,7 @@ impl Core {
         }
         let processed = self.process_message_stamped(
             &CHAT,
-            text,
+            &text,
             None,
             Some(id_text.clone()),
             Upstream::Unknown,
@@ -2645,7 +2639,7 @@ fn check_log_directory(path: &Path) -> Result<(), UiErrorCode> {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
-    b.with("/run/send_message_box", WAIT, |core, data| core.send_message_box(data));
+    b.command("/run/send_message_box", WAIT, |core, request| core.send_message_box(request));
     b.with("/get/data/path_logs", super::routes::OPEN, |core, _| core.log_directory_reply(None));
     b.with("/set/data/path_logs", super::routes::OPEN, |core, data| core.log_directory_reply(Some(data)));
     b.get("/get/data/logger_feature", super::routes::OPEN, keys::LOGGER_FEATURE);

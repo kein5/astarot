@@ -19,6 +19,7 @@ The ASTAROT brand set is in `astarot/`. [ADR-011](../adr/adr-011-astarot-brand-a
 | `favicon-16.svg`, `favicon-16.png` | The favicon drawn again for 16 px, with one-pixel lines and no dots in the bubble (see [Regenerating](#regenerating)). |
 | `favicon.ico` | The favicon at 16 px from `favicon-16.png`, and at 32 and 48 px from `favicon-32.png` and `favicon-48.png`. Nothing in the repository uses it now. |
 | `brand-board.svg` | One sheet with the logos, the icon, the favicon, the colors and the typeface. |
+| `social-preview.jpg`, `social-preview.png` | The social preview banner shown at the top of the READMEs and used for repository previews. |
 
 The symbols, the logos and the brand board also come as PNG files with the same names. The PNG files are rendered from the SVG files. No tool in this repository renders them; after changing an SVG, render its PNG again at the same pixel size.
 
@@ -36,7 +37,7 @@ The wordmark is outlined, so it looks the same without fonts. The subtitle in th
 ## Where the set is used
 
 - The Windows executable embeds `docs/brand/astarot/app-icon.ico`. Linux packages use `distribution/icons/128x128@2x.png`.
-- **The READMEs.** They show the horizontal logo (`astarot/logo-horizontal-light.png` and `-dark.png`) and switch between them with `prefers-color-scheme`. They use the PNG files because an SVG shown as an image sets the subtitle in another font unless the viewer has Outfit installed.
+- **The READMEs.** They show `astarot/social-preview.jpg` at the top and `astarot/icon-64.png` at the bottom.
 - **The user guide.** `site/public/favicon.png` is a copy of `favicon-32.png`, `site/public/favicon-16.png` of `favicon-16.png`, and `site/public/apple-touch-icon.png` of `icon-128.png` (the app icon, for home screens). Every page of the guide links both favicons, the 16 px one with its size, and the browser takes the one that fits its tab (`site/rspress.config.ts`). Copy them again after changing the set.
 
 ## The mascot
@@ -97,6 +98,7 @@ ASTAROTのブランドの素材一式は`astarot/`にあります。[ADR-011](..
 | `favicon-16.svg`、`favicon-16.png` | 16 px用に描き直したfaviconです。線は1ピクセルで、吹き出しに点を入れていません（[素材の作り直し](#素材の作り直し)を参照）。 |
 | `favicon.ico` | 16 pxは`favicon-16.png`から、32 pxと48 pxは`favicon-32.png`と`favicon-48.png`から作ったfaviconです。いまリポジトリの中に使っている場所はありません。 |
 | `brand-board.svg` | ロゴ、アイコン、favicon、色、書体を1枚にまとめたブランドボードです。 |
+| `social-preview.jpg`、`social-preview.png` | READMEの先頭やリポジトリのプレビューで表示するバナー画像です。 |
 
 シンボル、ロゴ、ブランドボードには同じ名前のPNGファイルもあります。PNGファイルはSVGファイルから書き出したものです。このリポジトリにはPNGを書き出す道具がありません。SVGを変えたら、そのPNGを同じピクセルの大きさで書き出し直します。
 
@@ -114,7 +116,7 @@ ASTAROTのブランドの素材一式は`astarot/`にあります。[ADR-011](..
 ## 素材を使っている場所
 
 - Windowsの実行ファイルには`docs/brand/astarot/app-icon.ico`を埋め込みます。Linuxの配布物は`distribution/icons/128x128@2x.png`を使います。
-- README：横ロゴ（`astarot/logo-horizontal-light.png`と`-dark.png`）を表示し、`prefers-color-scheme`で2つを切り替えます。PNGファイルを使うのは、画像として表示したSVGでは見る人がOutfitを入れていないとサブタイトルが別の書体で組まれるためです。
+- README：先頭に`astarot/social-preview.jpg`、末尾に`astarot/icon-64.png`を表示します。
 - 利用者向けのガイド：`site/public/favicon.png`は`favicon-32.png`の、`site/public/favicon-16.png`は`favicon-16.png`の、`site/public/apple-touch-icon.png`は`icon-128.png`（ホーム画面に置くアプリのアイコン）の写しです。ガイドのどのページにも2つのfaviconへのリンクがあり、16 pxのほうには大きさを添えています。ブラウザーはタブに合うほうを使います（`site/rspress.config.ts`）。素材を変えたら、もう一度写します。
 
 ## マスコット

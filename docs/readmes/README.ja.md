@@ -1,21 +1,11 @@
 <p align="center">
-  <img src="../brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: ノードベースの音声と翻訳">
+  <img src="../brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: ノードベースの音声と翻訳">
 </p>
 
-<h1 align="center">
-  <a name="astarot"></a>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../brand/astarot/logo-horizontal-dark.png">
-    <img src="../brand/astarot/logo-horizontal-light.png" width="600" alt="ASTAROT: Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit">
-  </picture>
-</h1>
+<a name="astarot"></a>
 
 <p align="center">
-  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
-</p>
-
-<p align="center">
-  <strong>音声認識、翻訳、字幕、読み上げをノードグラフで組み立てられます。</strong>
+  <strong>音声認識・翻訳・字幕・読み上げをノードグラフでつなぎ、プラグインで機能を追加できます。</strong>
 </p>
 
 <p align="center">
@@ -38,6 +28,10 @@ ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ�
 
 [VRCT](https://github.com/misyaguziya/VRCT)をもとに[kein5](https://github.com/kein5)が開発しています。**VRCTの公式版ではなく、VRCTの開発者やVRChatが承認したものでもありません。**
 
+<p align="center">
+  <img src="../../site/public/screenshots/ja/main.webp" width="100%" alt="ASTAROTの既定のワークフローで入力、翻訳、出力のノードをつないだ画面">
+</p>
+
 ## 使い始めるには
 
 1. [動作環境](https://kein5.github.io/astarot/ja/guide/requirements)を確認し、[GitHub Releases](https://github.com/kein5/astarot/releases/latest)からお使いのOSに合うファイルをダウンロードします。
@@ -45,7 +39,7 @@ ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ�
 3. 訳文を送るには、[初期設定](https://kein5.github.io/astarot/ja/guide/first-setup)に沿って翻訳モデルを用意し、VRChatでOSCを有効にします。ASTAROTの「設定」→「VRChat」で「VRChatにメッセージを送信する」をオンにします。初めはオフです。
 4. 「設定」→「翻訳」で自分と相手の言語を選びます。サイドバーの「既定のワークフロー」を開き、「複製して編集」を押します。「VRC送信」をオンにして確認事項を読み、使わない入力をオフにします。
 
-   ![「設定」→「翻訳」で自分と相手の言語を選ぶ欄](images/translation-ja.webp)
+   <img src="images/translation-ja.webp" width="440" alt="「設定」→「翻訳」で自分と相手の言語を選ぶ欄">
 
 5. 「ワークフローを保存」を押し、サイドバーで複製したワークフローをオンにします。マイクも有効にしている場合は、音声入力が始まります。
 6. トレイからコントロールパネルを開いて「翻訳」をオンにし、短い文を送ります。送信結果はサイドバーの「ログ」で確認できます。
@@ -54,11 +48,11 @@ ASTAROT（旧名VRCT-VOX）は、音声認識（ASR）、翻訳、読み上げ�
 
 ### デスクトップとVRでワークフローを使う
 
-ASTAROT 0.10.0のメイン画面にはノードグラフが表示されます。テンプレートを選び、カード同士を線でつなぎます。たとえば、キーボードで打った文と音声認識で文字にした文を同じ翻訳ノードにつなげます。
+メイン画面はノードグラフです。テンプレートを選び、カード同士を線でつなぎます。たとえば、キーボードで打った文と音声認識で文字にした文を同じ翻訳ノードにつなげます。
 
 ワークフローを保存し、サイドバーでオンにします。SteamVRでは[手首のランチャー](https://kein5.github.io/astarot/ja/features/vr)で保存したワークフローを切り替えたり、ログを読んだりできます。
 
-[プラグイン](https://kein5.github.io/astarot/ja/guide/privacy)を使うと、ワークフローの中で確定した文を加工できます。プラグインはお使いのアカウントの権限でファイルを読んだり通信したりできます。信頼できるプログラムだけを登録してください。
+[プラグイン](https://kein5.github.io/astarot/ja/guide/privacy)を使うと、ワークフローの中で文の加工、入力やイベントの追加、アクションの実行、音声処理のワーカー追加ができます。プラグインはお使いのアカウントの権限でファイルを読んだり通信したりできます。信頼できるプログラムだけを登録してください。
 
 ### リアルタイム字幕と訳文の読み上げ
 
@@ -90,7 +84,7 @@ llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳しま
 
   「外部のサーバーとエンジン」からはお使いのPCで動かしているVOICEVOX、AivisSpeech、SHAREVOX、COEIROINKに接続できます。声のクレジットはそれぞれの規約に従って表記してください。
 - **モニター出力**: 同じ読み上げ音声を自分のスピーカーやヘッドホンでも聞けます（任意）。
-- **同梱サーバー**: トレイのコントロールパネルで対応する機能をオンにすると、同梱のspeech.cppサーバーが自動で起動します。
+- **同梱サーバー**: 該当するノードを使うワークフローやトレイのコントロールパネルで対応する機能をオンにすると、同梱のspeech.cppサーバーが自動で起動します。
 - **モデルの取得**: Hugging FaceからIrodori-TTS、Qwen3-TTS、RVCの既定モデルと翻訳モデル（M2M100、NLLB-200）を取得できます。音声認識ではQwen3-ASR、ReazonSpeech、Haas-jaなど、speech.cppが扱うすべてのモデルを取得できます。
 
   GPUとそのメモリ容量に応じて、標準モデルと軽量モデルのどちらが適しているかをアプリが示します。これは目安で、動作を保証するものではありません。取得のたびに、アプリがライセンスと容量を示して同意を求めます。
@@ -102,7 +96,7 @@ llama.cppのサーバー（Vulkan版）を使い、お使いのPCで翻訳しま
   - 取得中に保存済みのパスが変わっていません。
   - 音声認識モデルの場合は、マイク入力のモデルが未設定です。
 
-  モデルの適用を見送った場合、アプリは自動で再試行しません。モデルのカードで「モデルパスを適用」か「このモデルを使う」を押してください。マイク入力に音声認識モデルを設定済みの場合は「このモデルを使う」で入力を選びます。
+  モデルの適用を見送った場合、アプリは自動で再試行しません。モデルのカードで「このモデルを使う」を押してください。マイク入力に音声認識モデルを設定済みの場合は「このモデルを使う」で入力を選びます。
 - **Linux対応**: グローバルショートカットはX11とWaylandで使えます。WaylandではGlobalShortcutsポータルを使います。PipeWireでは仮想マイクを使ったり、マイクを選んだりできます。AppImageは日本語入力（fcitx/Mozc、ibus）に対応しています。
 
   音声タイピングモードではX11/XWaylandのウィンドウに貼り付けられます。
@@ -195,7 +189,7 @@ ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ
 
 - 実行ファイルは`astarot`（Windowsでは`astarot.exe`）です。
 - debとrpmのパッケージ名は`astarot`です。
-- リリースファイルは`ASTAROT.zip`、`ASTAROT_setup.exe`、`ASTAROT-<version>-linux-x64-release.*`です。
+- 0.11.0のリリースファイルは`ASTAROT-0.11.0-windows-x64.zip`、`ASTAROT-0.11.0-windows-x64-setup.exe`、`ASTAROT-0.11.0-linux-x64-release.*`です。
 - アプリIDは`io.github.kein5.astarot`です。
 
 0.6.xまでは`vrct-vox`、`VRCT-VOX`、`io.github.kein5.vrct-vox`でした。0.7.xでは旧名のファイルも一緒に配布していました。0.8.0で旧名での配布を終えました。
@@ -206,7 +200,7 @@ Linuxでは0.6.0から設定とデータを`astarot`ディレクトリ（`~/.con
 
 ## プライバシーとモデル
 
-最初のお知らせに答えるまで、ASTAROTは利用状況を送りません。「設定」→「高度な設定」で「利用状況を送信する」をオフにしない限り、ASTAROTの受信サーバーに次の2種類の通知を送ります。
+最初のお知らせで「送信する」を選ぶか、「設定」→「高度な設定」で「利用状況を送信する」をオンにするまで、ASTAROTは利用状況を送りません。オンにしている間は、ASTAROTの受信サーバーに次の2種類の通知を送ります。
 
 - アプリの起動を1日に1回知らせます。
 - エラーの種類を表す固定のコードを送ります。同じコードを送るのは1日に1回です。
@@ -236,7 +230,7 @@ Linuxでは0.6.0から設定とデータを`astarot`ディレクトリ（`~/.con
 3. `mise run setup:rust`で、文章と翻訳のオフライン検査に使うRustの依存関係を取得します。
 4. `mise run check`で開発ツールのテスト、翻訳と文章の検査、lintを実行します。
 
-[開発ガイド](/docs/development.md)では音声・バックエンド・Rustの検査、Cocogittoを説明しています。ブランチ、コミットメッセージ、PRの決まりは[CONTRIBUTING.md](/CONTRIBUTING.md)を参照してください。
+[開発ガイド](/docs/development.md)では音声・UI・Rust・リポジトリの検査、Cocogittoを説明しています。ブランチ、コミットメッセージ、PRの決まりは[CONTRIBUTING.md](/CONTRIBUTING.md)を参照してください。
 
 [CHANGELOG.md](/CHANGELOG.md)には0.2.0以降の正式版ごとの変更をまとめています。全履歴は[GitHub Releases](https://github.com/kein5/astarot/releases)で確認できます。
 

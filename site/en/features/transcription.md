@@ -41,9 +41,10 @@ Neither comes with the app: download them, or point to files you have ([Model do
 | Parakeet TDT-CTC 0.6B ja dialogue | Japanese only (tuned for conversation) | 0.62 GiB | CC BY 4.0 |
 | Parakeet TDT-CTC 0.6B ja | Japanese only | 0.62 GiB | CC BY 4.0 |
 | ReazonSpeech v2 | Japanese only | 0.62 GiB | Apache-2.0 |
+| Kanaria v1.0 | Japanese only | 0.26 GiB | Apache-2.0 + MIT |
 | Parakeet TDT 0.6B v3 | 25 European languages, detects the language (no Japanese) | 1.17 GiB | CC BY 4.0 |
 | Haas-ja v1.0 | Japanese only | 0.61 GiB | Apache-2.0 |
-| Haas-ja v1.5 (unreleased) | Japanese only | 0.64 GiB | Apache-2.0 |
+| Haas-ja v1.5 | Japanese only | 0.64 GiB | Apache-2.0 |
 | Cohere Transcribe 2.0 / 2.0 Nano | 14 languages, detects the language | 2.14 / 0.46 GiB | Apache-2.0 |
 | Nemotron 3.5 Transcribe 30B-A4B | 40 languages (a large model) | 17.69 GiB | OpenMDW-1.1 |
 | Silero VAD v6.2 · F32 | (finds where speech starts and ends) | about 1.2 MB | MIT |
@@ -70,6 +71,16 @@ After that, captions stop if a result takes more than 15 seconds. ASTAROT does n
 ::: info Other players' words are not sent to VRChat
 What ASTAROT transcribes from game audio is never sent to your chatbox or played into your microphone.
 :::
+
+### Only my voice (experimental)
+
+In Settings, open Experimental features and turn on "Only my voice". Changing the switch stops Mic input. Stop Listening too before you enroll. Choose local Haas-ja v1.5 and set up [speaker diarization](#tell-speakers-apart) on a GPU. Read the notice and select "I agree. Record my voice". When recording starts, speak alone into the selected microphone. Recording stops after 10 seconds. You can cancel registration or leave the page to discard the recording. Start Mic input when you are ready.
+
+ASTAROT keeps 192 numbers on your PC. They can identify your voice in another recording. ASTAROT keeps no copy of the recording. Shared settings exclude the numbers, but a folder backup can include them. You can delete the data on the same page.
+
+With "Allow for captions only", you see microphone captions only on the desktop. To restore VR captions, turn off "Only my voice" and restart Mic input.
+
+With regular Mic input, check quiet lines even if your voice matches. Without a match, check the line in the message box before translation or sending. This also applies after deletion, to speech shorter than two seconds and when ASTAROT detects overlapping voices. Focus helps follow your voice, but a match cannot guarantee that every word is yours. Similar voices can mix and quiet speech can be missed. The large VR log skips microphone previews and lines without a match. In [one test with four speakers](https://github.com/kein5/astarot/issues/2489), a threshold of 0.72 accepted all 48 same-speaker pairs and rejected all 144 different-speaker pairs after 10 seconds of enrollment. Results with other microphones or speakers may differ. Keep "Check recognized lines before sending" on to review every line.
 
 ### Tell speakers apart
 
@@ -105,13 +116,13 @@ The engines come in two systems. The choice lists them under the two names, and 
 - "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under "On your PC (speech.cpp)", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
 - "API (cloud or your own server)": Groq Whisper, OpenAI Whisper, Deepgram and Custom Whisper server. Audio is sent to that service or server to be turned into text. An engine can be chosen once you open its line and register its API key. Custom Whisper server is a Whisper server you provide yourself, marked "Your server" ([Use your own models](../guide/custom-models#whisper-server)). At start the app contacts only the engine you have selected and servers running on your PC; any other engine has its key checked when you select it.
 
-In 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
+From 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
 
 The app never switches from the engine you chose to another one on its own. Switching between "Local (speech.cpp)" and another engine turns "Mic input" and "Listening" off if they were on. Turn them on again to start with the new engine.
 
-Local (speech.cpp) transcribes the languages its recognition model supports (30 languages with Qwen3-ASR, Japanese only with Haas-ja, ReazonSpeech, Parakeet ja and Parakeet ja dialogue). For other languages, use an API engine.
+Local (speech.cpp) transcribes the languages its recognition model supports (30 languages with Qwen3-ASR, Japanese only with Haas-ja, Kanaria, ReazonSpeech, Parakeet ja and Parakeet ja dialogue). For other languages, use an API engine.
 
-"Bundled server" and "External server" under "ASR server", first in "On your PC (speech.cpp)", are both speech.cpp servers. The external server is a speech.cpp server you start yourself on your PC. Either way, audio stays on your PC.
+"Bundled server" and "External server" under "ASR server", first in "On your PC (speech.cpp)", are both speech.cpp servers. The external server is a speech.cpp server you start yourself on your PC or on another PC on your LAN. When the external server runs on your PC, audio stays on your PC; when it runs on another PC on your LAN, audio is sent to that PC ([Privacy](../guide/privacy#servers-on-another-pc-on-your-lan)).
 
 On Linux, "Mic input" and "Listening" always run realtime captions, whatever engine is chosen.
 

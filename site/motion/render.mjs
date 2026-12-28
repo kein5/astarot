@@ -54,7 +54,7 @@ for (const lang of ['ja', 'en']) {
       crf: 28,
       x264Preset: 'veryslow',
       pixelFormat: 'yuv420p',
-      // BT.709 so browsers show the navy as the page's own (#111b2c), not a darker band.
+      // Keep the Graphite background consistent between the video and its poster.
       colorSpace: 'bt709',
       muted: true,
       outputLocation: video,

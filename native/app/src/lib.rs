@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(options.size, (870.0, 654.0));
         assert_eq!(options.min_size, Some((400.0, 200.0)));
         let saved = config.read(keys::MAIN_WINDOW_GEOMETRY);
-        assert_eq!((saved["width"].as_f64(), saved["height"].as_f64()), (Some(870.0), Some(654.0)));
+        assert_eq!((saved.width, saved.height), (870, 654));
         config.close();
     }
 

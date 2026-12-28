@@ -11,7 +11,10 @@ Since #277 the library and the one environment of a process come from `native/on
 the crates that run graphs take them from there and make none of their own.
 """
 
+import json
 import re
+import subprocess
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -23,7 +26,9 @@ NATIVE = ROOT / "native"
 SHARED = "onnx-runtime"
 SETTER = "astarot_onnx_runtime::disable_telemetry_for_process"
 # The crates that run ONNX graphs through `ort`, with the library and environment of SHARED.
-ORT_CRATES = ("ocr-runtime", "translate-onnx", "rvc-runtime")
+ORT_CRATES = ("ocr-runtime", "translate-onnx", "rvc-runtime", "transcription")
+# Library-only ORT crates (no standalone binaries; run inside the app, which disables telemetry first).
+ORT_LIB_ONLY_CRATES = frozenset({"transcription"})
 
 
 def _sources(crate: str):
@@ -66,9 +71,27 @@ def test_the_one_environment_turns_telemetry_off():
         assert ".with_telemetry(false)" in build, build
 
 
+@cache
+def _binary_targets():
+    # Cargo resolves main.rs, bin/*/main.rs, autobins and arbitrary [[bin]] paths.
+    result = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"],
+        cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8",
+    )
+    return {
+        Path(package["manifest_path"]).parent.resolve(): [
+            Path(target["src_path"]) for target in package["targets"] if "bin" in target["kind"]
+        ]
+        for package in json.loads(result.stdout)["packages"]
+    }
+
+
 @pytest.mark.parametrize("crate", ORT_CRATES)
 def test_every_binary_sets_the_variable_first(crate):
-    bins = sorted((NATIVE / crate / "src" / "bin").glob("*.rs"))
+    bins = _binary_targets()[(NATIVE / crate).resolve()]
+    if crate in ORT_LIB_ONLY_CRATES:
+        assert not bins, f"{crate}: unexpected binary found; remove from ORT_LIB_ONLY_CRATES"
+        return
     assert bins, f"{crate}: no binaries found; update this test"
     for path in bins:
         first_statement = _first_statement(path.read_text(encoding="utf-8"), "fn main()")

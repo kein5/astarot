@@ -129,6 +129,7 @@ struct State {
     start_cancelled: bool,
     failure: Option<&'static str>,
     publication_generation: u64,
+    run_generation: u64,
     output_generations: [u64; 2],
     run_stop: bool,
     reconnect_requested: bool,
@@ -149,7 +150,7 @@ struct Shared {
     wake: Condvar,
     /// Something happened on the app's pages, or they came or went.
     panes_changed: Condvar,
-    thread: Mutex<Option<JoinHandle<()>>>,
+    thread: Mutex<Option<(u64, JoinHandle<()>)>>,
     epoch_start: Instant,
 }
 
@@ -176,6 +177,7 @@ impl Overlay {
             start_cancelled: false,
             failure: None,
             publication_generation: 0,
+            run_generation: 0,
             output_generations: [0; 2],
             run_stop: false,
             reconnect_requested: false,
@@ -202,7 +204,11 @@ impl Overlay {
     /// Sends the events gathered under the lock, after letting it go.
     fn flush(&self, mut state: MutexGuard<'_, State>) {
         let events = std::mem::take(&mut state.events);
+        let failed_run = events.iter().any(|event| matches!(event, Event::Failure(_))).then_some(state.run_generation);
         drop(state);
+        if let Some(run) = failed_run {
+            self.join_run(run);
+        }
         for event in events {
             (self.shared.options.events)(event);
         }
@@ -214,32 +220,61 @@ impl Overlay {
 
     // ---- lifecycle -------------------------------------------------------------------
 
-    /// Starts the overlay thread, or keeps the running one (`startOverlay`). False when the
-    /// running thread has failed.
+    /// Starts the overlay thread, or keeps the running one (`startOverlay`). If a previous
+    /// thread is stopping or failed, waits for it to finish and starts a fresh one; returns false
+    /// only if the stopping thread does not exit in time or spawning fails.
     pub fn start(&self) -> bool {
-        let mut thread = self.shared.thread.lock().unwrap();
-        let mut state = self.lock();
-        if state.thread_running {
-            return state.failure.is_none() && !state.start_cancelled;
+        let mut waited = false;
+        loop {
+            let stopping = {
+                let mut thread = self.shared.thread.lock().unwrap();
+                let mut state = self.lock();
+                if state.thread_running {
+                    if state.failure.is_none() && !state.start_cancelled {
+                        return true;
+                    }
+                    if waited {
+                        return false;
+                    }
+                    let run = state.run_generation;
+                    match thread.as_ref() {
+                        Some((active, handle)) if *active == run && handle.thread().id() == std::thread::current().id() => return false,
+                        Some((active, _)) if *active == run => (run, thread.take()),
+                        _ => (run, None),
+                    }
+                } else {
+                    state.start_cancelled = false;
+                    state.failure = None;
+                    state.publication_generation += 1;
+                    state.run_generation += 1;
+                    state.run_stop = false;
+                    state.thread_running = true;
+                    let run = state.run_generation;
+                    drop(state);
+                    let me = self.clone();
+                    let spawned = std::thread::Builder::new().name("vr_overlay".into()).spawn(move || me.main()).ok();
+                    if let Some(handle) = spawned {
+                        *thread = Some((run, handle));
+                        return true;
+                    }
+                    self.lock().thread_running = false;
+                    return false;
+                }
+            };
+            waited = true;
+            let stopped = match stopping {
+                (_, Some((run, worker))) => self.wait_for_worker(run, worker),
+                (run, None) => self.wait_until_stopped(run),
+            };
+            if !stopped {
+                return false;
+            }
         }
-        state.start_cancelled = false;
-        state.failure = None;
-        state.publication_generation += 1;
-        state.run_stop = false;
-        state.thread_running = true;
-        drop(state);
-        let me = self.clone();
-        *thread = std::thread::Builder::new().name("vr_overlay".into()).spawn(move || me.main()).ok();
-        if thread.is_none() {
-            self.lock().thread_running = false;
-            return false;
-        }
-        true
     }
 
     /// Stops the thread and waits for it, at most 5 seconds (`shutdownOverlay`).
     pub fn shutdown(&self) {
-        let worker = {
+        let (run, running, worker) = {
             let mut thread = self.shared.thread.lock().unwrap();
             let mut state = self.lock();
             state.start_cancelled = true;
@@ -247,22 +282,76 @@ impl Overlay {
             state.initialized = false;
             state.run_stop = true;
             self.shared.wake.notify_all();
-            match thread.as_ref() {
-                Some(handle) if handle.thread().id() == std::thread::current().id() => return,
+            let run = state.run_generation;
+            let running = state.thread_running;
+            let worker = match thread.as_ref() {
+                Some((_, handle)) if handle.thread().id() == std::thread::current().id() => return,
                 Some(_) => thread.take(),
                 None => None,
-            }
+            };
+            (run, running, worker)
         };
-        let Some(worker) = worker else { return };
+        if let Some((run, worker)) = worker {
+            self.wait_for_worker(run, worker);
+        } else if running {
+            self.wait_until_stopped(run);
+        }
+    }
+
+    fn wait_for_worker(&self, run: u64, worker: JoinHandle<()>) -> bool {
         let deadline = Instant::now() + SHUTDOWN_JOIN;
         while !worker.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
+            let left = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(10));
+            let state = self.lock();
+            if state.thread_running && state.run_generation == run {
+                let _ = self.shared.wake.wait_timeout(state, left);
+            } else {
+                drop(state);
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         if worker.is_finished() {
             let _ = worker.join();
+            true
         } else {
             self.log("overlay: shutdown timed out; the thread stops on its own");
-            *self.shared.thread.lock().unwrap() = Some(worker);
+            let mut thread = self.shared.thread.lock().unwrap();
+            if thread.is_none() {
+                *thread = Some((run, worker));
+            }
+            false
+        }
+    }
+
+    fn wait_until_stopped(&self, run: u64) -> bool {
+        let deadline = Instant::now() + SHUTDOWN_JOIN;
+        let mut state = self.lock();
+        while state.thread_running && state.run_generation == run {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self.shared.wake.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        true
+    }
+
+    /// Waits for a failed run's worker thread to finish before delivering `Event::Failure` from
+    /// another thread. No-op on the worker thread itself (where `finish_thread` already ran) or
+    /// when a newer run already replaced it.
+    fn join_run(&self, run: u64) {
+        let worker = {
+            let mut thread = self.shared.thread.lock().unwrap();
+            match thread.as_ref() {
+                Some((active, handle)) if *active == run && handle.thread().id() == std::thread::current().id() => return,
+                Some((active, _)) if *active == run => thread.take(),
+                _ => None,
+            }
+        };
+        if let Some((run, worker)) = worker {
+            self.wait_for_worker(run, worker);
+        } else {
+            self.wait_until_stopped(run);
         }
     }
 
@@ -327,8 +416,9 @@ impl Overlay {
                     if missing {
                         let mut state = self.lock();
                         self.report_failure(&mut state, "runtime");
+                        self.finish_thread(&mut state);
                         self.flush(state);
-                        return self.ended();
+                        return;
                     }
                 }
                 Ok(session) => {
@@ -346,8 +436,9 @@ impl Overlay {
                     if !ok {
                         let mut state = self.lock();
                         self.report_failure(&mut state, "runtime");
+                        self.finish_thread(&mut state);
                         self.flush(state);
-                        return self.ended();
+                        return;
                     }
                 }
             }
@@ -363,16 +454,21 @@ impl Overlay {
 
     fn ended(&self) {
         let mut state = self.lock();
+        self.finish_thread(&mut state);
+        self.flush(state);
+    }
+
+    fn finish_thread(&self, state: &mut State) {
         state.initialized = false;
         state.thread_running = false;
         state.run_stop = true;
         self.shared.wake.notify_all();
-        self.flush(state);
     }
 
     fn report_failure(&self, state: &mut State, reason: &'static str) {
         state.failure = Some(reason);
         state.start_cancelled = true;
+        state.publication_generation += 1;
         state.initialized = false;
         state.run_stop = true;
         self.shared.wake.notify_all();
@@ -903,5 +999,214 @@ mod tests {
         let result = overlay.update_image(Surface::Large, &[0; 4], 1, 1, token, &|| true);
         assert!(result.is_err() || result == Ok(false));
         overlay.shutdown();
+    }
+
+    #[test]
+    fn start_retries_immediately_when_failure_is_reported_after_failed_init() {
+        use std::sync::mpsc::channel;
+
+        let vr = FakeVr::running();
+        let (failed_tx, failed_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let overlay = Overlay::new(Options {
+            vr: Arc::new(vr.clone()),
+            settings: settings(),
+            events: Arc::new(move |event| {
+                if matches!(event, Event::Failure("runtime")) {
+                    let _ = failed_tx.send(());
+                    let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                }
+            }),
+            log: Arc::new(|_| {}),
+            steamvr_poll: Duration::from_millis(20),
+        });
+        assert!(overlay.start());
+        wait("connected", || overlay.initialized());
+
+        vr.with(|s| s.fail_raw = true);
+        let token = overlay.publication_token(Surface::Large);
+        let _ = overlay.update_image(Surface::Large, &[0; 4], 1, 1, token, &|| true);
+        failed_rx.recv_timeout(Duration::from_secs(5)).expect("failure event reported");
+
+        assert_eq!(vr.with(|s| s.sessions_open), 0, "failed session closed before failure event");
+        assert!(!overlay.running(), "failed worker stopped before failure event");
+        vr.with(|s| s.fail_raw = false);
+        assert!(overlay.start(), "retry while failure callback is still active");
+        let _ = release_tx.send(());
+
+        wait("reconnected", || overlay.initialized() && vr.with(|s| s.sessions_open) == 1);
+        overlay.shutdown();
+        assert_eq!(vr.with(|s| s.sessions_open), 0);
+    }
+
+    #[test]
+    fn start_retries_immediately_when_failure_is_reported_for_missing_library() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::channel;
+
+        struct SwitchableVr {
+            missing: Arc<AtomicBool>,
+            inner: FakeVr,
+        }
+
+        impl Vr for SwitchableVr {
+            fn runtime_running(&self) -> bool {
+                self.inner.runtime_running()
+            }
+            fn connect(&self) -> Result<Box<dyn Session>, VrError> {
+                if self.missing.load(Ordering::SeqCst) {
+                    return Err(VrError("openvr_api_not_found".into()));
+                }
+                self.inner.connect()
+            }
+        }
+
+        let vr = FakeVr::running();
+        let missing = Arc::new(AtomicBool::new(true));
+        let (failed_tx, failed_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let overlay = Overlay::new(Options {
+            vr: Arc::new(SwitchableVr { missing: Arc::clone(&missing), inner: vr.clone() }),
+            settings: settings(),
+            events: Arc::new(move |event| {
+                if matches!(event, Event::Failure("runtime")) {
+                    let _ = failed_tx.send(());
+                    let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                }
+            }),
+            log: Arc::new(|_| {}),
+            steamvr_poll: Duration::from_millis(20),
+        });
+        assert!(overlay.start());
+        failed_rx.recv_timeout(Duration::from_secs(5)).expect("failure event reported");
+
+        assert!(!overlay.running(), "failed worker stopped before failure event");
+        missing.store(false, Ordering::SeqCst);
+        assert!(overlay.start(), "retry while missing-library callback is still active");
+        let _ = release_tx.send(());
+
+        wait("connected after retry", || overlay.initialized() && vr.with(|s| s.sessions_open) == 1);
+        overlay.shutdown();
+        assert_eq!(vr.with(|s| s.sessions_open), 0);
+    }
+
+    #[test]
+    fn start_retries_cleanly_after_clear_image_failure() {
+        let vr = FakeVr::running();
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&observed);
+        let vr_check = vr.clone();
+        let overlay_slot: Arc<Mutex<Option<Overlay>>> = Arc::new(Mutex::new(None));
+        let overlay_ref = Arc::clone(&overlay_slot);
+        let overlay = Overlay::new(Options {
+            vr: Arc::new(vr.clone()),
+            settings: settings(),
+            events: Arc::new(move |event| {
+                if matches!(event, Event::Failure("runtime")) {
+                    let running = overlay_ref.lock().unwrap().as_ref().unwrap().running();
+                    let open = vr_check.with(|s| s.sessions_open);
+                    seen.lock().unwrap().push((running, open));
+                }
+            }),
+            log: Arc::new(|_| {}),
+            steamvr_poll: Duration::from_millis(20),
+        });
+        *overlay_slot.lock().unwrap() = Some(overlay.clone());
+
+        assert!(overlay.start());
+        wait("connected", || overlay.initialized());
+        vr.with(|s| s.fail_raw = true);
+        overlay.clear_image(Surface::Small);
+
+        assert_eq!(*observed.lock().unwrap(), vec![(false, 0)], "worker and session stopped before failure event");
+        vr.with(|s| s.fail_raw = false);
+        assert!(overlay.start());
+        wait("reconnected", || overlay.initialized() && vr.with(|s| s.sessions_open) == 1);
+        overlay.shutdown();
+        assert_eq!(vr.with(|s| s.sessions_open), 0);
+    }
+
+    #[test]
+    fn start_waits_for_a_stopping_thread_and_starts_a_new_one() {
+        use std::sync::mpsc::{Receiver, Sender, channel};
+
+        type TeardownGate = Arc<Mutex<Option<(Sender<()>, Receiver<()>)>>>;
+
+        struct BlockingTeardownSession {
+            inner: Box<dyn Session>,
+            gate: TeardownGate,
+        }
+
+        impl Session for BlockingTeardownSession {
+            fn create_overlay(&mut self, key: &str, name: &str) -> Result<Handle, VrError> { self.inner.create_overlay(key, name) }
+            fn destroy_overlay(&mut self, overlay: Handle) -> Result<(), VrError> {
+                if let Some((entered, release)) = self.gate.lock().unwrap().take() {
+                    let _ = entered.send(());
+                    let _ = release.recv_timeout(Duration::from_secs(5));
+                }
+                self.inner.destroy_overlay(overlay)
+            }
+            fn set_raw(&mut self, overlay: Handle, rgba: &[u8], width: u32, height: u32) -> Result<(), VrError> { self.inner.set_raw(overlay, rgba, width, height) }
+            fn set_caption(&mut self, overlay: Handle, rgba: &[u8], width: u32, height: u32) -> Result<(), VrError> { self.inner.set_caption(overlay, rgba, width, height) }
+            fn set_alpha(&mut self, overlay: Handle, alpha: f32) -> Result<(), VrError> { self.inner.set_alpha(overlay, alpha) }
+            fn set_color(&mut self, overlay: Handle, rgb: [f32; 3]) -> Result<(), VrError> { self.inner.set_color(overlay, rgb) }
+            fn set_width(&mut self, overlay: Handle, metres: f32) -> Result<(), VrError> { self.inner.set_width(overlay, metres) }
+            fn set_sort_order(&mut self, overlay: Handle, order: u32) -> Result<(), VrError> { self.inner.set_sort_order(overlay, order) }
+            fn set_transform_absolute(&mut self, overlay: Handle, pose: &Mat34) -> Result<(), VrError> { self.inner.set_transform_absolute(overlay, pose) }
+            fn set_transform_relative(&mut self, overlay: Handle, device: Device, pose: &Mat34) -> Result<(), VrError> { self.inner.set_transform_relative(overlay, device, pose) }
+            fn show(&mut self, overlay: Handle) -> Result<(), VrError> { self.inner.show(overlay) }
+            fn hide(&mut self, overlay: Handle) -> Result<(), VrError> { self.inner.hide(overlay) }
+            fn quit_requested(&mut self) -> bool { self.inner.quit_requested() }
+            fn hand(&mut self, hand: Hand) -> Device { self.inner.hand(hand) }
+            fn connected(&mut self, device: Device) -> bool { self.inner.connected(device) }
+            fn poses(&mut self) -> Vec<Option<Mat4>> { self.inner.poses() }
+        }
+
+        struct BlockingTeardownVr {
+            inner: FakeVr,
+            gate: TeardownGate,
+        }
+
+        impl Vr for BlockingTeardownVr {
+            fn runtime_running(&self) -> bool { self.inner.runtime_running() }
+            fn connect(&self) -> Result<Box<dyn Session>, VrError> {
+                Ok(Box::new(BlockingTeardownSession { inner: self.inner.connect()?, gate: Arc::clone(&self.gate) }))
+            }
+        }
+
+        let vr = FakeVr::running();
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let gate = Arc::new(Mutex::new(Some((entered_tx, release_rx))));
+        let overlay = Overlay::new(Options {
+            vr: Arc::new(BlockingTeardownVr { inner: vr.clone(), gate }),
+            settings: settings(),
+            events: Arc::new(|_| {}),
+            log: Arc::new(|_| {}),
+            steamvr_poll: Duration::from_millis(20),
+        });
+        assert!(overlay.start());
+        wait("connected", || overlay.initialized());
+
+        let stopping = overlay.clone();
+        let stop_thread = std::thread::spawn(move || stopping.shutdown());
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("worker entered teardown");
+
+        let restarting = overlay.clone();
+        let (starting_tx, starting_rx) = channel();
+        let start_thread = std::thread::spawn(move || {
+            let _ = starting_tx.send(());
+            restarting.start()
+        });
+        starting_rx.recv_timeout(Duration::from_secs(5)).expect("restart thread started");
+        let _ = release_tx.send(());
+
+        stop_thread.join().unwrap();
+        assert!(start_thread.join().unwrap(), "start waits for stopping thread and restarts");
+        wait("reconnected", || overlay.initialized() && vr.with(|s| s.sessions_open) == 1);
+        overlay.shutdown();
+        assert_eq!(vr.with(|s| s.sessions_open), 0);
     }
 }

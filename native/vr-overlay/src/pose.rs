@@ -54,7 +54,9 @@ pub fn pose_facing(position: Vec3, target: Vec3, up: Option<Vec3>) -> Mat4 {
     let up = up.unwrap_or([0.0, 1.0, 0.0]);
     let mut x = math::cross(up, z);
     if math::norm(x) < 1e-6 {
-        x = [1.0, 0.0, 0.0];
+        // Project a nonparallel axis onto the plane facing the target.
+        let seed = if z[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        x = math::sub(seed, math::scale(z, math::dot(seed, z)));
     }
     let x = math::scale(x, 1.0 / math::norm(x));
     let y = math::cross(z, x);
@@ -243,6 +245,19 @@ impl GrabSmoother {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_up_still_gives_an_orthonormal_frame() {
+        for target in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [1.0, 2.0, 3.0]] {
+            let pose = pose_facing([0.0; 3], target, Some(target));
+            assert!(math::inverse(&pose).is_some());
+            for i in 0..3 {
+                let axis = math::axis(&pose, i);
+                assert!((math::norm(axis) - 1.0).abs() < 1e-12);
+                assert!(math::dot(axis, math::axis(&pose, (i + 1) % 3)).abs() < 1e-12);
+            }
+        }
+    }
 
     fn head_at(position: Vec3) -> Mat4 {
         let mut head = math::IDENTITY;

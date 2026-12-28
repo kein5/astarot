@@ -16,7 +16,75 @@ use crate::setting_rows::{
     ChoiceRow, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_placeholder, multiline_field, refusal_words, said_under, switch_row,
     text_field_with,
 };
-use crate::settings_frame::{PageId, PageUi};
+use crate::settings_frame::{PageId, PageUi, sections};
+
+pub mod rows {
+    pub const PROVIDER: &str = "talk_ai_settings.provider";
+    pub const LOCAL_URL: &str = "talk_ai_settings.local_url";
+    pub const LOCAL_VISION: &str = "talk_ai_settings.local_vision";
+    pub const OPENAI_KEY: &str = "talk_ai_settings.openai_auth_key";
+    pub const GEMINI_KEY: &str = "talk_ai_settings.gemini_auth_key";
+    pub const GEMINI_MODEL: &str = "talk_ai_settings.gemini_model";
+    pub const VOICE: &str = "talk_ai_settings.voice";
+    pub const INSTRUCTIONS: &str = "talk_ai_settings.instructions";
+    pub const OUTPUT: &str = "talk_ai_settings.output";
+    pub const GAME_DEVICE: &str = "talk_ai_settings.game_device";
+    pub const STREAM_DEVICE: &str = "talk_ai_settings.stream_device";
+    pub const PROXY_NAMES: &str = "talk_ai_settings.proxy_names";
+    pub const PROXY_INSTRUCTIONS: &str = "talk_ai_settings.proxy_instructions";
+    pub const PROXY_BACKEND: &str = "talk_ai_settings.proxy_backend";
+    pub const PROXY_LOCAL_URL: &str = "talk_ai_settings.proxy_local_url";
+    pub const PROXY_MODEL: &str = "talk_ai_settings.proxy_model";
+    pub const PROXY_RESUME_SECONDS: &str = "talk_ai_settings.proxy_resume_seconds";
+    pub const PROXY_PER_MINUTE: &str = "talk_ai_settings.proxy_per_minute";
+    pub const PROXY_PER_TEN_MINUTES: &str = "talk_ai_settings.proxy_per_ten_minutes";
+    pub const PROXY_AUTO_STOP_MINUTES: &str = "talk_ai_settings.proxy_auto_stop_minutes";
+    pub const PROXY_QUIET_GREETING: &str = "talk_ai_settings.proxy_quiet_greeting";
+    pub const PROXY_CHATBOX: &str = "talk_ai_settings.proxy_chatbox";
+    pub const PROXY_TRANSCRIPT: &str = "talk_ai_settings.proxy_transcript";
+    pub const SCREEN_SOURCE: &str = "talk_ai_settings.screen_source";
+    pub const SCREEN_INTERVAL_MS: &str = "talk_ai_settings.screen_interval_ms";
+    pub const SCREEN_LONG_EDGE: &str = "talk_ai_settings.screen_long_edge";
+    pub const SCREEN_DETAIL: &str = "talk_ai_settings.screen_detail";
+    pub const AVATAR_OVERLAY: &str = "talk_ai_settings.avatar_overlay";
+    pub const AVATAR_MODEL: &str = "talk_ai_settings.avatar_model";
+    pub const AVATAR_CORNER: &str = "talk_ai_settings.avatar_corner";
+    pub const AVATAR_SIZE: &str = "talk_ai_settings.avatar_size";
+
+    pub const ALL: &[&str] = &[
+        PROVIDER,
+        LOCAL_URL,
+        LOCAL_VISION,
+        OPENAI_KEY,
+        GEMINI_KEY,
+        GEMINI_MODEL,
+        VOICE,
+        INSTRUCTIONS,
+        OUTPUT,
+        GAME_DEVICE,
+        STREAM_DEVICE,
+        PROXY_NAMES,
+        PROXY_INSTRUCTIONS,
+        PROXY_BACKEND,
+        PROXY_LOCAL_URL,
+        PROXY_MODEL,
+        PROXY_RESUME_SECONDS,
+        PROXY_PER_MINUTE,
+        PROXY_PER_TEN_MINUTES,
+        PROXY_AUTO_STOP_MINUTES,
+        PROXY_QUIET_GREETING,
+        PROXY_CHATBOX,
+        PROXY_TRANSCRIPT,
+        SCREEN_SOURCE,
+        SCREEN_INTERVAL_MS,
+        SCREEN_LONG_EDGE,
+        SCREEN_DETAIL,
+        AVATAR_OVERLAY,
+        AVATAR_MODEL,
+        AVATAR_CORNER,
+        AVATAR_SIZE,
+    ];
+}
 
 mod proxy;
 pub(crate) mod transcript;
@@ -26,18 +94,43 @@ mod avatar;
 mod replies;
 
 pub(crate) const REVIEW_DIALOG: &str = "conversation-output-review";
-const PROVIDER: &str = "talk_ai_provider";
-const VOICE: &str = "talk_ai_voice";
-const INSTRUCTIONS: &str = "talk_ai_instructions";
-const URL: &str = "talk_ai_local_url";
-const MODEL: &str = "talk_ai_gemini_model";
-const OPENAI_KEY: &str = "talk_ai_auth_key";
-const GEMINI_KEY: &str = "talk_ai_gemini_auth_key";
+const PROVIDER: &str = rows::PROVIDER;
+const VOICE: &str = rows::VOICE;
+const INSTRUCTIONS: &str = rows::INSTRUCTIONS;
+const URL: &str = rows::LOCAL_URL;
+const MODEL: &str = rows::GEMINI_MODEL;
+const OPENAI_KEY: &str = rows::OPENAI_KEY;
+const GEMINI_KEY: &str = rows::GEMINI_KEY;
 const CHATGPT_PLAN_CONSENT: &str = "talk_ai_chatgpt_plan_consent";
 const CHATGPT_PLAN_ACCOUNT: &str = "talk_ai_chatgpt_plan_account";
 const CHATGPT_PLAN_MODEL: &str = "talk_ai_chatgpt_plan_model";
 const CHATGPT_PLAN_TURN: &str = "talk_ai_turn";
 const CHATGPT_PLAN_SCREEN_ONCE: &str = "talk_ai_capture_screen_once";
+
+pub(super) fn endpoint_name(id: &str) -> &str {
+    match id {
+        rows::PROVIDER => "talk_ai_provider",
+        rows::LOCAL_URL => "talk_ai_local_url",
+        rows::LOCAL_VISION => "talk_ai_local_vision",
+        rows::OPENAI_KEY => "talk_ai_auth_key",
+        rows::GEMINI_KEY => "talk_ai_gemini_auth_key",
+        rows::GEMINI_MODEL => "talk_ai_gemini_model",
+        rows::VOICE => "talk_ai_voice",
+        rows::INSTRUCTIONS => "talk_ai_instructions",
+        rows::PROXY_NAMES => "talk_ai_proxy_names",
+        rows::PROXY_INSTRUCTIONS => "talk_ai_proxy_instructions",
+        rows::PROXY_BACKEND => "talk_ai_proxy_backend",
+        rows::PROXY_LOCAL_URL => "talk_ai_proxy_local_url",
+        rows::PROXY_MODEL => "talk_ai_proxy_model",
+        rows::SCREEN_INTERVAL_MS => "talk_ai_screen_interval_ms",
+        rows::SCREEN_LONG_EDGE => "talk_ai_screen_long_edge",
+        rows::SCREEN_DETAIL => "talk_ai_screen_detail",
+        rows::AVATAR_MODEL => "talk_ai_avatar_model",
+        rows::AVATAR_CORNER => "talk_ai_avatar_corner",
+        rows::AVATAR_SIZE => "talk_ai_avatar_size",
+        other => other,
+    }
+}
 
 fn locked(phase: Phase) -> bool {
     !matches!(phase, Phase::Idle | Phase::Failed)
@@ -268,7 +361,7 @@ impl TalkAiPage {
             page,
             ChoiceRow {
                 blocked: None,
-                id: "talk_ai_output",
+                id: rows::OUTPUT,
                 label: output::PURPOSE,
                 description: Some(output::ROUTES),
                 value: self.route.choice().0,
@@ -301,8 +394,8 @@ impl TalkAiPage {
             }
         }
         for (active, id, label, selected) in [
-            (self.route != Route::Stream, "talk_ai_game_device", output::GAME_DEVICE, &mut self.game),
-            (self.route != Route::Game, "talk_ai_stream_device", output::STREAM_DEVICE, &mut self.stream),
+            (self.route != Route::Stream, rows::GAME_DEVICE, output::GAME_DEVICE, &mut self.game),
+            (self.route != Route::Game, rows::STREAM_DEVICE, output::STREAM_DEVICE, &mut self.stream),
         ] {
             if active && let Some(next) = choice_row(ui, theme, page, ChoiceRow {
                 blocked: None,
@@ -528,7 +621,7 @@ impl TalkAiPage {
             self.devices.slot.send(link, "/get/data/voice_output_devices", Some(&json!({"talk_ai": true})));
             self.sources.request(link, "/get/data/talk_ai_screen_sources");
         }
-        if !self.open || self.writes.take_ended("talk_ai_local_vision") {
+        if !self.open || self.writes.take_ended(rows::LOCAL_VISION) {
             self.catalog.request(link, "/get/data/talk_ai_catalog");
         }
         self.devices.poll(link);
@@ -539,7 +632,7 @@ impl TalkAiPage {
                 if id == OPENAI_KEY {
                     self.proxy.invalidate();
                 }
-                read.request(link, &endpoint::get_data(id));
+                read.request(link, &endpoint::get_data(endpoint_name(id)));
             }
             read.poll(link);
         }
@@ -581,7 +674,7 @@ impl TalkAiPage {
                 self.fields.set_problem(id, Some(tr!(text::proxy::names::errors::OVER_LIMIT, count = names.len()).to_string()));
                 return;
             }
-            self.writes.send(link, id, &endpoint::set_data(id), Some(&json!(names)));
+            self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&json!(names)));
             return;
         }
         if matches!(id, INSTRUCTIONS | proxy::NOTE) {
@@ -592,7 +685,7 @@ impl TalkAiPage {
                 return;
             }
         }
-        if self.writes.send(link, id, &endpoint::set_data(id), Some(&json!(value))) && matches!(id, OPENAI_KEY | GEMINI_KEY) {
+        if self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&json!(value))) && matches!(id, OPENAI_KEY | GEMINI_KEY) {
             self.fields.sent(id);
         }
     }
@@ -622,7 +715,7 @@ impl TalkAiPage {
         if busy || !proxy_enabled {
             self.proxy = Proxy::default();
         }
-        page.section(ui, "talk_ai", |ui, page| {
+        page.section(ui, sections::TALK_AI, |ui, page| {
             setting_group(ui, theme, &text::providers::TITLE.to_string(), |ui| {
                 status_readout(ui, theme, ReadoutTone::Info, &text::LEAD.to_string());
                 if busy {
@@ -651,7 +744,7 @@ impl TalkAiPage {
                             refusal: self.writes.refusal(PROVIDER),
                         },
                     ) && let Some(link) = edit
-                        && self.writes.send(link, PROVIDER, &endpoint::set_data(PROVIDER), Some(&json!(next)))
+                        && self.writes.send(link, PROVIDER, &endpoint::set_data(endpoint_name(PROVIDER)), Some(&json!(next)))
                     {
                         // The core clears the voice with the provider change. Never submit
                         // the previous voice on focus loss in this same frame.
@@ -683,7 +776,7 @@ impl TalkAiPage {
                     &mut self.writes,
                     edit,
                     SwitchRow {
-                        id: "talk_ai_local_vision",
+                        id: rows::LOCAL_VISION,
                         name: "talk_ai_local_vision",
                         label: labels::VISION,
                         description: Some(if windows { text::WINDOWS_SCREEN } else { text::local_vision::DESC }),
@@ -759,7 +852,9 @@ impl TalkAiPage {
                     }
                 }
             }
-            if proxy_enabled && let Some(link) = link {
+        });
+        if proxy_enabled && let Some(link) = link {
+            page.section(ui, sections::TALK_AI_PROXY, |ui, page| {
                 setting_group(ui, theme, &text::proxy::TITLE.to_string(), |ui| {
                     let view = link.talk_ai();
                     if view.mode == Some(crate::core_link::talk_ai::Mode::Proxy) {
@@ -772,18 +867,24 @@ impl TalkAiPage {
                     }
                 });
                 self.transcript.show(ui, theme, page, link);
-            }
-            let provider = config.read(keys::TALK_AI_PROVIDER);
-            let vision = self.catalog.value.as_array().is_some_and(|items| items.iter()
-                .any(|e| e["id"] == provider && e["vision"] == true));
-            if windows {
-                self.screen_review = None;
-            } else if !vision || (provider == "vllm_omni" && !config.read(keys::TALK_AI_LOCAL_VISION)) {
-                self.screen_review = None;
-                status_readout(ui, theme, ReadoutTone::Info, &text::badge::VOICE_ONLY.to_string());
-            } else {
-                self.screen(ui, theme, page, config, link);
-            }
+            });
+        }
+        let provider = config.read(keys::TALK_AI_PROVIDER);
+        let vision = self.catalog.value.as_array().is_some_and(|items| items.iter()
+            .any(|e| e["id"] == provider && e["vision"] == true));
+        if windows {
+            self.screen_review = None;
+        } else {
+            page.section(ui, sections::TALK_AI_SCREEN, |ui, page| {
+                if !vision || (provider == "vllm_omni" && !config.read(keys::TALK_AI_LOCAL_VISION)) {
+                    self.screen_review = None;
+                    status_readout(ui, theme, ReadoutTone::Info, &text::badge::VOICE_ONLY.to_string());
+                } else {
+                    self.screen(ui, theme, page, config, link);
+                }
+            });
+        }
+        page.section(ui, sections::TALK_AI_AVATAR, |ui, page| {
             self.avatar(ui, theme, page, config, edit, dialogs);
         });
         open
@@ -816,55 +917,57 @@ impl TalkAiPage {
         let name = label.to_string();
         let hint = description.to_string();
         let (mut focused, mut submitted, mut remove) = (false, false, false);
-        setting_row_with_focus(ui, theme, &name, Some(&hint), |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { blocked: None, range: None, id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
-                (focused, submitted) = if matches!(id, INSTRUCTIONS | proxy::NOTE) {
-                    multiline_field(ui, page, &mut self.fields, spec)
-                } else {
-                    text_field_with(ui, page, &mut self.fields, spec, key.is_some())
-                };
-                if let Some(read) = key {
-                    let configured = read.value["configured"] == true;
-                    if let Some(error) = &read.error {
-                        said_under(ui, theme, None, Some(error));
-                    } else if !read.slot.is_pending() {
-                        let state = if !configured {
-                            text::key::NONE
-                        } else if read.value["stored"] == true {
-                            text::key::STORED
-                        } else {
-                            text::key::MEMORY
-                        };
-                        ui.text(state.to_string()).w_fill();
+        page.row(ui, id, 0.0, |ui, page| {
+            setting_row_with_focus(ui, theme, &name, Some(&hint), |ui| {
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let spec = TextSpec { blocked: None, range: None, id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
+                    (focused, submitted) = if matches!(id, INSTRUCTIONS | proxy::NOTE) {
+                        multiline_field(ui, page, &mut self.fields, spec)
+                    } else {
+                        text_field_with(ui, page, &mut self.fields, spec, key.is_some())
+                    };
+                    if let Some(read) = key {
+                        let configured = read.value["configured"] == true;
+                        if let Some(error) = &read.error {
+                            said_under(ui, theme, None, Some(error));
+                        } else if !read.slot.is_pending() {
+                            let state = if !configured {
+                                text::key::NONE
+                            } else if read.value["stored"] == true {
+                                text::key::STORED
+                            } else {
+                                text::key::MEMORY
+                            };
+                            ui.text(state.to_string()).w_fill();
+                        }
+                        if configured {
+                            let words = text::key::REMOVE.to_string();
+                            remove = self.fields.delete_key(ui, page, id, &name, &words, disabled || pending).0;
+                        }
                     }
-                    if configured {
-                        let words = text::key::REMOVE.to_string();
-                        remove = self.fields.delete_key(ui, page, id, &name, &words, disabled || pending).0;
+                    if key.is_none() && !pending && self.fields.text(id) == Some(saved) {
+                        self.writes.clear_refusal(id);
                     }
-                }
-                if key.is_none() && !pending && self.fields.text(id) == Some(saved) {
-                    self.writes.clear_refusal(id);
-                }
-                let problem = match (id, self.writes.refusal_code(id)) {
-                    (proxy::NAMES, Some("talk_settings_invalid")) => Some(text::proxy::names::errors::TALK_SETTINGS_INVALID),
-                    (proxy::MODEL, Some("talk_settings_invalid")) => Some(text::proxy::model::errors::TALK_SETTINGS_INVALID),
-                    (proxy::NOTE, Some("talk_settings_invalid")) => Some(text::proxy::instructions::errors::TALK_SETTINGS_INVALID),
-                    (proxy::URL, Some("talk_settings_invalid")) => Some(text::proxy::local_url::errors::TALK_SETTINGS_INVALID),
-                    (MODEL, Some("talk_settings_invalid")) => Some(text::gemini_model::errors::TALK_SETTINGS_INVALID),
-                    (VOICE, Some("talk_settings_invalid")) => Some(text::voice::errors::TALK_SETTINGS_INVALID),
-                    (INSTRUCTIONS, Some("talk_settings_invalid")) => Some(text::instructions::errors::TALK_SETTINGS_INVALID),
-                    _ => None,
-                }
-                .map(|key| key.to_string());
-                said_under(ui, theme, None, self.fields.problem(id).or(problem.as_deref()).or(self.writes.refusal(id)));
+                    let problem = match (id, self.writes.refusal_code(id)) {
+                        (proxy::NAMES, Some("talk_settings_invalid")) => Some(text::proxy::names::errors::TALK_SETTINGS_INVALID),
+                        (proxy::MODEL, Some("talk_settings_invalid")) => Some(text::proxy::model::errors::TALK_SETTINGS_INVALID),
+                        (proxy::NOTE, Some("talk_settings_invalid")) => Some(text::proxy::instructions::errors::TALK_SETTINGS_INVALID),
+                        (proxy::URL, Some("talk_settings_invalid")) => Some(text::proxy::local_url::errors::TALK_SETTINGS_INVALID),
+                        (MODEL, Some("talk_settings_invalid")) => Some(text::gemini_model::errors::TALK_SETTINGS_INVALID),
+                        (VOICE, Some("talk_settings_invalid")) => Some(text::voice::errors::TALK_SETTINGS_INVALID),
+                        (INSTRUCTIONS, Some("talk_settings_invalid")) => Some(text::instructions::errors::TALK_SETTINGS_INVALID),
+                        _ => None,
+                    }
+                    .map(|key| key.to_string());
+                    said_under(ui, theme, None, self.fields.problem(id).or(problem.as_deref()).or(self.writes.refusal(id)));
+                });
+                focused
             });
-            focused
         });
         if remove && let Some(link) = edit {
             self.fields.focus(ui, id);
             self.fields.forget(id);
-            self.writes.send(link, id, &endpoint::set_data(id), Some(&Value::Null));
+            self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&Value::Null));
         } else if let Some(value) = self.fields.settle(id, saved, focused, submitted)
             && !disabled
             && (key.is_none() || !pending)
@@ -947,7 +1050,7 @@ impl TalkAiPage {
                     page,
                     ChoiceRow {
                         blocked: None,
-                        id: "talk_ai_screen_source",
+                        id: rows::SCREEN_SOURCE,
                         label: source::LABEL,
                         description: Some(source::DESC),
                         value: selected,
@@ -974,10 +1077,10 @@ impl TalkAiPage {
                 status_readout(ui, theme, ReadoutTone::Info, &text::chatgpt_plan::SCREEN_ONCE_DESC.to_string());
             }
             for (id, label, desc, value, options) in [
-                ("talk_ai_screen_interval_ms", labels::INTERVAL, interval::DESC, ms.to_string(), intervals),
-                ("talk_ai_screen_long_edge", labels::SIZE, long_edge::DESC, px.to_string(), edges),
+                (rows::SCREEN_INTERVAL_MS, labels::INTERVAL, interval::DESC, ms.to_string(), intervals),
+                (rows::SCREEN_LONG_EDGE, labels::SIZE, long_edge::DESC, px.to_string(), edges),
                 (
-                    "talk_ai_screen_detail",
+                    rows::SCREEN_DETAIL,
                     labels::DETAIL,
                     detail::DESC,
                     config.read(keys::TALK_AI_SCREEN_DETAIL),
@@ -988,7 +1091,7 @@ impl TalkAiPage {
                     ],
                 ),
             ] {
-                if is_chatgpt_plan && id == "talk_ai_screen_interval_ms" {
+                if is_chatgpt_plan && id == rows::SCREEN_INTERVAL_MS {
                     continue;
                 }
                 if let Some(next) = choice_row(
@@ -1008,7 +1111,7 @@ impl TalkAiPage {
                 ) && let Some(link) = edit
                 {
                     let data = next.parse::<i64>().map(Value::from).unwrap_or(Value::String(next));
-                    self.writes.send(link, id, &endpoint::set_data(id), Some(&data));
+                    self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&data));
                 }
             }
             if let Some(link) = link {

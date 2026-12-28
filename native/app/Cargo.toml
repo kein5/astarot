@@ -50,6 +50,9 @@ tar = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The system call that trades two folders in one step, for the tar.gz's update (src/update.rs).
 libc = { workspace = true }
+smithay-client-toolkit = { workspace = true, features = ["calloop"] }
+wayland-client = { workspace = true }
+wayland-protocols-plasma = { version = "=0.3.12", features = ["client"] }
 zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

@@ -9,7 +9,7 @@ use super::routes::{Builder, OPEN};
 use super::{Core, ok, ok_true};
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
-use serde_json::{Value, json};
+use serde_json::json;
 use astarot_translation::http::{Cancel, Deadline, HttpError, Request, Timeouts, Transport, Url};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -144,8 +144,8 @@ impl Core {
     /// file the page reads back (`voice_settings::vocabulary_file`). What is written is checked as
     /// a saved dictionary is; the answer names the file. Nothing of it reaches the log: the
     /// endpoint's name holds "vocabulary".
-    fn export_vocabulary(&self, data: &Value) -> Reply {
-        let Ok(vocabulary) = crate::voice_settings::normalize_vocabulary(Some(data)) else {
+    fn export_vocabulary(&self, request: Option<crate::protocol::input::actions::VocabularyExportRequest>) -> Reply {
+        let Some(crate::protocol::input::actions::VocabularyExportRequest(vocabulary)) = request else {
             // As a refused setting is answered (`realtime_asr.rs`): the code the settings page reads.
             return Reply::status(400, json!({ "error_code": UiErrorCode::RealtimeVocabularyInvalid.as_str() }));
         };
@@ -165,9 +165,8 @@ impl Core {
     /// core, and the core's network goes through the system's proxy. A refusal is a 400 with the
     /// code the page says it by. Neither the URL nor the text reaches the log: the endpoint's name
     /// holds "vocabulary".
-    fn fetch_vocabulary(&self, data: &Value) -> Reply {
-        let url = data.get("url").and_then(Value::as_str).map(str::trim).unwrap_or_default();
-        match fetch_vocabulary_text(&self.services().translation.transport, url) {
+    fn fetch_vocabulary(&self, request: crate::protocol::input::actions::VocabularyFetchRequest) -> Reply {
+        match fetch_vocabulary_text(&self.services().translation.transport, &request.url) {
             Ok(text) => ok(json!({ "text": text })),
             Err(code) => Reply::status(400, json!({ "error_code": code.as_str() })),
         }
@@ -186,8 +185,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.get("/get/data/path_config", OPEN, keys::PATH_CONFIG);
     b.with("/run/open_filepath_config_file", OPEN, |core, _| core.open_folder_reply(&core.config().environment().state_dir));
     b.with("/run/open_filepath_logs", OPEN, |core, _| core.open_folder_reply(&core.conversation_log_directory()));
-    b.with("/run/export_vocabulary", OPEN, |core, data| core.export_vocabulary(data));
-    b.with("/run/fetch_vocabulary", OPEN, |core, data| core.fetch_vocabulary(data));
+    b.command("/run/export_vocabulary", OPEN, |core, request| core.export_vocabulary(request));
+    b.command("/run/fetch_vocabulary", OPEN, |core, request| core.fetch_vocabulary(request));
     // The folder is made when it is asked for before anything was written out.
     b.with("/run/open_filepath_vocabulary_exports", OPEN, |core, _| {
         let dir = exports_dir(core);

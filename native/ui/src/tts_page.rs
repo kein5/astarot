@@ -1948,13 +1948,35 @@ fn text_change(id: &str, typed: &str, voice: &Value) -> Option<(&'static str, St
     (value != saved(field)).then_some((field, value))
 }
 
-/// The search and the page must agree on which model selectors are drawn.
-pub(crate) fn model_row_visible(id: &str, voice: &Value) -> bool {
+/// Whether the external engines / servers section (`sections::TTS_EXTERNAL`) is drawn for `voice`.
+pub(crate) fn has_external_section(voice: &Value) -> bool {
+    let engine = engine_of(voice);
+    installed_engine(&engine).is_some()
+        || (engine == SPEECHCPP && voice["japanese_server"] == "external")
+        || voice["multilingual_server"] == "external"
+}
+
+/// The search and the page must agree on which engine/server-dependent rows are drawn.
+pub(crate) fn row_visible(id: &str, voice: &Value) -> bool {
+    let engine = engine_of(voice);
+    let jp_ext = engine == SPEECHCPP && voice["japanese_server"] == "external";
+    let ml_ext = voice["multilingual_server"] == "external";
     match id {
-        rows::JAPANESE_MODEL => (engine_of(voice) == SPEECHCPP && voice["japanese_server"] != "external") || engine_of(voice) == IRODORI_CPU,
-        rows::MULTILINGUAL_MODEL => voice["multilingual_server"] != "external",
+        rows::JAPANESE_SERVER => engine == SPEECHCPP,
+        rows::JAPANESE_MODEL => (engine == SPEECHCPP && !jp_ext) || engine == IRODORI_CPU,
+        rows::JAPANESE_VOICE => engine == SPEECHCPP || engine == IRODORI_CPU,
+        rows::MULTILINGUAL_MODEL => !ml_ext,
+        rows::VOICEVOX_DEVICE | rows::VOICEVOX_VOICE => engine == VOICEVOX_CORE,
+        rows::ENGINE_URL | rows::ENGINE_VOICE => installed_engine(&engine).is_some(),
+        rows::JAPANESE_URL | rows::JAPANESE_AUTH_KEY | rows::JAPANESE_CHECK => jp_ext,
+        rows::MULTILINGUAL_URL | rows::MULTILINGUAL_AUTH_KEY | rows::MULTILINGUAL_CHECK => ml_ext,
         _ => true,
     }
+}
+
+/// The search and the page must agree on which model selectors are drawn.
+pub(crate) fn model_row_visible(id: &str, voice: &Value) -> bool {
+    row_visible(id, voice)
 }
 
 /// The engine that reads Japanese: speech.cpp when none is saved.

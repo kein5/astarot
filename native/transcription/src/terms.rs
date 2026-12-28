@@ -266,4 +266,23 @@ mod tests {
         assert_eq!(terms.corrected("そのまま"), "そのまま");
         assert_eq!(terms.spoken("そのまま"), "そのまま");
     }
+
+    #[test]
+    fn occurring_finds_term_at_end_of_text() {
+        let terms = dictionary(&["猫丸=ねこまる", "VRChat"]);
+        assert_eq!(terms.occurring("猫丸 VRChat", 1), vec!["VRChat"]);
+        assert_eq!(terms.occurring("hello VRChat", 10), vec!["VRChat"]);
+    }
+
+    #[test]
+    fn kana_only_written_form_is_not_converted_across_kana() {
+        let terms = dictionary(&["ワールド"]);
+        assert_eq!(terms.corrected("わーるど"), "わーるど");
+    }
+
+    #[test]
+    fn empty_written_entry_is_ignored() {
+        let terms = dictionary(&["  =ignored"]);
+        assert_eq!(terms.corrected("ignored"), "ignored");
+    }
 }

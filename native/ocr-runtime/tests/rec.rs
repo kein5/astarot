@@ -144,3 +144,53 @@ fn separators_and_the_space_before_them_keep_the_line_s_direction() {
     assert_eq!(bidi_display("a \u{628} \t\u{62a}"), "a \u{628} \t\u{62a}");
     assert_eq!(bidi_display("a \u{628}\t \u{62a} b"), "a \u{628}\t\u{62a}  b");
 }
+
+#[test]
+fn resize_norm_ceils_width_keeps_row_order_and_allows_zero_output_width() {
+    // 10×11 scales to 48 * 10 / 11 = 43.636..., which rounds up to 44 columns.
+    let (planes, width) = resize_norm(&line(10, 11), 2.0);
+    assert_eq!(width, 96);
+    assert_eq!(filled(&planes, width).0, 44);
+
+    // Distinct rows stay in their vertical positions rather than repeating the top row.
+    let mut data = vec![0u8; 4 * 2 * 3];
+    data[4 * 3..].fill(255);
+    let striped = BgrImage::new(4, 2, data).unwrap();
+    let (planes, width) = resize_norm(&striped, 0.5);
+    assert_eq!(width, 24);
+    assert_eq!(planes[0], -1.0);
+    assert_eq!(planes[(REC_HEIGHT - 1) * width], 1.0);
+
+    // A zero max_wh_ratio produces zero columns without forcing a 1-column minimum.
+    let (planes, width) = resize_norm(&line(10, 10), 0.0);
+    assert_eq!(width, 0);
+    assert!(planes.is_empty());
+}
+
+#[test]
+fn ctc_decode_rounds_each_step_deduplicates_unknown_runs_and_empty_dict_keeps_space() {
+    assert_eq!(ctc_characters(&[]), ["blank", " "]);
+
+    let characters = ctc_characters(&["a".to_string(), "b".to_string()]);
+    // Rounding each maximum to 5 decimals gives 0.60000 and 0.60001 (mean 0.600005 -> 0.60000);
+    // skipping per-step rounding would give mean ~0.600009 -> 0.60001.
+    let probs = [[0.0, 0.600004, 0.0, 0.0], [0.0, 0.0, 0.600014, 0.0]].concat();
+    assert_eq!(ctc_decode(&probs, 2, 4, &characters), ("ab".to_string(), 0.6));
+
+    // Repeated out-of-range class indices collapse as one run instead of counting every step.
+    let short = ctc_characters(&["a".to_string()]);
+    let probs = [[0.0, 0.1, 0.1, 0.0, 0.8], [0.0, 0.1, 0.1, 0.0, 0.4]].concat();
+    assert_eq!(ctc_decode(&probs, 2, 5, &short), (String::new(), 0.8));
+}
+
+#[test]
+fn bidi_display_drops_boundary_neutrals_treats_isolates_as_neutral_and_handles_hebrew_base() {
+    // Boundary neutral (U+200B) is removed before reordering.
+    assert_eq!(bidi_display("a\u{200b}b"), "ab");
+    // Isolate codes count as neutral (ON), not left-to-right (L).
+    assert_eq!(bidi_display("\u{627}\u{2066}ab"), "ab\u{2066}\u{627}");
+    // Strong R (Hebrew) sets the paragraph base direction to right-to-left.
+    assert_eq!(bidi_display("\u{5d0}\u{5d1} abc"), "abc \u{5d1}\u{5d0}");
+    // Characters outside the BMP pass through mirroring unchanged.
+    assert_eq!(bidi_display("\u{628} \u{1f600} \u{62a}"), "\u{62a} \u{1f600} \u{628}");
+}

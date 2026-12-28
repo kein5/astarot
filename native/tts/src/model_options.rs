@@ -1,7 +1,7 @@
 //! Bounded synthesis capabilities from speech.cpp's model information.
 
 use serde::Serialize;
-use serde_json::{Number, Value};
+use serde_json::Value;
 
 /// Optional generation controls. Sent only when set, and only after the
 /// server's model information says it accepts them.
@@ -32,6 +32,25 @@ pub struct SeedRange {
     pub maximum: u64,
 }
 
+/// Supported `max_seconds` range advertised by a synthesis model in `/v1/models`,
+/// stored in milliseconds so [`ModelOptions`] keeps `Eq`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxSecondsRange {
+    pub min_ms: u64,
+    pub exclusive_min: bool,
+    pub max_ms: u64,
+}
+
+impl MaxSecondsRange {
+    /// Clamp `budget_ms` into the model's supported range, returning seconds when a valid
+    /// value does not exceed `budget_ms`.
+    pub fn clamp_seconds(self, budget_ms: u64) -> Option<f64> {
+        let clamped = budget_ms.min(self.max_ms);
+        let above_min = if self.exclusive_min { clamped > self.min_ms } else { clamped >= self.min_ms };
+        above_min.then(|| clamped as f64 / 1000.0)
+    }
+}
+
 /// One voice the synthesis model speaks with, as speech.cpp lists it in `speech.voices`: its
 /// name (what `voice` takes), and its language, gender and description, empty when not given.
 /// A voice file the server was started with (`--add-voice`) is one of them.
@@ -54,6 +73,8 @@ pub struct ModelOptions {
     pub voice_caption: bool,
     #[serde(skip)]
     pub codec_decoders: Vec<String>,
+    #[serde(skip)]
+    pub max_seconds: Option<MaxSecondsRange>,
     /// The model reads tags written in the text (#1998). speech.cpp has no option for the tags
     /// themselves: Irodori-TTS v5 of 40 steps takes the scale of their guidance, `cfg_scale_tag`,
     /// and v5 Small MF (speech.cpp 0.16.0), which learned that guidance, takes no option of it, so
@@ -106,24 +127,55 @@ fn voices(speech: &serde_json::Map<String, Value>, options: &[Value]) -> Vec<Voi
     result
 }
 
-/// The integer value of a JSON number written as an integer, saturated to i128.
-/// Floats (`1.0`, `1e2`) are not integers, as in Python's `json`.
-fn integer(number: &Number) -> Option<i128> {
-    let literal = number.to_string();
-    let digits = literal.strip_prefix('-').unwrap_or(&literal);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some(literal.parse::<i128>().unwrap_or(if literal.starts_with('-') { i128::MIN } else { i128::MAX }))
-}
-
-/// An option's bound: the default when absent, otherwise it must be an integer.
-fn bound(option: &serde_json::Map<String, Value>, key: &str, default: i128) -> Result<i128, &'static str> {
+/// Keep the decimal digits until the bounds have been compared. Both may exceed i128.
+fn bound(option: &serde_json::Map<String, Value>, key: &str, default: u64) -> Result<String, &'static str> {
     match option.get(key) {
-        None => Ok(default),
-        Some(Value::Number(number)) => integer(number).ok_or("invalid_seed_range"),
+        None => Ok(default.to_string()),
+        Some(Value::Number(number)) => {
+            let literal = number.as_str();
+            let digits = literal.strip_prefix('-').unwrap_or(literal);
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("invalid_seed_range");
+            }
+            Ok(if literal == "-0" { "0" } else { literal }.to_owned())
+        }
         Some(_) => Err("invalid_seed_range"),
     }
+}
+
+/// JSON integers have no leading zeros. Compare magnitudes by length, then by digits.
+fn reversed(low: &str, high: &str) -> bool {
+    match (low.starts_with('-'), high.starts_with('-')) {
+        (false, false) => (low.len(), low) > (high.len(), high),
+        (true, true) => (low.len(), low) < (high.len(), high),
+        (_, negative_high) => negative_high,
+    }
+}
+
+/// Parse an optional float `max_seconds` range from `/v1/models`.
+/// Malformed bounds are ignored so an unexpected schema never blocks synthesis.
+fn parse_max_seconds(option: &serde_json::Map<String, Value>) -> Option<MaxSecondsRange> {
+    let (min_val, exclusive_min) = if let Some(v) = option.get("exclusive_minimum") {
+        (v.as_f64()?, true)
+    } else if let Some(v) = option.get("minimum") {
+        (v.as_f64()?, false)
+    } else {
+        (0.0, true)
+    };
+    if !min_val.is_finite() || min_val < 0.0 {
+        return None;
+    }
+    let max_val = match option.get("maximum") {
+        Some(v) => v.as_f64()?,
+        None => 600.0,
+    };
+    if !max_val.is_finite() || max_val <= 0.0 {
+        return None;
+    }
+    let min_ms = (min_val * 1000.0).ceil() as u64;
+    let max_ms = (max_val * 1000.0).floor() as u64;
+    let valid = if exclusive_min { max_ms > min_ms } else { max_ms >= min_ms };
+    valid.then_some(MaxSecondsRange { min_ms, exclusive_min, max_ms })
 }
 
 /// Read `/v1/models`. Exactly one synthesis model must be listed.
@@ -144,7 +196,7 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
         let (Some(id), Some(options)) = (id, options) else {
             return Err("invalid_options");
         };
-        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, codec_decoders: Vec::new(), tags: reads_tags(speech), voices: voices(speech, options) };
+        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, codec_decoders: Vec::new(), max_seconds: None, tags: reads_tags(speech), voices: voices(speech, options) };
         let mut seen = std::collections::HashSet::new();
         for option in options {
             let option = option.as_object().ok_or("invalid_option")?;
@@ -155,13 +207,17 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
             let kind = option.get("type").and_then(Value::as_str);
             if name == "seed" && kind == Some("int") {
                 let low = bound(option, "minimum", 0)?;
-                let high = bound(option, "maximum", SAFE_SEED_MAX as i128)?;
-                if low > high {
+                let high = bound(option, "maximum", SAFE_SEED_MAX)?;
+                if reversed(&low, &high) {
                     return Err("invalid_seed_range");
                 }
-                let (low, high) = (low.max(0), high.min(SAFE_SEED_MAX as i128));
+                if high.starts_with('-') {
+                    continue;
+                }
+                let low = if low.starts_with('-') { 0 } else { low.parse::<u64>().unwrap_or(u64::MAX) };
+                let high = high.parse::<u64>().unwrap_or(SAFE_SEED_MAX).min(SAFE_SEED_MAX);
                 if low <= high {
-                    result.seed = Some(SeedRange { minimum: low as u64, maximum: high as u64 });
+                    result.seed = Some(SeedRange { minimum: low, maximum: high });
                 }
             }
             if name == "instructions" && kind == Some("string") {
@@ -178,6 +234,9 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
             }
             if name == "cfg_scale_tag" {
                 result.tags = true;
+            }
+            if name == "max_seconds" && matches!(kind, Some("float" | "number")) {
+                result.max_seconds = parse_max_seconds(option);
             }
         }
         models.push(result);
@@ -256,6 +315,21 @@ mod tests {
     }
 
     #[test]
+    fn seed_bounds_beyond_i128_are_ordered_before_clipping() {
+        let small = "1".repeat(45);
+        let large = "2".repeat(45);
+        let parse = |low: &str, high: &str| {
+            let minimum: Value = serde_json::from_str(low).unwrap();
+            let maximum: Value = serde_json::from_str(high).unwrap();
+            parse_options(&card(json!([{"name":"seed", "type":"int", "minimum":minimum, "maximum":maximum}])))
+        };
+        assert_eq!(parse(&large, &small), Err("invalid_seed_range"));
+        assert_eq!(parse(&format!("-{small}"), &format!("-{large}")), Err("invalid_seed_range"));
+        assert_eq!(parse(&small, &large).unwrap().seed, None);
+        assert_eq!(parse(&format!("-{large}"), &large).unwrap().seed, Some(SeedRange { minimum: 0, maximum: SAFE_SEED_MAX }));
+    }
+
+    #[test]
     fn seed_bounds_default_clamp_and_must_be_integers() {
         let default = parse_options(&card(json!([{"name": "seed", "type": "int"}]))).unwrap();
         assert_eq!(default.seed, Some(SeedRange { minimum: 0, maximum: SAFE_SEED_MAX }));
@@ -308,6 +382,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_max_seconds_bounds_and_clamps_budget() {
+        let qwen = parse_options(&card(json!([
+            {"name": "max_seconds", "type": "float", "required": false, "steers": true, "exclusive_minimum": 0, "maximum": 655.36}
+        ])))
+        .unwrap();
+        let range = qwen.max_seconds.expect("max_seconds parsed");
+        assert_eq!(range, MaxSecondsRange { min_ms: 0, exclusive_min: true, max_ms: 655_360 });
+        assert_eq!(range.clamp_seconds(10_000), Some(10.0));
+        assert_eq!(range.clamp_seconds(0), None);
+
+        let tight = parse_options(&card(json!([
+            {"name": "max_seconds", "type": "number", "minimum": 2.0, "maximum": 8.5}
+        ])))
+        .unwrap()
+        .max_seconds
+        .unwrap();
+        assert_eq!(tight.clamp_seconds(10_000), Some(8.5));
+        assert_eq!(tight.clamp_seconds(2_000), Some(2.0));
+        assert_eq!(tight.clamp_seconds(1_500), None);
+
+        // Malformed or inverted bounds are ignored without failing model option parsing.
+        for bad in [
+            json!([{"name": "max_seconds", "type": "string"}]),
+            json!([{"name": "max_seconds", "type": "float", "minimum": -1.0, "maximum": 10.0}]),
+            json!([{"name": "max_seconds", "type": "float", "minimum": 10.0, "maximum": 5.0}]),
+            json!([{"name": "max_seconds", "type": "float", "exclusive_minimum": 5.0, "maximum": 5.0}]),
+            json!([{"name": "max_seconds", "type": "float", "maximum": 0.0}]),
+        ] {
+            assert_eq!(parse_options(&card(bad.clone())).unwrap().max_seconds, None, "{bad}");
+        }
+    }
+
+    #[test]
     fn rejects_malformed_or_ambiguous_catalogs() {
         let synthesis = json!({"id": "a", "speech": {"task": "synthesis", "options": []}});
         let recognition = json!({"id": "b", "speech": {"task": "recognition"}});
@@ -330,5 +437,46 @@ mod tests {
         ] {
             assert_eq!(parse_options(&document), Err(code), "{document}");
         }
+    }
+
+    #[test]
+    fn codec_decoder_instructions_type_and_single_point_seed_bounds() {
+        let dec = parse_options(&card(json!([
+            {"name": "codec_decoder", "type": "string", "choices": ["w384-48k", "other", 123, "w768-48k"]}
+        ])))
+        .unwrap();
+        assert_eq!(dec.codec_decoders, vec!["w384-48k", "w768-48k"]);
+        let wrong_dec = parse_options(&card(json!([
+            {"name": "codec_decoder", "type": "int", "choices": ["w384-48k"]}
+        ])))
+        .unwrap();
+        assert!(wrong_dec.codec_decoders.is_empty());
+
+        assert!(!parse_options(&card(json!([{"name": "instructions", "type": "int"}]))).unwrap().instructions);
+
+        let single = parse_options(&card(json!([{"name": "seed", "type": "int", "minimum": 5, "maximum": 5}]))).unwrap();
+        assert_eq!(single.seed, Some(SeedRange { minimum: 5, maximum: 5 }));
+    }
+
+    #[test]
+    fn exact_inclusive_limits_are_accepted() {
+        let synthesis = json!({"id": "a", "speech": {"task": "synthesis", "options": []}});
+        let recognition = json!({"id": "b", "speech": {"task": "recognition"}});
+        let mut rows = vec![synthesis];
+        rows.extend(std::iter::repeat_n(recognition, 31));
+        assert_eq!(parse_options(&json!({"data": rows})).unwrap().model, "a");
+
+        let opts: Vec<Value> = (0..128).map(|i| json!({"name": format!("o{i}")})).collect();
+        assert_eq!(parse_options(&card(Value::Array(opts))).unwrap().model, "tts-test");
+
+        let n64 = "v".repeat(64);
+        let d256 = "d".repeat(256);
+        let doc = json!({"data": [{"id": "m", "speech": {"task": "synthesis",
+            "voices": [{"name": n64, "language": "ja", "gender": "f", "description": d256}],
+            "options": []}}]});
+        assert_eq!(
+            parse_options(&doc).unwrap().voices,
+            vec![Voice { name: n64, language: "ja".into(), gender: "f".into(), description: d256 }]
+        );
     }
 }

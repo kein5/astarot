@@ -62,7 +62,7 @@ fn char_len(text: &str) -> usize {
 pub fn parse_term(value: &Value) -> Result<String, Invalid> {
     const INVALID: Invalid = Invalid::Term;
     let text = value.as_str().ok_or(INVALID)?;
-    if text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
+    if text.chars().any(char::is_control) {
         return Err(INVALID);
     }
     let trimmed = text.trim();
@@ -831,6 +831,15 @@ impl SettingValue for DirectSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vocabulary_rejects_controls_before_normalizing_whitespace() {
+        for c in ('\0'..='\u{1f}').chain('\u{7f}'..='\u{9f}') {
+            for term in [format!("{c}ab"), format!("a{c}b"), format!("ab={c}x"), format!("ab=x{c}y")] {
+                assert_eq!(parse_term(&json!(term)), Err(Invalid::Term));
+            }
+        }
+    }
 
     // #792: the built-in terms live in a data file (astarot-transcription's data/vrchat_terms.txt).
     // Each line keeps the rules of a user's term and is already in its canonical form, and no

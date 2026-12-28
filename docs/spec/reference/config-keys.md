@@ -31,8 +31,8 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `SHOW_RESEND_BUTTON` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `FONT_FAMILY` | `String` | str | `"Yu Gothic UI"` | batched after 2 seconds |  |
 | `UI_LANGUAGE` | `String` | str (one of `SELECTABLE_UI_LANGUAGE_LIST`) | `"en"` | batched after 2 seconds | One of `SELECTABLE_UI_LANGUAGE_LIST`. |
-| `MAIN_WINDOW_GEOMETRY` | `Value` | validated by `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | immediately | `x_pos`, `y_pos`, `width` and `height`. |
-| `SETTINGS_WINDOW_GEOMETRY` | `Value` | validated by `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | immediately | `x_pos`, `y_pos`, `width` and `height` (#1236). |
+| `MAIN_WINDOW_GEOMETRY` | `SavedWindowGeometry` | validated by `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | immediately | `x_pos`, `y_pos`, `width` and `height`. |
+| `SETTINGS_WINDOW_GEOMETRY` | `SavedWindowGeometry` | validated by `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | immediately | `x_pos`, `y_pos`, `width` and `height` (#1236). |
 | `MIC_THRESHOLD` | `i64` | int, custom validation | `300` | batched after 2 seconds |  |
 | `MIC_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `MIC_RECORD_TIMEOUT` | `i64` | validated by `asr_timeout` | `3` | batched after 2 seconds | In seconds. |
@@ -40,11 +40,11 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `MIC_MAX_PHRASES` | `i64` | int (0 to 30) | `10` | batched after 2 seconds |  |
 | `MIC_AVG_LOGPROB` | `f64` | number (-2.0 to 0.0) | `-0.8` | batched after 2 seconds |  |
 | `MIC_NO_SPEECH_PROB` | `f64` | number (0.0 to 1.0) | `0.6` | batched after 2 seconds |  |
-| `HOTKEYS` | `Value` | validated by `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | immediately | Each action's key combination, or `null`. |
-| `HOTKEYS_EXTRA` | `Value` | validated by `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | immediately |  |
+| `HOTKEYS` | `HotkeyBindings` | validated by `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | immediately | Each action's key combination, or `null`. |
+| `HOTKEYS_EXTRA` | `HotkeyBindings` | validated by `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | immediately |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | immediately | CPUI has offered its default once, even if another action already had the keys. |
-| `SAVED_PHRASES` | `Value` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false, "sound_events": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `SAVED_PHRASES` | `SavedPhrases` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately | `{slot: {"text": phrase}}` for the eight slots (#445). |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | validated by `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | immediately | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int (250 to 10_000) | `1000` | batched after 2 seconds |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int (256 to 2048) | `1024` | batched after 2 seconds |  |
@@ -71,7 +71,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `USAGE_PRESETS` | `Vec<String>` | validated by `usage_presets` | `["translation"]` | immediately | What the settings menu and the main switches show (#554): what the app is used for. |
 | `USAGE_ENVIRONMENT` | `String` | str, custom validation | `"both"` | immediately | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str, custom validation | `"grid"` | batched after 2 seconds | `grid` or `list`. |
-| `THEME` | `Value` | validated by `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
+| `THEME` | `Theme` | validated by `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | batched after 2 seconds | `preset` and the `custom` colors (#965). |
 | `SPEAKER_THRESHOLD` | `i64` | int, custom validation | `300` | batched after 2 seconds |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | validated by `asr_timeout` | `3` | batched after 2 seconds | In seconds. |
@@ -142,7 +142,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `AUTO_DOWNLOAD_MODELS` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SAFE_MODE` | `bool` | bool | `true` | batched after 2 seconds | A main switch whose predicted memory passes the budget line cannot be turned on (#1971). On by default. |
 | `RESOURCE_BUDGET_DEDUCTION_GIB` | `i64` | int (0 to MAX_BUDGET_DEDUCTION_GIB) | `4` | batched after 2 seconds | What the budget line leaves from each memory's size, in GiB (#1925). |
-| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `Value` | dict, custom validation | `{}` | immediately | The consents to the downloads of the models of earlier versions, by model. |
+| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `LegacyModelConsents` | dict, custom validation | `{}` | immediately | The consents to the downloads of the models of earlier versions, by model. |
 | `SELECTED_TAB_NO` | `String` | str (one of `SELECTABLE_TAB_NO_LIST`) | `"1"` | batched after 2 seconds | One of `SELECTABLE_TAB_NO_LIST`. |
 | `SELECTED_TRANSCRIPTION_ENGINE` | `Option<String>` | str or null, custom validation | `null` | batched after 2 seconds | One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen. |
 | `SELECTED_RELEASE_CHANNEL` | `String` | str (one of `SELECTABLE_RELEASE_CHANNEL_LIST`) | `"stable"` | batched after 2 seconds | One of `SELECTABLE_RELEASE_CHANNEL_LIST`. |
@@ -204,7 +204,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OCR_MIN_CONFIDENCE` | `f64` | number (0.1 to 0.99) | `0.85` | batched after 2 seconds |  |
 | `OCR_BUBBLE_MIN_TEXT_LENGTH` | `i64` | int (1 to 50) | `2` | batched after 2 seconds |  |
 | `OCR_CAPTURE_REGION` | `CaptureRegion` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | `x`, `y`, `width` and `height` as parts of the window. |
-| `OCR_VR_CAPTURE_REGION` | `Value` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | The same in the headset's view. |
+| `OCR_VR_CAPTURE_REGION` | `CaptureRegion` | dict, validated by `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | batched after 2 seconds | The same in the headset's view. |
 | `OCR_CHATBOX_FILTER` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `OCR_PORTAL_RESTORE_TOKEN` | `String` | str, custom validation | `""` | immediately | The screen cast portal's token for the window chosen last (Linux). |
@@ -253,9 +253,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_OCR_CAPTURE` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | not saved |  |
-| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | not saved | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
-| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | not saved |  |
+| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `AvailabilityMap` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | not saved | Which built-in weights are downloaded. |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
+| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | not saved |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
@@ -269,7 +269,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_OPENAI_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_CUSTOM_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_DEEPGRAM_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
-| `DEEPGRAM_MODEL_LANGUAGES` | `Value` | dict | `{}` | not saved | The languages of each Deepgram model. |
+| `DEEPGRAM_MODEL_LANGUAGES` | `ModelLanguages` | dict | `{}` | not saved | The languages of each Deepgram model. |
 
 ---
 
@@ -302,8 +302,8 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SHOW_RESEND_BUTTON` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `FONT_FAMILY` | `String` | str | `"Yu Gothic UI"` | 2秒後にまとめて |  |
 | `UI_LANGUAGE` | `String` | str（`SELECTABLE_UI_LANGUAGE_LIST`のどれか） | `"en"` | 2秒後にまとめて | One of `SELECTABLE_UI_LANGUAGE_LIST`. |
-| `MAIN_WINDOW_GEOMETRY` | `Value` | 検証 `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | 即時 | `x_pos`, `y_pos`, `width` and `height`. |
-| `SETTINGS_WINDOW_GEOMETRY` | `Value` | 検証 `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | 即時 | `x_pos`, `y_pos`, `width` and `height` (#1236). |
+| `MAIN_WINDOW_GEOMETRY` | `SavedWindowGeometry` | 検証 `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | 即時 | `x_pos`, `y_pos`, `width` and `height`. |
+| `SETTINGS_WINDOW_GEOMETRY` | `SavedWindowGeometry` | 検証 `window_geometry` | `{"x_pos": 0, "y_pos": 0, "width": 870, "height": 654}` | 即時 | `x_pos`, `y_pos`, `width` and `height` (#1236). |
 | `MIC_THRESHOLD` | `i64` | int、独自の検証 | `300` | 2秒後にまとめて |  |
 | `MIC_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `MIC_RECORD_TIMEOUT` | `i64` | 検証 `asr_timeout` | `3` | 2秒後にまとめて | In seconds. |
@@ -311,11 +311,11 @@ State that exists only while the app runs, lists of choices and read-only values
 | `MIC_MAX_PHRASES` | `i64` | int（0〜30） | `10` | 2秒後にまとめて |  |
 | `MIC_AVG_LOGPROB` | `f64` | number（-2.0〜0.0） | `-0.8` | 2秒後にまとめて |  |
 | `MIC_NO_SPEECH_PROB` | `f64` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |  |
-| `HOTKEYS` | `Value` | 検証 `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 | Each action's key combination, or `null`. |
-| `HOTKEYS_EXTRA` | `Value` | 検証 `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | 即時 |  |
+| `HOTKEYS` | `HotkeyBindings` | 検証 `hotkeys` | `{"stop_all": null, "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 | Each action's key combination, or `null`. |
+| `HOTKEYS_EXTRA` | `HotkeyBindings` | 検証 `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | 即時 |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | 即時 | CPUI has offered its default once, even if another action already had the keys. |
-| `SAVED_PHRASES` | `Value` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "external_cli_translation": false, "sound_events": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `SAVED_PHRASES` | `SavedPhrases` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 | `{slot: {"text": phrase}}` for the eight slots (#445). |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | 検証 `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | 即時 | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int（250〜10_000） | `1000` | 2秒後にまとめて |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int（256〜2048） | `1024` | 2秒後にまとめて |  |
@@ -342,7 +342,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `USAGE_PRESETS` | `Vec<String>` | 検証 `usage_presets` | `["translation"]` | 即時 | What the settings menu and the main switches show (#554): what the app is used for. |
 | `USAGE_ENVIRONMENT` | `String` | str、独自の検証 | `"both"` | 即時 | Where the app is used: `vr`, `desktop` or `both` (#1569). |
 | `CATALOG_LAYOUT` | `String` | str、独自の検証 | `"grid"` | 2秒後にまとめて | `grid` or `list`. |
-| `THEME` | `Value` | 検証 `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
+| `THEME` | `Theme` | 検証 `theme` | `{"preset": "graphite", "custom": {"base": "#1f1f22", "accent": "#9aa8f0"}}` | 2秒後にまとめて | `preset` and the `custom` colors (#965). |
 | `SPEAKER_THRESHOLD` | `i64` | int、独自の検証 | `300` | 2秒後にまとめて |  |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SPEAKER_RECORD_TIMEOUT` | `i64` | 検証 `asr_timeout` | `3` | 2秒後にまとめて | In seconds. |
@@ -413,7 +413,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `AUTO_DOWNLOAD_MODELS` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SAFE_MODE` | `bool` | bool | `true` | 2秒後にまとめて | A main switch whose predicted memory passes the budget line cannot be turned on (#1971). On by default. |
 | `RESOURCE_BUDGET_DEDUCTION_GIB` | `i64` | int（0〜MAX_BUDGET_DEDUCTION_GIB） | `4` | 2秒後にまとめて | What the budget line leaves from each memory's size, in GiB (#1925). |
-| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `Value` | dict、独自の検証 | `{}` | 即時 | The consents to the downloads of the models of earlier versions, by model. |
+| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `LegacyModelConsents` | dict、独自の検証 | `{}` | 即時 | The consents to the downloads of the models of earlier versions, by model. |
 | `SELECTED_TAB_NO` | `String` | str（`SELECTABLE_TAB_NO_LIST`のどれか） | `"1"` | 2秒後にまとめて | One of `SELECTABLE_TAB_NO_LIST`. |
 | `SELECTED_TRANSCRIPTION_ENGINE` | `Option<String>` | str か null、独自の検証 | `null` | 2秒後にまとめて | One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen. |
 | `SELECTED_RELEASE_CHANNEL` | `String` | str（`SELECTABLE_RELEASE_CHANNEL_LIST`のどれか） | `"stable"` | 2秒後にまとめて | One of `SELECTABLE_RELEASE_CHANNEL_LIST`. |
@@ -475,7 +475,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OCR_MIN_CONFIDENCE` | `f64` | number（0.1〜0.99） | `0.85` | 2秒後にまとめて |  |
 | `OCR_BUBBLE_MIN_TEXT_LENGTH` | `i64` | int（1〜50） | `2` | 2秒後にまとめて |  |
 | `OCR_CAPTURE_REGION` | `CaptureRegion` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | `x`, `y`, `width` and `height` as parts of the window. |
-| `OCR_VR_CAPTURE_REGION` | `Value` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | The same in the headset's view. |
+| `OCR_VR_CAPTURE_REGION` | `CaptureRegion` | dict、検証 `ocr_region` | `{"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}` | 2秒後にまとめて | The same in the headset's view. |
 | `OCR_CHATBOX_FILTER` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OCR_USE_CHATBOX_DETECTOR` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `OCR_PORTAL_RESTORE_TOKEN` | `String` | str、独自の検証 | `""` | 即時 | The screen cast portal's token for the window chosen last (Linux). |
@@ -524,9 +524,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_OCR_CAPTURE` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | 保存しない |  |
-| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | 保存しない | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
-| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | 保存しない |  |
+| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `AvailabilityMap` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | 保存しない | Which built-in weights are downloaded. |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
+| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | 保存しない |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
@@ -540,4 +540,4 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_OPENAI_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_CUSTOM_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_DEEPGRAM_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
-| `DEEPGRAM_MODEL_LANGUAGES` | `Value` | dict | `{}` | 保存しない | The languages of each Deepgram model. |
+| `DEEPGRAM_MODEL_LANGUAGES` | `ModelLanguages` | dict | `{}` | 保存しない | The languages of each Deepgram model. |

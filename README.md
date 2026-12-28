@@ -1,21 +1,11 @@
 <p align="center">
-  <img src="docs/brand/astarot/social-preview.jpg" width="100%" alt="ASTAROT: node-based speech and translation">
+  <img src="docs/brand/astarot/social-preview.jpg" width="560" alt="ASTAROT: node-based speech and translation">
 </p>
 
-<h1 align="center">
-  <a name="astarot"></a>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/astarot/logo-horizontal-dark.png">
-    <img src="docs/brand/astarot/logo-horizontal-light.png" width="600" alt="ASTAROT: Speech, Translation, Accessibility, Revoicing &amp; OCR Toolkit">
-  </picture>
-</h1>
+<a name="astarot"></a>
 
 <p align="center">
-  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
-</p>
-
-<p align="center">
-  <strong>Compose speech recognition, translation, captions and read-aloud as a node graph — and extend it with plugins.</strong>
+  <strong>Connect speech recognition, translation, captions and text to speech in a node graph. Extend it with plugins.</strong>
 </p>
 
 <p align="center">
@@ -38,6 +28,10 @@ ASTAROT (formerly VRCT-VOX) is a desktop app that composes speech recognition (A
 
 ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
 
+<p align="center">
+  <img src="site/public/screenshots/en/main.webp" width="100%" alt="ASTAROT’s default workflow showing how input, translation and output nodes connect">
+</p>
+
 ## Getting started
 
 1. Check the [system requirements](https://kein5.github.io/astarot/en/guide/requirements) and [download ASTAROT](https://github.com/kein5/astarot/releases/latest) for Windows or Linux.
@@ -45,7 +39,7 @@ ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained b
 3. To send a translation, follow [First setup](https://kein5.github.io/astarot/en/guide/first-setup) to prepare a translation model and enable OSC in VRChat. In ASTAROT, turn on "Send message to VRChat" under Settings → "VRChat". A new installation leaves it off.
 4. Choose your languages under Settings → "Translation". Open "Default workflow" in the sidebar and select "Edit a copy". Turn on "VRC chat", review the confirmation and turn off any inputs you do not need.
 
-   ![Your language and Target language under Settings → Translation](docs/readmes/images/translation-en.webp)
+   <img src="docs/readmes/images/translation-en.webp" width="440" alt="Your language and Target language under Settings → Translation">
 
 5. Select "Save workflow" and turn on the copy in the sidebar. This starts any enabled microphone input.
 6. Open the control panel from the tray menu, turn on "Translation" and send a short message. Check the result in "Log" in the sidebar.
@@ -54,9 +48,9 @@ ASTAROT is based on [VRCT](https://github.com/misyaguziya/VRCT) and maintained b
 
 ### Workflows on the desktop and in VR
 
-In ASTAROT 0.10.0, the main window shows a node graph. Start with a template and connect the cards. For example, you can connect typed chat and transcribed speech to the same translation node. Save the workflow and turn it on in the sidebar. In SteamVR, use the [launcher on your wrist](https://kein5.github.io/astarot/en/features/vr) to switch between saved workflows or read the log.
+The main window shows a node graph. Start with a template and connect the cards. For example, you can connect typed chat and transcribed speech to the same translation node. Save the workflow and turn it on in the sidebar. In SteamVR, use the [launcher on your wrist](https://kein5.github.io/astarot/en/features/vr) to switch between saved workflows or read the log.
 
-A [plugin](https://kein5.github.io/astarot/en/guide/privacy) can process final text in a workflow. Register only programs you trust. They run with your permissions and can access files and the network.
+A [plugin](https://kein5.github.io/astarot/en/guide/privacy) can process text, supply inputs or events, add actions or run audio workers in a workflow. Register only programs you trust. They run with your permissions and can access files and the network.
 
 ### Live captions and translated speech
 
@@ -86,7 +80,7 @@ Turn on "Talk AI" under Settings → "Experimental". Open Settings → "Talk AI"
 
   Under "External servers and engines", you can also connect to VOICEVOX, AivisSpeech, SHAREVOX or COEIROINK running on your PC. Credit each voice as its terms require.
 - **Hear yourself.** Optionally play the same speech on your own speakers or headphones.
-- **Bundled servers.** The speech.cpp servers start automatically when you turn on the corresponding switches on the control panel.
+- **Bundled servers.** The speech.cpp servers start automatically when you turn on a workflow that uses them or turn on the corresponding switches on the control panel.
 - **Model downloads.** You can download fixed versions of Irodori-TTS, Qwen3-TTS and RVC models from Hugging Face. Hugging Face also provides M2M100 and NLLB-200 for translation. For speech recognition, you can download any model that speech.cpp supports, including Qwen3-ASR, ReazonSpeech and Haas-ja.
 
   ASTAROT suggests standard or lighter models based on your GPU and VRAM. These suggestions do not guarantee that a model will run. Before each download, the app shows the license and size and asks for your consent.
@@ -98,7 +92,7 @@ Turn on "Talk AI" under Settings → "Experimental". Open Settings → "Talk AI"
   - The saved path stayed the same throughout the download.
   - For speech recognition models, Mic input has no model selected yet.
 
-  If ASTAROT skips applying the model, it will not try again automatically. To apply it yourself, open the model card and choose "Apply model path" or "Use this model". If Mic input already has a speech recognition model, choose "Use this model" to select the input.
+  If ASTAROT skips applying the model, it will not try again automatically. To apply it yourself, open the model card and choose "Use this model". If Mic input already has a speech recognition model, choose "Use this model" to select the input.
 - **Linux desktop.** Global shortcuts work on X11 and through the GlobalShortcuts portal on Wayland. With PipeWire, ASTAROT manages a virtual microphone and lets you select a microphone. The AppImage supports Japanese input with fcitx/Mozc or ibus.
 
   In Voice Typing Mode, you can paste into X11/XWayland windows.
@@ -191,7 +185,7 @@ Since 0.7.0, the executable, packages and release files have used the ASTAROT na
 
 - Executable: `astarot` (`astarot.exe` on Windows)
 - deb and rpm package: `astarot`
-- Release files: `ASTAROT.zip`, `ASTAROT_setup.exe` and `ASTAROT-<version>-linux-x64-release.*`
+- 0.11.0 release files: `ASTAROT-0.11.0-windows-x64.zip`, `ASTAROT-0.11.0-windows-x64-setup.exe` and `ASTAROT-0.11.0-linux-x64-release.*`
 - Application ID: `io.github.kein5.astarot`
 
 Through 0.6.x, the names were `vrct-vox`, `VRCT-VOX` and `io.github.kein5.vrct-vox`. We included copies of the release files under the old names throughout 0.7.x and stopped in 0.8.0.
@@ -202,7 +196,7 @@ Since 0.6.0, ASTAROT has stored its settings and data on Linux in two `astarot` 
 
 ## Privacy and models
 
-ASTAROT sends no usage data until you respond to a one-time notice. After that, ASTAROT reports two kinds of events to its own server unless you turn off "Send usage data" in Settings → Advanced.
+ASTAROT sends no usage data until you choose "Send" in the one-time notice, or turn on "Send usage data" in Settings → Advanced. Once enabled, ASTAROT reports two kinds of events to its own server until you turn "Send usage data" off.
 
 - App startup, once a day.
 - The fixed code for each error, once a day per code.

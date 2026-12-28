@@ -14,6 +14,8 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
+#[cfg(windows)]
+pub(crate) use platform::protect_directory;
 
 #[path = "trimasel.rs"]
 pub mod trimasel;

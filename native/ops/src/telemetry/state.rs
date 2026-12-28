@@ -37,9 +37,11 @@ fn day_of(at: Timestamp) -> String {
     at.strftime("%Y-%m-%d").to_string()
 }
 
+const SENT_FORMAT: &str = "%Y-%m-%d %H:%M";
+
 /// When an event went out, in the PC's local time, to the minute: `2026-11-21 09:05`.
 fn sent_at(at: &ZonedDateTime) -> String {
-    at.strftime("%Y-%m-%d %H:%M").to_string()
+    at.strftime(SENT_FORMAT).to_string()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,13 +54,18 @@ pub struct SentRow {
 impl SentRow {
     fn from_json(row: &Json) -> Option<SentRow> {
         let row = row.as_object()?;
-        let at = row.get("at")?.as_str()?.to_string();
+        let at = row.get("at")?.as_str()?;
+        let local = jiff::civil::DateTime::strptime(SENT_FORMAT, at).ok()?;
+        let formatted = local.strftime(SENT_FORMAT).to_string();
+        if formatted != at {
+            return None;
+        }
         let accepted = match row.get("accepted")? {
             Json::Bool(b) => *b,
             _ => return None,
         };
         let body = row.get("body")?.as_object()?.clone();
-        Some(SentRow { at, accepted, body })
+        Some(SentRow { at: formatted, accepted, body })
     }
 
     pub fn to_json(&self) -> Json {
@@ -315,6 +322,15 @@ mod tests {
     }
 
     #[test]
+    fn sent_rows_require_a_valid_local_date_and_minute() {
+        let parse = |at: &str| SentRow::from_json(&SentRow { at: at.into(), accepted: true, body: Object::new() }.to_json());
+        assert!(parse("2024-02-29 23:59").is_some());
+        for at in ["", "?", "2025-02-29 12:00", "2026-01-01 24:00", "2026-01-01 09:60", "2026-1-01 09:00", "2026-01-01 09:00:00"] {
+            assert!(parse(at).is_none(), "{at}");
+        }
+    }
+
+    #[test]
     fn only_the_latest_sent_events_are_kept_and_damaged_rows_are_dropped() {
         let (_dir, path) = fresh();
         let state = TelemetryState::new(Some(&path));
@@ -357,5 +373,88 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("{\n  \"last_app_started_date\": null,\n  \"errors_sent\": {},\n  \"sent\": [\n    {\n      \"at\": "), "{text}");
         assert!(text.ends_with("\"body\": {\n        \"event\": \"app_started\",\n        \"v\": 2\n      }\n    }\n  ]\n}"), "{text}");
+    }
+
+    #[test]
+    fn error_dedup_requires_exact_match_and_scans_all_recorded_codes() {
+        let (_dir, path) = fresh();
+        let state = TelemetryState::new(Some(&path));
+        state.mark_error_sent_today("ERR_LONG");
+        assert!(state.should_send_error_today("ERR"));
+        assert!(state.should_send_error_today("err_long"));
+        assert!(state.should_send_error_today(" "));
+
+        state.mark_error_sent_today("ERR_SECOND");
+        state.mark_error_sent_today("ERR_SECOND");
+        let saved = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let codes: Vec<&str> = saved.get("errors_sent").unwrap().get(&today()).unwrap().as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(codes, ["ERR_LONG", "ERR_SECOND"]);
+    }
+
+    #[test]
+    fn load_filters_invalid_sent_rows_before_taking_latest_limit() {
+        let (_dir, path) = fresh();
+        let row = |n: usize| SentRow { at: "2026-01-01 09:00".into(), accepted: true, body: Object::new().with("error_code", format!("CODE_{n}")) }.to_json();
+
+        let mut mixed: Vec<Json> = (0..SENT_LIMIT).map(row).collect();
+        mixed.extend((0..5).map(|_| Json::from("bad")));
+        let data = Json::from(Object::new().with("sent", mixed));
+        std::fs::write(&path, data.to_python_indented()).unwrap();
+        let kept = TelemetryState::new(Some(&path)).sent();
+        let codes: Vec<&str> = kept.iter().map(|r| r.body.get("error_code").unwrap().as_str().unwrap()).collect();
+        assert_eq!(codes, (0..SENT_LIMIT).map(|n| format!("CODE_{n}")).collect::<Vec<_>>());
+
+        let over_limit = Json::from(Object::new().with("sent", (0..SENT_LIMIT + 1).map(row).collect::<Vec<_>>()));
+        std::fs::write(&path, over_limit.to_python_indented()).unwrap();
+        let trimmed = TelemetryState::new(Some(&path)).sent();
+        let trimmed_codes: Vec<&str> = trimmed.iter().map(|r| r.body.get("error_code").unwrap().as_str().unwrap()).collect();
+        assert_eq!(trimmed_codes, (1..SENT_LIMIT + 1).map(|n| format!("CODE_{n}")).collect::<Vec<_>>());
+
+        let invalid_only = Json::from(Object::new().with("sent", vec![Json::from("bad"), Json::Null]));
+        std::fs::write(&path, invalid_only.to_python_indented()).unwrap();
+        assert!(TelemetryState::new(Some(&path)).sent().is_empty());
+    }
+
+    #[test]
+    fn sent_row_rejects_non_bool_accepted_and_non_object_body() {
+        for raw in [r#"{"at": "2026-01-01 09:00", "accepted": 1, "body": {}}"#, r#"{"at": "2026-01-01 09:00", "body": {}}"#, r#"{"at": "2026-01-01 09:00", "accepted": true, "body": []}"#] {
+            assert_eq!(SentRow::from_json(&Json::parse(raw).unwrap()), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn day_of_and_sent_at_handle_subseconds_and_negative_offsets() {
+        let before_epoch = Timestamp::from_nanosecond(-1).unwrap();
+        assert_eq!(day_of(before_epoch), "1969-12-31");
+        let after_epoch = Timestamp::new(86_399, 999_999_999).unwrap();
+        assert_eq!(day_of(after_epoch), "1970-01-01");
+
+        let at: Timestamp = "2026-11-21T01:30:00Z".parse().unwrap();
+        let neg = at.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(-5)));
+        assert_eq!(sent_at(&neg), "2026-11-20 20:30");
+        let half = at.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds(-5 * 3600 - 30 * 60).unwrap()));
+        assert_eq!(sent_at(&half), "2026-11-20 20:00");
+    }
+
+    #[test]
+    fn codes_on_skips_non_strings_and_preserves_order_and_empty_entries() {
+        let data = Data {
+            last_app_started_date: Json::Null,
+            errors_sent: Object::new().with("2026-01-01", vec![Json::from("FIRST"), Json::from(123u64), Json::Null, Json::from(""), Json::from("SECOND")]),
+            sent: Vec::new(),
+        };
+        assert_eq!(data.codes_on("2026-01-01"), ["FIRST", "", "SECOND"]);
+    }
+
+    #[test]
+    fn app_started_date_requires_exact_today_string() {
+        let (_dir, path) = fresh();
+        let day = today();
+        for value in [Json::from(20260101u64), Json::from(true), Json::Array(vec![]), Json::from(Object::new()), Json::from(""), Json::from(format!("{day}T00:00:00Z")), Json::from(format!("x{day}"))]
+        {
+            let doc = Json::from(Object::new().with("last_app_started_date", value.clone()));
+            std::fs::write(&path, doc.to_python_indented()).unwrap();
+            assert!(TelemetryState::new(Some(&path)).should_send_app_started_today(), "{value:?}");
+        }
     }
 }

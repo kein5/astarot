@@ -8,7 +8,7 @@ Windows comes first below; Linux is in [its own section](#linux).
 
 ## Windows
 
-1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `ASTAROT_setup.exe` from its "Assets".
+1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `ASTAROT-0.11.0-windows-x64-setup.exe` from its "Assets".
 2. Open the file you downloaded. If SmartScreen warns you, continue as the note below says.
 3. Start ASTAROT and follow [First setup](./first-setup) in Settings.
 
@@ -22,7 +22,7 @@ For VRChat to hear your speech, you also need a virtual cable ([Windows audio ro
 
 ### Run it without installing (ZIP)
 
-To run from an unpacked folder without installing, use `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x; the `VRCT-VOX_cuda.zip` of the 0.5 releases holds the same files).
+To run from an unpacked folder without installing, use `ASTAROT-0.11.0-windows-x64.zip` (`VRCT-VOX.zip` up to 0.6.x; the `VRCT-VOX_cuda.zip` of the 0.5 releases holds the same files).
 
 ::: details Where settings and data are stored (Windows)
 The settings (`config.json`), logs and downloaded models are inside the folder the app is in.
@@ -106,7 +106,7 @@ Every file also has build provenance: a record, signed by GitHub, of which workf
 To check a file, install the [GitHub CLI](https://cli.github.com/) and run this in the folder you downloaded to, with the name of the file you want to check:
 
 ```sh
-gh attestation verify ASTAROT_setup.exe --repo kein5/astarot
+gh attestation verify ASTAROT-0.11.0-windows-x64-setup.exe --repo kein5/astarot
 ```
 
 Files up to 0.5.0 were built before the repository was renamed to `kein5/astarot`, so their provenance names the old `kein5/VRCT-VOX`. To verify a file from 0.5.0 or earlier, run `gh attestation verify <file> --owner kein5 --signer-repo kein5/VRCT-VOX`.

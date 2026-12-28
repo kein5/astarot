@@ -21,7 +21,7 @@ impl std::fmt::Debug for BgrImage {
 
 impl BgrImage {
     pub fn new(width: usize, height: usize, data: Vec<u8>) -> Result<Self> {
-        if data.len() != width * height * 3 {
+        if width.checked_mul(height).and_then(|pixels| pixels.checked_mul(3)) != Some(data.len()) {
             return Err(Error::invalid("pixel buffer does not match the picture size"));
         }
         Ok(BgrImage { width, height, data })
@@ -42,8 +42,8 @@ impl BgrImage {
 
     /// The part `[x, x + w) × [y, y + h)`, clipped to the picture.
     pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> BgrImage {
-        let x1 = (x + w).min(self.width);
-        let y1 = (y + h).min(self.height);
+        let x1 = x.saturating_add(w).min(self.width);
+        let y1 = y.saturating_add(h).min(self.height);
         let (x0, y0) = (x.min(x1), y.min(y1));
         let (cw, ch) = (x1 - x0, y1 - y0);
         let mut data = Vec::with_capacity(cw * ch * 3);
@@ -120,7 +120,9 @@ mod tests {
     fn a_buffer_of_another_size_is_not_a_picture() {
         assert!(matches!(BgrImage::new(2, 2, vec![0; 11]), Err(Error::Invalid(_))));
         assert!(matches!(BgrImage::new(2, 2, vec![0; 13]), Err(Error::Invalid(_))));
+        assert!(matches!(BgrImage::new(2, 2, vec![0; 15]), Err(Error::Invalid(_))));
         assert_eq!(BgrImage::new(2, 2, vec![7; 12]).unwrap(), BgrImage::filled(2, 2, 7));
+        assert_eq!(BgrImage::new(0, 2, Vec::new()).unwrap().height, 2);
     }
 
     #[test]

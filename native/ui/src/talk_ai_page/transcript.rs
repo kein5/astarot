@@ -44,7 +44,12 @@ impl Transcript {
     pub(super) fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: &CoreLink) {
         setting_group(ui, theme, &words::TITLE.to_string(), |ui| {
             let toggle = if self.open { words::HIDE } else { words::SHOW };
-            if proxy::button(ui, page, toggle, false) {
+            let toggled = page.row(ui, rows::PROXY_TRANSCRIPT, 0.0, |ui, page| {
+                let response = ui.button(toggle.to_string()).response();
+                page.reveal_target(ui, rows::PROXY_TRANSCRIPT, &response);
+                response.clicked()
+            });
+            if toggled {
                 if self.open {
                     *self = Self::default();
                 } else {

@@ -9,7 +9,7 @@ use astarot_ocr_runtime::capture::{Platform, VrCapture, WindowCapture};
 use astarot_ocr_runtime::cv::Interpolation;
 use astarot_talk_ai::{ImageDetail, Talk};
 use image::{ExtendedColorType, codecs::jpeg::JpegEncoder};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -147,7 +147,7 @@ impl Screen {
     }
 }
 
-fn start(core: &Arc<Core>, data: &Value) -> Reply {
+fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let session = core.talk_ai.lock().unwrap();
     if let Some(state) = &session.state
         && state.lock().unwrap().provider.id == super::chatgpt_plan::CHATGPT_PLAN.id
@@ -158,7 +158,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let mut current = state.lock().unwrap();
-    if current.phase != "ready" || data["session_id"].as_u64() != Some(current.id) {
+    if current.phase != "ready" || request.session_id != Some(current.id) {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     // An answer could reveal the contents of a private screen.
@@ -169,31 +169,31 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         return Reply::conflict(UiErrorCode::TalkScreenAlreadyRunning.as_str());
     }
     // The consent names the address the conversation went to (OpenAI Realtime or Gemini Live, #1504).
-    if data["consent"]["screen"] != true || data["destination"] != current.destination.as_str() {
+    if !request.consent_screen || request.destination != current.destination.as_str() {
         return invalid(UiErrorCode::TalkConsentRequired.as_str());
     }
-    if data["indicator_visible"] != true {
+    if !request.indicator_visible {
         return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
-    let source = match data["source"].as_str() {
-        Some(WINDOW) => WINDOW,
-        Some(VR) => VR,
-        Some(MONITOR) => MONITOR,
-        _ => return invalid(UiErrorCode::TalkScreenSourceInvalid.as_str()),
+    let Some(source) = request.source else {
+        return invalid(UiErrorCode::TalkScreenSourceInvalid.as_str());
     };
     let mut settings = Settings::load(core);
-    if let Some(grant) = data.get("review") {
+    if let Some(grant) = request.review {
         let model = core.config().read(keys::TALK_AI_GEMINI_MODEL);
+        let Some(silent) = grant.silent else {
+            return invalid(UiErrorCode::TalkConsentRequired.as_str());
+        };
         if source != WINDOW || current.provider.id != super::GEMINI.id
             || current.audio.as_ref().is_none_or(|a| a.shares_output())
-            || grant["model"] != model || grant["node"] != "talk.screen"
-            || grant["protocol"] != "gemini-live-v1beta" || grant["version"] != core.config().environment().version
-            || !grant["silent"].is_boolean() {
+            || grant.model != model || grant.node != "talk.screen"
+            || grant.protocol != "gemini-live-v1beta" || grant.version != core.config().environment().version
+        {
             return invalid(UiErrorCode::TalkConsentRequired.as_str());
         }
         settings.interval = settings.interval.max(Duration::from_secs(1));
         settings.edge = 768;
-        settings.selection = Some(selection::Selection::new(current.review.clone(), grant["silent"] == true, settings.interval));
+        settings.selection = Some(selection::Selection::new(current.review.clone(), silent, settings.interval));
     }
     let screen = Arc::new(Screen {
         source,
@@ -336,31 +336,28 @@ fn jpeg(frame: BgrImage, max_edge: usize) -> Result<Vec<u8>, &'static str> {
 
 /// Captures at most one screen image on explicit user action for ChatGPT Plan Talk AI.
 /// Never starts a background loop; the single JPEG is staged for the next turn only.
-fn capture_once(core: &Arc<Core>, data: &Value) -> Reply {
+fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let (session_id, source, edge, factory) = {
         let session = core.talk_ai.lock().unwrap();
         let (Some(state), Some(_)) = (&session.state, &session.chatgpt_plan) else {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         };
         let current = state.lock().unwrap();
-        if current.phase != "ready" || data["session_id"].as_u64() != Some(current.id) {
+        if current.phase != "ready" || request.session_id != Some(current.id) {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         }
         // Same privacy guard: never send a private screen when answers are shared aloud.
         if !current.vision || current.answers.as_ref().is_some_and(|plan| plan.shared()) {
             return Reply::conflict(UiErrorCode::TalkVisionUnavailable.as_str());
         }
-        if data["consent"]["screen"] != true || data["destination"] != current.destination.as_str() {
+        if !request.consent_screen || request.destination != current.destination.as_str() {
             return invalid(UiErrorCode::TalkConsentRequired.as_str());
         }
-        if data["indicator_visible"] != true {
+        if !request.indicator_visible {
             return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
         }
-        let source = match data["source"].as_str() {
-            Some(WINDOW) => WINDOW,
-            Some(VR) => VR,
-            Some(MONITOR) => MONITOR,
-            _ => return invalid(UiErrorCode::TalkScreenSourceInvalid.as_str()),
+        let Some(source) = request.source else {
+            return invalid(UiErrorCode::TalkScreenSourceInvalid.as_str());
         };
         let settings = Settings::load(core);
         (current.id, source, settings.edge, Arc::clone(&core.services().talk_ai.screen))
@@ -412,13 +409,13 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_screen_sources", OPEN, |_, _| {
         ok(json!([WINDOW, VR, MONITOR]))
     });
-    b.with("/set/enable/talk_ai_screen", OPEN, start);
-    b.with("/run/talk_ai_capture_screen_once", OPEN, capture_once);
-    b.with("/set/disable/talk_ai_screen", OPEN, |core, data| {
+    b.command("/set/enable/talk_ai_screen", OPEN, start);
+    b.command("/run/talk_ai_capture_screen_once", OPEN, capture_once);
+    b.command("/set/disable/talk_ai_screen", OPEN, |core, session_id: crate::protocol::input::talk_ai::TalkSessionId| {
         let mut session = core.talk_ai.lock().unwrap();
         if session.state.as_ref().is_some_and(|state| {
             let state = state.lock().unwrap();
-            state.screen.is_some() && data["session_id"].as_u64() == Some(state.id)
+            state.screen.is_some() && session_id.0 == Some(state.id)
         }) {
             // Ending the conversation also revokes every image already in its send queue.
             session.stop();
