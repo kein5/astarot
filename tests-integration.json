@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "integration tests",
-  "message": "incomplete",
-  "color": "lightgrey"
+  "message": "passing",
+  "color": "brightgreen"
 }
