@@ -3179,3 +3179,91 @@ fn text_shaping_chain_replaces_formats_splits_and_triggers_phrase_source() {
 
     run.ui.stop();
 }
+
+#[test]
+fn flow_control_nodes_route_sleep_gate_counter_and_switch_end_to_end() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        COUNTER_KIND, LANGUAGE_DETECT_KIND, SLEEP_KIND, SWITCH_KIND, TOGGLE_GATE_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+    let (overlay_tx, overlay_rx) = std::sync::mpsc::channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |msg: &OverlayMessage| {
+            let _ = overlay_tx.send(msg.message.clone().unwrap_or_default());
+            Ok(())
+        })),
+        None,
+    );
+
+    let mut project = core.default_project().duplicate("Flow control".into());
+    let chatbox_id = project.graph.nodes.iter().find(|n| n.kind == "core.chatbox").unwrap().id.clone();
+    let caption_id = project.graph.nodes.iter().find(|n| n.kind == "core.caption").unwrap().id.clone();
+    project.graph.nodes.iter_mut().find(|n| n.id == chatbox_id).unwrap().confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+            && !(e.to[0] == caption_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+
+    // Wire: in.chat -> language_detect -> switch(Japanese)
+    //   match -> gate -> sleep(50ms) -> chatbox
+    //   else  -> counter(2) -> caption
+    let ld_id = project.graph.add_node(LANGUAGE_DETECT_KIND, [260, 120]).unwrap();
+    let sw_id = project.graph.add_node(SWITCH_KIND, [440, 120]).unwrap();
+    {
+        let sw = project.graph.nodes.iter_mut().find(|n| n.id == sw_id).unwrap();
+        assert!(sw.set_own(&NodeValue::SwitchMatchBy("language".into())));
+        assert!(sw.set_own(&NodeValue::SwitchPattern("Japanese".into())));
+    }
+    let gate_id = project.graph.add_node(TOGGLE_GATE_KIND, [620, 60]).unwrap();
+    let sleep_id = project.graph.add_node(SLEEP_KIND, [800, 60]).unwrap();
+    {
+        let sl = project.graph.nodes.iter_mut().find(|n| n.id == sleep_id).unwrap();
+        assert!(sl.set_own(&NodeValue::SleepDelayMs(50)));
+    }
+    let cnt_id = project.graph.add_node(COUNTER_KIND, [620, 220]).unwrap();
+    {
+        let cnt = project.graph.nodes.iter_mut().find(|n| n.id == cnt_id).unwrap();
+        assert!(cnt.set_own(&NodeValue::CounterEvery(2)));
+    }
+
+    project.graph.connect_ports("in.chat", "text", &ld_id, "text").unwrap();
+    project.graph.connect_ports(&ld_id, "text", &sw_id, "text").unwrap();
+    project.graph.connect_ports(&sw_id, "match", &gate_id, "text").unwrap();
+    project.graph.connect_ports(&gate_id, "text", &sleep_id, "text").unwrap();
+    project.graph.connect_ports(&sleep_id, "text", &chatbox_id, "text").unwrap();
+    project.graph.connect_ports(&sw_id, "else", &cnt_id, "text").unwrap();
+    project.graph.connect_ports(&cnt_id, "text", &caption_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    // Japanese -> match branch -> open gate -> sleep(50ms) -> chatbox (NOT caption).
+    let _ = run.chat("jp1", "こんにちは");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("こんにちは"));
+    assert!(overlay_rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+    // Close the gate -> Japanese is now blocked from chatbox.
+    assert_eq!(core.toggle_gate_node(&gate_id), Some(false));
+    let _ = run.chat("jp2", "こんばんは");
+    assert_eq!(run.chatbox_text(Duration::from_millis(120)), None);
+
+    // English -> else branch -> counter(every=2): 1st dropped, 2nd passes to caption!
+    let _ = run.chat("en1", "first english");
+    assert!(overlay_rx.recv_timeout(Duration::from_millis(100)).is_err());
+    let _ = run.chat("en2", "second english");
+    assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(2)).unwrap(), "second english");
+
+    run.ui.stop();
+}

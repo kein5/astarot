@@ -509,6 +509,36 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
         }
         "template" => Ok(NodeValue::TextTemplate(value.to_owned())),
         "phrase" => Ok(NodeValue::PhraseText(value.to_owned())),
+        "delayMs" => {
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("delayMs must be an integer in 0..=30000"))?;
+            if !super::node_values::SLEEP_DELAY_RANGE.contains(&ms) {
+                return Err(invalid("delayMs must be an integer in 0..=30000"));
+            }
+            Ok(NodeValue::SleepDelayMs(ms))
+        }
+        "every" => {
+            let n = value
+                .parse::<u64>()
+                .map_err(|_| invalid("every must be an integer in 1..=1000"))?;
+            if !super::node_values::COUNTER_EVERY_RANGE.contains(&n) {
+                return Err(invalid("every must be an integer in 1..=1000"));
+            }
+            Ok(NodeValue::CounterEvery(n))
+        }
+        "open" => {
+            let flag = value
+                .parse::<bool>()
+                .map_err(|_| invalid("open must be true or false"))?;
+            Ok(NodeValue::GateOpen(flag))
+        }
+        "matchBy" => match value {
+            "keyword" | "language" | "speaker" => Ok(NodeValue::SwitchMatchBy(value.to_owned())),
+            _ => Err(invalid("matchBy must be `keyword`, `language`, or `speaker`")),
+        },
+        "pattern" => Ok(NodeValue::SwitchPattern(value.to_owned())),
+        "candidates" => Ok(NodeValue::RandomCandidates(value.to_owned())),
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -544,6 +574,12 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::TextTemplate(tpl) => node.own_text_template() == Some(tpl.as_str()),
         NodeValue::SplitIntervalMs(ms) => node.own_split_interval_ms() == Some(*ms),
         NodeValue::PhraseText(phrase) => node.own_phrase_text() == Some(phrase.as_str()),
+        NodeValue::SleepDelayMs(ms) => node.own_sleep_delay_ms() == Some(*ms),
+        NodeValue::CounterEvery(n) => node.own_counter_every() == Some(*n),
+        NodeValue::GateOpen(open) => node.own_gate_open() == Some(*open),
+        NodeValue::SwitchMatchBy(by) => node.own_switch_match_by() == Some(by.as_str()),
+        NodeValue::SwitchPattern(pat) => node.own_switch_pattern() == Some(pat.as_str()),
+        NodeValue::RandomCandidates(cands) => node.own_random_candidates() == Some(cands.as_str()),
     }
 }
 

@@ -1112,6 +1112,79 @@ impl Core {
         self.messages().utilities.reset();
     }
 
+    /// Toggles a `core.toggle_gate` node in the active workflow between open and blocked.
+    /// Returns the new open state, or `None` if no matching enabled gate exists.
+    pub fn toggle_gate_node(&self, node_id: &str) -> Option<bool> {
+        let project = self.active_project()?;
+        let node = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id && n.kind == plan::free_graph::TOGGLE_GATE_KIND)?;
+        if !project.graph.node_is_enabled_in_graph(node_id) {
+            return None;
+        }
+        Some(self.messages().utilities.toggle_gate(node_id, node.gate_open()))
+    }
+
+    /// Sets a `core.toggle_gate` node in the active workflow explicitly open or closed.
+    pub fn set_gate_node_open(&self, node_id: &str, open: bool) -> bool {
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let exists = project
+            .graph
+            .nodes
+            .iter()
+            .any(|n| n.id == node_id && n.kind == plan::free_graph::TOGGLE_GATE_KIND && project.graph.node_is_enabled_in_graph(node_id));
+        if !exists {
+            return false;
+        }
+        self.messages().utilities.set_gate_open(node_id, open);
+        true
+    }
+
+    /// Dispatches an internal event emitted by `from_node_id` along enabled `PortKind::Event`
+    /// edges to built-in receivers (`core.toggle_gate` and `core.phrase_source`).
+    pub fn dispatch_utility_event(self: &Arc<Self>, from_node_id: &str) -> usize {
+        if self.shutdown_requested() {
+            return 0;
+        }
+        let Some(project) = self.active_project() else {
+            return 0;
+        };
+        let targets: Vec<(String, String)> = project
+            .graph
+            .edges
+            .iter()
+            .filter(|e| e.is_enabled() && e.from[0] == from_node_id)
+            .filter_map(|e| {
+                let dst = project.graph.nodes.iter().find(|n| n.id == e.to[0])?;
+                project
+                    .graph
+                    .node_is_enabled_in_graph(&dst.id)
+                    .then(|| (dst.id.clone(), dst.kind.clone()))
+            })
+            .collect();
+        let mut handled = 0;
+        for (target_id, kind) in targets {
+            match kind.as_str() {
+                plan::free_graph::TOGGLE_GATE_KIND => {
+                    if self.toggle_gate_node(&target_id).is_some() {
+                        handled += 1;
+                    }
+                }
+                plan::free_graph::PHRASE_SOURCE_KIND => {
+                    if self.trigger_phrase_node(&target_id) {
+                        handled += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        handled
+    }
+
     #[cfg(test)]
     pub fn set_utility_clock(&self, clock: Arc<dyn utility::UtilityClock>) {
         self.messages().utilities.set_clock(clock);

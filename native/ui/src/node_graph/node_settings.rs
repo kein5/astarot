@@ -87,6 +87,12 @@ pub enum SettingId {
     SplitMaxChars,
     SplitInterval,
     PhraseText,
+    SleepDelay,
+    CounterEvery,
+    GateOpen,
+    SwitchMatchBy,
+    SwitchPattern,
+    RandomCandidates,
 }
 
 impl SettingId {
@@ -109,20 +115,28 @@ impl SettingId {
                 | Self::TextMaskWords
                 | Self::TextTemplate
                 | Self::PhraseText
+                | Self::SwitchPattern
+                | Self::RandomCandidates
         )
     }
 
     /// The space its field takes on a card.
     fn card_field(self) -> CardField {
         match self {
-            Self::MicAuto | Self::SpeakerAuto | Self::Translate | Self::TextCaseSensitive => CardField::Switch,
+            Self::MicAuto
+            | Self::SpeakerAuto
+            | Self::Translate
+            | Self::TextCaseSensitive
+            | Self::GateOpen => CardField::Switch,
             Self::RvcPitch
             | Self::RvcBlend
             | Self::RateLimitInterval
             | Self::DebounceWindow
             | Self::TextMaxChars
             | Self::SplitMaxChars
-            | Self::SplitInterval => CardField::Number,
+            | Self::SplitInterval
+            | Self::SleepDelay
+            | Self::CounterEvery => CardField::Number,
             Self::MicDevice
             | Self::SpeakerDevice
             | Self::SpeakerTargetMode
@@ -139,7 +153,10 @@ impl SettingId {
             | Self::TextReplace
             | Self::TextMaskWords
             | Self::TextTemplate
-            | Self::PhraseText => CardField::Words,
+            | Self::PhraseText
+            | Self::SwitchMatchBy
+            | Self::SwitchPattern
+            | Self::RandomCandidates => CardField::Words,
         }
     }
 }
@@ -518,10 +535,12 @@ impl NodeSettings {
                         | SettingId::TextMaskWords
                         | SettingId::TextTemplate
                         | SettingId::PhraseText
+                        | SettingId::SwitchPattern
+                        | SettingId::RandomCandidates
                 ) =>
             {
-                let valid = !typed.chars().any(char::is_control)
-                    && typed.chars().count() <= 512;
+                let valid = !typed.chars().any(|c| c.is_control() && c != '\n')
+                    && typed.chars().count() <= 1024;
                 valid.then_some(SettingValue::Text(typed))
             }
             SettingValue::Text(typed) => tts_page::voice_to_save(&typed).map(SettingValue::Text),
@@ -720,6 +739,16 @@ impl NodeSettings {
                 NodeValue::SplitIntervalMs((secs * 1000.0).round().clamp(0.0, 10_000.0) as u64)
             }
             (SettingId::PhraseText, SettingValue::Text(phrase)) => NodeValue::PhraseText(phrase),
+            (SettingId::SleepDelay, SettingValue::Number(secs)) => {
+                NodeValue::SleepDelayMs((secs * 1000.0).round().clamp(0.0, 30_000.0) as u64)
+            }
+            (SettingId::CounterEvery, SettingValue::Number(n)) => {
+                NodeValue::CounterEvery(n.round().clamp(1.0, 1000.0) as u64)
+            }
+            (SettingId::GateOpen, SettingValue::Switch(open)) => NodeValue::GateOpen(open),
+            (SettingId::SwitchMatchBy, SettingValue::Choice(by)) => NodeValue::SwitchMatchBy(by),
+            (SettingId::SwitchPattern, SettingValue::Text(pat)) => NodeValue::SwitchPattern(pat),
+            (SettingId::RandomCandidates, SettingValue::Text(cands)) => NodeValue::RandomCandidates(cands),
             _ => return None,
         })
     }
@@ -795,6 +824,11 @@ impl NodeSettings {
             "core.text_template" => &[SettingId::TextTemplate],
             "core.text_split" => &[SettingId::SplitMaxChars, SettingId::SplitInterval],
             "core.phrase_source" => &[SettingId::PhraseText],
+            "core.sleep" => &[SettingId::SleepDelay],
+            "core.counter" => &[SettingId::CounterEvery],
+            "core.toggle_gate" => &[SettingId::GateOpen],
+            "core.switch" => &[SettingId::SwitchMatchBy, SettingId::SwitchPattern, SettingId::TextCaseSensitive],
+            "core.random_choice" => &[SettingId::RandomCandidates],
             _ => &[],
         }
     }
@@ -1145,6 +1179,61 @@ impl NodeSettings {
                     placeholder: ng::settings::PHRASE_TEXT_PLACEHOLDER.to_string(),
                 };
                 row(ng::settings::PHRASE_TEXT.to_string(), own.is_some(), input)
+            }
+            SettingId::SleepDelay => {
+                let own = node.and_then(GraphNode::own_sleep_delay_ms);
+                let ms = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_SLEEP_DELAY_MS,
+                    GraphNode::sleep_delay_ms,
+                );
+                let input = SettingInput::Number { value: ms as f64 / 1000.0, min: 0.0, max: 30.0, step: 0.1, decimals: 1 };
+                NodeSetting {
+                    hint: Some(ng::settings::SLEEP_DELAY_HINT.to_string()),
+                    ..row(ng::settings::SLEEP_DELAY.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::CounterEvery => {
+                let own = node.and_then(GraphNode::own_counter_every);
+                let n = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_COUNTER_EVERY,
+                    GraphNode::counter_every,
+                );
+                let input = SettingInput::Number { value: n as f64, min: 1.0, max: 1000.0, step: 1.0, decimals: 0 };
+                NodeSetting {
+                    hint: Some(ng::settings::COUNTER_EVERY_HINT.to_string()),
+                    ..row(ng::settings::COUNTER_EVERY.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::GateOpen => {
+                let own = node.and_then(GraphNode::own_gate_open);
+                let open = node.map_or(true, GraphNode::gate_open);
+                row(ng::settings::GATE_OPEN.to_string(), own.is_some(), SettingInput::Switch(open))
+            }
+            SettingId::SwitchMatchBy => {
+                let own = node.and_then(GraphNode::own_switch_match_by);
+                let value = node.map_or("keyword", GraphNode::switch_match_by).to_owned();
+                let options = vec![
+                    ("keyword".to_owned(), ng::settings::SWITCH_BY_KEYWORD.to_string()),
+                    ("language".to_owned(), ng::settings::SWITCH_BY_LANGUAGE.to_string()),
+                    ("speaker".to_owned(), ng::settings::SWITCH_BY_SPEAKER.to_string()),
+                ];
+                row(ng::settings::SWITCH_MATCH_BY.to_string(), own.is_some(), SettingInput::Choice { value, options })
+            }
+            SettingId::SwitchPattern => {
+                let own = node.and_then(GraphNode::own_switch_pattern);
+                let input = SettingInput::Text {
+                    value: node.map_or("", GraphNode::switch_pattern).to_owned(),
+                    placeholder: ng::settings::SWITCH_PATTERN_PLACEHOLDER.to_string(),
+                };
+                row(ng::settings::SWITCH_PATTERN.to_string(), own.is_some(), input)
+            }
+            SettingId::RandomCandidates => {
+                let own = node.and_then(GraphNode::own_random_candidates);
+                let input = SettingInput::Text {
+                    value: node.map_or("", GraphNode::random_candidates).to_owned(),
+                    placeholder: ng::settings::RANDOM_CANDIDATES_PLACEHOLDER.to_string(),
+                };
+                row(ng::settings::RANDOM_CANDIDATES.to_string(), own.is_some(), input)
             }
         }
     }
@@ -1658,8 +1747,10 @@ impl NodeSettings {
                         | SettingId::TextMaskWords
                         | SettingId::TextTemplate
                         | SettingId::PhraseText
+                        | SettingId::SwitchPattern
+                        | SettingId::RandomCandidates
                 ) {
-                    if typed.chars().any(char::is_control) {
+                    if typed.chars().any(|c| c.is_control() && c != '\n') {
                         draft.problem = Some(feedback::INSTRUCTIONS_CONTROL_CHARACTERS.to_string());
                     } else {
                         self.draft = None;

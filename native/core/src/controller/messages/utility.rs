@@ -16,8 +16,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::plan::free_graph::{
-    DEBOUNCE_KIND, FreeGraph, GraphNode, PHRASE_SOURCE_KIND, RATE_LIMIT_KIND, TEXT_REPLACE_KIND,
-    TEXT_SPLIT_KIND, TEXT_TEMPLATE_KIND, is_text_utility_kind,
+    COUNTER_KIND, DEBOUNCE_KIND, FreeGraph, GraphNode, LANGUAGE_DETECT_KIND, PHRASE_SOURCE_KIND,
+    RANDOM_CHOICE_KIND, RATE_LIMIT_KIND, SLEEP_KIND, SWITCH_KIND, TEXT_REPLACE_KIND,
+    TEXT_SPLIT_KIND, TEXT_TEMPLATE_KIND, TOGGLE_GATE_KIND, is_text_utility_kind,
 };
 use super::plan::runtimes;
 
@@ -104,17 +105,30 @@ pub(crate) enum UtilityOutcome {
     Dropped,
 }
 
+/// One step in a resolved utility chain, recording which outgoing ports of `node` lead to the
+/// target branch (used by multi-output nodes such as `core.switch`).
+#[derive(Clone, Debug)]
+pub(crate) struct UtilityStep {
+    pub(crate) node: GraphNode,
+    pub(crate) allowed_ports: BTreeSet<String>,
+}
+
 /// Per-message deduplication cache so a utility node shared by multiple downstream branches
 /// (for example `ASR -> Debounce -> {Chatbox, Caption}`) evaluates once per message using a
 /// single consistent message timestamp.
 pub(crate) struct UtilityEvalCache {
     base_now_ms: u64,
     entries: HashMap<(String, String, u64), UtilityOutcome>,
+    switch_matches: HashMap<(String, String, u64), bool>,
 }
 
 impl UtilityEvalCache {
     pub(crate) fn new(base_now_ms: u64) -> Self {
-        Self { base_now_ms, entries: HashMap::new() }
+        Self {
+            base_now_ms,
+            entries: HashMap::new(),
+            switch_matches: HashMap::new(),
+        }
     }
 }
 
@@ -135,6 +149,8 @@ struct NodeStates {
     rate_limits: HashMap<String, RateLimitState>,
     debounces: HashMap<String, DebounceState>,
     template_seqs: HashMap<String, u64>,
+    counters: HashMap<String, u64>,
+    gate_overrides: HashMap<String, bool>,
 }
 
 struct ScheduledTask {
@@ -308,6 +324,34 @@ impl UtilityRuntime {
         states.rate_limits.clear();
         states.debounces.clear();
         states.template_seqs.clear();
+        states.counters.clear();
+        states.gate_overrides.clear();
+    }
+
+    pub(crate) fn set_gate_open(&self, node_id: &str, open: bool) {
+        self.states
+            .lock()
+            .unwrap()
+            .gate_overrides
+            .insert(node_id.to_owned(), open);
+    }
+
+    pub(crate) fn toggle_gate(&self, node_id: &str, default_open: bool) -> bool {
+        let mut states = self.states.lock().unwrap();
+        let current = states.gate_overrides.get(node_id).copied().unwrap_or(default_open);
+        let next = !current;
+        states.gate_overrides.insert(node_id.to_owned(), next);
+        next
+    }
+
+    pub(crate) fn is_gate_open(&self, node_id: &str, default_open: bool) -> bool {
+        self.states
+            .lock()
+            .unwrap()
+            .gate_overrides
+            .get(node_id)
+            .copied()
+            .unwrap_or(default_open)
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -341,11 +385,11 @@ impl UtilityRuntime {
         UtilityEvalCache::new(self.now_ms())
     }
 
-    /// Evaluates an ordered chain of utility nodes on `input`, deduplicating shared nodes through
+    /// Evaluates an ordered chain of utility steps on `input`, deduplicating shared nodes through
     /// `cache`.
     pub(crate) fn evaluate_chain(
         &self,
-        chain: &[GraphNode],
+        chain: &[UtilityStep],
         input: &str,
         ctx: &UtilityContext,
         cache: &mut UtilityEvalCache,
@@ -354,13 +398,40 @@ impl UtilityRuntime {
             return UtilityOutcome::Immediate(vec![input.to_owned()]);
         }
         let base_now = cache.base_now_ms;
+        let mut active_ctx = ctx.clone();
         let mut current: Vec<(u64, String)> = vec![(0, input.to_owned())];
-        for node in chain {
+        for step in chain {
             let mut next = Vec::new();
             for (delay_so_far, text) in current {
                 let effective_now = base_now.saturating_add(delay_so_far);
-                let step = self.evaluate_node_cached(node, &text, delay_so_far, effective_now, ctx, cache);
-                match step {
+                if step.node.kind == LANGUAGE_DETECT_KIND {
+                    if let Some(detected) = detect_language(&text) {
+                        active_ctx.language = detected.to_owned();
+                    }
+                    next.push((delay_so_far, text));
+                    continue;
+                }
+                if step.node.kind == SWITCH_KIND {
+                    let key = (step.node.id.clone(), text.clone(), delay_so_far);
+                    let matched = *cache
+                        .switch_matches
+                        .entry(key)
+                        .or_insert_with(|| evaluate_switch(&step.node, &text, &active_ctx));
+                    let port = if matched { "match" } else { "else" };
+                    if step.allowed_ports.is_empty() || step.allowed_ports.contains(port) {
+                        next.push((delay_so_far, text));
+                    }
+                    continue;
+                }
+                let out = self.evaluate_node_cached(
+                    &step.node,
+                    &text,
+                    delay_so_far,
+                    effective_now,
+                    &active_ctx,
+                    cache,
+                );
+                match out {
                     UtilityOutcome::Immediate(outs) => {
                         for out in outs {
                             next.push((delay_so_far, out));
@@ -417,7 +488,34 @@ impl UtilityRuntime {
             TEXT_REPLACE_KIND => evaluate_text_replace(node, text),
             TEXT_TEMPLATE_KIND => self.evaluate_text_template(node, text, ctx),
             TEXT_SPLIT_KIND => evaluate_text_split(node, text),
+            SLEEP_KIND => evaluate_sleep(node, text),
+            COUNTER_KIND => self.evaluate_counter(node, text),
+            TOGGLE_GATE_KIND => self.evaluate_toggle_gate(node, text),
+            RANDOM_CHOICE_KIND => evaluate_random_choice(node, text),
             _ => UtilityOutcome::Immediate(vec![text.to_owned()]),
+        }
+    }
+
+    fn evaluate_counter(&self, node: &GraphNode, text: &str) -> UtilityOutcome {
+        let every = node.counter_every().max(1);
+        let count = {
+            let mut states = self.states.lock().unwrap();
+            let entry = states.counters.entry(node.id.clone()).or_insert(0);
+            *entry = entry.saturating_add(1);
+            *entry
+        };
+        if count % every == 0 {
+            UtilityOutcome::Immediate(vec![text.to_owned()])
+        } else {
+            UtilityOutcome::Dropped
+        }
+    }
+
+    fn evaluate_toggle_gate(&self, node: &GraphNode, text: &str) -> UtilityOutcome {
+        if self.is_gate_open(&node.id, node.gate_open()) {
+            UtilityOutcome::Immediate(vec![text.to_owned()])
+        } else {
+            UtilityOutcome::Dropped
         }
     }
 
@@ -659,6 +757,115 @@ fn evaluate_text_split(node: &GraphNode, text: &str) -> UtilityOutcome {
     UtilityOutcome::Delayed(delayed)
 }
 
+fn evaluate_sleep(node: &GraphNode, text: &str) -> UtilityOutcome {
+    let delay_ms = node.sleep_delay_ms();
+    if delay_ms == 0 {
+        UtilityOutcome::Immediate(vec![text.to_owned()])
+    } else {
+        UtilityOutcome::Delayed(vec![(delay_ms, text.to_owned())])
+    }
+}
+
+fn evaluate_switch(node: &GraphNode, text: &str, ctx: &UtilityContext) -> bool {
+    let pattern_raw = node.switch_pattern();
+    let patterns: Vec<&str> = pattern_raw
+        .split([',', '|', '、'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if patterns.is_empty() {
+        return false;
+    }
+    let case_sensitive = node.text_case_sensitive();
+    let haystack = match node.switch_match_by() {
+        "language" => ctx.language.as_str(),
+        "speaker" => ctx.speaker.as_str(),
+        _ => text,
+    };
+    if case_sensitive {
+        patterns.iter().any(|p| haystack.contains(p))
+    } else {
+        let hay_lower = haystack.to_lowercase();
+        patterns.iter().any(|p| hay_lower.contains(&p.to_lowercase()))
+    }
+}
+
+/// Offline script-based language detector for routing and templates (no external dependencies).
+pub(crate) fn detect_language(text: &str) -> Option<&'static str> {
+    let mut kana = 0usize;
+    let mut han = 0usize;
+    let mut hangul = 0usize;
+    let mut cyrillic = 0usize;
+    let mut arabic = 0usize;
+    let mut greek = 0usize;
+    let mut thai = 0usize;
+    let mut latin = 0usize;
+    for ch in text.chars() {
+        match ch as u32 {
+            0x3040..=0x309F | 0x30A0..=0x30FF | 0xFF66..=0xFF9F => kana += 1,
+            0x4E00..=0x9FFF | 0x3400..=0x4DBF => han += 1,
+            0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => hangul += 1,
+            0x0400..=0x04FF => cyrillic += 1,
+            0x0600..=0x06FF => arabic += 1,
+            0x0370..=0x03FF => greek += 1,
+            0x0E00..=0x0E7F => thai += 1,
+            _ if ch.is_ascii_alphabetic() => latin += 1,
+            _ => {}
+        }
+    }
+    if kana > 0 {
+        return Some("Japanese");
+    }
+    if hangul > 0 {
+        return Some("Korean");
+    }
+    if han > 0 {
+        return Some("Chinese");
+    }
+    if cyrillic > 0 {
+        return Some("Russian");
+    }
+    if arabic > 0 {
+        return Some("Arabic");
+    }
+    if greek > 0 {
+        return Some("Greek");
+    }
+    if thai > 0 {
+        return Some("Thai");
+    }
+    if latin > 0 {
+        return Some("English");
+    }
+    None
+}
+
+fn pick_random_index(len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let mut buf = [0u8; 8];
+    if getrandom::fill(&mut buf).is_ok() {
+        (u64::from_le_bytes(buf) as usize) % len
+    } else {
+        0
+    }
+}
+
+fn evaluate_random_choice(node: &GraphNode, text: &str) -> UtilityOutcome {
+    let raw = node.random_candidates();
+    let candidates: Vec<&str> = raw
+        .split(['\n', '|'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if candidates.is_empty() {
+        return UtilityOutcome::Immediate(vec![text.to_owned()]);
+    }
+    let idx = pick_random_index(candidates.len());
+    UtilityOutcome::Immediate(vec![candidates[idx].to_owned()])
+}
+
 // ------------------------------------------------------------------------- graph chain resolution
 
 fn source_node_kind(source: &str) -> Option<&'static str> {
@@ -673,7 +880,7 @@ fn source_node_kind(source: &str) -> Option<&'static str> {
 
 /// Topologically orders the subset `subset` of enabled utility nodes in `graph` along enabled edges.
 /// Ties break by the node's position in `graph.nodes` for deterministic execution order.
-fn topo_sort_utilities(graph: &FreeGraph, subset: &BTreeSet<String>) -> Vec<GraphNode> {
+fn topo_sort_utilities(graph: &FreeGraph, subset: &BTreeSet<String>) -> Vec<UtilityStep> {
     let order_index: HashMap<&str, usize> = graph
         .nodes
         .iter()
@@ -737,7 +944,20 @@ fn topo_sort_utilities(graph: &FreeGraph, subset: &BTreeSet<String>) -> Vec<Grap
     }
     ordered_ids
         .into_iter()
-        .filter_map(|id| graph.nodes.iter().find(|n| n.id == id).cloned())
+        .filter_map(|id| {
+            let node = graph.nodes.iter().find(|n| n.id == id)?.clone();
+            let allowed_ports: BTreeSet<String> = if node.kind == SWITCH_KIND {
+                graph
+                    .edges
+                    .iter()
+                    .filter(|e| e.is_enabled() && e.from[0] == id && subset.contains(&e.to[0]))
+                    .map(|e| e.from[1].clone())
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            Some(UtilityStep { node, allowed_ports })
+        })
         .collect()
 }
 
@@ -816,9 +1036,9 @@ impl FreeGraph {
         self.nodes.iter().any(|n| is_text_utility_kind(&n.kind))
     }
 
-    /// Ordered enabled utility nodes sitting between `source` and any enabled `core.translate`
+    /// Ordered enabled utility steps sitting between `source` and any enabled `core.translate`
     /// node reachable from `source`.
-    pub(crate) fn pre_translate_utility_chain(&self, source: &str) -> Vec<GraphNode> {
+    pub(crate) fn pre_translate_utility_chain(&self, source: &str) -> Vec<UtilityStep> {
         if !self.has_text_utility_nodes() {
             return Vec::new();
         }
@@ -831,7 +1051,7 @@ impl FreeGraph {
         topo_sort_utilities(self, &subset)
     }
 
-    /// Ordered enabled utility nodes feeding `sink_kind` (or `runtimes::SPEECH` for any TTS node)
+    /// Ordered enabled utility steps feeding `sink_kind` (or `runtimes::SPEECH` for any TTS node)
     /// from `source`.
     ///
     /// - When `after_translate` is `true`, resolves utility nodes strictly downstream of a
@@ -843,7 +1063,7 @@ impl FreeGraph {
         source: &str,
         sink_kind: &str,
         after_translate: bool,
-    ) -> Vec<GraphNode> {
+    ) -> Vec<UtilityStep> {
         if !self.has_text_utility_nodes() {
             return Vec::new();
         }
@@ -889,7 +1109,15 @@ mod tests {
     use crate::controller::messages::plan::node_values::NodeValue;
     use std::sync::mpsc;
 
-    fn rate_limit_node(id: &str, interval_ms: u64, overflow: &str) -> GraphNode {
+    fn step(node: GraphNode) -> UtilityStep {
+        UtilityStep { node, allowed_ports: BTreeSet::new() }
+    }
+
+    fn switch_step(node: GraphNode, port: &str) -> UtilityStep {
+        UtilityStep { node, allowed_ports: BTreeSet::from([port.to_owned()]) }
+    }
+
+    fn rate_limit_node(id: &str, interval_ms: u64, overflow: &str) -> UtilityStep {
         let mut node = GraphNode {
             id: id.into(),
             kind: RATE_LIMIT_KIND.into(),
@@ -899,10 +1127,10 @@ mod tests {
         };
         assert!(node.set_own(&NodeValue::RateLimitIntervalMs(interval_ms)));
         assert!(node.set_own(&NodeValue::RateLimitOverflow(overflow.into())));
-        node
+        step(node)
     }
 
-    fn debounce_node(id: &str, window_ms: u64, mode: &str) -> GraphNode {
+    fn debounce_node(id: &str, window_ms: u64, mode: &str) -> UtilityStep {
         let mut node = GraphNode {
             id: id.into(),
             kind: DEBOUNCE_KIND.into(),
@@ -912,7 +1140,7 @@ mod tests {
         };
         assert!(node.set_own(&NodeValue::DebounceWindowMs(window_ms)));
         assert!(node.set_own(&NodeValue::DebounceMode(mode.into())));
-        node
+        step(node)
     }
 
     #[test]
@@ -1105,7 +1333,7 @@ mod tests {
         let ctx = UtilityContext::default();
         assert_eq!(
             runtime.evaluate_chain(
-                &[node],
+                &[step(node)],
                 "hello vrchat secret 秘密 world",
                 &ctx,
                 &mut runtime.begin_message_eval(),
@@ -1133,11 +1361,11 @@ mod tests {
         };
         // Input containing `{time}` must NOT be expanded again (single-pass safety).
         assert_eq!(
-            runtime.evaluate_chain(&[node.clone()], "say {time}", &ctx, &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&[step(node.clone())], "say {time}", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["[12:34:56 #1 Alice/Japanese] say {time}".into()])
         );
         assert_eq!(
-            runtime.evaluate_chain(&[node], "next", &ctx, &mut runtime.begin_message_eval()),
+            runtime.evaluate_chain(&[step(node)], "next", &ctx, &mut runtime.begin_message_eval()),
             UtilityOutcome::Immediate(vec!["[12:34:56 #2 Alice/Japanese] next".into()])
         );
     }
@@ -1157,7 +1385,7 @@ mod tests {
         let runtime = UtilityRuntime::default();
         let ctx = UtilityContext::default();
         let out = runtime.evaluate_chain(
-            &[node],
+            &[step(node)],
             "こんにちは。お元気ですか？今日はいい天気です。",
             &ctx,
             &mut runtime.begin_message_eval(),
@@ -1172,6 +1400,101 @@ mod tests {
                 }
             }
             other => panic!("expected delayed split chunks, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sleep_counter_toggle_gate_language_detect_switch_and_random_choice_work() {
+        let runtime = UtilityRuntime::default();
+        let ctx = UtilityContext::default();
+
+        // Sleep returns Delayed without blocking.
+        let mut sleep_node = GraphNode {
+            id: "sl.1".into(),
+            kind: SLEEP_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(sleep_node.set_own(&NodeValue::SleepDelayMs(750)));
+        assert_eq!(
+            runtime.evaluate_chain(&[step(sleep_node)], "wait", &ctx, &mut runtime.begin_message_eval()),
+            UtilityOutcome::Delayed(vec![(750, "wait".into())])
+        );
+
+        // Counter passes every 3rd message.
+        let mut counter_node = GraphNode {
+            id: "cnt.1".into(),
+            kind: COUNTER_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(counter_node.set_own(&NodeValue::CounterEvery(3)));
+        let c = vec![step(counter_node)];
+        assert_eq!(runtime.evaluate_chain(&c, "1", &ctx, &mut runtime.begin_message_eval()), UtilityOutcome::Dropped);
+        assert_eq!(runtime.evaluate_chain(&c, "2", &ctx, &mut runtime.begin_message_eval()), UtilityOutcome::Dropped);
+        assert_eq!(runtime.evaluate_chain(&c, "3", &ctx, &mut runtime.begin_message_eval()), UtilityOutcome::Immediate(vec!["3".into()]));
+
+        // Toggle gate blocks when toggled closed and passes when reopened.
+        let gate_node = GraphNode {
+            id: "gt.1".into(),
+            kind: TOGGLE_GATE_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        let g = vec![step(gate_node)];
+        assert_eq!(runtime.evaluate_chain(&g, "open", &ctx, &mut runtime.begin_message_eval()), UtilityOutcome::Immediate(vec!["open".into()]));
+        assert!(!runtime.toggle_gate("gt.1", true));
+        assert_eq!(runtime.evaluate_chain(&g, "blocked", &ctx, &mut runtime.begin_message_eval()), UtilityOutcome::Dropped);
+        assert!(runtime.toggle_gate("gt.1", true));
+        assert_eq!(runtime.evaluate_chain(&g, "reopened", &ctx, &mut runtime.begin_message_eval()), UtilityOutcome::Immediate(vec!["reopened".into()]));
+
+        // Language detect enriches context for downstream conditional switch.
+        let lang_node = GraphNode {
+            id: "ld.1".into(),
+            kind: LANGUAGE_DETECT_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        let mut sw_node = GraphNode {
+            id: "sw.1".into(),
+            kind: SWITCH_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(sw_node.set_own(&NodeValue::SwitchMatchBy("language".into())));
+        assert!(sw_node.set_own(&NodeValue::SwitchPattern("Japanese".into())));
+        let match_branch = vec![step(lang_node.clone()), switch_step(sw_node.clone(), "match")];
+        let else_branch = vec![step(lang_node), switch_step(sw_node, "else")];
+
+        let mut cache = runtime.begin_message_eval();
+        assert_eq!(runtime.evaluate_chain(&match_branch, "こんにちは", &ctx, &mut cache), UtilityOutcome::Immediate(vec!["こんにちは".into()]));
+        assert_eq!(runtime.evaluate_chain(&else_branch, "こんにちは", &ctx, &mut cache), UtilityOutcome::Dropped);
+
+        let mut cache2 = runtime.begin_message_eval();
+        assert_eq!(runtime.evaluate_chain(&match_branch, "Hello world", &ctx, &mut cache2), UtilityOutcome::Dropped);
+        assert_eq!(runtime.evaluate_chain(&else_branch, "Hello world", &ctx, &mut cache2), UtilityOutcome::Immediate(vec!["Hello world".into()]));
+
+        // Random choice selects from configured candidates.
+        let mut rnd_node = GraphNode {
+            id: "rn.1".into(),
+            kind: RANDOM_CHOICE_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(rnd_node.set_own(&NodeValue::RandomCandidates("alpha|beta|gamma".into())));
+        let picked = runtime.evaluate_chain(&[step(rnd_node)], "trigger", &ctx, &mut runtime.begin_message_eval());
+        match picked {
+            UtilityOutcome::Immediate(v) => {
+                assert_eq!(v.len(), 1);
+                assert!(["alpha", "beta", "gamma"].contains(&v[0].as_str()), "{v:?}");
+            }
+            other => panic!("expected random choice, got {other:?}"),
         }
     }
 

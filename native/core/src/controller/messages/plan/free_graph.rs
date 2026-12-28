@@ -26,6 +26,12 @@ pub const TEXT_REPLACE_KIND: &str = "core.text_replace";
 pub const TEXT_TEMPLATE_KIND: &str = "core.text_template";
 pub const TEXT_SPLIT_KIND: &str = "core.text_split";
 pub const PHRASE_SOURCE_KIND: &str = "core.phrase_source";
+pub const SLEEP_KIND: &str = "core.sleep";
+pub const COUNTER_KIND: &str = "core.counter";
+pub const TOGGLE_GATE_KIND: &str = "core.toggle_gate";
+pub const SWITCH_KIND: &str = "core.switch";
+pub const LANGUAGE_DETECT_KIND: &str = "core.language_detect";
+pub const RANDOM_CHOICE_KIND: &str = "core.random_choice";
 
 /// Whether `kind` is a built-in in-process text flow-control / shaping utility node.
 pub fn is_text_utility_kind(kind: &str) -> bool {
@@ -36,6 +42,12 @@ pub fn is_text_utility_kind(kind: &str) -> bool {
             | TEXT_REPLACE_KIND
             | TEXT_TEMPLATE_KIND
             | TEXT_SPLIT_KIND
+            | SLEEP_KIND
+            | COUNTER_KIND
+            | TOGGLE_GATE_KIND
+            | SWITCH_KIND
+            | LANGUAGE_DETECT_KIND
+            | RANDOM_CHOICE_KIND
     )
 }
 
@@ -62,6 +74,12 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     TEXT_REPLACE_KIND,
     TEXT_TEMPLATE_KIND,
     TEXT_SPLIT_KIND,
+    SLEEP_KIND,
+    COUNTER_KIND,
+    TOGGLE_GATE_KIND,
+    SWITCH_KIND,
+    LANGUAGE_DETECT_KIND,
+    RANDOM_CHOICE_KIND,
     "core.talk_ai",
     // The same. The two names chose nothing.
     "core.tts",
@@ -111,6 +129,12 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     TEXT_REPLACE_KIND,
     TEXT_TEMPLATE_KIND,
     TEXT_SPLIT_KIND,
+    SLEEP_KIND,
+    COUNTER_KIND,
+    TOGGLE_GATE_KIND,
+    SWITCH_KIND,
+    LANGUAGE_DETECT_KIND,
+    RANDOM_CHOICE_KIND,
     // Speech (TTS)
     "core.tts.speechcpp",
     "core.tts.irodori_cpu",
@@ -165,6 +189,12 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | TEXT_REPLACE_KIND
         | TEXT_TEMPLATE_KIND
         | TEXT_SPLIT_KIND
+        | SLEEP_KIND
+        | COUNTER_KIND
+        | TOGGLE_GATE_KIND
+        | SWITCH_KIND
+        | LANGUAGE_DETECT_KIND
+        | RANDOM_CHOICE_KIND
         | "core.rvc"
         | "core.talk_ai" => NodeCategory::RecognizeTransform,
         runtimes::SPEECH => NodeCategory::Speech,
@@ -572,6 +602,14 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     const TEXT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
     const TEXT_OUT: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
     const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
+    const TOGGLE_GATE_IN: &[PortSpec] = &[
+        PortSpec::multi("text", PortKind::Text),
+        PortSpec::multi("toggle", PortKind::Event),
+    ];
+    const SWITCH_OUT: &[PortSpec] = &[
+        PortSpec::multi("match", PortKind::Text),
+        PortSpec::multi("else", PortKind::Text),
+    ];
     const TALK_AI_OUT: &[PortSpec] = &[
         PortSpec::multi("audio", PortKind::Audio),
         PortSpec::multi("text", PortKind::Text),
@@ -592,7 +630,13 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         | DEBOUNCE_KIND
         | TEXT_REPLACE_KIND
         | TEXT_TEMPLATE_KIND
-        | TEXT_SPLIT_KIND => (TEXT_IN_MULTI, TEXT_OUT),
+        | TEXT_SPLIT_KIND
+        | SLEEP_KIND
+        | COUNTER_KIND
+        | LANGUAGE_DETECT_KIND
+        | RANDOM_CHOICE_KIND => (TEXT_IN_MULTI, TEXT_OUT),
+        TOGGLE_GATE_KIND => (TOGGLE_GATE_IN, TEXT_OUT),
+        SWITCH_KIND => (TEXT_IN_MULTI, SWITCH_OUT),
         "core.plugin" => (TEXT_IN_SINGLE, TEXT_OUT),
         "core.rvc" => (AUDIO_IN_SINGLE, AUDIO_OUT),
         "core.talk_ai" => (AUDIO_IN_SINGLE, TALK_AI_OUT),
