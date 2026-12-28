@@ -51,6 +51,11 @@ def registry_dependencies(manifest):
 class MembersTest(unittest.TestCase):
     def test_the_members_are_the_crates_tools_dev_knows(self):
         self.assertEqual(sorted(workspace()["members"]), sorted(dev.CARGO_MEMBERS))
+        expected_native = tuple(
+            member for member in workspace()["members"]
+            if member.startswith("native/") and member != "native/test-fakes"
+        )
+        self.assertEqual(dev.NATIVE_CRATES, expected_native)
         for member in dev.CARGO_MEMBERS:
             self.assertTrue((ROOT / member / "Cargo.toml").is_file(), member)
 

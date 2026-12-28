@@ -26,18 +26,19 @@ SCOPES = ("quick", "tooling", "text", "ui", "voice", "lint", "rust", "rustdoc", 
 GROUPS = {"quick": ("tooling", "text", "lint"),
           "all": ("tooling", "text", "ui", "voice", "lint", "rust", "rustdoc", "integration", "workflows", "crates",
                   "links", "refs", "hooks")}
+def _workspace_members(root=ROOT):
+    """Workspace members declared in the root Cargo.toml."""
+    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    return tuple(manifest["workspace"]["members"])
+
+
+CARGO_MEMBERS = _workspace_members()
 # The native crates with tests of their own, tested one by one (each with its own package selected,
 # so that Cargo turns on only the features it asks for).
-NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-runner", "native/speech-server",
-                 "native/ops", "native/audio-routing", "native/adapters", "native/translation",
-                 "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
-                 "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
-                 "native/talk-ai", "native/error-codes", "native/graph-cli", "native/model-catalog",
-                 "native/llama-server", "native/voicevox",
-                 "native/platform", "native/plugin-sdk", "native/i18n", "native/segal-cpui", "native/ui",
-                 "native/overlay", "native/app")
-# tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
-CARGO_MEMBERS = ("tools/text-gates", *NATIVE_CRATES, "native/test-fakes")
+NATIVE_CRATES = tuple(
+    member for member in CARGO_MEMBERS
+    if member.startswith("native/") and member != "native/test-fakes"
+)
 # The ADR catalog, and the exit code of its --stale when an implementation check is old.
 ADR_CATALOG = "tools/adr_catalog.py"
 ADR_STALE = 3
