@@ -51,13 +51,15 @@ fn ready_event_enforces_envelope_flags_bounds_and_all_nested_entries() {
     assert_eq!(parse_event(min_ready, Vec::new()).unwrap(), Event::Ready(Ready { version: "0.17.1".into(), gpu: false, threads: 1, synthesis: Synthesis::Parts, voices: Vec::new() }));
 
     // Valid multi-voice and multi-style Ready with gpu=true, threads=MAX_THREADS, synthesis=whole.
+    let mixed_case_uuid = "01234567-89ab-CDEF-0123-456789abcdef";
+    let second_uuid = "00000000-0000-0000-0000-000000000000";
     let mut full_ready = ready_header();
     full_ready["gpu"] = json!(true);
     full_ready["threads"] = json!(MAX_THREADS);
     full_ready["synthesis"] = json!("whole");
     full_ready["voices"] = json!([
         {
-            "speaker_uuid": "A-f",
+            "speaker_uuid": mixed_case_uuid,
             "name": "B",
             "styles": [
                 { "id": 0, "name": "x" },
@@ -65,7 +67,7 @@ fn ready_event_enforces_envelope_flags_bounds_and_all_nested_entries() {
             ]
         },
         {
-            "speaker_uuid": "a",
+            "speaker_uuid": second_uuid,
             "name": "空",
             "styles": []
         }
@@ -78,8 +80,8 @@ fn ready_event_enforces_envelope_flags_bounds_and_all_nested_entries() {
             threads: MAX_THREADS,
             synthesis: Synthesis::Whole,
             voices: vec![
-                Voice { speaker_uuid: "A-f".into(), name: "B".into(), styles: vec![Style { id: 0, name: "x".into() }, Style { id: u32::MAX, name: "y".into() },] },
-                Voice { speaker_uuid: "a".into(), name: "空".into(), styles: Vec::new() },
+                Voice { speaker_uuid: mixed_case_uuid.into(), name: "B".into(), styles: vec![Style { id: 0, name: "x".into() }, Style { id: u32::MAX, name: "y".into() },] },
+                Voice { speaker_uuid: second_uuid.into(), name: "空".into(), styles: Vec::new() },
             ],
         })
     );
@@ -128,7 +130,7 @@ fn ready_event_enforces_envelope_flags_bounds_and_all_nested_entries() {
             "styles": [{ "id": 3, "name": "ノーマル" }]
         },
         {
-            "speaker_uuid": "a",
+            "speaker_uuid": second_uuid,
             "name": "B",
             "styles": [
                 { "id": 1, "name": "x" },
@@ -146,7 +148,7 @@ fn ready_event_enforces_envelope_flags_bounds_and_all_nested_entries() {
             "styles": [{ "id": 3, "name": "ノーマル" }]
         },
         {
-            "speaker_uuid": "a",
+            "speaker_uuid": second_uuid,
             "name": "B",
             "styles": [
                 { "id": 1, "name": "x" },
