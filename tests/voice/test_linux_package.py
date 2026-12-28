@@ -59,7 +59,7 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     for rel in RUNTIME:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        if rel in ('astarot', 'astarot-cli') or rel.endswith(('/speech', '/irodori-cpu')):
+        if rel in ('astarot', 'astarot-cli') or rel.startswith('_internal/build/astarot-') or rel.endswith(('/speech', '/irodori-cpu')):
             target.write_bytes(elf)
             if os.name == 'posix':
                 target.chmod(0o755)
@@ -91,6 +91,46 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     with pytest.raises(ValueError, match='stray.ttf'):
         check_tree(root, require_runtime=True, include_cpui_fonts=False)
     stray.unlink()
+
+
+@pytest.mark.parametrize('binary', [
+    '_internal/build/astarot-voice-gate',
+    '_internal/build/astarot-source-bridge',
+    '_internal/build/astarot-screen-capture',
+    '_internal/build/astarot-rvc-worker',
+    '_internal/build/astarot-voicevox-worker',
+])
+def test_check_tree_validates_astarot_helper_elf_and_mode(tmp_path, binary):
+    from tools.linux_package import RUNTIME
+
+    root = tmp_path / 'ASTAROT'
+    elf = b'\x7fELF\x02\x01' + b'\x00' * 12 + b'\x3e\x00'
+    for rel in RUNTIME:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if rel in ('astarot', 'astarot-cli') or rel.startswith('_internal/build/astarot-') or rel.endswith(('/speech', '/irodori-cpu')):
+            target.write_bytes(elf)
+            if os.name == 'posix':
+                target.chmod(0o755)
+        else:
+            target.write_bytes(b'data')
+
+    check_tree(root, require_runtime=True)
+
+    # Non-ELF payload must be rejected.
+    target = root / binary
+    target.write_bytes(b'not-an-elf')
+    if os.name == 'posix':
+        target.chmod(0o755)
+    with pytest.raises(ValueError, match=binary):
+        check_tree(root, require_runtime=True)
+
+    # Valid ELF without executable bit must also be rejected on POSIX.
+    target.write_bytes(elf)
+    if os.name == 'posix':
+        target.chmod(0o644)
+        with pytest.raises(ValueError, match=binary):
+            check_tree(root, require_runtime=True)
 
 
 def test_inspect_tar_and_cli_enforce_cpui_font_flag(tmp_path):
