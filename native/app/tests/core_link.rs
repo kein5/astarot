@@ -817,6 +817,44 @@ fn speech_stop_can_answer_inside_a_slice_reader_without_waiting_for_a_frame() {
 }
 
 #[test]
+fn typed_commands_round_trip_through_core_link_and_request_slot() {
+    use astarot_core::dispatch::CoreCommand;
+
+    let run = Run::start(json!({}));
+    run.ready();
+    let link = &run.link;
+
+    let status_id = link.request_command(CoreCommand::GetVoiceStatus);
+    let status = run.reply(status_id);
+    assert_eq!(status.endpoint, "/get/data/voice_status");
+    let status_body = status.outcome.expect("voice_status succeeds");
+    assert!(status_body.is_object(), "{status_body:?}");
+
+    let mut slot = RequestSlot::new();
+    let realtime_id = slot.send_command(link, CoreCommand::GetRealtimeAsrState);
+    assert!(slot.is_pending());
+    let deadline = Instant::now() + TIMEOUT;
+    let realtime = loop {
+        if let Some(reply) = slot.poll(link) {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "typed RequestSlot command was not answered");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(realtime.id, realtime_id);
+    assert_eq!(realtime.endpoint, "/get/data/realtime_asr_state");
+    assert!(realtime.outcome.is_ok(), "{:?}", realtime.outcome);
+
+    // An immediate typed command answers synchronously before request_command returns.
+    let stop_id = link.request_command(CoreCommand::StopVoice);
+    let stop = link.take_reply(stop_id).expect("immediate typed command answers on receipt");
+    assert_eq!(stop.endpoint, "/run/stop_voice");
+    assert!(stop.outcome.is_ok(), "{:?}", stop.outcome);
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_answer_to_an_earlier_choice_does_not_come_after_a_later_one() {
     let run = Run::start(json!({ "UI_SCALING": 100 }));
     run.ready();

@@ -372,51 +372,23 @@ impl DispatcherFeatureStarter {
 
 impl LiveFeatureStarter for DispatcherFeatureStarter {
     fn start(&self, core: &Core, feature: LiveFeature) -> Result<Value, PlanError> {
+        use crate::dispatch::CoreCommand;
+        use crate::protocol::input::{DirectStart, TranscriptionOn, TtsOn};
+
         let dispatcher = self.dispatcher.upgrade().ok_or(PlanError::LiveUnavailable)?;
-        let (endpoint, mut data) = match feature {
-            LiveFeature::Translation => ("/set/enable/translation", Value::Null),
-            LiveFeature::Mic => ("/set/enable/transcription_send", json!({})),
-            LiveFeature::Listening => ("/set/enable/transcription_receive", json!({})),
-            LiveFeature::Ocr => ("/set/enable/ocr_capture", Value::Null),
+        let mut command = match feature {
+            LiveFeature::Translation => CoreCommand::EnableTranslation,
+            LiveFeature::Mic => CoreCommand::EnableTranscriptionSend(TranscriptionOn::plain()),
+            LiveFeature::Listening => CoreCommand::EnableTranscriptionReceive(TranscriptionOn::plain()),
+            LiveFeature::Ocr => CoreCommand::EnableOcrCapture,
             LiveFeature::Tts => {
-                let status = dispatcher.call(Some("/get/data/voice_status"), &Value::Null);
-                let generation = status
-                    .result
-                    .get("tts_generation")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                ("/run/enable_tts", json!({"generation": generation}))
+                let generation = core.tts_generation().unwrap_or(0);
+                CoreCommand::EnableTts(TtsOn { generation })
             }
             LiveFeature::Rvc => {
-                let sources_reply =
-                    dispatcher.call(Some("/get/data/direct_voice_sources"), &Value::Null);
-                if sources_reply.status != 200
-                    || sources_reply
-                        .result
-                        .get("error")
-                        .is_some_and(|error| !error.is_null())
-                {
-                    return Err(PlanError::ValidationFailed(vec![
-                        "direct_voice_sources_unavailable".into(),
-                    ]));
-                }
-                let listed = |id: &Value| {
-                    sources_reply
-                        .result
-                        .get("sources")
-                        .and_then(Value::as_array)
-                        .is_some_and(|list| list.iter().any(|s| s.get("id") == Some(id)))
-                };
-                let source = sources_reply
-                    .result
-                    .get("preferred")
-                    .cloned()
-                    .filter(listed)
-                    .ok_or_else(|| {
-                        PlanError::ValidationFailed(vec![
-                            "direct_voice_source_unavailable".into(),
-                        ])
-                    })?;
+                let source = core
+                    .preferred_direct_voice_endpoint()
+                    .map_err(|reason| PlanError::ValidationFailed(vec![reason.into()]))?;
                 // Direct voice conversion captures a live audio source; require startMic capability.
                 let (_, caps, _) = core.live().effective_policy(core.config());
                 if !caps.start_mic {
@@ -444,14 +416,16 @@ impl LiveFeatureStarter for DispatcherFeatureStarter {
                         "rvc_options_invalid".into(),
                     ]));
                 }
-                (
-                    "/run/start_direct_voice",
-                    json!({ "source": source, "mode": "converted", "options": options }),
-                )
+                CoreCommand::StartDirectVoice(DirectStart {
+                    source,
+                    generation: 0,
+                    mode: crate::voice_settings::DirectMode::Converted,
+                    options,
+                })
             }
         };
-        core.stamp(endpoint, &mut data);
-        let Reply { status, result } = dispatcher.call(Some(endpoint), &data);
+        core.stamp_command(&mut command);
+        let Reply { status, result } = dispatcher.call_command(&command);
         if status == 200 {
             if result == Value::Bool(false) || result.get("ok") == Some(&Value::Bool(false)) {
                 return Err(PlanError::ValidationFailed(vec![

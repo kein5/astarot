@@ -11,7 +11,7 @@ use super::settings::{
 use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
 use crate::errors::UiErrorCode;
-use crate::dispatch::Routes;
+use crate::dispatch::{CommandHooks, CoreCommand, Routes};
 use crate::protocol::Reply;
 use crate::protocol::input::settings_objects::{
     AvatarParametersChange, ComputeDeviceChoice, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
@@ -185,11 +185,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.with("/run/swap_your_language_and_target_language", OPEN, |core, _| languages::swap_languages(core));
     // Turning translation on loads the local model and waits for the translation pipeline;
     // turning it off clears the switch and the microphone's queued speech of translations.
-    b.with("/set/disable/translation", WAIT, |core, _| {
-        core.cancel_translated_mic_voice();
-        let _ = core.config().write(keys::ENABLE_TRANSLATION, false);
-        ok(core.config().read_json(keys::ENABLE_TRANSLATION))
-    });
+    b.with("/set/disable/translation", WAIT, |core, _| core.disable_translation());
 
     // Audio devices: the saved choices (the lists and the changes are in `audio_devices`)
     for (name, key) in [
@@ -649,3 +645,97 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::resource_forecast::add,
     super::readiness::add,
 ];
+
+impl Core {
+    pub(crate) fn disable_translation(&self) -> Reply {
+        self.cancel_translated_mic_voice();
+        let _ = self.config().write(keys::ENABLE_TRANSLATION, false);
+        ok(self.config().read_json(keys::ENABLE_TRANSLATION))
+    }
+
+    /// Stamps a typed [`CoreCommand`] before it waits in the dispatcher queue (realtime
+    /// generations, mute-sync loss count, and direct-voice generation).
+    pub fn stamp_command(&self, command: &mut CoreCommand) {
+        use crate::protocol::input::RealtimeGeneration;
+        use astarot_audio_routing::selection::Source;
+        match command {
+            CoreCommand::DisableTranscriptionSend(_) => self.stamp_realtime_disable(Source::Mic),
+            CoreCommand::DisableTranscriptionReceive(_) => self.stamp_realtime_disable(Source::Speaker),
+            CoreCommand::EnableTranscriptionSend(on) => {
+                on.generation = RealtimeGeneration::At(self.realtime_generation(Source::Mic));
+                on.mute_sync_losses = Some(self.transcription.mute_sync_losses());
+            }
+            CoreCommand::EnableTranscriptionReceive(on) => {
+                on.generation = RealtimeGeneration::At(self.realtime_generation(Source::Speaker));
+            }
+            CoreCommand::StartRealtimeAsr(start) => {
+                start.generation = RealtimeGeneration::At(self.realtime_generation(start.source));
+            }
+            CoreCommand::StartDirectVoice(start) => {
+                if let Some(generation) = self.direct_voice_generation() {
+                    start.generation = generation;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Executes a typed [`CoreCommand`] directly against the controller methods without going
+    /// through JSON request decoding.
+    pub fn execute_command(self: &Arc<Self>, command: &CoreCommand) -> Reply {
+        use astarot_audio_routing::selection::Source;
+        match command {
+            CoreCommand::EnableTranslation => self.enable_translation(),
+            CoreCommand::DisableTranslation => self.disable_translation(),
+            CoreCommand::EnableTranscriptionSend(on) => self.set_enable_transcription(Source::Mic, *on),
+            CoreCommand::DisableTranscriptionSend(off) => self.set_disable_transcription(Source::Mic, *off),
+            CoreCommand::EnableTranscriptionReceive(on) => self.set_enable_transcription(Source::Speaker, *on),
+            CoreCommand::DisableTranscriptionReceive(off) => self.set_disable_transcription(Source::Speaker, *off),
+            CoreCommand::EnableOcrCapture => self.enable_ocr_capture(),
+            CoreCommand::DisableOcrCapture => self.disable_ocr_capture(),
+            CoreCommand::EnableTts(on) => self.enable_tts_command(*on),
+            CoreCommand::StartDirectVoice(start) => self.start_direct_voice_command(start.clone()),
+            CoreCommand::StartRealtimeAsr(start) => self.start_realtime(Some(*start)),
+            CoreCommand::StopVoice => self.stop_voice_command(),
+            CoreCommand::DisableTts => self.disable_tts_command(),
+            CoreCommand::MuteVoice => self.mute_voice_command(),
+            CoreCommand::ResumeVoice => self.resume_voice_command(),
+            CoreCommand::StopDirectVoice => self.stop_direct_voice_command(),
+            CoreCommand::StopRealtimeAsr(source) => self.stop_realtime(Some(*source)),
+            CoreCommand::StopSpeechServer(stop) => super::speech::stop(self, Some(*stop)),
+            CoreCommand::StopVoiceAudition => self.stop_voice_audition_command(),
+            CoreCommand::StopSavedPhrasesRecording => self.stop_saved_phrases_recording(),
+            CoreCommand::GetVoiceStatus => self.voice_status_reply(),
+            CoreCommand::GetVoiceRoute => self.voice_route_reply(),
+            CoreCommand::GetDirectVoiceSources => self.direct_voice_sources_reply(),
+            CoreCommand::GetDirectVoiceState => self.direct_voice_state_reply(),
+            CoreCommand::GetRealtimeAsrState => ok(self.realtime_state()),
+        }
+    }
+
+    pub(crate) fn publish_command(&self, command: &CoreCommand, status: u16, result: &Value, send: &dyn Fn(&Value)) {
+        if status == 200
+            && self.services().transcription.caption_plan
+            && let CoreCommand::EnableTranscriptionSend(on) = command
+            && on.settings_resume
+        {
+            self.publish_mic_resume_reply(result, send);
+        } else {
+            send(result);
+        }
+    }
+}
+
+/// Builds the typed [`CommandHooks`] that connect [`crate::dispatch::Dispatcher`] to `core`.
+pub fn command_hooks(core: &Arc<Core>) -> CommandHooks {
+    let handle_core = Arc::clone(core);
+    let stamp_core = Arc::clone(core);
+    let publish_core = Arc::clone(core);
+    CommandHooks {
+        handle: Arc::new(move |command| handle_core.execute_command(command)),
+        stamp: Some(Arc::new(move |command| stamp_core.stamp_command(command))),
+        publish: Some(Arc::new(move |command, status, result, send| {
+            publish_core.publish_command(command, status, result, send);
+        })),
+    }
+}

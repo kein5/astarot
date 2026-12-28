@@ -2590,6 +2590,81 @@ impl Core {
         self.voice().map(|voice| voice.bus.generation())
     }
 
+    /// Current TTS generation epoch, or `None` when the voice subsystem is not active.
+    pub(crate) fn tts_generation(&self) -> Option<u64> {
+        self.voice().map(|voice| voice.bus.status().tts_generation)
+    }
+
+    /// Current direct-voice generation, or `None` when the voice subsystem is not active.
+    pub(crate) fn direct_voice_generation(&self) -> Option<u64> {
+        self.voice().map(|voice| voice.direct.health().generation)
+    }
+
+    /// Resolves the preferred direct-voice input source as a typed [`astarot_audio_routing::graph::Endpoint`].
+    pub(crate) fn preferred_direct_voice_endpoint(
+        &self,
+    ) -> Result<astarot_audio_routing::graph::Endpoint, &'static str> {
+        let voice = self.voice().ok_or("direct_voice_sources_unavailable")?;
+        let sources = voice
+            .platform
+            .direct_sources()
+            .map_err(|_| "direct_voice_sources_unavailable")?;
+        let preferred = voice
+            .preferred_source(self, &sources)
+            .filter(|id| sources.iter().any(|s| &s.id == id))
+            .ok_or("direct_voice_source_unavailable")?;
+        astarot_audio_routing::graph::parse_source(&preferred.to_json())
+            .map_err(|_| RouteCode::SourceBridgeSourceInvalid.as_str())
+    }
+
+    pub(crate) fn enable_tts_command(self: &Arc<Self>, on: TtsOn) -> Reply {
+        with_voice(self, |voice| voice.enable_tts(self, Some(on)))
+    }
+
+    pub(crate) fn start_direct_voice_command(self: &Arc<Self>, start: DirectStart) -> Reply {
+        with_voice(self, |voice| voice.start_direct(self, Some(start)))
+    }
+
+    pub(crate) fn stop_voice_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| voice.stop_voice(self))
+    }
+
+    pub(crate) fn disable_tts_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| voice.disable_tts(self))
+    }
+
+    pub(crate) fn mute_voice_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| voice.mute(self))
+    }
+
+    pub(crate) fn resume_voice_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, Voice::resume)
+    }
+
+    pub(crate) fn stop_direct_voice_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, Voice::stop_direct)
+    }
+
+    pub(crate) fn stop_voice_audition_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, Voice::stop_audition)
+    }
+
+    pub(crate) fn voice_status_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.status()))
+    }
+
+    pub(crate) fn voice_route_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.route_status()))
+    }
+
+    pub(crate) fn direct_voice_sources_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| voice.sources(self))
+    }
+
+    pub(crate) fn direct_voice_state_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.direct_state()))
+    }
+
     /// Stamps a request before it waits in the queue: a stop meanwhile invalidates its speech
     /// (`_voice_generation`) or its direct voice start (`_direct_generation`).
     pub(crate) fn stamp_voice(&self, endpoint: &str, data: &mut Value) {
