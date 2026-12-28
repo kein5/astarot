@@ -23,7 +23,7 @@ use astarot_core::controller::Services;
 use astarot_core::controller::ocr::OcrPlatform;
 use astarot_ocr_runtime::failure::{Clock, Log, MonotonicClock};
 use astarot_ocr_runtime::pipeline::{CaptureFactory, CaptureStatus, Detector, ReaderFactory};
-use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
+use astarot_ui::core_link::{CoreLink, Hooks};
 use serde_json::{Value, json};
 
 /// How long a wait may take on a busy machine before the test says what it saw.
@@ -309,7 +309,30 @@ impl Run {
 
     /// The answer to a read of `name`, waited for.
     pub fn read(&self, name: &str) -> Value {
-        let id = self.link.request(&endpoint::get_data(name), None);
+        use astarot_core::config::keys;
+        use astarot_core::dispatch::CoreCommand;
+        let command = match name {
+            "first_run_setup_auto_open" => CoreCommand::GetFirstRunSetupAutoOpen,
+            "first_run_setup" => CoreCommand::GetFirstRunSetup,
+            "voice_status" => CoreCommand::GetVoiceStatus,
+            "voice_route" => CoreCommand::GetVoiceRoute,
+            "direct_voice_state" => CoreCommand::GetDirectVoiceState,
+            "selected_tab_no" => CoreCommand::GetSelectedTabNo,
+            "selected_your_languages" => CoreCommand::GetSelectedYourLanguages,
+            "selected_target_languages" => CoreCommand::GetSelectedTargetLanguages,
+            "selected_translation_engines" => CoreCommand::GetSelectedTranslationEngines,
+            "gpu_check_state" => CoreCommand::GetGpuCheckState,
+            "model_download_state" => CoreCommand::GetModelDownloadState,
+            "model_download_catalog" => CoreCommand::GetModelDownloadCatalog,
+            "vc_runtime_catalog" => CoreCommand::GetVcRuntimeCatalog,
+            "realtime_asr_state" => CoreCommand::GetRealtimeAsrState,
+            "talk_ai_local_url" => return self.link.backend().core().config().read_json(keys::TALK_AI_LOCAL_URL),
+            "talk_ai_voice" => return self.link.backend().core().config().read_json(keys::TALK_AI_VOICE),
+            "talk_ai_instructions" => return self.link.backend().core().config().read_json(keys::TALK_AI_INSTRUCTIONS),
+            "realtime_asr_settings" => return self.link.backend().core().config().read_json(keys::REALTIME_ASR_SETTINGS),
+            other => panic!("unmapped test read: {other}"),
+        };
+        let id = self.link.request_command(command);
         let mut reply = None;
         eventually("the read is answered", || {
             reply = self.link.take_reply(id);

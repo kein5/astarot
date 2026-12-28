@@ -4,7 +4,7 @@
 
 > **How old descriptions are marked.** A section headed "0.8.x only" is an archived description of the Tauri and React version, which this source tree no longer builds. In the other sections too, the folders and tests of that UI and the names in its React code belong to 0.8.x ([archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)). The current screens are in `native/app` and `native/ui`. Statements about the core apply to the current version. The rule is in [Version notes](README.md#version-notes).
 
-The CPUI app starts the Rust core in process (`native/app/src/lib.rs`). Its screens exchange messages with the core through `native/ui/src/core_link.rs`. The React and Tauri transport below describes 0.8.x. See the [specification index](README.md) for the archived source.
+The CPUI app starts the Rust core in process (`native/app/src/lib.rs`). Its screens send typed Rust commands (`CoreCommand`) to the core and observe typed slices and unsolicited channels through `native/ui/src/core_link.rs` ([ADR-045](../adr/adr-045-typed-internal-ipc.md)); the UI boundary no longer uses JSON-plus-Base64 line requests. Inside `native/core`, the line parser (`native/core/src/protocol/wire.rs`), string route table, and notification name table remain for core integration tests, the specification catalog generator, and full settings snapshots while their retirement is decided in Issue #3001. The React and Tauri transport below describes 0.8.x. See the [specification index](README.md) for the archived source.
 
 The LSP specification describes the "Base Protocol" apart from each message. Following it, this document covers only the rules common to all endpoints.
 
@@ -362,7 +362,7 @@ For a phrase selection the same notification carries `action: "phrase"`, `slot` 
 
 > **古い記述の印。** 「0.8.xの記述」と断った節は、旧版（TauriとReactの版）の説明で、このソースからはもうビルドしない。ほかの節でも、そのUIのフォルダーと試験、Reactのコードの名前は0.8.xのものである（[削除前のソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)）。今の画面は`native/app`と`native/ui`にある。中核についての説明は今の版に当てはまる。決まりは[版の断り](README.md#版の断り)にある。
 
-CPUI は同じプロセスで Rust の中核を起動します（`native/app/src/lib.rs`）。画面は `native/ui/src/core_link.rs` を通して中核とやり取りします。以下の React と Tauri の通信経路は 0.8.x のものです。当時のソースは[仕様書の一覧](README.md)から参照できます。
+CPUI は同じプロセスで Rust の中核を起動します（`native/app/src/lib.rs`）。画面は `native/ui/src/core_link.rs` を通して型付き Rust コマンド（`CoreCommand`）を中核へ送り、型付きスライスと未要求通知を観測します（[ADR-045](../adr/adr-045-typed-internal-ipc.md)）。UI 境界では JSON＋Base64 の行要求を使いません。`native/core` 内部の行パーサー（`native/core/src/protocol/wire.rs`）・文字列ルート表・通知名テーブルは、中核の統合テスト・仕様カタログ生成・全設定スナップショットのため残置しており、完全退役は Issue #3001 で判断します。以下の React と Tauri の通信経路は 0.8.x のものです。当時のソースは[仕様書の一覧](README.md)から参照できます。
 
 LSPの仕様書が「Base Protocol」と各メッセージの説明を分けているのにならい、この文書は全エンドポイントに共通する規則だけを書く。
 

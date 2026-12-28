@@ -534,7 +534,7 @@ fn needed_features(focus: Focus) -> Vec<Feature> {
 /// Stateful monitor that combines existing state sources for [`evaluate`].
 ///
 /// - Core readiness is updated reactively from `/get/data/feature_readiness` pushes (via
-///   [`CoreLink::latest_push`]) plus an initial request once the core is ready, and an explicit
+///   [`CoreLink::latest_event`]) plus an initial request once the core is ready, and an explicit
 ///   retry when a request failed.
 /// - VRChat presence is queried via `/get/data/vrchat_osc_presence` only when `poll_vrchat` is
 ///   `true` and at the existing [`PRESENCE_EVERY`] (5 s) interval, never mixed into the core's
