@@ -22,7 +22,7 @@ fn exports_dir(core: &Core) -> PathBuf {
 }
 
 /// Shows a folder in the system's file manager.
-fn open_folder(path: &Path) -> std::io::Result<()> {
+pub(crate) fn open_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let program = "explorer";
     #[cfg(not(windows))]
@@ -173,7 +173,7 @@ impl Core {
     }
 
     fn open_folder_reply(&self, path: &Path) -> Reply {
-        match open_folder(path) {
+        match (self.services().open_folder)(path) {
             Ok(()) => ok_true(),
             // Python let a failed start raise: 500.
             Err(_) => Reply::status(500, "Internal error"),
@@ -372,5 +372,44 @@ mod tests {
         assert_eq!(redirect_target("https://example.com/a", "//cdn.example.net/b").as_deref(), Some("https://cdn.example.net/b"));
         assert_eq!(redirect_target("https://example.com/a", "HTTPS://cdn.example.net/b").as_deref(), Some("HTTPS://cdn.example.net/b"));
         assert_eq!(redirect_target("https://example.com/a", "b"), None);
+    }
+
+    #[test]
+    fn open_folder_reply_delegates_to_injected_service_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = crate::config::Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: crate::config::Platform::current(),
+            compute_devices: vec![crate::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = crate::config::Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let opened = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let seen = Arc::clone(&opened);
+        let services = super::super::Services::default().with(|s| {
+            s.open_folder = Arc::new(move |path| {
+                seen.lock().unwrap().push(path.to_path_buf());
+                if path.ends_with("fail") {
+                    Err(std::io::Error::other("synthetic failure"))
+                } else {
+                    Ok(())
+                }
+            });
+        });
+        let core = super::super::Core::new(
+            config,
+            Arc::new(crate::log::Log::disabled()),
+            Arc::new(super::super::test_support::Silent),
+            services,
+        );
+        let ok_path = dir.path().join("ok");
+        let fail_path = dir.path().join("fail");
+        assert_eq!(core.open_folder_reply(&ok_path).status, 200);
+        assert_eq!(core.open_folder_reply(&fail_path).status, 500);
+        assert_eq!(*opened.lock().unwrap(), vec![ok_path, fail_path]);
     }
 }
