@@ -1038,6 +1038,35 @@ impl Voice {
             }
             languages.extend(ready);
         }
+        // Include roles required by each individually wired TRIMASEL input node so mixed
+        // original + translated TRIMASEL or Chat+TRIMASEL topologies start every needed server role.
+        if settings.mode != "off"
+            && let Some(project) = core.active_project()
+            && let Some(speech) = project.graph.node_in_use(crate::controller::messages::plan::runtimes::SPEECH)
+        {
+            for node_id in project.graph.enabled_trimasel_input_ids() {
+                let stage = project.graph.speech_input_for_node(&node_id, &speech.id);
+                if stage == "off" {
+                    continue;
+                }
+                let inputs = core.delivery_inputs_for(TextSource::Chat, Some(&node_id));
+                match stage {
+                    "original" => {
+                        if let Some(lang) = own(&inputs) {
+                            languages.push(lang);
+                        }
+                    }
+                    "translated" if translating => {
+                        if let Some(target) = inputs.target.get(&settings.target_slot)
+                            && target.enable
+                        {
+                            languages.push(target.language.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut roles = Vec::new();
         for language in languages {
             let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;
@@ -2482,17 +2511,26 @@ impl Voice {
         Some(Ok(()))
     }
 
-    /// A chat message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
+    /// A chat or TRIMASEL input message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
     fn spoken(&self, event: &SpokenMessage) -> Result<(), ()> {
-        if event.kind != "chat" {
+        if event.kind != "chat" && event.kind != "trimasel_input" {
             // The microphone speaks only realtime finals: `Core::publish_mic_voice`.
             return Ok(());
         }
         let settings = self.bus.settings();
-        let speaks = matches!((event.stage, settings.mode.as_str()), (SpeechStage::Original, "original") | (SpeechStage::Translated, "translated"));
+        let speaks = if event.kind == "trimasel_input" {
+            settings.mode != "off"
+        } else {
+            matches!((event.stage, settings.mode.as_str()), (SpeechStage::Original, "original") | (SpeechStage::Translated, "translated"))
+        };
         if !speaks {
             return Ok(());
         }
+        let mode_original = if event.kind == "trimasel_input" {
+            event.stage == SpeechStage::Original
+        } else {
+            settings.mode == "original"
+        };
         // A saved phrase with audio plays it in place of its words (#1746), whatever the
         // translation gave.
         let slot = event.id.as_deref().and_then(|id| self.saved_phrases.lock().unwrap().get(id).copied());
@@ -2502,7 +2540,7 @@ impl Voice {
         let _settings = self.settings_lock.lock().unwrap();
         let generation = event.voice_generation.unwrap_or_else(|| self.bus.generation());
         if let Some(core) = self.core.upgrade()
-            && let Some(result) = core.synthesize_chat(&event.message, generation, settings.mode == "original")
+            && let Some(result) = core.synthesize_chat(&event.message, generation, mode_original)
         {
             return result;
         }
@@ -2521,16 +2559,39 @@ impl Voice {
             &event.target_slots,
             &settings.target_slot,
         );
+        if event.kind == "trimasel_input"
+            && !adapt_trimasel_speech_event(mode_original, &settings.mode, &mut message)
+        {
+            return Ok(());
+        }
         message.file_run = event.file_run;
         if let Some(core) = self.core.upgrade() {
             super::terms::read_terms(&mut message, &core.term_dictionary());
         }
-        let queued = (settings.mode == "original" || message.translated_text.is_some()) && self.bus.publish(message, Some(generation), None);
+        let queued = (mode_original || message.translated_text.is_some()) && self.bus.publish(message, Some(generation), None);
         if let Some(trace) = event.id.as_deref().and_then(|id| self.traces.get(id)) {
             trace.speech_queued(queued);
         }
         Ok(())
     }
+}
+
+fn adapt_trimasel_speech_event(
+    mode_original: bool,
+    settings_mode: &str,
+    message: &mut astarot_tts::SpeechMessageEvent,
+) -> bool {
+    if mode_original && settings_mode == "translated" {
+        message.translated_text = Some(message.original_text.clone());
+        message.target_language = message.source_language.clone();
+    } else if !mode_original && settings_mode == "original" {
+        let Some(translated_text) = message.translated_text.clone() else {
+            return false;
+        };
+        message.original_text = translated_text;
+        message.source_language = message.target_language.clone();
+    }
+    true
 }
 
 fn targets_of(destinations: &TabSlots) -> Vec<TranslationTarget> {
@@ -3565,6 +3626,84 @@ mod tests {
         owners.heard(&registry, Profile::Japanese, None);
         assert!(token.wait(Duration::from_secs(2)));
         assert!(new.join(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn mixed_trimasel_original_and_translated_inputs_prepare_both_roles_and_select_both_stages() {
+        use crate::controller::messages::plan::free_graph::TRIMASEL_INPUT_KIND;
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), Default::default());
+        let config = core.config();
+        let mut own = config.read(keys::SELECTED_YOUR_LANGUAGES);
+        *own.tab_mut("1").unwrap().get_mut("1").unwrap() =
+            crate::config::LanguageChoice::new("Japanese", "Japan", true);
+        config.write(keys::SELECTED_YOUR_LANGUAGES, own).unwrap();
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("1").unwrap().get_mut("1").unwrap() =
+            crate::config::LanguageChoice::new("English", "United States", true);
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+
+        // Chat unwired from TTS, mic off; TRIMASEL A -> TTS (JP original), TRIMASEL B -> tx -> TTS (EN translated).
+        let mut plan = core.default_project().duplicate("Mixed TRIMASEL".into());
+        plan.graph.edges.retain(|e| e.to[0] != "tts.self" && e.from[0] != "in.chat");
+        let in_a = plan.graph.add_node(TRIMASEL_INPUT_KIND, [0, 0]).unwrap();
+        let in_b = plan.graph.add_node(TRIMASEL_INPUT_KIND, [0, 140]).unwrap();
+        plan.graph.set_node_enabled(&in_a, true).unwrap();
+        plan.graph.set_node_enabled(&in_b, true).unwrap();
+        plan.graph.connect_ports(&in_a, "text", "tts.self", "text").unwrap();
+        plan.graph.connect_ports(&in_b, "text", "tx.send", "text").unwrap();
+        plan.graph.connect_ports("tx.send", "text", "tts.self", "text").unwrap();
+        let saved = core.save_project(plan).unwrap();
+        assert!(core.select_project(saved, core.delivery_epoch()));
+
+        let base = VoiceSettings::read_fields(&json!({"mode":"original", "mic_mode":"off", "output_device":"Speakers"})).unwrap();
+        let active = core.active_project().unwrap();
+        let applied = active.runtime_values().over_voice(&base, &Default::default());
+        assert_eq!(applied.mode, "original");
+        let roles = Voice::roles_of(&core, &applied, true).unwrap();
+        assert!(roles.contains(&"japanese"), "missing japanese role: {roles:?}");
+        assert!(roles.contains(&"multilingual"), "missing multilingual role: {roles:?}");
+
+        // Verify both Original (JP) and Translated (EN) TRIMASEL events produce the expected
+        // SpeechRequest text & language when shared settings.mode is "original".
+        let resolve = |_: &str| Ok("http://127.0.0.1:8080".to_owned());
+        let targets_list = vec![TranslationTarget {
+            slot: "1".into(),
+            enable: true,
+            language: Some("English".into()),
+        }];
+        let mut orig_ev = chat_event(
+            "こんにちは",
+            &[],
+            &[],
+            &[],
+            Some("a"),
+            1,
+            Some("Japanese"),
+            &targets_list,
+            &["1".into()],
+            "1",
+        );
+        assert!(adapt_trimasel_speech_event(true, &applied.mode, &mut orig_ev));
+        let orig_req = applied.request_for(&orig_ev, Some(&resolve)).unwrap();
+        assert_eq!((orig_req.text.as_str(), orig_req.language), ("こんにちは", "ja"));
+
+        let mut trans_ev = chat_event(
+            "こんにちは",
+            &[Some("Hello".into())],
+            &[true],
+            &["translated".into()],
+            Some("b"),
+            2,
+            Some("Japanese"),
+            &targets_list,
+            &["1".into()],
+            "1",
+        );
+        assert!(adapt_trimasel_speech_event(false, &applied.mode, &mut trans_ev));
+        let trans_req = applied.request_for(&trans_ev, Some(&resolve)).unwrap();
+        assert_eq!((trans_req.text.as_str(), trans_req.language), ("Hello", "en"));
     }
 }
 

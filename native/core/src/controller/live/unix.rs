@@ -5,7 +5,7 @@ use std::{
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Read, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
         net::{UnixListener, UnixStream},
     },
@@ -22,21 +22,85 @@ const MAX_UNIX_SOCKET_PATH_BYTES: usize = 96;
 pub(super) struct Listener {
     inner: UnixListener,
     endpoint: String,
+    identity: Option<(u64, u64)>,
 }
 
 impl Listener {
     pub(super) fn bind(state_dir: &Path, pid: u32) -> io::Result<Self> {
         let hash16 = state_dir_hash16(state_dir);
         let socket_path = select_socket_path(&hash16, pid)?;
-        if socket_path.exists() {
-            let _ = fs::remove_file(&socket_path);
+        Self::bind_socket(&socket_path, false)
+    }
+
+    pub(super) fn bind_path(socket_path: &Path) -> io::Result<Self> {
+        let Some(parent) = socket_path.parent() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unix socket path must have a parent directory",
+            ));
+        };
+        let uid = unsafe { libc::geteuid() };
+        ensure_private_dir(parent, uid)?;
+        if socket_path.as_os_str().as_encoded_bytes().len() >= MAX_UNIX_SOCKET_PATH_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unix socket path exceeds safe sun_path limit",
+            ));
         }
-        let inner = UnixListener::bind(&socket_path)?;
-        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+        Self::bind_socket(socket_path, true)
+    }
+
+    fn bind_socket(socket_path: &Path, check_live: bool) -> io::Result<Self> {
+        let _lock = if check_live {
+            Some(lock_bind_path(socket_path)?)
+        } else {
+            None
+        };
+        match fs::symlink_metadata(socket_path) {
+            Ok(meta) if meta.file_type().is_dir() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "unix socket path is a directory",
+                ));
+            }
+            Ok(meta) if check_live => {
+                if !meta.file_type().is_socket() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "unix socket path already exists and is not a socket",
+                    ));
+                }
+                match UnixStream::connect(socket_path) {
+                    Ok(stream) => {
+                        drop(stream);
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "unix socket is already active",
+                        ));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
+                        fs::remove_file(socket_path)?;
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Ok(_) => {
+                let _ = fs::remove_file(socket_path);
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        let inner = UnixListener::bind(socket_path)?;
+        fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))?;
+        let identity = fs::symlink_metadata(socket_path)
+            .ok()
+            .map(|meta| (meta.dev(), meta.ino()));
         inner.set_nonblocking(true)?;
         Ok(Self {
             inner,
             endpoint: socket_path.to_string_lossy().into_owned(),
+            identity,
         })
     }
 
@@ -73,6 +137,15 @@ impl Listener {
     }
 
     pub(super) fn cleanup(&self) {
+        if let Some((dev, ino)) = self.identity {
+            if let Ok(meta) = fs::symlink_metadata(&self.endpoint) {
+                if (meta.dev(), meta.ino()) != (dev, ino) {
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
         cleanup_endpoint(&self.endpoint);
     }
 }
@@ -106,6 +179,34 @@ impl PlatformStream for Stream {
 
     fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
         self.0.set_write_timeout(dur)
+    }
+
+    fn has_pending_bytes(&self) -> io::Result<bool> {
+        let mut byte = 0u8;
+        loop {
+            let rc = unsafe {
+                libc::recv(
+                    self.0.as_raw_fd(),
+                    (&mut byte as *mut u8).cast::<libc::c_void>(),
+                    1,
+                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                )
+            };
+            if rc > 0 {
+                return Ok(true);
+            }
+            if rc == 0 {
+                return Ok(false);
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            if err.kind() == io::ErrorKind::WouldBlock {
+                return Ok(false);
+            }
+            return Err(err);
+        }
     }
 }
 
@@ -248,31 +349,46 @@ fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
     Ok(())
 }
 
-/// Fail immediately on a full receiver backlog, before starting the exchange.
-#[cfg(target_os = "linux")]
-pub(super) fn connect_trimasel(path: &Path) -> io::Result<Stream> {
-    use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
-    let bytes = path.as_os_str().as_bytes();
-    // SAFETY: a zero-filled sockaddr_un has a terminated, initially empty path.
-    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    if bytes.len() >= address.sun_path.len() || bytes.contains(&0) {
-        return Err(io::ErrorKind::InvalidInput.into());
+struct BindLock(fs::File);
+
+impl Drop for BindLock {
+    fn drop(&mut self) {
+        unsafe {
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        }
     }
-    address.sun_family = libc::AF_UNIX as _;
-    for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
-        *slot = *byte as _;
+}
+
+/// Serializes fixed-path socket check, stale unlink, and bind across processes on the same machine.
+fn lock_bind_path(socket_path: &Path) -> io::Result<BindLock> {
+    let mut lock_name = socket_path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = PathBuf::from(lock_name);
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock_path)?;
+    loop {
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc == 0 {
+            return Ok(BindLock(file));
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(err);
     }
-    // SAFETY: the stream takes sole ownership of the new descriptor on success.
-    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let stream = unsafe { UnixStream::from_raw_fd(fd) };
-    // SAFETY: the address and descriptor remain valid for this call.
-    if unsafe { libc::connect(fd, (&raw const address).cast(), std::mem::size_of_val(&address) as _) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+}
+
+/// Connects to a local Unix domain socket and verifies the server's peer UID.
+#[cfg(test)]
+pub(super) fn connect_verified(path: &Path, timeout: Duration) -> io::Result<Stream> {
+    let stream = UnixStream::connect(path)?;
     verify_peer_uid(&stream)?;
-    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
     Ok(Stream(stream))
 }

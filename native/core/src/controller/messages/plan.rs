@@ -808,7 +808,7 @@ impl Project {
             } else {
                 node.consent_confirmed()
             };
-            if (reset && node.kind == "core.trimasel")
+            if (reset && node.kind == free_graph::TRIMASEL_INPUT_KIND)
                 || (free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed)) {
                 node.settings.remove("consentConfirmed");
                 node.settings.remove("consentVersion");
@@ -1366,11 +1366,15 @@ impl Core {
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
         self.live.bump_stop_generation();
+        let trimasel = self.take_trimasel_receiver_for_stop();
+        self.translation.siwc.stop_with(&self.translation.stop_generation);
+        self.translation.cli.stop_with(&self.translation.stop_generation);
         self.stop_plugins();
         self.stop_files();
         self.stop_utilities();
-        self.translation.siwc.stop_with(&self.translation.stop_generation);
-        self.translation.cli.stop_with(&self.translation.stop_generation);
+        if let Some(server) = trimasel {
+            server.stop();
+        }
         epoch
     }
 
@@ -1380,11 +1384,15 @@ impl Core {
         let next = epoch.wrapping_add(1);
         self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
         self.live.bump_stop_generation();
+        let trimasel = self.take_trimasel_receiver_for_stop();
+        self.translation.siwc.stop_with(&self.translation.stop_generation);
+        self.translation.cli.stop_with(&self.translation.stop_generation);
         self.stop_plugins();
         self.stop_files();
         self.stop_utilities();
-        self.translation.siwc.stop_with(&self.translation.stop_generation);
-        self.translation.cli.stop_with(&self.translation.stop_generation);
+        if let Some(server) = trimasel {
+            server.stop();
+        }
         Some(next)
     }
 
@@ -1538,6 +1546,7 @@ impl Core {
         if let Some(active) = self.active_project() {
             self.start_resident_plugins(&active);
             self.start_interval_triggers(&active);
+            self.sync_trimasel_receiver_for(&active, epoch.wrapping_add(1));
             self.emit_core_plugin_event(
                 "workflow.applied",
                 json!({ "plan": active.id, "name": active.name }),
@@ -1803,12 +1812,14 @@ impl Core {
             }
             return Err(RevisionConflict);
         };
+        self.stop_utilities();
         self.audio_devices().follow_node_choices(&devices);
         if voice && let Some(voice) = self.voice() {
             voice.apply_nodes();
         }
         self.start_resident_plugins(&committed_project);
         self.start_interval_triggers(&committed_project);
+        self.sync_trimasel_receiver_for(&committed_project, epoch.wrapping_add(1));
         self.emit_core_plugin_event("workflow.applied", json!({
             "plan": committed_project.id, "name": committed_project.name,
         }));
@@ -1859,7 +1870,7 @@ impl Core {
         self.delivery_inputs_for(source, None)
     }
 
-    pub(super) fn delivery_inputs_for(&self, source: TextSource, input: Option<&str>) -> DeliveryInputs {
+    pub(in crate::controller) fn delivery_inputs_for(&self, source: TextSource, input: Option<&str>) -> DeliveryInputs {
         let selected = self.delivery.selected.read().unwrap();
         let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let epoch = self.delivery_epoch();

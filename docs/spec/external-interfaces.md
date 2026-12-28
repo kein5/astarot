@@ -58,9 +58,9 @@ Resident plugins start when a workflow is applied with an `init` frame and must 
 
 ## TRIMASEL
 
-Add TRIMASEL under Outputs in a workflow. Connect its single text input directly to microphone recognition or typed chat. Turn the node on and apply the workflow. New and shared nodes start off. To review every line first, leave direct VRChat sending off.
+Add TRIMASEL input (`core.trimasel_input`) under Inputs in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
 
-The core sends each final original line once to the local receiver. TRIMASEL handles conversion, review and sending. If the receiver is unavailable or fails to acknowledge the line, the core reports `MESSAGE_OUTPUT_FAILED` for `trimasel`. See [ADR-041](../adr/adr-041-trimasel.md) for the wire format and time limits.
+While an applied workflow contains an enabled `core.trimasel_input` node, the core binds an OS-native local IPC receiver for confirmed text submitted by TRIMASEL (Linux: `$XDG_RUNTIME_DIR/astarot/trimasel-input.sock`, Windows: `\\.\pipe\astarot-trimasel-input-<SID>` with `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce`). Received lines are word-filtered and routed strictly along enabled graph paths from the node; `Stop all`, workflow switching, or shutdown closes the receiver immediately. See [ADR-044](../adr/adr-044-trimasel-input.md) for Protocol 2 framing, limits, and security checks.
 
 ## OSC to VRChat
 
@@ -668,17 +668,15 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 `protocol: 3`（[ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md#adr-034-能力別の登録時同意のもとで常駐プラグイン受信側扱いの入力ノードイベントポート安全な画面アクションを解禁する日本語版)）では、`protocol: 1`・`protocol: 2`の単発実行プラグインとの後方互換性を保ちつつ、標準入出力の改行区切りJSON（NDJSON）による常駐実行を選べます。`protocol: 3`のマニフェストは`resident`・`input`・`event`・`actions`・`network`から必要な`capabilities`を明示宣言し、`text.final`・`text.sink`・`text.input`・`event.source`・`event.sink`（任意のコア購読イベント`speech.start`・`speech.end`・`vrchat.avatar_change`・`vrchat.mute_change`・`workflow.applied`を含む）の最大32ノードと、引数なしの安全な操作`actions`（最大16件、`id`・`label`・任意の`description`・`vr_menu`真偽値）を宣言できます。宣言されたcapabilityと操作一覧はコピーごとのフォルダー内の`capabilities.json`と`actions.json`に保存し、ローカル許可トークン（`allowed`）と結び付けます。中核は、宣言された全capabilityへの明示的な同意が渡されない限り許可を記録しません。
 
-常駐プラグインはワークフロー適用時に`init`フレームで起動し、`RESIDENT_INIT_TIMEOUT`（2秒）以内に`{"type":"ready"}`を返す必要があります。双方向とも1行の上限は65,536バイトです。ホストは`text`・`event`・`action`フレームを送り、`result`・`action_result`および自発的な`input`・`event`・`notify`フレームを受け取ります。`text.input`ノードは既定で受信側入力（スピーカー聞き取りやOCRと同じ扱い）に厳密分類し、グラフ検証と実行時経路解決の双方でVRChatチャット・読み上げ・仮想マイクへの到達を拒否します。受信した文には文字数制限・制御文字除去・ノード単位レート制限・ワークフロー世代と停止状態の検査・ワードフィルターを適用します。`Event`フレームは送信元種別（`"core"`と`"plugin"`）を分離し、プラグインがコアイベントを詐称したり同意を回避したりできないようにします。「すべて停止」・ワークフロー切替・配線変更の保存・更新や削除・アプリ終了時は常駐プロセスグループを即座に終了し、自動再起動はしません。異常終了・ハンドシェイク失敗・時間切れ・フレーム上限超過・未宣言capability違反はそのノードに障害を記録し、ワークフローを再適用するまでその枝だけを止めます。稼働中の常駐プラグインの操作はコントロールパネルとタスクトレイへ表示し、VRオーバーレイメニューには`vr_menu: true`の操作とVR通知欄の障害・状態通知だけを出します（Issue #2793）。登録・同意・更新・削除はデスクトップ専用です。
+常駐プラグインはワークフロー適用時に`init`フレームで起動し、`RESIDENT_INIT_TIMEOUT`（2秒）以内に`{"type":"ready"}`を返す必要があります。双方向とも1行の上限は65,536バイトです。ホストは`text`・`event`・`action`フレームを送り、`result`・`action_result`および自発的な`input`・`event`・`notify`フレームを受け取ります。`text.input`ノードは既定で受信側入力（スピーカー聞き取りやOCRと同じ扱い）に厳密分類し、グラフ検証と実行時経路解決の双方でVRChatチャット・読み上げ・仮想マイクへの到達を拒否します。受信した文には文字数制限・制御文字除去・ノード単位レート制限・ワークフロー世代と停止状態の検査・ワードフィルターを適用します。`Event`フレームは送信元種別（`"core"`と`"plugin"`）を分離し、プラグインがコアイベントを詐称したり同意を回避したりできないようにします。「すべて停止」・ワークフロー切り替え・配線変更の保存・更新や削除・アプリ終了時は常駐プロセスグループを即座に終了し、自動再起動はしません。異常終了・ハンドシェイク失敗・時間切れ・フレーム上限超過・未宣言capability違反はそのノードに障害を記録し、ワークフローを再適用するまでその枝だけを止めます。稼働中の常駐プラグインの操作はコントロールパネルとタスクトレイへ表示し、VRオーバーレイメニューには`vr_menu: true`の操作とVR通知欄の障害・状態通知だけを出します（Issue #2793）。登録・同意・更新・削除はデスクトップ専用です。
 
 ## TRIMASEL
 
-ワークフローの出力にTRIMASELを追加します。テキスト入力は1つで、マイクの音声認識かチャット入力を直接つなぎます。ノードをオンにしてワークフローを適用します。
+ワークフローの入力にTRIMASEL入力（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
 
-新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。毎回確認したいときはVRChatへの直接送信をオフにしておきます。
+新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。
 
-中核は確定した原文を同じPCの受信側へ一度だけ渡します。変換と確認、その後の送信はTRIMASELが担当します。
-
-接続できないときや受領を確認できないときは、出力先 `trimasel` のエラー `MESSAGE_OUTPUT_FAILED` を知らせます。通信形式と制限時間は[ADR-041](../adr/adr-041-trimasel.md)にあります。
+有効な`core.trimasel_input`を含むワークフローが適用されている間だけ、中核はTRIMASELから確定テキストを受け取るOSネイティブのローカルIPC受け口を開きます（Linuxは`$XDG_RUNTIME_DIR/astarot/trimasel-input.sock`、Windowsは`\\.\pipe\astarot-trimasel-input-<SID>`と`%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce`）。受け取った文はワードフィルターを通したうえでノードからつながる有効経路にだけ流し、「すべて停止」・ワークフロー切り替え・終了時に受け口を即座に閉じます。プロトコル2の形式・制限時間・安全検証は[ADR-044](../adr/adr-044-trimasel-input.md)にあります。
 
 ## VRChatへのOSC
 

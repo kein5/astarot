@@ -1174,12 +1174,22 @@ impl Project {
     }
 
     /// Bind input stages at the same time as devices and engine choices.
-    pub(super) fn runtime_values(&self) -> NodeValues {
+    pub(in crate::controller) fn runtime_values(&self) -> NodeValues {
         let mut values = self.node_values();
         let speech = self.graph.node_in_use(SPEECH);
-        values.speech_inputs = Some([TextSource::Chat, TextSource::Mic].map(|source| {
-            speech.map_or("off", |node| self.graph.speech_input(source.node_kind(), &node.id))
-        }));
+        values.speech_inputs = Some([
+            speech.map_or("off", |node| {
+                let chat = self.graph.speech_input(TextSource::Chat.node_kind(), &node.id);
+                if chat != "off" {
+                    chat
+                } else {
+                    self.graph.trimasel_speech_stage(&node.id)
+                }
+            }),
+            speech.map_or("off", |node| {
+                self.graph.speech_input(TextSource::Mic.node_kind(), &node.id)
+            }),
+        ]);
         values
     }
 

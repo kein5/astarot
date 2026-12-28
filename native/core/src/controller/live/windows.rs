@@ -46,7 +46,7 @@ use windows_sys::Win32::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
         },
         Threading::{CreateEventW, GetCurrentProcess, OpenProcessToken, WaitForSingleObject},
     },
@@ -201,7 +201,10 @@ pub(super) struct Listener {
 impl Listener {
     pub(super) fn bind(state_dir: &Path, pid: u32) -> io::Result<Self> {
         let suffix = random_hex(4)?;
-        let endpoint = windows_pipe_name(state_dir, pid, &suffix);
+        Self::bind_named(windows_pipe_name(state_dir, pid, &suffix))
+    }
+
+    pub(super) fn bind_named(endpoint: String) -> io::Result<Self> {
         let wide_name = encode_wide(&endpoint);
         let user_sid = current_user_sid_string()?;
         let sddl = build_windows_pipe_sddl(&user_sid)
@@ -505,13 +508,36 @@ impl PlatformStream for Stream {
         *self.inner.write_timeout.lock().unwrap() = dur;
         Ok(())
     }
+
+    fn has_pending_bytes(&self) -> io::Result<bool> {
+        let mut avail = 0u32;
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.inner.handle as HANDLE,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                &mut avail,
+                ptr::null_mut(),
+            )
+        };
+        if ok != 0 {
+            return Ok(avail > 0);
+        }
+        let code = unsafe { GetLastError() };
+        if is_pipe_disconnected(code) {
+            return Ok(false);
+        }
+        Err(io::Error::from_raw_os_error(code as i32))
+    }
 }
 
 pub(super) fn connect(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
     connect_with_flags(endpoint, timeout, 0)
 }
 
-pub(super) fn connect_trimasel(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
+#[cfg(test)]
+pub(super) fn connect_verified(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
     use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
     connect_with_flags(endpoint, timeout, SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT)
 }

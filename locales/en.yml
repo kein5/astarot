@@ -396,7 +396,6 @@ main_page:
     message_log:
         all: "All"
         sent: "Sent"
-        trimasel_unconfirmed: "Could not confirm receipt. Open TRIMASEL and check the review queue before resending."
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
         # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
         sending: "Sending…"
@@ -2682,7 +2681,6 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
-    trimasel: "TRIMASEL"
     osc: "VRChat chatbox"
     overlay_small: "Captions (single line)"
     overlay_large: "Captions (multiple lines)"
@@ -5391,8 +5389,8 @@ node_graph:
         kind_text_input: "Text input"
         kind_speaker_listen: "Speaker listening"
         kind_caption_overlay: "Caption overlay"
-        kind_trimasel: "TRIMASEL"
-        desc_trimasel: "Connect microphone recognition or typed chat directly. Open TRIMASEL to review the text. Turn off direct VRChat sends to review first."
+        kind_trimasel_input: "TRIMASEL input"
+        desc_trimasel_input: "Receive confirmed text from TRIMASEL over local IPC and pass it into the workflow."
         kind_vrchat_chat: "VRChat chat send"
         kind_srt_file: "SRT subtitle file"
         kind_asr_short: "Speech recognition"

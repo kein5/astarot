@@ -437,6 +437,7 @@ impl Core {
         }
         self.finish_files();
         self.stop_plugins();
+        self.stop_utilities();
     }
 
     /// The end of the run: the settings saver stops.

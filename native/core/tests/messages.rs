@@ -2767,61 +2767,139 @@ fn plugin_before_tts_transforms_speech_runs_async_and_never_falls_back_on_filter
 
 #[cfg(target_os = "linux")]
 #[test]
-fn trimasel_receives_final_text_only_on_the_applied_route() {
+fn trimasel_input_receives_text_over_local_ipc_and_flows_to_speech_and_utilities() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        TEXT_REPLACE_KIND, TRIMASEL_INPUT_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::net::UnixStream;
     use std::process::Command;
-    // Give just this process a private discovery directory. Never use a real receiver.
-    if std::env::var_os("ASTAROT_TEST_TRIMASEL_CHILD").is_none() {
+
+    // Give just this process a private discovery directory. Never touch a real runtime dir.
+    if std::env::var_os("ASTAROT_TEST_TRIMASEL_INPUT_CHILD").is_none() {
         let dir = tempfile::tempdir().unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "trimasel_receives_final_text_only_on_the_applied_route"])
-            .env("ASTAROT_TEST_TRIMASEL_CHILD", "1")
+            .args([
+                "--exact",
+                "trimasel_input_receives_text_over_local_ipc_and_flows_to_speech_and_utilities",
+            ])
+            .env("ASTAROT_TEST_TRIMASEL_INPUT_CHILD", "1")
             .env("XDG_RUNTIME_DIR", dir.path())
-            .status().unwrap();
+            .status()
+            .unwrap();
         assert!(status.success());
         return;
     }
-    let root = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("trimasel");
-    std::fs::create_dir(&root).unwrap();
-    let listener = UnixListener::bind(root.join("astarot.sock")).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let run = start(json!({"SEND_MESSAGE_TO_VRC": false}), None);
+
+    let socket_path = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap())
+        .join("astarot/trimasel-input.sock");
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
     let core = run.ui.backend.core();
-    let mut project = core.default_project().duplicate("Review".into());
-    for source in ["in.chat", "asr.mic"] {
-        let out = project.graph.add_node("core.trimasel", [0, 0]).unwrap();
-        project.graph.connect_ports(source, "text", &out, "text").unwrap();
-        project.graph.set_node_enabled(&out, true).unwrap();
-    }
-    let saved = core.save_project(project).unwrap();
-    run.chat("before", "before");
-    assert!(listener.accept().is_err());
-    assert!(core.select_project(saved, core.revoke_delivery()));
-    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
-    let receiver = std::thread::spawn(move || {
-        for expected in ["typed", "spoken"] {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let mut socket = loop {
-                if let Ok((socket, _)) = listener.accept() { break socket; }
-                assert!(std::time::Instant::now() < deadline, "missing {expected}");
-                std::thread::sleep(Duration::from_millis(5));
-            };
-            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            writeln!(socket, "{}", json!({"protocol":1,"ready":true})).unwrap();
-            let mut line = String::new();
-            BufReader::new(&socket).read_line(&mut line).unwrap();
-            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"kind":"review","text":expected}));
-            writeln!(socket, "{}", json!({"ok":true})).unwrap();
-        }
-    });
-    let sent = run.chat("typed", "typed");
-    assert!(sent.get("output_failures").is_none(), "{sent}");
-    core.deliver_transcription(Source::Mic, heard("spoken", "Japanese"), None);
-    receiver.join().unwrap();
-    let failed = run.chat("offline", "offline");
-    assert_eq!(failed["output_failures"][0]["output"], "trimasel", "{failed}");
+
+    // Capture spoken messages and captions emitted by downstream workflow nodes.
+    let (speech_tx, speech_rx) = std::sync::mpsc::channel::<(SpeechStage, String, String)>();
+    let (overlay_tx, overlay_rx) = std::sync::mpsc::channel::<String>();
+    core.set_message_hooks(
+        Some(Arc::new(move |msg: &OverlayMessage| {
+            let _ = overlay_tx.send(msg.message.clone().unwrap_or_default());
+            Ok(())
+        })),
+        Some(Arc::new(move |spoken: &SpokenMessage| {
+            let _ = speech_tx.send((spoken.stage, spoken.kind.to_owned(), spoken.message.clone()));
+            Ok(())
+        })),
+    );
+
+    // Before applying a workflow with an enabled TRIMASEL input node, no socket exists.
+    assert!(!core.trimasel_receiver_active());
+    assert!(!socket_path.exists());
+
+    // Build workflow: core.trimasel_input -> core.text_replace ("犬"->"猫") -> tts.self + out.caption
+    // Deliberately NOT wired to out.chatbox so VRChat Chatbox must receive nothing.
+    let mut project = core.default_project().duplicate("TRIMASEL to Speech".into());
+    let trimasel = project.graph.add_node(TRIMASEL_INPUT_KIND, [0, 0]).unwrap();
+    let replace = project.graph.add_node(TEXT_REPLACE_KIND, [160, 0]).unwrap();
+    let replace_node = project.graph.nodes.iter_mut().find(|n| n.id == replace).unwrap();
+    assert!(replace_node.set_own(&NodeValue::TextFind("犬".into())));
+    assert!(replace_node.set_own(&NodeValue::TextReplace("猫".into())));
+    project.graph.connect_ports(&trimasel, "text", &replace, "text").unwrap();
+    project.graph.connect_ports(&replace, "text", "tts.self", "text").unwrap();
+    project.graph.connect_ports(&replace, "text", "out.caption", "text").unwrap();
+
+    // Saving & applying while disabled must NOT bind the receiver socket.
+    let saved_off = core.save_project(project.clone()).unwrap();
+    assert!(core.select_project(saved_off, core.revoke_delivery()));
+    assert!(!core.trimasel_receiver_active());
+    assert!(!socket_path.exists());
+
+    // Enabling and applying binds the OS-native local IPC socket.
+    project.graph.set_node_enabled(&trimasel, true).unwrap();
+    let saved_on = core.save_project(project).unwrap();
+    assert!(core.select_project(saved_on, core.revoke_delivery()));
+    assert!(core.trimasel_receiver_active());
+    assert!(socket_path.exists());
+
+    // Simulate TRIMASEL sending confirmed text over Protocol 2.
+    let send_from_trimasel = |payload: Value| -> (Value, Value) {
+        let mut stream = UnixStream::connect(&socket_path).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut ready = String::new();
+        reader.read_line(&mut ready).unwrap();
+        let ready: Value = serde_json::from_str(&ready).unwrap();
+        writeln!(stream, "{payload}").unwrap();
+        stream.flush().unwrap();
+        let mut ack = String::new();
+        reader.read_line(&mut ack).unwrap();
+        let ack: Value = serde_json::from_str(&ack).unwrap();
+        (ready, ack)
+    };
+
+    // Enable legacy conversation log to verify TRIMASEL input does not leak into unwired legacy logs.
+    let _ = core.config().write(astarot_core::config::keys::LOGGER_FEATURE, true);
+
+    let (ready, ack) = send_from_trimasel(json!({"kind": "input", "text": "犬が好き"}));
+    assert_eq!(ready, json!({"protocol": 2, "ready": true}));
+    assert_eq!(ack, json!({"ok": true}));
+
+    // Verify text flowed through the utility node to speech synthesis and caption overlay.
+    let (stage, kind, spoken_text) = speech_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(stage, SpeechStage::Original);
+    assert_eq!(kind, "trimasel_input");
+    assert_eq!(spoken_text, "猫が好き");
+    assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "猫が好き");
+    // Not wired to Chatbox -> Chatbox must receive nothing.
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+    // Unwired legacy conversation log must not contain TRIMASEL text.
+    let logs_dir = core.config().read(astarot_core::config::keys::PATH_LOGS);
+    if let Ok(entries) = std::fs::read_dir(&logs_dir) {
+        for entry in entries.flatten() {
+            if let Ok(contents) = std::fs::read_to_string(entry.path()) {
+                assert!(!contents.contains("[TRIMASEL]"), "TRIMASEL leaked into unwired log: {contents}");
+            }
+        }
+    }
+
+    // Blank text is rejected without touching downstream nodes.
+    let (_, rejected) = send_from_trimasel(json!({"kind": "input", "text": "   "}));
+    assert_eq!(rejected["ok"], false);
+    assert_eq!(rejected["reason"], "empty_text");
+    assert!(speech_rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+    // Stop all (`revoke_delivery`) stops the receiver immediately and cleans up the socket.
+    core.revoke_delivery();
+    assert!(!core.trimasel_receiver_active());
+    assert!(!socket_path.exists());
+    run.ui.stop();
 }
 
 #[test]

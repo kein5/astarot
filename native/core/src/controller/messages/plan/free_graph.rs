@@ -40,6 +40,7 @@ pub const AUDIO_GAIN_KIND: &str = "core.audio_gain";
 pub const AUDIO_DELAY_KIND: &str = "core.audio_delay";
 pub const AUDIO_MIXER_KIND: &str = "core.audio_mixer";
 pub const SCREEN_REGION_KIND: &str = "core.screen_region";
+pub const TRIMASEL_INPUT_KIND: &str = "core.trimasel_input";
 pub const FILE_APPEND_KIND: &str = "core.file_append";
 pub const OSC_SEND_KIND: &str = "core.osc_send";
 
@@ -113,7 +114,7 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.tts.sharevox",
     "core.rvc",
     "core.chatbox",
-    "core.trimasel",
+    TRIMASEL_INPUT_KIND,
     "core.caption",
     "core.output",
     "core.speaker_output",
@@ -136,6 +137,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.chat",
     PHRASE_SOURCE_KIND,
     SCREEN_REGION_KIND,
+    TRIMASEL_INPUT_KIND,
     // Recognize & Transform
     "core.asr.speechcpp",
     "core.asr.groq",
@@ -163,7 +165,6 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     // Output
     "core.caption",
     "core.chatbox",
-    "core.trimasel",
     "core.output",
     "core.speaker_output",
     "core.file.srt",
@@ -217,7 +218,8 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | "core.chat"
         | "core.ocr"
         | PHRASE_SOURCE_KIND
-        | SCREEN_REGION_KIND => NodeCategory::Input,
+        | SCREEN_REGION_KIND
+        | TRIMASEL_INPUT_KIND => NodeCategory::Input,
         runtimes::RECOGNITION
         | "core.translate"
         | "core.glossary"
@@ -232,7 +234,6 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         runtimes::SPEECH => NodeCategory::Speech,
         "core.caption"
         | "core.chatbox"
-        | "core.trimasel"
         | "core.output"
         | "core.speaker_output"
         | "core.file.txt"
@@ -690,7 +691,7 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
 
     match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
-        "core.chat" => (EMPTY, TEXT_OUT),
+        "core.chat" | TRIMASEL_INPUT_KIND => (EMPTY, TEXT_OUT),
         "core.ocr" => (IMAGE_IN_MULTI, TEXT_OUT),
         PHRASE_SOURCE_KIND => (EVENT_IN_MULTI, TEXT_OUT),
         SCREEN_REGION_KIND => (EVENT_IN_MULTI, SCREEN_REGION_OUT),
@@ -717,7 +718,6 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         "core.talk_ai" => (TALK_AI_IN, TALK_AI_OUT),
         runtimes::SPEECH => (TEXT_IN_MULTI, AUDIO_OUT),
         "core.caption" => (CAPTION_IN_MULTI, EMPTY),
-        "core.trimasel" => (TEXT_IN_SINGLE, EMPTY),
         "core.chatbox"
         | "core.file.txt"
         | "core.file.srt"
@@ -727,10 +727,6 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         "core.output" | "core.speaker_output" | "core.file.wav" => (AUDIO_IN_SINGLE, EMPTY),
         _ => (EMPTY, EMPTY),
     }
-}
-
-fn trimasel_input(node: &GraphNode) -> bool {
-    node.kind == "core.chat" || runtimes::is_recognition(&node.kind)
 }
 
 /// Whether `kind` is a built-in node supported by this version.
@@ -1268,7 +1264,7 @@ impl FreeGraph {
         };
         let clamped = [xy[0].clamp(-50_000, 50_000), xy[1].clamp(-50_000, 50_000)];
         let mut settings = BTreeMap::new();
-        if kind == "core.trimasel" || requires_consent_kind(kind) {
+        if kind == TRIMASEL_INPUT_KIND || requires_consent_kind(kind) {
             settings.insert("enabled".into(), json!(false));
         } else {
             settings.insert("enabled".into(), json!(true));
@@ -1413,9 +1409,6 @@ impl FreeGraph {
             });
         }
 
-        if dst.kind == "core.trimasel" && !trimasel_input(src) {
-            return Err(GraphEditError::UpstreamUnavailable);
-        }
         // Screen region capture is restricted to explicit user actions (e.g. hotkey), never periodic polling.
         if dst.kind == SCREEN_REGION_KIND && src.kind == TRIGGER_INTERVAL_KIND {
             return Err(GraphEditError::SafetyGuardBypass(
@@ -1766,7 +1759,7 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
-        if node.kind == "core.trimasel" {
+        if node.kind == TRIMASEL_INPUT_KIND {
             return node.explicit_enabled() == Some(true);
         }
         if node.kind == "core.plugin" {
@@ -1859,29 +1852,90 @@ impl FreeGraph {
         if path(true).is_empty() { "translated" } else { "off" }
     }
 
-    /// Only original outgoing text can cross this boundary. Multiple matching cards
-    /// still address the same receiver, so each message is delivered at most once.
-    pub fn sends_to_trimasel(&self, source: &str) -> bool {
-        let source = match source {
-            "mic" => "core.mic",
-            "chat" => "core.chat",
-            _ => return false,
-        };
-        let enabled = |n: &GraphNode| n.kind == "core.trimasel" && n.explicit_enabled() == Some(true);
-        if !self.nodes.iter().any(enabled) {
-            return false;
-        }
-        // An audio detour through Talk AI or speech synthesis is not the user's original line.
-        let direct = |id: &str| self.nodes.iter().any(|node| {
-            node.id == id && (node.kind == source || enabled(node)
-                || (source == "core.mic" && runtimes::is_recognition(&node.kind)))
-        });
-        !self.nodes_between(
-            |n| n.kind == source,
-            enabled,
-            |id| direct(id) && self.node_is_enabled_in_graph(id),
+    /// Which text reaches the selected speech node from this specific input node ID.
+    /// A bypassed translator passes the input through. Never pick an arbitrary branch when both
+    /// original and translated paths are wired.
+    pub(crate) fn speech_input_for_node(&self, node_id: &str, sink: &str) -> &'static str {
+        let translates = |node: &GraphNode| node.kind == "core.translate"
+            && node.settings.get("translate").and_then(Value::as_bool).unwrap_or(true);
+        let path = |direct: bool| self.nodes_between(
+            |n| n.id == node_id,
+            |n| n.id == sink,
+            |id| self.node_is_enabled_in_graph(id) && self.nodes.iter().any(|n| n.id == id
+                && n.kind != "core.talk_ai" && !(direct && translates(n))),
             GraphEdge::is_enabled,
-        ).is_empty()
+        );
+        let connected = path(false);
+        if connected.is_empty() {
+            return "off";
+        }
+        if !self.nodes.iter().any(|n| connected.contains(&n.id) && translates(n)) {
+            return "original";
+        }
+        if path(true).is_empty() { "translated" } else { "off" }
+    }
+
+    /// Returns whether the graph has at least one enabled `core.trimasel_input` node (ADR-044).
+    pub fn has_enabled_trimasel_input(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|n| n.kind == TRIMASEL_INPUT_KIND && n.explicit_enabled() == Some(true))
+    }
+
+    /// Returns enabled `core.trimasel_input` node IDs in deterministic graph order.
+    pub fn enabled_trimasel_input_ids(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .filter(|n| n.kind == TRIMASEL_INPUT_KIND && n.explicit_enabled() == Some(true))
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
+    /// Computes chatbox delivery and translation flags for a specific input node ID:
+    /// `on` requires an enabled path to an enabled consent-confirmed `core.chatbox`;
+    /// `translate` requires an enabled path through an enabled `core.translate` that itself
+    /// reaches an enabled consent-confirmed `core.chatbox`.
+    pub(crate) fn chatbox_route_for_node(&self, node_id: &str) -> crate::config::RouteSwitch {
+        let on = self.nodes.iter().any(|cb| {
+            cb.kind == "core.chatbox"
+                && cb.consent_confirmed()
+                && self.node_is_enabled_in_graph(&cb.id)
+                && self.has_enabled_path_in_graph(node_id, &cb.id)
+        });
+        let translate = on
+            && self.nodes.iter().any(|tx| {
+                tx.kind == "core.translate"
+                    && self.node_is_enabled_in_graph(&tx.id)
+                    && self.has_enabled_path_in_graph(node_id, &tx.id)
+                    && self.nodes.iter().any(|cb| {
+                        cb.kind == "core.chatbox"
+                            && cb.consent_confirmed()
+                            && self.node_is_enabled_in_graph(&cb.id)
+                            && self.has_enabled_path_in_graph(&tx.id, &cb.id)
+                    })
+            });
+        crate::config::RouteSwitch { on, translate }
+    }
+
+    /// Evaluates whether any enabled `core.trimasel_input` node has an unambiguous speech stage
+    /// to `sink`, checking each input node individually so distinct TRIMASEL inputs wired to
+    /// original vs translated branches do not cancel each other out.
+    pub(crate) fn trimasel_speech_stage(&self, sink: &str) -> &'static str {
+        let mut saw_original = false;
+        let mut saw_translated = false;
+        for id in self.enabled_trimasel_input_ids() {
+            match self.speech_input_for_node(&id, sink) {
+                "original" => saw_original = true,
+                "translated" => saw_translated = true,
+                _ => {}
+            }
+        }
+        match (saw_original, saw_translated) {
+            (true, false) => "original",
+            (false, true) => "translated",
+            (true, true) => "original",
+            (false, false) => "off",
+        }
     }
 
     /// Whether the text of a node of `source` reaches the captions, over nodes and lines that are
@@ -2331,7 +2385,7 @@ impl FreeGraph {
                     if e.from[0] == cur {
                         let next = e.to[0].as_str();
                         if let Some(dst) = by_id.get(next)
-                            && (dst.kind == "core.trimasel" || is_public_sink_kind(&dst.kind)
+                            && (is_public_sink_kind(&dst.kind)
                                 || (blocks_speech && runtimes::is_speech(&dst.kind)))
                         {
                             return Some((src.kind.clone(), dst.kind.clone()));
@@ -2546,9 +2600,6 @@ impl FreeGraph {
             let to_node = by_id
                 .get(edge.to[0].as_str())
                 .ok_or_else(|| GraphValidationError::Invalid("edge references missing target node".into()))?;
-            if to_node.kind == "core.trimasel" && !trimasel_input(from_node) {
-                return Err(GraphValidationError::Invalid("TRIMASEL needs chat or microphone recognition".into()));
-            }
             let (_, out_ports) = ports_for_node(from_node);
             let (in_ports, _) = ports_for_node(to_node);
             let from_port = out_ports
@@ -2825,28 +2876,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trimasel_only_accepts_direct_outgoing_text_and_starts_off() {
+    fn trimasel_input_is_an_input_text_source_starts_off_and_old_output_kind_is_rejected() {
         let mut g = FreeGraph::default();
-        let mic = g.add_node("core.mic", [0, 0]).unwrap();
-        let asr = g.add_node("core.asr.speechcpp", [0, 0]).unwrap();
-        let chat = g.add_node("core.chat", [0, 0]).unwrap();
-        let speaker = g.add_node("core.speaker", [0, 0]).unwrap();
-        let tx = g.add_node("core.translate", [0, 0]).unwrap();
-        let out = g.add_node("core.trimasel", [0, 0]).unwrap();
-        g.connect_ports(&mic, "audio", &asr, "audio").unwrap();
-        g.connect_ports(&asr, "text", &out, "text").unwrap();
-        assert!(!g.sends_to_trimasel("mic"));
-        g.set_node_enabled(&out, true).unwrap();
-        assert!(g.sends_to_trimasel("mic"));
-        assert!(!g.sends_to_trimasel("chat"));
-        assert!(g.connect_ports(&speaker, "audio", &asr, "audio").is_err());
-        assert!(g.connect_ports(&tx, "text", &out, "text").is_err());
-        g.set_node_enabled(&asr, false).unwrap();
-        assert!(!g.sends_to_trimasel("mic"));
-        g.connect_ports(&chat, "text", &out, "text").unwrap();
-        assert!(g.sends_to_trimasel("chat"));
-        assert!(!g.sends_to_trimasel("speaker"));
+        let trimasel = g.add_node(TRIMASEL_INPUT_KIND, [0, 0]).unwrap();
+        let tx = g.add_node("core.translate", [200, 0]).unwrap();
+        let tts = g.add_node("core.tts.speechcpp", [400, 0]).unwrap();
+        let chat = g.add_node("core.chat", [0, 120]).unwrap();
+
+        assert_eq!(category_for_kind(TRIMASEL_INPUT_KIND), NodeCategory::Input);
+        let (in_ports, out_ports) = ports_for_kind(TRIMASEL_INPUT_KIND);
+        assert!(in_ports.is_empty());
+        assert_eq!(out_ports.len(), 1);
+        assert_eq!(out_ports[0].id, "text");
+        assert_eq!(out_ports[0].kind, PortKind::Text);
+
+        // Starts disabled; cannot receive incoming wires.
+        assert!(!g.has_enabled_trimasel_input());
+        assert!(!g.node_is_enabled_in_graph(&trimasel));
+        assert!(g.connect_ports(&chat, "text", &trimasel, "text").is_err());
+
+        // Direct text -> TTS yields original speech once enabled; via translate yields translated.
+        g.connect_ports(&trimasel, "text", &tts, "text").unwrap();
+        assert_eq!(g.speech_input_for_node(&trimasel, &tts), "off");
+        g.set_node_enabled(&trimasel, true).unwrap();
+        assert!(g.has_enabled_trimasel_input());
+        assert_eq!(g.enabled_trimasel_input_ids(), vec![trimasel.clone()]);
+        assert_eq!(g.speech_input_for_node(&trimasel, &tts), "original");
+
+        g.disconnect_edge(&trimasel, "text", &tts, "text").unwrap();
+        g.connect_ports(&trimasel, "text", &tx, "text").unwrap();
+        g.connect_ports(&tx, "text", &tts, "text").unwrap();
+        assert_eq!(g.speech_input_for_node(&trimasel, &tts), "translated");
         assert!(g.validate().is_ok());
+
+        // Legacy abolished output kind `core.trimasel` is rejected as an unknown kind.
+        assert!(!is_known_kind("core.trimasel"));
+        assert!(!ADDABLE_NODE_KINDS.contains(&"core.trimasel"));
+        let mut legacy = FreeGraph::default();
+        legacy.nodes.push(GraphNode {
+            id: "legacy.trimasel".into(),
+            kind: "core.trimasel".into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        });
+        assert_eq!(
+            legacy.validate(),
+            Err(GraphValidationError::UnknownKinds(vec!["core.trimasel".into()]))
+        );
     }
 
     #[test]
@@ -3630,5 +3707,44 @@ mod tests {
             Err(GraphEditError::IncompatiblePortTypes { from: PortKind::Event, to: PortKind::Text })
         ));
         assert!(g.validate().is_ok());
+    }
+
+    #[test]
+    fn trimasel_chatbox_route_requires_translate_path_to_chatbox_and_keeps_per_node_speech_stages() {
+        let mut g = FreeGraph::default();
+        let in_a = g.add_node(TRIMASEL_INPUT_KIND, [0, 0]).unwrap();
+        let in_b = g.add_node(TRIMASEL_INPUT_KIND, [0, 140]).unwrap();
+        g.set_node_enabled(&in_a, true).unwrap();
+        g.set_node_enabled(&in_b, true).unwrap();
+        let replace = g.add_node("core.text_replace", [140, 0]).unwrap();
+        let tx = g.add_node("core.translate", [140, 140]).unwrap();
+        let cap = g.add_node("core.caption", [320, 140]).unwrap();
+        let chatbox = g.add_node("core.chatbox", [320, 0]).unwrap();
+        let tts = g.add_node("core.tts.speechcpp", [320, 280]).unwrap();
+        g.nodes.iter_mut().find(|n| n.id == chatbox).unwrap().confirm_consent();
+        g.set_node_enabled(&chatbox, true).unwrap();
+
+        // A -> replace -> chatbox (direct, no translation) and A -> tx -> caption (unrelated translation branch).
+        g.connect_ports(&in_a, "text", &replace, "text").unwrap();
+        g.connect_ports(&replace, "text", &chatbox, "text").unwrap();
+        g.connect_ports(&in_a, "text", &tx, "text").unwrap();
+        g.connect_ports(&tx, "text", &cap, "translated").unwrap();
+        let route_a = g.chatbox_route_for_node(&in_a);
+        assert!(route_a.on);
+        assert!(!route_a.translate, "tx leading only to caption must not mark chatbox as translated");
+
+        // Distinct TRIMASEL inputs A -> tts (original) and B -> tx -> tts (translated) stay active.
+        g.connect_ports(&in_a, "text", &tts, "text").unwrap();
+        g.connect_ports(&in_b, "text", &tx, "text").unwrap();
+        g.connect_ports(&tx, "text", &tts, "text").unwrap();
+        assert_eq!(g.speech_input_for_node(&in_a, &tts), "off", "in_a reaches tts both directly and via tx");
+        assert_eq!(g.speech_input_for_node(&in_b, &tts), "translated");
+        assert_eq!(g.trimasel_speech_stage(&tts), "translated");
+
+        // Remove A -> tx edge so A is purely original and B is purely translated.
+        g.edges.retain(|e| !(e.from[0] == in_a && e.to[0] == tx));
+        assert_eq!(g.speech_input_for_node(&in_a, &tts), "original");
+        assert_eq!(g.speech_input_for_node(&in_b, &tts), "translated");
+        assert_ne!(g.trimasel_speech_stage(&tts), "off");
     }
 }
