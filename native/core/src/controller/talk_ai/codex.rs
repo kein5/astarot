@@ -22,7 +22,7 @@
 
 use super::super::routes::{Builder, OPEN, WAIT};
 use super::super::{Core, ok};
-use super::{Provider, State, answers, avatar_cues, invalid};
+use super::{Provider, State, answers, avatar_cues, chatgpt_plan, invalid};
 use crate::config::keys;
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
@@ -65,7 +65,6 @@ pub(super) const DESTINATION: &str = "stdio://codex-app-server";
 
 const START_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const TURN_RPC_TIMEOUT: Duration = Duration::from_secs(30);
-const PLAYBACK_FRAME_SAMPLES: usize = RATE as usize / 50;
 
 /// Validated runtime settings captured at session start.
 #[derive(Clone, Debug)]
@@ -625,7 +624,7 @@ fn run_speech_loop(
 
         let audio = state.lock().unwrap().audio.clone();
         if let (Some(audio), Some(voice)) = (audio, core.voice()) {
-            speak_via_audio(voice, &audio, &cues, &item_id, &item.text, &tts_cancel, &session_cancel);
+            chatgpt_plan::speak_reply(voice, &audio, &cues, &item_id, &item.text, &tts_cancel, &session_cancel);
         }
 
         let done_status = if tts_cancel.is_set() || session_cancel.is_cancelled() {
@@ -639,75 +638,6 @@ fn run_speech_loop(
 
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         guard.playing_priority = None;
-    }
-}
-
-fn speak_via_audio(
-    voice: &super::super::voice::Voice,
-    audio: &super::audio::Audio,
-    cues: &avatar_cues::Cues,
-    item_id: &str,
-    text: &str,
-    tts_cancel: &CancelToken,
-    session_cancel: &Cancel,
-) {
-    let Some(frames) = voice.synthesize_for_talk_ai(text, tts_cancel) else {
-        return;
-    };
-    let mut resampler: Option<(u32, u16, pcm::Resampler)> = None;
-    let mut pending: Vec<i16> = Vec::new();
-    let mut announced_audio = false;
-
-    for frame in frames {
-        if tts_cancel.is_set() || session_cancel.is_cancelled() {
-            return;
-        }
-        let Ok(frame) = frame else {
-            return;
-        };
-        let rate = frame.sample_rate();
-        let channels = frame.channels();
-        if rate == 0 || channels == 0 {
-            continue;
-        }
-        let samples: Vec<i16> = frame
-            .pcm()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&b| i16::from_le_bytes(b))
-            .collect();
-        let mono = pcm::to_mono(&samples, channels.into());
-        if rate == RATE {
-            pending.extend(mono);
-        } else {
-            if resampler
-                .as_ref()
-                .is_none_or(|(old_rate, old_ch, _)| (*old_rate, *old_ch) != (rate, channels))
-            {
-                resampler = Some((rate, channels, pcm::Resampler::new(rate, RATE)));
-            }
-            let (_, _, r) = resampler.as_mut().unwrap();
-            pending.extend(pcm::to_i16(&r.process(&pcm::to_f32(&mono))));
-        }
-        for block in pending.as_chunks::<PLAYBACK_FRAME_SAMPLES>().0 {
-            if tts_cancel.is_set() || session_cancel.is_cancelled() {
-                return;
-            }
-            if !announced_audio {
-                announced_audio = true;
-                cues.hear(avatar_cues::Happening::AudioCame);
-            }
-            audio.push(item_id.to_owned(), pcm::bytes(block));
-        }
-        let consumed = pending.len() / PLAYBACK_FRAME_SAMPLES * PLAYBACK_FRAME_SAMPLES;
-        pending.drain(..consumed);
-    }
-    if !pending.is_empty() && !tts_cancel.is_set() && !session_cancel.is_cancelled() {
-        if !announced_audio {
-            cues.hear(avatar_cues::Happening::AudioCame);
-        }
-        audio.push(item_id.to_owned(), pcm::bytes(&pending));
     }
 }
 
@@ -797,7 +727,7 @@ fn announce_failure(
         let tts_cancel = CancelToken::default();
         if let Some(audio) = audio {
             let session_cancel = Cancel::new();
-            speak_via_audio(voice, &audio, cues, "codex_failure", text, &tts_cancel, &session_cancel);
+            chatgpt_plan::speak_reply(voice, &audio, cues, "codex_failure", text, &tts_cancel, &session_cancel);
         } else if !core.shutdown_requested() && !voice.muted() {
             // Startup refusal (e.g. apiKey billing rejected before `/set/enable/talk_ai_audio`):
             // speak the alert on the local headphones monitor if TTS is enabled, never on a shared
@@ -1390,6 +1320,36 @@ fn run_worker(
         );
     };
 
+    let fail_disconnected = |resets_at: Option<i64>| {
+        finish_session(
+            &core,
+            &state,
+            &answers_said,
+            &cues,
+            &handle,
+            Some(&conn),
+            Some(UiErrorCode::TalkCodexDisconnected.as_str()),
+            Some("The connection to the local Codex session was lost."),
+            false,
+            resets_at,
+        );
+    };
+    let fail_rate_limited = |resets_at: Option<i64>| {
+        let msg = rate_limit_spoken_message(resets_at);
+        finish_session(
+            &core,
+            &state,
+            &answers_said,
+            &cues,
+            &handle,
+            Some(&conn),
+            Some(UiErrorCode::TalkCodexRateLimited.as_str()),
+            Some(&msg),
+            true,
+            resets_at,
+        );
+    };
+
     // 6. Main event loop.
     while let Ok(msg) = loop_rx.recv() {
         if handle.session_cancel.is_cancelled() {
@@ -1424,18 +1384,7 @@ fn run_worker(
                     Err(CodexError::Disconnected) => {
                         let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
                         tracker.mark_failed(UiErrorCode::TalkCodexDisconnected.as_str());
-                        finish_session(
-                            &core,
-                            &state,
-                            &answers_said,
-                            &cues,
-                            &handle,
-                            Some(&conn),
-                            Some(UiErrorCode::TalkCodexDisconnected.as_str()),
-                            Some("The connection to the local Codex session was lost."),
-                            false,
-                            rate_limit_resets_at,
-                        );
+                        fail_disconnected(rate_limit_resets_at);
                         return;
                     }
                     Err(_) => {
@@ -1473,18 +1422,7 @@ fn run_worker(
                     }
                     Err(CodexError::Disconnected) => {
                         let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
-                        finish_session(
-                            &core,
-                            &state,
-                            &answers_said,
-                            &cues,
-                            &handle,
-                            Some(&conn),
-                            Some(UiErrorCode::TalkCodexDisconnected.as_str()),
-                            Some("The connection to the local Codex session was lost."),
-                            false,
-                            rate_limit_resets_at,
-                        );
+                        fail_disconnected(rate_limit_resets_at);
                         return;
                     }
                     Err(_) => {
@@ -1514,18 +1452,7 @@ fn run_worker(
                             }
                             Err(_) => {
                                 let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
-                                finish_session(
-                                    &core,
-                                    &state,
-                                    &answers_said,
-                                    &cues,
-                                    &handle,
-                                    Some(&conn),
-                                    Some(UiErrorCode::TalkCodexDisconnected.as_str()),
-                                    Some("The connection to the local Codex session was lost."),
-                                    false,
-                                    rate_limit_resets_at,
-                                );
+                                fail_disconnected(rate_limit_resets_at);
                                 return;
                             }
                         }
@@ -1554,18 +1481,7 @@ fn run_worker(
                         }
                         Err(_) => {
                             let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
-                            finish_session(
-                                &core,
-                                &state,
-                                &answers_said,
-                                &cues,
-                                &handle,
-                                Some(&conn),
-                                Some(UiErrorCode::TalkCodexDisconnected.as_str()),
-                                Some("The connection to the local Codex session was lost."),
-                                false,
-                                rate_limit_resets_at,
-                            );
+                            fail_disconnected(rate_limit_resets_at);
                             return;
                         }
                     },
@@ -1791,18 +1707,7 @@ fn run_worker(
                         images.cleanup_active_turn();
                         tracker.mark_failed(UiErrorCode::TalkCodexDisconnected.as_str());
                         let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
-                        finish_session(
-                            &core,
-                            &state,
-                            &answers_said,
-                            &cues,
-                            &handle,
-                            Some(&conn),
-                            Some(UiErrorCode::TalkCodexDisconnected.as_str()),
-                            Some("The connection to the local Codex session was lost."),
-                            false,
-                            rate_limit_resets_at,
-                        );
+                        fail_disconnected(rate_limit_resets_at);
                         return;
                     }
                     Err(_) => {
@@ -1861,38 +1766,14 @@ fn run_worker(
                             // ADR-043 Decision 6: stop immediately with zero retries and zero paid fallback.
                             images.cleanup_active_turn();
                             tracker.mark_failed(UiErrorCode::TalkCodexRateLimited.as_str());
-                            let msg = rate_limit_spoken_message(rate_limit_resets_at);
-                            finish_session(
-                                &core,
-                                &state,
-                                &answers_said,
-                                &cues,
-                                &handle,
-                                Some(&conn),
-                                Some(UiErrorCode::TalkCodexRateLimited.as_str()),
-                                Some(&msg),
-                                true,
-                                rate_limit_resets_at,
-                            );
+                            fail_rate_limited(rate_limit_resets_at);
                             return;
                         }
                     }
                     ServerNotification::Error { error, .. } if error.kind.is_quota_or_rate_limit() => {
                         images.cleanup_active_turn();
                         tracker.mark_failed(UiErrorCode::TalkCodexRateLimited.as_str());
-                        let msg = rate_limit_spoken_message(rate_limit_resets_at);
-                        finish_session(
-                            &core,
-                            &state,
-                            &answers_said,
-                            &cues,
-                            &handle,
-                            Some(&conn),
-                            Some(UiErrorCode::TalkCodexRateLimited.as_str()),
-                            Some(&msg),
-                            true,
-                            rate_limit_resets_at,
-                        );
+                        fail_rate_limited(rate_limit_resets_at);
                         return;
                     }
                     _ => {}
@@ -1953,19 +1834,7 @@ fn run_worker(
                     } => {
                         images.cleanup_active_turn();
                         if is_quota {
-                            let msg = rate_limit_spoken_message(rate_limit_resets_at);
-                            finish_session(
-                                &core,
-                                &state,
-                                &answers_said,
-                                &cues,
-                                &handle,
-                                Some(&conn),
-                                Some(UiErrorCode::TalkCodexRateLimited.as_str()),
-                                Some(&msg),
-                                true,
-                                rate_limit_resets_at,
-                            );
+                            fail_rate_limited(rate_limit_resets_at);
                             return;
                         }
                         publish(&tracker, &thread_id, false, rate_limit_resets_at, Some(error_code));
@@ -1984,18 +1853,7 @@ fn run_worker(
                 }
                 core.step("Talk AI (Codex): child process disconnected unexpectedly");
                 tracker.mark_failed(UiErrorCode::TalkCodexDisconnected.as_str());
-                finish_session(
-                    &core,
-                    &state,
-                    &answers_said,
-                    &cues,
-                    &handle,
-                    Some(&conn),
-                    Some(UiErrorCode::TalkCodexDisconnected.as_str()),
-                    Some("The connection to the local Codex session was lost."),
-                    false,
-                    rate_limit_resets_at,
-                );
+                fail_disconnected(rate_limit_resets_at);
                 return;
             }
         }
@@ -2032,18 +1890,23 @@ fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>)
     ok(json!(accepted))
 }
 
+fn ready_handle(core: &Core, session_id: Option<u64>) -> Result<Arc<Handle>, Reply> {
+    let session = core.talk_ai.lock().unwrap();
+    let (Some(state), Some(handle)) = (&session.state, &session.codex) else {
+        return Err(Reply::conflict(UiErrorCode::TalkNotReady.as_str()));
+    };
+    let st = state.lock().unwrap();
+    if st.phase != "ready" || session_id != Some(st.id) {
+        return Err(Reply::conflict(UiErrorCode::TalkNotReady.as_str()));
+    }
+    Ok(Arc::clone(handle))
+}
+
 /// Dispatches `/set/data/talk_ai_turn` into an active Codex session.
 pub(super) fn send_turn(core: &Core, request: TalkAiTurnRequest) -> Reply {
-    let handle = {
-        let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(handle)) = (&session.state, &session.codex) else {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        };
-        let st = state.lock().unwrap();
-        if st.phase != "ready" || request.session_id != Some(st.id) {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        }
-        Arc::clone(handle)
+    let handle = match ready_handle(core, request.session_id) {
+        Ok(h) => h,
+        Err(reply) => return reply,
     };
     let channel = match request.source {
         TalkAiTurnSource::Text => InputChannel::Ui,
@@ -2059,16 +1922,9 @@ pub(super) fn send_turn(core: &Core, request: TalkAiTurnRequest) -> Reply {
 }
 
 fn cancel_turn(core: &Core, session_id: TalkSessionId) -> Reply {
-    let handle = {
-        let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(handle)) = (&session.state, &session.codex) else {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        };
-        let st = state.lock().unwrap();
-        if st.phase != "ready" || session_id.0 != Some(st.id) {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        }
-        Arc::clone(handle)
+    let handle = match ready_handle(core, session_id.0) {
+        Ok(h) => h,
+        Err(reply) => return reply,
     };
     match handle.cancel_turn() {
         Ok(cancelled) => ok(json!(cancelled)),
@@ -2077,16 +1933,9 @@ fn cancel_turn(core: &Core, session_id: TalkSessionId) -> Reply {
 }
 
 fn new_thread(core: &Core, session_id: TalkSessionId) -> Reply {
-    let handle = {
-        let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(handle)) = (&session.state, &session.codex) else {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        };
-        let st = state.lock().unwrap();
-        if st.phase != "ready" || session_id.0 != Some(st.id) {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        }
-        Arc::clone(handle)
+    let handle = match ready_handle(core, session_id.0) {
+        Ok(h) => h,
+        Err(reply) => return reply,
     };
     match handle.new_thread() {
         Ok(value) => ok(value),
@@ -2098,16 +1947,9 @@ fn resolve_approval(core: &Core, request: Option<TalkAiCodexApprovalRequest>) ->
     let Some(request) = request else {
         return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
     };
-    let handle = {
-        let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(handle)) = (&session.state, &session.codex) else {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        };
-        let st = state.lock().unwrap();
-        if st.phase != "ready" || request.session_id != st.id {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        }
-        Arc::clone(handle)
+    let handle = match ready_handle(core, Some(request.session_id)) {
+        Ok(h) => h,
+        Err(reply) => return reply,
     };
     match handle.resolve_approval(request.request_id, request.decision) {
         Ok(value) => ok(value),
@@ -2120,16 +1962,9 @@ fn resolve_user_input(core: &Core, request: Option<TalkAiCodexUserInputRequest>)
     let Some(request) = request else {
         return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
     };
-    let handle = {
-        let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(handle)) = (&session.state, &session.codex) else {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        };
-        let st = state.lock().unwrap();
-        if st.phase != "ready" || request.session_id != st.id {
-            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
-        }
-        Arc::clone(handle)
+    let handle = match ready_handle(core, Some(request.session_id)) {
+        Ok(h) => h,
+        Err(reply) => return reply,
     };
     match handle.resolve_user_input(request.request_id, request.answers) {
         Ok(value) => ok(value),

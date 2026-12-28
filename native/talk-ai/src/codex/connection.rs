@@ -10,10 +10,12 @@
 //!   [`CodexError::Disconnected`].
 
 use super::{
-    AccountKind, AccountStatus, CodexError, CodexErrorKind, CodexEvent, IncomingFrame,
-    InitializeInfo, PermissionProfile, RateLimitsStatus, RequestId, SingleUseDecision, SteerResult,
-    ThreadInfo, ThreadStartConfig, TurnInfo, TurnInput, TurnStatus, parse_incoming_frame,
-    parse_rate_limits_response,
+    AccountStatus, CodexError, CodexEvent, IncomingFrame, InitializeInfo, PermissionProfile,
+    RateLimitsStatus, RequestId, SingleUseDecision, SteerResult, ThreadInfo, ThreadStartConfig,
+    TurnInfo, TurnInput, initialize_params, map_steer_call, mcp_elicitation_decline_json,
+    parse_account_result, parse_incoming_frame, parse_initialize_result,
+    parse_rate_limits_response, parse_thread_start_result, parse_turn_start_result,
+    steer_turn_params, thread_start_params, turn_start_params, user_input_response_json,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -162,61 +164,15 @@ impl CodexConnection {
         client_version: &str,
         timeout: Duration,
     ) -> Result<InitializeInfo, CodexError> {
-        let result = self.call(
-            "initialize",
-            Some(json!({
-                "clientInfo": {
-                    "name": client_name,
-                    "version": client_version,
-                },
-                "capabilities": null,
-            })),
-            timeout,
-        )?;
+        let result = self.call("initialize", Some(initialize_params(client_name, client_version)), timeout)?;
         self.send_notification("initialized", None)?;
-        let user_agent = result
-            .get("userAgent")
-            .and_then(Value::as_str)
-            .ok_or(CodexError::UnexpectedResponse { method: "initialize" })?
-            .to_owned();
-        Ok(InitializeInfo {
-            user_agent,
-            codex_home: result.get("codexHome").and_then(Value::as_str).map(str::to_owned),
-            platform_family: result
-                .get("platformFamily")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            platform_os: result.get("platformOs").and_then(Value::as_str).map(str::to_owned),
-        })
+        parse_initialize_result(&result)
     }
 
     /// Calls `account/read` without forcing a token refresh.
     pub fn read_account(&self, timeout: Duration) -> Result<AccountStatus, CodexError> {
-        let result = self.call(
-            "account/read",
-            Some(json!({ "refreshToken": false })),
-            timeout,
-        )?;
-        let requires_openai_auth = result
-            .get("requiresOpenaiAuth")
-            .and_then(Value::as_bool)
-            .ok_or(CodexError::UnexpectedResponse { method: "account/read" })?;
-        let account = match result.get("account") {
-            None | Some(Value::Null) => AccountKind::Missing,
-            Some(Value::Object(obj)) => match obj.get("type").and_then(Value::as_str) {
-                Some("chatgpt") => AccountKind::ChatGpt {
-                    plan_type: obj.get("planType").and_then(Value::as_str).map(str::to_owned),
-                },
-                Some("apiKey") => AccountKind::ApiKey,
-                Some(other) => AccountKind::Other(other.to_owned()),
-                None => return Err(CodexError::UnexpectedResponse { method: "account/read" }),
-            },
-            Some(_) => return Err(CodexError::UnexpectedResponse { method: "account/read" }),
-        };
-        Ok(AccountStatus {
-            account,
-            requires_openai_auth,
-        })
+        let result = self.call("account/read", Some(json!({ "refreshToken": false })), timeout)?;
+        parse_account_result(&result)
     }
 
     /// Calls `account/rateLimits/read`.
@@ -232,37 +188,8 @@ impl CodexConnection {
         config: &ThreadStartConfig,
         timeout: Duration,
     ) -> Result<ThreadInfo, CodexError> {
-        let mut params = Map::new();
-        params.insert("cwd".into(), json!(config.cwd));
-        params.insert("sandbox".into(), json!(config.profile.sandbox_mode()));
-        params.insert("approvalPolicy".into(), json!(config.profile.approval_policy()));
-        params.insert("approvalsReviewer".into(), json!("user"));
-        params.insert("ephemeral".into(), json!(false));
-        if let Some(model) = &config.model {
-            params.insert("model".into(), json!(model));
-        }
-        if let Some(instructions) = &config.developer_instructions {
-            params.insert("developerInstructions".into(), json!(instructions));
-        }
-
-        let result = self.call("thread/start", Some(Value::Object(params)), timeout)?;
-        let thread_id = result
-            .get("thread")
-            .and_then(|t| t.get("id"))
-            .and_then(Value::as_str)
-            .ok_or(CodexError::UnexpectedResponse { method: "thread/start" })?
-            .to_owned();
-        Ok(ThreadInfo {
-            thread_id,
-            approvals_reviewer: result
-                .get("approvalsReviewer")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            approval_policy: result
-                .get("approvalPolicy")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        })
+        let result = self.call("thread/start", Some(thread_start_params(config)), timeout)?;
+        parse_thread_start_result(&result)
     }
 
     /// Calls `turn/start`, always pinning `approvalsReviewer: "user"` and the profile's sandbox policy.
@@ -273,32 +200,12 @@ impl CodexConnection {
         profile: &PermissionProfile,
         timeout: Duration,
     ) -> Result<TurnInfo, CodexError> {
-        let items: Vec<Value> = input.iter().map(TurnInput::to_json).collect();
         let result = self.call(
             "turn/start",
-            Some(json!({
-                "threadId": thread_id,
-                "input": items,
-                "approvalPolicy": profile.approval_policy(),
-                "approvalsReviewer": "user",
-                "sandboxPolicy": profile.sandbox_policy_json(),
-            })),
+            Some(turn_start_params(thread_id, input, profile)),
             timeout,
         )?;
-        let turn = result
-            .get("turn")
-            .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?;
-        let turn_id = turn
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?
-            .to_owned();
-        let status = turn
-            .get("status")
-            .and_then(Value::as_str)
-            .and_then(TurnStatus::parse)
-            .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?;
-        Ok(TurnInfo { turn_id, status })
+        parse_turn_start_result(&result)
     }
 
     /// Calls `turn/steer` with an `expectedTurnId` precondition.
@@ -309,30 +216,11 @@ impl CodexConnection {
         input: &[TurnInput],
         timeout: Duration,
     ) -> Result<SteerResult, CodexError> {
-        let items: Vec<Value> = input.iter().map(TurnInput::to_json).collect();
-        match self.call(
+        map_steer_call(self.call(
             "turn/steer",
-            Some(json!({
-                "threadId": thread_id,
-                "expectedTurnId": expected_turn_id,
-                "input": items,
-            })),
+            Some(steer_turn_params(thread_id, expected_turn_id, input)),
             timeout,
-        ) {
-            Ok(result) => {
-                let turn_id = result
-                    .get("turnId")
-                    .and_then(Value::as_str)
-                    .ok_or(CodexError::UnexpectedResponse { method: "turn/steer" })?
-                    .to_owned();
-                Ok(SteerResult::Steered { turn_id })
-            }
-            Err(CodexError::RpcError {
-                kind: Some(CodexErrorKind::ActiveTurnNotSteerable),
-                ..
-            }) => Ok(SteerResult::NotSteerable),
-            Err(other) => Err(other),
-        }
+        ))
     }
 
     /// Calls `turn/interrupt` for an active turn.
@@ -344,10 +232,7 @@ impl CodexConnection {
     ) -> Result<(), CodexError> {
         let _ = self.call(
             "turn/interrupt",
-            Some(json!({
-                "threadId": thread_id,
-                "turnId": turn_id,
-            })),
+            Some(json!({ "threadId": thread_id, "turnId": turn_id })),
             timeout,
         )?;
         Ok(())
@@ -382,23 +267,12 @@ impl CodexConnection {
         id: &RequestId,
         answers: &BTreeMap<String, Vec<String>>,
     ) -> Result<(), CodexError> {
-        let mut map = Map::new();
-        for (question_id, list) in answers {
-            map.insert(question_id.clone(), json!({ "answers": list }));
-        }
-        self.send_response(id, json!({ "answers": map }))
+        self.send_response(id, user_input_response_json(answers))
     }
 
     /// Declines `mcpServer/elicitation/request`.
     pub fn respond_mcp_elicitation_decline(&self, id: &RequestId) -> Result<(), CodexError> {
-        self.send_response(
-            id,
-            json!({
-                "action": "decline",
-                "content": null,
-                "_meta": null,
-            }),
-        )
+        self.send_response(id, mcp_elicitation_decline_json())
     }
 
     /// Rejects an unknown server request with JSON-RPC `-32601` (Method not found).

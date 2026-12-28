@@ -492,7 +492,7 @@ fn run_worker(
     finish_session(&core, &state, &answers_said, &cues, &handle, None);
 }
 
-fn speak_reply(
+pub(super) fn speak_reply(
     voice: &super::super::voice::Voice,
     audio: &super::audio::Audio,
     cues: &avatar_cues::Cues,
