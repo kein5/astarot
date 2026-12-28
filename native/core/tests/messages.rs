@@ -3676,3 +3676,121 @@ fn live_audio_mixer_bus_syncs_with_active_workflow_resamples_and_resets_on_stop_
 
     run.ui.stop();
 }
+
+#[test]
+fn local_file_append_and_local_osc_send_enforce_consent_confinement_and_deliver_end_to_end() {
+    use astarot_adapters::osc::packet::{OscArg, decode_packet};
+    use astarot_core::controller::messages::plan::free_graph::{
+        FILE_APPEND_KIND, GraphEditError, OSC_SEND_KIND, SCREEN_REGION_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    let rx = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let osc_port = rx.local_addr().unwrap().port();
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": false,
+            "ENABLE_TRANSLATION": false,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+
+    let mut project = core.default_project().duplicate("Local sinks".into());
+    let file_id = project.graph.add_node(FILE_APPEND_KIND, [520, 120]).unwrap();
+    let osc_id = project.graph.add_node(OSC_SEND_KIND, [520, 260]).unwrap();
+
+    // Both nodes must start disabled and unconfirmed.
+    assert!(!project.graph.node_is_enabled_in_graph(&file_id));
+    assert!(!project.graph.node_is_enabled_in_graph(&osc_id));
+
+    // Configure file append and local OSC nodes.
+    {
+        let fnode = project.graph.nodes.iter_mut().find(|n| n.id == file_id).unwrap();
+        assert!(!fnode.set_own(&NodeValue::AppendFile("../escape.txt".into())));
+        assert!(!fnode.set_own(&NodeValue::AppendFile("script.sh".into())));
+        assert!(fnode.set_own(&NodeValue::AppendFile("session.jsonl".into())));
+        assert!(fnode.set_own(&NodeValue::AppendFormat("jsonl".into())));
+
+        let onode = project.graph.nodes.iter_mut().find(|n| n.id == osc_id).unwrap();
+        assert!(!onode.set_own(&NodeValue::OscHost("8.8.8.8".into())));
+        assert!(!onode.set_own(&NodeValue::OscHost("example.com".into())));
+        assert!(onode.set_own(&NodeValue::OscHost("127.0.0.1".into())));
+        assert!(onode.set_own(&NodeValue::OscPort(u64::from(osc_port))));
+        assert!(onode.set_own(&NodeValue::OscAddress("/astarot/custom".into())));
+        assert!(onode.set_own(&NodeValue::OscValueType("string".into())));
+    }
+
+    // Receiver-side isolation: speaker and screen_region cannot wire to local OSC send.
+    let region_id = project.graph.add_node(SCREEN_REGION_KIND, [120, 420]).unwrap();
+    assert!(matches!(
+        project.graph.connect_ports("in.speaker", "audio", &osc_id, "text"),
+        Err(GraphEditError::IncompatiblePortTypes { .. })
+    ));
+    assert!(matches!(
+        project.graph.connect_ports(&region_id, "text", &osc_id, "text"),
+        Err(GraphEditError::PrivateSourceToPublicSink { .. })
+    ));
+    let asr_spk = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.id == "asr.speaker")
+        .map(|n| n.id.clone());
+    if let Some(asr_spk_id) = asr_spk {
+        assert!(matches!(
+            project.graph.connect_ports(&asr_spk_id, "text", &osc_id, "text"),
+            Err(GraphEditError::PrivateSourceToPublicSink { .. })
+        ));
+    }
+
+    project.graph.connect_ports("in.chat", "text", &file_id, "text").unwrap();
+    project.graph.connect_ports("in.chat", "text", &osc_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    // Without consent, enabling is refused / messages do not write or send.
+    let saved_off = core.save_project(project.clone()).unwrap();
+    assert!(core.select_project(saved_off, core.revoke_delivery()));
+    let _ = run.chat("c0", "should not deliver without consent");
+    let target_file = core.local_file_append_root().join("session.jsonl");
+    assert!(!target_file.exists());
+    rx.set_read_timeout(Some(Duration::from_millis(80))).unwrap();
+    let mut buf = [0u8; 1024];
+    assert!(rx.recv_from(&mut buf).is_err());
+
+    // Confirm consent and enable both sinks.
+    for id in [&file_id, &osc_id] {
+        project
+            .graph
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == *id)
+            .unwrap()
+            .confirm_consent();
+        project.graph.set_node_enabled(id, true).unwrap();
+    }
+    project.sync_runtime_from_graph();
+    let saved_on = core.save_project(project).unwrap();
+    assert!(core.select_project(saved_on, core.revoke_delivery()));
+
+    rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let _ = run.chat("c1", "hello local sinks");
+
+    // Verify local file append wrote valid JSONL inside the managed append folder.
+    let content = std::fs::read_to_string(&target_file).unwrap();
+    let row: serde_json::Value = serde_json::from_str(content.trim()).unwrap();
+    assert_eq!(row["text"], "hello local sinks");
+    assert_eq!(row["source"], "chat");
+
+    // Verify local OSC UDP packet arrived with the exact address and string payload.
+    let (n, _) = rx.recv_from(&mut buf).unwrap();
+    let msgs = decode_packet(&buf[..n]).unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].address, "/astarot/custom");
+    assert_eq!(msgs[0].args, vec![OscArg::String("hello local sinks".into())]);
+
+    run.ui.stop();
+}

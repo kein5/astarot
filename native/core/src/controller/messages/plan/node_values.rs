@@ -68,6 +68,12 @@ const REGION_W: &str = "regionW";
 const REGION_H: &str = "regionH";
 const REGION_SOURCE: &str = "regionSource";
 pub const DEFAULT_REGION_SOURCE: &str = "window";
+const APPEND_FILE: &str = "appendFile";
+const APPEND_FORMAT: &str = "appendFormat";
+const OSC_HOST: &str = "oscHost";
+const OSC_PORT: &str = "oscPort";
+const OSC_ADDRESS: &str = "oscAddress";
+const OSC_VALUE_TYPE: &str = "oscValueType";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
@@ -104,6 +110,7 @@ pub const AUDIO_GAIN_DB_RANGE: std::ops::RangeInclusive<i64> = -24..=24;
 pub const AUDIO_DELAY_RANGE: std::ops::RangeInclusive<u64> = 0..=2_000;
 pub const REGION_ORIGIN_RANGE: std::ops::RangeInclusive<u64> = 0..=999;
 pub const REGION_SIZE_RANGE: std::ops::RangeInclusive<u64> = 1..=1000;
+pub const OSC_PORT_RANGE: std::ops::RangeInclusive<u64> = 1..=65535;
 
 /// Where a text comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +222,18 @@ pub enum NodeValue {
     RegionH(u64),
     /// Screen capture source (`"window"`, `"monitor"`, or `"vr"`) for `core.screen_region`.
     RegionSource(String),
+    /// Relative filename (`.txt` / `.csv` / `.jsonl`) under the managed append folder for `core.file_append`.
+    AppendFile(String),
+    /// Entry format (`"plain"`, `"timestamped"`, `"csv"`, `"jsonl"`) for `core.file_append`.
+    AppendFormat(String),
+    /// Local loopback or private LAN IP literal (or `"localhost"`) for `core.osc_send`.
+    OscHost(String),
+    /// Destination UDP port (`1..=65535`) for `core.osc_send`.
+    OscPort(u64),
+    /// OSC 1.0 address path (e.g. `"/astarot/text"`) for `core.osc_send`.
+    OscAddress(String),
+    /// OSC argument type (`"string"`, `"int"`, `"float"`, `"bool"`) for `core.osc_send`.
+    OscValueType(String),
 }
 
 /// What the nodes in use say for the runtime. `None` follows the common settings.
@@ -281,6 +300,8 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.audio_gain" => &[AUDIO_GAIN_DB],
         "core.audio_delay" => &[SLEEP_DELAY_MS],
         "core.screen_region" => &[REGION_X, REGION_Y, REGION_W, REGION_H, REGION_SOURCE],
+        "core.file_append" => &[APPEND_FILE, APPEND_FORMAT],
+        "core.osc_send" => &[OSC_HOST, OSC_PORT, OSC_ADDRESS, OSC_VALUE_TYPE],
         _ => &[],
     }
 }
@@ -345,6 +366,13 @@ impl GraphNode {
             REGION_Y => self.own_region_y().is_some(),
             REGION_W => self.own_region_w().is_some(),
             REGION_H => self.own_region_h().is_some(),
+            APPEND_FILE => self.own_append_file().is_some(),
+            APPEND_FORMAT => self.own_append_format().is_some(),
+            // `oscHost` is intentionally NOT exported in shared presets so imported workflows
+            // always start targeting loopback (`127.0.0.1`) rather than another user's LAN IP.
+            OSC_PORT => self.own_osc_port().is_some(),
+            OSC_ADDRESS => self.own_osc_address().is_some(),
+            OSC_VALUE_TYPE => self.own_osc_value_type().is_some(),
             PLUGIN_PARAMS => {
                 self.kind == "core.plugin"
                     && self
@@ -728,6 +756,79 @@ impl GraphNode {
         (x, y, w, h)
     }
 
+    pub fn own_append_file(&self) -> Option<&str> {
+        let raw = self.own(APPEND_FILE)?.as_str()?;
+        crate::controller::messages::local_sinks::validate_append_file_name(raw).ok()
+    }
+
+    pub fn append_file(&self) -> &str {
+        self.own_append_file()
+            .unwrap_or(crate::controller::messages::local_sinks::DEFAULT_APPEND_FILE)
+    }
+
+    pub fn own_append_format(&self) -> Option<&'static str> {
+        match self.own(APPEND_FORMAT)?.as_str()? {
+            "plain" => Some("plain"),
+            "timestamped" => Some("timestamped"),
+            "csv" => Some("csv"),
+            "jsonl" => Some("jsonl"),
+            _ => None,
+        }
+    }
+
+    pub fn append_format(&self) -> &'static str {
+        self.own_append_format()
+            .unwrap_or(crate::controller::messages::local_sinks::DEFAULT_APPEND_FORMAT)
+    }
+
+    pub fn own_osc_host(&self) -> Option<&str> {
+        let raw = self.own(OSC_HOST)?.as_str()?.trim();
+        crate::controller::messages::local_sinks::validate_local_osc_host(raw)
+            .ok()
+            .map(|_| raw)
+    }
+
+    pub fn osc_host(&self) -> &str {
+        self.own_osc_host()
+            .unwrap_or(crate::controller::messages::local_sinks::DEFAULT_OSC_HOST)
+    }
+
+    pub fn own_osc_port(&self) -> Option<u64> {
+        self.own(OSC_PORT)?
+            .as_u64()
+            .filter(|p| OSC_PORT_RANGE.contains(p))
+    }
+
+    pub fn osc_port(&self) -> u16 {
+        self.own_osc_port()
+            .unwrap_or(crate::controller::messages::local_sinks::DEFAULT_OSC_PORT) as u16
+    }
+
+    pub fn own_osc_address(&self) -> Option<&str> {
+        let raw = self.own(OSC_ADDRESS)?.as_str()?;
+        crate::controller::messages::local_sinks::validate_osc_address(raw).ok()
+    }
+
+    pub fn osc_address(&self) -> &str {
+        self.own_osc_address()
+            .unwrap_or(crate::controller::messages::local_sinks::DEFAULT_OSC_ADDRESS)
+    }
+
+    pub fn own_osc_value_type(&self) -> Option<&'static str> {
+        match self.own(OSC_VALUE_TYPE)?.as_str()? {
+            "string" => Some("string"),
+            "int" => Some("int"),
+            "float" => Some("float"),
+            "bool" => Some("bool"),
+            _ => None,
+        }
+    }
+
+    pub fn osc_value_type(&self) -> &'static str {
+        self.own_osc_value_type()
+            .unwrap_or(crate::controller::messages::local_sinks::DEFAULT_OSC_VALUE_TYPE)
+    }
+
     /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
     /// node's to hold, or that breaks the limits, changes nothing.
     pub fn set_own(&mut self, value: &NodeValue) -> bool {
@@ -788,6 +889,12 @@ impl GraphNode {
             NodeValue::RegionW(v) => (REGION_W, json!(v)),
             NodeValue::RegionH(v) => (REGION_H, json!(v)),
             NodeValue::RegionSource(v) => (REGION_SOURCE, json!(v)),
+            NodeValue::AppendFile(file) => (APPEND_FILE, json!(file.trim())),
+            NodeValue::AppendFormat(fmt) => (APPEND_FORMAT, json!(fmt)),
+            NodeValue::OscHost(host) => (OSC_HOST, json!(host.trim())),
+            NodeValue::OscPort(port) => (OSC_PORT, json!(port)),
+            NodeValue::OscAddress(addr) => (OSC_ADDRESS, json!(addr.trim())),
+            NodeValue::OscValueType(kind) => (OSC_VALUE_TYPE, json!(kind)),
         };
         if self.settings.get(key) == Some(&stored) {
             return false;
@@ -836,6 +943,12 @@ impl GraphNode {
             NodeValue::RegionW(_) => next.own_region_w().is_some(),
             NodeValue::RegionH(_) => next.own_region_h().is_some(),
             NodeValue::RegionSource(_) => next.own_region_source().is_some(),
+            NodeValue::AppendFile(_) => next.own_append_file().is_some(),
+            NodeValue::AppendFormat(_) => next.own_append_format().is_some(),
+            NodeValue::OscHost(_) => next.own_osc_host().is_some(),
+            NodeValue::OscPort(_) => next.own_osc_port().is_some(),
+            NodeValue::OscAddress(_) => next.own_osc_address().is_some(),
+            NodeValue::OscValueType(_) => next.own_osc_value_type().is_some(),
         };
         if holds {
             *self = next;
@@ -886,6 +999,12 @@ impl GraphNode {
             || self.own_region_w().is_some()
             || self.own_region_h().is_some()
             || self.own_region_source().is_some()
+            || self.own_append_file().is_some()
+            || self.own_append_format().is_some()
+            || self.own_osc_host().is_some()
+            || self.own_osc_port().is_some()
+            || self.own_osc_address().is_some()
+            || self.own_osc_value_type().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.

@@ -896,3 +896,58 @@ fn text_replace_regex_mode_roundtrips_and_rejects_invalid_patterns() {
         .iter()
         .any(|n| n["kind"] == "core.text_replace" && n["settings"]["useRegex"] == true));
 }
+
+#[test]
+fn local_file_append_and_osc_send_validate_boundaries_and_strip_host_on_preset_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "LocalSinks"], 0);
+
+    let fa = run(d, &["graph", "add", "1", "core.file_append", "--xy", "600,120"], 0);
+    let fa_id = fa["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &fa_id, "appendFile=notes.csv"], 0);
+    run(d, &["graph", "node", "set", "1", &fa_id, "appendFormat=csv"], 0);
+    // Path traversal & disallowed extensions are rejected.
+    assert_eq!(
+        run(d, &["graph", "node", "set", "1", &fa_id, "appendFile=../escape.txt"], 3)["code"],
+        "ValidationFailed"
+    );
+    assert_eq!(
+        run(d, &["graph", "node", "set", "1", &fa_id, "appendFile=run.sh"], 3)["code"],
+        "ValidationFailed"
+    );
+
+    let osc = run(d, &["graph", "add", "1", "core.osc_send", "--xy", "600,260"], 0);
+    let osc_id = osc["nodeId"].as_str().unwrap().to_owned();
+    run(d, &["graph", "node", "set", "1", &osc_id, "oscHost=192.168.1.42"], 0);
+    run(d, &["graph", "node", "set", "1", &osc_id, "oscPort=9001"], 0);
+    run(d, &["graph", "node", "set", "1", &osc_id, "oscAddress=/astarot/ping"], 0);
+    run(d, &["graph", "node", "set", "1", &osc_id, "oscValueType=int"], 0);
+    // Public IPs and arbitrary hostnames are rejected.
+    assert_eq!(
+        run(d, &["graph", "node", "set", "1", &osc_id, "oscHost=8.8.8.8"], 3)["code"],
+        "ValidationFailed"
+    );
+    assert_eq!(
+        run(d, &["graph", "node", "set", "1", &osc_id, "oscHost=example.com"], 3)["code"],
+        "ValidationFailed"
+    );
+
+    // Preset export/import keeps safe fields, strips LAN oscHost, and keeps consent off.
+    let preset = d.join("local-sinks.json");
+    let path = preset.to_str().unwrap();
+    run(d, &["plan", "save", "1", "--preset", path], 0);
+    run(d, &["plan", "validate", path], 0);
+    let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
+    let nodes = imported["nodes"].as_array().unwrap();
+    let imp_fa = nodes.iter().find(|n| n["kind"] == "core.file_append").unwrap();
+    assert_eq!(imp_fa["settings"]["appendFile"], "notes.csv");
+    assert_eq!(imp_fa["settings"]["appendFormat"], "csv");
+    assert_eq!(imp_fa["settings"]["enabled"], false);
+    let imp_osc = nodes.iter().find(|n| n["kind"] == "core.osc_send").unwrap();
+    assert!(imp_osc["settings"].get("oscHost").is_none());
+    assert_eq!(imp_osc["settings"]["oscPort"], 9001);
+    assert_eq!(imp_osc["settings"]["oscAddress"], "/astarot/ping");
+    assert_eq!(imp_osc["settings"]["oscValueType"], "int");
+    assert_eq!(imp_osc["settings"]["enabled"], false);
+}

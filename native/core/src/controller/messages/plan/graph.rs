@@ -622,6 +622,38 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             }
             Ok(NodeValue::RegionSource(value.to_owned()))
         }
+        "appendFile" => {
+            crate::controller::messages::local_sinks::validate_append_file_name(value)
+                .map_err(invalid)?;
+            Ok(NodeValue::AppendFile(value.trim().to_owned()))
+        }
+        "appendFormat" => match value {
+            "plain" | "timestamped" | "csv" | "jsonl" => Ok(NodeValue::AppendFormat(value.to_owned())),
+            _ => Err(invalid("appendFormat must be `plain`, `timestamped`, `csv`, or `jsonl`")),
+        },
+        "oscHost" => {
+            crate::controller::messages::local_sinks::validate_local_osc_host(value)
+                .map_err(invalid)?;
+            Ok(NodeValue::OscHost(value.trim().to_owned()))
+        }
+        "oscPort" => {
+            let port = value
+                .parse::<u64>()
+                .map_err(|_| invalid("oscPort must be an integer in 1..=65535"))?;
+            if !super::node_values::OSC_PORT_RANGE.contains(&port) {
+                return Err(invalid("oscPort must be an integer in 1..=65535"));
+            }
+            Ok(NodeValue::OscPort(port))
+        }
+        "oscAddress" => {
+            crate::controller::messages::local_sinks::validate_osc_address(value)
+                .map_err(invalid)?;
+            Ok(NodeValue::OscAddress(value.trim().to_owned()))
+        }
+        "oscValueType" => match value {
+            "string" | "int" | "float" | "bool" => Ok(NodeValue::OscValueType(value.to_owned())),
+            _ => Err(invalid("oscValueType must be `string`, `int`, `float`, or `bool`")),
+        },
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -676,6 +708,12 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::RegionW(v) => node.own_region_w() == Some(*v),
         NodeValue::RegionH(v) => node.own_region_h() == Some(*v),
         NodeValue::RegionSource(v) => node.own_region_source() == Some(v.as_str()),
+        NodeValue::AppendFile(file) => node.own_append_file() == Some(file.as_str()),
+        NodeValue::AppendFormat(fmt) => node.own_append_format() == Some(fmt.as_str()),
+        NodeValue::OscHost(host) => node.own_osc_host() == Some(host.as_str()),
+        NodeValue::OscPort(port) => node.own_osc_port() == Some(*port),
+        NodeValue::OscAddress(addr) => node.own_osc_address() == Some(addr.as_str()),
+        NodeValue::OscValueType(kind) => node.own_osc_value_type() == Some(kind.as_str()),
     }
 }
 

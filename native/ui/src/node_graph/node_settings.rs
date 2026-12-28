@@ -106,6 +106,12 @@ pub enum SettingId {
     RegionY,
     RegionW,
     RegionH,
+    AppendFile,
+    AppendFormat,
+    OscHost,
+    OscPort,
+    OscAddress,
+    OscValueType,
 }
 
 impl SettingId {
@@ -136,6 +142,9 @@ impl SettingId {
                 | Self::RegionY
                 | Self::RegionW
                 | Self::RegionH
+                | Self::AppendFile
+                | Self::OscHost
+                | Self::OscAddress
         )
     }
 
@@ -166,7 +175,8 @@ impl SettingId {
             | Self::RegionX
             | Self::RegionY
             | Self::RegionW
-            | Self::RegionH => CardField::Number,
+            | Self::RegionH
+            | Self::OscPort => CardField::Number,
             Self::MicDevice
             | Self::SpeakerDevice
             | Self::SpeakerTargetMode
@@ -188,7 +198,12 @@ impl SettingId {
             | Self::SwitchPattern
             | Self::RandomCandidates
             | Self::TriggerHotkey
-            | Self::RegionSource => CardField::Words,
+            | Self::RegionSource
+            | Self::AppendFile
+            | Self::AppendFormat
+            | Self::OscHost
+            | Self::OscAddress
+            | Self::OscValueType => CardField::Words,
         }
     }
 }
@@ -572,6 +587,9 @@ impl NodeSettings {
                         | SettingId::SwitchPattern
                         | SettingId::RandomCandidates
                         | SettingId::TriggerHotkey
+                        | SettingId::AppendFile
+                        | SettingId::OscHost
+                        | SettingId::OscAddress
                 ) =>
             {
                 let valid = !typed.chars().any(|c| c.is_control() && c != '\n')
@@ -817,6 +835,14 @@ impl NodeSettings {
             (SettingId::RegionH, SettingValue::Number(pct)) => {
                 NodeValue::RegionH((pct * 10.0).round().clamp(1.0, 1000.0) as u64)
             }
+            (SettingId::AppendFile, SettingValue::Text(file)) => NodeValue::AppendFile(file),
+            (SettingId::AppendFormat, SettingValue::Choice(fmt)) => NodeValue::AppendFormat(fmt),
+            (SettingId::OscHost, SettingValue::Text(host)) => NodeValue::OscHost(host),
+            (SettingId::OscPort, SettingValue::Number(port)) => {
+                NodeValue::OscPort(port.round().clamp(1.0, 65535.0) as u64)
+            }
+            (SettingId::OscAddress, SettingValue::Text(addr)) => NodeValue::OscAddress(addr),
+            (SettingId::OscValueType, SettingValue::Choice(kind)) => NodeValue::OscValueType(kind),
             _ => return None,
         })
     }
@@ -910,6 +936,13 @@ impl NodeSettings {
                 SettingId::RegionY,
                 SettingId::RegionW,
                 SettingId::RegionH,
+            ],
+            "core.file_append" => &[SettingId::AppendFile, SettingId::AppendFormat],
+            "core.osc_send" => &[
+                SettingId::OscHost,
+                SettingId::OscPort,
+                SettingId::OscAddress,
+                SettingId::OscValueType,
             ],
             _ => &[],
         }
@@ -1433,6 +1466,72 @@ impl NodeSettings {
                 let input = SettingInput::Number { value: v as f64 / 10.0, min: 0.1, max: 100.0, step: 1.0, decimals: 1 };
                 row(ng::settings::REGION_H.to_string(), own.is_some(), input)
             }
+            SettingId::AppendFile => {
+                let own = node.and_then(GraphNode::own_append_file);
+                let input = SettingInput::Text {
+                    value: node.map_or("astarot-append.txt", GraphNode::append_file).to_owned(),
+                    placeholder: ng::settings::APPEND_FILE_PLACEHOLDER.to_string(),
+                };
+                NodeSetting {
+                    hint: Some(ng::settings::APPEND_FILE_HINT.to_string()),
+                    ..row(ng::settings::APPEND_FILE.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::AppendFormat => {
+                let own = node.and_then(GraphNode::own_append_format);
+                let value = node.map_or("timestamped", GraphNode::append_format).to_owned();
+                let options = vec![
+                    ("timestamped".into(), ng::settings::APPEND_FORMAT_TIMESTAMPED.to_string()),
+                    ("plain".into(), ng::settings::APPEND_FORMAT_PLAIN.to_string()),
+                    ("csv".into(), ng::settings::APPEND_FORMAT_CSV.to_string()),
+                    ("jsonl".into(), ng::settings::APPEND_FORMAT_JSONL.to_string()),
+                ];
+                row(
+                    ng::settings::APPEND_FORMAT.to_string(),
+                    own.is_some(),
+                    SettingInput::Choice { value, options },
+                )
+            }
+            SettingId::OscHost => {
+                let own = node.and_then(GraphNode::own_osc_host);
+                let input = SettingInput::Text {
+                    value: node.map_or("127.0.0.1", GraphNode::osc_host).to_owned(),
+                    placeholder: ng::settings::OSC_HOST_PLACEHOLDER.to_string(),
+                };
+                NodeSetting {
+                    hint: Some(ng::settings::OSC_HOST_HINT.to_string()),
+                    ..row(ng::settings::OSC_HOST.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::OscPort => {
+                let own = node.and_then(GraphNode::own_osc_port);
+                let port = node.map_or(9000, GraphNode::osc_port);
+                let input = SettingInput::Number { value: f64::from(port), min: 1.0, max: 65535.0, step: 1.0, decimals: 0 };
+                row(ng::settings::OSC_PORT.to_string(), own.is_some(), input)
+            }
+            SettingId::OscAddress => {
+                let own = node.and_then(GraphNode::own_osc_address);
+                let input = SettingInput::Text {
+                    value: node.map_or("/astarot/text", GraphNode::osc_address).to_owned(),
+                    placeholder: ng::settings::OSC_ADDRESS_PLACEHOLDER.to_string(),
+                };
+                row(ng::settings::OSC_ADDRESS.to_string(), own.is_some(), input)
+            }
+            SettingId::OscValueType => {
+                let own = node.and_then(GraphNode::own_osc_value_type);
+                let value = node.map_or("string", GraphNode::osc_value_type).to_owned();
+                let options = vec![
+                    ("string".into(), ng::settings::OSC_VALUE_STRING.to_string()),
+                    ("int".into(), ng::settings::OSC_VALUE_INT.to_string()),
+                    ("float".into(), ng::settings::OSC_VALUE_FLOAT.to_string()),
+                    ("bool".into(), ng::settings::OSC_VALUE_BOOL.to_string()),
+                ];
+                row(
+                    ng::settings::OSC_VALUE_TYPE.to_string(),
+                    own.is_some(),
+                    SettingInput::Choice { value, options },
+                )
+            }
         }
     }
 
@@ -1948,6 +2047,9 @@ impl NodeSettings {
                         | SettingId::SwitchPattern
                         | SettingId::RandomCandidates
                         | SettingId::TriggerHotkey
+                        | SettingId::AppendFile
+                        | SettingId::OscHost
+                        | SettingId::OscAddress
                 ) {
                     if typed.chars().any(|c| c.is_control() && c != '\n') {
                         draft.problem = Some(feedback::INSTRUCTIONS_CONTROL_CHARACTERS.to_string());

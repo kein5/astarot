@@ -1275,6 +1275,59 @@ impl FreeGraph {
             topo_sort_utilities(self, &subset)
         }
     }
+
+    /// Returns whether `source` reaches the specific enabled sink node `sink_id`, either after
+    /// `core.translate` (`after_translate = true`) or directly (`after_translate = false`), along
+    /// with any ordered utility steps sitting on that path.
+    pub(crate) fn sink_node_route(
+        &self,
+        source: &str,
+        sink_id: &str,
+        after_translate: bool,
+    ) -> Option<Vec<UtilityStep>> {
+        if !self.node_is_enabled_in_graph(sink_id) {
+            return None;
+        }
+        let subset = if after_translate {
+            let reachable_tx: BTreeSet<String> = self
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.kind == "core.translate"
+                        && self.node_is_enabled_in_graph(&n.id)
+                        && self.nodes.iter().any(|src| {
+                            matches_source_node(src, source)
+                                && self.has_enabled_path_in_graph(&src.id, &n.id)
+                        })
+                })
+                .map(|n| n.id.clone())
+                .collect();
+            if reachable_tx.is_empty() {
+                return None;
+            }
+            nodes_between_filtered(
+                self,
+                |n| reachable_tx.contains(&n.id),
+                |n| n.id == sink_id,
+                |n| n.kind != "core.talk_ai" && n.kind != "core.translate",
+            )
+        } else {
+            nodes_between_filtered(
+                self,
+                |n| matches_source_node(n, source),
+                |n| n.id == sink_id,
+                |n| n.kind != "core.talk_ai" && n.kind != "core.translate",
+            )
+        };
+        if !subset.contains(sink_id) {
+            return None;
+        }
+        Some(if self.has_text_utility_nodes() {
+            topo_sort_utilities(self, &subset)
+        } else {
+            Vec::new()
+        })
+    }
 }
 
 #[cfg(test)]

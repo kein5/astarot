@@ -23,6 +23,7 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 pub mod plan;
+pub(crate) mod local_sinks;
 pub(crate) mod regex_lite;
 pub(crate) mod utility;
 pub use utility::{
@@ -1219,6 +1220,143 @@ impl Core {
     pub fn reset_live_mixer(&self) {
         if let Some(voice) = self.voice() {
             voice.reset_live_mixer();
+        }
+    }
+
+    /// Managed directory root for `core.file_append` (`<log_directory_or_data_dir>/append`).
+    pub fn local_file_append_root(&self) -> PathBuf {
+        let base = self
+            .config()
+            .messages()
+            .log_directory
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.config().environment().data_dir.clone());
+        base.join("append")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_local_sinks(
+        self: &Arc<Self>,
+        project: &plan::Project,
+        spec: &Spec,
+        source: &str,
+        message: &str,
+        translations: &[String],
+        translation_available: bool,
+        ctx: &utility::UtilityContext,
+        cache: &mut utility::UtilityEvalCache,
+        utility_gen: u64,
+        epoch: u64,
+        current: &dyn Fn() -> bool,
+    ) {
+        let private_source = matches!(spec.kind, "speaker" | "ocr")
+            || source.starts_with("screen_region:")
+            || source.starts_with("plugin_input:");
+        for node in &project.graph.nodes {
+            let is_append = node.kind == plan::free_graph::FILE_APPEND_KIND;
+            let is_osc = node.kind == plan::free_graph::OSC_SEND_KIND;
+            if (!is_append && !is_osc)
+                || !node.consent_confirmed()
+                || !project.graph.node_is_enabled_in_graph(&node.id)
+            {
+                continue;
+            }
+            // Defense-in-depth: never route private/received text into local OSC send.
+            if is_osc && private_source {
+                continue;
+            }
+            let (chain, raw_text) = if translation_available
+                && !translations.is_empty()
+                && let Some(chain) = project.graph.sink_node_route(source, &node.id, true)
+            {
+                (chain, translations.join(" / "))
+            } else if let Some(chain) = project.graph.sink_node_route(source, &node.id, false) {
+                (chain, message.to_owned())
+            } else {
+                continue;
+            };
+            if raw_text.trim().is_empty() {
+                continue;
+            }
+            let outcome = if chain.is_empty() {
+                utility::UtilityOutcome::Immediate(vec![raw_text])
+            } else {
+                self.messages()
+                    .utilities
+                    .evaluate_chain(&chain, &raw_text, ctx, cache)
+            };
+            match outcome {
+                utility::UtilityOutcome::Dropped => {}
+                utility::UtilityOutcome::Immediate(texts) => {
+                    for text in texts {
+                        if !current() || self.shutdown_requested() {
+                            return;
+                        }
+                        self.execute_local_sink_node(node, spec.kind, &text, ctx);
+                    }
+                }
+                utility::UtilityOutcome::Delayed(items) => {
+                    for (delay_ms, text) in items {
+                        if delay_ms == 0 {
+                            if current() && !self.shutdown_requested() {
+                                self.execute_local_sink_node(node, spec.kind, &text, ctx);
+                            }
+                        } else {
+                            let weak = Arc::downgrade(self);
+                            let node_clone = node.clone();
+                            let source_kind = spec.kind;
+                            let ctx_clone = ctx.clone();
+                            self.messages().utilities.schedule(
+                                std::time::Duration::from_millis(delay_ms),
+                                utility_gen,
+                                move || {
+                                    let Some(core) = weak.upgrade() else { return };
+                                    if core.shutdown_requested() || !core.delivery.current(epoch) {
+                                        return;
+                                    }
+                                    core.execute_local_sink_node(
+                                        &node_clone,
+                                        source_kind,
+                                        &text,
+                                        &ctx_clone,
+                                    );
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn execute_local_sink_node(
+        &self,
+        node: &plan::free_graph::GraphNode,
+        source_kind: &str,
+        text: &str,
+        ctx: &utility::UtilityContext,
+    ) {
+        if node.kind == plan::free_graph::FILE_APPEND_KIND {
+            let root = self.local_file_append_root();
+            let _ = local_sinks::append_local_file_entry(
+                &root,
+                node.append_file(),
+                node.append_format(),
+                source_kind,
+                text,
+                ctx,
+            );
+        } else if node.kind == plan::free_graph::OSC_SEND_KIND {
+            let _ = local_sinks::send_local_osc_message(
+                node.osc_host(),
+                node.osc_port(),
+                node.osc_address(),
+                node.osc_value_type(),
+                text,
+            );
         }
     }
 
@@ -2915,6 +3053,35 @@ impl Core {
                 if self.write_conversation_log(&line).is_err() {
                     self.output_failed("logger", spec, id.as_ref(), &current, &mut failures);
                 }
+            }
+
+            // Built-in local sinks (`core.file_append` and `core.osc_send`): strictly opt-in via
+            // explicit consent, respecting Stop all and receiver-side isolation.
+            if current()
+                && let Some(project) = active_project.as_ref()
+            {
+                let sink_ctx = utility_ctx.clone().unwrap_or_else(|| {
+                    utility::UtilityContext::with_local_time(
+                        spec.kind.to_owned(),
+                        snapshot.source_language.clone().unwrap_or_default(),
+                    )
+                });
+                let mut local_cache = utility_cache
+                    .take()
+                    .unwrap_or_else(|| self.messages().utilities.begin_message_eval());
+                self.deliver_local_sinks(
+                    project,
+                    spec,
+                    source,
+                    message,
+                    &translations,
+                    snapshot.translation_enabled && !pre_translate_suppressed,
+                    &sink_ctx,
+                    &mut local_cache,
+                    utility_gen,
+                    epoch,
+                    &current,
+                );
             }
         }
         let deferred_push = transforming.is_some() || caption_task.is_some();

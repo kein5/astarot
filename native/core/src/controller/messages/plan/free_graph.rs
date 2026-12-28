@@ -40,6 +40,8 @@ pub const AUDIO_GAIN_KIND: &str = "core.audio_gain";
 pub const AUDIO_DELAY_KIND: &str = "core.audio_delay";
 pub const AUDIO_MIXER_KIND: &str = "core.audio_mixer";
 pub const SCREEN_REGION_KIND: &str = "core.screen_region";
+pub const FILE_APPEND_KIND: &str = "core.file_append";
+pub const OSC_SEND_KIND: &str = "core.osc_send";
 
 /// Whether `kind` is a built-in in-process text flow-control / shaping utility node.
 pub fn is_text_utility_kind(kind: &str) -> bool {
@@ -119,6 +121,8 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.file.srt",
     "core.file.translated_srt",
     "core.file.wav",
+    FILE_APPEND_KIND,
+    OSC_SEND_KIND,
     "core.avatar_link",
     "core.plugin",
 ];
@@ -171,6 +175,8 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.output",
     "core.speaker_output",
     "core.file.srt",
+    FILE_APPEND_KIND,
+    OSC_SEND_KIND,
     // Extension
     "core.avatar_link",
     TRIGGER_HOTKEY_KIND,
@@ -237,7 +243,9 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | "core.file.txt"
         | "core.file.srt"
         | "core.file.translated_srt"
-        | "core.file.wav" => NodeCategory::Output,
+        | "core.file.wav"
+        | FILE_APPEND_KIND
+        | OSC_SEND_KIND => NodeCategory::Output,
         _ => NodeCategory::Extension,
     }
 }
@@ -519,7 +527,7 @@ impl GraphNode {
     pub fn confirm_consent(&mut self) {
         if matches!(
             self.kind.as_str(),
-            "core.chatbox" | "core.talk_ai" | "core.avatar_link" | SCREEN_REGION_KIND
+            "core.chatbox" | "core.talk_ai" | "core.avatar_link" | SCREEN_REGION_KIND | FILE_APPEND_KIND | OSC_SEND_KIND
         ) {
             self.settings.insert("consentVersion".into(), json!(self.consent_version()));
             self.settings.insert("consentConfirmed".into(), json!(true));
@@ -703,9 +711,12 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         runtimes::SPEECH => (TEXT_IN_MULTI, AUDIO_OUT),
         "core.caption" => (CAPTION_IN_MULTI, EMPTY),
         "core.trimasel" => (TEXT_IN_SINGLE, EMPTY),
-        "core.chatbox" | "core.file.txt" | "core.file.srt" | "core.file.translated_srt" => {
-            (TEXT_IN_MULTI, EMPTY)
-        }
+        "core.chatbox"
+        | "core.file.txt"
+        | "core.file.srt"
+        | "core.file.translated_srt"
+        | FILE_APPEND_KIND
+        | OSC_SEND_KIND => (TEXT_IN_MULTI, EMPTY),
         "core.output" | "core.speaker_output" | "core.file.wav" => (AUDIO_IN_SINGLE, EMPTY),
         _ => (EMPTY, EMPTY),
     }
@@ -734,7 +745,7 @@ pub fn is_server_kind(kind: &str) -> bool {
 pub fn requires_consent_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "core.talk_ai" | "core.chatbox" | "core.avatar_link" | "core.plugin" | SCREEN_REGION_KIND
+        "core.talk_ai" | "core.chatbox" | "core.avatar_link" | "core.plugin" | SCREEN_REGION_KIND | FILE_APPEND_KIND | OSC_SEND_KIND
     )
 }
 
@@ -792,9 +803,9 @@ pub fn is_private_source_kind(kind: &str) -> bool {
     matches!(kind, "core.speaker" | "core.ocr" | SCREEN_REGION_KIND)
 }
 
-/// Public outputs visible or audible to other players in VRChat.
+/// Public outputs visible or audible to other players in VRChat or sent over local OSC.
 pub fn is_public_sink_kind(kind: &str) -> bool {
-    matches!(kind, "core.chatbox" | "core.output")
+    matches!(kind, "core.chatbox" | "core.output" | OSC_SEND_KIND)
 }
 
 /// Standard file-output formats mapped to `(format_id, node_kind, file_bit, port_kind)`.
@@ -2487,6 +2498,29 @@ impl FreeGraph {
                 && let Err(err) = crate::controller::messages::regex_lite::validate_regex_pattern(node.text_find())
             {
                 return Err(GraphValidationError::Invalid(format!("invalid regex in {}: {}", node.id, err)));
+            }
+            if node.kind == FILE_APPEND_KIND
+                && let Some(raw) = node.settings.get("appendFile").and_then(Value::as_str)
+                && let Err(reason) = crate::controller::messages::local_sinks::validate_append_file_name(raw)
+            {
+                return Err(GraphValidationError::Invalid(format!("{}: {reason}", node.id)));
+            }
+            if node.kind == OSC_SEND_KIND {
+                if let Some(raw) = node.settings.get("oscHost").and_then(Value::as_str)
+                    && let Err(reason) = crate::controller::messages::local_sinks::validate_local_osc_host(raw)
+                {
+                    return Err(GraphValidationError::Invalid(format!("{}: {reason}", node.id)));
+                }
+                if let Some(raw) = node.settings.get("oscAddress").and_then(Value::as_str)
+                    && let Err(reason) = crate::controller::messages::local_sinks::validate_osc_address(raw)
+                {
+                    return Err(GraphValidationError::Invalid(format!("{}: {reason}", node.id)));
+                }
+                if let Some(port) = node.settings.get("oscPort").and_then(Value::as_u64)
+                    && !(1..=65535).contains(&port)
+                {
+                    return Err(GraphValidationError::Invalid(format!("{}: oscPort must be in 1..=65535", node.id)));
+                }
             }
             by_id.insert(node.id.as_str(), node);
         }
