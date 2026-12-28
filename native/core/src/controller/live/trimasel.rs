@@ -22,7 +22,7 @@ use std::{
     io::{self, BufReader, Read, Write},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
@@ -55,11 +55,15 @@ pub const WINDOWS_NONCE_DIR: &str = "ASTAROT";
 #[cfg(windows)]
 pub const WINDOWS_NONCE_FILE: &str = "trimasel-input.nonce";
 
-// Limit the whole exchange, including a peer that trickles partial frames.
-struct Channel(platform::Stream, Instant);
+// Limit the whole exchange, including a peer that trickles partial frames, while waking
+// promptly if the receiver stops so Windows pipe handles close before any immediate rebind.
+struct Channel(platform::Stream, Instant, Arc<AtomicBool>);
 
 impl Channel {
     fn remaining(&self) -> io::Result<Duration> {
+        if self.2.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         self.1
             .checked_duration_since(Instant::now())
             .filter(|t| !t.is_zero())
@@ -69,8 +73,21 @@ impl Channel {
 
 impl Read for Channel {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.set_read_timeout(Some(self.remaining()?))?;
-        self.0.read(buf)
+        loop {
+            let rem = self.remaining()?;
+            let slice = rem.min(Duration::from_millis(100));
+            self.0.set_read_timeout(Some(slice))?;
+            match self.0.read(buf) {
+                Err(err)
+                    if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+                        && Instant::now() < self.1
+                        && !self.2.load(Ordering::Acquire) =>
+                {
+                    continue;
+                }
+                other => return other,
+            }
+        }
     }
 }
 
@@ -83,6 +100,58 @@ impl Write for Channel {
     fn flush(&mut self) -> io::Result<()> {
         // Both transports write directly. Never wait on Windows FlushFileBuffers.
         Ok(())
+    }
+}
+
+/// Tracks in-flight connection worker threads so [`TrimaselInputServer::stop`] waits until
+/// every peer stream (including Windows named pipe handles) is dropped before returning.
+struct ConnDrain {
+    active: Mutex<usize>,
+    done: Condvar,
+}
+
+impl ConnDrain {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            active: Mutex::new(0),
+            done: Condvar::new(),
+        })
+    }
+
+    fn enter(self: &Arc<Self>) -> ConnDrainGuard {
+        let mut count = self.active.lock().unwrap();
+        *count += 1;
+        ConnDrainGuard(Arc::clone(self))
+    }
+
+    fn wait_empty(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut count = self.active.lock().unwrap();
+        while *count > 0 {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if rem.is_zero() {
+                break;
+            }
+            let (next, res) = self.done.wait_timeout(count, rem).unwrap();
+            count = next;
+            if res.timed_out() {
+                break;
+            }
+        }
+    }
+}
+
+struct ConnDrainGuard(Arc<ConnDrain>);
+
+impl Drop for ConnDrainGuard {
+    fn drop(&mut self) {
+        let mut count = self.0.active.lock().unwrap();
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            self.0.done.notify_all();
+        }
     }
 }
 
@@ -112,6 +181,7 @@ pub struct TrimaselInputServer {
     endpoint: String,
     nonce_cleanup: Option<(PathBuf, String)>,
     stopped: Arc<AtomicBool>,
+    conn_drain: Arc<ConnDrain>,
     sender: Mutex<Option<SyncSender<QueuedInput>>>,
     accept_thread: Mutex<Option<JoinHandle<()>>>,
     delivery_thread: Mutex<Option<JoinHandle<()>>>,
@@ -199,6 +269,8 @@ impl TrimaselInputServer {
 
         let stopped_accept = Arc::clone(&stopped);
         let active_connections = Arc::new(AtomicUsize::new(0));
+        let conn_drain = ConnDrain::new();
+        let conn_drain_accept = Arc::clone(&conn_drain);
         let nonce_bg = nonce_cleanup.as_ref().map(|(_, n)| n.clone());
         let tx_accept = tx.clone();
         let accept_thread = thread::Builder::new()
@@ -211,6 +283,7 @@ impl TrimaselInputServer {
                     tx_accept,
                     stopped_accept,
                     active_connections,
+                    conn_drain_accept,
                 );
             })?;
 
@@ -218,6 +291,7 @@ impl TrimaselInputServer {
             endpoint,
             nonce_cleanup,
             stopped,
+            conn_drain,
             sender: Mutex::new(Some(tx)),
             accept_thread: Mutex::new(Some(accept_thread)),
             delivery_thread: Mutex::new(Some(delivery_thread)),
@@ -238,13 +312,15 @@ impl TrimaselInputServer {
         platform::wake_listener(&self.endpoint);
     }
 
-    /// Stops accepting connections, drains and joins background threads, and cleans up the
-    /// endpoint (and Windows nonce file if it still matches this instance).
+    /// Stops accepting connections, waits for in-flight connection handles to close, joins
+    /// background threads, and cleans up the endpoint (and Windows nonce file if still matching).
     pub fn stop(&self) {
         self.request_stop();
         if let Some(handle) = self.accept_thread.lock().unwrap().take() {
             let _ = handle.join();
         }
+        self.conn_drain
+            .wait_empty(EXCHANGE_LIMIT + Duration::from_millis(500));
         if let Some(handle) = self.delivery_thread.lock().unwrap().take() {
             let _ = handle.join();
         }
@@ -280,6 +356,7 @@ fn accept_loop(
     tx: SyncSender<QueuedInput>,
     stopped: Arc<AtomicBool>,
     active_connections: Arc<AtomicUsize>,
+    conn_drain: Arc<ConnDrain>,
 ) {
     while !stopped.load(Ordering::Acquire) {
         match listener.accept(&stopped) {
@@ -294,12 +371,14 @@ fn accept_loop(
                     drop(stream);
                     continue;
                 };
+                let drain_guard = conn_drain.enter();
                 let nonce_c = nonce.clone();
                 let tx_c = tx.clone();
                 let stopped_c = Arc::clone(&stopped);
                 let _ = thread::Builder::new()
                     .name("astarot-trimasel-conn".into())
                     .spawn(move || {
+                        let _drain = drain_guard;
                         let _guard = guard;
                         handle_connection(stream, nonce_c.as_deref(), scope, &tx_c, &stopped_c);
                     });
@@ -321,9 +400,13 @@ fn handle_connection(
     nonce: Option<&str>,
     scope: DeliveryScope,
     tx: &SyncSender<QueuedInput>,
-    stopped: &AtomicBool,
+    stopped: &Arc<AtomicBool>,
 ) {
-    let mut reader = BufReader::new(Channel(stream, Instant::now() + EXCHANGE_LIMIT));
+    let mut reader = BufReader::new(Channel(
+        stream,
+        Instant::now() + EXCHANGE_LIMIT,
+        Arc::clone(stopped),
+    ));
     let greeting = match nonce {
         Some(n) => serde_json::json!({ "protocol": PROTOCOL_VERSION, "ready": true, "nonce": n }),
         None => serde_json::json!({ "protocol": PROTOCOL_VERSION, "ready": true }),
@@ -535,9 +618,21 @@ mod tests {
         assert_eq!(reply["ok"], true);
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "still-alive");
 
-        // 6. Stopping the server removes the socket file, and a stale socket is cleaned up on bind.
+        // 6. Stopping while an idle peer holds a connection wakes promptly and drains before returning.
+        let idle_peer = platform::connect_verified(&socket_path, Duration::from_secs(2)).unwrap();
+        let mut idle_reader = BufReader::new(idle_peer);
+        let idle_ready = read_ndjson_line(&mut idle_reader, 1024).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&idle_ready).unwrap()["protocol"],
+            2
+        );
+        let stop_started = Instant::now();
         server.stop();
+        assert!(stop_started.elapsed() < Duration::from_millis(600));
         assert!(!socket_path.exists());
+        drop(idle_reader);
+
+        // 7. A stale socket file is cleaned up on bind.
         let stale = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
         drop(stale);
         assert!(socket_path.exists());

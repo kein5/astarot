@@ -3229,8 +3229,9 @@ impl Core {
                 push_row(&payload);
             }
 
-            // WebSocket (and the OBS page, which reads it)
-            if current() {
+            // WebSocket (and the OBS page, which reads it). TRIMASEL input flows strictly to
+            // explicitly wired graph nodes and never leaks to the unwired legacy WebSocket feed.
+            if spec.kind != "trimasel_input" && current() {
                 let sources = if spec.multi_target { &snapshot.your } else { &snapshot.target };
                 let mut event = json!({
                     "type": spec.websocket_type,
@@ -3252,8 +3253,9 @@ impl Core {
                 }
             }
 
-            // The conversation log
-            if config.read(keys::LOGGER_FEATURE) && current() {
+            // The conversation log. TRIMASEL input flows strictly to wired graph sinks
+            // (such as `core.file_append`) and never writes to the unwired legacy conversation log.
+            if spec.kind != "trimasel_input" && config.read(keys::LOGGER_FEATURE) && current() {
                 let joined =
                     if translations.is_empty() { String::new() } else { format!(" ({})", translations.join("/")) };
                 let line = format!("{} {message}{joined}", spec.log_prefix);

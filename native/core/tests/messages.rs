@@ -2864,6 +2864,9 @@ fn trimasel_input_receives_text_over_local_ipc_and_flows_to_speech_and_utilities
         (ready, ack)
     };
 
+    // Enable legacy conversation log to verify TRIMASEL input does not leak into unwired legacy logs.
+    let _ = core.config().write(astarot_core::config::keys::LOGGER_FEATURE, true);
+
     let (ready, ack) = send_from_trimasel(json!({"kind": "input", "text": "犬が好き"}));
     assert_eq!(ready, json!({"protocol": 2, "ready": true}));
     assert_eq!(ack, json!({"ok": true}));
@@ -2876,6 +2879,15 @@ fn trimasel_input_receives_text_over_local_ipc_and_flows_to_speech_and_utilities
     assert_eq!(overlay_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "猫が好き");
     // Not wired to Chatbox -> Chatbox must receive nothing.
     assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+    // Unwired legacy conversation log must not contain TRIMASEL text.
+    let logs_dir = core.config().read(astarot_core::config::keys::PATH_LOGS);
+    if let Ok(entries) = std::fs::read_dir(&logs_dir) {
+        for entry in entries.flatten() {
+            if let Ok(contents) = std::fs::read_to_string(entry.path()) {
+                assert!(!contents.contains("[TRIMASEL]"), "TRIMASEL leaked into unwired log: {contents}");
+            }
+        }
+    }
 
     // Blank text is rejected without touching downstream nodes.
     let (_, rejected) = send_from_trimasel(json!({"kind": "input", "text": "   "}));
