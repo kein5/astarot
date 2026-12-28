@@ -24,6 +24,9 @@
 
 pub mod plan;
 pub(crate) mod utility;
+pub use utility::{
+    AudioDelayLine, SCREEN_REGION_MAX_LONG_EDGE, apply_gain_db, crop_and_bound_bgr, mix_pcm_f32,
+};
 
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
@@ -35,7 +38,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Instant;
 use astarot_ocr_runtime::pipeline::Reading;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
@@ -710,6 +713,8 @@ pub(crate) struct Messages {
     /// against rewire/disable of the exact branch that produced the transformed caption.
     realtime_caption_branches: Mutex<std::collections::HashMap<String, Arc<Branch>>>,
     utilities: utility::UtilityRuntime,
+    self_ref: OnceLock<Weak<Core>>,
+    screen_region_hook: RwLock<Option<Arc<dyn Fn((u64, u64, u64, u64)) -> Option<String> + Send + Sync>>>,
 }
 
 /// The settings a message keeps from its admission to its last output (`MessageSnapshot`):
@@ -1145,7 +1150,8 @@ impl Core {
     }
 
     /// Dispatches an internal event emitted by `from_node_id` along enabled `PortKind::Event`
-    /// edges to built-in receivers (`core.toggle_gate` and `core.phrase_source`).
+    /// edges to built-in receivers (`core.toggle_gate`, `core.phrase_source`, and explicit
+    /// single-shot `core.screen_region`).
     pub fn dispatch_utility_event(self: &Arc<Self>, from_node_id: &str) -> usize {
         if self.shutdown_requested() {
             return 0;
@@ -1153,6 +1159,11 @@ impl Core {
         let Some(project) = self.active_project() else {
             return 0;
         };
+        let from_is_interval = project
+            .graph
+            .nodes
+            .iter()
+            .any(|n| n.id == from_node_id && n.kind == plan::free_graph::TRIGGER_INTERVAL_KIND);
         let targets: Vec<(String, String)> = project
             .graph
             .edges
@@ -1179,10 +1190,200 @@ impl Core {
                         handled += 1;
                     }
                 }
+                plan::free_graph::SCREEN_REGION_KIND if !from_is_interval => {
+                    if self.trigger_screen_region_node(&target_id) {
+                        handled += 1;
+                    }
+                }
                 _ => {}
             }
         }
         handled
+    }
+
+    /// Fires all enabled `core.trigger.hotkey` nodes in the active workflow matching `combo`.
+    pub fn fire_hotkey_trigger(self: &Arc<Self>, combo: &str) -> usize {
+        let wanted = combo.trim();
+        if wanted.is_empty() || self.shutdown_requested() {
+            return 0;
+        }
+        let Some(project) = self.active_project() else {
+            return 0;
+        };
+        let matching: Vec<String> = project
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.kind == plan::free_graph::TRIGGER_HOTKEY_KIND
+                    && project.graph.node_is_enabled_in_graph(&n.id)
+                    && n.trigger_hotkey().trim().eq_ignore_ascii_case(wanted)
+            })
+            .map(|n| n.id.clone())
+            .collect();
+        let mut fired = 0;
+        for id in matching {
+            fired += self.dispatch_utility_event(&id);
+        }
+        fired
+    }
+
+    /// Evaluates enabled `core.trigger.audio_level` nodes connected to `source_kind`
+    /// (`"core.mic"` or `"core.speaker"`) against `level_db` (dBFS), firing wired event targets
+    /// when threshold and cooldown are satisfied.
+    pub fn observe_audio_level(self: &Arc<Self>, source_kind: &str, level_db: f32) -> usize {
+        if self.shutdown_requested() {
+            return 0;
+        }
+        let Some(project) = self.active_project() else {
+            return 0;
+        };
+        let triggers: Vec<plan::free_graph::GraphNode> = project
+            .graph
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.kind == plan::free_graph::TRIGGER_AUDIO_LEVEL_KIND
+                    && project.graph.node_is_enabled_in_graph(&n.id)
+                    && project.graph.nodes.iter().any(|src| {
+                        src.kind == source_kind
+                            && project.graph.has_enabled_path_in_graph(&src.id, &n.id)
+                    })
+            })
+            .cloned()
+            .collect();
+        let mut fired = 0;
+        for trigger in triggers {
+            if self.messages().utilities.check_audio_level_trigger(&trigger, level_db) {
+                fired += self.dispatch_utility_event(&trigger.id);
+            }
+        }
+        fired
+    }
+
+    pub(super) fn install_messages_self_ref(self: &Arc<Self>) {
+        let _ = self.messages.self_ref.set(Arc::downgrade(self));
+    }
+
+    /// Starts non-blocking periodic `core.trigger.interval` nodes in `project`. All scheduled
+    /// ticks are cancelled automatically on `Stop all`, workflow switch, or [`Core`] drop.
+    pub(crate) fn start_interval_triggers(&self, project: &plan::Project) {
+        let Some(owner) = self.messages.self_ref.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let utility_gen = self.messages().utilities.generation();
+        let epoch = self.delivery_epoch();
+        for node in &project.graph.nodes {
+            if node.kind != plan::free_graph::TRIGGER_INTERVAL_KIND
+                || !project.graph.node_is_enabled_in_graph(&node.id)
+            {
+                continue;
+            }
+            let interval = std::time::Duration::from_millis(node.trigger_interval_ms());
+            owner.schedule_interval_tick(node.id.clone(), interval, utility_gen, epoch);
+        }
+    }
+
+    fn schedule_interval_tick(
+        self: &Arc<Self>,
+        node_id: String,
+        interval: std::time::Duration,
+        utility_gen: u64,
+        epoch: u64,
+    ) {
+        let weak = Arc::downgrade(self);
+        self.messages().utilities.schedule(interval, utility_gen, move || {
+            let Some(core) = weak.upgrade() else { return };
+            if core.shutdown_requested() || !core.delivery.current(epoch) {
+                return;
+            }
+            let _ = core.dispatch_utility_event(&node_id);
+            core.schedule_interval_tick(node_id, interval, utility_gen, epoch);
+        });
+    }
+
+    /// Registers a single-shot screen-region capture hook invoked only on explicit user trigger
+    /// (`Core::trigger_screen_region_node`), never on a background polling timer.
+    pub fn set_screen_region_hook(
+        &self,
+        hook: Option<Arc<dyn Fn((u64, u64, u64, u64)) -> Option<String> + Send + Sync>>,
+    ) {
+        *self.messages().screen_region_hook.write().unwrap() = hook;
+    }
+
+    /// Triggers one explicit single-shot screen-region capture for `node_id` (`core.screen_region`).
+    /// Output is strictly receiver-side (OCR spec) and can never reach VRChat Chatbox or TTS.
+    pub fn trigger_screen_region_node(self: &Arc<Self>, node_id: &str) -> bool {
+        if self.shutdown_requested() {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let Some(node) = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id && n.kind == plan::free_graph::SCREEN_REGION_KIND)
+        else {
+            return false;
+        };
+        if !project.graph.node_is_enabled_in_graph(node_id) {
+            return false;
+        }
+        let region = node.screen_region_permille();
+        let hook = self.messages().screen_region_hook.read().unwrap().clone();
+        let Some(text) = hook.and_then(|cb| cb(region)) else {
+            return false;
+        };
+        self.deliver_screen_region_text(node_id, &text)
+    }
+
+    /// Delivers OCR-extracted text from an explicit `core.screen_region` capture strictly as
+    /// receiver-side text (never routed to VRChat Chatbox or speech synthesis).
+    pub fn deliver_screen_region_text(self: &Arc<Self>, node_id: &str, text: &str) -> bool {
+        let trimmed = text.trim();
+        if self.shutdown_requested() || trimmed.is_empty() {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        if !project.graph.nodes.iter().any(|n| {
+            n.id == node_id
+                && n.kind == plan::free_graph::SCREEN_REGION_KIND
+                && project.graph.node_is_enabled_in_graph(node_id)
+        }) {
+            return false;
+        }
+        let epoch = self.delivery_epoch();
+        let owner = Arc::clone(self);
+        let guard: Guard = Arc::new(move || !owner.shutdown_requested() && owner.delivery.current(epoch));
+        let admitted = Admitted {
+            plugin_input: Some(format!("screen_region:{node_id}")),
+            snapshot: Arc::new(Snapshot::capture(self, &OCR, None)),
+            sequence: None,
+            plan: None,
+            admitted_at: Instant::now(),
+            interval: None,
+        };
+        let mut region_spec = OCR;
+        region_spec.feature = None;
+        self.process_message_stamped(
+            &region_spec,
+            trimmed,
+            None,
+            Some(format!("screen-region-{node_id}")),
+            Upstream::Unknown,
+            Some(guard),
+            None,
+            Some(admitted),
+            None,
+            None,
+            None,
+            None,
+        );
+        true
     }
 
     #[cfg(test)]
@@ -1406,7 +1607,7 @@ impl Core {
         let Admitted { plugin_input, snapshot, sequence, plan, admitted_at, interval } =
             admitted.unwrap_or_else(|| self.admit_message(spec, language, true));
         let route_key = plugin_input.as_ref().map(|id| {
-            if id.starts_with("phrase_source:") {
+            if id.starts_with("phrase_source:") || id.starts_with("screen_region:") {
                 id.clone()
             } else {
                 format!("plugin_input:{id}")
@@ -2124,10 +2325,10 @@ impl Core {
         // Caption plugin (Tier 2, ADR-032): starts concurrently with chatbox and other outputs
         // so slow caption plugins never block chatbox, TTS, WebSocket or files.
         let caption_wired = plugin_input.as_ref().is_none_or(|id| {
-            if let Some(phrase_id) = id.strip_prefix("phrase_source:") {
+            if let Some(node_id) = id.strip_prefix("phrase_source:").or_else(|| id.strip_prefix("screen_region:")) {
                 active_project.as_ref().is_some_and(|p| {
                     p.graph.nodes.iter().any(|n| {
-                        n.kind == "core.caption" && p.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                        n.kind == "core.caption" && p.graph.has_enabled_path_in_graph(node_id, &n.id)
                     })
                 })
             } else {

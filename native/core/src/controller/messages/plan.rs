@@ -1443,6 +1443,7 @@ impl Core {
         }
         if let Some(active) = self.active_project() {
             self.start_resident_plugins(&active);
+            self.start_interval_triggers(&active);
             self.emit_core_plugin_event(
                 "workflow.applied",
                 json!({ "plan": active.id, "name": active.name }),
@@ -1713,6 +1714,7 @@ impl Core {
             voice.apply_nodes();
         }
         self.start_resident_plugins(&committed_project);
+        self.start_interval_triggers(&committed_project);
         self.emit_core_plugin_event("workflow.applied", json!({
             "plan": committed_project.id, "name": committed_project.name,
         }));

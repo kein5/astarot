@@ -32,6 +32,14 @@ pub const TOGGLE_GATE_KIND: &str = "core.toggle_gate";
 pub const SWITCH_KIND: &str = "core.switch";
 pub const LANGUAGE_DETECT_KIND: &str = "core.language_detect";
 pub const RANDOM_CHOICE_KIND: &str = "core.random_choice";
+pub const TRIGGER_HOTKEY_KIND: &str = "core.trigger.hotkey";
+pub const TRIGGER_INTERVAL_KIND: &str = "core.trigger.interval";
+pub const TRIGGER_AUDIO_LEVEL_KIND: &str = "core.trigger.audio_level";
+pub const CAPTION_DELAY_KIND: &str = "core.caption_delay";
+pub const AUDIO_GAIN_KIND: &str = "core.audio_gain";
+pub const AUDIO_DELAY_KIND: &str = "core.audio_delay";
+pub const AUDIO_MIXER_KIND: &str = "core.audio_mixer";
+pub const SCREEN_REGION_KIND: &str = "core.screen_region";
 
 /// Whether `kind` is a built-in in-process text flow-control / shaping utility node.
 pub fn is_text_utility_kind(kind: &str) -> bool {
@@ -48,6 +56,7 @@ pub fn is_text_utility_kind(kind: &str) -> bool {
             | SWITCH_KIND
             | LANGUAGE_DETECT_KIND
             | RANDOM_CHOICE_KIND
+            | CAPTION_DELAY_KIND
     )
 }
 
@@ -60,6 +69,10 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.speaker",
     "core.ocr",
     PHRASE_SOURCE_KIND,
+    SCREEN_REGION_KIND,
+    TRIGGER_HOTKEY_KIND,
+    TRIGGER_INTERVAL_KIND,
+    TRIGGER_AUDIO_LEVEL_KIND,
     // Without a runtime, as versions before the split wrote it.
     "core.asr",
     "core.asr.speechcpp",
@@ -80,6 +93,10 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     SWITCH_KIND,
     LANGUAGE_DETECT_KIND,
     RANDOM_CHOICE_KIND,
+    CAPTION_DELAY_KIND,
+    AUDIO_GAIN_KIND,
+    AUDIO_DELAY_KIND,
+    AUDIO_MIXER_KIND,
     "core.talk_ai",
     // The same. The two names chose nothing.
     "core.tts",
@@ -135,6 +152,10 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     SWITCH_KIND,
     LANGUAGE_DETECT_KIND,
     RANDOM_CHOICE_KIND,
+    CAPTION_DELAY_KIND,
+    AUDIO_GAIN_KIND,
+    AUDIO_DELAY_KIND,
+    AUDIO_MIXER_KIND,
     // Speech (TTS)
     "core.tts.speechcpp",
     "core.tts.irodori_cpu",
@@ -152,6 +173,10 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.file.srt",
     // Extension
     "core.avatar_link",
+    TRIGGER_HOTKEY_KIND,
+    TRIGGER_INTERVAL_KIND,
+    TRIGGER_AUDIO_LEVEL_KIND,
+    SCREEN_REGION_KIND,
     "core.plugin",
 ];
 
@@ -178,9 +203,11 @@ impl NodeCategory {
 /// Returns the UI category for a built-in node `kind`.
 pub fn category_for_kind(kind: &str) -> NodeCategory {
     match runtimes::feature_of(kind) {
-        "core.mic" | "core.speaker" | "core.chat" | "core.ocr" | PHRASE_SOURCE_KIND => {
-            NodeCategory::Input
-        }
+        "core.mic"
+        | "core.speaker"
+        | "core.chat"
+        | "core.ocr"
+        | PHRASE_SOURCE_KIND => NodeCategory::Input,
         runtimes::RECOGNITION
         | "core.translate"
         | "core.glossary"
@@ -195,6 +222,10 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | SWITCH_KIND
         | LANGUAGE_DETECT_KIND
         | RANDOM_CHOICE_KIND
+        | CAPTION_DELAY_KIND
+        | AUDIO_GAIN_KIND
+        | AUDIO_DELAY_KIND
+        | AUDIO_MIXER_KIND
         | "core.rvc"
         | "core.talk_ai" => NodeCategory::RecognizeTransform,
         runtimes::SPEECH => NodeCategory::Speech,
@@ -597,11 +628,13 @@ pub struct FreeGraph {
 pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) {
     const EMPTY: &[PortSpec] = &[];
     const AUDIO_IN_SINGLE: &[PortSpec] = &[PortSpec::single("audio", PortKind::Audio)];
+    const AUDIO_IN_MULTI: &[PortSpec] = &[PortSpec::multi("audio", PortKind::Audio)];
     const AUDIO_OUT: &[PortSpec] = &[PortSpec::multi("audio", PortKind::Audio)];
     const TEXT_IN_SINGLE: &[PortSpec] = &[PortSpec::single("text", PortKind::Text)];
     const TEXT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
     const TEXT_OUT: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
     const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
+    const EVENT_OUT: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
     const TOGGLE_GATE_IN: &[PortSpec] = &[
         PortSpec::multi("text", PortKind::Text),
         PortSpec::multi("toggle", PortKind::Event),
@@ -622,7 +655,9 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
         "core.chat" | "core.ocr" => (EMPTY, TEXT_OUT),
-        PHRASE_SOURCE_KIND => (EVENT_IN_MULTI, TEXT_OUT),
+        PHRASE_SOURCE_KIND | SCREEN_REGION_KIND => (EVENT_IN_MULTI, TEXT_OUT),
+        TRIGGER_HOTKEY_KIND | TRIGGER_INTERVAL_KIND => (EMPTY, EVENT_OUT),
+        TRIGGER_AUDIO_LEVEL_KIND => (AUDIO_IN_SINGLE, EVENT_OUT),
         runtimes::RECOGNITION => (AUDIO_IN_SINGLE, TEXT_OUT),
         "core.translate"
         | "core.glossary"
@@ -634,11 +669,13 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         | SLEEP_KIND
         | COUNTER_KIND
         | LANGUAGE_DETECT_KIND
-        | RANDOM_CHOICE_KIND => (TEXT_IN_MULTI, TEXT_OUT),
+        | RANDOM_CHOICE_KIND
+        | CAPTION_DELAY_KIND => (TEXT_IN_MULTI, TEXT_OUT),
         TOGGLE_GATE_KIND => (TOGGLE_GATE_IN, TEXT_OUT),
         SWITCH_KIND => (TEXT_IN_MULTI, SWITCH_OUT),
         "core.plugin" => (TEXT_IN_SINGLE, TEXT_OUT),
-        "core.rvc" => (AUDIO_IN_SINGLE, AUDIO_OUT),
+        "core.rvc" | AUDIO_GAIN_KIND | AUDIO_DELAY_KIND => (AUDIO_IN_SINGLE, AUDIO_OUT),
+        AUDIO_MIXER_KIND => (AUDIO_IN_MULTI, AUDIO_OUT),
         "core.talk_ai" => (AUDIO_IN_SINGLE, TALK_AI_OUT),
         runtimes::SPEECH => (TEXT_IN_MULTI, AUDIO_OUT),
         "core.caption" => (CAPTION_IN_MULTI, EMPTY),
@@ -726,7 +763,7 @@ pub fn is_private_source_node(node: &GraphNode) -> bool {
 
 /// Private / incoming sources whose data must never be routed without authorization into public outputs.
 pub fn is_private_source_kind(kind: &str) -> bool {
-    matches!(kind, "core.speaker" | "core.ocr")
+    matches!(kind, "core.speaker" | "core.ocr" | SCREEN_REGION_KIND)
 }
 
 /// Public outputs visible or audible to other players in VRChat.
@@ -1335,6 +1372,12 @@ impl FreeGraph {
         if dst.kind == "core.trimasel" && !trimasel_input(src) {
             return Err(GraphEditError::UpstreamUnavailable);
         }
+        // Screen region capture is restricted to explicit user actions (e.g. hotkey), never periodic polling.
+        if dst.kind == SCREEN_REGION_KIND && src.kind == TRIGGER_INTERVAL_KIND {
+            return Err(GraphEditError::SafetyGuardBypass(
+                "screen_region_continuous_trigger_refused".into(),
+            ));
+        }
 
         // Check chatbox guard integrity on target and bypass flags on endpoints.
         if dst.kind == "core.chatbox"
@@ -1656,7 +1699,7 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
-        if node.kind == PHRASE_SOURCE_KIND {
+        if matches!(node.kind.as_str(), PHRASE_SOURCE_KIND | SCREEN_REGION_KIND) {
             return false;
         }
         let (in_ports, _) = ports_for_node(node);

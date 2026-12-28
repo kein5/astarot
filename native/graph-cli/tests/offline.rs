@@ -326,6 +326,48 @@ fn flow_control_nodes_configure_and_roundtrip_via_cli() {
 }
 
 #[test]
+fn triggers_audio_utilities_and_screen_region_roundtrip_via_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "TriggersAudioRegion"], 0);
+
+    let hk = run(d, &["graph", "add", "1", "core.trigger.hotkey", "--xy", "100,400"], 0);
+    run(d, &["graph", "node", "set", "1", hk["nodeId"].as_str().unwrap(), "hotkey=Ctrl+Shift+F9"], 0);
+    let iv = run(d, &["graph", "add", "1", "core.trigger.interval", "--xy", "250,400"], 0);
+    run(d, &["graph", "node", "set", "1", iv["nodeId"].as_str().unwrap(), "intervalMs=5000"], 0);
+    let al = run(d, &["graph", "add", "1", "core.trigger.audio_level", "--xy", "400,400"], 0);
+    run(d, &["graph", "node", "set", "1", al["nodeId"].as_str().unwrap(), "thresholdDb=-18"], 0);
+    run(d, &["graph", "node", "set", "1", al["nodeId"].as_str().unwrap(), "cooldownMs=1500"], 0);
+    let cd = run(d, &["graph", "add", "1", "core.caption_delay", "--xy", "550,400"], 0);
+    run(d, &["graph", "node", "set", "1", cd["nodeId"].as_str().unwrap(), "delayMs=750"], 0);
+    let ag = run(d, &["graph", "add", "1", "core.audio_gain", "--xy", "700,400"], 0);
+    run(d, &["graph", "node", "set", "1", ag["nodeId"].as_str().unwrap(), "gainDb=-6"], 0);
+    let ad = run(d, &["graph", "add", "1", "core.audio_delay", "--xy", "850,400"], 0);
+    run(d, &["graph", "node", "set", "1", ad["nodeId"].as_str().unwrap(), "delayMs=250"], 0);
+    let _am = run(d, &["graph", "add", "1", "core.audio_mixer", "--xy", "1000,400"], 0);
+    let sr = run(d, &["graph", "add", "1", "core.screen_region", "--xy", "1150,400"], 0);
+    let sr_id = sr["nodeId"].as_str().unwrap();
+    run(d, &["graph", "node", "set", "1", sr_id, "regionX=100"], 0);
+    run(d, &["graph", "node", "set", "1", sr_id, "regionY=150"], 0);
+    run(d, &["graph", "node", "set", "1", sr_id, "regionW=500"], 0);
+    run(d, &["graph", "node", "set", "1", sr_id, "regionH=400"], 0);
+
+    let preset = d.join("pr4-nodes.json");
+    let path = preset.to_str().unwrap();
+    run(d, &["plan", "save", "1", "--preset", path], 0);
+    run(d, &["plan", "validate", path], 0);
+    let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
+    let nodes = imported["nodes"].as_array().unwrap();
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.trigger.hotkey").unwrap()["settings"]["hotkey"], "Ctrl+Shift+F9");
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.trigger.interval").unwrap()["settings"]["intervalMs"], 5000);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.trigger.audio_level").unwrap()["settings"]["thresholdDb"], -18);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.caption_delay").unwrap()["settings"]["delayMs"], 750);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.audio_gain").unwrap()["settings"]["gainDb"], -6);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.audio_delay").unwrap()["settings"]["delayMs"], 250);
+    assert_eq!(nodes.iter().find(|n| n["kind"] == "core.screen_region").unwrap()["settings"]["regionW"], 500);
+}
+
+#[test]
 fn legacy_four_translation_schema3_workflow_is_preserved_across_cli_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

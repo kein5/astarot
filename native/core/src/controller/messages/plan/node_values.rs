@@ -57,6 +57,14 @@ const GATE_OPEN: &str = "open";
 const SWITCH_MATCH_BY: &str = "matchBy";
 const SWITCH_PATTERN: &str = "pattern";
 const RANDOM_CANDIDATES: &str = "candidates";
+const TRIGGER_HOTKEY: &str = "hotkey";
+const AUDIO_THRESHOLD_DB: &str = "thresholdDb";
+const AUDIO_COOLDOWN_MS: &str = "cooldownMs";
+const AUDIO_GAIN_DB: &str = "gainDb";
+const REGION_X: &str = "regionX";
+const REGION_Y: &str = "regionY";
+const REGION_W: &str = "regionW";
+const REGION_H: &str = "regionH";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
@@ -80,6 +88,19 @@ pub const DEFAULT_COUNTER_EVERY: u64 = 1;
 pub const COUNTER_EVERY_RANGE: std::ops::RangeInclusive<u64> = 1..=1000;
 pub const SWITCH_PATTERN_MAX_CHARS: usize = 256;
 pub const RANDOM_CANDIDATES_MAX_CHARS: usize = 1024;
+pub const TRIGGER_HOTKEY_MAX_CHARS: usize = 64;
+pub const DEFAULT_TRIGGER_INTERVAL_MS: u64 = 10_000;
+pub const TRIGGER_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 1_000..=3_600_000;
+pub const DEFAULT_AUDIO_THRESHOLD_DB: i64 = -20;
+pub const AUDIO_THRESHOLD_DB_RANGE: std::ops::RangeInclusive<i64> = -60..=0;
+pub const DEFAULT_AUDIO_COOLDOWN_MS: u64 = 1000;
+pub const AUDIO_COOLDOWN_RANGE: std::ops::RangeInclusive<u64> = 100..=60_000;
+pub const DEFAULT_CAPTION_DELAY_MS: u64 = 500;
+pub const CAPTION_DELAY_RANGE: std::ops::RangeInclusive<u64> = 0..=10_000;
+pub const AUDIO_GAIN_DB_RANGE: std::ops::RangeInclusive<i64> = -24..=24;
+pub const AUDIO_DELAY_RANGE: std::ops::RangeInclusive<u64> = 0..=2_000;
+pub const REGION_ORIGIN_RANGE: std::ops::RangeInclusive<u64> = 0..=999;
+pub const REGION_SIZE_RANGE: std::ops::RangeInclusive<u64> = 1..=1000;
 
 /// Where a text comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +189,25 @@ pub enum NodeValue {
     SwitchPattern(String),
     /// Pipe/newline-separated candidate texts for `core.random_choice`.
     RandomCandidates(String),
+    /// Key combo for `core.trigger.hotkey`.
+    TriggerHotkey(String),
+    /// Periodic interval for `core.trigger.interval` (`1000..=3600000` ms).
+    TriggerIntervalMs(u64),
+    /// Level threshold in dBFS for `core.trigger.audio_level` (`-60..=0`).
+    AudioThresholdDb(i64),
+    /// Cooldown for `core.trigger.audio_level` (`100..=60000` ms).
+    AudioCooldownMs(u64),
+    /// Caption delay (`0..=10000` ms) for `core.caption_delay`.
+    CaptionDelayMs(u64),
+    /// Gain in dB (`-24..=24`) for `core.audio_gain`.
+    AudioGainDb(i64),
+    /// Audio delay (`0..=2000` ms) for `core.audio_delay`.
+    AudioDelayMs(u64),
+    /// Normalized permille capture region bounds (`0..=999`, `1..=1000`) for `core.screen_region`.
+    RegionX(u64),
+    RegionY(u64),
+    RegionW(u64),
+    RegionH(u64),
 }
 
 /// What the nodes in use say for the runtime. `None` follows the common settings.
@@ -227,6 +267,13 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.toggle_gate" => &[GATE_OPEN],
         "core.switch" => &[SWITCH_MATCH_BY, SWITCH_PATTERN, TEXT_CASE_SENSITIVE],
         "core.random_choice" => &[RANDOM_CANDIDATES],
+        "core.trigger.hotkey" => &[TRIGGER_HOTKEY],
+        "core.trigger.interval" => &[RATE_LIMIT_INTERVAL_MS],
+        "core.trigger.audio_level" => &[AUDIO_THRESHOLD_DB, AUDIO_COOLDOWN_MS],
+        "core.caption_delay" => &[SLEEP_DELAY_MS],
+        "core.audio_gain" => &[AUDIO_GAIN_DB],
+        "core.audio_delay" => &[SLEEP_DELAY_MS],
+        "core.screen_region" => &[REGION_X, REGION_Y, REGION_W, REGION_H],
         _ => &[],
     }
 }
@@ -257,7 +304,11 @@ impl GraphNode {
             ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
             PITCH => self.own_pitch().is_some(),
             INDEX_RATE => self.own_index_rate().is_some(),
-            RATE_LIMIT_INTERVAL_MS => self.own_rate_limit_interval_ms().is_some() || self.own_split_interval_ms().is_some(),
+            RATE_LIMIT_INTERVAL_MS => {
+                self.own_rate_limit_interval_ms().is_some()
+                    || self.own_split_interval_ms().is_some()
+                    || self.own_trigger_interval_ms().is_some()
+            }
             RATE_LIMIT_OVERFLOW => self.own_rate_limit_overflow().is_some(),
             DEBOUNCE_WINDOW_MS => self.own_debounce_window_ms().is_some(),
             DEBOUNCE_MODE => self.own_debounce_mode().is_some(),
@@ -268,12 +319,24 @@ impl GraphNode {
             TEXT_MAX_CHARS => self.own_text_max_chars().is_some() || self.own_split_max_chars().is_some(),
             TEXT_TEMPLATE => self.own_text_template().is_some(),
             PHRASE_TEXT => self.own_phrase_text().is_some(),
-            SLEEP_DELAY_MS => self.own_sleep_delay_ms().is_some(),
+            SLEEP_DELAY_MS => {
+                self.own_sleep_delay_ms().is_some()
+                    || self.own_caption_delay_ms().is_some()
+                    || self.own_audio_delay_ms().is_some()
+            }
             COUNTER_EVERY => self.own_counter_every().is_some(),
             GATE_OPEN => self.own_gate_open().is_some(),
             SWITCH_MATCH_BY => self.own_switch_match_by().is_some(),
             SWITCH_PATTERN => self.own_switch_pattern().is_some(),
             RANDOM_CANDIDATES => self.own_random_candidates().is_some(),
+            TRIGGER_HOTKEY => self.own_trigger_hotkey().is_some(),
+            AUDIO_THRESHOLD_DB => self.own_audio_threshold_db().is_some(),
+            AUDIO_COOLDOWN_MS => self.own_audio_cooldown_ms().is_some(),
+            AUDIO_GAIN_DB => self.own_audio_gain_db().is_some(),
+            REGION_X => self.own_region_x().is_some(),
+            REGION_Y => self.own_region_y().is_some(),
+            REGION_W => self.own_region_w().is_some(),
+            REGION_H => self.own_region_h().is_some(),
             PLUGIN_PARAMS => {
                 self.kind == "core.plugin"
                     && self
@@ -346,8 +409,9 @@ impl GraphNode {
     }
 
     pub fn own_rate_limit_interval_ms(&self) -> Option<u64> {
-        self.own(RATE_LIMIT_INTERVAL_MS)?
-            .as_u64()
+        (self.kind == "core.rate_limit")
+            .then(|| self.own(RATE_LIMIT_INTERVAL_MS)?.as_u64())
+            .flatten()
             .filter(|ms| RATE_LIMIT_INTERVAL_RANGE.contains(ms))
     }
 
@@ -477,8 +541,9 @@ impl GraphNode {
     }
 
     pub fn own_sleep_delay_ms(&self) -> Option<u64> {
-        self.own(SLEEP_DELAY_MS)?
-            .as_u64()
+        (self.kind == "core.sleep")
+            .then(|| self.own(SLEEP_DELAY_MS)?.as_u64())
+            .flatten()
             .filter(|ms| SLEEP_DELAY_RANGE.contains(ms))
     }
 
@@ -535,6 +600,108 @@ impl GraphNode {
         self.own_random_candidates().unwrap_or("")
     }
 
+    pub fn own_trigger_hotkey(&self) -> Option<&str> {
+        self.own(TRIGGER_HOTKEY)?
+            .as_str()
+            .filter(|s| plain(s, TRIGGER_HOTKEY_MAX_CHARS))
+    }
+
+    pub fn trigger_hotkey(&self) -> &str {
+        self.own_trigger_hotkey().unwrap_or("")
+    }
+
+    pub fn own_trigger_interval_ms(&self) -> Option<u64> {
+        (self.kind == "core.trigger.interval")
+            .then(|| self.own(RATE_LIMIT_INTERVAL_MS)?.as_u64())
+            .flatten()
+            .filter(|ms| TRIGGER_INTERVAL_RANGE.contains(ms))
+    }
+
+    pub fn trigger_interval_ms(&self) -> u64 {
+        self.own_trigger_interval_ms()
+            .unwrap_or(DEFAULT_TRIGGER_INTERVAL_MS)
+    }
+
+    pub fn own_audio_threshold_db(&self) -> Option<i64> {
+        self.own(AUDIO_THRESHOLD_DB)?
+            .as_i64()
+            .filter(|db| AUDIO_THRESHOLD_DB_RANGE.contains(db))
+    }
+
+    pub fn audio_threshold_db(&self) -> i64 {
+        self.own_audio_threshold_db()
+            .unwrap_or(DEFAULT_AUDIO_THRESHOLD_DB)
+    }
+
+    pub fn own_audio_cooldown_ms(&self) -> Option<u64> {
+        self.own(AUDIO_COOLDOWN_MS)?
+            .as_u64()
+            .filter(|ms| AUDIO_COOLDOWN_RANGE.contains(ms))
+    }
+
+    pub fn audio_cooldown_ms(&self) -> u64 {
+        self.own_audio_cooldown_ms()
+            .unwrap_or(DEFAULT_AUDIO_COOLDOWN_MS)
+    }
+
+    pub fn own_caption_delay_ms(&self) -> Option<u64> {
+        (self.kind == "core.caption_delay")
+            .then(|| self.own(SLEEP_DELAY_MS)?.as_u64())
+            .flatten()
+            .filter(|ms| CAPTION_DELAY_RANGE.contains(ms))
+    }
+
+    pub fn caption_delay_ms(&self) -> u64 {
+        self.own_caption_delay_ms()
+            .unwrap_or(DEFAULT_CAPTION_DELAY_MS)
+    }
+
+    pub fn own_audio_gain_db(&self) -> Option<i64> {
+        self.own(AUDIO_GAIN_DB)?
+            .as_i64()
+            .filter(|db| AUDIO_GAIN_DB_RANGE.contains(db))
+    }
+
+    pub fn audio_gain_db(&self) -> i64 {
+        self.own_audio_gain_db().unwrap_or(0)
+    }
+
+    pub fn own_audio_delay_ms(&self) -> Option<u64> {
+        (self.kind == "core.audio_delay")
+            .then(|| self.own(SLEEP_DELAY_MS)?.as_u64())
+            .flatten()
+            .filter(|ms| AUDIO_DELAY_RANGE.contains(ms))
+    }
+
+    pub fn audio_delay_ms(&self) -> u64 {
+        self.own_audio_delay_ms().unwrap_or(0)
+    }
+
+    pub fn own_region_x(&self) -> Option<u64> {
+        self.own(REGION_X)?.as_u64().filter(|v| REGION_ORIGIN_RANGE.contains(v))
+    }
+
+    pub fn own_region_y(&self) -> Option<u64> {
+        self.own(REGION_Y)?.as_u64().filter(|v| REGION_ORIGIN_RANGE.contains(v))
+    }
+
+    pub fn own_region_w(&self) -> Option<u64> {
+        self.own(REGION_W)?.as_u64().filter(|v| REGION_SIZE_RANGE.contains(v))
+    }
+
+    pub fn own_region_h(&self) -> Option<u64> {
+        self.own(REGION_H)?.as_u64().filter(|v| REGION_SIZE_RANGE.contains(v))
+    }
+
+    /// Normalized capture region `(x, y, w, h)` in permille (`0..=1000`).
+    pub fn screen_region_permille(&self) -> (u64, u64, u64, u64) {
+        let x = self.own_region_x().unwrap_or(0).min(999);
+        let y = self.own_region_y().unwrap_or(0).min(999);
+        let w = self.own_region_w().unwrap_or(1000).clamp(1, 1000 - x);
+        let h = self.own_region_h().unwrap_or(1000).clamp(1, 1000 - y);
+        (x, y, w, h)
+    }
+
     /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
     /// node's to hold, or that breaks the limits, changes nothing.
     pub fn set_own(&mut self, value: &NodeValue) -> bool {
@@ -582,6 +749,17 @@ impl GraphNode {
             NodeValue::SwitchMatchBy(by) => (SWITCH_MATCH_BY, json!(by)),
             NodeValue::SwitchPattern(pat) => (SWITCH_PATTERN, json!(pat)),
             NodeValue::RandomCandidates(cands) => (RANDOM_CANDIDATES, json!(cands)),
+            NodeValue::TriggerHotkey(keys) => (TRIGGER_HOTKEY, json!(keys)),
+            NodeValue::TriggerIntervalMs(ms) => (RATE_LIMIT_INTERVAL_MS, json!(ms)),
+            NodeValue::AudioThresholdDb(db) => (AUDIO_THRESHOLD_DB, json!(db)),
+            NodeValue::AudioCooldownMs(ms) => (AUDIO_COOLDOWN_MS, json!(ms)),
+            NodeValue::CaptionDelayMs(ms) => (SLEEP_DELAY_MS, json!(ms)),
+            NodeValue::AudioGainDb(db) => (AUDIO_GAIN_DB, json!(db)),
+            NodeValue::AudioDelayMs(ms) => (SLEEP_DELAY_MS, json!(ms)),
+            NodeValue::RegionX(v) => (REGION_X, json!(v)),
+            NodeValue::RegionY(v) => (REGION_Y, json!(v)),
+            NodeValue::RegionW(v) => (REGION_W, json!(v)),
+            NodeValue::RegionH(v) => (REGION_H, json!(v)),
         };
         if self.settings.get(key) == Some(&stored) {
             return false;
@@ -617,6 +795,17 @@ impl GraphNode {
             NodeValue::SwitchMatchBy(_) => next.own_switch_match_by().is_some(),
             NodeValue::SwitchPattern(_) => next.own_switch_pattern().is_some(),
             NodeValue::RandomCandidates(_) => next.own_random_candidates().is_some(),
+            NodeValue::TriggerHotkey(_) => next.own_trigger_hotkey().is_some(),
+            NodeValue::TriggerIntervalMs(_) => next.own_trigger_interval_ms().is_some(),
+            NodeValue::AudioThresholdDb(_) => next.own_audio_threshold_db().is_some(),
+            NodeValue::AudioCooldownMs(_) => next.own_audio_cooldown_ms().is_some(),
+            NodeValue::CaptionDelayMs(_) => next.own_caption_delay_ms().is_some(),
+            NodeValue::AudioGainDb(_) => next.own_audio_gain_db().is_some(),
+            NodeValue::AudioDelayMs(_) => next.own_audio_delay_ms().is_some(),
+            NodeValue::RegionX(_) => next.own_region_x().is_some(),
+            NodeValue::RegionY(_) => next.own_region_y().is_some(),
+            NodeValue::RegionW(_) => next.own_region_w().is_some(),
+            NodeValue::RegionH(_) => next.own_region_h().is_some(),
         };
         if holds {
             *self = next;
@@ -654,6 +843,17 @@ impl GraphNode {
             || self.own_switch_match_by().is_some()
             || self.own_switch_pattern().is_some()
             || self.own_random_candidates().is_some()
+            || self.own_trigger_hotkey().is_some()
+            || self.own_trigger_interval_ms().is_some()
+            || self.own_audio_threshold_db().is_some()
+            || self.own_audio_cooldown_ms().is_some()
+            || self.own_caption_delay_ms().is_some()
+            || self.own_audio_gain_db().is_some()
+            || self.own_audio_delay_ms().is_some()
+            || self.own_region_x().is_some()
+            || self.own_region_y().is_some()
+            || self.own_region_w().is_some()
+            || self.own_region_h().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.
