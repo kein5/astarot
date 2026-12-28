@@ -31,6 +31,9 @@ fn main() {
         .find(|w| w[0] == "--scenario")
         .map(|w| w[1].as_str())
         .unwrap_or("full-flow");
+    if let Some(pid_file) = args.windows(2).find(|w| w[0] == "--pid-file").map(|w| &w[1]) {
+        let _ = std::fs::write(pid_file, std::process::id().to_string());
+    }
 
     let stdin = io::stdin();
     let stdout = io::stdout();

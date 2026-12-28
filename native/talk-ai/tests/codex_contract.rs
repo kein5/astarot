@@ -420,6 +420,124 @@ fn missing_binary_reports_not_installed() {
     assert_eq!(err, Some(CodexError::NotInstalled));
 }
 
+#[test]
+fn duplex_connection_handles_steer_interrupt_close_and_crash_cleanup() {
+    use astarot_talk_ai::codex::connection::{CodexConnection, ConnectionEvent};
+    use std::time::Duration;
+
+    let timeout = Duration::from_secs(5);
+    let config = ChildSpawnConfig {
+        program: PathBuf::from(FAKE_SERVER),
+        args: vec!["--scenario".to_string(), "steer-and-interrupt".to_string()],
+        working_dir: None,
+        base_env: None,
+        extra_env: Vec::new(),
+    };
+    let split = StdioChildTransport::spawn_split(&config).expect("spawn split");
+    let (conn, events) = CodexConnection::start(split).expect("start duplex connection");
+
+    let init = conn.initialize("astarot-test", "0.0.0", timeout).expect("initialize");
+    assert_eq!(init.user_agent, "codex-cli/0.177.3-mock");
+
+    let profile = PermissionProfile::ReadOnly;
+    let thread = conn
+        .start_thread(
+            &ThreadStartConfig {
+                cwd: "/workspace".to_string(),
+                profile: profile.clone(),
+                model: None,
+                developer_instructions: None,
+            },
+            timeout,
+        )
+        .expect("thread/start");
+
+    let turn = conn
+        .start_turn(
+            &thread.thread_id,
+            &[TurnInput::Text("Inspect crates.".to_string())],
+            &profile,
+            timeout,
+        )
+        .expect("turn/start");
+
+    let steered = conn
+        .steer_turn(
+            &thread.thread_id,
+            &turn.turn_id,
+            &[TurnInput::Text("Check docs too.".to_string())],
+            timeout,
+        )
+        .expect("turn/steer");
+    assert_eq!(
+        steered,
+        SteerResult::Steered {
+            turn_id: turn.turn_id.clone()
+        }
+    );
+
+    conn.interrupt_turn(&thread.thread_id, &turn.turn_id, timeout)
+        .expect("turn/interrupt");
+
+    let mut interrupted = false;
+    while !interrupted {
+        match events.recv_timeout(timeout).expect("event") {
+            ConnectionEvent::Event(CodexEvent::Notification(ServerNotification::TurnCompleted {
+                status: TurnStatus::Interrupted,
+                ..
+            })) => {
+                interrupted = true;
+            }
+            ConnectionEvent::Disconnected => panic!("unexpected disconnect"),
+            _ => {}
+        }
+    }
+
+    // Immediate close kills child and terminates the reader cleanly.
+    conn.join_reader();
+    assert!(conn.is_closed());
+    assert_eq!(
+        conn.read_account(timeout),
+        Err(CodexError::Disconnected),
+        "closed connection refuses further calls"
+    );
+
+    // Unexpected child crash surfaces Disconnected cleanly.
+    let crash_config = ChildSpawnConfig {
+        program: PathBuf::from(FAKE_SERVER),
+        args: vec!["--scenario".to_string(), "crash-mid-turn".to_string()],
+        working_dir: None,
+        base_env: None,
+        extra_env: Vec::new(),
+    };
+    let crash_split = StdioChildTransport::spawn_split(&crash_config).expect("spawn crash");
+    let (crash_conn, crash_events) = CodexConnection::start(crash_split).expect("start crash");
+    crash_conn.initialize("astarot-test", "0.0.0", timeout).expect("init");
+    let thr = crash_conn
+        .start_thread(
+            &ThreadStartConfig {
+                cwd: "/workspace".to_string(),
+                profile: profile.clone(),
+                model: None,
+                developer_instructions: None,
+            },
+            timeout,
+        )
+        .expect("thread");
+    let _ = crash_conn
+        .start_turn(&thr.thread_id, &[TurnInput::Text("Crash.".to_string())], &profile, timeout)
+        .expect("turn");
+    let mut saw_disconnect = false;
+    for _ in 0..8 {
+        if let Ok(ConnectionEvent::Disconnected) = crash_events.recv_timeout(timeout) {
+            saw_disconnect = true;
+            break;
+        }
+    }
+    assert!(saw_disconnect, "expected Disconnected after mid-turn crash");
+    crash_conn.join_reader();
+}
+
 /// Live read-only smoke test against a locally installed `codex` binary (`codex app-server`).
 ///
 /// Ignored by default so headless CI never depends on an external CLI or account. Run locally

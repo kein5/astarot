@@ -24,6 +24,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+pub mod connection;
+pub mod speech;
+pub mod task;
+
 /// Checks whether a host environment variable name is permitted for a child `codex app-server`.
 ///
 /// Explicitly excludes pay-per-token API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
@@ -664,6 +668,32 @@ impl ChildSpawnConfig {
             extra_env: Vec::new(),
         }
     }
+
+    /// Builds a `std::process::Command` with a cleared, allowlisted environment (stripping
+    /// pay-per-token API keys such as `OPENAI_API_KEY`) and piped stdio.
+    pub fn build_command(&self) -> Command {
+        let filtered = match &self.base_env {
+            Some(vars) => filter_env_os(
+                vars.iter()
+                    .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+            ),
+            None => filter_env_os(std::env::vars_os()),
+        };
+
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args)
+            .env_clear()
+            .envs(filtered)
+            .envs(self.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        if let Some(dir) = &self.working_dir {
+            cmd.current_dir(dir);
+        }
+        cmd
+    }
 }
 
 /// ASTAROT-owned stdio child process running `codex app-server --listen stdio://`.
@@ -676,27 +706,7 @@ pub struct StdioChildTransport {
 impl StdioChildTransport {
     /// Spawns the child process with a cleared, allowlisted environment (stripping API keys).
     pub fn spawn(config: &ChildSpawnConfig) -> Result<Self, CodexError> {
-        let filtered = match &config.base_env {
-            Some(vars) => filter_env_os(
-                vars.iter()
-                    .map(|(k, v)| (OsString::from(k), OsString::from(v))),
-            ),
-            None => filter_env_os(std::env::vars_os()),
-        };
-
-        let mut cmd = Command::new(&config.program);
-        cmd.args(&config.args)
-            .env_clear()
-            .envs(filtered)
-            .envs(config.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-
-        if let Some(dir) = &config.working_dir {
-            cmd.current_dir(dir);
-        }
-
+        let mut cmd = config.build_command();
         let mut child = cmd.spawn().map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
                 CodexError::NotInstalled
@@ -712,6 +722,32 @@ impl StdioChildTransport {
             child,
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
+        })
+    }
+
+    /// Spawns the child process and splits it into a full-duplex [`connection::SplitTransport`]
+    /// whose closer immediately kills and reaps the child process.
+    pub fn spawn_split(config: &ChildSpawnConfig) -> Result<connection::SplitTransport, CodexError> {
+        let mut cmd = config.build_command();
+        let mut child = cmd.spawn().map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CodexError::NotInstalled
+            } else {
+                CodexError::SpawnFailed
+            }
+        })?;
+        let stdin = child.stdin.take().ok_or(CodexError::SpawnFailed)?;
+        let stdout = child.stdout.take().ok_or(CodexError::SpawnFailed)?;
+        let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+        let closer = std::sync::Arc::new(move || {
+            let mut guard = child.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = guard.kill();
+            let _ = guard.wait();
+        });
+        Ok(connection::SplitTransport {
+            writer: Box::new(stdin),
+            reader: Box::new(BufReader::new(stdout)),
+            closer,
         })
     }
 }
