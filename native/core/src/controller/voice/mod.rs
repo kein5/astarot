@@ -14,6 +14,7 @@
 mod audition;
 mod flow;
 mod irodori_cpu;
+pub mod mixer_bus;
 pub mod platform;
 mod recording;
 mod voicevox;
@@ -252,6 +253,9 @@ pub struct Voice {
     /// Who hears the microphone through the running conversion's capture (#1563): every
     /// conversion passes what it captures here ([`Voice::hear_microphone`]).
     microphone_tap: Arc<Mutex<Option<MicrophoneTap>>>,
+    /// Live multi-stream audio mixer bus for `core.audio_mixer`, `core.audio_gain`, and
+    /// `core.audio_delay`. Inactive (zero overhead) unless enabled in the active workflow.
+    mixer_bus: Arc<mixer_bus::LiveAudioMixerBus>,
 }
 
 /// A hold on the microphone as the conversion captures it ([`Voice::hear_microphone`]). Dropping
@@ -487,12 +491,14 @@ impl Voice {
             Arc::new(move |output| platform.passthrough(&app_dir, output))
         };
         let microphone_tap: Arc<Mutex<Option<MicrophoneTap>>> = Arc::default();
+        let mixer_bus = Arc::new(mixer_bus::LiveAudioMixerBus::default());
         let converted: ConvertedFactory = {
             let platform = platform.clone();
             let worker = platform.rvc_worker(&app_dir);
             let settings = weak.clone();
             let runtimes_root = env.state_dir.join("vc_runtimes");
             let taps = microphone_tap.clone();
+            let mixer_for_mic = mixer_bus.clone();
             let volume = volume_of(config, keys::RVC_OUTPUT_VOLUME);
             Arc::new(move |options, monitor, output| {
                 // Seed-VC ran on Python and ended with it; a start of it fails as one whose
@@ -526,10 +532,14 @@ impl Voice {
                 }));
                 // Whoever holds the microphone's hearing now hears what this conversion captures.
                 let taps = taps.clone();
+                let mixer_for_mic = mixer_for_mic.clone();
                 process.set_microphone_tap(Some(Arc::new(move |pcm: &[u8]| {
                     let tap = taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                     if let Some(tap) = tap {
                         tap(pcm);
+                    }
+                    if mixer_for_mic.active_plan().is_some_and(|p| p.has_mixer && p.allows_channel("mic")) {
+                        let _ = mixer_for_mic.push_i16_le("mic", 48_000, 1, pcm);
                     }
                 })));
                 Ok(Box::new(process) as Box<dyn astarot_voice_conversion::DirectBackend>)
@@ -548,12 +558,18 @@ impl Voice {
         options.speechcpp_timeout = Some(Duration::from_secs(90));
         let owner = Arc::downgrade(core);
         let effects = weak.clone();
+        let mixer_for_speech = mixer_bus.clone();
         options.speech_effect = Some(Arc::new(move |frames| {
-            match effects.upgrade().and_then(|core| core.media_session("audio.post")) {
+            let frames = match effects.upgrade().and_then(|core| core.media_session("audio.post")) {
                 Some(effect) => effect.speech_frames(frames, effects.clone()),
                 None if effects.upgrade().is_some_and(|core| core.media_armed("audio.post")) =>
                     Box::new(std::iter::once(Err(SpeechError::new(astarot_tts::Code::AudioOutputError)))) as Frames,
                 None => frames,
+            };
+            if mixer_for_speech.active_plan().is_some_and(|p| p.speech_branch().is_some()) {
+                Box::new(mixer_bus::MixedSpeechFrames::new(frames, mixer_for_speech.clone())) as Frames
+            } else {
+                frames
             }
         }));
         options.audio_tap = Some(Arc::new(move |event, frame| {
@@ -760,6 +776,7 @@ impl Voice {
             saved_phrases: Mutex::new(HashMap::new()),
             recorder: recording::Recorder::new(),
             microphone_tap,
+            mixer_bus,
         });
         let _ = voice.route.configure(settings.routing == "managed", Duration::from_secs(3), voice.gate_suppresses_direct(&settings));
         voice.apply_direct_policy(&settings);
@@ -1775,6 +1792,18 @@ impl Voice {
     pub(crate) fn hear_microphone(&self, tap: MicrophoneTap) -> MicrophoneHold {
         *self.microphone_tap.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tap.clone());
         MicrophoneHold { slot: self.microphone_tap.clone(), tap }
+    }
+
+    pub(crate) fn sync_live_mixer(&self, graph: &crate::controller::messages::plan::free_graph::FreeGraph) {
+        self.mixer_bus.set_plan(graph.live_audio_bus_plan("core.output"));
+    }
+
+    pub(crate) fn reset_live_mixer(&self) {
+        self.mixer_bus.reset();
+    }
+
+    pub(crate) fn mixer_bus(&self) -> &Arc<mixer_bus::LiveAudioMixerBus> {
+        &self.mixer_bus
     }
 
     fn mute(&self, core: &Core) -> Reply {

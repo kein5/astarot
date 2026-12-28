@@ -1107,6 +1107,51 @@ impl Core {
 
     pub(crate) fn stop_utilities(&self) {
         self.messages().utilities.reset();
+        if let Some(voice) = self.voice() {
+            voice.reset_live_mixer();
+        }
+    }
+
+    /// Returns the live audio mixer bus topology compiled from the active workflow for
+    /// `sink_kind` (`"core.output"` or `"core.speaker_output"`), or `None` if no audio utility
+    /// nodes (`core.audio_mixer`, `core.audio_gain`, `core.audio_delay`) are active on that path.
+    pub fn live_audio_bus_plan(&self, sink_kind: &str) -> Option<super::voice::mixer_bus::AudioBusPlan> {
+        let project = self.active_project()?;
+        project.graph.live_audio_bus_plan(sink_kind)
+    }
+
+    /// Pushes live little-endian 16-bit PCM into `channel` (`"mic"`, `"speech"`, `"talk_ai"`) on
+    /// the active live audio mixer bus, resampling to the bus format and applying branch DSP.
+    pub fn push_live_mixer_audio(
+        &self,
+        channel: &str,
+        sample_rate: u32,
+        channels: u16,
+        pcm_i16_le: &[u8],
+    ) -> bool {
+        if self.shutdown_requested() {
+            return false;
+        }
+        let Some(voice) = self.voice() else {
+            return false;
+        };
+        voice.mixer_bus().push_i16_le(channel, sample_rate, channels, pcm_i16_le)
+    }
+
+    /// Drains up to `frames` mixed samples packed as little-endian 16-bit PCM from the live audio
+    /// mixer bus.
+    pub fn drain_live_mixer_pcm(&self, frames: usize) -> Vec<u8> {
+        let Some(voice) = self.voice() else {
+            return Vec::new();
+        };
+        voice.mixer_bus().drain_mixed_i16_le(frames)
+    }
+
+    /// Clears all buffered audio and delay lines on the live audio mixer bus immediately.
+    pub fn reset_live_mixer(&self) {
+        if let Some(voice) = self.voice() {
+            voice.reset_live_mixer();
+        }
     }
 
     /// Toggles a `core.toggle_gate` node in the active workflow between open and blocked.
@@ -1260,6 +1305,9 @@ impl Core {
     /// Starts non-blocking periodic `core.trigger.interval` nodes in `project`. All scheduled
     /// ticks are cancelled automatically on `Stop all`, workflow switch, or [`Core`] drop.
     pub(crate) fn start_interval_triggers(&self, project: &plan::Project) {
+        if let Some(voice) = self.voice() {
+            voice.sync_live_mixer(&project.graph);
+        }
         let Some(owner) = self.messages.self_ref.get().and_then(Weak::upgrade) else {
             return;
         };
