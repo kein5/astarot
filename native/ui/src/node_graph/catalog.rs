@@ -133,9 +133,19 @@ pub(super) fn multi_input_rule(kind: &str) -> Option<astarot_i18n::Key> {
         SPEECH => Some(ng::multi_input::RULE_TTS_PRIORITY),
         "core.chatbox" => Some(ng::multi_input::RULE_CHATBOX_ORDER),
         "core.caption" => Some(ng::multi_input::RULE_CAPTION_APPEND),
-        "core.translate" | "core.glossary" | "core.rate_limit" | "core.debounce" => {
-            Some(ng::multi_input::RULE_INDEPENDENT)
-        }
+        "core.translate"
+        | "core.glossary"
+        | "core.rate_limit"
+        | "core.debounce"
+        | "core.text_replace"
+        | "core.text_template"
+        | "core.text_split"
+        | "core.sleep"
+        | "core.counter"
+        | "core.toggle_gate"
+        | "core.switch"
+        | "core.language_detect"
+        | "core.random_choice" => Some(ng::multi_input::RULE_INDEPENDENT),
         _ => None,
     }
 }
@@ -154,6 +164,16 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.glossary" => CardIconGlyph::Glossary,
         "core.rate_limit" => CardIconGlyph::RateLimit,
         "core.debounce" => CardIconGlyph::Debounce,
+        "core.text_replace" => CardIconGlyph::TextReplace,
+        "core.text_template" => CardIconGlyph::TextTemplate,
+        "core.text_split" => CardIconGlyph::TextSplit,
+        "core.phrase_source" => CardIconGlyph::PhraseSource,
+        "core.sleep" => CardIconGlyph::Sleep,
+        "core.counter" => CardIconGlyph::Counter,
+        "core.toggle_gate" => CardIconGlyph::ToggleGate,
+        "core.switch" => CardIconGlyph::Switch,
+        "core.language_detect" => CardIconGlyph::LanguageDetect,
+        "core.random_choice" => CardIconGlyph::RandomChoice,
         "core.rvc" => CardIconGlyph::VoiceChanger,
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
@@ -181,6 +201,16 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::Translate
         | CardIconGlyph::RateLimit
         | CardIconGlyph::Debounce
+        | CardIconGlyph::TextReplace
+        | CardIconGlyph::TextTemplate
+        | CardIconGlyph::TextSplit
+        | CardIconGlyph::PhraseSource
+        | CardIconGlyph::Sleep
+        | CardIconGlyph::Counter
+        | CardIconGlyph::ToggleGate
+        | CardIconGlyph::Switch
+        | CardIconGlyph::LanguageDetect
+        | CardIconGlyph::RandomChoice
         | CardIconGlyph::File => PORT_TEXT_COLOR,
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
@@ -256,6 +286,16 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.glossary" => ng::stage2::KIND_GLOSSARY.to_string(),
         "core.rate_limit" => ng::stage2::KIND_RATE_LIMIT.to_string(),
         "core.debounce" => ng::stage2::KIND_DEBOUNCE.to_string(),
+        "core.text_replace" => ng::stage2::KIND_TEXT_REPLACE.to_string(),
+        "core.text_template" => ng::stage2::KIND_TEXT_TEMPLATE.to_string(),
+        "core.text_split" => ng::stage2::KIND_TEXT_SPLIT.to_string(),
+        "core.phrase_source" => ng::stage2::KIND_PHRASE_SOURCE.to_string(),
+        "core.sleep" => ng::stage2::KIND_SLEEP.to_string(),
+        "core.counter" => ng::stage2::KIND_COUNTER.to_string(),
+        "core.toggle_gate" => ng::stage2::KIND_TOGGLE_GATE.to_string(),
+        "core.switch" => ng::stage2::KIND_SWITCH.to_string(),
+        "core.language_detect" => ng::stage2::KIND_LANGUAGE_DETECT.to_string(),
+        "core.random_choice" => ng::stage2::KIND_RANDOM_CHOICE.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
@@ -299,6 +339,16 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.glossary" => short::GLOSSARY,
         "core.rate_limit" => short::RATE_LIMIT,
         "core.debounce" => short::DEBOUNCE,
+        "core.text_replace" => short::TEXT_REPLACE,
+        "core.text_template" => short::TEXT_TEMPLATE,
+        "core.text_split" => short::TEXT_SPLIT,
+        "core.phrase_source" => short::PHRASE_SOURCE,
+        "core.sleep" => short::SLEEP,
+        "core.counter" => short::COUNTER,
+        "core.toggle_gate" => short::TOGGLE_GATE,
+        "core.switch" => short::SWITCH,
+        "core.language_detect" => short::LANGUAGE_DETECT,
+        "core.random_choice" => short::RANDOM_CHOICE,
         "core.rvc" => short::RVC,
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
@@ -331,6 +381,16 @@ pub fn kind_description(kind: &str) -> String {
         "core.glossary" => ng::stage2::DESC_GLOSSARY.to_string(),
         "core.rate_limit" => ng::stage2::DESC_RATE_LIMIT.to_string(),
         "core.debounce" => ng::stage2::DESC_DEBOUNCE.to_string(),
+        "core.text_replace" => ng::stage2::DESC_TEXT_REPLACE.to_string(),
+        "core.text_template" => ng::stage2::DESC_TEXT_TEMPLATE.to_string(),
+        "core.text_split" => ng::stage2::DESC_TEXT_SPLIT.to_string(),
+        "core.phrase_source" => ng::stage2::DESC_PHRASE_SOURCE.to_string(),
+        "core.sleep" => ng::stage2::DESC_SLEEP.to_string(),
+        "core.counter" => ng::stage2::DESC_COUNTER.to_string(),
+        "core.toggle_gate" => ng::stage2::DESC_TOGGLE_GATE.to_string(),
+        "core.switch" => ng::stage2::DESC_SWITCH.to_string(),
+        "core.language_detect" => ng::stage2::DESC_LANGUAGE_DETECT.to_string(),
+        "core.random_choice" => ng::stage2::DESC_RANDOM_CHOICE.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
@@ -365,6 +425,8 @@ pub fn port_display_label(kind: &str, dir: PortDirection, port_id: &str, port_ki
     match (kind, dir, port_id) {
         ("core.caption", PortDirection::In, "text") => ng::PORT_TEXT_ORIGINAL,
         ("core.caption", PortDirection::In, "translated") => ng::PORT_TEXT_TRANSLATED,
+        ("core.switch", PortDirection::Out, "match") => ng::settings::PORT_TEXT_MATCH,
+        ("core.switch", PortDirection::Out, "else") => ng::settings::PORT_TEXT_ELSE,
         _ => super::search::port_label(port_kind),
     }
     .to_string()
@@ -571,6 +633,64 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
                 ng::settings::DEBOUNCE_DUPLICATE.to_string()
             };
             format!("{secs:.1}s ・ {mode}")
+        }
+        "core.text_replace" => {
+            let max_chars = node.text_max_chars();
+            if max_chars > 0 {
+                format!("≤{max_chars}")
+            } else {
+                ng::stage2::KIND_TEXT_REPLACE.to_string()
+            }
+        }
+        "core.text_template" => node.text_template().to_owned(),
+        "core.text_split" => {
+            let max_chars = node.split_max_chars();
+            let interval_ms = node.split_interval_ms();
+            if interval_ms > 0 {
+                format!("{max_chars} ・ {:.1}s", interval_ms as f64 / 1000.0)
+            } else {
+                format!("{max_chars}")
+            }
+        }
+        "core.phrase_source" => {
+            let phrase = node.phrase_text().trim();
+            if phrase.is_empty() {
+                ng::stage2::KIND_PHRASE_SOURCE.to_string()
+            } else {
+                phrase.to_owned()
+            }
+        }
+        "core.sleep" => format!("{:.1}s", node.sleep_delay_ms() as f64 / 1000.0),
+        "core.counter" => format!("1/{}", node.counter_every()),
+        "core.toggle_gate" => {
+            if node.gate_open() {
+                ng::settings::GATE_OPEN_STATE.to_string()
+            } else {
+                ng::settings::GATE_CLOSED_STATE.to_string()
+            }
+        }
+        "core.switch" => {
+            let by = match node.switch_match_by() {
+                "language" => ng::settings::SWITCH_BY_LANGUAGE.to_string(),
+                "speaker" => ng::settings::SWITCH_BY_SPEAKER.to_string(),
+                _ => ng::settings::SWITCH_BY_KEYWORD.to_string(),
+            };
+            let pat = node.switch_pattern().trim();
+            if pat.is_empty() { by } else { format!("{by} ・ {pat}") }
+        }
+        "core.language_detect" => ng::stage2::KIND_LANGUAGE_DETECT.to_string(),
+        "core.random_choice" => {
+            let count = node
+                .random_candidates()
+                .split(['\n', '|'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .count();
+            if count > 0 {
+                format!("{count}")
+            } else {
+                ng::stage2::KIND_RANDOM_CHOICE.to_string()
+            }
         }
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {

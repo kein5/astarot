@@ -1112,6 +1112,79 @@ impl Core {
         self.messages().utilities.reset();
     }
 
+    /// Toggles a `core.toggle_gate` node in the active workflow between open and blocked.
+    /// Returns the new open state, or `None` if no matching enabled gate exists.
+    pub fn toggle_gate_node(&self, node_id: &str) -> Option<bool> {
+        let project = self.active_project()?;
+        let node = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id && n.kind == plan::free_graph::TOGGLE_GATE_KIND)?;
+        if !project.graph.node_is_enabled_in_graph(node_id) {
+            return None;
+        }
+        Some(self.messages().utilities.toggle_gate(node_id, node.gate_open()))
+    }
+
+    /// Sets a `core.toggle_gate` node in the active workflow explicitly open or closed.
+    pub fn set_gate_node_open(&self, node_id: &str, open: bool) -> bool {
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let exists = project
+            .graph
+            .nodes
+            .iter()
+            .any(|n| n.id == node_id && n.kind == plan::free_graph::TOGGLE_GATE_KIND && project.graph.node_is_enabled_in_graph(node_id));
+        if !exists {
+            return false;
+        }
+        self.messages().utilities.set_gate_open(node_id, open);
+        true
+    }
+
+    /// Dispatches an internal event emitted by `from_node_id` along enabled `PortKind::Event`
+    /// edges to built-in receivers (`core.toggle_gate` and `core.phrase_source`).
+    pub fn dispatch_utility_event(self: &Arc<Self>, from_node_id: &str) -> usize {
+        if self.shutdown_requested() {
+            return 0;
+        }
+        let Some(project) = self.active_project() else {
+            return 0;
+        };
+        let targets: Vec<(String, String)> = project
+            .graph
+            .edges
+            .iter()
+            .filter(|e| e.is_enabled() && e.from[0] == from_node_id)
+            .filter_map(|e| {
+                let dst = project.graph.nodes.iter().find(|n| n.id == e.to[0])?;
+                project
+                    .graph
+                    .node_is_enabled_in_graph(&dst.id)
+                    .then(|| (dst.id.clone(), dst.kind.clone()))
+            })
+            .collect();
+        let mut handled = 0;
+        for (target_id, kind) in targets {
+            match kind.as_str() {
+                plan::free_graph::TOGGLE_GATE_KIND => {
+                    if self.toggle_gate_node(&target_id).is_some() {
+                        handled += 1;
+                    }
+                }
+                plan::free_graph::PHRASE_SOURCE_KIND => {
+                    if self.trigger_phrase_node(&target_id) {
+                        handled += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        handled
+    }
+
     #[cfg(test)]
     pub fn set_utility_clock(&self, clock: Arc<dyn utility::UtilityClock>) {
         self.messages().utilities.set_clock(clock);
@@ -1120,6 +1193,59 @@ impl Core {
     #[cfg(test)]
     pub fn pending_utility_timers(&self) -> usize {
         self.messages().utilities.pending_timers()
+    }
+
+    /// Triggers a built-in `core.phrase_source` node in the active workflow, emitting its
+    /// configured phrase into downstream nodes while respecting chatbox consent, word filtering,
+    /// and Stop all.
+    pub fn trigger_phrase_node(self: &Arc<Self>, node_id: &str) -> bool {
+        if self.shutdown_requested() {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let Some(node) = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id && n.kind == plan::free_graph::PHRASE_SOURCE_KIND)
+        else {
+            return false;
+        };
+        if !project.graph.node_is_enabled_in_graph(node_id) {
+            return false;
+        }
+        let text = node.phrase_text().trim();
+        if text.is_empty() {
+            return false;
+        }
+        let epoch = self.delivery_epoch();
+        let owner = Arc::clone(self);
+        let guard: Guard = Arc::new(move || !owner.shutdown_requested() && owner.delivery.current(epoch));
+        let admitted = Admitted {
+            plugin_input: Some(format!("phrase_source:{node_id}")),
+            snapshot: Arc::new(Snapshot::capture(self, &CHAT, None)),
+            sequence: Some(self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1),
+            plan: None,
+            admitted_at: Instant::now(),
+            interval: None,
+        };
+        self.process_message_stamped(
+            &CHAT,
+            text,
+            None,
+            Some(format!("phrase-source-{node_id}")),
+            Upstream::Unknown,
+            Some(guard),
+            None,
+            Some(admitted),
+            None,
+            None,
+            None,
+            None,
+        )
+        .is_some()
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
@@ -1279,7 +1405,13 @@ impl Core {
         let feature_enabled = spec.feature.is_none_or(|key| config.read(key));
         let Admitted { plugin_input, snapshot, sequence, plan, admitted_at, interval } =
             admitted.unwrap_or_else(|| self.admit_message(spec, language, true));
-        let route_key = plugin_input.as_ref().map(|id| format!("plugin_input:{id}"));
+        let route_key = plugin_input.as_ref().map(|id| {
+            if id.starts_with("phrase_source:") {
+                id.clone()
+            } else {
+                format!("plugin_input:{id}")
+            }
+        });
         let source = route_key.as_deref().unwrap_or(spec.kind);
         let interval = interval.or(recorded);
         let voice_generation = voice_generation.or_else(|| self.voice_generation());
@@ -1352,6 +1484,21 @@ impl Core {
             .as_ref()
             .is_some_and(|p| p.graph.has_text_utility_nodes());
         let mut utility_cache = has_utilities.then(|| self.messages().utilities.begin_message_eval());
+        let utility_ctx = has_utilities.then(|| {
+            let speaker = if let Some(v) = voices {
+                v.speakers.join(", ")
+            } else if matches!(spec.kind, "mic" | "chat") {
+                "You".to_owned()
+            } else {
+                String::new()
+            };
+            let lang = snapshot
+                .source_language
+                .clone()
+                .or_else(|| snapshot.your.first().map(|s| s.language.clone()))
+                .unwrap_or_default();
+            utility::UtilityContext::with_local_time(speaker, lang)
+        });
         let utility_gen = self.messages().utilities.generation();
         let mut pre_sink_tasks: Vec<SinkTask> = Vec::new();
         let mut post_sinks: Vec<Branch> = Vec::new();
@@ -1423,6 +1570,7 @@ impl Core {
                 self.messages().utilities.evaluate_chain(
                     &orig_tts_chain,
                     message,
+                    utility_ctx.as_ref().expect("ctx initialized when has_utilities"),
                     utility_cache.as_mut().expect("cache initialized when has_utilities"),
                 )
             };
@@ -1487,6 +1635,7 @@ impl Core {
                 match self.messages().utilities.evaluate_chain(
                     &pre_chain,
                     message,
+                    utility_ctx.as_ref().expect("ctx initialized when has_utilities"),
                     utility_cache.as_mut().expect("cache initialized when has_utilities"),
                 ) {
                     utility::UtilityOutcome::Immediate(texts) => {
@@ -1834,7 +1983,26 @@ impl Core {
         if feature_enabled {
             let destination = plan.map_or(spec.chatbox, |p| p.chatbox);
             if let (Some(gate), Some(sequence)) = (destination, sequence) {
-                let route = self.output_route(spec.chatbox_route());
+                let route = if let Some(phrase_id) = source.strip_prefix("phrase_source:") {
+                    let wired_chatbox = active_project.as_ref().is_some_and(|p| {
+                        p.graph.nodes.iter().any(|n| {
+                            n.kind == "core.chatbox"
+                                && n.consent_confirmed()
+                                && p.graph.node_is_enabled_in_graph(&n.id)
+                                && p.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                        })
+                    });
+                    let via_tx = active_project.as_ref().is_some_and(|p| {
+                        p.graph.nodes.iter().any(|n| {
+                            n.kind == "core.translate"
+                                && p.graph.node_is_enabled_in_graph(&n.id)
+                                && p.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                        })
+                    });
+                    crate::config::RouteSwitch { on: wired_chatbox, translate: via_tx }
+                } else {
+                    self.output_route(spec.chatbox_route())
+                };
                 // The route's own switch (#1077) turns its chatbox off as the setting does, and
                 // its translation switch sends the original alone.
                 if !config.read(gate) || !route.on {
@@ -1875,6 +2043,7 @@ impl Core {
                         self.messages().utilities.evaluate_chain(
                             &chatbox_chain,
                             &chatbox_raw,
+                            utility_ctx.as_ref().expect("ctx initialized when has_utilities"),
                             utility_cache.as_mut().expect("cache initialized when has_utilities"),
                         )
                     };
@@ -1885,19 +2054,36 @@ impl Core {
                         utility::UtilityOutcome::Delayed(items) => {
                             Self::io_trace_chatbox(trace.as_ref(), "withheld");
                             for (delay_ms, text) in items {
-                                self.schedule_delayed_chatbox(
-                                    std::time::Duration::from_millis(delay_ms),
-                                    utility_gen,
-                                    epoch,
-                                    *spec,
-                                    gate,
-                                    sequence,
-                                    route,
-                                    Arc::clone(&snapshot),
-                                    message.to_owned(),
-                                    text,
-                                    translated,
-                                );
+                                let seq = self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1;
+                                if delay_ms == 0 {
+                                    self.send_utility_chatbox(
+                                        spec,
+                                        gate,
+                                        seq,
+                                        route,
+                                        &snapshot,
+                                        message,
+                                        &text,
+                                        translated,
+                                        source.strip_prefix("phrase_source:"),
+                                        &current,
+                                    );
+                                } else {
+                                    self.schedule_delayed_chatbox(
+                                        std::time::Duration::from_millis(delay_ms),
+                                        utility_gen,
+                                        epoch,
+                                        *spec,
+                                        gate,
+                                        seq,
+                                        route,
+                                        Arc::clone(&snapshot),
+                                        message.to_owned(),
+                                        text,
+                                        translated,
+                                        source.strip_prefix("phrase_source:").map(str::to_owned),
+                                    );
+                                }
                             }
                         }
                         utility::UtilityOutcome::Immediate(texts) => {
@@ -1914,15 +2100,17 @@ impl Core {
                                 send_chatbox(gate, sequence, route, None, &mut payload, &mut failures);
                             } else {
                                 for text in texts {
+                                    let seq = self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1;
                                     self.send_utility_chatbox(
                                         spec,
                                         gate,
-                                        sequence,
+                                        seq,
                                         route,
                                         &snapshot,
                                         message,
                                         &text,
                                         translated,
+                                        source.strip_prefix("phrase_source:"),
                                         &current,
                                     );
                                 }
@@ -1935,10 +2123,20 @@ impl Core {
 
         // Caption plugin (Tier 2, ADR-032): starts concurrently with chatbox and other outputs
         // so slow caption plugins never block chatbox, TTS, WebSocket or files.
-        let caption_wired = plugin_input.as_ref().is_none_or(|id| active_project.as_ref().is_some_and(|p| {
-            p.graph.plugin_route(id).is_some_and(|route| route.is_ok_and(|route|
-                route.enabled_destinations(&p.graph).any(|dest| dest.sink == "core.caption")))
-        }));
+        let caption_wired = plugin_input.as_ref().is_none_or(|id| {
+            if let Some(phrase_id) = id.strip_prefix("phrase_source:") {
+                active_project.as_ref().is_some_and(|p| {
+                    p.graph.nodes.iter().any(|n| {
+                        n.kind == "core.caption" && p.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                    })
+                })
+            } else {
+                active_project.as_ref().is_some_and(|p| {
+                    p.graph.plugin_route(id).is_some_and(|route| route.is_ok_and(|route|
+                        route.enabled_destinations(&p.graph).any(|dest| dest.sink == "core.caption")))
+                })
+            }
+        });
         let mut caption_suppressed = !caption_wired;
         let caption_task = if feature_enabled && current() {
             active_project
@@ -1997,6 +2195,7 @@ impl Core {
                 match self.messages().utilities.evaluate_chain(
                     &post_cap_chain,
                     &joined,
+                    utility_ctx.as_ref().expect("ctx initialized when has_utilities"),
                     utility_cache.as_mut().expect("cache initialized when has_utilities"),
                 ) {
                     utility::UtilityOutcome::Immediate(texts) => {
@@ -2029,6 +2228,7 @@ impl Core {
                 match self.messages().utilities.evaluate_chain(
                     &direct_cap_chain,
                     message,
+                    utility_ctx.as_ref().expect("ctx initialized when has_utilities"),
                     utility_cache.as_mut().expect("cache initialized when has_utilities"),
                 ) {
                     utility::UtilityOutcome::Immediate(texts) => {
@@ -2128,6 +2328,7 @@ impl Core {
                 match self.messages().utilities.evaluate_chain(
                     &post_tts_chain,
                     &joined,
+                    utility_ctx.as_ref().expect("ctx initialized when has_utilities"),
                     utility_cache.as_mut().expect("cache initialized when has_utilities"),
                 ) {
                     utility::UtilityOutcome::Immediate(texts) => {
@@ -2690,6 +2891,7 @@ impl Core {
         original_message: &str,
         text: &str,
         translated: bool,
+        phrase_source_id: Option<&str>,
         current: &dyn Fn() -> bool,
     ) {
         if !current() || text.trim().is_empty() {
@@ -2699,12 +2901,21 @@ impl Core {
             return;
         }
         let live_route = || {
-            if !current() {
+            if !current() || !self.config().read(gate) {
                 return None;
             }
+            if let Some(phrase_id) = phrase_source_id {
+                let project = self.active_project()?;
+                let wired = project.graph.nodes.iter().any(|n| {
+                    n.kind == "core.chatbox"
+                        && n.consent_confirmed()
+                        && project.graph.node_is_enabled_in_graph(&n.id)
+                        && project.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                });
+                return wired.then_some(route);
+            }
             let live = self.output_route(spec.chatbox_route());
-            let enabled = self.config().read(gate) && live.on;
-            enabled.then_some(live)
+            live.on.then_some(live)
         };
         if live_route().is_some() && let Some(adapters) = self.adapters() {
             adapters.reopen_osc(current);
@@ -2746,6 +2957,7 @@ impl Core {
         original_message: String,
         text: String,
         translated: bool,
+        phrase_source_id: Option<String>,
     ) {
         let weak = Arc::downgrade(self);
         self.messages().utilities.schedule(delay, utility_gen, move || {
@@ -2760,6 +2972,7 @@ impl Core {
                 &original_message,
                 &text,
                 translated,
+                phrase_source_id.as_deref(),
                 &still,
             );
         });
@@ -2910,6 +3123,7 @@ impl Core {
                         &text,
                         &joined,
                         true,
+                        source.strip_prefix("phrase_source:"),
                         &still,
                     );
                 }
