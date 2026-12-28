@@ -74,6 +74,10 @@ pub enum SettingId {
     /// A voice of the engine that a speech node runs with, for every engine but speech.cpp.
     EngineVoice,
     OutputDevice,
+    RateLimitInterval,
+    RateLimitOverflow,
+    DebounceWindow,
+    DebounceMode,
 }
 
 impl SettingId {
@@ -98,7 +102,9 @@ impl SettingId {
     fn card_field(self) -> CardField {
         match self {
             Self::MicAuto | Self::SpeakerAuto | Self::Translate => CardField::Switch,
-            Self::RvcPitch | Self::RvcBlend => CardField::Number,
+            Self::RvcPitch | Self::RvcBlend | Self::RateLimitInterval | Self::DebounceWindow => {
+                CardField::Number
+            }
             Self::MicDevice
             | Self::SpeakerDevice
             | Self::SpeakerTargetMode
@@ -108,7 +114,9 @@ impl SettingId {
             | Self::TranslationInstructions
             | Self::Voice
             | Self::EngineVoice
-            | Self::OutputDevice => CardField::Words,
+            | Self::OutputDevice
+            | Self::RateLimitOverflow
+            | Self::DebounceMode => CardField::Words,
         }
     }
 }
@@ -656,6 +664,14 @@ impl NodeSettings {
             }
             (SettingId::RvcPitch, SettingValue::Number(number)) => NodeValue::Pitch(number.round() as i64),
             (SettingId::RvcBlend, SettingValue::Number(number)) => NodeValue::IndexRate((number * 100.0).round() / 100.0),
+            (SettingId::RateLimitInterval, SettingValue::Number(secs)) => {
+                NodeValue::RateLimitIntervalMs((secs * 1000.0).round().clamp(100.0, 60_000.0) as u64)
+            }
+            (SettingId::RateLimitOverflow, SettingValue::Choice(mode)) => NodeValue::RateLimitOverflow(mode),
+            (SettingId::DebounceWindow, SettingValue::Number(secs)) => {
+                NodeValue::DebounceWindowMs((secs * 1000.0).round().clamp(100.0, 60_000.0) as u64)
+            }
+            (SettingId::DebounceMode, SettingValue::Choice(mode)) => NodeValue::DebounceMode(mode),
             _ => return None,
         })
     }
@@ -719,6 +735,8 @@ impl NodeSettings {
             "core.tts.speechcpp" | "core.tts.irodori_cpu" => &[SettingId::Voice],
             kind if voices_of(kind).is_some() => &[SettingId::EngineVoice],
             "core.output" => &[SettingId::OutputDevice],
+            "core.rate_limit" => &[SettingId::RateLimitInterval, SettingId::RateLimitOverflow],
+            "core.debounce" => &[SettingId::DebounceWindow, SettingId::DebounceMode],
             _ => &[],
         }
     }
@@ -949,6 +967,48 @@ impl NodeSettings {
                     reason: reason.map(|key| key.to_string()),
                     ..row(voice_text::OUTPUT_DEVICE.to_string(), own.is_some(), SettingInput::Choice { value: device.to_owned(), options })
                 }
+            }
+            SettingId::RateLimitInterval => {
+                let own = node.and_then(GraphNode::own_rate_limit_interval_ms);
+                let ms = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_RATE_LIMIT_INTERVAL_MS,
+                    GraphNode::rate_limit_interval_ms,
+                );
+                let input = SettingInput::Number { value: ms as f64 / 1000.0, min: 0.1, max: 60.0, step: 0.1, decimals: 1 };
+                NodeSetting {
+                    hint: Some(ng::settings::RATE_LIMIT_INTERVAL_HINT.to_string()),
+                    ..row(ng::settings::RATE_LIMIT_INTERVAL.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::RateLimitOverflow => {
+                let own = node.and_then(GraphNode::own_rate_limit_overflow);
+                let value = node.map_or("drop", GraphNode::rate_limit_overflow).to_owned();
+                let options = vec![
+                    ("drop".to_owned(), ng::settings::RATE_LIMIT_DROP.to_string()),
+                    ("queue".to_owned(), ng::settings::RATE_LIMIT_QUEUE.to_string()),
+                ];
+                row(ng::settings::RATE_LIMIT_OVERFLOW.to_string(), own.is_some(), SettingInput::Choice { value, options })
+            }
+            SettingId::DebounceWindow => {
+                let own = node.and_then(GraphNode::own_debounce_window_ms);
+                let ms = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_DEBOUNCE_WINDOW_MS,
+                    GraphNode::debounce_window_ms,
+                );
+                let input = SettingInput::Number { value: ms as f64 / 1000.0, min: 0.1, max: 60.0, step: 0.1, decimals: 1 };
+                NodeSetting {
+                    hint: Some(ng::settings::DEBOUNCE_WINDOW_HINT.to_string()),
+                    ..row(ng::settings::DEBOUNCE_WINDOW.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::DebounceMode => {
+                let own = node.and_then(GraphNode::own_debounce_mode);
+                let value = node.map_or("duplicate", GraphNode::debounce_mode).to_owned();
+                let options = vec![
+                    ("duplicate".to_owned(), ng::settings::DEBOUNCE_DUPLICATE.to_string()),
+                    ("any".to_owned(), ng::settings::DEBOUNCE_ANY.to_string()),
+                ];
+                row(ng::settings::DEBOUNCE_MODE.to_string(), own.is_some(), SettingInput::Choice { value, options })
             }
         }
     }

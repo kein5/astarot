@@ -133,7 +133,9 @@ pub(super) fn multi_input_rule(kind: &str) -> Option<astarot_i18n::Key> {
         SPEECH => Some(ng::multi_input::RULE_TTS_PRIORITY),
         "core.chatbox" => Some(ng::multi_input::RULE_CHATBOX_ORDER),
         "core.caption" => Some(ng::multi_input::RULE_CAPTION_APPEND),
-        "core.translate" | "core.glossary" => Some(ng::multi_input::RULE_INDEPENDENT),
+        "core.translate" | "core.glossary" | "core.rate_limit" | "core.debounce" => {
+            Some(ng::multi_input::RULE_INDEPENDENT)
+        }
         _ => None,
     }
 }
@@ -150,6 +152,8 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         _ if runtimes::is_recognition(kind) => CardIconGlyph::Asr,
         "core.translate" => CardIconGlyph::Translate,
         "core.glossary" => CardIconGlyph::Glossary,
+        "core.rate_limit" => CardIconGlyph::RateLimit,
+        "core.debounce" => CardIconGlyph::Debounce,
         "core.rvc" => CardIconGlyph::VoiceChanger,
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
@@ -171,7 +175,13 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let glyph = kind_glyph(kind);
     let color = match glyph {
         CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
-        CardIconGlyph::Trimasel | CardIconGlyph::TextInput | CardIconGlyph::Ocr | CardIconGlyph::Translate | CardIconGlyph::File => PORT_TEXT_COLOR,
+        CardIconGlyph::Trimasel
+        | CardIconGlyph::TextInput
+        | CardIconGlyph::Ocr
+        | CardIconGlyph::Translate
+        | CardIconGlyph::RateLimit
+        | CardIconGlyph::Debounce
+        | CardIconGlyph::File => PORT_TEXT_COLOR,
         CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
@@ -244,6 +254,8 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.asr" => ng::stage2::KIND_ASR_SHORT.to_string(),
         "core.translate" => ng::node_kind::TRANSLATE.to_string(),
         "core.glossary" => ng::stage2::KIND_GLOSSARY.to_string(),
+        "core.rate_limit" => ng::stage2::KIND_RATE_LIMIT.to_string(),
+        "core.debounce" => ng::stage2::KIND_DEBOUNCE.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
@@ -285,6 +297,8 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.asr" => short::ASR,
         "core.translate" => short::TRANSLATE,
         "core.glossary" => short::GLOSSARY,
+        "core.rate_limit" => short::RATE_LIMIT,
+        "core.debounce" => short::DEBOUNCE,
         "core.rvc" => short::RVC,
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
@@ -315,6 +329,8 @@ pub fn kind_description(kind: &str) -> String {
         "core.asr" => ng::stage2::DESC_ASR.to_string(),
         "core.translate" => ng::stage2::DESC_TRANSLATE.to_string(),
         "core.glossary" => ng::stage2::DESC_GLOSSARY.to_string(),
+        "core.rate_limit" => ng::stage2::DESC_RATE_LIMIT.to_string(),
+        "core.debounce" => ng::stage2::DESC_DEBOUNCE.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
@@ -537,6 +553,24 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             };
             let dev = format_compute_device(&cfg.rvc_device);
             tr!(ng::stage2::SUMMARY_RVC_PITCH, pitch = pitch, device = dev).to_string()
+        }
+        "core.rate_limit" => {
+            let secs = node.rate_limit_interval_ms() as f64 / 1000.0;
+            let overflow = if node.rate_limit_overflow() == "queue" {
+                ng::settings::RATE_LIMIT_QUEUE.to_string()
+            } else {
+                ng::settings::RATE_LIMIT_DROP.to_string()
+            };
+            format!("{secs:.1}s ・ {overflow}")
+        }
+        "core.debounce" => {
+            let secs = node.debounce_window_ms() as f64 / 1000.0;
+            let mode = if node.debounce_mode() == "any" {
+                ng::settings::DEBOUNCE_ANY.to_string()
+            } else {
+                ng::settings::DEBOUNCE_DUPLICATE.to_string()
+            };
+            format!("{secs:.1}s ・ {mode}")
         }
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
@@ -2534,5 +2568,30 @@ mod tests {
         assert_eq!(ids, vec!["esrc".to_owned()]);
 
         let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn rate_limit_and_debounce_appear_in_catalog_with_summaries_and_settings() {
+        let mut dialog = AddNodeDialog::default();
+        dialog.open(AddDialogMode::Palette);
+        let kinds = dialog.filtered_kinds();
+        assert!(kinds.contains(&"core.rate_limit"));
+        assert!(kinds.contains(&"core.debounce"));
+        assert_eq!(category_for_kind("core.rate_limit"), NodeCategory::RecognizeTransform);
+        assert_eq!(category_for_kind("core.debounce"), NodeCategory::RecognizeTransform);
+        assert!(!display_kind_name("core.rate_limit").is_empty());
+        assert!(!display_kind_name("core.debounce").is_empty());
+        assert!(!kind_description("core.rate_limit").is_empty());
+        assert!(!kind_description("core.debounce").is_empty());
+
+        let (_dir, config) = crate::model_downloads::choices::tests::memory_config();
+        let mut project = Project::from_config(&config);
+        let rl_id = project.graph.add_node("core.rate_limit", [0, 0]).unwrap();
+        let db_id = project.graph.add_node("core.debounce", [100, 0]).unwrap();
+        let rl_node = project.graph.nodes.iter().find(|n| n.id == rl_id).unwrap();
+        let db_node = project.graph.nodes.iter().find(|n| n.id == db_id).unwrap();
+        let cfg = NodeConfigSummary::default();
+        assert!(real_status_summary(rl_node, &project, &cfg).contains("1.5s"));
+        assert!(real_status_summary(db_node, &project, &cfg).contains("2.0s"));
     }
 }
