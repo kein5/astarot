@@ -90,7 +90,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Main window
     b.switch("foreground", keys::ENABLE_FOREGROUND, true);
     b.get("/get/data/selected_tab_no", OPEN, keys::SELECTED_TAB_NO);
-    b.with("/set/data/selected_tab_no", OPEN, |core, data| languages::set_tab(core, data));
+    b.command("/set/data/selected_tab_no", OPEN, |core, tab| languages::set_tab(core, tab));
     b.switch("main_window_sidebar_compact_mode", keys::MAIN_WINDOW_SIDEBAR_COMPACT_MODE, true);
     b.with("/get/data/selectable_translation_engines", OPEN, |core, _| ok(json!(core.selectable_translation_engines())));
     b.with("/get/data/selectable_language_list", OPEN, |core, _| ok(json!(core.language_and_country_list())));

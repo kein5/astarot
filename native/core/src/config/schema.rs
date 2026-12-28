@@ -125,8 +125,13 @@ pub fn is_valid_port(value: &Value) -> bool {
 }
 
 /// IPv4 only, not 0.0.0.0 (`isValidWebSocketHost`).
+pub fn is_valid_websocket_host_str(host: &str) -> bool {
+    host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_unspecified())
+}
+
+/// IPv4 only, not 0.0.0.0 (`isValidWebSocketHost`).
 pub fn is_valid_websocket_host(value: &Value) -> bool {
-    value.as_str().and_then(|host| host.parse::<std::net::Ipv4Addr>().ok()).is_some_and(|ip| !ip.is_unspecified())
+    value.as_str().is_some_and(is_valid_websocket_host_str)
 }
 
 fn float(value: &Value) -> Value {
@@ -1091,15 +1096,28 @@ fn ocr_region(value: &Value, _: &Ctx) -> bool {
     valid_ocr_region(value)
 }
 
+pub(crate) fn is_valid_ocr_region_coords(x: f64, y: f64, w: f64, h: f64) -> bool {
+    let eps = 1e-6;
+    x.is_finite()
+        && y.is_finite()
+        && w.is_finite()
+        && h.is_finite()
+        && x >= 0.0
+        && y >= 0.0
+        && w >= OCR_REGION_MIN_SIDE - eps
+        && h >= OCR_REGION_MIN_SIDE - eps
+        && x + w <= 1.0 + eps
+        && y + h <= 1.0 + eps
+}
+
 pub(super) fn valid_ocr_region(value: &Value) -> bool {
     let Some(region) = value.as_object() else { return false };
     if region.len() != 4 || !["x", "y", "width", "height"].iter().all(|k| region.contains_key(*k)) {
         return false;
     }
-    let get = |k: &str| region[k].as_f64().filter(|v| v.is_finite());
+    let get = |k: &str| region[k].as_f64();
     let (Some(x), Some(y), Some(w), Some(h)) = (get("x"), get("y"), get("width"), get("height")) else { return false };
-    let eps = 1e-6;
-    x >= 0.0 && y >= 0.0 && w >= OCR_REGION_MIN_SIDE - eps && h >= OCR_REGION_MIN_SIDE - eps && x + w <= 1.0 + eps && y + h <= 1.0 + eps
+    is_valid_ocr_region_coords(x, y, w, h)
 }
 
 fn tts_settings(value: &Value, ctx: &Ctx) -> Option<Value> {

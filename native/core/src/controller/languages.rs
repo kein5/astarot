@@ -14,6 +14,7 @@ use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{self, transcription};
 use crate::protocol::Reply;
+use crate::protocol::input::controls::TabNoChoice;
 use crate::protocol::input::{EnginesChoice, LanguagesChoice, ObjectSetting};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -478,11 +479,14 @@ fn language_write<T>(core: &Core, key: Setting<T>, write: impl FnOnce(&Config) -
     ok(core.config().read_json(key))
 }
 
-pub fn set_tab(core: &Core, value: &Value) -> Reply {
+pub fn set_tab(core: &Core, tab: Option<TabNoChoice>) -> Reply {
     // Python stored the value without catching a refusal: an unknown tab answered 500.
+    let Some(TabNoChoice(tab)) = tab else {
+        return Reply::status(500, "Internal error");
+    };
     {
         let _guard = core.language_lock.lock().unwrap();
-        if core.config().write_json(keys::SELECTED_TAB_NO, value.clone()).is_err() {
+        if core.config().write(keys::SELECTED_TAB_NO, tab.to_owned()).is_err() {
             return Reply::status(500, "Internal error");
         }
     }

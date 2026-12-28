@@ -39,6 +39,7 @@
 pub(crate) mod actions;
 pub(crate) mod catalog;
 pub(crate) mod connections;
+pub(crate) mod controls;
 pub(crate) mod downloads;
 pub(crate) mod settings_objects;
 pub(crate) mod talk_ai;
@@ -165,27 +166,6 @@ impl FromRequest for Option<TelemetryAnswer> {
     fn from_request(data: &Value) -> Self {
         let fields = exactly(data, &["send"])?;
         Some(TelemetryAnswer { send: fields["send"].as_bool()? })
-    }
-}
-
-/// A chat reading region as the UI sends it: an object whose decimals are rounded to four places
-/// (`round(value, 4)`), so the slider's jitter does not reach `config.json`. Anything else is kept
-/// as it came, for the key's check to refuse.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Region(pub Value);
-
-impl FromRequest for Region {
-    fn from_request(data: &Value) -> Self {
-        let round4 = |value: &Value| match value {
-            Value::Number(n) if n.is_f64() => {
-                n.as_f64().and_then(|f| Number::from_f64(crate::config::round_decimal(f, 4))).map_or_else(|| value.clone(), Value::Number)
-            }
-            other => other.clone(),
-        };
-        Region(match data {
-            Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), round4(v))).collect::<Map<_, _>>()),
-            other => other.clone(),
-        })
     }
 }
 
@@ -1211,8 +1191,6 @@ mod tests {
         assert_eq!(Float::from_request(&json!(" 0.5 ")).0, Some(0.5));
         assert_eq!(Measure::from_request(&json!(true)).0, None);
         assert_eq!(Measure::from_request(&json!("300")).0, Some(300.0));
-        assert_eq!(Region::from_request(&json!({"x": 0.123456789, "y": 1, "w": "a", "h": 0.5})).0, json!({"x": 0.1235, "y": 1, "w": "a", "h": 0.5}));
-        assert_eq!(Region::from_request(&json!([1.23456])).0, json!([1.23456]));
         assert_eq!(
             WeightChoice::from_request(&json!({"weight_type": "m2m100_1.2b", "accept_non_commercial_license": true})),
             WeightChoice { weight: "m2m100_1.2b".into(), accepted: true }

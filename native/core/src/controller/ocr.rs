@@ -16,7 +16,8 @@ pub use super::messages::Guard;
 use super::routes::{Builder, OPEN, WAIT};
 use super::settings::{store, switch};
 use super::{Core, error, ok, run_endpoint};
-use crate::protocol::input::{FromRequest, Region, Text, Trimmed};
+use crate::protocol::input::controls::CaptureRegionInput;
+use crate::protocol::input::{Text, Trimmed};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use astarot_ocr_runtime::capture::SharedState;
@@ -531,31 +532,39 @@ fn then_update(core: &Arc<Core>, handler: impl Fn(&Value) -> Reply + Send + Sync
     }
 }
 
-/// A capture region: its floats rounded so slider jitter does not reach `config.json`.
-fn region<T: 'static>(core: &Arc<Core>, key: Setting<T>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
-    let core = Arc::clone(core);
-    move |data| {
-        let Region(value) = Region::from_request(data);
-        match core.config().write_json(key, value) {
-            Ok(value) => ok(value),
-            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(key)),
+/// A typed command handler whose success reaches the running pipeline
+/// (`model.updateOCRCaptureSettings()` after the setting is stored).
+fn then_update_command<I>(
+    handler: impl Fn(&Arc<Core>, I) -> Reply + Send + Sync + 'static,
+) -> impl Fn(&Arc<Core>, I) -> Reply + Send + Sync + 'static {
+    move |core, input| {
+        let reply = handler(core, input);
+        if reply.status == 200 {
+            core.update_ocr_settings();
         }
+        reply
+    }
+}
+
+/// A capture region decoded and rounded at the IPC boundary.
+fn store_region<T: 'static>(core: &Core, key: Setting<T>, region: Option<CaptureRegionInput>) -> Reply {
+    let config = core.config();
+    match region.and_then(|region| config.write_json(key, region.to_value()).ok()) {
+        Some(value) => ok(value),
+        None => error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key)),
     }
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     let core = b.core;
-    let title = {
-        let core = Arc::clone(core);
-        move |data: &Value| {
-            let Trimmed(title) = Trimmed::from_request(data);
-            match core.config().write_json(keys::OCR_WINDOW_TITLE, json!(title)) {
-                Ok(value) => ok(value),
-                Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OCR_WINDOW_TITLE)),
-            }
-        }
-    };
-    b.add("/set/data/ocr_window_title", OPEN, then_update(core, title));
+    b.command(
+        "/set/data/ocr_window_title",
+        OPEN,
+        then_update_command(|core, Trimmed(title)| match core.config().write_json(keys::OCR_WINDOW_TITLE, json!(title)) {
+            Ok(value) => ok(value),
+            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OCR_WINDOW_TITLE)),
+        }),
+    );
     for (endpoint, key) in [
         ("/set/data/ocr_poll_interval_ms", keys::OCR_POLL_INTERVAL_MS.as_json()),
         ("/set/data/ocr_min_confidence", keys::OCR_MIN_CONFIDENCE.as_json()),
@@ -563,8 +572,16 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     ] {
         b.add(endpoint, OPEN, then_update(core, store(core, key, UiErrorCode::ValidationConfigValueInvalid)));
     }
-    b.add("/set/data/ocr_capture_region", OPEN, then_update(core, region(core, keys::OCR_CAPTURE_REGION)));
-    b.add("/set/data/ocr_vr_capture_region", OPEN, then_update(core, region(core, keys::OCR_VR_CAPTURE_REGION)));
+    b.command(
+        "/set/data/ocr_capture_region",
+        OPEN,
+        then_update_command(|core, region| store_region(core, keys::OCR_CAPTURE_REGION, region)),
+    );
+    b.command(
+        "/set/data/ocr_vr_capture_region",
+        OPEN,
+        then_update_command(|core, region| store_region(core, keys::OCR_VR_CAPTURE_REGION, region)),
+    );
     for (name, key) in [("ocr_chatbox_filter", keys::OCR_CHATBOX_FILTER), ("ocr_use_chatbox_detector", keys::OCR_USE_CHATBOX_DETECTOR)] {
         b.add(&format!("/set/enable/{name}"), OPEN, then_update(core, switch(core, key, true)));
         b.add(&format!("/set/disable/{name}"), OPEN, then_update(core, switch(core, key, false)));

@@ -9,14 +9,13 @@
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
-use super::{Adapters, port_of};
-use crate::config::schema::is_valid_port;
+use super::Adapters;
 use crate::controller::routes::{Builder, OPEN, WAIT};
 use crate::controller::{error, ok, ok_true};
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
+use crate::protocol::input::controls::{OscIpAddressInput, PortNumber};
 use serde_json::{Value, json};
-use std::net::IpAddr;
 use std::sync::{Arc, Weak, atomic::Ordering};
 use astarot_adapters::osc::{ANY_BELOW, AVATAR_PARAMETERS, OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
 use crate::config::keys;
@@ -46,8 +45,8 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/disable/send_message_to_vrc", OPEN, |core, _| with(core, |a| a.set_send_message_to_vrc(false)));
     b.with("/get/data/vrchat_osc_presence", OPEN, |core, _| with(core, |a| ok(a.vrchat_presence())));
     b.switch("vrchat_presence_check", keys::VRCHAT_PRESENCE_CHECK, true);
-    b.with("/set/data/osc_ip_address", OPEN, |core, data| with(core, |a| a.set_osc_ip_address(data)));
-    b.with("/set/data/osc_port", OPEN, |core, data| with(core, |a| a.set_osc_port(data)));
+    b.command("/set/data/osc_ip_address", OPEN, |core, input| with(core, |a| a.set_osc_ip_address(input)));
+    b.command("/set/data/osc_port", OPEN, |core, port| with(core, |a| a.set_osc_port(port)));
     b.with("/set/enable/osc_query", OPEN, |core, _| with(core, |a| a.set_osc_query(true)));
     b.with("/set/disable/osc_query", OPEN, |core, _| with(core, |a| a.set_osc_query(false)));
 }
@@ -59,26 +58,20 @@ pub(super) fn with(core: &Arc<crate::controller::Core>, f: impl FnOnce(&Arc<Adap
     }
 }
 
-/// `isValidIpAddress`: an IPv4 or IPv6 address (an IPv6 scope is allowed).
-fn valid_ip(text: &str) -> bool {
-    if text.parse::<IpAddr>().is_ok() {
-        return true;
-    }
-    match text.split_once('%') {
-        Some((address, scope)) => !scope.is_empty() && !scope.contains('%') && address.parse::<std::net::Ipv6Addr>().is_ok(),
-        None => false,
-    }
-}
-
 impl Adapters {
     // ---------------------------------------------------------------- destination
 
-    fn set_osc_ip_address(self: &Arc<Self>, data: &Value) -> Reply {
+    fn set_osc_ip_address(self: &Arc<Self>, input: OscIpAddressInput) -> Reply {
         let _control = self.osc_control.lock().unwrap();
         // Python's ip_address also takes an integer; the handler then fails to open it.
-        let Some(ip) = data.as_str().filter(|ip| valid_ip(ip)).map(str::to_string) else {
-            let code = if data.is_u64() { UiErrorCode::ValidationCannotSetIp } else { UiErrorCode::ValidationInvalidIp };
-            return error(code, self.config.read_json(keys::OSC_IP_ADDRESS));
+        let ip = match input {
+            OscIpAddressInput::Valid(ip) => ip,
+            OscIpAddressInput::Numeric => {
+                return error(UiErrorCode::ValidationCannotSetIp, self.config.read_json(keys::OSC_IP_ADDRESS));
+            }
+            OscIpAddressInput::Invalid => {
+                return error(UiErrorCode::ValidationInvalidIp, self.config.read_json(keys::OSC_IP_ADDRESS));
+            }
         };
         self.osc_revision.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let changed = self.change_destination(|osc| osc.set_ip_address(&ip), &ip, None);
@@ -94,17 +87,16 @@ impl Adapters {
         reply
     }
 
-    fn set_osc_port(self: &Arc<Self>, data: &Value) -> Reply {
-        if !is_valid_port(data) {
+    fn set_osc_port(self: &Arc<Self>, port: Option<PortNumber>) -> Reply {
+        let Some(PortNumber(port)) = port else {
             return error(UiErrorCode::ValidationOscPortInvalid, self.config.read_json(keys::OSC_PORT));
-        }
-        let port = port_of(data);
+        };
         let _control = self.osc_control.lock().unwrap();
         let ip = self.config.read(keys::OSC_IP_ADDRESS);
         self.osc_revision.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let reply = match self.change_destination(|osc| osc.set_port(port), &ip, Some(port)) {
             Ok(()) => {
-                let _ = self.config.write_json(keys::OSC_PORT, json!(port));
+                let _ = self.config.write(keys::OSC_PORT, i64::from(port));
                 ok(self.config.read_json(keys::OSC_PORT))
             }
             // Python let the failure raise.
@@ -131,7 +123,7 @@ impl Adapters {
             return change(osc.as_ref());
         }
         // The saved destination never opened: open the new one.
-        let port = port.unwrap_or_else(|| port_of(&self.config.read_json(keys::OSC_PORT)));
+        let port = port.unwrap_or_else(|| self.configured_port(keys::OSC_PORT));
         let osc = (self.open_osc)(ip, port).map_err(OscError::from)?;
         if !self.config.read(keys::OSC_QUERY) {
             osc.set_query_allowed(false)?;
@@ -400,7 +392,7 @@ impl Adapters {
         }
         if self.osc().is_some() { return commit(); }
         let ip = self.config.read(keys::OSC_IP_ADDRESS);
-        let port = port_of(&self.config.read_json(keys::OSC_PORT));
+        let port = self.configured_port(keys::OSC_PORT);
         let Ok(osc) = (self.open_osc)(&ip, port) else { return false };
         let (publish, ready) = std::sync::mpsc::channel::<()>();
         if self.config.read(keys::OSC_QUERY) {
