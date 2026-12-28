@@ -2723,6 +2723,11 @@ impl Core {
         self.voice().map(|voice| voice.bus.status().tts_generation)
     }
 
+    /// Current voice bus generation, or `None` when the voice subsystem is not active.
+    pub(crate) fn voice_bus_generation(&self) -> Option<u64> {
+        self.voice().map(|voice| voice.bus.generation())
+    }
+
     /// Current direct-voice generation, or `None` when the voice subsystem is not active.
     pub(crate) fn direct_voice_generation(&self) -> Option<u64> {
         self.voice().map(|voice| voice.direct.health().generation)
@@ -2775,6 +2780,17 @@ impl Core {
 
     pub(crate) fn stop_voice_audition_command(self: &Arc<Self>) -> Reply {
         with_voice(self, Voice::stop_audition)
+    }
+
+    pub(crate) fn set_voice_settings_command(
+        self: &Arc<Self>,
+        change: Option<VoiceSettingsChange>,
+    ) -> Reply {
+        with_voice(self, |voice| voice.set_settings(self, change))
+    }
+
+    pub(crate) fn voice_audition_state_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.audition.status()))
     }
 
     pub(crate) fn voice_status_reply(self: &Arc<Self>) -> Reply {

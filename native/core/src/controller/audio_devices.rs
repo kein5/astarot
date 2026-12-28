@@ -730,7 +730,7 @@ impl AudioDevices {
         }
     }
 
-    fn set_auto(self: &Arc<Self>, source: Source, on: bool) -> Reply {
+    pub(crate) fn set_auto(self: &Arc<Self>, source: Source, on: bool) -> Reply {
         enum Next {
             CommonRefresh(Arc<DeviceManager>),
             CommonDone,
@@ -825,7 +825,7 @@ impl AudioDevices {
     }
 
     /// `setSelected*Device` (a name, accepted when one row has it).
-    fn set_device_by_name(&self, source: Source, name: Option<crate::protocol::input::controls::DeviceNameInput>) -> Reply {
+    pub(crate) fn set_device_by_name(&self, source: Source, name: Option<crate::protocol::input::controls::DeviceNameInput>) -> Reply {
         let key = device_keys(source).device;
         let _guard = self.lock(source);
         let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
@@ -844,7 +844,7 @@ impl AudioDevices {
     }
 
     /// `setSelected*DeviceId`.
-    fn set_device_by_id(&self, source: Source, id: Option<crate::protocol::input::controls::DeviceIdInput>) -> Reply {
+    pub(crate) fn set_device_by_id(&self, source: Source, id: Option<crate::protocol::input::controls::DeviceIdInput>) -> Reply {
         let key = device_keys(source).id;
         let _guard = self.lock(source);
         let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
@@ -963,7 +963,7 @@ impl AudioDevices {
 
     /// `getVirtualMicStatus`: the cables found and whether TTS already plays into one. Only
     /// reads the list: no device is opened and no choice changes.
-    fn virtual_mic_status(&self) -> Value {
+    pub(crate) fn virtual_mic_status(&self) -> Value {
         let output = self.config.read(keys::VOICE_SETTINGS).output_device;
         let cables = self.platform.cables();
         let mut result = json!({
@@ -985,7 +985,7 @@ impl AudioDevices {
     }
 
     /// `runVirtualMicTest`: the tone into one cable, its level sent as `/run/virtual_mic_level`.
-    fn virtual_mic_test(&self, request: crate::protocol::input::actions::VirtualMicTestRequest) -> Reply {
+    pub(crate) fn virtual_mic_test(&self, request: crate::protocol::input::actions::VirtualMicTestRequest) -> Reply {
         let Some(devices) = self.platform.cables() else { return Reply::conflict(UiErrorCode::VirtualMicUnsupported.as_str()) };
         let Ok(cables) = devices.find_cables() else { return Reply::conflict(UiErrorCode::AudioDevicesUnavailable.as_str()) };
         let Some(pair) = cables.into_iter().find(|c| request.playback.as_deref() == Some(c.playback.as_str())) else {

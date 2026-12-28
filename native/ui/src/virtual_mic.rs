@@ -20,15 +20,17 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::VirtualMicTestRequest;
 use astarot_i18n::keys::{model_downloads, virtual_mic as text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::accesskit::Role;
 use cpui::{FontWeight, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, progress, status_readout};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, Push, RequestSlot};
 
 /// The line the core sends for each block of sound while a test runs.
 const LEVEL_LINE: &str = "/run/virtual_mic_level";
@@ -277,7 +279,7 @@ impl VirtualMic {
         };
         if due && !self.status_read.is_pending() {
             self.asked = Some(now);
-            self.status_read.send(link, &endpoint::get_data("virtual_mic_status"), None);
+            self.status_read.send_command(link, CoreCommand::GetVirtualMicStatus);
         }
         if self.is_checking() {
             // The test's answer and its level lines wake the screen; a frame now and then
@@ -339,7 +341,10 @@ impl VirtualMic {
         // the test's answer is about this one.
         self.chosen = Some(playback.clone());
         self.checked = Some(playback.clone());
-        self.check_request.send(link, &endpoint::run("virtual_mic_test"), Some(&json!({ "playback": playback })));
+        self.check_request.send_command(
+            link,
+            CoreCommand::RunVirtualMicTest(VirtualMicTestRequest { playback: Some(playback) }),
+        );
         true
     }
 
@@ -582,6 +587,7 @@ fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, level: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn cable(playback: &str) -> Value {
         json!({ "playback": playback, "recording": "CABLE Output", "playback_label": playback, "recording_label": "CABLE Output" })

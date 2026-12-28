@@ -24,7 +24,7 @@
 
 mod command;
 
-pub use command::CoreCommand;
+pub use command::{CoreCommand, CoreSwitch};
 
 use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};
 use serde_json::{Value, json};

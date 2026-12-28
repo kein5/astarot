@@ -3983,7 +3983,7 @@ impl Core {
     }
 
     /// `chatMessage`.
-    fn send_message_box(self: &Arc<Self>, request: crate::protocol::input::actions::SendMessageBoxRequest) -> Reply {
+    pub(crate) fn send_message_box(self: &Arc<Self>, request: crate::protocol::input::actions::SendMessageBoxRequest) -> Reply {
         use crate::protocol::input::actions::SendMessageBoxRequest;
         // Resolve the menu number only against the workflow that received it.
         // A request waiting behind Stop all or Apply must not enter the next workflow.

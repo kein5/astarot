@@ -15,7 +15,7 @@ const MAX_SPEAKER_NAMESPACE: usize = 128;
 
 /// `/run/send_message_box`: either a regular typed/phrase message or an avatar menu phrase.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum SendMessageBoxRequest {
+pub enum SendMessageBoxRequest {
     AvatarPhrase {
         slot: Option<usize>,
         epoch: Option<u64>,
@@ -175,7 +175,7 @@ impl FromRequest for VocabularyFetchRequest {
 
 /// `/run/virtual_mic_test`: `{"playback": "<device name>"}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VirtualMicTestRequest {
+pub struct VirtualMicTestRequest {
     pub playback: Option<String>,
 }
 

@@ -22,11 +22,14 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::keys;
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{DirectStart, TranscriptionOff, TranscriptionOn};
+use astarot_core::voice_settings::DirectMode;
 use astarot_i18n::keys::{main_page, realtime as realtime_text, voice_ui};
 use astarot_i18n::{Key, tr};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::io_flow::format_bytes;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::PageId;
@@ -435,7 +438,7 @@ impl FeatureSwitches {
     /// Discard a read started before the previous switch changed the resource budget.
     pub(crate) fn refresh_for_restore(&mut self, link: &CoreLink) -> u64 {
         self.readiness.cancel();
-        self.readiness.send(link, &endpoint::get_data("feature_readiness"), None);
+        self.readiness.send_command(link, CoreCommand::GetFeatureReadiness);
         self.readiness_revision
     }
 
@@ -542,10 +545,10 @@ impl FeatureSwitches {
         if self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
             self.asked = Some(now);
             if !self.readiness.is_pending() {
-                self.readiness.send(link, &endpoint::get_data("feature_readiness"), None);
+                self.readiness.send_command(link, CoreCommand::GetFeatureReadiness);
             }
             if !self.direct_read.is_pending() {
-                self.direct_read.send(link, &endpoint::get_data("direct_voice_state"), None);
+                self.direct_read.send_command(link, CoreCommand::GetDirectVoiceState);
             }
         }
         // The captions' state: every second for Listening, and twice as often while Mic input
@@ -562,10 +565,10 @@ impl FeatureSwitches {
         if self.level_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every) {
             self.level_asked = Some(now);
             if !self.captions_read.is_pending() {
-                self.captions_read.send(link, &endpoint::get_data("realtime_asr_state"), None);
+                self.captions_read.send_command(link, CoreCommand::GetRealtimeAsrState);
             }
             if (mic_runs || self.listening.on) && !self.recorder_read.is_pending() {
-                self.recorder_read.send(link, &endpoint::get_data("recorder_level"), None);
+                self.recorder_read.send_command(link, CoreCommand::GetRecorderLevel);
             }
         }
     }
@@ -615,8 +618,11 @@ impl FeatureSwitches {
             });
             match (source, self.direct.rvc_options()) {
                 (Some(source), Some(options)) => {
-                    let request = json!({ "source": source, "mode": "converted", "options": options });
-                    self.rvc_request.send(link, &endpoint::run("start_direct_voice"), Some(&request));
+                    if let Some(start) = DirectStart::new(&source, DirectMode::Converted, &options) {
+                        self.rvc_request.send_command(link, CoreCommand::StartDirectVoice(start));
+                    } else {
+                        self.refuse_rvc_not_ready();
+                    }
                 }
                 _ => self.refuse_rvc_not_ready(),
             }
@@ -814,20 +820,34 @@ impl FeatureSwitches {
                 realtime.set_tts_enabled(target);
             }
             Feature::Listening | Feature::ChatReading => {
-                let (switch, name) = if feature == Feature::Listening {
-                    (&mut self.listening, "transcription_receive")
-                } else {
-                    (&mut self.chat_reading, "ocr_capture")
-                };
                 let target = view.toggle_target();
+                let (switch, command) = if feature == Feature::Listening {
+                    (
+                        &mut self.listening,
+                        if target {
+                            CoreCommand::EnableTranscriptionReceive(TranscriptionOn::plain())
+                        } else {
+                            CoreCommand::DisableTranscriptionReceive(TranscriptionOff::default())
+                        },
+                    )
+                } else {
+                    (
+                        &mut self.chat_reading,
+                        if target {
+                            CoreCommand::EnableOcrCapture
+                        } else {
+                            CoreCommand::DisableOcrCapture
+                        },
+                    )
+                };
                 switch.asked = Some(target);
-                switch.slot.send(link, &endpoint::set_enabled(name, target), None);
+                switch.slot.send_command(link, command);
             }
             Feature::Rvc => {
                 if view.on || view.pending {
                     self.rvc_sources.cancel();
                     self.rvc_stopping = true;
-                    self.rvc_request.send(link, &endpoint::run("stop_direct_voice"), None);
+                    self.rvc_request.send_command(link, CoreCommand::StopDirectVoice);
                     self.take_rvc_answers(link);
                 } else if self.direct.busy() {
                     // The input is busy with another direct voice.
@@ -837,7 +857,7 @@ impl FeatureSwitches {
                     self.refuse_rvc_not_ready();
                     return false;
                 } else {
-                    self.rvc_sources.send(link, &endpoint::get_data("direct_voice_sources"), None);
+                    self.rvc_sources.send_command(link, CoreCommand::GetDirectVoiceSources);
                 }
             }
         }
