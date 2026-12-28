@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::dispatch::{Dispatcher, IMMEDIATE_ENDPOINTS, Output, Routes, canonical_lock_key};
+use astarot_core::dispatch::{
+    CommandHooks, CoreCommand, Dispatcher, IMMEDIATE_ENDPOINTS, LockKey, Output, Routes, canonical_lock_key,
+};
+use astarot_core::protocol::input::{RealtimeGeneration, TranscriptionOff, TranscriptionOn};
 use astarot_core::protocol::{
     Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, request_line_with_id, response_line_for,
 };
@@ -595,5 +598,183 @@ fn a_failing_handler_answers_500_and_the_next_request_still_runs() {
     let lines = lines.wait(2);
     assert!(lines.iter().any(|l| l.0 == 500 && l.2 == json!("Internal error")));
     assert!(lines.iter().any(|l| l.0 == 200));
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+#[test]
+fn typed_commands_share_lock_keys_with_legacy_wire_requests() {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let mut routes = Routes::new();
+    {
+        let order = Arc::clone(&order);
+        routes.add("/set/disable/translation", false, move |_| {
+            order.lock().unwrap().push("wire_disable");
+            std::thread::sleep(Duration::from_millis(60));
+            Reply::ok(json!(false))
+        });
+    }
+    let cmd_order = Arc::clone(&order);
+    let hooks = CommandHooks {
+        handle: Arc::new(move |cmd| match cmd {
+            CoreCommand::EnableTranslation => {
+                cmd_order.lock().unwrap().push("typed_enable");
+                std::thread::sleep(Duration::from_millis(60));
+                Reply::ok(json!(true))
+            }
+            CoreCommand::GetVoiceStatus => Reply::ok(json!({ "ok": true })),
+            other => Reply::status(404, format!("unexpected {other:?}")),
+        }),
+        stamp: None,
+        publish: None,
+    };
+    let lines = Arc::new(Lines::default());
+    let dispatcher = Dispatcher::with_commands(routes, lines.clone(), None, Some(hooks));
+    dispatcher.open();
+    dispatcher.start(3);
+
+    dispatcher.receive_command(CoreCommand::EnableTranslation, ReplyTo::default());
+    dispatcher.receive_line(&request_line("/set/disable/translation", None));
+    dispatcher.receive_command(CoreCommand::EnableTranslation, ReplyTo::default());
+    dispatcher.receive_command(CoreCommand::GetVoiceStatus, ReplyTo::default());
+
+    let answered = lines.wait(4);
+    assert_eq!(
+        *order.lock().unwrap(),
+        vec!["typed_enable", "wire_disable", "typed_enable"],
+        "typed commands and legacy wire requests serialize in FIFO order under one LockKey"
+    );
+    assert_eq!(
+        answered[0].1.as_deref(),
+        Some("/get/data/voice_status"),
+        "an independent typed command runs beside a busy lock"
+    );
+    assert_eq!(LockKey::for_endpoint("/set/disable/translation"), CoreCommand::EnableTranslation.lock_key());
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+#[test]
+fn typed_wait_command_waits_for_startup_and_runs_when_open() {
+    let hooks = CommandHooks {
+        handle: Arc::new(|cmd| match cmd {
+            CoreCommand::EnableTranslation => Reply::ok(json!(true)),
+            CoreCommand::GetVoiceStatus => Reply::ok(json!({ "ready": false })),
+            _ => Reply::status(404, "Invalid endpoint"),
+        }),
+        stamp: None,
+        publish: None,
+    };
+    let lines = Arc::new(Lines::default());
+    let dispatcher = Dispatcher::with_commands(Routes::new(), lines.clone(), None, Some(hooks));
+    dispatcher.start(3);
+
+    dispatcher.receive_command(CoreCommand::EnableTranslation, ReplyTo::default());
+    dispatcher.receive_command(CoreCommand::GetVoiceStatus, ReplyTo::default());
+    let first = lines.wait(1);
+    assert_eq!(first[0].1.as_deref(), Some("/get/data/voice_status"));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(lines.0.lock().unwrap().len(), 1, "WAIT command stays queued before startup ends");
+
+    dispatcher.open();
+    let all = lines.wait(2);
+    assert_eq!((all[1].0, all[1].1.as_deref(), all[1].2.clone()), (200, Some("/set/enable/translation"), json!(true)));
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+// CT-20 (docs/spec/contracts.md): a typed stop command is answered while other work holds every worker.
+#[test]
+fn typed_immediate_stop_skips_busy_queue() {
+    let mut routes = Routes::new();
+    for name in ["/run/a", "/run/b", "/run/c", "/run/d"] {
+        routes.add(name, false, |_| {
+            std::thread::sleep(Duration::from_millis(1200));
+            Reply::ok(json!(true))
+        });
+    }
+    let hooks = CommandHooks {
+        handle: Arc::new(|cmd| match cmd {
+            CoreCommand::StopVoice => Reply::ok(json!("stopped")),
+            _ => Reply::status(404, "Invalid endpoint"),
+        }),
+        stamp: None,
+        publish: None,
+    };
+    let lines = Arc::new(Lines::default());
+    let dispatcher = Dispatcher::with_commands(routes, lines.clone(), None, Some(hooks));
+    dispatcher.start(3);
+
+    for name in ["/run/a", "/run/b", "/run/c", "/run/d"] {
+        dispatcher.receive_line(&request_line(name, None));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    let start = Instant::now();
+    dispatcher.receive_command(CoreCommand::StopVoice, ReplyTo { origin: None, request_id: Some("stop-typed".into()) });
+    let answered = lines.wait(1);
+    assert_eq!((answered[0].0, answered[0].1.as_deref(), answered[0].2.clone()), (200, Some("/run/stop_voice"), json!("stopped")));
+    assert!(answered[0].3 - start < Duration::from_millis(250), "immediate command answered without waiting for workers");
+    dispatcher.stop(Duration::from_secs(3));
+}
+
+#[test]
+fn typed_command_stamps_publishes_echoes_request_id_and_handles_origin_and_panic() {
+    let hooks = CommandHooks {
+        handle: Arc::new(|cmd| match cmd {
+            CoreCommand::EnableTranscriptionSend(on) => {
+                assert_eq!(on.generation, RealtimeGeneration::At(42));
+                assert_eq!(on.mute_sync_losses, Some(7));
+                Reply::ok(json!(true))
+            }
+            CoreCommand::DisableTranscriptionSend(_) => panic!("typed panic on purpose"),
+            CoreCommand::GetVoiceRoute => Reply::ok(json!({ "phase": "open" })),
+            _ => Reply::status(404, "Invalid endpoint"),
+        }),
+        stamp: Some(Arc::new(|cmd| {
+            if let CoreCommand::EnableTranscriptionSend(on) = cmd {
+                on.generation = RealtimeGeneration::At(42);
+                on.mute_sync_losses = Some(7);
+            }
+        })),
+        publish: Some(Arc::new(|cmd, status, result, send| {
+            if status == 200 && matches!(cmd, CoreCommand::EnableTranscriptionSend(on) if on.settings_resume) {
+                send(&json!("published_under_lock"));
+            } else {
+                send(result);
+            }
+        })),
+    };
+    let ids = Arc::new(RequestIds::default());
+    let dispatcher = Dispatcher::with_commands(Routes::new(), ids.clone(), None, Some(hooks));
+    dispatcher.open();
+    dispatcher.start(2);
+
+    dispatcher.receive_command(
+        CoreCommand::EnableTranscriptionSend(TranscriptionOn::settings_resume()),
+        ReplyTo { origin: Some(json!("settings")), request_id: Some("req-stamp".into()) },
+    );
+    dispatcher.receive_command(
+        CoreCommand::GetVoiceRoute,
+        ReplyTo { origin: Some(json!("elsewhere")), request_id: Some("req-refused".into()) },
+    );
+    dispatcher.receive_command(
+        CoreCommand::DisableTranscriptionSend(TranscriptionOff::default()),
+        ReplyTo { origin: None, request_id: Some("req-panic".into()) },
+    );
+    dispatcher.receive_command(
+        CoreCommand::GetVoiceRoute,
+        ReplyTo { origin: None, request_id: Some("req-after-panic".into()) },
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ids.0.lock().unwrap().len() < 4 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut answers = ids.0.lock().unwrap().clone();
+    answers.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    let to = |id: &str, origin: Option<&str>| ReplyTo { origin: origin.map(|o| json!(o)), request_id: Some(id.into()) };
+    assert_eq!(answers, vec![
+        (200, Some("/get/data/voice_route".to_string()), to("req-after-panic", None)),
+        (200, Some("/set/enable/transcription_send".to_string()), to("req-stamp", Some("settings"))),
+        (403, Some("/get/data/voice_route".to_string()), to("req-refused", Some("elsewhere"))),
+        (500, Some("/set/disable/transcription_send".to_string()), to("req-panic", None)),
+    ]);
     dispatcher.stop(Duration::from_secs(1));
 }

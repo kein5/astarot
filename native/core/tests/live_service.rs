@@ -736,3 +736,53 @@ fn live_mutate_graph_shares_schema3_engine_and_rejects_consent_forgery() {
         Err(PlanError::ConsentRequired(_))
     ));
 }
+
+#[test]
+fn dispatcher_feature_starter_uses_typed_commands_and_respects_wait_gate() {
+    use astarot_core::controller::live::DispatcherFeatureStarter;
+    use astarot_core::dispatch::{CommandHooks, CoreCommand, Dispatcher, Output, Routes};
+    use astarot_core::protocol::Reply;
+
+    struct NullOut;
+    impl Output for NullOut {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    let (_ui, svc, _voice) = start_live(Some(json!({
+        "LIVE_CLI_ENABLED": true,
+        "LIVE_CLI_ALLOW_START_TRANSLATION": true,
+    })));
+    let core = svc.core();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen_handle = Arc::clone(&seen);
+    let core_handle = Arc::clone(core);
+    let hooks = CommandHooks {
+        handle: Arc::new(move |cmd| {
+            seen_handle.lock().unwrap().push(cmd.endpoint().to_owned());
+            match cmd {
+                CoreCommand::EnableTranslation => {
+                    let _ = core_handle.config().write(keys::ENABLE_TRANSLATION, true);
+                    Reply::ok(json!(true))
+                }
+                _ => core_handle.execute_command(cmd),
+            }
+        }),
+        stamp: None,
+        publish: None,
+    };
+    let dispatcher = Dispatcher::with_commands(Routes::new(), Arc::new(NullOut), None, Some(hooks));
+    let starter = DispatcherFeatureStarter::new(Arc::downgrade(&dispatcher));
+
+    // Before startup finishes, WAIT commands return 423 -> PlanError::WorkflowBusy without running.
+    let before_open = starter.start(core, LiveFeature::Translation).unwrap_err();
+    assert!(matches!(before_open, PlanError::WorkflowBusy(_)), "{before_open:?}");
+    assert!(seen.lock().unwrap().is_empty());
+
+    // After startup finishes, the typed CoreCommand runs without relying on legacy Routes.
+    dispatcher.open();
+    let started = starter.start(core, LiveFeature::Translation).unwrap();
+    assert_eq!(started, json!(true));
+    assert_eq!(*seen.lock().unwrap(), vec!["/set/enable/translation"]);
+}

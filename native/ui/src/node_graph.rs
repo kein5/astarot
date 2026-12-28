@@ -2742,6 +2742,45 @@ impl NodeGraphViewState {
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
             }
+            InspectorAction::ApplyDelayPreset {
+                caption_node_id,
+                caption_delay_ms,
+                audio_delay_ms,
+                ensure_audio_delay_node,
+            } => {
+                use astarot_core::controller::messages::plan::free_graph::{AUDIO_DELAY_KIND, CAPTION_DELAY_KIND};
+                use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+                let mut candidate = self.current_project(projects);
+                let mut changed = false;
+                let mut anchor_xy = [400, 260];
+                if let Some(cap) = candidate
+                    .graph
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.id == caption_node_id && n.kind == CAPTION_DELAY_KIND)
+                {
+                    anchor_xy = cap.xy;
+                    changed |= cap.set_own(&NodeValue::CaptionDelayMs(caption_delay_ms));
+                }
+                let mut has_audio_delay = false;
+                for audio in candidate.graph.nodes.iter_mut().filter(|n| n.kind == AUDIO_DELAY_KIND) {
+                    has_audio_delay = true;
+                    changed |= audio.set_own(&NodeValue::AudioDelayMs(audio_delay_ms));
+                }
+                if !has_audio_delay && ensure_audio_delay_node && audio_delay_ms > 0 {
+                    let place = [anchor_xy[0], anchor_xy[1] + 150];
+                    if let Ok(new_id) = candidate.graph.add_node(AUDIO_DELAY_KIND, place) {
+                        if let Some(audio) = candidate.graph.nodes.iter_mut().find(|n| n.id == new_id) {
+                            audio.set_own(&NodeValue::AudioDelayMs(audio_delay_ms));
+                        }
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.commit_candidate_edit(candidate, projects);
+                }
+            }
         }
     }
 
@@ -5155,5 +5194,71 @@ pub(crate) mod tests {
         host.projects.last_stop = Some((4, true));
         let _ = ctx.frame(&mut target, &mut host);
         assert!(host.view.pre_stop_snapshot().unwrap().active_node_ids.iter().any(|id| id == "in.ocr"));
+    }
+
+    #[test]
+    fn delay_pairing_preset_updates_caption_and_adds_unwired_audio_delay_with_undo() {
+        use astarot_core::controller::messages::plan::free_graph::{AUDIO_DELAY_KIND, CAPTION_DELAY_KIND};
+
+        let mut projects = sample_projects();
+        let cap_id = projects.default.graph.add_node(CAPTION_DELAY_KIND, [300, 220]).unwrap();
+        let edges_before = projects.default.graph.edges.clone();
+
+        let mut view = NodeGraphView::new();
+        view.duplicate_open(&projects);
+
+        // Apply captions-first preset (+300 ms audio): sets caption delay to 0 and adds an unwired audio_delay node.
+        view.apply_inspector_action(
+            InspectorAction::ApplyDelayPreset {
+                caption_node_id: cap_id.clone(),
+                caption_delay_ms: 0,
+                audio_delay_ms: 300,
+                ensure_audio_delay_node: true,
+            },
+            &projects,
+            &mut Vec::new(),
+        );
+        let draft = view.session.as_ref().expect("draft created");
+        assert_eq!(
+            draft.project.graph.nodes.iter().find(|n| n.id == cap_id).unwrap().caption_delay_ms(),
+            0
+        );
+        let audio_nodes: Vec<_> = draft.project.graph.nodes.iter().filter(|n| n.kind == AUDIO_DELAY_KIND).collect();
+        assert_eq!(audio_nodes.len(), 1);
+        assert_eq!(audio_nodes[0].audio_delay_ms(), 300);
+        // Never auto-wire audio routes on preset apply.
+        assert_eq!(draft.project.graph.edges, edges_before);
+
+        // Applying a caption-only preset (500 ms / 0 ms) updates both existing nodes without duplicating audio_delay.
+        view.apply_inspector_action(
+            InspectorAction::ApplyDelayPreset {
+                caption_node_id: cap_id.clone(),
+                caption_delay_ms: 500,
+                audio_delay_ms: 0,
+                ensure_audio_delay_node: false,
+            },
+            &projects,
+            &mut Vec::new(),
+        );
+        let draft = view.session.as_ref().expect("draft");
+        assert_eq!(
+            draft.project.graph.nodes.iter().find(|n| n.id == cap_id).unwrap().caption_delay_ms(),
+            500
+        );
+        let audio_nodes: Vec<_> = draft.project.graph.nodes.iter().filter(|n| n.kind == AUDIO_DELAY_KIND).collect();
+        assert_eq!(audio_nodes.len(), 1);
+        assert_eq!(audio_nodes[0].audio_delay_ms(), 0);
+
+        // Undo restores the previous preset cleanly.
+        let draft = view.session.as_mut().expect("draft");
+        assert!(draft.undo());
+        assert_eq!(
+            draft.project.graph.nodes.iter().find(|n| n.id == cap_id).unwrap().caption_delay_ms(),
+            0
+        );
+        assert_eq!(
+            draft.project.graph.nodes.iter().find(|n| n.kind == AUDIO_DELAY_KIND).unwrap().audio_delay_ms(),
+            300
+        );
     }
 }

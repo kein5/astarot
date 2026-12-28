@@ -3181,6 +3181,61 @@ fn text_shaping_chain_replaces_formats_splits_and_triggers_phrase_source() {
 }
 
 #[test]
+fn text_replace_regex_mode_transforms_chatbox_messages_end_to_end() {
+    use astarot_core::controller::messages::plan::free_graph::TEXT_REPLACE_KIND;
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+
+    let mut project = core.default_project().duplicate("Regex replace".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+
+    let rep_id = project.graph.add_node(TEXT_REPLACE_KIND, [300, 120]).unwrap();
+    {
+        let rep = project.graph.nodes.iter_mut().find(|n| n.id == rep_id).unwrap();
+        assert!(rep.set_own(&NodeValue::TextUseRegex(true)));
+        assert!(rep.set_own(&NodeValue::TextFind(r"(\w+)#(\d+)".into())));
+        assert!(rep.set_own(&NodeValue::TextReplace("$2-$1".into())));
+    }
+    project.graph.connect_ports("in.chat", "text", &rep_id, "text").unwrap();
+    project.graph.connect_ports(&rep_id, "text", &chatbox_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    let _ = run.chat("rx1", "tag#42 ready");
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("42-tag ready"));
+
+    run.ui.stop();
+}
+
+#[test]
 fn flow_control_nodes_route_sleep_gate_counter_and_switch_end_to_end() {
     use astarot_core::controller::messages::plan::free_graph::{
         COUNTER_KIND, LANGUAGE_DETECT_KIND, SLEEP_KIND, SWITCH_KIND, TOGGLE_GATE_KIND,
@@ -3407,6 +3462,100 @@ fn triggers_caption_delay_audio_utilities_and_explicit_screen_region_enforce_saf
     let _ = core.revoke_delivery();
     // Wait briefly beyond interval to ensure no stray tick fires after Stop all.
     assert!(overlay_rx.recv_timeout(Duration::from_millis(150)).is_err());
+
+    run.ui.stop();
+}
+
+#[test]
+fn live_audio_mixer_bus_syncs_with_active_workflow_resamples_and_resets_on_stop_all() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        AUDIO_DELAY_KIND, AUDIO_GAIN_KIND, AUDIO_MIXER_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    use astarot_core::controller::voice::mixer_bus::{i16_le_to_mono_f32, mono_f32_to_i16_le};
+
+    let run = start(json!({}), None);
+    let core = run.ui.backend.core();
+
+    // Default workflow has no audio utility nodes -> live mixer bus stays inactive.
+    assert!(core.live_audio_bus_plan("core.output").is_none());
+    let sample_pcm = mono_f32_to_i16_le(&vec![0.25_f32; 160], 1);
+    assert!(!core.push_live_mixer_audio("mic", 16_000, 1, &sample_pcm));
+
+    // Build workflow: mic -> gain(+6 dB) -> mixer -> output, tts -> delay(1 ms) -> mixer -> output.
+    let mut project = core.default_project().duplicate("Live Mixer".into());
+    let out_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.output")
+        .unwrap()
+        .id
+        .clone();
+    let tts_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind.starts_with("core.tts"))
+        .unwrap()
+        .id
+        .clone();
+    project.graph.set_node_enabled(&out_id, true).unwrap();
+    project.graph.set_node_enabled(&tts_id, true).unwrap();
+    project.graph.set_node_enabled("in.mic", true).unwrap();
+    project.graph.edges.retain(|e| e.to[0] != out_id);
+
+    let gain_id = project.graph.add_node(AUDIO_GAIN_KIND, [240, 520]).unwrap();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == gain_id)
+        .unwrap()
+        .set_own(&NodeValue::AudioGainDb(6));
+    let delay_id = project.graph.add_node(AUDIO_DELAY_KIND, [240, 620]).unwrap();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == delay_id)
+        .unwrap()
+        .set_own(&NodeValue::AudioDelayMs(1));
+    let mixer_id = project.graph.add_node(AUDIO_MIXER_KIND, [460, 560]).unwrap();
+
+    project.graph.connect_ports("in.mic", "audio", &gain_id, "audio").unwrap();
+    project.graph.connect_ports(&gain_id, "audio", &mixer_id, "audio").unwrap();
+    project.graph.connect_ports(&tts_id, "audio", &delay_id, "audio").unwrap();
+    project.graph.connect_ports(&delay_id, "audio", &mixer_id, "audio").unwrap();
+    project.graph.connect_ports(&mixer_id, "audio", &out_id, "audio").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    let plan = core.live_audio_bus_plan("core.output").unwrap();
+    assert!(plan.has_mixer);
+    assert!(plan.allows_channel("mic"));
+    assert!(plan.allows_channel("speech"));
+    assert!(!plan.allows_channel("speaker"));
+
+    // Push 16 kHz mic + 24 kHz speech, drain mixed 48 kHz PCM.
+    let mic_pcm = mono_f32_to_i16_le(&vec![0.3_f32; 160], 1);
+    let speech_pcm = mono_f32_to_i16_le(&vec![0.25_f32; 240], 1);
+    assert!(core.push_live_mixer_audio("mic", 16_000, 1, &mic_pcm));
+    assert!(core.push_live_mixer_audio("speech", 24_000, 1, &speech_pcm));
+    assert!(!core.push_live_mixer_audio("speaker", 48_000, 1, &mic_pcm));
+
+    let mixed_bytes = core.drain_live_mixer_pcm(480);
+    let mixed = i16_le_to_mono_f32(&mixed_bytes, 1);
+    assert_eq!(mixed.len(), 480);
+    // After the 1 ms (48-sample) speech delay, both mic (+6 dB ~0.6) and speech (0.25) sum to ~0.85.
+    assert!(mixed[100] > 0.75 && mixed[100] <= 1.0, "mixed[100]={}", mixed[100]);
+
+    // Stop all (`revoke_delivery`) immediately flushes queued mixer buffers.
+    assert!(core.push_live_mixer_audio("mic", 16_000, 1, &mic_pcm));
+    core.revoke_delivery();
+    assert!(core.drain_live_mixer_pcm(480).is_empty());
 
     run.ui.stop();
 }

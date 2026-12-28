@@ -110,17 +110,15 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
 use astarot_core::ui_snapshot::{Changed, Slices, UiChange, UiLine, UiSnapshot};
 use astarot_core::{Backend, Options, Sink};
 use cpui::Waker;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// What the ids of [`CoreLink::request`] start with. `RealtimeController` names its own requests
 /// `cpui-stop-…` and `cpui-overlay-desktop-…`; the link takes neither for one of its own.
 pub const REQUEST_ID_PREFIX: &str = "cpui-req-";
-
-/// How an answer line repeats one of the link's ids. Only a line that holds it is parsed.
-const REPLY_MARKER: &str = "\"request_id\":\"cpui-req-";
 
 /// The lines of the level meters, sent for every block of sound while a meter runs.
 const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker_volume"];
@@ -424,23 +422,21 @@ impl State {
         match line.endpoint.as_deref() {
             Some("/set/disable/transcription_receive") if line.status == 200 => self.partial_speakers.clear(),
             Some("/set/enable/transcription_receive") if line.status == 400 => {
-                let Ok(reply) = serde_json::from_str::<Value>(&line.text) else { return false };
-                if reply["result"]["error_code"] != "TRANSCRIPTION_RECEIVE_NOT_READY" {
+                if line.result["error_code"] != "TRANSCRIPTION_RECEIVE_NOT_READY" {
                     return false;
                 }
                 self.partial_speakers.clear();
             }
             Some("/run/stop_realtime_asr" | "/run/start_realtime_asr" | "/get/data/realtime_asr_state") if line.status == 200 => {
-                let Ok(reply) = serde_json::from_str::<Value>(&line.text) else { return false };
-                let speaker = &reply["result"]["speaker"];
+                let speaker = &line.result["speaker"];
                 let Some(state) = speaker["state"].as_str() else { return false };
                 // The core announces a replacement before its first caption. Remember
                 // it even while quiet. A poll may have sampled the old namespace and
                 // still needs to answer its caller, but cannot retire the new caption.
-                if line.endpoint.as_deref() == Some("/get/data/realtime_asr_state") && reply["request_id"].is_null() {
+                if line.endpoint.as_deref() == Some("/get/data/realtime_asr_state") && line.request_id.is_none() {
                     self.asr_request_floor = self.next_request;
                 }
-                let older_request = reply["request_id"].as_str().and_then(RequestId::parse)
+                let older_request = line.request_id.as_deref().and_then(RequestId::parse)
                     .is_some_and(|id| id.0 < self.asr_request_floor);
                 let current = speaker["generation"].as_u64();
                 self.partial_speakers.retain(|(generation, namespace, _)| {
@@ -469,13 +465,12 @@ impl State {
         if !told || METER_ENDPOINTS.contains(&endpoint) {
             return false;
         }
-        let result = match serde_json::from_str::<Value>(&line.text) {
-            // A line that names a request is the answer to it, whoever chose its id, and so no
-            // line the core sent by itself.
-            Ok(Value::Object(object)) if object.get("request_id").is_some_and(|id| !id.is_null()) => return false,
-            Ok(Value::Object(mut object)) => object.remove("result").unwrap_or(Value::Null),
-            _ => Value::Null,
-        };
+        // A line that names a request is the answer to it, whoever chose its id, and so no
+        // line the core sent by itself.
+        if line.request_id.is_some() {
+            return false;
+        }
+        let result = line.result.clone();
         if line.status == 200 && endpoint == "/run/talk_ai_proxy_transcript" {
             // Keep a change counter, never 256 copies of private text. A view reads
             // the current record even after missing notifications or clearing it.
@@ -523,33 +518,26 @@ impl State {
     /// Keeps `line` as the newest of its kind ([`NEWEST_ONLY`]), unless it answers a request.
     /// Answers whether it did.
     fn keep_newest(&mut self, name: &'static str, line: &UiLine) -> bool {
-        let result = match serde_json::from_str::<Value>(&line.text) {
-            Ok(Value::Object(object)) if object.get("request_id").is_some_and(|id| !id.is_null()) => return false,
-            Ok(Value::Object(mut object)) => object.remove("result").unwrap_or(Value::Null),
-            _ => return false,
-        };
+        if line.request_id.is_some() {
+            return false;
+        }
         self.newest_seq += 1;
-        self.latest.insert(name, Push { seq: self.newest_seq, endpoint: name.to_owned(), status: line.status, result });
+        self.latest.insert(name, Push { seq: self.newest_seq, endpoint: name.to_owned(), status: line.status, result: line.result.clone() });
         true
     }
 
     /// Keeps `line` when it answers a pending request. Answers whether it did.
     fn answer(&mut self, line: &UiLine, generation: u64) -> bool {
-        if self.pending.is_empty() || !line.text.contains(REPLY_MARKER) {
+        if self.pending.is_empty() {
             return false;
         }
-        let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&line.text) else {
+        let Some(id) = line.request_id.as_deref().and_then(RequestId::parse) else {
             return false;
         };
-        let id = object
-            .get("request_id")
-            .and_then(Value::as_str)
-            .and_then(RequestId::parse);
-        let Some(id) = id else { return false };
         let Some(endpoint) = self.pending.remove(&id) else {
             return false;
         };
-        let result = object.remove("result").unwrap_or(Value::Null);
+        let result = line.result.clone();
         let outcome = if line.status == 200 {
             Ok(result)
         } else {
@@ -791,20 +779,6 @@ impl Shared {
     }
 }
 
-/// One request line that names itself, as the UI writes it (`docs/spec/ipc-protocol.md`).
-fn request_line_with_id(endpoint: &str, data: Option<&Value>, request_id: &str) -> String {
-    let mut object = Map::new();
-    object.insert("endpoint".into(), Value::String(endpoint.to_string()));
-    if let Some(data) = data {
-        object.insert(
-            "data".into(),
-            Value::String(astarot_core::protocol::encode_data(data)),
-        );
-    }
-    object.insert("request_id".into(), Value::String(request_id.to_string()));
-    Value::Object(object).to_string()
-}
-
 /// How far the first [`CoreLink::shutdown`] has come.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum StopPhase {
@@ -1002,8 +976,7 @@ impl CoreLink {
     /// [`CoreLink::send`], with the caller's own name for the request, which the answer repeats.
     /// A name that starts with [`REQUEST_ID_PREFIX`] is the link's to give.
     pub fn send_with_id(&self, endpoint: &str, data: Option<&Value>, request_id: &str) {
-        self.backend
-            .write_line(&request_line_with_id(endpoint, data, request_id));
+        self.backend.send_request_with_id(endpoint, data, request_id);
     }
 
     /// Sends a request and keeps its answer for [`CoreLink::take_reply`]. Take the answer or
@@ -1013,8 +986,30 @@ impl CoreLink {
         let (id, send) = self.shared.begin(endpoint);
         if send {
             // With no lock held: an endpoint that answers at once does so inside this call.
-            self.backend
-                .write_line(&request_line_with_id(endpoint, data, &id.wire()));
+            self.backend.send_request_with_id(endpoint, data, &id.wire());
+        } else {
+            self.shared.wake();
+        }
+        id
+    }
+
+    /// Sends a typed [`CoreCommand`] whose answer the caller does not wait for here.
+    pub fn send_command(&self, command: CoreCommand) {
+        self.backend.send_command(command);
+    }
+
+    /// [`CoreLink::send_command`], with the caller's own name for the request, which the answer
+    /// repeats. A name that starts with [`REQUEST_ID_PREFIX`] is the link's to give.
+    pub fn send_command_with_id(&self, command: CoreCommand, request_id: &str) {
+        self.backend.send_command_with_id(command, request_id);
+    }
+
+    /// Sends a typed [`CoreCommand`] and keeps its answer for [`CoreLink::take_reply`].
+    pub fn request_command(&self, command: CoreCommand) -> RequestId {
+        let (id, send) = self.shared.begin(command.endpoint());
+        if send {
+            // With no lock held: an immediate command answers inside this call.
+            self.backend.send_command_with_id(command, &id.wire());
         } else {
             self.shared.wake();
         }
@@ -1194,6 +1189,15 @@ impl RequestSlot {
         id
     }
 
+    /// Sends a typed [`CoreCommand`] and gives up the request sent before, answered or not, on
+    /// the link it went to.
+    pub fn send_command(&mut self, link: &CoreLink, command: CoreCommand) -> RequestId {
+        self.cancel();
+        let id = link.request_command(command);
+        self.latest = Some((Arc::downgrade(&link.shared), id));
+        id
+    }
+
     /// The answer to the latest request, once.
     ///
     /// Asked with a link other than the one the request was sent to, the slot gives the request
@@ -1284,13 +1288,15 @@ mod tests {
     pub(super) fn line(status: u16, endpoint: &str, result: Value, request_id: Option<String>) -> UiLine {
         let to = ReplyTo {
             origin: None,
-            request_id,
+            request_id: request_id.clone(),
         };
         UiLine {
             text: response_line_for(status, Some(endpoint), &result, &to),
             status,
             endpoint: Some(endpoint.to_owned()),
             origin: None,
+            request_id,
+            result,
         }
     }
 
@@ -1516,37 +1522,16 @@ mod tests {
     }
 
     #[test]
-    fn the_marker_is_how_the_core_repeats_an_id() {
+    fn request_ids_round_trip_and_match_structured_ui_lines() {
         let id = RequestId(7);
         assert_eq!(id.wire(), "cpui-req-7");
         assert_eq!(id.to_string(), id.wire());
         assert_eq!(RequestId::parse(&id.wire()), Some(id));
         assert_eq!(RequestId::parse("cpui-stop-7"), None);
         assert_eq!(RequestId::parse("cpui-req-x"), None);
-        assert_eq!(
-            REPLY_MARKER,
-            format!("\"request_id\":\"{REQUEST_ID_PREFIX}")
-        );
         let answer = line(200, "/get/data/ui_language", json!("en"), Some(id.wire()));
-        assert!(answer.text.contains(REPLY_MARKER), "{}", answer.text);
-    }
-
-    #[test]
-    fn a_request_line_names_itself_and_carries_its_value_as_the_ui_writes_it() {
-        let written = request_line_with_id("/set/data/ui_scaling", Some(&json!(120)), "cpui-req-3");
-        let astarot_core::protocol::Incoming::Request(request) =
-            astarot_core::protocol::parse_line(&written)
-        else {
-            panic!("not a request: {written}");
-        };
-        assert_eq!(request.endpoint.as_deref(), Some("/set/data/ui_scaling"));
-        assert_eq!(request.data, json!(120));
-        assert_eq!(request.reply_to.request_id.as_deref(), Some("cpui-req-3"));
-        let bare = request_line_with_id("/run/stop_voice", None, "cpui-stop-1");
-        assert_eq!(
-            serde_json::from_str::<Value>(&bare).unwrap(),
-            json!({ "endpoint": "/run/stop_voice", "request_id": "cpui-stop-1" })
-        );
+        assert_eq!(answer.request_id.as_deref(), Some("cpui-req-7"));
+        assert_eq!(answer.result, json!("en"));
     }
 
     #[test]

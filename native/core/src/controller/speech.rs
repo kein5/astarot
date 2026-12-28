@@ -560,7 +560,7 @@ fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
 }
 
 /// A stop, read at the boundary as [`start`] is.
-fn stop(core: &Core, stop: Option<SpeechServerStop>) -> Reply {
+pub(crate) fn stop(core: &Core, stop: Option<SpeechServerStop>) -> Reply {
     let Some(SpeechServerStop(profile)) = stop else {
         return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
