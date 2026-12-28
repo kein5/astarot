@@ -962,54 +962,9 @@ fn evaluate_switch(node: &GraphNode, text: &str, ctx: &UtilityContext) -> bool {
     }
 }
 
-/// Offline script-based language detector for routing and templates (no external dependencies).
+/// Offline script + statistical language detector for routing and templates (no external deps).
 pub(crate) fn detect_language(text: &str) -> Option<&'static str> {
-    let mut kana = 0usize;
-    let mut han = 0usize;
-    let mut hangul = 0usize;
-    let mut cyrillic = 0usize;
-    let mut arabic = 0usize;
-    let mut greek = 0usize;
-    let mut thai = 0usize;
-    let mut latin = 0usize;
-    for ch in text.chars() {
-        match ch as u32 {
-            0x3040..=0x309F | 0x30A0..=0x30FF | 0xFF66..=0xFF9F => kana += 1,
-            0x4E00..=0x9FFF | 0x3400..=0x4DBF => han += 1,
-            0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => hangul += 1,
-            0x0400..=0x04FF => cyrillic += 1,
-            0x0600..=0x06FF => arabic += 1,
-            0x0370..=0x03FF => greek += 1,
-            0x0E00..=0x0E7F => thai += 1,
-            _ if ch.is_ascii_alphabetic() => latin += 1,
-            _ => {}
-        }
-    }
-    if kana > 0 {
-        return Some("Japanese");
-    }
-    if hangul > 0 {
-        return Some("Korean");
-    }
-    if han > 0 {
-        return Some("Chinese");
-    }
-    if cyrillic > 0 {
-        return Some("Russian");
-    }
-    if arabic > 0 {
-        return Some("Arabic");
-    }
-    if greek > 0 {
-        return Some("Greek");
-    }
-    if thai > 0 {
-        return Some("Thai");
-    }
-    if latin > 0 {
-        return Some("English");
-    }
-    None
+    super::lang_detect::detect_language(text)
 }
 
 fn pick_random_index(len: usize) -> usize {

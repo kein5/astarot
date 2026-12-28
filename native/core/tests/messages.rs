@@ -3324,6 +3324,78 @@ fn flow_control_nodes_route_sleep_gate_counter_and_switch_end_to_end() {
 }
 
 #[test]
+fn language_detect_subdivides_latin_languages_for_switch_and_template_end_to_end() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        LANGUAGE_DETECT_KIND, SWITCH_KIND, TEXT_TEMPLATE_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+
+    let mut project = core.default_project().duplicate("Latin lang stats".into());
+    let chatbox_id = project
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.kind == "core.chatbox")
+        .unwrap()
+        .id
+        .clone();
+    project
+        .graph
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == chatbox_id)
+        .unwrap()
+        .confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+
+    let ld_id = project.graph.add_node(LANGUAGE_DETECT_KIND, [260, 120]).unwrap();
+    let sw_id = project.graph.add_node(SWITCH_KIND, [440, 120]).unwrap();
+    let tpl_id = project.graph.add_node(TEXT_TEMPLATE_KIND, [620, 120]).unwrap();
+    {
+        let sw = project.graph.nodes.iter_mut().find(|n| n.id == sw_id).unwrap();
+        assert!(sw.set_own(&NodeValue::SwitchMatchBy("language".into())));
+        assert!(sw.set_own(&NodeValue::SwitchPattern("French,German,Spanish".into())));
+        let tpl = project.graph.nodes.iter_mut().find(|n| n.id == tpl_id).unwrap();
+        assert!(tpl.set_own(&NodeValue::TextTemplate("[{lang}] {text}".into())));
+    }
+    project.graph.connect_ports("in.chat", "text", &ld_id, "text").unwrap();
+    project.graph.connect_ports(&ld_id, "text", &sw_id, "text").unwrap();
+    project.graph.connect_ports(&sw_id, "match", &tpl_id, "text").unwrap();
+    project.graph.connect_ports(&tpl_id, "text", &chatbox_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    let _ = run.chat("fr1", "Bonjour tout le monde, comment allez-vous ?");
+    assert_eq!(
+        run.chatbox_text(Duration::from_secs(2)).as_deref(),
+        Some("[French] Bonjour tout le monde, comment allez-vous ?")
+    );
+    let _ = run.chat("de1", "Hallo zusammen, wie geht es euch heute?");
+    assert_eq!(
+        run.chatbox_text(Duration::from_secs(2)).as_deref(),
+        Some("[German] Hallo zusammen, wie geht es euch heute?")
+    );
+    let _ = run.chat("en1", "Hello everyone, how are you doing today?");
+    assert!(run.chatbox_text(Duration::from_millis(120)).is_none());
+
+    run.ui.stop();
+}
+
+#[test]
 fn triggers_caption_delay_audio_utilities_and_explicit_screen_region_enforce_safety() {
     use astarot_core::controller::messages::plan::free_graph::{
         AUDIO_DELAY_KIND, AUDIO_GAIN_KIND, AUDIO_MIXER_KIND, CAPTION_DELAY_KIND,
