@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 use astarot_core::config::{Config, Platform, keys};
 use astarot_core::controller::audio_devices::Source as CoreSource;
 use astarot_core::controller::messages::plan::node_values::Saved;
+use astarot_core::dispatch::{CoreCommand, CoreSwitch};
+use astarot_core::protocol::input::{
+    DeviceIdInput, FromRequest, Int, MicHostInput, RealtimeSettingsChange, RealtimeSource,
+};
 use astarot_i18n::keys::common as common_text;
 use astarot_i18n::keys::config_page::device as text;
 use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync;
@@ -39,7 +43,7 @@ use segal_cpui::{
 use serde_json::{Value, json};
 
 use crate::core_link::output::OutputMute;
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::core_link::voice_settings::Routing;
 use crate::setting_rows::{
     Again, ButtonRow, ChoiceRow, SliderSpec, Sliders, TextSpec, Texts, Writes, again_button, button_row, choice_row, land, page_pointer, range_placeholder, refusal_words, said_under, slider_field, text_field, work_of,
@@ -469,19 +473,22 @@ impl DevicePage {
                 check.stopped_seq = link.latest_push(source.stopped_line()).map_or(0, |push| push.seq);
             }
             self.vad_seq = link.latest_push("/get/data/vad_available").map_or(0, |push| push.seq);
-            self.hosts_read.send(link, &endpoint::get_data("selectable_mic_host_list"), None);
-            self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
-            self.devices_read[Source::Speaker.at()].send(link, &endpoint::get_data("selectable_speaker_device_options"), None);
+            self.hosts_read.send_command(link, CoreCommand::GetSelectableMicHostList);
+            self.devices_read[Source::Mic.at()].send_command(link, CoreCommand::GetSelectableMicDeviceOptions);
+            self.devices_read[Source::Speaker.at()].send_command(link, CoreCommand::GetSelectableSpeakerDeviceOptions);
             self.lists_said_since_read = [false; 3];
-            self.vad_read.send(link, &endpoint::get_data("vad_available"), None);
+            self.vad_read.send_command(link, CoreCommand::GetVadAvailable);
             self.vad_said_since_read = false;
             for source in Source::BOTH {
-                let name = match source {
-                    Source::Mic => "mic",
-                    Source::Speaker => "speaker",
+                let realtime_source = match source {
+                    Source::Mic => RealtimeSource::MIC,
+                    Source::Speaker => RealtimeSource::SPEAKER,
                 };
                 self.endpoints[source.at()] = None;
-                self.endpoints_read[source.at()].send(link, &endpoint::get_data("realtime_asr_endpoints"), Some(&json!({ "source": name })));
+                self.endpoints_read[source.at()].send_command(
+                    link,
+                    CoreCommand::GetRealtimeAsrEndpoints(Some(realtime_source)),
+                );
             }
         }
         self.take_reads(link);
@@ -489,7 +496,7 @@ impl DevicePage {
         self.take_checks(link);
         // A change of the host or of a device may change the lists: they are read again.
         if self.writes.take_ended("device.mic_host") {
-            self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
+            self.devices_read[Source::Mic.at()].send_command(link, CoreCommand::GetSelectableMicDeviceOptions);
             self.lists_said_since_read[1 + Source::Mic.at()] = false;
         }
         for row in [rows::MUTE, "device.voice_resume", rows::ROUTE, "device.rename_notice"] {
@@ -504,10 +511,10 @@ impl DevicePage {
         if due {
             self.route_asked = Some(now);
             if !self.route_read.is_pending() {
-                self.route_read.send(link, &endpoint::get_data("voice_route"), None);
+                self.route_read.send_command(link, CoreCommand::GetVoiceRoute);
             }
             if !self.direct_read.is_pending() {
-                self.direct_read.send(link, &endpoint::get_data("direct_voice_state"), None);
+                self.direct_read.send_command(link, CoreCommand::GetDirectVoiceState);
             }
         }
         Some(self.route_asked.map_or(ROUTE_EVERY, |asked| ROUTE_EVERY.saturating_sub(now.duration_since(asked))))
@@ -607,7 +614,10 @@ impl DevicePage {
                         // The page was left while this start was on its way: it is stopped.
                         if answer.as_bool() == Some(true) {
                             check.wanted = false;
-                            check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                            check.write.send_command(
+                                link,
+                                CoreCommand::SetSwitch { switch: check_switch(source), enabled: false },
+                            );
                         }
                         check.on = false;
                     }
@@ -685,7 +695,10 @@ impl DevicePage {
             {
                 check.wanted = false;
                 check.sent += 1;
-                check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                check.write.send_command(
+                    link,
+                    CoreCommand::SetSwitch { switch: check_switch(source), enabled: false },
+                );
             }
             check.on = false;
             check.level = 0;
@@ -709,7 +722,10 @@ impl DevicePage {
                 && let Some(link) = link
             {
                 check.wanted = false;
-                check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                check.write.send_command(
+                    link,
+                    CoreCommand::SetSwitch { switch: check_switch(source), enabled: false },
+                );
                 check.on = false;
                 check.level = 0;
             }
@@ -734,11 +750,11 @@ impl DevicePage {
 
     fn save_threshold(&mut self, source: Source, value: i64, link: Option<&CoreLink>) {
         let Some(link) = link else { return };
-        let name = match source {
-            Source::Mic => "mic_threshold",
-            Source::Speaker => "speaker_threshold",
+        let command = match source {
+            Source::Mic => CoreCommand::SetMicThreshold(Int(Some(value))),
+            Source::Speaker => CoreCommand::SetSpeakerThreshold(Int(Some(value))),
         };
-        if self.writes.send(link, source.threshold_row(), &endpoint::set_data(name), Some(&json!(value))) {
+        if self.writes.send_command(link, source.threshold_row(), command) {
             self.texts.sent(source.threshold_entry());
         }
     }
@@ -776,7 +792,11 @@ impl DevicePage {
                             && let Some(link) = link
                         {
                             let change = json!({ field: { "endpoint": null, "follow_default": true, "follow_devices": true } });
-                            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&change));
+                            self.writes.send_command(
+                                link,
+                                id,
+                                CoreCommand::SetRealtimeAsrSettings(Option::<RealtimeSettingsChange>::from_request(&change)),
+                            );
                         }
                     }
                 });
@@ -852,7 +872,10 @@ impl DevicePage {
             if running && link.is_ready() && !check.write.is_pending() {
                 check.wanted = false;
                 check.sent += 1;
-                check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                check.write.send_command(
+                    link,
+                    CoreCommand::SetSwitch { switch: check_switch(source), enabled: false },
+                );
                 check.on = false;
                 check.level = 0;
             }
@@ -977,20 +1000,25 @@ impl DevicePage {
         });
 
         let Some(link) = link else { return };
-        let (auto_name, device_name) = match source {
-            Source::Mic => ("auto_mic_select", "selected_mic_device_id"),
-            Source::Speaker => ("auto_speaker_select", "selected_speaker_device_id"),
-        };
         if auto_pressed {
-            self.writes.send(link, source.auto_id(), &endpoint::set_enabled(auto_name, !auto), None);
+            let switch = match source {
+                Source::Mic => CoreSwitch::AutoMicSelect,
+                Source::Speaker => CoreSwitch::AutoSpeakerSelect,
+            };
+            self.writes.send_command(link, source.auto_id(), CoreCommand::SetSwitch { switch, enabled: !auto });
             ui.request_repaint();
         }
         if let Some(host) = host_chosen {
-            self.writes.send(link, "device.mic_host", &endpoint::set_data("selected_mic_host"), Some(&json!(host)));
+            self.writes.send_command(link, "device.mic_host", CoreCommand::SetSelectedMicHost(MicHostInput::Name(host)));
             ui.request_repaint();
         }
         if let Some(device) = device_chosen {
-            self.writes.send(link, source.device_id(), &endpoint::set_data(device_name), Some(&json!(device)));
+            let input = (!device.is_empty()).then_some(DeviceIdInput(device));
+            let command = match source {
+                Source::Mic => CoreCommand::SetSelectedMicDeviceId(input),
+                Source::Speaker => CoreCommand::SetSelectedSpeakerDeviceId(input),
+            };
+            self.writes.send_command(link, source.device_id(), command);
             ui.request_repaint();
         }
     }
@@ -1033,17 +1061,17 @@ impl DevicePage {
             ui.text(why).text_size(theme.typography.description).text_color(theme.palette.description_text);
         }
         let (Some(link), Some(to)) = (link, chosen.as_deref().and_then(Mode::parse)) else { return };
-        let (vad_name, automatic_name) = match source {
-            Source::Mic => ("mic_vad_filter", "mic_automatic_threshold"),
-            Source::Speaker => ("speaker_vad_filter", "speaker_automatic_threshold"),
+        let (vad_switch, automatic_switch) = match source {
+            Source::Mic => (CoreSwitch::MicVadFilter, CoreSwitch::MicAutomaticThreshold),
+            Source::Speaker => (CoreSwitch::SpeakerVadFilter, CoreSwitch::SpeakerAutomaticThreshold),
         };
         // Up to two switches, asked at once.
         let (set_vad, set_automatic) = mode_change(to, vad, automatic);
         if let Some(on) = set_vad {
-            self.writes.send(link, row, &endpoint::set_enabled(vad_name, on), None);
+            self.writes.send_command(link, row, CoreCommand::SetSwitch { switch: vad_switch, enabled: on });
         }
         if let Some(on) = set_automatic {
-            self.writes.send(link, automatic_id, &endpoint::set_enabled(automatic_name, on), None);
+            self.writes.send_command(link, automatic_id, CoreCommand::SetSwitch { switch: automatic_switch, enabled: on });
         }
         ui.request_repaint();
     }
@@ -1091,7 +1119,10 @@ impl DevicePage {
             check.level_seq = link.latest_push(source.level_line()).map_or(check.level_seq, |push| push.seq);
             check.stopped_while_asked = false;
             check.sent += 1;
-            check.write.send(link, &endpoint::set_enabled(check_name(source), !on), None);
+            check.write.send_command(
+                link,
+                CoreCommand::SetSwitch { switch: check_switch(source), enabled: !on },
+            );
             ui.request_repaint();
         }
     }
@@ -1262,7 +1293,11 @@ impl DevicePage {
             routing.write(link, &mut self.writes, rows::ROUTE);
         }
         if close_notice {
-            self.writes.send(link, "device.rename_notice", &endpoint::set_enabled("managed_route_rename_notice", false), None);
+            self.writes.send_command(
+                link,
+                "device.rename_notice",
+                CoreCommand::SetSwitch { switch: CoreSwitch::ManagedRouteRenameNotice, enabled: false },
+            );
         }
         if mute {
             OutputMute::Mute.write(link, &mut self.writes, rows::MUTE);
@@ -1285,11 +1320,11 @@ fn chosen_or_pressed(mute: bool, resume: bool, close: bool) -> bool {
     mute || resume || close
 }
 
-/// The name of a source's volume check in its endpoints.
-fn check_name(source: Source) -> &'static str {
+/// The switch of a source's volume check.
+fn check_switch(source: Source) -> CoreSwitch {
     match source {
-        Source::Mic => "check_mic_threshold",
-        Source::Speaker => "check_speaker_threshold",
+        Source::Mic => CoreSwitch::CheckMicThreshold,
+        Source::Speaker => CoreSwitch::CheckSpeakerThreshold,
     }
 }
 
@@ -1308,7 +1343,10 @@ fn settle_left_check(check: &mut Check, source: Source, link: &CoreLink) {
     }
     if stop_again {
         check.wanted = false;
-        check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+        check.write.send_command(
+            link,
+            CoreCommand::SetSwitch { switch: check_switch(source), enabled: false },
+        );
     }
 }
 

@@ -29,9 +29,10 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::Value;
 
+use astarot_core::dispatch::CoreCommand;
 use crate::caption_look::CaptionLook;
 use crate::desktop_captions::DesktopCaptions;
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::setting_rows::{SwitchRow, Writes, switch_row};
 use crate::settings_frame::{Environment, PageUi, sections};
 
@@ -159,7 +160,7 @@ impl CaptionsPage {
             self.steamvr_supported = answer.as_bool().or(self.steamvr_supported);
         }
         if self.steamvr_supported.is_none() && !self.supported_read.is_pending() {
-            self.supported_read.send(link, &endpoint::get_data("steamvr_auto_launch_supported"), None);
+            self.supported_read.send_command(link, CoreCommand::GetSteamvrAutoLaunchSupported);
         }
     }
 
@@ -218,7 +219,7 @@ impl CaptionsPage {
         if self.steamvr_supported == Some(true) && self.read_due {
             // A read on its way was sent before the sign: it is given up for a new one.
             self.read_due = false;
-            self.steamvr_read.send(link, &endpoint::get_data("steamvr_auto_launch"), None);
+            self.steamvr_read.send_command(link, CoreCommand::GetSteamvrAutoLaunch);
         }
         let retry_wait = self.retry_at.map(|due| due.saturating_duration_since(now));
         [sample_wait, retry_wait].into_iter().flatten().min()

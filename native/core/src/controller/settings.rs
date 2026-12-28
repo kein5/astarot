@@ -36,18 +36,21 @@ pub fn switch(core: &Arc<Core>, key: Setting<bool>, on: bool) -> impl Fn(&Value)
 /// connection (decision 88, [`Core::vad_server_unreachable`]); without it the answer is
 /// `VAD_UNAVAILABLE` with the saved value, which stays as it was, and the reason. Turning it off
 /// always works.
+/// Runs the VAD switch rule directly for a typed command or legacy route.
+pub fn set_vad_switch(core: &Core, key: Setting<bool>, on: bool) -> Reply {
+    let refused = || core.vad_unavailable_reason().or_else(|| core.vad_server_unreachable());
+    if let Some(reason) = on.then(refused).flatten() {
+        return Reply::error(ErrorReply::new(UiErrorCode::VadUnavailable, core.config().read_json(key)).details(json!({ "reason": reason })));
+    }
+    if core.config().read(key) != on {
+        let _ = core.config().write(key, on);
+    }
+    ok(core.config().read_json(key))
+}
+
 pub fn vad_switch(core: &Arc<Core>, key: Setting<bool>, on: bool) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |_| {
-        let refused = || core.vad_unavailable_reason().or_else(|| core.vad_server_unreachable());
-        if let Some(reason) = on.then(refused).flatten() {
-            return Reply::error(ErrorReply::new(UiErrorCode::VadUnavailable, core.config().read_json(key)).details(json!({ "reason": reason })));
-        }
-        if core.config().read(key) != on {
-            let _ = core.config().write(key, on);
-        }
-        ok(core.config().read_json(key))
-    }
+    move |_| set_vad_switch(&core, key, on)
 }
 
 /// A write of `USAGE_PRESETS`, optionally guarded against the saved list the caller read

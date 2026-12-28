@@ -30,7 +30,8 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout, text_link};
 use serde_json::Value;
 
-use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use crate::core_link::{CoreLink, Push, RequestSlot};
 use crate::message_format::{FormatEditor, FormatKind};
 use crate::setting_rows::{SwitchRow, Writes, page_pointer, switch_row};
 use crate::settings_frame::{PageId, PageUi, sections};
@@ -222,7 +223,7 @@ impl VrchatPage {
         }
         if due {
             self.asked = Some(now);
-            self.presence_read.send(link, &endpoint::get_data("vrchat_osc_presence"), None);
+            self.presence_read.send_command(link, CoreCommand::GetVrchatOscPresence);
         }
         Some(self.asked.map_or(Duration::ZERO, |asked| (asked + PRESENCE_EVERY).saturating_duration_since(now)))
     }

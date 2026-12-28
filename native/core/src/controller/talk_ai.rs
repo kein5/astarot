@@ -686,6 +686,30 @@ fn set_key(core: &Core, slot: &str, input: Option<crate::protocol::input::talk_a
     }
 }
 
+impl Core {
+    pub(crate) fn set_talk_ai_local_vision_command(&self, enabled: bool) -> Reply {
+        store_typed(self, keys::TALK_AI_LOCAL_VISION, Some(json!(enabled)))
+    }
+
+    pub(crate) fn set_talk_ai_avatar_overlay_command(&self, enabled: bool) -> Reply {
+        let overlay = keys::TALK_AI_AVATAR_OVERLAY;
+        if enabled {
+            let was_on = self.config().read(overlay);
+            let reply = super::settings::set_switch(self, overlay, true);
+            if !was_on && reply.result == true {
+                let state = self.talk_ai.lock().unwrap().state.clone();
+                if let Some(state) = state {
+                    let cues = Arc::clone(&state.lock().unwrap().cues);
+                    cues.show_current();
+                }
+            }
+            reply
+        } else {
+            super::settings::set_switch(self, overlay, false)
+        }
+    }
+}
+
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| {
         let mut entries = vec![

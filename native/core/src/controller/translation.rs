@@ -835,6 +835,32 @@ impl Core {
     }
 
     /// `setDeeplAuthKey`.
+    pub(crate) fn set_translation_credential_command(
+        &self,
+        provider: crate::dispatch::CredentialProvider,
+        raw: &str,
+    ) -> Reply {
+        use crate::dispatch::CredentialProvider;
+        match provider {
+            CredentialProvider::DeepL => self.set_deepl_key(Text(raw.to_owned())),
+            CredentialProvider::GoogleCloud => self.set_google_cloud_key(Trimmed(raw.trim().to_owned())),
+            CredentialProvider::Papago => self.set_papago_key(Trimmed(raw.trim().to_owned())),
+            CredentialProvider::OpenAiCompatible => self.set_compatible_key(Trimmed(raw.trim().to_owned())),
+            CredentialProvider::Plamo
+            | CredentialProvider::Gemini
+            | CredentialProvider::OpenAi
+            | CredentialProvider::Groq
+            | CredentialProvider::OpenRouter => {
+                let spec = KEY_PROVIDERS
+                    .iter()
+                    .find(|spec| spec.name == provider.as_str())
+                    .expect("registry key provider");
+                self.set_registry_key(spec, Text(raw.to_owned()))
+            }
+            _ => Reply::status(404, "Not found"),
+        }
+    }
+
     fn set_deepl_key(&self, Text(key): Text) -> Reply {
         let engine = "DeepL_API";
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();

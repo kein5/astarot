@@ -1,5 +1,7 @@
 //! Names assigned to the voices in one Listening session, in memory only.
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, SpeakerNamesRequest};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::io_log::{Entry, IoLog};
 use crate::notices::{Notice, NoticeTone, Notices};
 use crate::realtime::RealtimeController;
@@ -71,8 +73,10 @@ impl Editor {
         log: &IoLog,
     ) {
         if let Some(value) = self.queued.take() {
-            self.request
-                .send(link, &endpoint::set_data("speaker_names"), Some(&value));
+            self.request.send_command(
+                link,
+                CoreCommand::SetSpeakerNames(Option::<SpeakerNamesRequest>::from_request(&value)),
+            );
         }
         if let Some(reply) = self.request.poll(link) {
             if reply.outcome.is_ok_and(|value| self.names.accept(&value)) {

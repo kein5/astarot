@@ -25,7 +25,8 @@ use segal_cpui::{
 };
 use serde_json::Value;
 
-use astarot_core::dispatch::CoreCommand;
+use astarot_core::dispatch::{CoreCommand, CoreSwitch, CredentialProvider, RemoteSecretTarget, SecretKeyInput};
+use astarot_core::protocol::input::{FromRequest, KeyAndUrl, KeyAndUrlError, SpeechRemoteAuthKey, SpeechRemoteAuthKeyError};
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
 use crate::settings_frame::PageUi;
 
@@ -105,6 +106,7 @@ impl QueuedWrite {
 fn command_draft(command: &CoreCommand) -> Option<Value> {
     match command {
         CoreCommand::SetVoiceSettings(Some(change)) => Some(change.to_value()),
+        CoreCommand::SetOverlayLogSettings { settings: Some(window), .. } => Some(window.to_value()),
         _ => None,
     }
 }
@@ -504,7 +506,11 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
         && !disabled
         && let Some(link) = link
     {
-        writes.send(link, row.id, &endpoint::set_enabled(row.name, !current), None);
+        if let Some(switch) = CoreSwitch::from_name(row.name) {
+            writes.send_command(link, row.id, CoreCommand::SetSwitch { switch, enabled: !current });
+        } else {
+            writes.send(link, row.id, &endpoint::set_enabled(row.name, !current), None);
+        }
         ui.request_repaint();
     }
 }
@@ -1343,8 +1349,21 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         && !typed.trim().is_empty()
         && let Some(link) = link
     {
-        let (endpoint, data) = key_write(row.name, row.pair_url, &typed);
-        if writes.send(link, row.id, &endpoint, Some(&data)) {
+        let sent = if let Some(provider) = CredentialProvider::from_auth_key_endpoint(row.name) {
+            let command = match row.pair_url {
+                Some(url) => {
+                    let payload = serde_json::json!({ "url": url, "auth_key": typed });
+                    let input = Result::<KeyAndUrl, KeyAndUrlError>::from_request(&payload);
+                    CoreCommand::SetCredentialWithUrl { provider, input }
+                }
+                None => CoreCommand::SetCredential { provider, key: SecretKeyInput(Some(typed)) },
+            };
+            writes.send_command(link, row.id, command)
+        } else {
+            let (endpoint, data) = key_write(row.name, row.pair_url, &typed);
+            writes.send(link, row.id, &endpoint, Some(&data))
+        };
+        if sent {
             texts.sent(row.id);
             sent_with = row.pair_url.map(str::to_owned);
         }
@@ -1354,7 +1373,11 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         // keyboard leaves the row.
         texts.focus(ui, row.id);
         texts.forget(row.id);
-        writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+        if let Some(provider) = CredentialProvider::from_auth_key_endpoint(row.name) {
+            writes.send_command(link, row.id, CoreCommand::DeleteCredential(provider));
+        } else {
+            writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+        }
         ui.request_repaint();
     }
     KeyAction { get_key, sent_with }
@@ -1434,7 +1457,11 @@ pub struct RemoteSecret {
 
 impl RemoteSecret {
     pub fn read(&mut self, link: &CoreLink, name: &str) {
-        self.slot.send(link, &endpoint::get_data(name), None);
+        if let Some(target) = RemoteSecretTarget::from_endpoint_name(name) {
+            self.slot.send_command(link, CoreCommand::GetRemoteSecretStatus(target));
+        } else {
+            self.slot.send(link, &endpoint::get_data(name), None);
+        }
     }
 
     pub fn poll(&mut self, link: &CoreLink) -> bool {
@@ -1541,7 +1568,13 @@ pub fn remote_secret_row(
             Some(url) => serde_json::json!({ "url": url, "auth_key": typed.trim() }),
             None => serde_json::json!(typed.trim()),
         };
-        if writes.send(link, row.id, &endpoint::set_data(row.name), Some(&payload)) {
+        let sent = if let Some(target) = RemoteSecretTarget::from_endpoint_name(row.name) {
+            let request = Result::<SpeechRemoteAuthKey, SpeechRemoteAuthKeyError>::from_request(&payload);
+            writes.send_command(link, row.id, CoreCommand::SetRemoteSecret { target, request })
+        } else {
+            writes.send(link, row.id, &endpoint::set_data(row.name), Some(&payload))
+        };
+        if sent {
             texts.sent(row.id);
             sent_with = row.pair_url.map(str::to_owned);
         }
@@ -1549,7 +1582,11 @@ pub fn remote_secret_row(
     if delete && let Some(link) = link {
         texts.focus(ui, row.id);
         texts.forget(row.id);
-        writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+        if let Some(target) = RemoteSecretTarget::from_endpoint_name(row.name) {
+            writes.send_command(link, row.id, CoreCommand::DeleteRemoteSecret(target));
+        } else {
+            writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+        }
         ui.request_repaint();
     }
     sent_with

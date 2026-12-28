@@ -18,6 +18,8 @@
 //! no row offers them.
 
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{DesktopCaptions as DesktopCaptionsInput, FromRequest};
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::vr as text;
 use astarot_i18n::keys::cpui::settings::desktop_captions as own_text;
@@ -27,14 +29,12 @@ use segal_cpui::{SegalTheme, SwitchOptions, TrailingControl, scaled_switch, sett
 use serde_json::{Value, json};
 
 use crate::caption_look::with_part;
-use crate::core_link::{CoreLink, endpoint};
+use crate::core_link::CoreLink;
 use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, Writes, choice_row, land, slider_row};
 use crate::settings_frame::{PageUi, sections};
 
 /// The id under which a change of the look is sent.
 pub const WRITE_ID: &str = "vr.desktop_overlay_settings";
-/// The setting's name in its endpoints.
-const NAME: &str = "overlay_desktop_settings";
 /// The parts of the saved value, as the core names them.
 pub const FIELDS: [&str; 4] = ["position", "font_size", "display_duration", "opacity"];
 
@@ -223,7 +223,13 @@ impl DesktopCaptions {
 
         if let Some(link) = link
             && let Some((field, value)) = changed
-            && writes.send(link, WRITE_ID, &endpoint::set_data(NAME), Some(&change_of(field, value.clone())))
+            && writes.send_command(
+                link,
+                WRITE_ID,
+                CoreCommand::SetOverlayDesktopSettings(Option::<DesktopCaptionsInput>::from_request(
+                    &change_of(field, value.clone()),
+                )),
+            )
         {
             self.sent = Some(with_part(&look, field, value));
             ui.request_repaint();

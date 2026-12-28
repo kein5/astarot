@@ -1224,6 +1224,41 @@ impl Core {
 
     /// `_setTranscriptionCredential`: checks a key with its service, then saves it with the
     /// models it lists.
+    pub(crate) fn set_transcription_credential_command(
+        self: &Arc<Self>,
+        provider: crate::dispatch::CredentialProvider,
+        raw: &str,
+    ) -> Reply {
+        use crate::dispatch::CredentialProvider;
+        let key = Trimmed(raw.trim().to_owned());
+        match provider {
+            CredentialProvider::GroqWhisper => {
+                let base = self.services().transcription.endpoints.groq.clone();
+                self.set_transcription_key("Groq_Whisper", key, base)
+            }
+            CredentialProvider::OpenAiWhisper => {
+                let base = self.services().transcription.endpoints.openai.clone();
+                self.set_transcription_key("OpenAI_Whisper", key, base)
+            }
+            CredentialProvider::CustomWhisper => {
+                let base = self.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
+                self.set_transcription_key("Custom_Whisper", key, base)
+            }
+            CredentialProvider::Deepgram => {
+                let base = self.services().transcription.endpoints.deepgram.clone();
+                self.set_transcription_key("Deepgram", key, base)
+            }
+            _ => Reply::status(404, "Not found"),
+        }
+    }
+
+    pub(crate) fn set_custom_whisper_key_and_url_command(
+        self: &Arc<Self>,
+        request: Result<crate::protocol::input::KeyAndUrl, crate::protocol::input::KeyAndUrlError>,
+    ) -> Reply {
+        self.set_custom_whisper_key_and_url(request)
+    }
+
     fn set_transcription_key(self: &Arc<Self>, engine: &'static str, Trimmed(key): Trimmed, base_url: String) -> Reply {
         self.step(&format!("Set {engine} Auth Key"));
         let refused = |core: &Core| {

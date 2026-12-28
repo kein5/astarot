@@ -48,7 +48,7 @@ impl FromRequest for Option<StrictString> {
 
 /// `/set/data/send_message_button_type`: one of [`SEND_MESSAGE_BUTTON_TYPES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SendMessageButtonTypeInput(pub &'static str);
+pub struct SendMessageButtonTypeInput(pub &'static str);
 
 impl FromRequest for Option<SendMessageButtonTypeInput> {
     fn from_request(data: &Value) -> Self {
@@ -63,7 +63,7 @@ impl FromRequest for Option<SendMessageButtonTypeInput> {
 
 /// `/set/data/ui_language`: one of [`UI_LANGUAGES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct UiLanguageInput(pub &'static str);
+pub struct UiLanguageInput(pub &'static str);
 
 impl FromRequest for Option<UiLanguageInput> {
     fn from_request(data: &Value) -> Self {
@@ -140,7 +140,7 @@ impl FromRequest for Option<OcrPortalRestoreTokenInput> {
 
 /// `/set/data/ocr_poll_interval_ms`: strict integer in `100..=5000`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OcrPollIntervalMsInput(pub i64);
+pub struct OcrPollIntervalMsInput(pub i64);
 
 impl FromRequest for Option<OcrPollIntervalMsInput> {
     fn from_request(data: &Value) -> Self {
@@ -152,7 +152,7 @@ impl FromRequest for Option<OcrPollIntervalMsInput> {
 
 /// `/set/data/ocr_min_confidence`: finite JSON number in `0.1..=0.99`, preserving number form.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct OcrMinConfidenceInput(pub Number);
+pub struct OcrMinConfidenceInput(pub Number);
 
 impl FromRequest for Option<OcrMinConfidenceInput> {
     fn from_request(data: &Value) -> Self {
@@ -164,7 +164,7 @@ impl FromRequest for Option<OcrMinConfidenceInput> {
 
 /// `/set/data/ocr_bubble_min_text_length`: strict integer in `1..=50`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OcrBubbleMinTextLengthInput(pub i64);
+pub struct OcrBubbleMinTextLengthInput(pub i64);
 
 impl FromRequest for Option<OcrBubbleMinTextLengthInput> {
     fn from_request(data: &Value) -> Self {

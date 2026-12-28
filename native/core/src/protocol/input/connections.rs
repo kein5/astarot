@@ -10,7 +10,7 @@ use std::fmt;
 
 /// `/set/data/websocket_tls`: `{"cert_file": str, "key_file": str}` with both paths trimmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WebSocketTlsFiles {
+pub struct WebSocketTlsFiles {
     pub cert_file: String,
     pub key_file: String,
 }
@@ -26,14 +26,14 @@ impl FromRequest for Option<WebSocketTlsFiles> {
 
 /// Failure when decoding `{"url", "auth_key"}` for OpenAI-compatible or Custom Whisper endpoints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeyAndUrlError {
+pub enum KeyAndUrlError {
     InvalidShapeOrKey,
     InvalidUrl,
 }
 
 /// `/set/data/openai_compatible_auth_key_and_url` and `/set/data/custom_whisper_auth_key_and_url`.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct KeyAndUrl {
+pub struct KeyAndUrl {
     pub url: String,
     pub key: Option<String>,
 }
@@ -69,7 +69,7 @@ impl FromRequest for Result<KeyAndUrl, KeyAndUrlError> {
 /// Failure when decoding a speech.cpp remote auth-key request (`tts_*_auth_key` or
 /// `realtime_asr_auth_key`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpeechRemoteAuthKeyError {
+pub enum SpeechRemoteAuthKeyError {
     InvalidShapeOrKey,
     NonStringUrl,
 }
@@ -77,7 +77,7 @@ pub(crate) enum SpeechRemoteAuthKeyError {
 /// `/set/data/tts_japanese_auth_key`, `/set/data/tts_multilingual_auth_key`, and
 /// `/set/data/realtime_asr_auth_key`: either a plain string/null key or paired `{"url", "auth_key"}`.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum SpeechRemoteAuthKey {
+pub enum SpeechRemoteAuthKey {
     KeyOnly(Option<String>),
     UrlAndKey { url: String, key: Option<String> },
 }

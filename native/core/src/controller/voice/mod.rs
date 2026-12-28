@@ -2782,6 +2782,18 @@ impl Core {
         with_voice(self, Voice::stop_audition)
     }
 
+    pub(crate) fn set_tts_auth_key_command(
+        self: &Arc<Self>,
+        role: &'static str,
+        request: Result<crate::protocol::input::SpeechRemoteAuthKey, crate::protocol::input::SpeechRemoteAuthKeyError>,
+    ) -> Reply {
+        with_voice(self, |voice| voice.set_tts_auth_key(self, role, request))
+    }
+
+    pub(crate) fn close_rename_notice_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| voice.close_rename_notice(self))
+    }
+
     pub(crate) fn set_voice_settings_command(
         self: &Arc<Self>,
         change: Option<VoiceSettingsChange>,

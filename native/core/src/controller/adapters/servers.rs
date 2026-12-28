@@ -380,7 +380,7 @@ impl Adapters {
 
     // ---------------------------------------------------------------- WebSocket endpoints
 
-    fn set_websocket_host(&self, host: Option<WebSocketHostInput>) -> Reply {
+    pub(crate) fn set_websocket_host(&self, host: Option<WebSocketHostInput>) -> Reply {
         let current = || self.config.read_json(keys::WEBSOCKET_HOST);
         // 0.0.0.0 would listen on every interface, a LAN the user may not know of included.
         let Some(WebSocketHostInput(host)) = host else {
@@ -423,7 +423,7 @@ impl Adapters {
         ok(current())
     }
 
-    fn set_websocket_port(&self, port: Option<PortNumber>) -> Reply {
+    pub(crate) fn set_websocket_port(&self, port: Option<PortNumber>) -> Reply {
         let current = || self.config.read_json(keys::WEBSOCKET_PORT);
         let Some(PortNumber(port)) = port else {
             return error(UiErrorCode::WebsocketPortInvalid, current());
@@ -451,7 +451,7 @@ impl Adapters {
 
     /// A new token: a leaked URL stops working at once. Connections made with the old token are
     /// closed and the OBS page refuses it. The answer is masked in the log.
-    fn regenerate_token(&self) -> Reply {
+    pub(crate) fn regenerate_token(&self) -> Reply {
         let token = crate::config::new_token();
         let _ = self.config.write_json(keys::WEBSOCKET_AUTH_TOKEN, json!(token));
         if let Some(server) = self.websocket.lock().unwrap().as_ref() {
@@ -467,7 +467,7 @@ impl Adapters {
     /// `setWebSocketTls`: `{"cert_file", "key_file"}`, saved only when the pair loads. Both empty
     /// clears them, except while the host is beyond this PC. Servers already listening there
     /// restart with the new pair first and go back to the old one on failure.
-    fn set_websocket_tls(&self, files: Option<crate::protocol::input::connections::WebSocketTlsFiles>) -> Reply {
+    pub(crate) fn set_websocket_tls(&self, files: Option<crate::protocol::input::connections::WebSocketTlsFiles>) -> Reply {
         let current = self.tls_files_value();
         let Some(files) = files else {
             return error(UiErrorCode::WebsocketTlsInvalid, current);
@@ -507,7 +507,7 @@ impl Adapters {
         ok(self.tls_files_value())
     }
 
-    fn enable_websocket_server(&self) -> Reply {
+    pub(crate) fn enable_websocket_server(&self) -> Reply {
         if self.config.read(keys::WEBSOCKET_SERVER) {
             return ok(self.config.read_json(keys::WEBSOCKET_SERVER));
         }
@@ -519,7 +519,7 @@ impl Adapters {
         error(UiErrorCode::WebsocketServerUnavailable, self.config.read_json(keys::WEBSOCKET_SERVER))
     }
 
-    fn disable_websocket_server(&self) -> Reply {
+    pub(crate) fn disable_websocket_server(&self) -> Reply {
         if self.config.read(keys::WEBSOCKET_SERVER) {
             // The OBS page would stay "on" while nothing reaches it.
             if self.config.read(keys::OBS_BROWSER_SOURCE) {
@@ -537,7 +537,7 @@ impl Adapters {
 
     /// Turning OBS on starts the WebSocket server when it is off. On failure only what this
     /// request started is stopped; a WebSocket server that already ran keeps running.
-    fn enable_obs(&self) -> Reply {
+    pub(crate) fn enable_obs(&self) -> Reply {
         if self.config.read(keys::OBS_BROWSER_SOURCE) {
             return ok(self.config.read_json(keys::OBS_BROWSER_SOURCE));
         }
@@ -576,7 +576,7 @@ impl Adapters {
         reply
     }
 
-    fn disable_obs(&self) -> Reply {
+    pub(crate) fn disable_obs(&self) -> Reply {
         if self.config.read(keys::OBS_BROWSER_SOURCE) {
             let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
             self.stop_obs();
@@ -584,7 +584,7 @@ impl Adapters {
         ok(self.config.read_json(keys::OBS_BROWSER_SOURCE))
     }
 
-    fn set_obs_port(&self, port: Option<PortNumber>) -> Reply {
+    pub(crate) fn set_obs_port(&self, port: Option<PortNumber>) -> Reply {
         let current = || self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT);
         let Some(PortNumber(port)) = port else {
             return error(UiErrorCode::ObsBrowserSourcePortInvalid, current());
@@ -611,6 +611,41 @@ impl Adapters {
     }
 
     /// A whole number in its range, or a decimal string of one (the text controls send those).
+    pub(crate) fn set_obs_numeric_field(
+        &self,
+        field: crate::dispatch::ObsNumericField,
+        number: ObsNumericInput,
+    ) -> Reply {
+        let idx = match field {
+            crate::dispatch::ObsNumericField::MaxMessages => 0,
+            crate::dispatch::ObsNumericField::DisplayDuration => 1,
+            crate::dispatch::ObsNumericField::FadeoutDuration => 2,
+            crate::dispatch::ObsNumericField::FontSize => 3,
+            crate::dispatch::ObsNumericField::FontOutlineThickness => 4,
+        };
+        let (_, key, setting, code, message) = NUMERIC[idx];
+        self.set_obs_number(key, setting, code, message, Some(number))
+    }
+
+    pub(crate) fn set_obs_color_field(
+        &self,
+        field: crate::dispatch::ObsColorField,
+        color: &Trimmed,
+    ) -> Reply {
+        match field {
+            crate::dispatch::ObsColorField::FontColor => self.set_obs_color(
+                keys::OBS_BROWSER_SOURCE_FONT_COLOR,
+                UiErrorCode::ObsBrowserSourceFontColorInvalid,
+                color,
+            ),
+            crate::dispatch::ObsColorField::FontOutlineColor => self.set_obs_color(
+                keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR,
+                UiErrorCode::ObsBrowserSourceFontOutlineColorInvalid,
+                color,
+            ),
+        }
+    }
+
     fn set_obs_number(
         &self,
         key: Setting<i64>,

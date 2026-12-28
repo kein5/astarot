@@ -30,7 +30,9 @@ use cpui::{IconName, Key, KeyCode, Shortcut, Sizing, Ui};
 use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_group, setting_row_trailing, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, HotkeysChange, HotkeysExtraChange};
+use crate::core_link::CoreLink;
 use crate::drawn_button::{HotkeyFace, drawn_button};
 use crate::setting_rows::{Writes, land, said_under};
 use crate::settings_frame::{PageUi, REPEAT_GAP, sections};
@@ -538,7 +540,13 @@ impl HotkeysPage {
         let Some(link) = link.filter(|link| link.is_ready()) else { return };
         let mut change = serde_json::Map::new();
         change.insert(action.to_owned(), keys);
-        if self.writes.send(link, row_id(action), &endpoint::set_data(if EXTRA_HOTKEYS.contains(&action) { "hotkeys_extra" } else { "hotkeys" }), Some(&Value::Object(change))) {
+        let payload = Value::Object(change);
+        let command = if EXTRA_HOTKEYS.contains(&action) {
+            CoreCommand::SetHotkeysExtra(Option::<HotkeysExtraChange>::from_request(&payload))
+        } else {
+            CoreCommand::SetHotkeys(Option::<HotkeysChange>::from_request(&payload))
+        };
+        if self.writes.send_command(link, row_id(action), command) {
             self.said = None;
             self.unbound.retain(|item| item.action != action);
         }

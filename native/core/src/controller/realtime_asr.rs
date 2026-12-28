@@ -872,7 +872,7 @@ impl Core {
     /// `setRealtimeASRSettings`: a change of the settings ([`RealtimeSettingsChange`]), made of
     /// the settings as they are under the lock every change of them takes, so a field it leaves
     /// out keeps what another change saved meanwhile (AR-07).
-    fn set_realtime_settings(self: &Arc<Self>, change: Option<RealtimeSettingsChange>) -> Reply {
+    pub(crate) fn set_realtime_settings(self: &Arc<Self>, change: Option<RealtimeSettingsChange>) -> Reply {
         let Some(change) = change else {
             return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
         };
@@ -953,7 +953,7 @@ impl Core {
     }
 
     /// `getRealtimeASREndpoints`.
-    fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
+    pub(crate) fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
         let Some(RealtimeSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
@@ -2729,7 +2729,7 @@ impl Core {
     /// Optional Bearer key for an external realtime ASR server (ADR-013, ADR-030).
     /// Accepts a string (set), `null` / blank string (delete), or paired `{"url", "auth_key"}`
     /// to change URL and key together without hitting `CREDENTIAL_REENTRY_REQUIRED`.
-    fn set_realtime_auth_key(
+    pub(crate) fn set_realtime_auth_key(
         self: &Arc<Self>,
         request: Result<crate::protocol::input::connections::SpeechRemoteAuthKey, crate::protocol::input::connections::SpeechRemoteAuthKeyError>,
     ) -> Reply {
@@ -2787,7 +2787,7 @@ impl Core {
         }
     }
 
-    fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
+    pub(crate) fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
         self.set_realtime_auth_key(Ok(crate::protocol::input::connections::SpeechRemoteAuthKey::KeyOnly(None)))
     }
 

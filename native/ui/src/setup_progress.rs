@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::messages::plan::runtimes;
+use astarot_core::dispatch::CoreCommand;
 use serde_json::Value;
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::feature_switches::{Block, Feature};
 use crate::first_run::Found;
 use crate::settings_frame::PageId;
@@ -610,7 +611,7 @@ impl SetupMonitor {
 
         if !self.readiness_asked {
             self.readiness_asked = true;
-            self.readiness_slot.send(link, &endpoint::get_data("feature_readiness"), None);
+            self.readiness_slot.send_command(link, CoreCommand::GetFeatureReadiness);
         }
 
         if let Some(reply) = self.vrchat_slot.poll(link)
@@ -635,7 +636,7 @@ impl SetupMonitor {
         let due = self.vrchat_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= PRESENCE_EVERY);
         if due && !self.vrchat_slot.is_pending() {
             self.vrchat_asked = Some(now);
-            self.vrchat_slot.send(link, &endpoint::get_data("vrchat_osc_presence"), None);
+            self.vrchat_slot.send_command(link, CoreCommand::GetVrchatOscPresence);
         }
         if let Some(asked) = self.vrchat_asked {
             let next = (asked + PRESENCE_EVERY).saturating_duration_since(now);
@@ -652,7 +653,7 @@ impl SetupMonitor {
         }
         self.readiness = ReadinessSource::Waiting;
         self.readiness_asked = true;
-        self.readiness_slot.send(link, &endpoint::get_data("feature_readiness"), None);
+        self.readiness_slot.send_command(link, CoreCommand::GetFeatureReadiness);
     }
 
     /// Builds [`SetupInputs`] from saved config, host-supplied device/caption state, and this monitor.
