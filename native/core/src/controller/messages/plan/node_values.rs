@@ -51,6 +51,12 @@ const TEXT_TEMPLATE: &str = "template";
 const SPLIT_MAX_CHARS: &str = "maxChars";
 const SPLIT_INTERVAL_MS: &str = "intervalMs";
 const PHRASE_TEXT: &str = "phrase";
+const SLEEP_DELAY_MS: &str = "delayMs";
+const COUNTER_EVERY: &str = "every";
+const GATE_OPEN: &str = "open";
+const SWITCH_MATCH_BY: &str = "matchBy";
+const SWITCH_PATTERN: &str = "pattern";
+const RANDOM_CANDIDATES: &str = "candidates";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
@@ -68,6 +74,12 @@ pub const DEFAULT_SPLIT_MAX_CHARS: u64 = 144;
 pub const SPLIT_MAX_CHARS_RANGE: std::ops::RangeInclusive<u64> = 10..=1000;
 pub const SPLIT_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 0..=10_000;
 pub const PHRASE_MAX_CHARS: usize = 500;
+pub const DEFAULT_SLEEP_DELAY_MS: u64 = 1000;
+pub const SLEEP_DELAY_RANGE: std::ops::RangeInclusive<u64> = 0..=30_000;
+pub const DEFAULT_COUNTER_EVERY: u64 = 1;
+pub const COUNTER_EVERY_RANGE: std::ops::RangeInclusive<u64> = 1..=1000;
+pub const SWITCH_PATTERN_MAX_CHARS: usize = 256;
+pub const RANDOM_CANDIDATES_MAX_CHARS: usize = 1024;
 
 /// Where a text comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +156,18 @@ pub enum NodeValue {
     SplitIntervalMs(u64),
     /// Fixed phrase emitted by `core.phrase_source`.
     PhraseText(String),
+    /// Non-blocking delay for `core.sleep` (`0..=30000` ms).
+    SleepDelayMs(u64),
+    /// Pass-every-N interval for `core.counter` (`1..=1000`).
+    CounterEvery(u64),
+    /// Initial open/closed state for `core.toggle_gate`.
+    GateOpen(bool),
+    /// Match field for `core.switch`: `"keyword"`, `"language"`, or `"speaker"`.
+    SwitchMatchBy(String),
+    /// Match pattern list (comma/pipe-separated) for `core.switch`.
+    SwitchPattern(String),
+    /// Pipe/newline-separated candidate texts for `core.random_choice`.
+    RandomCandidates(String),
 }
 
 /// What the nodes in use say for the runtime. `None` follows the common settings.
@@ -198,6 +222,11 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.text_template" => &[TEXT_TEMPLATE],
         "core.text_split" => &[SPLIT_MAX_CHARS, SPLIT_INTERVAL_MS],
         "core.phrase_source" => &[PHRASE_TEXT],
+        "core.sleep" => &[SLEEP_DELAY_MS],
+        "core.counter" => &[COUNTER_EVERY],
+        "core.toggle_gate" => &[GATE_OPEN],
+        "core.switch" => &[SWITCH_MATCH_BY, SWITCH_PATTERN, TEXT_CASE_SENSITIVE],
+        "core.random_choice" => &[RANDOM_CANDIDATES],
         _ => &[],
     }
 }
@@ -239,6 +268,12 @@ impl GraphNode {
             TEXT_MAX_CHARS => self.own_text_max_chars().is_some() || self.own_split_max_chars().is_some(),
             TEXT_TEMPLATE => self.own_text_template().is_some(),
             PHRASE_TEXT => self.own_phrase_text().is_some(),
+            SLEEP_DELAY_MS => self.own_sleep_delay_ms().is_some(),
+            COUNTER_EVERY => self.own_counter_every().is_some(),
+            GATE_OPEN => self.own_gate_open().is_some(),
+            SWITCH_MATCH_BY => self.own_switch_match_by().is_some(),
+            SWITCH_PATTERN => self.own_switch_pattern().is_some(),
+            RANDOM_CANDIDATES => self.own_random_candidates().is_some(),
             PLUGIN_PARAMS => {
                 self.kind == "core.plugin"
                     && self
@@ -441,6 +476,65 @@ impl GraphNode {
         self.own_phrase_text().unwrap_or("")
     }
 
+    pub fn own_sleep_delay_ms(&self) -> Option<u64> {
+        self.own(SLEEP_DELAY_MS)?
+            .as_u64()
+            .filter(|ms| SLEEP_DELAY_RANGE.contains(ms))
+    }
+
+    pub fn sleep_delay_ms(&self) -> u64 {
+        self.own_sleep_delay_ms().unwrap_or(DEFAULT_SLEEP_DELAY_MS)
+    }
+
+    pub fn own_counter_every(&self) -> Option<u64> {
+        self.own(COUNTER_EVERY)?
+            .as_u64()
+            .filter(|n| COUNTER_EVERY_RANGE.contains(n))
+    }
+
+    pub fn counter_every(&self) -> u64 {
+        self.own_counter_every().unwrap_or(DEFAULT_COUNTER_EVERY)
+    }
+
+    pub fn own_gate_open(&self) -> Option<bool> {
+        self.own(GATE_OPEN)?.as_bool()
+    }
+
+    pub fn gate_open(&self) -> bool {
+        self.own_gate_open().unwrap_or(true)
+    }
+
+    pub fn own_switch_match_by(&self) -> Option<&'static str> {
+        match self.own(SWITCH_MATCH_BY)?.as_str()? {
+            "keyword" => Some("keyword"),
+            "language" => Some("language"),
+            "speaker" => Some("speaker"),
+            _ => None,
+        }
+    }
+
+    pub fn switch_match_by(&self) -> &'static str {
+        self.own_switch_match_by().unwrap_or("keyword")
+    }
+
+    pub fn own_switch_pattern(&self) -> Option<&str> {
+        self.own(SWITCH_PATTERN)?.as_str().filter(|s| plain(s, SWITCH_PATTERN_MAX_CHARS))
+    }
+
+    pub fn switch_pattern(&self) -> &str {
+        self.own_switch_pattern().unwrap_or("")
+    }
+
+    pub fn own_random_candidates(&self) -> Option<&str> {
+        self.own(RANDOM_CANDIDATES)?
+            .as_str()
+            .filter(|s| s.chars().count() <= RANDOM_CANDIDATES_MAX_CHARS && !s.chars().any(|c| c.is_control() && c != '\n'))
+    }
+
+    pub fn random_candidates(&self) -> &str {
+        self.own_random_candidates().unwrap_or("")
+    }
+
     /// Gives the node a setting of its own. Answers whether it changed: a value that is not the
     /// node's to hold, or that breaks the limits, changes nothing.
     pub fn set_own(&mut self, value: &NodeValue) -> bool {
@@ -482,6 +576,12 @@ impl GraphNode {
             NodeValue::TextTemplate(tpl) => (TEXT_TEMPLATE, json!(tpl)),
             NodeValue::SplitIntervalMs(ms) => (SPLIT_INTERVAL_MS, json!(ms)),
             NodeValue::PhraseText(phrase) => (PHRASE_TEXT, json!(phrase)),
+            NodeValue::SleepDelayMs(ms) => (SLEEP_DELAY_MS, json!(ms)),
+            NodeValue::CounterEvery(n) => (COUNTER_EVERY, json!(n)),
+            NodeValue::GateOpen(open) => (GATE_OPEN, json!(open)),
+            NodeValue::SwitchMatchBy(by) => (SWITCH_MATCH_BY, json!(by)),
+            NodeValue::SwitchPattern(pat) => (SWITCH_PATTERN, json!(pat)),
+            NodeValue::RandomCandidates(cands) => (RANDOM_CANDIDATES, json!(cands)),
         };
         if self.settings.get(key) == Some(&stored) {
             return false;
@@ -511,6 +611,12 @@ impl GraphNode {
             NodeValue::TextTemplate(_) => next.own_text_template().is_some(),
             NodeValue::SplitIntervalMs(_) => next.own_split_interval_ms().is_some(),
             NodeValue::PhraseText(_) => next.own_phrase_text().is_some(),
+            NodeValue::SleepDelayMs(_) => next.own_sleep_delay_ms().is_some(),
+            NodeValue::CounterEvery(_) => next.own_counter_every().is_some(),
+            NodeValue::GateOpen(_) => next.own_gate_open().is_some(),
+            NodeValue::SwitchMatchBy(_) => next.own_switch_match_by().is_some(),
+            NodeValue::SwitchPattern(_) => next.own_switch_pattern().is_some(),
+            NodeValue::RandomCandidates(_) => next.own_random_candidates().is_some(),
         };
         if holds {
             *self = next;
@@ -542,6 +648,12 @@ impl GraphNode {
             || self.own_split_max_chars().is_some()
             || self.own_split_interval_ms().is_some()
             || self.own_phrase_text().is_some()
+            || self.own_sleep_delay_ms().is_some()
+            || self.own_counter_every().is_some()
+            || self.own_gate_open().is_some()
+            || self.own_switch_match_by().is_some()
+            || self.own_switch_pattern().is_some()
+            || self.own_random_candidates().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.
