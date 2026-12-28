@@ -14,6 +14,7 @@ The core connects this crate to settings, credentials and consent in `native/cor
 | `src/conversation.rs` | What the conversation is doing, without I/O: opening, listening, answering; how far the app played an answer; where an answer the user cut into is cut |
 | `src/connection.rs` | Opening the WebSocket: `wss://` over TLS with the Mozilla roots, through the system proxy; `ws://` only to this PC and the LAN; `Authorization` for OpenAI-compatible services and `x-goog-api-key` for Gemini Live |
 | `src/session.rs` | One conversation on a thread of its own: what the app sends, what it hears, and the right to stop it |
+| `src/codex.rs` | NDJSON JSON-RPC 2.0 client and stdio child transport for a local `codex app-server` (Issue #3038, [ADR-043](../../docs/adr/adr-043-talk-ai-codex-provider.md)) |
 
 Audio is 16-bit PCM, mono, little-endian, at 24 kHz both ways. The OpenAI adapter keeps only the newest JPEG by default (`Options::keep_images`).
 
@@ -90,6 +91,7 @@ a real service: `Network::LoopbackOnly` refuses any other host.
 | `src/conversation.rs` | 会話がいま何をしているかを、入出力なしで表す。接続中、聞いている、答えている。アプリが答えをどこまで再生したか、利用者が割り込んだ答えをどこで切るかも持つ |
 | `src/connection.rs` | WebSocketを開く。`wss://`はMozillaのルート証明書のTLSで、システムのプロキシを通す。`ws://`はこのPCとLANだけ。認証はOpenAI互換のサービスでは`Authorization`、Gemini Liveでは`x-goog-api-key` |
 | `src/session.rs` | 専用のスレッドで動く1つの会話。アプリが送るもの、アプリに届くもの、会話を止める権利 |
+| `src/codex.rs` | ローカルの`codex app-server`向けNDJSON JSON-RPC 2.0クライアントとstdio子プロセストランスポート（Issue #3038、[ADR-043](../../docs/adr/adr-043-talk-ai-codex-provider.md)） |
 
 音声は、送るほうも受けるほうも、24 kHz、モノラル、リトルエンディアンの16ビットPCMです。OpenAIのアダプターが残すJPEGは、既定では最新の1枚だけです（`Options::keep_images`）。
 
