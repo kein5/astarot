@@ -130,12 +130,6 @@ impl EngineError {
     }
 }
 
-/// A service that decides each turn. Called on a thread of the proxy's own; it returns within
-/// about the service's timeout, and soon after `cancel` is cancelled.
-pub trait ProxyEngine: Send + Sync {
-    fn decide(&self, context: &TurnContext, cancel: &Cancel) -> Result<ProxyDecision, EngineError>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

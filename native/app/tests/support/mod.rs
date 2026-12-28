@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use astarot_audio_routing::graph::OutputOption;
 use astarot_audio_routing::identity::Device;
-use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch as DeviceWatch};
+use astarot_audio_routing::manager::{DeviceBackend, Topology};
 use astarot_audio_routing::platform::AudioPlatform;
 use astarot_audio_routing::report::Reporter;
 use astarot_audio_routing::snapshot::{DefaultMic, RawLists};
@@ -52,7 +52,6 @@ impl MeterFactory for NoMeters {
 }
 
 struct NoWatch;
-impl DeviceWatch for NoWatch {}
 
 /// A PC with no audio device.
 #[derive(Clone)]
@@ -70,7 +69,7 @@ impl DeviceBackend for NoAudio {
     fn endpoint_ids(&self) -> std::collections::HashMap<String, Vec<String>> {
         std::collections::HashMap::new()
     }
-    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn DeviceWatch>> {
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         Some(Box::new(NoWatch))
     }
     fn meters(&self) -> Arc<dyn MeterFactory> {
@@ -135,7 +134,7 @@ impl DeviceBackend for TestAudio {
     fn endpoint_ids(&self) -> std::collections::HashMap<String, Vec<String>> {
         std::collections::HashMap::new()
     }
-    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn DeviceWatch>> {
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         Some(Box::new(NoWatch))
     }
     fn meters(&self) -> Arc<dyn MeterFactory> {

@@ -54,7 +54,7 @@ use crate::errors::UiErrorCode;
 use crate::config::keys;
 use crate::protocol::Reply;
 use astarot_talk_ai::proxy::{
-    Cancel, Effect, Entry, Heard, Input, Machine, Outcome, ProxyEngine, Role, Settings, State, Transcript,
+    Cancel, Effect, Entry, Heard, Input, Machine, Outcome, Role, Settings, State, Transcript,
 };
 use astarot_transcription::capture::Source;
 use astarot_transcription::pcm;
@@ -667,7 +667,7 @@ impl MicWatch {
 struct Worker {
     core: Weak<Core>,
     runtime: Arc<Runtime>,
-    engine: Arc<dyn ProxyEngine>,
+    engine: Arc<ChatEngine>,
     sender: mpsc::Sender<Input>,
     started: Instant,
     started_wall_ms: u64,

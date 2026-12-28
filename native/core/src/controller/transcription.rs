@@ -1597,7 +1597,7 @@ mod tests {
     use crate::config::{Config, Environment, Platform};
     use crate::protocol::input::FromRequest;
     use astarot_audio_routing::graph::OutputOption;
-    use astarot_audio_routing::manager::{DeviceBackend, NullBackend, Topology, Watch};
+    use astarot_audio_routing::manager::{DeviceBackend, NullBackend, Topology};
     use astarot_audio_routing::platform::AudioPlatform;
     use astarot_audio_routing::report::Reporter;
     use astarot_audio_routing::snapshot::{DefaultMic, Host, RawLists};
@@ -1663,7 +1663,7 @@ mod tests {
                 speaker_devices: Vec::new(),
             }
         }
-        fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+        fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
             None
         }
         fn meters(&self) -> Arc<dyn MeterFactory> {

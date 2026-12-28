@@ -27,7 +27,7 @@ fn converter(model_path: &Path, index: Option<&str>) -> Converter {
     let model = VoiceModel::load(model_path).unwrap();
     Converter {
         features: FeatureExtractor::load(&root.join("assets/hubert_base/hubert.onnx"), Device::Cpu).unwrap(),
-        pitch: Box::new(Rmvpe::load(&root.join("assets/rmvpe/rmvpe.onnx"), Device::Cpu).unwrap()),
+        pitch: Rmvpe::load(&root.join("assets/rmvpe/rmvpe.onnx"), Device::Cpu).unwrap(),
         synthesizer: Synthesizer::new(&model, Device::Cpu).unwrap(),
         index: index.map(|path| FeatureIndex::load(Path::new(path)).unwrap()),
         version: model.version,

@@ -93,25 +93,6 @@ pub trait VrCapture: Send {
     fn close(&mut self);
 }
 
-/// The window shared through the portal.
-pub trait SharedWindow: Send {
-    fn is_active(&self) -> bool;
-    fn capture(&mut self) -> Result<Option<BgrImage>, Failure>;
-    fn close(&mut self);
-}
-
-impl SharedWindow for portal::SharedWindowCapture {
-    fn is_active(&self) -> bool {
-        portal::SharedWindowCapture::is_active(self)
-    }
-    fn capture(&mut self) -> Result<Option<BgrImage>, Failure> {
-        portal::SharedWindowCapture::capture(self)
-    }
-    fn close(&mut self) {
-        portal::SharedWindowCapture::close(self)
-    }
-}
-
 /// Whether the shared window is read, or was and is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedState {
@@ -123,7 +104,7 @@ pub enum SharedState {
 pub struct Platform {
     pub window_backend: &'static str,
     pub window: Box<dyn WindowCapture>,
-    pub shared: Option<Box<dyn SharedWindow>>,
+    pub shared: Option<portal::SharedWindowCapture>,
     /// A new headset-view reader (checked with `is_available`).
     pub vr: Box<dyn Fn() -> Box<dyn VrCapture> + Send>,
     pub steamvr_running: Box<dyn Fn() -> bool + Send>,
@@ -139,7 +120,7 @@ impl Platform {
         #[cfg(not(any(windows, target_os = "linux")))]
         let (window_backend, window): (&'static str, Box<dyn WindowCapture>) = (BACKEND_NONE, Box::new(NoWindow));
         let _ = window_title;
-        let shared: Option<Box<dyn SharedWindow>> = if cfg!(target_os = "linux") { Some(Box::new(portal::SharedWindowCapture::new(None))) } else { None };
+        let shared = if cfg!(target_os = "linux") { Some(portal::SharedWindowCapture::new(None)) } else { None };
         let (vr_log, vr_clock) = (log, clock);
         Platform {
             window_backend,
@@ -173,7 +154,7 @@ impl WindowCapture for NoWindow {
 pub struct OcrCapture {
     window_backend: &'static str,
     window: Box<dyn WindowCapture>,
-    shared: Option<Box<dyn SharedWindow>>,
+    shared: Option<portal::SharedWindowCapture>,
     shared_state: Option<SharedState>,
     new_vr: Box<dyn Fn() -> Box<dyn VrCapture> + Send>,
     steamvr_running: Box<dyn Fn() -> bool + Send>,

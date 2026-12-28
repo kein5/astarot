@@ -29,7 +29,7 @@ use crate::error::{Error, Result};
 use crate::code::Code;
 use crate::graph::Endpoint;
 use crate::identity::Device;
-use crate::manager::{DeviceBackend, Topology, Watch};
+use crate::manager::{DeviceBackend, Topology};
 use crate::naming::{crc32, microphone_identity, output_identity, refused_as_default_microphone, WASAPI_HOST};
 use crate::report::Reporter;
 use crate::snapshot::{DefaultMic, Host, RawLists, LOOPBACK_SUFFIX};
@@ -232,7 +232,7 @@ impl DeviceBackend for WasapiBackend {
         })
     }
 
-    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         let com = Com::init().ok()?;
         let enumerator = enumerator().ok()?;
         let client: IMMNotificationClient = NotificationClient { notify }.into();
@@ -283,8 +283,6 @@ struct Registration {
     client: IMMNotificationClient,
     _com: Com,
 }
-
-impl Watch for Registration {}
 
 impl Drop for Registration {
     fn drop(&mut self) {

@@ -42,9 +42,6 @@ pub enum Topology {
     DeviceChanged,
 }
 
-/// Keeps OS notifications registered until dropped. Dropped on the thread that made it.
-pub trait Watch {}
-
 /// What the manager needs from the platform.
 pub trait DeviceBackend: Send + Sync {
     /// The current lists. Failures yield empty lists (shown as the placeholders).
@@ -53,8 +50,9 @@ pub trait DeviceBackend: Send + Sync {
     fn endpoint_ids(&self) -> HashMap<String, Vec<String>> {
         HashMap::new()
     }
-    /// Register for topology events on the calling thread. `None` means polling only.
-    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>>;
+    /// Register for topology events on the calling thread. The returned guard keeps OS
+    /// notifications registered until dropped on the thread that made it. `None` means polling only.
+    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>>;
     /// Meters for the speaker peak tracker.
     fn meters(&self) -> Arc<dyn MeterFactory>;
 }
@@ -646,7 +644,7 @@ impl DeviceBackend for NullBackend {
     fn enumerate(&self) -> RawLists {
         RawLists::none()
     }
-    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         None
     }
     fn meters(&self) -> Arc<dyn MeterFactory> {

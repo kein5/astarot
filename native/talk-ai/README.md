@@ -58,7 +58,7 @@ people around the user and answers them on the user's behalf. It is pure, like
 | `src/proxy/trust.rs` | Whether something heard may reach the proxy (#1561): too little voice, no words, one character over and over, the recognition's vocabulary hint written out (#1508), anything heard while an answer plays and 400 ms after it, and a transcript that repeats one of the last two answers |
 | `src/proxy/machine.rs` | The session's fixed states (`idle`, `connecting`, `listening`, `thinking`, `answering`, `yielded`, `muted`, `rate_limited`, `failed`) and what each input asks of it (#1562): the call names and the 45-second window, the 1-second pause, the user stepping in and the return after 20 seconds, mute, the 4-second cooldown and the rolling budget, the 15-second answer, the circuit breaker, the unattended limit and the in-memory transcript of 100 lines. Turn numbers drop anything late |
 | `src/proxy/address.rs` | What a turn's words say: a call name, a backchannel, a goodbye, an attempt to steer the proxy, a question after the user's personal information |
-| `src/proxy/engine.rs` | `ProxyEngine`, the boundary to the service that decides each turn: the turn and its context in, `Silent` or `Reply` out |
+| `src/proxy/engine.rs` | Turn context, decisions and error types for the service that decides each turn: the turn and its context in, `Silent` or `Reply` out |
 | `src/proxy/prompt.rs` | The three tiers a text engine is told (ASTAROT's policy, the user's note, what was heard as JSON data) and the reading of its JSON answer |
 | `src/proxy/safety.rs` | The checks before an answer is spoken (two sentences, 120 characters in Japanese or 220 in other languages, no links, addresses or numbers, no blocked words), the spoken notice, the fixed deferral and the budget |
 
@@ -123,7 +123,7 @@ OpenAI Realtimeでは、サービスは答えの音声を再生より速く作�
 | `src/proxy/trust.rs` | 聞こえたものを代理に渡してよいか（#1561）。声が少なすぎる、言葉がない、同じ文字の繰り返し、認識に渡した語彙のヒントがそのまま書かれたもの（#1508）、答えの再生中とそのあと400 msに聞こえたもの、直前の2つの答えのどちらかと同じ文を断る |
 | `src/proxy/machine.rs` | セッションの決まった状態（`idle`、`connecting`、`listening`、`thinking`、`answering`、`yielded`、`muted`、`rate_limited`、`failed`）と、それぞれの入力で何をするか（#1562）。呼び名と45秒の窓、1秒の間、利用者が話に入ったときと20秒後の復帰、ミュート、4秒の休みと一定時間の予算、15秒までの答え、ブレーカー、離席の上限、メモリの中の100行の書き起こし。番の番号で、遅れて来たものを捨てる |
 | `src/proxy/address.rs` | 番の言葉が何を言っているか。呼び名、相づち、別れのあいさつ、代理を操ろうとする言葉、利用者の個人情報を尋ねる質問 |
-| `src/proxy/engine.rs` | `ProxyEngine`。番ごとに決めるサービスとの境界で、番とその文脈を渡すと、`Silent`か`Reply`が返る |
+| `src/proxy/engine.rs` | 番ごとに決めるサービスとの境界で使う型（文脈・判断・エラー）。番とその文脈を渡すと、`Silent`か`Reply`が返る |
 | `src/proxy/prompt.rs` | 文章のエンジンに伝える3つの段（ASTAROTの方針、利用者のメモ、JSONのデータとしての聞こえた内容）と、返ってきたJSONの答えの読み取り |
 | `src/proxy/safety.rs` | 答えを話す前の検査（2文まで、日本語は120字、ほかの言語は220字まで、リンク、メールアドレス、電話番号、郵便番号なし、禁止した言葉なし）、声での知らせ、決まった断りの言葉、予算 |
 

@@ -554,7 +554,7 @@ fn load(arguments: &Arguments) -> Result<(Stream, Profile), Failure> {
             log("pitch extractor", &error);
             classify(&error, device, Failure::RuntimeIncomplete)
         })?;
-        Ok(Converter { features, pitch: Box::new(pitch), synthesizer, index, version: model.version })
+        Ok(Converter { features, pitch, synthesizer, index, version: model.version })
     };
     let converter = networks(index)?;
     let stream_for = |converter: Converter, profile: Profile| {

@@ -1,4 +1,4 @@
-//! Pitch: the extractor boundary, the RMVPE front and back ends, and the conversion of
+//! Pitch: the RMVPE front and back ends, and the conversion of
 //! an F0 track into what the synthesizer takes (specification section 5).
 
 use std::sync::Arc;
@@ -6,19 +6,10 @@ use std::sync::Arc;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
-use crate::error::Result;
-
 /// Frames per second of every pitch track in this crate (160 samples at 16 kHz).
 pub const FRAME_RATE: usize = 100;
 /// Samples per pitch frame at 16 kHz.
 pub const HOP: usize = 160;
-
-/// A pitch extractor. RMVPE is the required one; others can stand in behind this trait.
-pub trait F0Estimator: Send {
-    /// F0 in Hz per 10 ms frame of 16 kHz audio, `0.0` where unvoiced.
-    /// Returns `audio.len() / 160 + 1` frames.
-    fn estimate(&mut self, audio: &[f32]) -> Result<Vec<f32>>;
-}
 
 const N_FFT: usize = 1024;
 const N_MELS: usize = 128;

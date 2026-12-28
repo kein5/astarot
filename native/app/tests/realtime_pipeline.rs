@@ -18,7 +18,7 @@ use astarot_app::start_realtime_controller;
 use astarot_core::controller::messages::plan::workflow::{StartChoice, StartResult};
 use astarot_audio_routing::graph::{Endpoint, OutputOption, Source as RouteSource};
 use astarot_audio_routing::identity::Device;
-use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch};
+use astarot_audio_routing::manager::{DeviceBackend, Topology};
 use astarot_audio_routing::monitor::MonitorFactory;
 use astarot_audio_routing::platform::AudioPlatform;
 use astarot_audio_routing::report::Reporter;
@@ -69,7 +69,6 @@ impl MeterFactory for NoMeters {
 }
 
 struct NoWatch;
-impl Watch for NoWatch {}
 
 #[derive(Clone)]
 struct FakeAudio {
@@ -133,7 +132,7 @@ impl DeviceBackend for FakeAudio {
     fn endpoint_ids(&self) -> HashMap<String, Vec<String>> {
         HashMap::new()
     }
-    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         Some(Box::new(NoWatch))
     }
     fn meters(&self) -> Arc<dyn MeterFactory> {

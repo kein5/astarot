@@ -9,7 +9,7 @@ use ort::session::Session;
 use ort::value::Tensor;
 
 use crate::error::{Error, Result};
-use crate::f0::{self, F0Estimator, MelSpectrogram};
+use crate::f0::{self, MelSpectrogram};
 use crate::model::{Version, VoiceModel};
 use crate::noise::{self, Generator};
 use crate::synth::{self, io};
@@ -327,10 +327,9 @@ impl Rmvpe {
         let (input, output) = (name(session.inputs())?, name(session.outputs())?);
         Ok(Rmvpe { session, mel: MelSpectrogram::new(), input, output, threshold: 0.03 })
     }
-}
-
-impl F0Estimator for Rmvpe {
-    fn estimate(&mut self, audio: &[f32]) -> Result<Vec<f32>> {
+    /// F0 in Hz per 10 ms frame of 16 kHz audio, `0.0` where unvoiced.
+    /// Returns `audio.len() / 160 + 1` frames.
+    pub fn estimate(&mut self, audio: &[f32]) -> Result<Vec<f32>> {
         let (mel, frames) = self.mel.compute(audio);
         let padded = f0::padded_frames(frames);
         let bands = mel.len() / frames;

@@ -17,7 +17,7 @@ process that replaces the external PyTorch runtime the voice changer used before
 | Index `.index` (3.3, 7) | `src/index.rs` | Reads FAISS `IVF…,Flat` (what training writes) and flat L2 files; searches the `nprobe` closest lists like FAISS does. A trained-but-empty index is refused. |
 | Input filter (4) | `src/filter.rs` | Fifth-order Butterworth high-pass at 48 Hz, applied forward and backward. |
 | Splitting long input (4) | `src/pipeline.rs` | Cuts at the quietest point near every interval, with reflected padding. |
-| F0 (5) | `src/f0.rs`, `src/backend.rs` | Log-mel front end and salience decoding here; the RMVPE network runs on ONNX Runtime. Extractors sit behind the `F0Estimator` trait. |
+| F0 (5) | `src/f0.rs`, `src/backend.rs` | Log-mel front end and salience decoding here; the RMVPE network runs on ONNX Runtime (`Rmvpe`). |
 | HuBERT features (6) | `src/backend.rs` | ONNX Runtime; one graph gives both the v2 (768) and the v1 (256) features. |
 | Blend, protect, ×2 (7, 8) | `src/index.rs`, `src/pipeline.rs` | |
 | Synthesizer (9) | `src/synth.rs`, `src/onnx.rs` | The VITS + NSF network is built as an ONNX graph from the model's own weights at load time, for v1/v2, with or without F0, at any upsampling layout. |
@@ -696,7 +696,7 @@ tooling and are not shipped.
 | 索引`.index`（3.3、7） | `src/index.rs` | FAISSの`IVF…,Flat`（学習が書くもの）と平坦なL2のファイルを読む。FAISSと同じく、近いほうから`nprobe`個のリストを探す。学習済みで空の索引は断る。 |
 | 入力のフィルター（4） | `src/filter.rs` | 48 Hzの5次のバターワースのハイパスを、前向きと後ろ向きにかける。 |
 | 長い入力の分割（4） | `src/pipeline.rs` | 一定の間隔の近くでいちばん静かな所で切り、折り返した余白を付ける。 |
-| F0（5） | `src/f0.rs`、`src/backend.rs` | 対数メルの前処理とサリエンスの復号はここで行い、RMVPEのネットワークはONNX Runtimeで動かす。抽出器は`F0Estimator`トレイトの裏にある。 |
+| F0（5） | `src/f0.rs`、`src/backend.rs` | 対数メルの前処理とサリエンスの復号はここで行い、RMVPEのネットワークはONNX Runtime（`Rmvpe`）で動かす。 |
 | HuBERTの特徴量（6） | `src/backend.rs` | ONNX Runtime。1つのグラフが、v2（768）とv1（256）の両方の特徴量を出す。 |
 | 混ぜ合わせ、protect、2倍（7、8） | `src/index.rs`、`src/pipeline.rs` | |
 | 合成器（9） | `src/synth.rs`、`src/onnx.rs` | VITSとNSFのネットワークを、読み込むときにモデル自身の重みからONNXのグラフとして組み立てる。v1とv2、F0ありとなし、どのアップサンプリングの構成にも対応する。 |

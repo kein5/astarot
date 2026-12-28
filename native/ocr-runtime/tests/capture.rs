@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use astarot_ocr_runtime::capture::portal::{frame_from_pixels, frame_path, parse_header, SharedWindowCapture, DIRECTORY_ENV};
-use astarot_ocr_runtime::capture::{is_frame_blank, probe_capture, OcrCapture, Platform, SharedState, SharedWindow, VrCapture, WindowCapture, BACKEND_NONE, BACKEND_OPENVR, BACKEND_PORTAL, BACKEND_X11};
+use astarot_ocr_runtime::capture::{is_frame_blank, probe_capture, OcrCapture, Platform, SharedState, VrCapture, WindowCapture, BACKEND_NONE, BACKEND_OPENVR, BACKEND_PORTAL, BACKEND_X11};
 use astarot_ocr_runtime::detection::Surface;
 use astarot_ocr_runtime::failure::{Clock, Failure, Log};
 use astarot_ocr_runtime::pipeline::{CaptureStatus, FrameSource};
@@ -351,7 +351,7 @@ impl Rig {
         Platform {
             window_backend: BACKEND_X11,
             window: Box::new(FakeWindow(self.window.clone())),
-            shared: with_shared.then(|| Box::new(shared(&self.path)) as Box<dyn SharedWindow>),
+            shared: with_shared.then(|| shared(&self.path)),
             vr: Box::new(move || Box::new(FakeVr(vr.clone())) as Box<dyn VrCapture>),
             steamvr_running: Box::new(move || *steamvr.lock().unwrap()),
         }

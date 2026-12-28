@@ -33,7 +33,6 @@ impl Reporter for Quiet {
 type Enumerate = Box<dyn Fn() -> RawLists + Send + Sync>;
 
 struct WatchToken(Arc<AtomicUsize>);
-impl Watch for WatchToken {}
 impl Drop for WatchToken {
     fn drop(&mut self) {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -63,13 +62,13 @@ impl DeviceBackend for FakeBackend {
     fn enumerate(&self) -> RawLists {
         (lock(&self.enumerate))()
     }
-    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+    fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         self.registered.fetch_add(1, Ordering::SeqCst);
         *lock(&self.handler) = Some(notify);
         if let Some(gate) = &self.watch_gate {
             gate.wait(Duration::from_secs(2));
         }
-        self.registers.then(|| Box::new(WatchToken(self.unregistered.clone())) as Box<dyn Watch>)
+        self.registers.then(|| Box::new(WatchToken(self.unregistered.clone())) as Box<dyn std::any::Any>)
     }
     fn meters(&self) -> Arc<dyn MeterFactory> {
         Arc::new(NoMeters)
@@ -578,7 +577,7 @@ fn real_tracker_change_reaches_the_default_speaker() {
         fn enumerate(&self) -> RawLists {
             RawLists { speaker_devices: self.0.clone(), default_speaker_device: self.0[0].clone(), ..RawLists::none() }
         }
-        fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+        fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
             None
         }
         fn meters(&self) -> Arc<dyn MeterFactory> {

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::graph::{microphone_devices, PIPEWIRE_MIC_HOST};
-use crate::manager::{DeviceBackend, Topology, Watch};
+use crate::manager::{DeviceBackend, Topology};
 use crate::snapshot::{DefaultMic, Host, RawLists};
 use crate::tracker::{Flow, MeterFactory, MeterSource};
 
@@ -42,7 +42,7 @@ impl DeviceBackend for PipeWireBackend {
         lists
     }
 
-    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn std::any::Any>> {
         None
     }
 

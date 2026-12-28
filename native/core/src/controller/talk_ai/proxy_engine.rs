@@ -7,7 +7,7 @@
 //! Only the request's body carries what was heard, and nothing of it, of the answer or of the
 //! key is logged or kept in an error: an error is a fixed code.
 
-use astarot_talk_ai::proxy::{Cancel, EngineError, ProxyDecision, ProxyEngine, TurnContext, prompt};
+use astarot_talk_ai::proxy::{Cancel, EngineError, ProxyDecision, TurnContext, prompt};
 use astarot_translation::http::{HttpError, Request, Timeouts, Transport};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -45,8 +45,8 @@ fn engine_error(error: HttpError) -> EngineError {
     }
 }
 
-impl ProxyEngine for ChatEngine {
-    fn decide(&self, context: &TurnContext, cancel: &Cancel) -> Result<ProxyDecision, EngineError> {
+impl ChatEngine {
+    pub(super) fn decide(&self, context: &TurnContext, cancel: &Cancel) -> Result<ProxyDecision, EngineError> {
         let url = format!("{}/chat/completions", self.base.trim_end_matches('/'));
         let body = self.body(context);
         let mut request = Request::post_json(&url, &body).cancellable(cancel);

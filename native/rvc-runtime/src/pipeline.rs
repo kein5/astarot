@@ -2,9 +2,9 @@
 //! to the waveform at the model's sample rate.
 
 use crate::audio;
-use crate::backend::{FeatureExtractor, Synthesizer, MIN_FEATURE_SAMPLES};
+use crate::backend::{FeatureExtractor, Rmvpe, Synthesizer, MIN_FEATURE_SAMPLES};
 use crate::error::{Error, Result};
-use crate::f0::{self, F0Estimator, Pitch, HOP};
+use crate::f0::{self, Pitch, HOP};
 use crate::filter;
 use crate::index::FeatureIndex;
 use crate::model::Version;
@@ -98,7 +98,7 @@ pub struct Trace {
 /// Everything needed to convert with one voice model.
 pub struct Converter {
     pub features: FeatureExtractor,
-    pub pitch: Box<dyn F0Estimator>,
+    pub pitch: Rmvpe,
     pub synthesizer: Synthesizer,
     pub index: Option<FeatureIndex>,
     pub version: Version,

@@ -106,7 +106,7 @@ fn run(arguments: Arguments) -> astarot_rvc_runtime::Result<()> {
     let converter = Converter {
         // A folder is the hubert_base checkpoint the application uses; a file an exported graph.
         features: if arguments.hubert.is_dir() { FeatureExtractor::from_checkpoint(&arguments.hubert, arguments.device)? } else { FeatureExtractor::load(&arguments.hubert, arguments.device)? },
-        pitch: Box::new(Rmvpe::load(&arguments.rmvpe, arguments.device)?),
+        pitch: Rmvpe::load(&arguments.rmvpe, arguments.device)?,
         synthesizer: Synthesizer::new(&model, arguments.device)?,
         index,
         version: model.version,
