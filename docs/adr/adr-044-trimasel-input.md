@@ -50,7 +50,7 @@ All frames are LF-terminated UTF-8 JSON. Byte limits exclude the trailing LF. Th
    - Before sending text, TRIMASEL must verify `protocol == 2` and `ready == true`. On Windows, TRIMASEL must also read `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce` and verify `ready.nonce` in constant time.
 2. **Input frame (TRIMASEL -> ASTAROT, up to 256 KiB including JSON escaping)**:
    - `{"kind":"input","text":"..."}`
-   - One frame per connection; pipelined trailing bytes already buffered in the reader or OS stream buffer are rejected with `invalid_request` without blocking for EOF, and any bytes arriving after the reply are discarded on close. Text is treated strictly as data (UTF-8 newlines are preserved; NUL bytes and blank/whitespace-only text are rejected).
+   - One frame per connection; pipelined trailing bytes already buffered in the reader or OS stream buffer at the moment the check runs are rejected with `invalid_request` without blocking for EOF. Any bytes arriving after that check completes (whether before or after the reply is written) are never read and are discarded when the receiver closes the connection. Text is treated strictly as data (UTF-8 newlines are preserved; NUL bytes and blank/whitespace-only text are rejected).
 3. **Reply (ASTAROT -> TRIMASEL, up to 1,024 bytes)**:
    - On admission into ASTAROT's bounded FIFO delivery queue (capacity 32): `{"ok":true}`.
    - On rejection: `{"ok":false,"reason":"<code?>"}`, where `reason` is one of `too_large`, `invalid_request`, `invalid_kind`, `invalid_text`, `empty_text`, `busy`, or `inactive`.
@@ -135,7 +135,7 @@ Related: [ADR-041](adr-041-trimasel.md) を置き換え、[ライブCLI](adr-029
    - TRIMASEL は本文を送る前に `protocol == 2` と `ready == true` を確認します。Windows では `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce` を読み込み、`ready.nonce` と定数時間で照合します。
 2. **入力フレーム（TRIMASEL → ASTAROT、JSON エスケープ込みで上限 256 KiB）**
    - `{"kind":"input","text":"..."}`
-   - 1 接続につき 1 フレームとします。受信バッファーまたは OS のストリームバッファーに既に届いている後続バイトのパイプライン送信は EOF を待たずに `invalid_request` で拒否し、応答後に届いたバイトは接続切断時に破棄します。本文はデータとして扱い、UTF-8 の改行は保持し、NUL バイトや空白のみの本文は拒否します。
+   - 1 接続につき 1 フレームとします。検査時点で受信バッファーまたは OS のストリームバッファーに既に届いている後続バイトのパイプライン送信は EOF を待たずに `invalid_request` で拒否します。検査完了後に届いたバイト（応答の前後を問わず）は読み取られず、接続切断時に破棄します。本文はデータとして扱い、UTF-8 の改行は保持し、NUL バイトや空白のみの本文は拒否します。
 3. **応答（ASTAROT → TRIMASEL、上限 1,024 バイト）**
    - 有界 FIFO 配送キュー（上限 32 件）へ受理できたとき：`{"ok":true}`
    - 拒否するとき：`{"ok":false,"reason":"<コード>"}`（`too_large`・`invalid_request`・`invalid_kind`・`invalid_text`・`empty_text`・`busy`・`inactive` のいずれか）

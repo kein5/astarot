@@ -1026,6 +1026,35 @@ impl Voice {
             }
             languages.extend(ready);
         }
+        // Include roles required by each individually wired TRIMASEL input node so mixed
+        // original + translated TRIMASEL or Chat+TRIMASEL topologies start every needed server role.
+        if settings.mode != "off"
+            && let Some(project) = core.active_project()
+            && let Some(speech) = project.graph.node_in_use(crate::controller::messages::plan::runtimes::SPEECH)
+        {
+            for node_id in project.graph.enabled_trimasel_input_ids() {
+                let stage = project.graph.speech_input_for_node(&node_id, &speech.id);
+                if stage == "off" {
+                    continue;
+                }
+                let inputs = core.delivery_inputs_for(TextSource::Chat, Some(&node_id));
+                match stage {
+                    "original" => {
+                        if let Some(lang) = own(&inputs) {
+                            languages.push(lang);
+                        }
+                    }
+                    "translated" if translating => {
+                        if let Some(target) = inputs.target.get(&settings.target_slot)
+                            && target.enable
+                        {
+                            languages.push(target.language.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut roles = Vec::new();
         for language in languages {
             let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;

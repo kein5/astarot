@@ -1776,7 +1776,7 @@ impl Core {
         self.delivery_inputs_for(source, None)
     }
 
-    pub(super) fn delivery_inputs_for(&self, source: TextSource, input: Option<&str>) -> DeliveryInputs {
+    pub(in crate::controller) fn delivery_inputs_for(&self, source: TextSource, input: Option<&str>) -> DeliveryInputs {
         let selected = self.delivery.selected.read().unwrap();
         let live = self.delivery.lifecycle.lock().unwrap().languages.clone();
         let epoch = self.delivery_epoch();

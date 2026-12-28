@@ -51,6 +51,11 @@ impl Listener {
     }
 
     fn bind_socket(socket_path: &Path, check_live: bool) -> io::Result<Self> {
+        let _lock = if check_live {
+            Some(lock_bind_path(socket_path)?)
+        } else {
+            None
+        };
         match fs::symlink_metadata(socket_path) {
             Ok(meta) if meta.file_type().is_dir() => {
                 return Err(io::Error::new(
@@ -342,6 +347,40 @@ fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+struct BindLock(fs::File);
+
+impl Drop for BindLock {
+    fn drop(&mut self) {
+        unsafe {
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
+/// Serializes fixed-path socket check, stale unlink, and bind across processes on the same machine.
+fn lock_bind_path(socket_path: &Path) -> io::Result<BindLock> {
+    let mut lock_name = socket_path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = PathBuf::from(lock_name);
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock_path)?;
+    loop {
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc == 0 {
+            return Ok(BindLock(file));
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(err);
+    }
 }
 
 /// Connects to a local Unix domain socket and verifies the server's peer UID.

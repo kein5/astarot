@@ -602,6 +602,24 @@ mod tests {
         assert_eq!(reply["reason"], "invalid_request");
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
 
+        // 4b. Accepts a single frame sent across split writes, and rejects 8192-byte frame + split second frame.
+        {
+            let stream = platform::connect_verified(&socket_path, Duration::from_secs(2)).unwrap();
+            let mut reader = BufReader::new(stream);
+            let _ = read_ndjson_line(&mut reader, 1024).unwrap().unwrap();
+            let full = format!("{}\n", serde_json::json!({"kind": "input", "text": "分割送信"}));
+            let (part1, part2) = full.as_bytes().split_at(10);
+            reader.get_mut().write_all(part1).unwrap();
+            reader.get_mut().flush().unwrap();
+            thread::sleep(Duration::from_millis(20));
+            reader.get_mut().write_all(part2).unwrap();
+            reader.get_mut().flush().unwrap();
+            let reply_line = read_ndjson_line(&mut reader, 1024).unwrap().unwrap();
+            let reply: serde_json::Value = serde_json::from_str(&reply_line).unwrap();
+            assert_eq!(reply, serde_json::json!({"ok": true}));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "分割送信");
+        }
+
         // 5. Rejects second live binder on the same fixed socket path without unlinking the first.
         let conflict = TrimaselInputServer::start_at_path(
             &socket_path,
@@ -632,17 +650,36 @@ mod tests {
         assert!(!socket_path.exists());
         drop(idle_reader);
 
-        // 7. A stale socket file is cleaned up on bind.
+        // 7. Concurrent binders racing on a stale socket serialize via bind lock: exactly one wins.
         let stale = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
         drop(stale);
         assert!(socket_path.exists());
-        let rebound = TrimaselInputServer::start_at_path(
-            &socket_path,
-            scope,
-            Arc::new(|_, _| {}),
-        )
-        .unwrap();
-        rebound.stop();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let results: Vec<io::Result<TrimaselInputServer>> = thread::scope(|s| {
+            let mut handles = Vec::new();
+            for _ in 0..2 {
+                let b = Arc::clone(&barrier);
+                let p = &socket_path;
+                handles.push(s.spawn(move || {
+                    b.wait();
+                    TrimaselInputServer::start_at_path(p, scope, Arc::new(|_, _| {}))
+                }));
+            }
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let mut winners = Vec::new();
+        let mut conflicts = 0usize;
+        for res in results {
+            match res {
+                Ok(srv) => winners.push(srv),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => conflicts += 1,
+                Err(err) => panic!("unexpected concurrent bind error: {err:?}"),
+            }
+        }
+        assert_eq!(winners.len(), 1, "exactly one concurrent binder must win");
+        assert_eq!(conflicts, 1, "losing binder must get AlreadyExists");
+        assert!(socket_path.exists());
+        winners.pop().unwrap().stop();
         assert!(!socket_path.exists());
     }
 }
