@@ -687,6 +687,72 @@ impl Drop for ManualChat<'_> {
     }
 }
 
+/// Maximum packed RGBA8 payload allowed for one screen-region frame (4 MiB, ADR-039).
+pub const SCREEN_REGION_MAX_RGBA_BYTES: usize = 4 * 1024 * 1024;
+
+/// A cropped, ADR-039-bounded single-shot BGR frame produced by `core.screen_region`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenRegionFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgr: Vec<u8>,
+}
+
+impl ScreenRegionFrame {
+    /// Crops a packed BGR image to normalized permille bounds and enforces ADR-039 1280 px & 4 MiB caps.
+    pub fn crop_from_bgr(
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        region_permille: (u64, u64, u64, u64),
+    ) -> Option<Self> {
+        let (mut bgr, mut out_w, mut out_h) =
+            utility::crop_and_bound_bgr(pixels, width, height, region_permille)?;
+        let max_pixels = SCREEN_REGION_MAX_RGBA_BYTES / 4;
+        let count = (out_w as usize).saturating_mul(out_h as usize);
+        if count > max_pixels && count > 0 {
+            let scale = (max_pixels as f64 / count as f64).sqrt();
+            let nw = ((f64::from(out_w) * scale).floor() as u32).max(1);
+            let nh = ((f64::from(out_h) * scale).floor() as u32).max(1);
+            let mut down = vec![0u8; (nw as usize) * (nh as usize) * 3];
+            for oy in 0..nh {
+                let sy = ((u64::from(oy) * u64::from(out_h)) / u64::from(nh)) as u32;
+                for ox in 0..nw {
+                    let sx = ((u64::from(ox) * u64::from(out_w)) / u64::from(nw)) as u32;
+                    let src_idx = ((sy as usize) * (out_w as usize) + (sx as usize)) * 3;
+                    let dst_idx = ((oy as usize) * (nw as usize) + (ox as usize)) * 3;
+                    down[dst_idx..dst_idx + 3].copy_from_slice(&bgr[src_idx..src_idx + 3]);
+                }
+            }
+            bgr = down;
+            out_w = nw;
+            out_h = nh;
+        }
+        let frame = Self { width: out_w, height: out_h, bgr };
+        frame.within_bounds().then_some(frame)
+    }
+
+    /// Whether this frame obeys ADR-039 dimension (<= 1280 px) and payload (<= 4 MiB RGBA8) caps.
+    pub fn within_bounds(&self) -> bool {
+        let Some(pixels) = (self.width as usize).checked_mul(self.height as usize) else {
+            return false;
+        };
+        let Some(bgr_len) = pixels.checked_mul(3) else {
+            return false;
+        };
+        let Some(rgba_len) = pixels.checked_mul(4) else {
+            return false;
+        };
+        self.width > 0
+            && self.height > 0
+            && self.width.max(self.height) <= utility::SCREEN_REGION_MAX_LONG_EDGE
+            && rgba_len <= SCREEN_REGION_MAX_RGBA_BYTES
+            && self.bgr.len() == bgr_len
+    }
+}
+
+type ScreenRegionImageHook = Arc<dyn Fn(&str, ScreenRegionFrame) + Send + Sync>;
+
 /// What the pipeline keeps between messages.
 #[derive(Default)]
 pub(crate) struct Messages {
@@ -709,6 +775,7 @@ pub(crate) struct Messages {
     utilities: utility::UtilityRuntime,
     self_ref: OnceLock<Weak<Core>>,
     screen_region_hook: RwLock<Option<Arc<dyn Fn((u64, u64, u64, u64)) -> Option<String> + Send + Sync>>>,
+    screen_region_image_hook: RwLock<Option<ScreenRegionImageHook>>,
 }
 
 /// The settings a message keeps from its admission to its last output (`MessageSnapshot`):
@@ -1490,8 +1557,87 @@ impl Core {
         *self.messages().screen_region_hook.write().unwrap() = hook;
     }
 
+    /// Registers a consumer hook invoked when an explicit `core.screen_region` trigger emits a
+    /// bounded cropped frame along an enabled `PortKind::Image` edge (`(target_node_id, frame)`).
+    pub fn set_screen_region_image_hook(&self, hook: Option<ScreenRegionImageHook>) {
+        *self.messages().screen_region_image_hook.write().unwrap() = hook;
+    }
+
+    /// Captures at most one frame from `source` (`"window"`, `"monitor"`, or `"vr"`), drops the
+    /// capture handle immediately, and crops/scales it strictly within ADR-039 bounds.
+    pub fn capture_screen_region_frame(
+        &self,
+        source: &str,
+        region_permille: (u64, u64, u64, u64),
+    ) -> Result<ScreenRegionFrame, &'static str> {
+        use crate::errors::UiErrorCode;
+        let source = match source {
+            "window" | "monitor" | "vr" => source,
+            _ => return Err(UiErrorCode::TalkScreenSourceInvalid.as_str()),
+        };
+        let stopped = AtomicBool::new(false);
+        let factory = Arc::clone(&self.services().talk_ai.screen);
+        let mut reader = factory(source, &stopped)?;
+        let raw = reader.frame()?;
+        drop(reader);
+        let Some(frame) = raw.filter(|img| !img.is_empty()) else {
+            return Err(UiErrorCode::TalkWindowUnavailable.as_str());
+        };
+        ScreenRegionFrame::crop_from_bgr(
+            &frame.data,
+            frame.width as u32,
+            frame.height as u32,
+            region_permille,
+        )
+        .ok_or(UiErrorCode::TalkWindowUnavailable.as_str())
+    }
+
+    /// Delivers a bounded `ScreenRegionFrame` along enabled `PortKind::Image` edges from an
+    /// enabled, consented `core.screen_region` node. Returns whether at least one target received it.
+    pub fn deliver_screen_region_image(
+        self: &Arc<Self>,
+        node_id: &str,
+        frame: ScreenRegionFrame,
+    ) -> bool {
+        if self.shutdown_requested() || !frame.within_bounds() {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let Some(node) = project.graph.nodes.iter().find(|n| {
+            n.id == node_id
+                && n.kind == plan::free_graph::SCREEN_REGION_KIND
+                && n.consent_confirmed()
+                && project.graph.node_is_enabled_in_graph(node_id)
+        }) else {
+            return false;
+        };
+        let _ = node;
+        let targets: Vec<String> = project
+            .graph
+            .edges
+            .iter()
+            .filter(|e| e.is_enabled() && e.from[0] == node_id && e.from[1] == "image")
+            .filter(|e| project.graph.node_is_enabled_in_graph(&e.to[0]))
+            .map(|e| e.to[0].clone())
+            .collect();
+        if targets.is_empty() {
+            return false;
+        }
+        let hook = self.messages().screen_region_image_hook.read().unwrap().clone();
+        let Some(cb) = hook else {
+            return false;
+        };
+        for target_id in targets {
+            cb(&target_id, frame.clone());
+        }
+        true
+    }
+
     /// Triggers one explicit single-shot screen-region capture for `node_id` (`core.screen_region`).
-    /// Output is strictly receiver-side (OCR spec) and can never reach VRChat Chatbox or TTS.
+    /// Requires explicit consent and enabled state; output is strictly receiver-side (ADR-039)
+    /// and can never reach VRChat Chatbox or TTS.
     pub fn trigger_screen_region_node(self: &Arc<Self>, node_id: &str) -> bool {
         if self.shutdown_requested() {
             return false;
@@ -1507,15 +1653,27 @@ impl Core {
         else {
             return false;
         };
-        if !project.graph.node_is_enabled_in_graph(node_id) {
+        if !node.consent_confirmed() || !project.graph.node_is_enabled_in_graph(node_id) {
             return false;
         }
         let region = node.screen_region_permille();
+        let source = node.screen_region_source().to_owned();
+        let mut delivered = false;
+        let has_image_wire = project
+            .graph
+            .edges
+            .iter()
+            .any(|e| e.is_enabled() && e.from[0] == node_id && e.from[1] == "image");
+        if has_image_wire
+            && let Ok(frame) = self.capture_screen_region_frame(&source, region)
+        {
+            delivered |= self.deliver_screen_region_image(node_id, frame);
+        }
         let hook = self.messages().screen_region_hook.read().unwrap().clone();
-        let Some(text) = hook.and_then(|cb| cb(region)) else {
-            return false;
-        };
-        self.deliver_screen_region_text(node_id, &text)
+        if let Some(text) = hook.and_then(|cb| cb(region)) {
+            delivered |= self.deliver_screen_region_text(node_id, &text);
+        }
+        delivered
     }
 
     /// Delivers OCR-extracted text from an explicit `core.screen_region` capture strictly as
@@ -1531,6 +1689,7 @@ impl Core {
         if !project.graph.nodes.iter().any(|n| {
             n.id == node_id
                 && n.kind == plan::free_graph::SCREEN_REGION_KIND
+                && n.consent_confirmed()
                 && project.graph.node_is_enabled_in_graph(node_id)
         }) {
             return false;
@@ -3818,6 +3977,80 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.get("/get/data/logger_feature", super::routes::OPEN, keys::LOGGER_FEATURE);
     b.with("/set/enable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(true));
     b.with("/set/disable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(false));
+    b.with("/get/data/screen_region_permission", super::routes::OPEN, |core, _| {
+        let platform = match core.config().environment().platform {
+            crate::config::Platform::Windows => "windows",
+            crate::config::Platform::Linux => "linux",
+        };
+        #[cfg(target_os = "linux")]
+        let wayland_portal = astarot_platform::hotkey_x11::this_hotkey_session()
+            == astarot_platform::hotkey_x11::HotkeySession::WaylandPortal;
+        #[cfg(not(target_os = "linux"))]
+        let wayland_portal = false;
+        Reply::ok(json!({
+            "platform": platform,
+            "waylandPortal": wayland_portal,
+            "sources": ["window", "monitor", "vr"],
+        }))
+    });
+    b.with("/run/screen_region_capture_once", super::routes::OPEN, |core, data| {
+        let Some(node_id) = data.get("nodeId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+            return Reply::status(400, json!({ "error": "screen_region_node_required" }));
+        };
+        let Some(project) = core.active_project() else {
+            return Reply::conflict("screen_region_no_project");
+        };
+        let Some(node) = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id && n.kind == plan::free_graph::SCREEN_REGION_KIND)
+        else {
+            return Reply::status(400, json!({ "error": "screen_region_node_missing" }));
+        };
+        if !node.consent_confirmed() {
+            return Reply::conflict("screen_region_consent_required");
+        }
+        if !project.graph.node_is_enabled_in_graph(node_id) {
+            return Reply::conflict("screen_region_disabled");
+        }
+        let region = node.screen_region_permille();
+        let source = node.screen_region_source().to_owned();
+        let captured = core.capture_screen_region_frame(&source, region);
+        let (delivered_image, width, height) = match captured {
+            Ok(frame) => {
+                let (w, h) = (frame.width, frame.height);
+                let sent = core.deliver_screen_region_image(node_id, frame);
+                (sent, Some(w), Some(h))
+            }
+            Err(code) => {
+                let text_hook = core.messages().screen_region_hook.read().unwrap().clone();
+                if let Some(text) = text_hook.and_then(|cb| cb(region))
+                    && core.deliver_screen_region_text(node_id, &text)
+                {
+                    return Reply::ok(json!({
+                        "captured": true,
+                        "source": source,
+                        "deliveredImage": false,
+                        "deliveredText": true,
+                    }));
+                }
+                return Reply::conflict(code);
+            }
+        };
+        let text_hook = core.messages().screen_region_hook.read().unwrap().clone();
+        let delivered_text = text_hook
+            .and_then(|cb| cb(region))
+            .is_some_and(|text| core.deliver_screen_region_text(node_id, &text));
+        Reply::ok(json!({
+            "captured": true,
+            "source": source,
+            "width": width,
+            "height": height,
+            "deliveredImage": delivered_image,
+            "deliveredText": delivered_text,
+        }))
+    });
 }
 
 #[cfg(test)]

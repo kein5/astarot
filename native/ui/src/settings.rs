@@ -2470,6 +2470,15 @@ impl App for SettingsApp {
                     self.node_graph.ask_for_files();
                     ui.request_repaint();
                 }
+                NodeGraphAction::TriggerScreenRegionOnce(node_id) => {
+                    if let Some(link) = self.core_link.clone() {
+                        link.send(
+                            "/run/screen_region_capture_once",
+                            Some(&serde_json::json!({ "nodeId": node_id })),
+                        );
+                    }
+                    ui.request_repaint();
+                }
                 NodeGraphAction::OpenInGraph(id) => {
                     self.node_graph.open_workflow(id);
                     self.graph_workspace = true;

@@ -66,6 +66,8 @@ const REGION_X: &str = "regionX";
 const REGION_Y: &str = "regionY";
 const REGION_W: &str = "regionW";
 const REGION_H: &str = "regionH";
+const REGION_SOURCE: &str = "regionSource";
+pub const DEFAULT_REGION_SOURCE: &str = "window";
 const APPEND_FILE: &str = "appendFile";
 const APPEND_FORMAT: &str = "appendFormat";
 const OSC_HOST: &str = "oscHost";
@@ -218,6 +220,8 @@ pub enum NodeValue {
     RegionY(u64),
     RegionW(u64),
     RegionH(u64),
+    /// Screen capture source (`"window"`, `"monitor"`, or `"vr"`) for `core.screen_region`.
+    RegionSource(String),
     /// Relative filename (`.txt` / `.csv` / `.jsonl`) under the managed append folder for `core.file_append`.
     AppendFile(String),
     /// Entry format (`"plain"`, `"timestamped"`, `"csv"`, `"jsonl"`) for `core.file_append`.
@@ -295,7 +299,7 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.caption_delay" => &[SLEEP_DELAY_MS],
         "core.audio_gain" => &[AUDIO_GAIN_DB],
         "core.audio_delay" => &[SLEEP_DELAY_MS],
-        "core.screen_region" => &[REGION_X, REGION_Y, REGION_W, REGION_H],
+        "core.screen_region" => &[REGION_X, REGION_Y, REGION_W, REGION_H, REGION_SOURCE],
         "core.file_append" => &[APPEND_FILE, APPEND_FORMAT],
         "core.osc_send" => &[OSC_HOST, OSC_PORT, OSC_ADDRESS, OSC_VALUE_TYPE],
         _ => &[],
@@ -733,6 +737,16 @@ impl GraphNode {
         self.own(REGION_H)?.as_u64().filter(|v| REGION_SIZE_RANGE.contains(v))
     }
 
+    pub fn own_region_source(&self) -> Option<&str> {
+        self.own(REGION_SOURCE)?
+            .as_str()
+            .filter(|v| matches!(*v, "window" | "monitor" | "vr"))
+    }
+
+    pub fn screen_region_source(&self) -> &str {
+        self.own_region_source().unwrap_or(DEFAULT_REGION_SOURCE)
+    }
+
     /// Normalized capture region `(x, y, w, h)` in permille (`0..=1000`).
     pub fn screen_region_permille(&self) -> (u64, u64, u64, u64) {
         let x = self.own_region_x().unwrap_or(0).min(999);
@@ -874,6 +888,7 @@ impl GraphNode {
             NodeValue::RegionY(v) => (REGION_Y, json!(v)),
             NodeValue::RegionW(v) => (REGION_W, json!(v)),
             NodeValue::RegionH(v) => (REGION_H, json!(v)),
+            NodeValue::RegionSource(v) => (REGION_SOURCE, json!(v)),
             NodeValue::AppendFile(file) => (APPEND_FILE, json!(file.trim())),
             NodeValue::AppendFormat(fmt) => (APPEND_FORMAT, json!(fmt)),
             NodeValue::OscHost(host) => (OSC_HOST, json!(host.trim())),
@@ -927,6 +942,7 @@ impl GraphNode {
             NodeValue::RegionY(_) => next.own_region_y().is_some(),
             NodeValue::RegionW(_) => next.own_region_w().is_some(),
             NodeValue::RegionH(_) => next.own_region_h().is_some(),
+            NodeValue::RegionSource(_) => next.own_region_source().is_some(),
             NodeValue::AppendFile(_) => next.own_append_file().is_some(),
             NodeValue::AppendFormat(_) => next.own_append_format().is_some(),
             NodeValue::OscHost(_) => next.own_osc_host().is_some(),
@@ -982,6 +998,7 @@ impl GraphNode {
             || self.own_region_y().is_some()
             || self.own_region_w().is_some()
             || self.own_region_h().is_some()
+            || self.own_region_source().is_some()
             || self.own_append_file().is_some()
             || self.own_append_format().is_some()
             || self.own_osc_host().is_some()

@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (601: get 263, set 154, delete 16, enable 50, disable 53, run 65)
+## Requests (603: get 264, set 154, delete 16, enable 50, disable 53, run 66)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -533,6 +533,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/logger_feature` | get | accepted |  |
 | `/set/enable/logger_feature` | enable | accepted |  |
 | `/set/disable/logger_feature` | disable | accepted |  |
+| `/get/data/screen_region_permission` | get | accepted |  |
+| `/run/screen_region_capture_once` | run | accepted |  |
 | `/run/import_saved_phrases_audio` | run | accepted | masked in the log |
 | `/run/remove_saved_phrases_audio` | run | accepted | masked in the log |
 | `/run/play_saved_phrases_audio` | run | accepted | masked in the log |
@@ -768,7 +770,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（601件: 取得 263、設定 154、削除 16、有効化 50、無効化 53、実行 65）
+## 要求（603件: 取得 264、設定 154、削除 16、有効化 50、無効化 53、実行 66）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1289,6 +1291,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/logger_feature` | 取得 | 可 |  |
 | `/set/enable/logger_feature` | 有効化 | 可 |  |
 | `/set/disable/logger_feature` | 無効化 | 可 |  |
+| `/get/data/screen_region_permission` | 取得 | 可 |  |
+| `/run/screen_region_capture_once` | 実行 | 可 |  |
 | `/run/import_saved_phrases_audio` | 実行 | 可 | ログで伏せる |
 | `/run/remove_saved_phrases_audio` | 実行 | 可 | ログで伏せる |
 | `/run/play_saved_phrases_audio` | 実行 | 可 | ログで伏せる |

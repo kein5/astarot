@@ -1,6 +1,6 @@
 //! Tests of the ground the graph stands on and of the line around it.
 
-use segal_cpui::node_card::{PORT_AUDIO_COLOR, PORT_TEXT_COLOR};
+use segal_cpui::node_card::{PORT_AUDIO_COLOR, PORT_IMAGE_COLOR, PORT_TEXT_COLOR};
 use segal_cpui::{PRESETS, SegalTheme, contrast_ratio, tint_over};
 use astarot_i18n::keys::node_graph::{self as ng, sidebar as words};
 use cpui::accesskit::Role;
@@ -101,7 +101,7 @@ fn what_is_drawn_on_the_graphs_ground_can_be_read() {
             ("active", p.state_active), ("warning", p.state_warning), ("failed", p.state_failed)] {
             check(what, ink, ground, 4.5);
         }
-        for (what, ink) in [("audio wires", PORT_AUDIO_COLOR), ("text wires", PORT_TEXT_COLOR), ("event wires", p.speaker_c),
+        for (what, ink) in [("audio wires", PORT_AUDIO_COLOR), ("text wires", PORT_TEXT_COLOR), ("event wires", p.speaker_c), ("image wires", PORT_IMAGE_COLOR),
             ("a field's edge", p.field_border), ("the focus ring", tint_over(theme.to_cpui_theme().ring, ground))] {
             check(what, ink, ground, 3.);
         }

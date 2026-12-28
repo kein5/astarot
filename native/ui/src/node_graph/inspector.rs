@@ -18,14 +18,16 @@
 //!    groups sit flush-right inside their Winc row; input widths follow kind constants.
 
 use astarot_core::controller::messages::plan::free_graph::{
-    AUDIO_DELAY_KIND, CAPTION_DELAY_KIND, GraphNode, default_xy, is_safety_guarded_kind,
+    AUDIO_DELAY_KIND, CAPTION_DELAY_KIND, GraphNode, SCREEN_REGION_KIND, default_xy,
+    is_safety_guarded_kind,
 };
 use astarot_core::controller::messages::plan::{Project, files};
 use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{FontWeight, IconName, Key, Rect, Response, Ui};
+use cpui::{Font, FontWeight, IconName, Key, Rect, Response, Sizing, Ui};
+use segal_cpui::node_card::PORT_IMAGE_COLOR;
 use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, SwitchOptions, danger_theme, scaled_switch, status_readout};
 
 use crate::settings_frame::PageId;
@@ -328,6 +330,20 @@ pub enum InspectorAction {
         audio_delay_ms: u64,
         ensure_audio_delay_node: bool,
     },
+    /// Updates `regionX`, `regionY`, `regionW`, and `regionH` atomically from the region picker UI.
+    SetScreenRegionBounds {
+        node_id: String,
+        x: u64,
+        y: u64,
+        w: u64,
+        h: u64,
+    },
+    /// Opens the explicit screen-capture consent dialog for a `core.screen_region` node.
+    RequestScreenRegionConsent(String),
+    /// Revokes capture consent and disables a `core.screen_region` node (ADR-039).
+    RevokeScreenRegionConsent(String),
+    /// Triggers one explicit single-shot screen-region capture (never continuous polling).
+    TriggerScreenRegionOnce(String),
 }
 
 /// Built-in pairing preset combining `core.caption_delay` and `core.audio_delay`.
@@ -713,6 +729,7 @@ pub(super) fn show_inspector(
                                     action = Some(way);
                                 }
                                 delay_pairing_section(ui, theme, &rows, project, node, meta, can_edit, &mut action);
+                                screen_region_section(ui, theme, &rows, node, meta, can_edit, unlocked, settings.state, &mut action);
                                 route_section(ui, &rows, project, meta, can_edit, &mut action);
                                 let shared_peers = shared_server_peers(project, catalog, &meta.id);
                                 if !shared_peers.is_empty() {
@@ -747,10 +764,299 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
         "core.chatbox" => (ReadoutTone::Info, ng::GUARD_CHATBOX_NOTICE),
         "core.output" => (ReadoutTone::Warning, ng::GUARD_OUTPUT_VIRTUAL_MIC_NOTICE),
         "core.ocr" => (ReadoutTone::Info, ng::GUARD_PRIVACY_NOTICE),
+        SCREEN_REGION_KIND => (ReadoutTone::Info, ng::GUARD_SCREEN_REGION_NOTICE),
         kind if is_safety_guarded_kind(kind) => (ReadoutTone::Info, ng::GUARD_PRIVACY_NOTICE),
         _ => return,
     };
     status_readout(ui, theme, tone, &words.to_string());
+}
+
+/// Interactive region selector, quick bounds presets, and capture permission flow for `core.screen_region`.
+#[allow(clippy::too_many_arguments)]
+fn screen_region_section(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    rows: &InspectorRowLayout<'_>,
+    node: Option<&GraphNode>,
+    meta: &NodeMeta,
+    can_edit: bool,
+    unlocked: bool,
+    state: &mut super::node_settings::NodeSettings,
+    action: &mut Option<InspectorAction>,
+) {
+    if meta.kind != SCREEN_REGION_KIND {
+        return;
+    }
+    let consented = node.is_some_and(GraphNode::consent_confirmed);
+    let saved_bounds = node.map_or((0, 0, 1000, 1000), GraphNode::screen_region_permille);
+
+    // 1. Interactive region picker + quick region presets.
+    rows.section(ui, &ng::settings::REGION_PICKER_SECTION.to_string(), |ui| {
+        ui.text(ng::settings::REGION_PICKER_HINT.to_string())
+            .w_fill()
+            .text_size(theme.typography.description)
+            .text_color(theme.palette.secondary_text);
+
+        let active_drag = state
+            .region_drag
+            .as_ref()
+            .filter(|(id, _, _)| id == &meta.id)
+            .map(|(_, a, b)| normalized_drag_to_permille(*a, *b));
+        let (rx, ry, rw, rh) = active_drag.unwrap_or(saved_bounds);
+
+        let aria = tr!(
+            ng::settings::REGION_PICKER_ARIA,
+            x = format!("{:.1}", rx as f64 / 10.0),
+            y = format!("{:.1}", ry as f64 / 10.0),
+            w = format!("{:.1}", rw as f64 / 10.0),
+            h = format!("{:.1}", rh as f64 / 10.0)
+        )
+        .to_string();
+        let palette = theme.palette;
+        let radius = theme.radii.control;
+        let badge_text = format!(
+            "{:.0}%, {:.0}%  {:.0}×{:.0}%",
+            rx as f64 / 10.0,
+            ry as f64 / 10.0,
+            rw as f64 / 10.0,
+            rh as f64 / 10.0,
+        );
+        let picker_resp = ui.key(("ng-region-picker", meta.id.as_str()), |ui| {
+            ui.canvas(Sizing::FILL, 180.0)
+                .track_pointer()
+                .aria_role(Role::Canvas)
+                .aria_label(&aria)
+                .rounded(radius)
+                .paint(move |p| {
+                    let (w, h) = p.size();
+                    p.rounded(Rect::new(0.0, 0.0, w, h), radius, palette.canvas);
+                    // Subtle 3x3 rule-of-thirds grid to help orient screen coordinates.
+                    for i in 1..3 {
+                        let gx = w * (i as f32 / 3.0);
+                        let gy = h * (i as f32 / 3.0);
+                        p.line((gx, 1.0), (gx, h - 1.0), 1.0, palette.border.alpha(0.45));
+                        p.line((1.0, gy), (w - 1.0, gy), 1.0, palette.border.alpha(0.45));
+                    }
+
+                    let sx = (rx as f32 / 1000.0) * w;
+                    let sy = (ry as f32 / 1000.0) * h;
+                    let sw = ((rw as f32 / 1000.0) * w).max(4.0).min(w - sx);
+                    let sh = ((rh as f32 / 1000.0) * h).max(4.0).min(h - sy);
+
+                    // Dim outside the selected capture region so the active window area stands out.
+                    let scrim = palette.canvas.alpha(0.62);
+                    if sy > 0.0 {
+                        p.rect(Rect::new(0.0, 0.0, w, sy), scrim);
+                    }
+                    if sy + sh < h {
+                        p.rect(Rect::new(0.0, sy + sh, w, h - (sy + sh)), scrim);
+                    }
+                    if sx > 0.0 {
+                        p.rect(Rect::new(0.0, sy, sx, sh), scrim);
+                    }
+                    if sx + sw < w {
+                        p.rect(Rect::new(sx + sw, sy, w - (sx + sw), sh), scrim);
+                    }
+
+                    // Highlight selected rectangle with PORT_IMAGE_COLOR + corner handles.
+                    p.rect(Rect::new(sx, sy, sw, sh), PORT_IMAGE_COLOR.alpha(0.18));
+                    p.line((sx, sy), (sx + sw, sy), 2.0, PORT_IMAGE_COLOR);
+                    p.line((sx, sy + sh), (sx + sw, sy + sh), 2.0, PORT_IMAGE_COLOR);
+                    p.line((sx, sy), (sx, sy + sh), 2.0, PORT_IMAGE_COLOR);
+                    p.line((sx + sw, sy), (sx + sw, sy + sh), 2.0, PORT_IMAGE_COLOR);
+
+                    let handle = 6.0;
+                    for (hx, hy) in [
+                        (sx, sy),
+                        (sx + sw - handle, sy),
+                        (sx, sy + sh - handle),
+                        (sx + sw - handle, sy + sh - handle),
+                    ] {
+                        p.rounded(Rect::new(hx, hy, handle, handle), 1.5, PORT_IMAGE_COLOR);
+                    }
+
+                    // Coordinate badge pinned inside bottom-right of canvas.
+                    let font = Font::ui(theme.typography.description).weight(FontWeight::SEMIBOLD);
+                    let tw = p.measure(font, &badge_text).ceil();
+                    let bh = (theme.typography.description + 6.0).ceil();
+                    let bx = (w - tw - 14.0).max(6.0);
+                    let by = (h - bh - 4.0).max(4.0);
+                    p.rounded(Rect::new(bx, by, tw + 10.0, bh), 4.0, palette.rail.alpha(0.88));
+                    p.text(font, (bx + 5.0, by + 2.0), &badge_text, palette.text);
+                })
+        });
+
+        let rect = picker_resp.rect();
+        if can_edit && rect.w > 1.0 && rect.h > 1.0 {
+            if let Some((px, py)) = ui.input().pointer {
+                let norm = [
+                    ((px - rect.x) / rect.w).clamp(0.0, 1.0),
+                    ((py - rect.y) / rect.h).clamp(0.0, 1.0),
+                ];
+                if picker_resp.pressed() && rect.contains(px, py) {
+                    state.region_drag = Some((meta.id.clone(), norm, norm));
+                    ui.request_repaint();
+                } else if let Some((drag_id, anchor, current)) = state.region_drag.as_mut()
+                    && drag_id == &meta.id
+                {
+                    if ui.input().down {
+                        *current = norm;
+                        ui.request_repaint();
+                    } else {
+                        let (x, y, w, h) = normalized_drag_to_permille(*anchor, norm);
+                        state.region_drag = None;
+                        *action = Some(InspectorAction::SetScreenRegionBounds {
+                            node_id: meta.id.clone(),
+                            x,
+                            y,
+                            w,
+                            h,
+                        });
+                    }
+                }
+            } else if ui.input().released
+                && let Some((drag_id, anchor, current)) = state.region_drag.take()
+                && drag_id == meta.id
+            {
+                let (x, y, w, h) = normalized_drag_to_permille(anchor, current);
+                *action = Some(InspectorAction::SetScreenRegionBounds {
+                    node_id: meta.id.clone(),
+                    x,
+                    y,
+                    w,
+                    h,
+                });
+            }
+        }
+
+        // Quick preset region buttons for one-click & keyboard-only selection.
+        const REGION_PRESETS: [(&str, astarot_i18n::Key, (u64, u64, u64, u64)); 5] = [
+            ("full", ng::settings::REGION_PRESET_FULL, (0, 0, 1000, 1000)),
+            ("top", ng::settings::REGION_PRESET_TOP, (100, 50, 800, 300)),
+            ("center", ng::settings::REGION_PRESET_CENTER, (200, 200, 600, 600)),
+            ("bottom", ng::settings::REGION_PRESET_BOTTOM, (100, 650, 800, 300)),
+            ("bottom-left", ng::settings::REGION_PRESET_BOTTOM_LEFT, (0, 550, 450, 450)),
+        ];
+        ui.flow().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
+            for (id, label, (px, py, pw, ph)) in REGION_PRESETS {
+                let selected = saved_bounds == (px, py, pw, ph);
+                let btn = ui.key(("ng-region-preset", id), |ui| {
+                    let mut b = ui.button(label.to_string()).small().disabled(!can_edit);
+                    b = if selected { b.primary() } else { b.outline() };
+                    b.response()
+                });
+                if btn.clicked() && can_edit {
+                    *action = Some(InspectorAction::SetScreenRegionBounds {
+                        node_id: meta.id.clone(),
+                        x: px,
+                        y: py,
+                        w: pw,
+                        h: ph,
+                    });
+                }
+            }
+        });
+    });
+
+    // 2. Permission status, OS capture guidance, revoke flow, and explicit single-shot trigger.
+    rows.section(ui, &ng::settings::REGION_PERMISSION_SECTION.to_string(), |ui| {
+        let (tone, msg) = if consented {
+            (ReadoutTone::Active, ng::settings::REGION_PERMISSION_GRANTED)
+        } else {
+            (ReadoutTone::Warning, ng::settings::REGION_PERMISSION_REQUIRED)
+        };
+        ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
+            status_readout(ui, theme, tone, &msg.to_string());
+        });
+
+        rows.divider(ui);
+        let status_val = if consented {
+            ng::settings::REGION_PERMISSION_STATUS_GRANTED
+        } else {
+            ng::settings::REGION_PERMISSION_STATUS_PENDING
+        };
+        let perm_btn_label = if consented {
+            ng::settings::REGION_PERMISSION_REVOKE_BTN
+        } else {
+            ng::settings::REGION_PERMISSION_GRANT_BTN
+        };
+        let perm_btn = rows.action_row(
+            ui,
+            "region-permission-action",
+            &ng::settings::REGION_PERMISSION_STATUS_LABEL.to_string(),
+            Some(&status_val.to_string()),
+            &perm_btn_label.to_string(),
+            None,
+            !consented,
+            !unlocked,
+        );
+        if perm_btn.clicked() && unlocked {
+            *action = Some(if consented {
+                InspectorAction::RevokeScreenRegionConsent(meta.id.clone())
+            } else {
+                InspectorAction::RequestScreenRegionConsent(meta.id.clone())
+            });
+        }
+
+        rows.divider(ui);
+        let can_capture = consented && meta.enabled && unlocked;
+        let cap_btn = rows.action_row(
+            ui,
+            "region-capture-once",
+            &ng::settings::REGION_CAPTURE_ONCE_LABEL.to_string(),
+            Some(&ng::settings::REGION_CAPTURE_ONCE_DESC.to_string()),
+            &ng::settings::REGION_CAPTURE_ONCE_BTN.to_string(),
+            None,
+            false,
+            !can_capture,
+        );
+        if cap_btn.clicked() && can_capture {
+            *action = Some(InspectorAction::TriggerScreenRegionOnce(meta.id.clone()));
+        }
+
+        rows.divider(ui);
+        let os_note = screen_region_os_note();
+        ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
+            ui.text(os_note.to_string())
+                .w_fill()
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.secondary_text);
+        });
+    });
+}
+
+fn screen_region_os_note() -> astarot_i18n::Key {
+    #[cfg(windows)]
+    {
+        ng::settings::REGION_PERMISSION_OS_WINDOWS
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if astarot_platform::hotkey_x11::this_hotkey_session()
+            == astarot_platform::hotkey_x11::HotkeySession::WaylandPortal
+        {
+            ng::settings::REGION_PERMISSION_OS_WAYLAND
+        } else {
+            ng::settings::REGION_PERMISSION_OS_X11
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        ng::settings::REGION_PERMISSION_OS_X11
+    }
+}
+
+/// Converts normalized canvas drag endpoints (`0.0..=1.0`) into valid permille `(x, y, w, h)` bounds.
+pub(crate) fn normalized_drag_to_permille(a: [f32; 2], b: [f32; 2]) -> (u64, u64, u64, u64) {
+    let x0 = (a[0].min(b[0]).clamp(0.0, 0.999) * 1000.0).round() as u64;
+    let y0 = (a[1].min(b[1]).clamp(0.0, 0.999) * 1000.0).round() as u64;
+    let x1 = (a[0].max(b[0]).clamp(0.0, 1.0) * 1000.0).round() as u64;
+    let y1 = (a[1].max(b[1]).clamp(0.0, 1.0) * 1000.0).round() as u64;
+    let x = x0.min(999);
+    let y = y0.min(999);
+    let w = x1.saturating_sub(x).clamp(20, 1000 - x);
+    let h = y1.saturating_sub(y).clamp(20, 1000 - y);
+    (x, y, w, h)
 }
 
 pub(super) struct DisconnectPress {
@@ -1555,6 +1861,153 @@ mod tests {
                 audio_delay_ms: 300,
                 ensure_audio_delay_node: true,
             })
+        );
+    }
+
+    #[test]
+    fn screen_region_inspector_renders_picker_presets_and_permission_flow() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        assert_eq!(normalized_drag_to_permille([0.1, 0.2], [0.5, 0.7]), (100, 200, 400, 500));
+        assert_eq!(normalized_drag_to_permille([0.6, 0.8], [0.2, 0.3]), (200, 300, 400, 500));
+
+        let dir = tempfile::tempdir().unwrap();
+        let env = astarot_core::config::Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: astarot_core::config::Platform::Linux,
+            compute_devices: vec![astarot_core::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = astarot_core::config::Config::open_with(env, astarot_core::config::secrets::MemoryStore::new());
+        let mut project = Project::from_config(&config);
+        let region_id = project.graph.add_node(SCREEN_REGION_KIND, [260, 200]).unwrap();
+        let catalog = super::super::search::build_node_catalog(&project);
+
+        struct RegionHarness {
+            theme: SegalTheme,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            node_id: String,
+            plugins: super::super::plugin::Panel,
+            settings: super::super::node_settings::NodeSettings,
+            models: super::super::node_models::NodeModels,
+            action: Option<InspectorAction>,
+        }
+        impl App for RegionHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let meta = self.catalog.iter().find(|m| m.id == self.node_id).unwrap();
+                let mut focus_first = false;
+                let act = show_inspector(
+                    ui,
+                    &self.theme,
+                    &Inspected {
+                        project: &self.project,
+                        catalog: &self.catalog,
+                        meta,
+                        panel: Rect::new(0.0, 0.0, 420.0, 1400.0),
+                        is_editable_copy: true,
+                        unlocked: true,
+                        compact: false,
+                        emergency_stopped: false,
+                    },
+                    &mut focus_first,
+                    &mut self.plugins,
+                    super::super::node_settings::CardSettings {
+                        state: &mut self.settings,
+                        can_edit: true,
+                        unlocked: true,
+                    },
+                    &mut self.models,
+                );
+                if act.is_some() {
+                    self.action = act;
+                }
+            }
+        }
+
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::lilac();
+        let mut target = Offscreen::with_fonts(420.0, 1400.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = RegionHarness {
+            theme,
+            project,
+            catalog,
+            node_id: region_id.clone(),
+            plugins: Default::default(),
+            settings: Default::default(),
+            models: Default::default(),
+            action: None,
+        };
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+
+        let tree = ctx.accessibility();
+        let texts: Vec<String> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+            .collect();
+        assert!(texts.iter().any(|t| t == &ng::settings::REGION_PICKER_SECTION.to_string()), "missing picker section: {texts:?}");
+        assert!(texts.iter().any(|t| t == &ng::settings::REGION_PERMISSION_SECTION.to_string()), "missing permission section: {texts:?}");
+        assert!(texts.iter().any(|t| t == &ng::settings::REGION_PERMISSION_REQUIRED.to_string()), "missing consent prompt: {texts:?}");
+
+        // Click "下部" (Bottom) preset button -> emits SetScreenRegionBounds(100, 650, 800, 300).
+        let bottom_label = ng::settings::REGION_PRESET_BOTTOM.to_string();
+        let btn = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(bottom_label.as_str()))
+            .expect("bottom preset button");
+        let bounds = btn.1.bounds().expect("bounds");
+        let (x, y) = (((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+        ctx.input.pointer = Some((x, y));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.released = false;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(
+            app.action.take(),
+            Some(InspectorAction::SetScreenRegionBounds {
+                node_id: region_id.clone(),
+                x: 100,
+                y: 650,
+                w: 800,
+                h: 300,
+            })
+        );
+
+        // Click "権限を確認" (Confirm permission) -> emits RequestScreenRegionConsent.
+        let grant_label = ng::settings::REGION_PERMISSION_GRANT_BTN.to_string();
+        let btn = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(grant_label.as_str()))
+            .map(|(_, n)| n.bounds().expect("bounds"))
+            .expect("grant permission button");
+        let (gx, gy) = (((btn.x0 + btn.x1) * 0.5) as f32, ((btn.y0 + btn.y1) * 0.5) as f32);
+        ctx.input.pointer = Some((gx, gy));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.released = false;
+        let _ = ctx.frame(&mut target, &mut app);
+        assert_eq!(
+            app.action.take(),
+            Some(InspectorAction::RequestScreenRegionConsent(region_id))
         );
     }
 }
