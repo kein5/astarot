@@ -166,9 +166,7 @@ impl Core {
         dry_run: bool,
     ) -> Result<crate::controller::live::protocol::DeleteWorkflowResponse, super::graph::PlanError> {
         use super::graph::PlanError::*;
-        use crate::controller::live::protocol::{
-            CliUndoRef, DeleteWorkflowCommitted, DeleteWorkflowDryRun, DeleteWorkflowResponse,
-        };
+        use crate::controller::live::protocol::{CliUndoRef, DeleteWorkflowResponse};
         if id == 0 {
             return Err(PolicyDenied);
         }
@@ -191,19 +189,21 @@ impl Core {
             return Err(RevisionConflict);
         }
 
-        let replaces_cli_undo = self
+        let replaced_cli_undo = self
             .live
             .peek_cli_undo()
             .map(|(uid, uname)| CliUndoRef { id: uid, name: uname });
         if dry_run {
-            return Ok(DeleteWorkflowResponse::DryRun(DeleteWorkflowDryRun {
+            return Ok(DeleteWorkflowResponse {
                 dry_run: true,
+                deleted: false,
                 id: current.id,
                 revision: current.revision,
                 name: current.name,
                 node_count: current.graph.nodes.len(),
-                replaces_cli_undo,
-            }));
+                undo_token: None,
+                replaced_cli_undo,
+            });
         }
 
         let _workflow_op = self.lock_workflow_op();
@@ -251,15 +251,16 @@ impl Core {
         }
 
         let token = self.live.store_cli_undo(id, current.name.clone(), data);
-        Ok(DeleteWorkflowResponse::Deleted(DeleteWorkflowCommitted {
+        Ok(DeleteWorkflowResponse {
+            dry_run: false,
             deleted: true,
             id: current.id,
             revision: current.revision,
             name: current.name,
             node_count: current.graph.nodes.len(),
-            undo_token: token,
-            replaced_cli_undo: replaces_cli_undo,
-        }))
+            undo_token: Some(token),
+            replaced_cli_undo,
+        })
     }
 
     /// Restores only the most recent CLI deletion matching `token` (D10).

@@ -345,7 +345,7 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
     blocks
 }
 
-/// Typed readiness map matching the wire representation of `/get/data/feature_readiness`.
+/// Typed readiness map for `astarot-cli-2` (`live status`).
 pub fn answer_typed(blocks: &BTreeMap<Feature, Block>) -> FeatureReadinessMap {
     let entry = |feature: Feature| match blocks.get(&feature) {
         None => FeatureReadinessEntry::ready(),
@@ -353,19 +353,39 @@ pub fn answer_typed(blocks: &BTreeMap<Feature, Block>) -> FeatureReadinessMap {
     };
     FeatureReadinessMap {
         translation: entry(Feature::Translation),
-        transcription_send: entry(Feature::TranscriptionSend),
-        transcription_receive: entry(Feature::TranscriptionReceive),
+        mic: entry(Feature::TranscriptionSend),
+        listening: entry(Feature::TranscriptionReceive),
         ocr: entry(Feature::Ocr),
         tts: entry(Feature::Tts),
         rvc: entry(Feature::Rvc),
     }
 }
 
-/// The answer on the wire: every switch by its id, `{"ready": true}`, or `{"ready": false,
-/// "reason", "action", "missing"}` with `action` null when there is nothing to do but wait and
-/// `missing` only when more than one thing is.
+/// The desktop UI answer on `/get/data/feature_readiness`: every switch by its legacy UI id,
+/// `{"ready": true}`, or `{"ready": false, "reason", "action", "missing"}` with `action` null
+/// when there is nothing to do but wait and `missing` only when more than one thing is.
 pub fn answer(blocks: &BTreeMap<Feature, Block>) -> Value {
-    serde_json::to_value(answer_typed(blocks)).expect("feature readiness map serializes")
+    let mut map = serde_json::Map::new();
+    for feature in Feature::ALL {
+        let entry = match blocks.get(&feature) {
+            None => json!({"ready": true}),
+            Some(block) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("ready".into(), json!(false));
+                obj.insert("reason".into(), json!(block.reason));
+                obj.insert("action".into(), json!(block.action));
+                if !block.missing.is_empty() {
+                    obj.insert("missing".into(), json!(block.missing));
+                }
+                if let Some(over) = block.over_budget {
+                    obj.insert("budget".into(), json!(over));
+                }
+                Value::Object(obj)
+            }
+        };
+        map.insert(feature.id().into(), entry);
+    }
+    Value::Object(map)
 }
 
 pub(crate) fn add(b: &mut super::routes::Builder<'_>) {
@@ -447,9 +467,11 @@ impl Core {
         answer_typed(&computed)
     }
 
-    /// `/get/data/feature_readiness`.
+    /// `/get/data/feature_readiness` for desktop UI IPC.
     pub fn feature_readiness(&self) -> Value {
-        serde_json::to_value(self.feature_readiness_typed()).expect("feature readiness map serializes")
+        let computed = blocks(&self.readiness_inputs());
+        self.record_safe_mode_holds(&computed);
+        answer(&computed)
     }
 
     /// The local translation model the selected translator needs, if it is missing.

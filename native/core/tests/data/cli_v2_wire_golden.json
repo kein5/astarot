@@ -5,12 +5,12 @@
       "endpoint": "string",
       "instance": "string",
       "pid": "number",
-      "protocol": 1,
+      "protocol": 2,
       "transport": "=unix"
     },
     "handshakeRequest": {
       "instance": "string",
-      "protocol": 1
+      "protocol": 2
     },
     "handshakeReplyOk": {
       "appVersion": "string",
@@ -25,13 +25,13 @@
         "workflowWrite": "bool"
       },
       "ok": true,
-      "protocol": 1,
+      "protocol": 2,
       "uiLanguage": "string"
     },
     "handshakeReplyError": {
       "error": "string",
       "ok": false,
-      "protocol": 1
+      "protocol": 2
     },
     "clientFrameRequest": {
       "id": "number",
@@ -113,6 +113,7 @@
     },
     "delete_workflow_committed": {
       "deleted": true,
+      "dryRun": false,
       "id": "number",
       "name": "string",
       "nodeCount": "number",
@@ -121,12 +122,14 @@
       "undoToken": "string"
     },
     "delete_workflow_dry_run": {
+      "deleted": false,
       "dryRun": true,
       "id": "number",
       "name": "string",
       "nodeCount": "number",
-      "replacesCliUndo": "null",
-      "revision": "number"
+      "replacedCliUndo": "null",
+      "revision": "number",
+      "undoToken": "null"
     },
     "export_preset": {
       "edges": [
@@ -353,219 +356,7 @@
       }
     },
     "get_plan_default": {
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "name": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "providerMatches": "bool",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "unresolved": false
-    },
-    "get_plan_saved": {
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "files": [
-        "number"
-      ],
-      "name": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "providerMatches": "bool",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "routes": {
-        "chat_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "mic_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "ocr_caption": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "speaker_caption": {
-          "on": "bool",
-          "translate": "bool"
-        }
-      },
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "unresolved": false
-    },
-    "get_plan_unresolved": {
-      "name": "string",
-      "projectId": "number",
-      "revision": "number",
-      "schema": 3,
-      "unresolved": true
-    },
-    "import_preset": {
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "files": [
-        "number"
-      ],
-      "name": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "routes": {
-        "chat_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "mic_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "ocr_caption": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "speaker_caption": {
-          "on": "bool",
-          "translate": "bool"
-        }
-      },
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      }
-    },
-    "import_preset_dry_run": {
-      "after": {
+      "document": {
         "edges": [
           {
             "from": [
@@ -639,7 +430,264 @@
           }
         }
       },
+      "name": "string",
+      "projectId": "number",
+      "providerMatches": "bool",
+      "revision": "number",
+      "schema": 3,
+      "unresolved": false
+    },
+    "get_plan_saved": {
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "name": "string",
+      "projectId": "number",
+      "providerMatches": "bool",
+      "revision": "number",
+      "schema": 3,
+      "unresolved": false
+    },
+    "get_plan_unresolved": {
+      "document": "null",
+      "name": "string",
+      "projectId": "number",
+      "providerMatches": "null",
+      "revision": "number",
+      "schema": 3,
+      "unresolved": true
+    },
+    "import_preset": {
+      "action": "=imported",
       "before": "null",
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "dryRun": false,
+      "outcomes": [],
+      "valid": true
+    },
+    "import_preset_dry_run": {
+      "action": "=imported",
+      "before": "null",
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "dryRun": true,
+      "outcomes": [],
       "valid": true
     },
     "list_plans": [
@@ -661,253 +709,9 @@
       }
     ],
     "mutate_graph_add": {
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "files": [
-        "number"
-      ],
-      "name": "string",
-      "nodeId": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "outcomes": [
-        {
-          "nodeId": "string",
-          "op": "=addNode"
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "routes": {
-        "chat_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "mic_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "ocr_caption": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "speaker_caption": {
-          "on": "bool",
-          "translate": "bool"
-        }
-      },
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      }
-    },
-    "mutate_graph_batch": {
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "files": [
-        "number"
-      ],
-      "name": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "outcomes": [
-        {
-          "nodeId": "string",
-          "op": "=renameNode"
-        },
-        {
-          "nodeId": "string",
-          "op": "=moveNode"
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "routes": {
-        "chat_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "mic_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "ocr_caption": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "speaker_caption": {
-          "on": "bool",
-          "translate": "bool"
-        }
-      },
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      }
-    },
-    "mutate_graph_connect": {
-      "connectOutcome": "=added",
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "files": [
-        "number"
-      ],
-      "name": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "outcomes": [
-        {
-          "op": "=connect",
-          "outcome": "string"
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "routes": {
-        "chat_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "mic_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "ocr_caption": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "speaker_caption": {
-          "on": "bool",
-          "translate": "bool"
-        }
-      },
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      }
-    },
-    "mutate_graph_dry_run": {
-      "after": {
+      "action": "=mutated",
+      "before": "null",
+      "document": {
         "edges": [
           {
             "from": [
@@ -981,6 +785,193 @@
           }
         }
       },
+      "dryRun": false,
+      "outcomes": [
+        {
+          "nodeId": "string",
+          "op": "=addNode"
+        }
+      ],
+      "valid": true
+    },
+    "mutate_graph_batch": {
+      "action": "=mutated",
+      "before": "null",
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "dryRun": false,
+      "outcomes": [
+        {
+          "nodeId": "string",
+          "op": "=renameNode"
+        },
+        {
+          "nodeId": "string",
+          "op": "=moveNode"
+        }
+      ],
+      "valid": true
+    },
+    "mutate_graph_connect": {
+      "action": "=mutated",
+      "before": "null",
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "dryRun": false,
+      "outcomes": [
+        {
+          "op": "=connect",
+          "outcome": "=added"
+        }
+      ],
+      "valid": true
+    },
+    "mutate_graph_dry_run": {
+      "action": "=mutated",
       "before": {
         "edges": [
           {
@@ -1055,119 +1046,7 @@
           }
         }
       },
-      "outcomes": [
-        {
-          "nodeId": "string",
-          "op": "=addNode"
-        }
-      ],
-      "valid": true
-    },
-    "mute_voice": {
-      "muteOrigin": "=cli",
-      "muted": true,
-      "observationGeneration": "number",
-      "observationToken": "string",
-      "route": {
-        "closed": "bool",
-        "covers_direct": "bool",
-        "error": "null",
-        "generation": "number",
-        "managed": "bool",
-        "observation_id": "string",
-        "observed_direct_suppressed": "null",
-        "observed_muted": "bool",
-        "pending": "bool",
-        "phase": "=confirming",
-        "preparing": "bool",
-        "ready": true,
-        "requested_direct_suppressed": "bool",
-        "requested_muted": "bool"
-      },
-      "routeId": "string",
-      "unchanged": false
-    },
-    "reorder_workflows": {
-      "order": [
-        "number"
-      ]
-    },
-    "save_plan": {
-      "edges": [
-        {
-          "from": [
-            "string"
-          ],
-          "to": [
-            "string"
-          ]
-        }
-      ],
-      "engines": {
-        "<tab>": "string"
-      },
-      "files": [
-        "number"
-      ],
-      "name": "string",
-      "nodes": [
-        {
-          "id": "string",
-          "kind": "string",
-          "settings": "object<settings>",
-          "version": "number",
-          "xy": [
-            "number"
-          ]
-        }
-      ],
-      "own": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      },
-      "projectId": "number",
-      "requires": {
-        "models": [],
-        "plugins": []
-      },
-      "revision": "number",
-      "routes": {
-        "chat_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "mic_chatbox": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "ocr_caption": {
-          "on": "bool",
-          "translate": "bool"
-        },
-        "speaker_caption": {
-          "on": "bool",
-          "translate": "bool"
-        }
-      },
-      "schema": 3,
-      "tab": "string",
-      "targets": {
-        "<tab>": {
-          "<slot>": {
-            "country": "string",
-            "enable": "bool",
-            "language": "string"
-          }
-        }
-      }
-    },
-    "save_plan_dry_run": {
-      "after": {
+      "document": {
         "edges": [
           {
             "from": [
@@ -1241,29 +1120,221 @@
           }
         }
       },
-      "before": "null",
+      "dryRun": true,
+      "outcomes": [
+        {
+          "nodeId": "string",
+          "op": "=addNode"
+        }
+      ],
       "valid": true
     },
-    "start_feature_started_bool": {
-      "feature": "=translation",
-      "result": "bool",
-      "started": true,
-      "unchanged": false
-    },
-    "start_feature_started_object": {
-      "feature": "=tts",
-      "result": {
-        "muted": false,
-        "tts_server_stage": "null",
-        "tts_server_starting": "bool"
+    "mute_voice": {
+      "changed": true,
+      "muteOrigin": "=cli",
+      "muted": true,
+      "observationGeneration": "number",
+      "observationToken": "string",
+      "route": {
+        "closed": "bool",
+        "coversDirect": "bool",
+        "error": "null",
+        "generation": "number",
+        "managed": "bool",
+        "notice": "null",
+        "observationId": "string",
+        "observedDirectSuppressed": "null",
+        "observedMuted": "bool",
+        "pending": "bool",
+        "phase": "=confirming",
+        "preparing": "bool",
+        "ready": true,
+        "requestedDirectSuppressed": "bool",
+        "requestedMuted": "bool"
       },
-      "started": true,
-      "unchanged": false
+      "routeId": "string"
+    },
+    "reorder_workflows": {
+      "order": [
+        "number"
+      ]
+    },
+    "save_plan": {
+      "action": "=saved",
+      "before": "null",
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "dryRun": false,
+      "outcomes": [],
+      "valid": true
+    },
+    "save_plan_dry_run": {
+      "action": "=saved",
+      "before": "null",
+      "document": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "files": [
+          "number"
+        ],
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "dryRun": true,
+      "outcomes": [],
+      "valid": true
+    },
+    "start_feature_started_translation": {
+      "active": true,
+      "changed": true,
+      "feature": "=translation"
+    },
+    "start_feature_started_tts": {
+      "active": true,
+      "changed": true,
+      "feature": "=tts"
     },
     "start_feature_unchanged": {
-      "feature": "=translation",
-      "started": true,
-      "unchanged": true
+      "active": true,
+      "changed": false,
+      "feature": "=translation"
     },
     "status": {
       "activeWorkflow": {
@@ -1296,31 +1367,44 @@
         "synced": "bool"
       },
       "featureReadiness": {
+        "listening": {
+          "action": "=transcription",
+          "budget": "null",
+          "missing": [],
+          "ready": false,
+          "reason": "=asr_engine"
+        },
+        "mic": {
+          "action": "=transcription",
+          "budget": "null",
+          "missing": [],
+          "ready": false,
+          "reason": "=asr_engine"
+        },
         "ocr": {
           "action": "=ocr_models",
+          "budget": "null",
+          "missing": [],
           "ready": false,
           "reason": "=ocr_models"
         },
         "rvc": {
           "action": "=rvc",
+          "budget": "null",
+          "missing": [],
           "ready": false,
           "reason": "=rvc_model"
         },
-        "transcription_receive": {
-          "action": "=transcription",
-          "ready": false,
-          "reason": "=asr_engine"
-        },
-        "transcription_send": {
-          "action": "=transcription",
-          "ready": false,
-          "reason": "=asr_engine"
-        },
         "translation": {
-          "ready": true
+          "action": "null",
+          "budget": "null",
+          "missing": [],
+          "ready": true,
+          "reason": "null"
         },
         "tts": {
           "action": "=tts",
+          "budget": "null",
           "missing": [
             "string"
           ],
@@ -1337,7 +1421,7 @@
         "tts": "bool"
       },
       "finalizingFiles": "bool",
-      "protocol": 1,
+      "protocol": 2,
       "recordingPhrase": "bool",
       "runningWorkflow": {
         "id": "number",
@@ -1355,19 +1439,20 @@
         "observationToken": "string",
         "route": {
           "closed": "bool",
-          "covers_direct": "bool",
+          "coversDirect": "bool",
           "error": "null",
           "generation": "number",
           "managed": "bool",
-          "observation_id": "string",
-          "observed_direct_suppressed": "null",
-          "observed_muted": "bool",
+          "notice": "null",
+          "observationId": "string",
+          "observedDirectSuppressed": "null",
+          "observedMuted": "bool",
           "pending": "bool",
           "phase": "=open",
           "preparing": "bool",
           "ready": true,
-          "requested_direct_suppressed": "bool",
-          "requested_muted": "bool"
+          "requestedDirectSuppressed": "bool",
+          "requestedMuted": "bool"
         },
         "routeId": "string"
       }
@@ -1379,64 +1464,89 @@
       "revision": "number"
     },
     "unmute_voice_committed": {
+      "changed": true,
       "committed": true,
       "observationGeneration": "number",
       "observationToken": "string",
       "previousMuteOrigin": "=cli",
+      "recordingErrors": [],
       "requestId": "number",
       "route": {
         "closed": "bool",
-        "covers_direct": "bool",
+        "coversDirect": "bool",
         "error": "null",
         "generation": "number",
         "managed": "bool",
-        "observation_id": "string",
-        "observed_direct_suppressed": "null",
-        "observed_muted": "bool",
+        "notice": "null",
+        "observationId": "string",
+        "observedDirectSuppressed": "null",
+        "observedMuted": "bool",
         "pending": "bool",
         "phase": "=open",
         "preparing": "bool",
         "ready": true,
-        "requested_direct_suppressed": "bool",
-        "requested_muted": "bool"
+        "requestedDirectSuppressed": "bool",
+        "requestedMuted": "bool"
       },
       "routeId": "string",
-      "unchanged": false,
       "unmuted": true
     },
     "unmute_voice_committed_with_recording_error": {
+      "changed": true,
       "committed": true,
       "observationGeneration": "number",
       "observationToken": "string",
       "previousMuteOrigin": "=cli",
-      "recordingError": [
+      "recordingErrors": [
         "string"
       ],
       "requestId": "number",
       "route": {
         "closed": "bool",
-        "covers_direct": "bool",
+        "coversDirect": "bool",
         "error": "null",
         "generation": "number",
         "managed": "bool",
-        "observation_id": "string",
-        "observed_direct_suppressed": "null",
-        "observed_muted": "bool",
+        "notice": "null",
+        "observationId": "string",
+        "observedDirectSuppressed": "null",
+        "observedMuted": "bool",
         "pending": "bool",
         "phase": "=open",
         "preparing": "bool",
         "ready": true,
-        "requested_direct_suppressed": "bool",
-        "requested_muted": "bool"
+        "requestedDirectSuppressed": "bool",
+        "requestedMuted": "bool"
       },
       "routeId": "string",
-      "unchanged": false,
       "unmuted": true
     },
     "unmute_voice_unchanged": {
+      "changed": false,
+      "committed": false,
+      "observationGeneration": "number",
       "observationToken": "string",
+      "previousMuteOrigin": "=none",
+      "recordingErrors": [],
+      "requestId": "null",
+      "route": {
+        "closed": "bool",
+        "coversDirect": "bool",
+        "error": "null",
+        "generation": "number",
+        "managed": "bool",
+        "notice": "null",
+        "observationId": "string",
+        "observedDirectSuppressed": "null",
+        "observedMuted": "bool",
+        "pending": "bool",
+        "phase": "=open",
+        "preparing": "bool",
+        "ready": true,
+        "requestedDirectSuppressed": "bool",
+        "requestedMuted": "bool"
+      },
       "routeId": "string",
-      "unchanged": true,
       "unmuted": true
     },
     "validate_document": {

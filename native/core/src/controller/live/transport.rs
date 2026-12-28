@@ -823,6 +823,9 @@ impl LiveClient {
         if record.transport != platform::TRANSPORT_NAME {
             return Err(PlanError::ProtocolMismatch);
         }
+        if record.protocol != LIVE_PROTOCOL_VERSION {
+            return Err(PlanError::ProtocolMismatch);
+        }
         let stream = platform::connect(&record.endpoint, CONNECT_TIMEOUT).map_err(|err| {
             match err.kind() {
                 io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => PlanError::Timeout,

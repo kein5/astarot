@@ -1,9 +1,9 @@
-//! End-to-end subprocess golden tests for `astarot-cli` (`astarot-cli-1`, Issue #3001 B-3).
+//! End-to-end subprocess golden tests for `astarot-cli` (`astarot-cli-2`, Issue #3033, Decisions D1-D6).
 //!
-//! Runs the real `astarot-cli` binary across live mode, offline file mode, `live watch`,
+//! Runs the real `astarot-cli` binary across live mode, offline file mode, `live watch --json`,
 //! `live mcp`, `plugin validate`, `plugin pack`, and all `--json` error envelope shapes.
-//! Every emitted JSON payload is both validated against the typed `astarot-cli-1` Rust DTOs
-//! and compared structurally against `native/graph-cli/tests/data/cli_v1_envelope_golden.json`.
+//! Every emitted JSON payload is both validated against the typed `astarot-cli-2` Rust DTOs
+//! and compared structurally against `native/graph-cli/tests/data/cli_v2_envelope_golden.json`.
 
 use astarot_core::backend::{Backend, Options, Sink};
 use astarot_core::config::{Environment, Platform, keys, secrets::MemoryStore};
@@ -11,7 +11,7 @@ use astarot_core::controller::Core;
 use astarot_core::controller::live::{
     CliErrorEnvelope, CliSuccessEnvelope, LiveEvent, LiveFeature, LiveFeatureStarter, LiveResponse,
     LiveUiEvent, LiveUiSink, McpPipelineFlags, MuteOrigin, PluginPackResponse,
-    PluginValidateResponse, StartFeatureResult, transport::LiveIpcHost,
+    PluginValidateResponse, transport::LiveIpcHost,
 };
 use astarot_core::controller::messages::plan::graph::{PlanError, Response as FileResponse};
 use serde_json::{Map, Value, json};
@@ -23,7 +23,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const GOLDEN_PATH: &str = "tests/data/cli_v1_envelope_golden.json";
+const GOLDEN_PATH: &str = "tests/data/cli_v2_envelope_golden.json";
 
 const LITERAL_KEYS: &[&str] = &[
     "ok",
@@ -42,12 +42,13 @@ const LITERAL_KEYS: &[&str] = &[
     "muted",
     "unmuted",
     "committed",
-    "started",
-    "unchanged",
+    "active",
+    "changed",
     "feature",
     "muteOrigin",
     "previousMuteOrigin",
-    "connectOutcome",
+    "outcome",
+    "action",
 ];
 
 fn shape_of(value: &Value, key_hint: Option<&str>) -> Value {
@@ -107,18 +108,26 @@ fn shape_of_ctx(value: &Value, key_hint: Option<&str>, in_graph_node: bool) -> V
                 return json!({ "<tab>": "string" });
             }
             // In subprocess tests on arbitrary hosts (Linux/Windows), readiness depends on local
-            // audio/model setup; keep exact 6 switch keys and normalize each entry's `ready` shape.
+            // audio/model setup; keep exact 6 canonical feature keys and verify each uniform entry.
             if key_hint == Some("featureReadiness") {
                 let mut out = Map::new();
                 let mut sorted_keys: Vec<&str> = map.keys().map(String::as_str).collect();
                 sorted_keys.sort_unstable();
                 for k in sorted_keys {
+                    let entry = map[k].as_object().expect("FeatureReadinessEntry object");
+                    let mut entry_keys: Vec<&str> = entry.keys().map(String::as_str).collect();
+                    entry_keys.sort_unstable();
+                    assert_eq!(
+                        entry_keys,
+                        vec!["action", "budget", "missing", "ready", "reason"],
+                        "FeatureReadinessEntry must have uniform v2 keys for {k}"
+                    );
                     out.insert(k.to_owned(), Value::String("FeatureReadinessEntry".into()));
                 }
                 return Value::Object(out);
             }
-            // Route fields like `notice`, `observed_muted`, and `error` vary by OS/driver; keep
-            // the exact canonical key set with normalized optionality.
+            // Route fields like `notice`, `observedMuted`, and `error` vary by OS/driver; keep
+            // the exact canonical camelCase key set with normalized optionality.
             if key_hint == Some("route") {
                 let mut out = Map::new();
                 let mut sorted_keys: Vec<&str> = map.keys().map(String::as_str).collect();
@@ -126,8 +135,8 @@ fn shape_of_ctx(value: &Value, key_hint: Option<&str>, in_graph_node: bool) -> V
                 for k in sorted_keys {
                     let v = &map[k];
                     let tag = match k {
-                        "observed_muted" | "observed_direct_suppressed" => "bool|null",
-                        "error" => "string|null",
+                        "observedMuted" | "observedDirectSuppressed" => "bool|null",
+                        "error" | "notice" => "string|null",
                         "phase" => "string",
                         _ => match v {
                             Value::Bool(_) => "bool",
@@ -160,7 +169,7 @@ fn golden_file() -> PathBuf {
 
 fn assert_matches_golden(actual: &Value) {
     let path = golden_file();
-    if std::env::var_os("ASTAROT_UPDATE_CLI_V1_GOLDEN").is_some() {
+    if std::env::var_os("ASTAROT_UPDATE_CLI_V2_GOLDEN").is_some() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let pretty = format!("{}\n", serde_json::to_string_pretty(actual).unwrap());
         fs::write(&path, pretty).unwrap();
@@ -173,7 +182,7 @@ fn assert_matches_golden(actual: &Value) {
         .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()));
     assert_eq!(
         actual, &expected,
-        "astarot-cli-1 envelope golden mismatch against {}",
+        "astarot-cli-2 envelope golden mismatch against {}",
         path.display()
     );
 }
@@ -192,14 +201,11 @@ impl LiveUiSink for OkUiSink {
 
 struct OkFeatureStarter;
 impl LiveFeatureStarter for OkFeatureStarter {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<(), PlanError> {
         if feature == LiveFeature::Translation {
             let _ = core.config().write(keys::ENABLE_TRANSLATION, true);
-            return Ok(StartFeatureResult::Flag(true));
         }
-        let mut map = Map::new();
-        map.insert("started".into(), json!(feature.as_str()));
-        Ok(StartFeatureResult::Object(map))
+        Ok(())
     }
 }
 
@@ -295,7 +301,7 @@ fn wait_route_settled(dir: &Path) -> Value {
 }
 
 #[test]
-fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
+fn cli_v2_end_to_end_envelopes_match_golden_shapes() {
     let live_dir = tempfile::tempdir().unwrap();
     let backend = start_live_backend(live_dir.path());
     let core = backend.core();
@@ -333,14 +339,17 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         );
         let val = parse_json(&out);
         let typed: CliSuccessEnvelope<LiveResponse> = serde_json::from_value(val.clone())
-            .unwrap_or_else(|e| panic!("typed CliSuccessEnvelope<LiveResponse> failed for {name}: {e}\n{val}"));
+            .unwrap_or_else(|e| {
+                panic!("typed CliSuccessEnvelope<LiveResponse> failed for {name}: {e}\n{val}")
+            });
         assert!(typed.ok);
-        assert_eq!(typed.schema, "astarot-cli-1");
+        assert_eq!(typed.schema, "astarot-cli-2");
+        assert!(val.get("warnings").is_some_and(Value::is_array), "D3 requires warnings array: {val}");
         live_envelopes.insert(name.to_owned(), shape_of(&val, None));
         val
     };
 
-    // Start live watch briefly to capture a real streaming NDJSON event.
+    // Start live watch --json briefly to capture enveloped streaming NDJSON events (D5).
     let watch_child = Command::new(env!("CARGO_BIN_EXE_astarot-cli"))
         .arg("--config-dir")
         .arg(live_dir.path())
@@ -369,12 +378,12 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
             &["--mode", "live", "--json", "plan", "save", "default", "--name", "Alpha"],
         ),
     );
-    let id1 = saved1["data"]["projectId"].as_u64().unwrap();
+    let id1 = saved1["data"]["document"]["projectId"].as_u64().unwrap();
     let saved2 = parse_json(&cli(
         live_dir.path(),
         &["--mode", "live", "--json", "plan", "save", "default", "--name", "Beta"],
     ));
-    let id2 = saved2["data"]["projectId"].as_u64().unwrap();
+    let id2 = saved2["data"]["document"]["projectId"].as_u64().unwrap();
 
     record_live(
         "plan_list",
@@ -431,7 +440,10 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
             ],
         ),
     );
-    let node_id = added["data"]["nodeId"].as_str().unwrap().to_owned();
+    let node_id = added["data"]["outcomes"][0]["nodeId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     record_live(
         "graph_connect",
         cli(
@@ -522,7 +534,7 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
     );
 
     record_live(
-        "live_start_bool",
+        "live_start_translation",
         cli(live_dir.path(), &["--mode", "live", "--json", "live", "start", "translation"]),
     );
     record_live(
@@ -530,7 +542,7 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         cli(live_dir.path(), &["--mode", "live", "--json", "live", "start", "translation"]),
     );
     record_live(
-        "live_start_object",
+        "live_start_tts",
         cli(live_dir.path(), &["--mode", "live", "--json", "live", "start", "tts"]),
     );
 
@@ -555,7 +567,7 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         ),
     );
 
-    // MCP adapter structuredContent shape
+    // MCP adapter structuredContent shape (external MCP 2025-11-25 contract unchanged over protocol 2)
     let mcp_input = concat!(
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"golden\",\"version\":\"1\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
@@ -577,7 +589,7 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         "readinessStructuredContent": shape_of(&serde_json::to_value(mcp_readiness).unwrap(), None),
     });
 
-    // Error envelopes covering all 5 error.details shapes
+    // Error envelopes covering all error.details shapes (always null or object in cli-2)
     let mut error_envelopes = BTreeMap::<String, Value>::new();
     let mut record_err = |name: &str, expected_exit: i32, out: Output| {
         assert_eq!(out.status.code(), Some(expected_exit), "{name} exit mismatch");
@@ -585,7 +597,7 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         let typed: CliErrorEnvelope = serde_json::from_value(val.clone())
             .unwrap_or_else(|e| panic!("typed CliErrorEnvelope failed for {name}: {e}\n{val}"));
         assert!(!typed.ok);
-        assert_eq!(typed.schema, "astarot-cli-1");
+        assert_eq!(typed.schema, "astarot-cli-2");
         error_envelopes.insert(name.to_owned(), shape_of(&val, None));
     };
 
@@ -670,7 +682,7 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         ),
     );
 
-    // Stop server and verify `live watch` bare NDJSON events validate against `LiveEvent`.
+    // Stop server and verify `live watch --json` emits CliSuccessEnvelope<LiveEvent> lines (D5).
     host.stop();
     let watch_out = watch_child.wait_with_output().unwrap();
     assert_eq!(watch_out.status.code(), Some(0));
@@ -679,14 +691,19 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         .filter(|l| !l.trim().is_empty())
         .map(|line| {
             let val: Value = serde_json::from_str(line).unwrap();
-            let _typed: LiveEvent = serde_json::from_value(val.clone())
-                .unwrap_or_else(|e| panic!("live watch line failed LiveEvent decode: {e}\n{val}"));
+            let typed: CliSuccessEnvelope<LiveEvent> = serde_json::from_value(val.clone())
+                .unwrap_or_else(|e| {
+                    panic!("live watch --json line failed CliSuccessEnvelope<LiveEvent> decode: {e}\n{val}")
+                });
+            assert!(typed.ok);
+            assert_eq!(typed.schema, "astarot-cli-2");
+            assert!(typed.warnings.is_empty());
             val
         })
         .collect();
     let sample_watch_event = watch_events
         .iter()
-        .find(|ev| ev["kind"] == "voice_muted")
+        .find(|env| env["data"]["kind"] == "voice_muted")
         .expect("voice_muted watch event");
     let watch_shape = shape_of(sample_watch_event, None);
 
@@ -704,9 +721,12 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
         assert_eq!(out.status.code(), Some(0), "{name} failed");
         let val = parse_json(&out);
         let typed: CliSuccessEnvelope<FileResponse> = serde_json::from_value(val.clone())
-            .unwrap_or_else(|e| panic!("typed CliSuccessEnvelope<FileResponse> failed for {name}: {e}\n{val}"));
+            .unwrap_or_else(|e| {
+                panic!("typed CliSuccessEnvelope<FileResponse> failed for {name}: {e}\n{val}")
+            });
         assert!(typed.ok);
-        assert_eq!(typed.schema, "astarot-cli-1");
+        assert_eq!(typed.schema, "astarot-cli-2");
+        assert!(val.get("warnings").is_some_and(Value::is_array));
         file_envelopes.insert(name.to_owned(), shape_of(&val, None));
         val
     };
@@ -767,8 +787,10 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
     let pv_out = cli_no_dir(&["--json", "plugin", "validate", plugin_dir.path().to_str().unwrap()]);
     assert_eq!(pv_out.status.code(), Some(0));
     let pv_val = parse_json(&pv_out);
-    let _pv_typed: CliSuccessEnvelope<PluginValidateResponse> =
+    let pv_typed: CliSuccessEnvelope<PluginValidateResponse> =
         serde_json::from_value(pv_val.clone()).unwrap();
+    assert_eq!(pv_typed.schema, "astarot-cli-2");
+    assert!(pv_val.get("warnings").is_some_and(Value::is_array));
 
     let archive_path = plugin_out_dir.path().join("golden.astarot-plugin");
     let pp_out = cli_no_dir(&[
@@ -780,8 +802,10 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
     ]);
     assert_eq!(pp_out.status.code(), Some(0));
     let pp_val = parse_json(&pp_out);
-    let _pp_typed: CliSuccessEnvelope<PluginPackResponse> =
+    let pp_typed: CliSuccessEnvelope<PluginPackResponse> =
         serde_json::from_value(pp_val.clone()).unwrap();
+    assert_eq!(pp_typed.schema, "astarot-cli-2");
+    assert!(pp_val.get("warnings").is_some_and(Value::is_array));
 
     let plugin_envelopes = json!({
         "plugin_validate": shape_of(&pv_val, None),
@@ -803,8 +827,9 @@ fn cli_v1_end_to_end_envelopes_match_golden_shapes() {
 fn envelope_golden_comparator_rejects_shape_changes() {
     let base = json!({
         "ok": true,
-        "schema": "astarot-cli-1",
-        "data": {"feature": "translation", "started": true, "unchanged": true}
+        "schema": "astarot-cli-2",
+        "data": {"feature": "translation", "active": true, "changed": false},
+        "warnings": []
     });
     let base_shape = shape_of(&base, None);
 
@@ -812,11 +837,11 @@ fn envelope_golden_comparator_rejects_shape_changes() {
     with_extra["data"]["result"] = json!(true);
     assert_ne!(shape_of(&with_extra, None), base_shape);
 
-    let mut without_field = base.clone();
-    without_field["data"].as_object_mut().unwrap().remove("unchanged");
-    assert_ne!(shape_of(&without_field, None), base_shape);
+    let mut without_warnings = base.clone();
+    without_warnings.as_object_mut().unwrap().remove("warnings");
+    assert_ne!(shape_of(&without_warnings, None), base_shape);
 
     let mut wrong_schema = base.clone();
-    wrong_schema["schema"] = json!("astarot-cli-2");
+    wrong_schema["schema"] = json!("astarot-cli-1");
     assert_ne!(shape_of(&wrong_schema, None), base_shape);
 }

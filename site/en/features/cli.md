@@ -69,7 +69,7 @@ astarot-cli --mode live --json live voice unmute --expected-observation <TOKEN>
 ## Language and scripts
 
 - Pass `--lang en` or `--lang ja` to choose the language of help text and error messages. When omitted in live mode, `astarot-cli` follows the running app's UI language.
-- Pass `--json` for scripts. Every command prints one JSON object (`"schema": "astarot-cli-1"`), except `live watch`, which prints one JSON event per line. `schema`, `error.code`, enum values in `data`, and exit codes stay in fixed English regardless of `--lang`.
+- Pass `--json` for scripts. Every command prints one JSON object (`"schema": "astarot-cli-2"` with `"warnings": [...]` on success), and `live watch --json` prints one enveloped JSON event per line. `schema`, `error.code`, enum values in `data`, and exit codes stay in fixed English regardless of `--lang`.
 - Exit codes: `0` success, `2` invalid arguments, `3` missing target or validation/policy refusal, `4` conflict or unsaved edits in the app, `5` live unavailable, disabled, denied, or busy, `6` timeout or I/O error.
 
 ## Moving from experimental `astarot-graph`

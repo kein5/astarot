@@ -218,7 +218,7 @@ The crates in `native/` and the text checks in `tools/text-gates` are the member
 
 ## Editing delivery plans offline
 
-The command-line tool `astarot-cli` (`astarot-cli-1`, [CLI protocol](spec/cli-protocol.md)) edits saved Schema 3 workflows without starting ASTAROT. Run this example in a fresh shell on Linux. It creates two copies in a temporary directory and leaves both stopped.
+The command-line tool `astarot-cli` (`astarot-cli-2`, [CLI protocol](spec/cli-protocol.md)) edits saved Schema 3 workflows without starting ASTAROT. Run this example in a fresh shell on Linux. It creates two copies in a temporary directory and leaves both stopped.
 
 ```sh
 (
@@ -787,7 +787,7 @@ Pythonは専用venvを優先し、次に既存の `.venv` を探します。`--p
 
 ## アプリを起動せずに計画を編集する
 
-コマンドラインツール`astarot-cli`（`astarot-cli-1`、[CLIプロトコル](spec/cli-protocol.md#cliプロトコルastarot-cli-1日本語版)）で、ASTAROTを起動せずに保存済みのSchema 3ワークフローの複製を編集できます。Linuxで新しいシェルを開いて次の例を実行すると、一時フォルダーに複製を2つ作ります。どちらも停止したままです。
+コマンドラインツール`astarot-cli`（`astarot-cli-2`、[CLIプロトコル](spec/cli-protocol.md#cliプロトコルastarot-cli-2日本語版)）で、ASTAROTを起動せずに保存済みのSchema 3ワークフローの複製を編集できます。Linuxで新しいシェルを開いて次の例を実行すると、一時フォルダーに複製を2つ作ります。どちらも停止したままです。
 
 ```sh
 (
