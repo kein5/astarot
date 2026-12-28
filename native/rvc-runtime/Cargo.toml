@@ -37,6 +37,7 @@ load-dynamic = ["astarot-onnx-runtime/load-dynamic"]
 worker = ["load-dynamic", "cuda"]
 
 [dependencies]
+num-integer.workspace = true
 hound = { workspace = true }
 # The NVIDIA driver's GPU name for the worker's block choice (`backend::gpu_name`); the version
 # `ort` already loads ONNX Runtime with.

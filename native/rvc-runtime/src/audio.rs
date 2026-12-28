@@ -77,14 +77,6 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     output
 }
 
-fn gcd(a: u64, b: u64) -> u64 {
-    if b == 0 {
-        a
-    } else {
-        gcd(b, a % b)
-    }
-}
-
 /// The interpolation kernel of [`resample`] at `offset` input samples from the centre.
 fn kernel(offset: f64, cutoff: f64, half_width: f64, beta: f64, window_norm: f64) -> f64 {
     if offset.abs() > half_width {
@@ -124,7 +116,7 @@ impl StreamResampler {
     pub fn new(from: u32, to: u32) -> Self {
         const ZERO_CROSSINGS: f64 = 32.0;
         const BETA: f64 = 10.0;
-        let divisor = gcd(from as u64, to as u64).max(1);
+        let divisor = num_integer::gcd(from as u64, to as u64).max(1);
         let (up, down) = (to as u64 / divisor, from as u64 / divisor);
         let ratio = to as f64 / from as f64;
         let cutoff = ratio.min(1.0) * 0.97;
