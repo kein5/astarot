@@ -333,6 +333,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
             core.stop_for_own_voice_change();
         }
         let reply = experimental(data);
+        if current["sound_events"] != core.config().read_json(keys::EXPERIMENTAL_FEATURES)["sound_events"] {
+            core.transcription().revoke_sounds();
+        }
         drop(pause);
         if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
             core.stop_talk_proxy_unless_enabled();

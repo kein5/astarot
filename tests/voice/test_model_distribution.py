@@ -61,9 +61,23 @@ def test_an_allowed_model_is_named_by_its_exact_path(monkeypatch):
     assert violation("_internal/other/silero.onnx") == "Model file"
 
 
-# CT-33 (docs/spec/contracts.md): no model is allowed in a package today.
-def test_no_model_is_allowed_today():
-    assert distribution_policy.ALLOWED_MODELS == {}
+# CT-33 (docs/spec/contracts.md): only the reviewed CED-Tiny paths are allowed in packages today.
+def test_only_reviewed_ced_tiny_paths_are_allowed_today():
+    expected = {
+        "build/ced-tiny/model.onnx",
+        "_internal/build/ced-tiny/model.onnx",
+        "astarot/_internal/build/ced-tiny/model.onnx",
+        "usr/lib/astarot/_internal/build/ced-tiny/model.onnx",
+    }
+    assert set(distribution_policy.ALLOWED_MODELS) == expected
+    for path in expected:
+        assert violation(path) is None
+    # Outer package ZIP prefix is allowed, but nested ZIPs or stray folders are still refused.
+    assert violation("ASTAROT.zip/_internal/build/ced-tiny/model.onnx") is None
+    assert violation("tmp1234.zip/_internal/build/ced-tiny/model.onnx") is None
+    assert violation("ASTAROT.zip/nested.zip/_internal/build/ced-tiny/model.onnx") == "Model file"
+    assert violation("_internal/build/ced-tiny/other.onnx") == "Model file"
+    assert violation("_internal/other/model.onnx") == "Model file"
 
 
 # CT-33 (docs/spec/contracts.md): a Linux package tree with a stray model fails its check.

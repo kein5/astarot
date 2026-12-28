@@ -4,8 +4,7 @@ The CPUI app (native/app) runs the Rust core in process and ships as `astarot`.
 `_internal` holds what tools/app_resources.py lists for Linux: both pinned speech.cpp builds
 (the Vulkan build in build/speechcpp, the CPU build in build/speechcpp-cpu; the user chooses in
 the settings which one runs), the RVC worker, the audio and capture helpers, the readings'
-dictionary (SudachiDict full), the PipeWire configuration and the license texts. No models are
-fetched by this tool.
+dictionary (SudachiDict full), the PipeWire configuration and the license texts. Only --download-ced-tiny permits fetching the pinned sound classifier.
 System dependencies are documented in docs/internals/linux-build-pipeline.md.
 """
 import argparse
@@ -21,6 +20,7 @@ import sys
 try:
     from .app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
                                 stage as stage_resources)
+    from .ced_tiny_model import archive_name as ced_tiny_archive_name, ensure as ensure_ced_tiny
     from .irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
                                      load_manifest as load_irodori_cpu_manifest,
                                      stage_bundle as stage_irodori_cpu_bundle,
@@ -32,6 +32,7 @@ try:
 except ImportError:
     from app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
                                stage as stage_resources)
+    from ced_tiny_model import archive_name as ced_tiny_archive_name, ensure as ensure_ced_tiny
     from irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
                                     load_manifest as load_irodori_cpu_manifest,
                                     stage_bundle as stage_irodori_cpu_bundle,
@@ -92,7 +93,12 @@ def dictionary_archive(directory):
     return Path(directory) / archive_name(SHIPPED_EDITION)
 
 
-def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, include_cpui_fonts=False):
+def ced_tiny_archive(directory):
+    """Where the build keeps the pinned CED-Tiny ONNX file: beside the speech.cpp archives."""
+    return Path(directory) / ced_tiny_archive_name()
+
+
+def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, ced_tiny=None, download_ced_tiny=False, include_cpui_fonts=False):
     """Builds the helpers and returns the staged `_internal` folder (tools/app_resources.py).
 
     `archives` maps each variant of SPEECH_BUILDS to its pinned speech.cpp archive; `dictionary`
@@ -131,6 +137,9 @@ def stage_internal(work, archives, *, app='cpui', offline=False, download=False,
     # The readings' dictionary, the edition the packages ship (decision 3, issue #924).
     ensure_dictionary(SHIPPED_EDITION, build / 'sudachi',
                       archive=dictionary if dictionary is not None else dictionary_archive(work), download=download)
+    # The CED-Tiny sound-event classifier (Apache-2.0, #386).
+    ensure_ced_tiny(build / 'ced-tiny',
+                    archive=ced_tiny if ced_tiny is not None else ced_tiny_archive(work), download=download_ced_tiny)
     internal = work / 'internal'
     missing = stage_resources(internal, 'linux', build=build, include_cpui_fonts=include_cpui_fonts)
     if missing:
@@ -180,7 +189,9 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument('--speech-archive-dir', type=Path,
                         help='a folder holding both pinned speech.cpp archives and the SudachiDict full archive '
-                             'under their release names')
+                             f'under their release names, the irodori-cpu archive and {ced_tiny_archive_name()}')
+    parser.add_argument('--download-ced-tiny', action='store_true',
+                        help=f'allow downloading {ced_tiny_archive_name()} for sound captions, including with --resources-only')
     source.add_argument('--download-speech', action='store_true', help='fetch only the pinned engine binaries, runtime libraries and readings dictionary, never weights')
     parser.add_argument('--profile', choices=('debug', 'release'), default='release')
     parser.add_argument('--app', choices=APPS, default=APPS[0],
@@ -200,11 +211,15 @@ def main():
         parser.error('--speech-archive-dir or explicit --download-speech is required')
     work = prepare_work(args.work_dir)
     archive_dir = args.speech_archive_dir.resolve() if args.speech_archive_dir else work
+    model = ced_tiny_archive(archive_dir)
+    if not model.is_file() and not args.download_ced_tiny:
+        parser.error(f'provide {model} or explicitly allow --download-ced-tiny')
     archives = speech_archives(load_manifest(), archive_dir)
     irodori_path = irodori_cpu_archive(load_irodori_cpu_manifest(), archive_dir)
     internal = stage_internal(work, archives, app=args.app, offline=args.offline, download=args.download_speech,
                               dictionary=dictionary_archive(archive_dir),
                               irodori_cpu=irodori_path,
+                              ced_tiny=model, download_ced_tiny=args.download_ced_tiny,
                               include_cpui_fonts=include_cpui_fonts)
     if args.resources_only:
         print(f'Staged _internal ready: {internal}')
