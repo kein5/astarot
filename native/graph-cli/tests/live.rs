@@ -576,3 +576,20 @@ fn mcp_rejects_other_operations_and_reports_offline_without_file_fallback() {
     );
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }
+
+#[test]
+fn mcp_keeps_session_alive_after_near_limit_request_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let long_id = "x".repeat(262_080);
+    let calls = format!(
+        r#"{{"jsonrpc":"2.0","id":"{long_id}","method":"unknown/method"}}
+{{"jsonrpc":"2.0","id":2,"method":"ping"}}"#
+    );
+    assert!(calls.lines().next().unwrap().len() < 256 * 1024);
+    let replies = mcp_session(dir.path(), &calls);
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[1]["id"], Value::Null);
+    assert_eq!(replies[1]["error"]["code"], -32600);
+    assert_eq!(replies[2]["id"], 2);
+    assert_eq!(replies[2]["result"], json!({}));
+}

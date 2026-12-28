@@ -12,6 +12,7 @@ use std::{io, path::Path};
 const VERSION: &str = "2025-11-25";
 const ACTIVITY: &str = "astarot_pipeline_activity";
 const READINESS: &str = "astarot_pipeline_readiness";
+const MAX_REQUEST_ID_BYTES: usize = 1024;
 
 #[derive(Default, PartialEq)]
 enum Phase {
@@ -81,12 +82,16 @@ fn handle(
         return invalid();
     }
     let Some(id) = msg.get("id") else {
-        if method == "notifications/initialized" && *phase == Phase::Negotiated {
+        if method == "notifications/initialized"
+            && *phase == Phase::Negotiated
+            && msg.get("params").is_none_or(Value::is_object)
+        {
             *phase = Phase::Ready;
         }
         return None;
     };
-    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+    if !(id.as_str().is_some_and(|s| s.len() <= MAX_REQUEST_ID_BYTES) || id.is_i64() || id.is_u64())
+    {
         return invalid();
     }
     let params = &msg["params"];
@@ -174,5 +179,45 @@ mod tests {
         .unwrap();
         assert_eq!(reply["result"]["isError"], true);
         assert!(!reply.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn initialized_notification_requires_object_params_when_present() {
+        let mut phase = Phase::Negotiated;
+        for bad in [
+            json!([1]),
+            json!("bad"),
+            json!(123),
+            json!(true),
+            json!(null),
+        ] {
+            let notification = json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized",
+                "params": bad
+            });
+            assert!(handle(&mut phase, notification, || panic!()).is_none());
+            assert!(phase == Phase::Negotiated);
+            let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+            let reply = handle(&mut phase, list, || panic!()).unwrap();
+            assert_eq!(reply["error"]["code"], -32002);
+        }
+        let valid = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+            "params": {}
+        });
+        assert!(handle(&mut phase, valid, || panic!()).is_none());
+        assert!(phase == Phase::Ready);
+    }
+
+    #[test]
+    fn oversized_string_id_returns_invalid_request_with_null_id() {
+        let mut phase = Phase::Ready;
+        let long_id = "a".repeat(MAX_REQUEST_ID_BYTES + 1);
+        let request = json!({"jsonrpc":"2.0","id":long_id,"method":"unknown/method"});
+        let reply = handle(&mut phase, request, || panic!()).unwrap();
+        assert_eq!(reply["id"], Value::Null);
+        assert_eq!(reply["error"]["code"], -32600);
     }
 }

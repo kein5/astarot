@@ -15,7 +15,7 @@ This page specifies the target contract of `astarot-cli` (`native/graph-cli`) an
 
 ## Local MCP tools
 
-Enable live control in ASTAROT. Configure the local MCP client to launch `astarot-cli --mode live live mcp` without `--json`. The client owns the standard streams, so this adapter runs as its child. Registering it as a resident ASTAROT node would give those streams to the app instead.
+Added in 0.11.0. Enable live control in ASTAROT. Configure the local MCP client to launch `astarot-cli --mode live live mcp` without `--json`. The client owns the standard streams, so this adapter runs as its child. Registering it as a resident ASTAROT node would give those streams to the app instead.
 
 The adapter speaks MCP `2025-11-25` over standard input and output. After `initialize` and `notifications/initialized`, the client can list and call the tools. Both tools take no arguments.
 
@@ -23,6 +23,8 @@ The adapter speaks MCP `2025-11-25` over standard input and output. After `initi
 - `astarot_pipeline_readiness` reports whether each feature meets the static conditions to start. It cannot guarantee that startup will succeed.
 
 Each call makes one local `Status` request under [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md). Both tools return only the booleans `tts`, `rvc`, `asrMic`, `asrListening` and `translation` as structured content and JSON text. Workflow names, device details and block reasons stay private. If the app cannot answer or any flag is missing, the tool returns `isError: true`. The adapter opens no network listener and never falls back to file mode.
+
+Frames over 256 KiB or containing invalid UTF-8 end the session with a diagnostic on standard error and exit code `3`; the client must restart the adapter to continue. JSON syntax errors within the frame limit return `-32700` and keep the session open. String request IDs over 1024 bytes return `-32600` with `id: null`.
 
 ## Permanent prohibitions
 
@@ -206,7 +208,7 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 ## 同じPCで使えるMCPツール
 
-ASTAROTでライブ操作を有効にします。同じPCのMCPクライアントから `astarot-cli --mode live live mcp` を起動するように設定します。`--json` は付けません。MCPクライアントが子プロセスの標準入出力を使って通信します。ASTAROTの常駐ノードとして登録すると、アプリが標準入出力を使うため通信できません。
+0.11.0で導入します。ASTAROTでライブ操作を有効にします。同じPCのMCPクライアントから `astarot-cli --mode live live mcp` を起動するように設定します。`--json` は付けません。MCPクライアントが子プロセスの標準入出力を使って通信します。ASTAROTの常駐ノードとして登録すると、アプリが標準入出力を使うため通信できません。
 
 アダプターはMCPの `2025-11-25` 版に対応します。`initialize` と `notifications/initialized` のあとにツールの一覧を取得して呼び出せます。どちらのツールも引数は不要です。
 
@@ -214,6 +216,8 @@ ASTAROTでライブ操作を有効にします。同じPCのMCPクライアン�
 - `astarot_pipeline_readiness` は各機能が起動前に確認できる条件を満たすかどうかを返します。実際に起動できるとは限りません。
 
 呼び出すたびに[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md)に従い、同じPCのアプリに `Status` を1回要求します。どちらも `tts`、`rvc`、`asrMic`、`asrListening`、`translation` の真偽値だけを構造化データとJSON文字列で返します。ワークフロー名、機器の詳細、起動できない理由は渡しません。アプリが応答できない場合や値が1つでも欠けている場合は `isError: true` を返します。ネットワークからの接続は受け付けません。ファイルモードにも切り替えません。
+
+256 KiBを超える行や不正なUTF-8の行では、標準エラーに診断を出力して終了コード `3` でセッションを終了します。続けるにはクライアントがアダプターを再起動します。上限内のJSON構文エラーでは `-32700` を返してセッションを続けます。1024バイトを超える文字列の要求IDでは `id: null` の `-32600` を返します。
 
 ## 恒久禁止
 
