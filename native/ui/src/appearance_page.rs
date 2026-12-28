@@ -70,15 +70,15 @@ pub fn preset_choice(saved: &str) -> &str {
 
 /// The theme to save for a choice of `preset`: the user's own two colors go with it, whichever
 /// preset is in use.
-pub fn theme_with_preset(saved: &Value, preset: &str) -> Value {
-    json!({ "preset": preset, "custom": saved.get("custom").cloned().unwrap_or(Value::Null) })
+pub fn theme_with_preset(saved: &astarot_core::config::Theme, preset: &str) -> Value {
+    json!({ "preset": preset, "custom": { "base": saved.custom.base, "accent": saved.custom.accent } })
 }
 
 /// The theme to save for one of the user's own colors: the custom theme with that color.
-pub fn theme_with_color(saved: &Value, part: &str, color: &str) -> Value {
-    let mut custom = saved.get("custom").cloned().unwrap_or_else(|| json!({}));
-    custom[part] = json!(color);
-    json!({ "preset": CUSTOM_PRESET, "custom": custom })
+pub fn theme_with_color(saved: &astarot_core::config::Theme, part: &str, color: &str) -> Value {
+    let base = if part == "base" { color } else { &saved.custom.base };
+    let accent = if part == "accent" { color } else { &saved.custom.accent };
+    json!({ "preset": CUSTOM_PRESET, "custom": { "base": base, "accent": accent } })
 }
 
 /// The fonts the captions can be given, as (saved name, shown name): "Automatic" first, then
@@ -249,15 +249,15 @@ impl AppearancePage {
 
                 // The theme: a visual preview grid of every preset plus the user's own two colors.
                 let saved = config.read(keys::THEME);
-                let active_preset = preset_choice(saved.get("preset").and_then(Value::as_str).unwrap_or_default()).to_owned();
+                let active_preset = preset_choice(&saved.preset).to_owned();
                 let colors_pending = self.writes.is_pending(rows::THEME_BASE) || self.writes.is_pending(rows::THEME_ACCENT);
                 let theme_disabled = !ready || self.writes.is_pending(rows::THEME) || colors_pending;
                 let refusal = self.writes.refusal(rows::THEME).map(str::to_owned);
                 let theme_label = text::theme::LABEL.to_string();
                 let theme_desc = text::theme::DESC.to_string();
 
-                let custom_base = saved.get("custom").and_then(|c| c.get("base")).and_then(Value::as_str).unwrap_or_default();
-                let custom_accent = saved.get("custom").and_then(|c| c.get("accent")).and_then(Value::as_str).unwrap_or_default();
+                let custom_base = saved.custom.base.as_str();
+                let custom_accent = saved.custom.accent.as_str();
                 let custom_colors = ThemeColors::from_hex(custom_base, custom_accent).unwrap_or(ThemeColors::DEFAULT);
 
                 let mut chosen: Option<String> = None;
@@ -344,7 +344,7 @@ impl AppearancePage {
                 for (id, part, label, description) in
                     [(rows::THEME_BASE, "base", text::theme::base::LABEL, text::theme::base::DESC), (rows::THEME_ACCENT, "accent", text::theme::accent::LABEL, text::theme::accent::DESC)]
                 {
-                    let color = saved.get("custom").and_then(|custom| custom.get(part)).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    let color = if part == "base" { saved.custom.base.clone() } else { saved.custom.accent.clone() };
                     let refusal = self.writes.refusal(id).map(str::to_owned);
                     let typed = text_row(
                         ui,
@@ -465,7 +465,10 @@ mod tests {
 
     #[test]
     fn a_preset_keeps_the_users_colors_and_a_color_makes_the_theme_custom() {
-        let saved = json!({ "preset": "dark_plum", "custom": { "base": "#111111", "accent": "#222222" } });
+        let saved = astarot_core::config::Theme {
+            preset: "dark_plum".into(),
+            custom: astarot_core::config::ThemeColors { base: "#111111".into(), accent: "#222222".into() },
+        };
         assert_eq!(theme_with_preset(&saved, "lagoon"), json!({ "preset": "lagoon", "custom": { "base": "#111111", "accent": "#222222" } }));
         assert_eq!(theme_with_color(&saved, "accent", "#333333"), json!({ "preset": "custom", "custom": { "base": "#111111", "accent": "#333333" } }));
         // A preset this version does not know shows as the default one; the user's own stays.

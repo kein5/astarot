@@ -1842,30 +1842,30 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Graphite").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.
-    let own = theme_of(&stage)["custom"].clone();
-    assert_eq!(theme_of(&stage)["preset"], "graphite");
+    let own = theme_of(&stage).custom;
+    assert_eq!(theme_of(&stage).preset, "graphite");
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
     stage.tab_to(Role::Button, "Midnight");
     stage.key(Key::Space);
-    stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");
+    stage.frames_until("the core saves the theme", |stage| theme_of(stage).preset == "midnight");
     assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
-    assert_eq!(theme_of(&stage)["custom"], own);
+    assert_eq!(theme_of(&stage).custom, own);
 
     // The user's own theme: a color is typed, checked, and saved in lower case on Enter.
-    run.link.backend().core().config().write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": own.clone() })).expect("saved");
+    run.link.backend().core().config().write(keys::THEME, astarot_core::config::Theme { preset: "custom".into(), custom: own.clone() }).expect("saved");
     stage.frames_until("the colors are shown", |stage| stage.find(Role::TextInput, "Accent").is_some_and(|field| !field.is_disabled()));
     stage.click(Role::TextInput, "Accent");
     clear_field(&mut stage, "Accent");
     stage.type_text("#12");
     stage.key(Key::Enter);
     assert!(stage.says("Enter a color as # and six hex digits, such as #a47af5."));
-    assert_eq!(theme_of(&stage)["custom"], own, "what is no color is not sent");
+    assert_eq!(theme_of(&stage).custom, own, "what is no color is not sent");
     clear_field(&mut stage, "Accent");
     stage.type_text("#3FC8C2");
     stage.key(Key::Enter);
-    stage.frames_until("the core saves the color", |stage| theme_of(stage)["custom"]["accent"] == "#3fc8c2");
-    assert_eq!(theme_of(&stage)["preset"], "custom");
-    assert_eq!(theme_of(&stage)["custom"]["base"], own["base"]);
+    stage.frames_until("the core saves the color", |stage| theme_of(stage).custom.accent == "#3fc8c2");
+    assert_eq!(theme_of(&stage).preset, "custom");
+    assert_eq!(theme_of(&stage).custom.base, own.base);
 
     // The language: saved and applied immediately without requiring a restart.
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::ComboBox, "UI language").is_disabled());
