@@ -3190,42 +3190,54 @@ impl Core {
             if !still() {
                 return;
             }
-            let custom = core.messages().hooks.read().unwrap().overlay.clone();
-            let route = spec.caption_route();
-            for (log, applies, switch) in [
-                (OverlayLog::Small, spec.small_log, keys::OVERLAY_SMALL_LOG),
-                (OverlayLog::Large, spec.large_log, keys::OVERLAY_LARGE_LOG),
-            ] {
-                if !applies || !core.config().read(switch) || !still() {
-                    continue;
-                }
-                let event = OverlayMessage {
-                    log,
-                    kind: spec.kind,
-                    direction: spec.overlay_direction,
-                    message: Some(text.clone()),
-                    source_language: snapshot.source_language.clone(),
-                    translations: translations.clone(),
-                    languages: language_payload(snapshot.destinations()),
-                    transliteration_message: Value::Array(Vec::new()),
-                    transliteration_translations: Value::Array(Vec::new()),
-                    only_translated: snapshot.overlay_only_translated,
-                    speakers: voices.as_ref().map(|v| v.speakers.clone()).unwrap_or_default(),
-                    session: voices.as_ref().map(|v| v.session.clone()),
-                };
-                let Some(event) = event.for_route(core.output_route(route), snapshot.translation_enabled) else {
-                    continue;
-                };
-                let check = || still() && core.config().read(switch) && core.output_route(route).on;
-                if !check() {
-                    continue;
-                }
-                let _ = match &custom {
-                    Some(hook) => hook(&event),
-                    None => core.show_overlay_log(log == OverlayLog::Small, &event.for_overlay(), &check),
-                };
-            }
+            core.emit_utility_overlay(&spec, &snapshot, &text, &translations, voices.as_ref(), &still);
         });
+    }
+
+    fn emit_utility_overlay(
+        &self,
+        spec: &Spec,
+        snapshot: &Snapshot,
+        text: &str,
+        translations: &[String],
+        voices: Option<&Voices>,
+        still: &dyn Fn() -> bool,
+    ) {
+        let custom = self.messages().hooks.read().unwrap().overlay.clone();
+        let route = spec.caption_route();
+        for (log, applies, switch) in [
+            (OverlayLog::Small, spec.small_log, keys::OVERLAY_SMALL_LOG),
+            (OverlayLog::Large, spec.large_log, keys::OVERLAY_LARGE_LOG),
+        ] {
+            if !applies || !self.config().read(switch) || !still() {
+                continue;
+            }
+            let event = OverlayMessage {
+                log,
+                kind: spec.kind,
+                direction: spec.overlay_direction,
+                message: Some(text.to_owned()),
+                source_language: snapshot.source_language.clone(),
+                translations: translations.to_vec(),
+                languages: language_payload(snapshot.destinations()),
+                transliteration_message: Value::Array(Vec::new()),
+                transliteration_translations: Value::Array(Vec::new()),
+                only_translated: snapshot.overlay_only_translated,
+                speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
+                session: voices.map(|v| v.session.clone()),
+            };
+            let Some(event) = event.for_route(self.output_route(route), snapshot.translation_enabled) else {
+                continue;
+            };
+            let check = || still() && self.config().read(switch) && self.output_route(route).on;
+            if !check() {
+                continue;
+            }
+            let _ = match &custom {
+                Some(hook) => hook(&event),
+                None => self.show_overlay_log(log == OverlayLog::Small, &event.for_overlay(), &check),
+            };
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3315,41 +3327,7 @@ impl Core {
                 core.speak_translated(&spec, &snapshot, id.as_ref(), &text, &outcomes, voice, &still, &mut failures);
             }
             if core.active_project().is_some_and(|p| p.graph.caption_only_via_translate(&source)) {
-                let custom = core.messages().hooks.read().unwrap().overlay.clone();
-                let route = spec.caption_route();
-                for (log, applies, switch) in [
-                    (OverlayLog::Small, spec.small_log, keys::OVERLAY_SMALL_LOG),
-                    (OverlayLog::Large, spec.large_log, keys::OVERLAY_LARGE_LOG),
-                ] {
-                    if !applies || !core.config().read(switch) || !still() {
-                        continue;
-                    }
-                    let event = OverlayMessage {
-                        log,
-                        kind: spec.kind,
-                        direction: spec.overlay_direction,
-                        message: Some(text.clone()),
-                        source_language: snapshot.source_language.clone(),
-                        translations: translations.clone(),
-                        languages: language_payload(snapshot.destinations()),
-                        transliteration_message: Value::Array(Vec::new()),
-                        transliteration_translations: Value::Array(Vec::new()),
-                        only_translated: snapshot.overlay_only_translated,
-                        speakers: voices.as_ref().map(|v| v.speakers.clone()).unwrap_or_default(),
-                        session: voices.as_ref().map(|v| v.session.clone()),
-                    };
-                    let Some(event) = event.for_route(core.output_route(route), snapshot.translation_enabled) else {
-                        continue;
-                    };
-                    let check = || still() && core.config().read(switch) && core.output_route(route).on;
-                    if !check() {
-                        continue;
-                    }
-                    let _ = match &custom {
-                        Some(hook) => hook(&event),
-                        None => core.show_overlay_log(log == OverlayLog::Small, &event.for_overlay(), &check),
-                    };
-                }
+                core.emit_utility_overlay(&spec, &snapshot, &text, &translations, voices.as_ref(), &still);
             }
         });
     }
