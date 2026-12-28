@@ -531,6 +531,13 @@ impl CoreLink {
         self.shared.lock().talk.view.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_talk_ai_for_test(&self, view: Snapshot) {
+        let mut state = self.shared.lock();
+        let audio_started = view.sending_audio;
+        state.talk = Session { view, audio_started, ..Session::default() };
+    }
+
     /// Record one confirmation. Only a subsequent band frame can open the connection.
     pub fn start_talk_ai(&self, consent: Consent<'_>) -> bool {
         let order = self.talk_commands.lock().unwrap();
