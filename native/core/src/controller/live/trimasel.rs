@@ -62,7 +62,7 @@ struct Channel(platform::Stream, Instant, Arc<AtomicBool>);
 impl Channel {
     fn remaining(&self) -> io::Result<Duration> {
         if self.2.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(io::ErrorKind::ConnectionAborted.into());
         }
         self.1
             .checked_duration_since(Instant::now())
