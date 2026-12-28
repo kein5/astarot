@@ -1029,7 +1029,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     // Talk AI: service, local/cloud credentials, voice/behavior, output, proxy, screen sharing and avatar.
     SettingEntry {
-        names: &["OpenAI", "OpenAI Realtime", "Gemini", "Gemini Live", "vLLM-Omni"],
+        names: &["OpenAI", "OpenAI Realtime", "Gemini", "Gemini Live", "vLLM-Omni", "ChatGPT", "ChatGPT Plan"],
         ..entry(
             talk_ai_rows::PROVIDER,
             PageId::TalkAi,
@@ -1089,6 +1089,17 @@ pub const SETTINGS: &[SettingEntry] = &[
             talk_ai::gemini_model::LABEL,
             Some(talk_ai::gemini_model::DESC),
             &[talk_ai::providers::group::API],
+        )
+    },
+    SettingEntry {
+        names: &["ChatGPT", "ChatGPT Plan", "Sign in with ChatGPT"],
+        ..entry(
+            talk_ai_rows::CHATGPT_PLAN_MODEL,
+            PageId::TalkAi,
+            sections::TALK_AI,
+            talk_ai::chatgpt_plan::MODEL_LABEL,
+            Some(talk_ai::chatgpt_plan::MODEL_DESC),
+            &[talk_ai::chatgpt_plan::TITLE],
         )
     },
     entry(

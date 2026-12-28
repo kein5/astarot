@@ -285,7 +285,7 @@ impl App for Host {
                     }
                 }
                 PageId::TalkAi => {
-                    if let Some(open) = self.talk_ai.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref()) {
+                    if let Some(open) = self.talk_ai.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref(), &self.urls) {
                         page_opened(open);
                     }
                 }

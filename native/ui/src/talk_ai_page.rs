@@ -25,6 +25,7 @@ pub mod rows {
     pub const OPENAI_KEY: &str = "talk_ai_settings.openai_auth_key";
     pub const GEMINI_KEY: &str = "talk_ai_settings.gemini_auth_key";
     pub const GEMINI_MODEL: &str = "talk_ai_settings.gemini_model";
+    pub const CHATGPT_PLAN_MODEL: &str = "talk_ai_settings.chatgpt_plan_model";
     pub const VOICE: &str = "talk_ai_settings.voice";
     pub const INSTRUCTIONS: &str = "talk_ai_settings.instructions";
     pub const OUTPUT: &str = "talk_ai_settings.output";
@@ -58,6 +59,7 @@ pub mod rows {
         OPENAI_KEY,
         GEMINI_KEY,
         GEMINI_MODEL,
+        CHATGPT_PLAN_MODEL,
         VOICE,
         INSTRUCTIONS,
         OUTPUT,
@@ -103,7 +105,7 @@ const OPENAI_KEY: &str = rows::OPENAI_KEY;
 const GEMINI_KEY: &str = rows::GEMINI_KEY;
 const CHATGPT_PLAN_CONSENT: &str = "talk_ai_chatgpt_plan_consent";
 const CHATGPT_PLAN_ACCOUNT: &str = "talk_ai_chatgpt_plan_account";
-const CHATGPT_PLAN_MODEL: &str = "talk_ai_chatgpt_plan_model";
+const CHATGPT_PLAN_MODEL: &str = rows::CHATGPT_PLAN_MODEL;
 const CHATGPT_PLAN_TURN: &str = "talk_ai_turn";
 const CHATGPT_PLAN_SCREEN_ONCE: &str = "talk_ai_capture_screen_once";
 
@@ -115,6 +117,7 @@ pub(super) fn endpoint_name(id: &str) -> &str {
         rows::OPENAI_KEY => "talk_ai_auth_key",
         rows::GEMINI_KEY => "talk_ai_gemini_auth_key",
         rows::GEMINI_MODEL => "talk_ai_gemini_model",
+        rows::CHATGPT_PLAN_MODEL => "talk_ai_chatgpt_plan_model",
         rows::VOICE => "talk_ai_voice",
         rows::INSTRUCTIONS => "talk_ai_instructions",
         rows::PROXY_NAMES => "talk_ai_proxy_names",
