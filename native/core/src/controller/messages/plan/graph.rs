@@ -467,6 +467,15 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
                 }
                 return Ok(NodeValue::SplitIntervalMs(ms));
             }
+            if kind == "core.trigger.interval" {
+                let ms = value
+                    .parse::<u64>()
+                    .map_err(|_| invalid("intervalMs must be an integer in 1000..=3600000"))?;
+                if !super::node_values::TRIGGER_INTERVAL_RANGE.contains(&ms) {
+                    return Err(invalid("intervalMs must be an integer in 1000..=3600000"));
+                }
+                return Ok(NodeValue::TriggerIntervalMs(ms));
+            }
             let ms = value
                 .parse::<u64>()
                 .map_err(|_| invalid("intervalMs must be an integer in 100..=60000"))?;
@@ -510,6 +519,24 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
         "template" => Ok(NodeValue::TextTemplate(value.to_owned())),
         "phrase" => Ok(NodeValue::PhraseText(value.to_owned())),
         "delayMs" => {
+            if kind == "core.caption_delay" {
+                let ms = value
+                    .parse::<u64>()
+                    .map_err(|_| invalid("delayMs must be an integer in 0..=10000"))?;
+                if !super::node_values::CAPTION_DELAY_RANGE.contains(&ms) {
+                    return Err(invalid("delayMs must be an integer in 0..=10000"));
+                }
+                return Ok(NodeValue::CaptionDelayMs(ms));
+            }
+            if kind == "core.audio_delay" {
+                let ms = value
+                    .parse::<u64>()
+                    .map_err(|_| invalid("delayMs must be an integer in 0..=2000"))?;
+                if !super::node_values::AUDIO_DELAY_RANGE.contains(&ms) {
+                    return Err(invalid("delayMs must be an integer in 0..=2000"));
+                }
+                return Ok(NodeValue::AudioDelayMs(ms));
+            }
             let ms = value
                 .parse::<u64>()
                 .map_err(|_| invalid("delayMs must be an integer in 0..=30000"))?;
@@ -539,6 +566,50 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
         },
         "pattern" => Ok(NodeValue::SwitchPattern(value.to_owned())),
         "candidates" => Ok(NodeValue::RandomCandidates(value.to_owned())),
+        "hotkey" => Ok(NodeValue::TriggerHotkey(value.to_owned())),
+        "thresholdDb" => {
+            let db = value
+                .parse::<i64>()
+                .map_err(|_| invalid("thresholdDb must be an integer in -60..=0"))?;
+            if !super::node_values::AUDIO_THRESHOLD_DB_RANGE.contains(&db) {
+                return Err(invalid("thresholdDb must be an integer in -60..=0"));
+            }
+            Ok(NodeValue::AudioThresholdDb(db))
+        }
+        "cooldownMs" => {
+            let ms = value
+                .parse::<u64>()
+                .map_err(|_| invalid("cooldownMs must be an integer in 100..=60000"))?;
+            if !super::node_values::AUDIO_COOLDOWN_RANGE.contains(&ms) {
+                return Err(invalid("cooldownMs must be an integer in 100..=60000"));
+            }
+            Ok(NodeValue::AudioCooldownMs(ms))
+        }
+        "gainDb" => {
+            let db = value
+                .parse::<i64>()
+                .map_err(|_| invalid("gainDb must be an integer in -24..=24"))?;
+            if !super::node_values::AUDIO_GAIN_DB_RANGE.contains(&db) {
+                return Err(invalid("gainDb must be an integer in -24..=24"));
+            }
+            Ok(NodeValue::AudioGainDb(db))
+        }
+        "regionX" => {
+            let v = value.parse::<u64>().map_err(|_| invalid("regionX must be in 0..=999"))?;
+            Ok(NodeValue::RegionX(v))
+        }
+        "regionY" => {
+            let v = value.parse::<u64>().map_err(|_| invalid("regionY must be in 0..=999"))?;
+            Ok(NodeValue::RegionY(v))
+        }
+        "regionW" => {
+            let v = value.parse::<u64>().map_err(|_| invalid("regionW must be in 1..=1000"))?;
+            Ok(NodeValue::RegionW(v))
+        }
+        "regionH" => {
+            let v = value.parse::<u64>().map_err(|_| invalid("regionH must be in 1..=1000"))?;
+            Ok(NodeValue::RegionH(v))
+        }
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -580,6 +651,17 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::SwitchMatchBy(by) => node.own_switch_match_by() == Some(by.as_str()),
         NodeValue::SwitchPattern(pat) => node.own_switch_pattern() == Some(pat.as_str()),
         NodeValue::RandomCandidates(cands) => node.own_random_candidates() == Some(cands.as_str()),
+        NodeValue::TriggerHotkey(keys) => node.own_trigger_hotkey() == Some(keys.as_str()),
+        NodeValue::TriggerIntervalMs(ms) => node.own_trigger_interval_ms() == Some(*ms),
+        NodeValue::AudioThresholdDb(db) => node.own_audio_threshold_db() == Some(*db),
+        NodeValue::AudioCooldownMs(ms) => node.own_audio_cooldown_ms() == Some(*ms),
+        NodeValue::CaptionDelayMs(ms) => node.own_caption_delay_ms() == Some(*ms),
+        NodeValue::AudioGainDb(db) => node.own_audio_gain_db() == Some(*db),
+        NodeValue::AudioDelayMs(ms) => node.own_audio_delay_ms() == Some(*ms),
+        NodeValue::RegionX(v) => node.own_region_x() == Some(*v),
+        NodeValue::RegionY(v) => node.own_region_y() == Some(*v),
+        NodeValue::RegionW(v) => node.own_region_w() == Some(*v),
+        NodeValue::RegionH(v) => node.own_region_h() == Some(*v),
     }
 }
 

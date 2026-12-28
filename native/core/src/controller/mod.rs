@@ -322,6 +322,7 @@ impl Core {
             live: live::LiveState::new(),
         });
         core.install_resident_signal_router();
+        core.install_messages_self_ref();
         core
     }
 

@@ -24,6 +24,14 @@ pub enum CardIconGlyph {
     Switch,
     LanguageDetect,
     RandomChoice,
+    TriggerHotkey,
+    TriggerInterval,
+    TriggerAudioLevel,
+    CaptionDelay,
+    AudioGain,
+    AudioDelay,
+    AudioMixer,
+    ScreenRegion,
     VoiceChanger,
     TalkAi,
     Speech,
@@ -331,6 +339,114 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
             for (dx, dy) in [(-3.0, -3.0), (0.0, 0.0), (3.0, 3.0)] {
                 p.rounded(place(Rect::new(cx + dx - 1.1, cy + dy - 1.1, 2.2, 2.2)), 1.1 * zoom, color);
             }
+        }
+        CardIconGlyph::TriggerHotkey => {
+            // Keycap outline with lightning trigger spark.
+            path.move_to(cx - 6.5, cy - 5.5)
+                .line_to(cx + 6.5, cy - 5.5)
+                .line_to(cx + 6.5, cy + 5.5)
+                .line_to(cx - 6.5, cy + 5.5)
+                .close()
+                .move_to(cx + 1.0, cy - 3.0)
+                .line_to(cx - 1.5, cy + 0.5)
+                .line_to(cx + 1.5, cy + 0.5)
+                .line_to(cx - 1.0, cy + 3.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TriggerInterval => {
+            // Stopwatch circle with top crown and tick hand.
+            path.move_to(cx - 2.5, cy - 7.5)
+                .line_to(cx + 2.5, cy - 7.5)
+                .move_to(cx, cy - 5.5)
+                .cubic_to(cx + 8.0, cy - 5.5, cx + 8.0, cy + 7.0, cx, cy + 7.0)
+                .cubic_to(cx - 8.0, cy + 7.0, cx - 8.0, cy - 5.5, cx, cy - 5.5)
+                .move_to(cx, cy - 2.0)
+                .line_to(cx, cy + 1.0)
+                .line_to(cx + 3.0, cy + 1.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::TriggerAudioLevel => {
+            // Rising audio level bars with horizontal threshold line.
+            path.move_to(cx - 6.5, cy - 1.0)
+                .line_to(cx + 6.5, cy - 1.0)
+                .move_to(cx - 4.5, cy + 6.0)
+                .line_to(cx - 4.5, cy + 2.0)
+                .move_to(cx, cy + 6.0)
+                .line_to(cx, cy - 3.0)
+                .move_to(cx + 4.5, cy + 6.0)
+                .line_to(cx + 4.5, cy - 6.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::CaptionDelay => {
+            // Subtitle box with small delay arrow.
+            path.move_to(cx - 7.0, cy - 5.0)
+                .line_to(cx + 7.0, cy - 5.0)
+                .line_to(cx + 7.0, cy + 4.5)
+                .line_to(cx - 7.0, cy + 4.5)
+                .close()
+                .move_to(cx - 4.0, cy)
+                .line_to(cx + 3.5, cy)
+                .line_to(cx + 1.5, cy - 2.2)
+                .move_to(cx + 3.5, cy)
+                .line_to(cx + 1.5, cy + 2.2);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::AudioGain => {
+            // Volume cone with plus/boost bar.
+            path.move_to(cx - 6.5, cy - 2.0)
+                .line_to(cx - 3.0, cy - 2.0)
+                .line_to(cx + 0.5, cy - 5.5)
+                .line_to(cx + 0.5, cy + 5.5)
+                .line_to(cx - 3.0, cy + 2.0)
+                .line_to(cx - 6.5, cy + 2.0)
+                .close()
+                .move_to(cx + 3.5, cy)
+                .line_to(cx + 7.5, cy)
+                .move_to(cx + 5.5, cy - 2.0)
+                .line_to(cx + 5.5, cy + 2.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::AudioDelay => {
+            // Stepped echo waveform lines.
+            path.move_to(cx - 6.0, cy - 6.0)
+                .line_to(cx - 6.0, cy + 6.0)
+                .move_to(cx - 1.5, cy - 4.5)
+                .line_to(cx - 1.5, cy + 4.5)
+                .move_to(cx + 3.0, cy - 3.0)
+                .line_to(cx + 3.0, cy + 3.0)
+                .move_to(cx + 6.5, cy - 1.5)
+                .line_to(cx + 6.5, cy + 1.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::AudioMixer => {
+            // Two input arrows merging into one audio stream.
+            path.move_to(cx - 6.5, cy - 4.5)
+                .line_to(cx - 1.0, cy - 4.5)
+                .line_to(cx + 1.5, cy)
+                .line_to(cx + 6.5, cy)
+                .move_to(cx - 6.5, cy + 4.5)
+                .line_to(cx - 1.0, cy + 4.5)
+                .line_to(cx + 1.5, cy)
+                .move_to(cx + 4.0, cy - 2.5)
+                .line_to(cx + 6.5, cy)
+                .line_to(cx + 4.0, cy + 2.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::ScreenRegion => {
+            // Dashed-corner crop viewfinder rectangle.
+            path.move_to(cx - 6.5, cy - 2.5)
+                .line_to(cx - 6.5, cy - 6.5)
+                .line_to(cx - 2.5, cy - 6.5)
+                .move_to(cx + 2.5, cy - 6.5)
+                .line_to(cx + 6.5, cy - 6.5)
+                .line_to(cx + 6.5, cy - 2.5)
+                .move_to(cx + 6.5, cy + 2.5)
+                .line_to(cx + 6.5, cy + 6.5)
+                .line_to(cx + 2.5, cy + 6.5)
+                .move_to(cx - 2.5, cy + 6.5)
+                .line_to(cx - 6.5, cy + 6.5)
+                .line_to(cx - 6.5, cy + 2.5);
+            p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::VoiceChanger => {
             // Three audio mixer sliders.

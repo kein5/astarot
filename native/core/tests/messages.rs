@@ -3267,3 +3267,146 @@ fn flow_control_nodes_route_sleep_gate_counter_and_switch_end_to_end() {
 
     run.ui.stop();
 }
+
+#[test]
+fn triggers_caption_delay_audio_utilities_and_explicit_screen_region_enforce_safety() {
+    use astarot_core::controller::messages::plan::free_graph::{
+        AUDIO_DELAY_KIND, AUDIO_GAIN_KIND, AUDIO_MIXER_KIND, CAPTION_DELAY_KIND,
+        GraphEditError, PHRASE_SOURCE_KIND, SCREEN_REGION_KIND, TOGGLE_GATE_KIND,
+        TRIGGER_AUDIO_LEVEL_KIND, TRIGGER_HOTKEY_KIND, TRIGGER_INTERVAL_KIND,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+    let run = start(
+        json!({
+            "SEND_MESSAGE_TO_VRC": true,
+            "ENABLE_TRANSLATION": false,
+            "OVERLAY_LARGE_LOG": true,
+        }),
+        None,
+    );
+    let core = run.ui.backend.core();
+    let (overlay_tx, overlay_rx) = std::sync::mpsc::channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |msg: &OverlayMessage| {
+            let _ = overlay_tx.send((msg.direction, msg.message.clone().unwrap_or_default()));
+            Ok(())
+        })),
+        None,
+    );
+    core.set_screen_region_hook(Some(Arc::new(|(x, y, w, h)| {
+        Some(format!("OCR({x},{y},{w},{h})"))
+    })));
+
+    let mut project = core.default_project().duplicate("Triggers and Region".into());
+    let chatbox_id = project.graph.nodes.iter().find(|n| n.kind == "core.chatbox").unwrap().id.clone();
+    let caption_id = project.graph.nodes.iter().find(|n| n.kind == "core.caption").unwrap().id.clone();
+    let output_id = project.graph.nodes.iter().find(|n| n.kind == "core.output").unwrap().id.clone();
+    project.graph.nodes.iter_mut().find(|n| n.id == chatbox_id).unwrap().confirm_consent();
+    project.graph.set_node_enabled(&chatbox_id, true).unwrap();
+    project.graph.edges.retain(|e| {
+        !(e.to[0] == chatbox_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+            && !(e.to[0] == caption_id && (e.from[0] == "in.chat" || e.from[0] == "tx.send"))
+    });
+
+    // 1. Hotkey trigger -> phrase source -> chatbox, and hotkey -> screen_region -> caption_delay -> caption.
+    let hk_phrase = project.graph.add_node(TRIGGER_HOTKEY_KIND, [40, 80]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == hk_phrase).unwrap().set_own(&NodeValue::TriggerHotkey("Ctrl+F9".into()));
+    let phrase_id = project.graph.add_node(PHRASE_SOURCE_KIND, [240, 80]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == phrase_id).unwrap().set_own(&NodeValue::PhraseText("Hotkey hello!".into()));
+    let gate_id = project.graph.add_node(TOGGLE_GATE_KIND, [440, 80]).unwrap();
+    project.graph.connect_ports(&hk_phrase, "event", &phrase_id, "event").unwrap();
+    project.graph.connect_ports(&phrase_id, "text", &gate_id, "text").unwrap();
+    project.graph.connect_ports(&gate_id, "text", &chatbox_id, "text").unwrap();
+
+    // 2. Audio level trigger connected to mic toggles gate on threshold breach.
+    let lvl_id = project.graph.add_node(TRIGGER_AUDIO_LEVEL_KIND, [240, 200]).unwrap();
+    {
+        let lvl = project.graph.nodes.iter_mut().find(|n| n.id == lvl_id).unwrap();
+        assert!(lvl.set_own(&NodeValue::AudioThresholdDb(-20)));
+        assert!(lvl.set_own(&NodeValue::AudioCooldownMs(500)));
+    }
+    project.graph.connect_ports("in.mic", "audio", &lvl_id, "audio").unwrap();
+    project.graph.connect_ports(&lvl_id, "event", &gate_id, "toggle").unwrap();
+
+    // 3. Explicit screen_region -> caption_delay(60ms) -> caption (strictly receiver-side).
+    let hk_region = project.graph.add_node(TRIGGER_HOTKEY_KIND, [40, 320]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == hk_region).unwrap().set_own(&NodeValue::TriggerHotkey("Ctrl+F10".into()));
+    let region_id = project.graph.add_node(SCREEN_REGION_KIND, [240, 320]).unwrap();
+    {
+        let rg = project.graph.nodes.iter_mut().find(|n| n.id == region_id).unwrap();
+        assert!(rg.set_own(&NodeValue::RegionX(100)));
+        assert!(rg.set_own(&NodeValue::RegionY(200)));
+        assert!(rg.set_own(&NodeValue::RegionW(400)));
+        assert!(rg.set_own(&NodeValue::RegionH(300)));
+    }
+    let cap_delay_id = project.graph.add_node(CAPTION_DELAY_KIND, [440, 320]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == cap_delay_id).unwrap().set_own(&NodeValue::CaptionDelayMs(60));
+    project.graph.connect_ports(&hk_region, "event", &region_id, "event").unwrap();
+    project.graph.connect_ports(&region_id, "text", &cap_delay_id, "text").unwrap();
+    project.graph.connect_ports(&cap_delay_id, "text", &caption_id, "text").unwrap();
+
+    // Safety guard A: interval timer -> screen_region MUST be refused (no continuous monitoring).
+    let interval_id = project.graph.add_node(TRIGGER_INTERVAL_KIND, [40, 440]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == interval_id).unwrap().set_own(&NodeValue::TriggerIntervalMs(1000));
+    assert!(matches!(
+        project.graph.connect_ports(&interval_id, "event", &region_id, "event"),
+        Err(GraphEditError::SafetyGuardBypass(_))
+    ));
+
+    // Safety guard B: screen_region -> chatbox MUST be refused (ADR-022/ADR-039 receiver isolation).
+    assert!(matches!(
+        project.graph.connect_ports(&region_id, "text", &chatbox_id, "text"),
+        Err(GraphEditError::PrivateSourceToPublicSink { .. })
+    ));
+
+    // Safety guard C: speaker -> audio_mixer -> output (virtual mic) MUST be refused.
+    let gain_id = project.graph.add_node(AUDIO_GAIN_KIND, [240, 560]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == gain_id).unwrap().set_own(&NodeValue::AudioGainDb(6));
+    let delay_id = project.graph.add_node(AUDIO_DELAY_KIND, [420, 560]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == delay_id).unwrap().set_own(&NodeValue::AudioDelayMs(120));
+    let mixer_id = project.graph.add_node(AUDIO_MIXER_KIND, [600, 560]).unwrap();
+    project.graph.connect_ports("in.mic", "audio", &gain_id, "audio").unwrap();
+    project.graph.connect_ports(&gain_id, "audio", &delay_id, "audio").unwrap();
+    project.graph.connect_ports(&delay_id, "audio", &mixer_id, "audio").unwrap();
+    project.graph.connect_ports(&mixer_id, "audio", &output_id, "audio").unwrap();
+    assert_eq!(project.graph.audio_gain_db_between("core.mic", "core.output"), 6);
+    assert_eq!(project.graph.audio_delay_ms_between("core.mic", "core.output"), 120);
+    assert!(matches!(
+        project.graph.connect_ports("in.speaker", "audio", &mixer_id, "audio"),
+        Err(GraphEditError::PrivateSourceToPublicSink { .. })
+    ));
+
+    // Wire interval trigger to a second phrase source to verify Stop all cancels periodic timers.
+    let tick_phrase = project.graph.add_node(PHRASE_SOURCE_KIND, [240, 440]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == tick_phrase).unwrap().set_own(&NodeValue::PhraseText("tick".into()));
+    project.graph.connect_ports(&interval_id, "event", &tick_phrase, "event").unwrap();
+    project.graph.connect_ports(&tick_phrase, "text", &caption_id, "text").unwrap();
+    project.sync_runtime_from_graph();
+
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+
+    // Hotkey Ctrl+F9 emits phrase through open gate to chatbox.
+    assert_eq!(core.fire_hotkey_trigger("ctrl+f9"), 1);
+    assert_eq!(run.chatbox_text(Duration::from_secs(2)).as_deref(), Some("Hotkey hello!"));
+
+    // Audio level trigger toggles gate closed -> next hotkey is blocked.
+    assert_eq!(core.observe_audio_level("core.mic", -12.0), 1);
+    assert_eq!(core.fire_hotkey_trigger("Ctrl+F9"), 1);
+    assert_eq!(run.chatbox_text(Duration::from_millis(120)), None);
+
+    // Explicit hotkey Ctrl+F10 triggers single-shot screen region capture -> caption_delay -> receiver overlay.
+    assert_eq!(core.fire_hotkey_trigger("Ctrl+F10"), 1);
+    let (dir, text) = overlay_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(dir, "receive");
+    assert_eq!(text, "OCR(100,200,400,300)");
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+
+    // Revoking delivery (Stop all) immediately clears pending interval timers.
+    let _ = core.revoke_delivery();
+    // Wait briefly beyond interval to ensure no stray tick fires after Stop all.
+    assert!(overlay_rx.recv_timeout(Duration::from_millis(150)).is_err());
+
+    run.ui.stop();
+}

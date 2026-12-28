@@ -93,6 +93,17 @@ pub enum SettingId {
     SwitchMatchBy,
     SwitchPattern,
     RandomCandidates,
+    TriggerHotkey,
+    TriggerInterval,
+    AudioThreshold,
+    AudioCooldown,
+    CaptionDelay,
+    AudioGain,
+    AudioDelay,
+    RegionX,
+    RegionY,
+    RegionW,
+    RegionH,
 }
 
 impl SettingId {
@@ -117,6 +128,11 @@ impl SettingId {
                 | Self::PhraseText
                 | Self::SwitchPattern
                 | Self::RandomCandidates
+                | Self::TriggerHotkey
+                | Self::RegionX
+                | Self::RegionY
+                | Self::RegionW
+                | Self::RegionH
         )
     }
 
@@ -136,7 +152,17 @@ impl SettingId {
             | Self::SplitMaxChars
             | Self::SplitInterval
             | Self::SleepDelay
-            | Self::CounterEvery => CardField::Number,
+            | Self::CounterEvery
+            | Self::TriggerInterval
+            | Self::AudioThreshold
+            | Self::AudioCooldown
+            | Self::CaptionDelay
+            | Self::AudioGain
+            | Self::AudioDelay
+            | Self::RegionX
+            | Self::RegionY
+            | Self::RegionW
+            | Self::RegionH => CardField::Number,
             Self::MicDevice
             | Self::SpeakerDevice
             | Self::SpeakerTargetMode
@@ -156,7 +182,8 @@ impl SettingId {
             | Self::PhraseText
             | Self::SwitchMatchBy
             | Self::SwitchPattern
-            | Self::RandomCandidates => CardField::Words,
+            | Self::RandomCandidates
+            | Self::TriggerHotkey => CardField::Words,
         }
     }
 }
@@ -537,6 +564,7 @@ impl NodeSettings {
                         | SettingId::PhraseText
                         | SettingId::SwitchPattern
                         | SettingId::RandomCandidates
+                        | SettingId::TriggerHotkey
                 ) =>
             {
                 let valid = !typed.chars().any(|c| c.is_control() && c != '\n')
@@ -749,6 +777,37 @@ impl NodeSettings {
             (SettingId::SwitchMatchBy, SettingValue::Choice(by)) => NodeValue::SwitchMatchBy(by),
             (SettingId::SwitchPattern, SettingValue::Text(pat)) => NodeValue::SwitchPattern(pat),
             (SettingId::RandomCandidates, SettingValue::Text(cands)) => NodeValue::RandomCandidates(cands),
+            (SettingId::TriggerHotkey, SettingValue::Text(keys)) => NodeValue::TriggerHotkey(keys),
+            (SettingId::TriggerInterval, SettingValue::Number(secs)) => {
+                NodeValue::TriggerIntervalMs((secs * 1000.0).round().clamp(1_000.0, 3_600_000.0) as u64)
+            }
+            (SettingId::AudioThreshold, SettingValue::Number(db)) => {
+                NodeValue::AudioThresholdDb(db.round().clamp(-60.0, 0.0) as i64)
+            }
+            (SettingId::AudioCooldown, SettingValue::Number(secs)) => {
+                NodeValue::AudioCooldownMs((secs * 1000.0).round().clamp(100.0, 60_000.0) as u64)
+            }
+            (SettingId::CaptionDelay, SettingValue::Number(secs)) => {
+                NodeValue::CaptionDelayMs((secs * 1000.0).round().clamp(0.0, 10_000.0) as u64)
+            }
+            (SettingId::AudioGain, SettingValue::Number(db)) => {
+                NodeValue::AudioGainDb(db.round().clamp(-24.0, 24.0) as i64)
+            }
+            (SettingId::AudioDelay, SettingValue::Number(ms)) => {
+                NodeValue::AudioDelayMs(ms.round().clamp(0.0, 2_000.0) as u64)
+            }
+            (SettingId::RegionX, SettingValue::Number(pct)) => {
+                NodeValue::RegionX((pct * 10.0).round().clamp(0.0, 999.0) as u64)
+            }
+            (SettingId::RegionY, SettingValue::Number(pct)) => {
+                NodeValue::RegionY((pct * 10.0).round().clamp(0.0, 999.0) as u64)
+            }
+            (SettingId::RegionW, SettingValue::Number(pct)) => {
+                NodeValue::RegionW((pct * 10.0).round().clamp(1.0, 1000.0) as u64)
+            }
+            (SettingId::RegionH, SettingValue::Number(pct)) => {
+                NodeValue::RegionH((pct * 10.0).round().clamp(1.0, 1000.0) as u64)
+            }
             _ => return None,
         })
     }
@@ -829,6 +888,13 @@ impl NodeSettings {
             "core.toggle_gate" => &[SettingId::GateOpen],
             "core.switch" => &[SettingId::SwitchMatchBy, SettingId::SwitchPattern, SettingId::TextCaseSensitive],
             "core.random_choice" => &[SettingId::RandomCandidates],
+            "core.trigger.hotkey" => &[SettingId::TriggerHotkey],
+            "core.trigger.interval" => &[SettingId::TriggerInterval],
+            "core.trigger.audio_level" => &[SettingId::AudioThreshold, SettingId::AudioCooldown],
+            "core.caption_delay" => &[SettingId::CaptionDelay],
+            "core.audio_gain" => &[SettingId::AudioGain],
+            "core.audio_delay" => &[SettingId::AudioDelay],
+            "core.screen_region" => &[SettingId::RegionX, SettingId::RegionY, SettingId::RegionW, SettingId::RegionH],
             _ => &[],
         }
     }
@@ -1234,6 +1300,104 @@ impl NodeSettings {
                     placeholder: ng::settings::RANDOM_CANDIDATES_PLACEHOLDER.to_string(),
                 };
                 row(ng::settings::RANDOM_CANDIDATES.to_string(), own.is_some(), input)
+            }
+            SettingId::TriggerHotkey => {
+                let own = node.and_then(GraphNode::own_trigger_hotkey);
+                let input = SettingInput::Text {
+                    value: node.map_or("", GraphNode::trigger_hotkey).to_owned(),
+                    placeholder: ng::settings::TRIGGER_HOTKEY_PLACEHOLDER.to_string(),
+                };
+                row(ng::settings::TRIGGER_HOTKEY.to_string(), own.is_some(), input)
+            }
+            SettingId::TriggerInterval => {
+                let own = node.and_then(GraphNode::own_trigger_interval_ms);
+                let ms = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_TRIGGER_INTERVAL_MS,
+                    GraphNode::trigger_interval_ms,
+                );
+                let input = SettingInput::Number { value: ms as f64 / 1000.0, min: 1.0, max: 3600.0, step: 1.0, decimals: 0 };
+                NodeSetting {
+                    hint: Some(ng::settings::TRIGGER_INTERVAL_HINT.to_string()),
+                    ..row(ng::settings::TRIGGER_INTERVAL.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::AudioThreshold => {
+                let own = node.and_then(GraphNode::own_audio_threshold_db);
+                let db = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_AUDIO_THRESHOLD_DB,
+                    GraphNode::audio_threshold_db,
+                );
+                let input = SettingInput::Number { value: db as f64, min: -60.0, max: 0.0, step: 1.0, decimals: 0 };
+                NodeSetting {
+                    hint: Some(ng::settings::AUDIO_THRESHOLD_HINT.to_string()),
+                    ..row(ng::settings::AUDIO_THRESHOLD.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::AudioCooldown => {
+                let own = node.and_then(GraphNode::own_audio_cooldown_ms);
+                let ms = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_AUDIO_COOLDOWN_MS,
+                    GraphNode::audio_cooldown_ms,
+                );
+                let input = SettingInput::Number { value: ms as f64 / 1000.0, min: 0.1, max: 60.0, step: 0.1, decimals: 1 };
+                NodeSetting {
+                    hint: Some(ng::settings::AUDIO_COOLDOWN_HINT.to_string()),
+                    ..row(ng::settings::AUDIO_COOLDOWN.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::CaptionDelay => {
+                let own = node.and_then(GraphNode::own_caption_delay_ms);
+                let ms = node.map_or(
+                    astarot_core::controller::messages::plan::node_values::DEFAULT_CAPTION_DELAY_MS,
+                    GraphNode::caption_delay_ms,
+                );
+                let input = SettingInput::Number { value: ms as f64 / 1000.0, min: 0.0, max: 10.0, step: 0.1, decimals: 1 };
+                NodeSetting {
+                    hint: Some(ng::settings::CAPTION_DELAY_HINT.to_string()),
+                    ..row(ng::settings::CAPTION_DELAY.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::AudioGain => {
+                let own = node.and_then(GraphNode::own_audio_gain_db);
+                let db = node.map_or(0, GraphNode::audio_gain_db);
+                let input = SettingInput::Number { value: db as f64, min: -24.0, max: 24.0, step: 1.0, decimals: 0 };
+                NodeSetting {
+                    hint: Some(ng::settings::AUDIO_GAIN_HINT.to_string()),
+                    ..row(ng::settings::AUDIO_GAIN.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::AudioDelay => {
+                let own = node.and_then(GraphNode::own_audio_delay_ms);
+                let ms = node.map_or(0, GraphNode::audio_delay_ms);
+                let input = SettingInput::Number { value: ms as f64, min: 0.0, max: 2000.0, step: 10.0, decimals: 0 };
+                NodeSetting {
+                    hint: Some(ng::settings::AUDIO_DELAY_HINT.to_string()),
+                    ..row(ng::settings::AUDIO_DELAY.to_string(), own.is_some(), input)
+                }
+            }
+            SettingId::RegionX => {
+                let own = node.and_then(GraphNode::own_region_x);
+                let v = node.map_or(0, |n| n.screen_region_permille().0);
+                let input = SettingInput::Number { value: v as f64 / 10.0, min: 0.0, max: 99.9, step: 1.0, decimals: 1 };
+                row(ng::settings::REGION_X.to_string(), own.is_some(), input)
+            }
+            SettingId::RegionY => {
+                let own = node.and_then(GraphNode::own_region_y);
+                let v = node.map_or(0, |n| n.screen_region_permille().1);
+                let input = SettingInput::Number { value: v as f64 / 10.0, min: 0.0, max: 99.9, step: 1.0, decimals: 1 };
+                row(ng::settings::REGION_Y.to_string(), own.is_some(), input)
+            }
+            SettingId::RegionW => {
+                let own = node.and_then(GraphNode::own_region_w);
+                let v = node.map_or(1000, |n| n.screen_region_permille().2);
+                let input = SettingInput::Number { value: v as f64 / 10.0, min: 0.1, max: 100.0, step: 1.0, decimals: 1 };
+                row(ng::settings::REGION_W.to_string(), own.is_some(), input)
+            }
+            SettingId::RegionH => {
+                let own = node.and_then(GraphNode::own_region_h);
+                let v = node.map_or(1000, |n| n.screen_region_permille().3);
+                let input = SettingInput::Number { value: v as f64 / 10.0, min: 0.1, max: 100.0, step: 1.0, decimals: 1 };
+                row(ng::settings::REGION_H.to_string(), own.is_some(), input)
             }
         }
     }
@@ -1749,6 +1913,7 @@ impl NodeSettings {
                         | SettingId::PhraseText
                         | SettingId::SwitchPattern
                         | SettingId::RandomCandidates
+                        | SettingId::TriggerHotkey
                 ) {
                     if typed.chars().any(|c| c.is_control() && c != '\n') {
                         draft.problem = Some(feedback::INSTRUCTIONS_CONTROL_CHARACTERS.to_string());

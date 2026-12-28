@@ -16,9 +16,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::plan::free_graph::{
-    COUNTER_KIND, DEBOUNCE_KIND, FreeGraph, GraphNode, LANGUAGE_DETECT_KIND, PHRASE_SOURCE_KIND,
-    RANDOM_CHOICE_KIND, RATE_LIMIT_KIND, SLEEP_KIND, SWITCH_KIND, TEXT_REPLACE_KIND,
-    TEXT_SPLIT_KIND, TEXT_TEMPLATE_KIND, TOGGLE_GATE_KIND, is_text_utility_kind,
+    AUDIO_DELAY_KIND, AUDIO_GAIN_KIND, CAPTION_DELAY_KIND, COUNTER_KIND, DEBOUNCE_KIND, FreeGraph,
+    GraphNode, LANGUAGE_DETECT_KIND, PHRASE_SOURCE_KIND, RANDOM_CHOICE_KIND, RATE_LIMIT_KIND,
+    SCREEN_REGION_KIND, SLEEP_KIND, SWITCH_KIND, TEXT_REPLACE_KIND, TEXT_SPLIT_KIND,
+    TEXT_TEMPLATE_KIND, TOGGLE_GATE_KIND, is_text_utility_kind,
 };
 use super::plan::runtimes;
 
@@ -151,6 +152,7 @@ struct NodeStates {
     template_seqs: HashMap<String, u64>,
     counters: HashMap<String, u64>,
     gate_overrides: HashMap<String, bool>,
+    audio_trigger_last_ms: HashMap<String, u64>,
 }
 
 struct ScheduledTask {
@@ -326,6 +328,25 @@ impl UtilityRuntime {
         states.template_seqs.clear();
         states.counters.clear();
         states.gate_overrides.clear();
+        states.audio_trigger_last_ms.clear();
+    }
+
+    /// Checks whether an audio-level trigger node may fire at the current clock time, respecting
+    /// its `thresholdDb` and `cooldownMs`.
+    pub(crate) fn check_audio_level_trigger(&self, node: &GraphNode, level_db: f32) -> bool {
+        if !level_db.is_finite() || level_db < node.audio_threshold_db() as f32 {
+            return false;
+        }
+        let now = self.now_ms();
+        let cooldown = node.audio_cooldown_ms();
+        let mut states = self.states.lock().unwrap();
+        if let Some(&prev) = states.audio_trigger_last_ms.get(&node.id)
+            && now.saturating_sub(prev) < cooldown
+        {
+            return false;
+        }
+        states.audio_trigger_last_ms.insert(node.id.clone(), now);
+        true
     }
 
     pub(crate) fn set_gate_open(&self, node_id: &str, open: bool) {
@@ -489,6 +510,7 @@ impl UtilityRuntime {
             TEXT_TEMPLATE_KIND => self.evaluate_text_template(node, text, ctx),
             TEXT_SPLIT_KIND => evaluate_text_split(node, text),
             SLEEP_KIND => evaluate_sleep(node, text),
+            CAPTION_DELAY_KIND => evaluate_caption_delay(node, text),
             COUNTER_KIND => self.evaluate_counter(node, text),
             TOGGLE_GATE_KIND => self.evaluate_toggle_gate(node, text),
             RANDOM_CHOICE_KIND => evaluate_random_choice(node, text),
@@ -766,6 +788,152 @@ fn evaluate_sleep(node: &GraphNode, text: &str) -> UtilityOutcome {
     }
 }
 
+fn evaluate_caption_delay(node: &GraphNode, text: &str) -> UtilityOutcome {
+    let delay_ms = node.caption_delay_ms();
+    if delay_ms == 0 {
+        UtilityOutcome::Immediate(vec![text.to_owned()])
+    } else {
+        UtilityOutcome::Delayed(vec![(delay_ms, text.to_owned())])
+    }
+}
+
+// ------------------------------------------------------------------------- audio DSP & screen region
+
+/// Applies dB gain (`-24..=24` dB) to mono/interleaved f32 PCM samples with hard-clip protection.
+pub fn apply_gain_db(samples: &mut [f32], gain_db: f32) {
+    if !gain_db.is_finite() || gain_db == 0.0 {
+        return;
+    }
+    let linear = 10.0_f32.powf(gain_db.clamp(-24.0, 24.0) / 20.0);
+    for s in samples.iter_mut() {
+        *s = (*s * linear).clamp(-1.0, 1.0);
+    }
+}
+
+/// Fixed ring-buffer audio delay line for lip-sync / video-sync correction (`core.audio_delay`).
+pub struct AudioDelayLine {
+    buf: Vec<f32>,
+    write_pos: usize,
+}
+
+impl AudioDelayLine {
+    pub fn new(delay_ms: u64, sample_rate: u32) -> Self {
+        let clamped_ms = delay_ms.min(2000);
+        let delay_samples = ((clamped_ms as u64).saturating_mul(sample_rate as u64) / 1000) as usize;
+        Self {
+            buf: vec![0.0; delay_samples],
+            write_pos: 0,
+        }
+    }
+
+    /// Processes `samples` in place, outputting samples delayed by the configured duration.
+    pub fn process_in_place(&mut self, samples: &mut [f32]) {
+        if self.buf.is_empty() {
+            return;
+        }
+        let len = self.buf.len();
+        for s in samples.iter_mut() {
+            let delayed = self.buf[self.write_pos];
+            self.buf[self.write_pos] = *s;
+            self.write_pos = (self.write_pos + 1) % len;
+            *s = delayed;
+        }
+    }
+}
+
+/// Mixes multiple f32 PCM input slices into one output buffer with soft-limiting (`tanh`) so
+/// summed channels never wrap or hard-clip abruptly.
+pub fn mix_pcm_f32(inputs: &[&[f32]]) -> Vec<f32> {
+    let max_len = inputs.iter().map(|s| s.len()).max().unwrap_or(0);
+    if max_len == 0 {
+        return Vec::new();
+    }
+    let mut out = vec![0.0_f32; max_len];
+    for input in inputs {
+        for (dst, &src) in out.iter_mut().zip(input.iter()) {
+            *dst += src;
+        }
+    }
+    for s in &mut out {
+        if s.abs() > 1.0 {
+            *s = s.tanh();
+        }
+    }
+    out
+}
+
+/// Maximum long-edge dimension for a cropped screen region (ADR-039).
+pub const SCREEN_REGION_MAX_LONG_EDGE: u32 = 1280;
+
+/// Crops a packed BGR/RGB image (`width x height`, 3 bytes/pixel) to the normalized permille
+/// rectangle `(x, y, w, h)` in `0..=1000`, clamping strictly inside the source image and scaling
+/// down if either side exceeds [`SCREEN_REGION_MAX_LONG_EDGE`].
+pub fn crop_and_bound_bgr(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    region_permille: (u64, u64, u64, u64),
+) -> Option<(Vec<u8>, u32, u32)> {
+    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(3)?;
+    if width == 0 || height == 0 || pixels.len() < expected {
+        return None;
+    }
+    let (rx, ry, rw, rh) = region_permille;
+    let x0 = ((u64::from(width) * rx.min(999)) / 1000) as u32;
+    let y0 = ((u64::from(height) * ry.min(999)) / 1000) as u32;
+    let cw = (((u64::from(width) * rw.clamp(1, 1000)) / 1000).max(1) as u32).min(width.saturating_sub(x0)).max(1);
+    let ch = (((u64::from(height) * rh.clamp(1, 1000)) / 1000).max(1) as u32).min(height.saturating_sub(y0)).max(1);
+
+    let long_edge = cw.max(ch);
+    let (out_w, out_h) = if long_edge > SCREEN_REGION_MAX_LONG_EDGE {
+        let scale = f64::from(SCREEN_REGION_MAX_LONG_EDGE) / f64::from(long_edge);
+        (
+            ((f64::from(cw) * scale).round() as u32).max(1),
+            ((f64::from(ch) * scale).round() as u32).max(1),
+        )
+    } else {
+        (cw, ch)
+    };
+
+    let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 3];
+    for oy in 0..out_h {
+        let sy = y0 + ((u64::from(oy) * u64::from(ch)) / u64::from(out_h)) as u32;
+        for ox in 0..out_w {
+            let sx = x0 + ((u64::from(ox) * u64::from(cw)) / u64::from(out_w)) as u32;
+            let src_idx = ((sy as usize) * (width as usize) + (sx as usize)) * 3;
+            let dst_idx = ((oy as usize) * (out_w as usize) + (ox as usize)) * 3;
+            out[dst_idx..dst_idx + 3].copy_from_slice(&pixels[src_idx..src_idx + 3]);
+        }
+    }
+    Some((out, out_w, out_h))
+}
+
+impl FreeGraph {
+    /// Combined gain in dB along enabled `core.audio_gain` nodes between `source_kind` and
+    /// `sink_kind`.
+    pub fn audio_gain_db_between(&self, source_kind: &str, sink_kind: &str) -> i64 {
+        let subset = self.nodes_between_kinds(&[source_kind], &[sink_kind], true);
+        self.nodes
+            .iter()
+            .filter(|n| n.kind == AUDIO_GAIN_KIND && subset.contains(&n.id))
+            .map(GraphNode::audio_gain_db)
+            .sum::<i64>()
+            .clamp(-24, 24)
+    }
+
+    /// Combined audio delay in ms along enabled `core.audio_delay` nodes between `source_kind`
+    /// and `sink_kind`.
+    pub fn audio_delay_ms_between(&self, source_kind: &str, sink_kind: &str) -> u64 {
+        let subset = self.nodes_between_kinds(&[source_kind], &[sink_kind], true);
+        self.nodes
+            .iter()
+            .filter(|n| n.kind == AUDIO_DELAY_KIND && subset.contains(&n.id))
+            .map(GraphNode::audio_delay_ms)
+            .sum::<u64>()
+            .min(2000)
+    }
+}
+
 fn evaluate_switch(node: &GraphNode, text: &str, ctx: &UtilityContext) -> bool {
     let pattern_raw = node.switch_pattern();
     let patterns: Vec<&str> = pattern_raw
@@ -1016,6 +1184,8 @@ fn matches_source_node(node: &GraphNode, source: &str) -> bool {
         node.id == plugin_id && node.kind == "core.plugin"
     } else if let Some(phrase_id) = source.strip_prefix("phrase_source:") {
         node.id == phrase_id && node.kind == PHRASE_SOURCE_KIND
+    } else if let Some(region_id) = source.strip_prefix("screen_region:") {
+        node.id == region_id && node.kind == SCREEN_REGION_KIND
     } else {
         source_node_kind(source).is_some_and(|kind| node.kind == kind)
     }
@@ -1530,5 +1700,65 @@ mod tests {
             let _ = tx.send("stale");
         }));
         assert!(cancel_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn audio_dsp_helpers_and_screen_region_crop_obey_limits() {
+        use crate::controller::messages::plan::free_graph::TRIGGER_AUDIO_LEVEL_KIND;
+
+        // Gain applies dB scale and clamps to [-1.0, 1.0].
+        let mut pcm = [0.25_f32, -0.5, 0.9, -0.9];
+        apply_gain_db(&mut pcm, 6.0); // ~2x
+        assert!((pcm[0] - 0.5).abs() < 0.02, "{pcm:?}");
+        assert!((pcm[1] + 1.0).abs() < 0.02, "{pcm:?}");
+        assert_eq!(pcm[2], 1.0);
+        assert_eq!(pcm[3], -1.0);
+
+        // AudioDelayLine delays by exact sample count without mutating length.
+        let mut delay = AudioDelayLine::new(1, 48_000); // 1 ms @ 48 kHz = 48 samples
+        let mut block = vec![0.5_f32; 64];
+        delay.process_in_place(&mut block);
+        assert!(block[..48].iter().all(|&s| s == 0.0));
+        assert!(block[48..].iter().all(|&s| (s - 0.5).abs() < 1e-6));
+
+        // Audio mixer sums inputs with soft clipping in [-1.0, 1.0].
+        let mixed = mix_pcm_f32(&[&[0.4, -0.6, 0.8], &[0.3, -0.6, 0.5]]);
+        assert!((mixed[0] - 0.7).abs() < 1e-6);
+        assert!(mixed[1] < -0.8 && mixed[1] > -1.0, "soft-clipped: {}", mixed[1]);
+        assert!(mixed[2] > 0.8 && mixed[2] < 1.0, "soft-clipped: {}", mixed[2]);
+
+        // Audio level trigger enforces threshold and cooldown with deterministic clock.
+        let clock = Arc::new(FakeUtilityClock::new(1000));
+        let runtime = UtilityRuntime::default();
+        runtime.set_clock(clock.clone());
+        let mut trig = GraphNode {
+            id: "al.1".into(),
+            kind: TRIGGER_AUDIO_LEVEL_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(trig.set_own(&NodeValue::AudioThresholdDb(-20)));
+        assert!(trig.set_own(&NodeValue::AudioCooldownMs(1000)));
+        assert!(!runtime.check_audio_level_trigger(&trig, -25.0));
+        assert!(runtime.check_audio_level_trigger(&trig, -15.0));
+        assert!(!runtime.check_audio_level_trigger(&trig, -10.0)); // cooldown
+        clock.advance(1000);
+        assert!(runtime.check_audio_level_trigger(&trig, -10.0));
+
+        // Screen region crop enforces permille coordinates and ADR-039 1280px longest-edge cap.
+        let full_w = 2560u32;
+        let full_h = 1440u32;
+        let frame = vec![42u8; (full_w * full_h * 3) as usize];
+        let (cropped, out_w, out_h) = crop_and_bound_bgr(&frame, full_w, full_h, (0, 0, 1000, 1000)).unwrap();
+        assert_eq!(out_w, 1280);
+        assert_eq!(out_h, 720);
+        assert_eq!(cropped.len(), (out_w * out_h * 3) as usize);
+
+        // Quarter region stays under 1280px without downscaling.
+        let (qbuf, qw, qh) = crop_and_bound_bgr(&frame, full_w, full_h, (250, 250, 250, 250)).unwrap();
+        assert_eq!(qw, 640);
+        assert_eq!(qh, 360);
+        assert_eq!(qbuf.len(), (qw * qh * 3) as usize);
     }
 }

@@ -145,7 +145,9 @@ pub(super) fn multi_input_rule(kind: &str) -> Option<astarot_i18n::Key> {
         | "core.toggle_gate"
         | "core.switch"
         | "core.language_detect"
-        | "core.random_choice" => Some(ng::multi_input::RULE_INDEPENDENT),
+        | "core.random_choice"
+        | "core.caption_delay"
+        | "core.audio_mixer" => Some(ng::multi_input::RULE_INDEPENDENT),
         _ => None,
     }
 }
@@ -174,6 +176,14 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.switch" => CardIconGlyph::Switch,
         "core.language_detect" => CardIconGlyph::LanguageDetect,
         "core.random_choice" => CardIconGlyph::RandomChoice,
+        "core.trigger.hotkey" => CardIconGlyph::TriggerHotkey,
+        "core.trigger.interval" => CardIconGlyph::TriggerInterval,
+        "core.trigger.audio_level" => CardIconGlyph::TriggerAudioLevel,
+        "core.caption_delay" => CardIconGlyph::CaptionDelay,
+        "core.audio_gain" => CardIconGlyph::AudioGain,
+        "core.audio_delay" => CardIconGlyph::AudioDelay,
+        "core.audio_mixer" => CardIconGlyph::AudioMixer,
+        "core.screen_region" => CardIconGlyph::ScreenRegion,
         "core.rvc" => CardIconGlyph::VoiceChanger,
         "core.talk_ai" => CardIconGlyph::TalkAi,
         _ if runtimes::is_speech(kind) => CardIconGlyph::Speech,
@@ -194,10 +204,17 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
 pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     let glyph = kind_glyph(kind);
     let color = match glyph {
-        CardIconGlyph::Mic | CardIconGlyph::SpeakerListen | CardIconGlyph::VirtualMic | CardIconGlyph::SpeakerOut => PORT_AUDIO_COLOR,
+        CardIconGlyph::Mic
+        | CardIconGlyph::SpeakerListen
+        | CardIconGlyph::VirtualMic
+        | CardIconGlyph::SpeakerOut
+        | CardIconGlyph::AudioGain
+        | CardIconGlyph::AudioDelay
+        | CardIconGlyph::AudioMixer => PORT_AUDIO_COLOR,
         CardIconGlyph::Trimasel
         | CardIconGlyph::TextInput
         | CardIconGlyph::Ocr
+        | CardIconGlyph::ScreenRegion
         | CardIconGlyph::Translate
         | CardIconGlyph::RateLimit
         | CardIconGlyph::Debounce
@@ -212,7 +229,8 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::LanguageDetect
         | CardIconGlyph::RandomChoice
         | CardIconGlyph::File => PORT_TEXT_COLOR,
-        CardIconGlyph::Asr | CardIconGlyph::Caption => Color::hex(0x60a5fa),
+        CardIconGlyph::TriggerHotkey | CardIconGlyph::TriggerInterval | CardIconGlyph::TriggerAudioLevel => theme.palette.speaker_c,
+        CardIconGlyph::Asr | CardIconGlyph::Caption | CardIconGlyph::CaptionDelay => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
         CardIconGlyph::TalkAi | CardIconGlyph::AvatarLink | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
@@ -296,6 +314,14 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.switch" => ng::stage2::KIND_SWITCH.to_string(),
         "core.language_detect" => ng::stage2::KIND_LANGUAGE_DETECT.to_string(),
         "core.random_choice" => ng::stage2::KIND_RANDOM_CHOICE.to_string(),
+        "core.trigger.hotkey" => ng::stage2::KIND_TRIGGER_HOTKEY.to_string(),
+        "core.trigger.interval" => ng::stage2::KIND_TRIGGER_INTERVAL.to_string(),
+        "core.trigger.audio_level" => ng::stage2::KIND_TRIGGER_AUDIO_LEVEL.to_string(),
+        "core.caption_delay" => ng::stage2::KIND_CAPTION_DELAY.to_string(),
+        "core.audio_gain" => ng::stage2::KIND_AUDIO_GAIN.to_string(),
+        "core.audio_delay" => ng::stage2::KIND_AUDIO_DELAY.to_string(),
+        "core.audio_mixer" => ng::stage2::KIND_AUDIO_MIXER.to_string(),
+        "core.screen_region" => ng::stage2::KIND_SCREEN_REGION.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
         "core.tts" => ng::node_kind::TTS.to_string(),
@@ -349,6 +375,14 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.switch" => short::SWITCH,
         "core.language_detect" => short::LANGUAGE_DETECT,
         "core.random_choice" => short::RANDOM_CHOICE,
+        "core.trigger.hotkey" => short::TRIGGER_HOTKEY,
+        "core.trigger.interval" => short::TRIGGER_INTERVAL,
+        "core.trigger.audio_level" => short::TRIGGER_AUDIO_LEVEL,
+        "core.caption_delay" => short::CAPTION_DELAY,
+        "core.audio_gain" => short::AUDIO_GAIN,
+        "core.audio_delay" => short::AUDIO_DELAY,
+        "core.audio_mixer" => short::AUDIO_MIXER,
+        "core.screen_region" => short::SCREEN_REGION,
         "core.rvc" => short::RVC,
         "core.talk_ai" => short::TALK_AI,
         "core.tts" => short::TTS,
@@ -391,6 +425,14 @@ pub fn kind_description(kind: &str) -> String {
         "core.switch" => ng::stage2::DESC_SWITCH.to_string(),
         "core.language_detect" => ng::stage2::DESC_LANGUAGE_DETECT.to_string(),
         "core.random_choice" => ng::stage2::DESC_RANDOM_CHOICE.to_string(),
+        "core.trigger.hotkey" => ng::stage2::DESC_TRIGGER_HOTKEY.to_string(),
+        "core.trigger.interval" => ng::stage2::DESC_TRIGGER_INTERVAL.to_string(),
+        "core.trigger.audio_level" => ng::stage2::DESC_TRIGGER_AUDIO_LEVEL.to_string(),
+        "core.caption_delay" => ng::stage2::DESC_CAPTION_DELAY.to_string(),
+        "core.audio_gain" => ng::stage2::DESC_AUDIO_GAIN.to_string(),
+        "core.audio_delay" => ng::stage2::DESC_AUDIO_DELAY.to_string(),
+        "core.audio_mixer" => ng::stage2::DESC_AUDIO_MIXER.to_string(),
+        "core.screen_region" => ng::stage2::DESC_SCREEN_REGION.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
         "core.tts" => ng::stage2::DESC_TTS.to_string(),
@@ -690,6 +732,27 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             } else {
                 ng::stage2::KIND_RANDOM_CHOICE.to_string()
             }
+        }
+        "core.trigger.hotkey" => {
+            let keys = node.trigger_hotkey().trim();
+            if keys.is_empty() {
+                ng::stage2::SUMMARY_HOTKEY_UNSET.to_string()
+            } else {
+                keys.to_owned()
+            }
+        }
+        "core.trigger.interval" => format!("{:.0}s", node.trigger_interval_ms() as f64 / 1000.0),
+        "core.trigger.audio_level" => format!("{} dBFS", node.audio_threshold_db()),
+        "core.caption_delay" => format!("{:.1}s", node.caption_delay_ms() as f64 / 1000.0),
+        "core.audio_gain" => {
+            let db = node.audio_gain_db();
+            if db >= 0 { format!("+{db} dB") } else { format!("{db} dB") }
+        }
+        "core.audio_delay" => format!("{} ms", node.audio_delay_ms()),
+        "core.audio_mixer" => ng::stage2::KIND_AUDIO_MIXER.to_string(),
+        "core.screen_region" => {
+            let (x, y, w, h) = node.screen_region_permille();
+            format!("{}%,{}% {}×{}%", x / 10, y / 10, w / 10, h / 10)
         }
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
