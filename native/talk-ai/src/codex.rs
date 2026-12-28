@@ -18,106 +18,113 @@
 
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-/// Minimal host environment allowlist passed to a child `codex app-server`.
+/// Checks whether a host environment variable name is permitted for a child `codex app-server`.
 ///
 /// Explicitly excludes pay-per-token API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
 /// `GEMINI_API_KEY`, `DEEPL_API_KEY`, etc.), AppImage library overrides (`LD_LIBRARY_PATH`),
 /// and ASTAROT internal variables while preserving system paths, proxy settings, and Codex's
 /// own local login state directories (`HOME`, `XDG_*`, `CODEX_HOME`).
-#[cfg(not(windows))]
-const ENV_ALLOWLIST: &[&str] = &[
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TMPDIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "CODEX_HOME",
-];
+fn is_allowed_env_key(key: &str) -> bool {
+    let shared = [
+        "CODEX_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+    ];
+    if shared.iter().any(|entry| entry.eq_ignore_ascii_case(key)) {
+        return true;
+    }
 
-#[cfg(windows)]
-const ENV_ALLOWLIST: &[&str] = &[
-    "PATH",
-    "Path",
-    "PATHEXT",
-    "SystemRoot",
-    "ComSpec",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "TEMP",
-    "TMP",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "CODEX_HOME",
-];
+    #[cfg(windows)]
+    {
+        let upper = key.to_ascii_uppercase();
+        matches!(
+            upper.as_str(),
+            "PATH"
+                | "PATHEXT"
+                | "SYSTEMROOT"
+                | "COMSPEC"
+                | "USERPROFILE"
+                | "APPDATA"
+                | "LOCALAPPDATA"
+                | "TEMP"
+                | "TMP"
+                | "HOMEDRIVE"
+                | "HOMEPATH"
+        )
+    }
 
-/// Filters an iterator of `(key, value)` environment pairs to [`ENV_ALLOWLIST`].
+    #[cfg(not(windows))]
+    {
+        matches!(
+            key,
+            "PATH"
+                | "HOME"
+                | "USER"
+                | "LOGNAME"
+                | "LANG"
+                | "LC_ALL"
+                | "LC_CTYPE"
+                | "TMPDIR"
+                | "XDG_CONFIG_HOME"
+                | "XDG_CACHE_HOME"
+                | "XDG_DATA_HOME"
+                | "XDG_STATE_HOME"
+                | "XDG_RUNTIME_DIR"
+                | "DBUS_SESSION_BUS_ADDRESS"
+        )
+    }
+}
+
+/// Filters OS environment pairs to the minimal allowlist without panicking on non-Unicode values.
 ///
 /// Under a Linux AppImage, `APPIMAGE_HOST_PATH` replaces the AppImage-prefixed `PATH` when present
 /// so the child resolves host binaries rather than bundled GUI paths.
-pub fn filter_env<I>(vars: I) -> Vec<(String, String)>
+pub fn filter_env_os<I>(vars: I) -> Vec<(OsString, OsString)>
 where
-    I: IntoIterator<Item = (String, String)>,
+    I: IntoIterator<Item = (OsString, OsString)>,
 {
-    let mut host_path: Option<String> = None;
-    let mut kept: Vec<(String, String)> = Vec::new();
+    let mut host_path: Option<OsString> = None;
+    let mut kept: Vec<(OsString, OsString)> = Vec::new();
     for (key, value) in vars {
-        if key == "APPIMAGE_HOST_PATH" && !value.is_empty() {
+        let Some(key_str) = key.to_str() else {
+            continue;
+        };
+        if key_str == "APPIMAGE_HOST_PATH" && !value.is_empty() {
             host_path = Some(value);
             continue;
         }
-        let allowed = {
-            #[cfg(windows)]
-            {
-                ENV_ALLOWLIST.iter().any(|entry| entry.eq_ignore_ascii_case(&key))
-            }
-            #[cfg(not(windows))]
-            {
-                ENV_ALLOWLIST.iter().any(|entry| *entry == key)
-            }
-        };
-        if allowed {
+        if is_allowed_env_key(key_str) {
             kept.push((key, value));
         }
     }
     if let Some(path) = host_path {
-        if let Some((_, existing)) = kept.iter_mut().find(|(k, _)| k == "PATH") {
+        if let Some((_, existing)) = kept.iter_mut().find(|(k, _)| k.as_os_str() == OsStr::new("PATH")) {
             *existing = path;
         } else {
-            kept.push(("PATH".to_string(), path));
+            kept.push((OsString::from("PATH"), path));
         }
     }
     kept
+}
+
+/// Filters UTF-8 `(key, value)` environment pairs to the minimal allowlist.
+pub fn filter_env<I>(vars: I) -> Vec<(String, String)>
+where
+    I: IntoIterator<Item = (String, String)>,
+{
+    filter_env_os(vars.into_iter().map(|(k, v)| (OsString::from(k), OsString::from(v))))
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
 }
 
 /// JSON-RPC 2.0 request identifier (integer or string per `RequestId.ts`).
@@ -670,8 +677,11 @@ impl StdioChildTransport {
     /// Spawns the child process with a cleared, allowlisted environment (stripping API keys).
     pub fn spawn(config: &ChildSpawnConfig) -> Result<Self, CodexError> {
         let filtered = match &config.base_env {
-            Some(vars) => filter_env(vars.iter().cloned()),
-            None => filter_env(std::env::vars()),
+            Some(vars) => filter_env_os(
+                vars.iter()
+                    .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+            ),
+            None => filter_env_os(std::env::vars_os()),
         };
 
         let mut cmd = Command::new(&config.program);
@@ -1464,6 +1474,24 @@ mod tests {
         assert!(!map.contains_key("DEEPL_API_KEY"));
         assert!(!map.contains_key("LD_LIBRARY_PATH"));
         assert!(!map.contains_key("APPIMAGE_HOST_PATH"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filter_env_os_handles_non_unicode_values_without_panicking() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let non_utf8_excluded_val = OsString::from_vec(vec![b'b', b'a', b'd', 0xff]);
+        let non_utf8_excluded_key = OsString::from_vec(vec![b'K', 0xfe]);
+        let non_utf8_home = OsString::from_vec(vec![b'/', b'h', b'o', b'm', b'e', b'/', 0xff]);
+
+        let kept = filter_env_os(vec![
+            (OsString::from("OPENAI_API_KEY"), non_utf8_excluded_val),
+            (non_utf8_excluded_key, OsString::from("ignored")),
+            (OsString::from("HOME"), non_utf8_home.clone()),
+        ]);
+
+        assert_eq!(kept, vec![(OsString::from("HOME"), non_utf8_home)]);
     }
 
     #[test]
