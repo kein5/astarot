@@ -592,7 +592,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     let mut target = offscreen_with_jp_fonts(1280.0, 720.0, 1.0);
     step_frames(&mut ctx, &mut target, &mut app, 4);
 
-    // 1. Open "+ Add node" dialog (5 categories, 2-column grid) and capture dialog screenshot.
+    // 1. Open "+ Add node" dialog (6 categories, 2-column grid) and capture dialog screenshot.
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::ADD_NODE.to_string());
     assert!(app.node_graph().add_dialog.is_open());
     save_offscreen_png(&target, "08-add-node-dialog-1280x720.png");
@@ -797,9 +797,14 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     // 7. Consent-requiring kinds: add core.talk_ai and core.plugin -> both start OFF;
     //    toggling core.talk_ai opens 3-check consent dialog; core.plugin stays OFF honestly.
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::ADD_NODE.to_string());
+    // Input now has 5 nodes (3 rows) with core.screen_region, so filter to keep Talk AI inside the dialog viewport.
+    app.node_graph_mut().add_dialog.query = ng::stage2::KIND_TALK_AI.to_string();
+    step_frames(&mut ctx, &mut target, &mut app, 2);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::KIND_TALK_AI.to_string());
+    assert_eq!(app.node_graph().canvas.placing_kind.as_deref(), Some("core.talk_ai"));
     click_at(&mut ctx, &mut target, &mut app, vp.x + 300.0, vp.y + 420.0);
     let talk_id = app.node_graph().selected_node_id().unwrap().to_owned();
+    assert!(talk_id.starts_with("node.talk_ai."), "expected placed Talk AI node, got {talk_id}");
     assert!(!app.node_graph().current_project(&base_projects).graph.node_is_enabled(&talk_id, &base_projects.default.routes));
 
     // Toggle Talk AI ON from inspector switch -> opens PendingConsent modal (NOT immediately ON!).
