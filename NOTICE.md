@@ -42,11 +42,14 @@ translation see "Downloadable models" below.
 
 ## Downloadable models
 
-No model is in the release packages. The app downloads a model from its
-provider only after the user has seen the license, the size and the source and
-has agreed. This table is the reference for the licenses of those models; other
-documents follow it. The exact files, revisions, sizes and SHA-256 are in the
-catalog (`native/model-catalog`, `native/ops/data/`). The reviews are in the
+The ASR, TTS, voice conversion, local translation and OCR models below are not
+in the release packages. (For the small Apache-2.0 sound-event classifier
+bundled for experimental sound captions, see "CED-Tiny sound event classifier"
+below.) The app downloads each model below from its provider only after the
+user has seen the license, the size and the source and has agreed. This table
+is the reference for the licenses of those models; other documents follow it.
+The exact files, revisions, sizes and SHA-256 are in the catalog
+(`native/model-catalog`, `native/ops/data/`). The reviews are in the
 [license register](https://github.com/kein5/astarot/blob/main/docs/internals/licensing.md) and, for speech.cpp's models,
 in [`licenses/speechcpp-models/NOTICE.md`](https://github.com/kein5/astarot/blob/main/licenses/speechcpp-models/NOTICE.md).
 
@@ -443,6 +446,27 @@ and `LICENSE-2.0.txt`, which carry these notices. Builds include the full
 edition, which `tools/sudachi_dictionary.py` fetches from the official release
 at a pinned version, size and SHA-256 (`docs/records/core-integration.md`,
 item 3; issue #924).
+
+## CED-Tiny sound event classifier
+
+Experimental sound captions (`EXPERIMENTAL_FEATURES.sound_events`, off by
+default; issue #386) classify received audio offline using CED-Tiny from
+[mispeech/ced-tiny](https://huggingface.co/mispeech/ced-tiny/tree/ace276d29dd0bb3f3517b0fa8cf300738c409019)
+on the bundled CPU build of ONNX Runtime. CED-Tiny is licensed under the Apache
+License 2.0, Copyright 2023 Xiaomi Corporation and The HuggingFace Inc. team.
+Builds bundle the unmodified ONNX model in `_internal/build/ced-tiny/model.onnx`
+with `LICENSE-2.0.txt` and `NOTICE.md` (source copies in `licenses/ced-tiny/`),
+fetched at build time by `tools/ced_tiny_model.py` and verified by revision,
+size and SHA-256. No code from the GPL-3.0 training repository
+([RicherMans/CED](https://github.com/RicherMans/CED)) is included. CED-Tiny was
+trained on Google's [AudioSet](https://research.google.com/audioset/download.html)
+(dataset under CC BY 4.0; ontology under CC BY-SA 4.0, Google Inc.). ASTAROT
+does not bundle `config.json` or the AudioSet ontology file; it reads fixed
+output class indices and displays its own localized cue strings.
+
+| Component | File | Revision | Size | SHA-256 | License |
+|---|---|---|---|---|---|
+| CED-Tiny (`mispeech/ced-tiny`) | `_internal/build/ced-tiny/model.onnx` | `ace276d29dd0bb3f3517b0fa8cf300738c409019` | 6,681,767 bytes (6.37 MiB) | `3890f227660be71886ff48633d11a731993e0206db8a486781412c28a0873435` | Apache-2.0 |
 
 ## RVC base models
 

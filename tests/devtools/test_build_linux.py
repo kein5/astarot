@@ -134,6 +134,17 @@ class LinuxStagingTests(unittest.TestCase):
         dictionary = patch.object(build_linux, 'ensure_dictionary', side_effect=self.fake_dictionary)
         self.dictionary = dictionary.start()
         self.addCleanup(dictionary.stop)
+        # The CED-Tiny model likewise (tools/ced_tiny_model.py has its own tests).
+        ced_tiny = patch.object(build_linux, 'ensure_ced_tiny', side_effect=self.fake_ced_tiny)
+        self.ced_tiny = ced_tiny.start()
+        self.addCleanup(ced_tiny.stop)
+
+    @staticmethod
+    def fake_ced_tiny(output, *, archive=None, download=True):
+        output.mkdir(parents=True)
+        for name in app_resources.CED_TINY_FILES:
+            (output / name).write_bytes(b'ced-tiny')
+        return dict(name='CED-Tiny')
 
     @staticmethod
     def fake_dictionary(edition, output, *, archive=None, download=True):
@@ -181,6 +192,25 @@ class LinuxStagingTests(unittest.TestCase):
         (output / 'irodori-cpu').write_bytes(b'engine')
         (output / 'bundle.json').write_text('{}')
         (output / 'notices/irodori-cpu-LICENSE').write_text('Apache-2.0')
+
+    def test_model_download_requires_separate_permission_even_for_resources(self):
+        args = ['build_linux.py', '--resources-only', '--work-dir', str(self.work)]
+        with patch.object(build_linux.platform, 'machine', return_value='x86_64'), patch.object(sys, 'platform', 'linux'), \
+                patch.object(build_linux, 'stage_internal') as stage:
+            with patch.object(sys, 'argv', args + ['--download-speech']), self.assertRaises(SystemExit):
+                build_linux.main()
+            stage.assert_not_called()
+            with patch.object(sys, 'argv', args + ['--download-speech', '--download-ced-tiny']):
+                build_linux.main()
+            self.assertTrue(stage.call_args.kwargs['download_ced_tiny'])
+            archive = self.work / 'archives'
+            archive.mkdir()
+            model = archive / 'ced-tiny-ace276d29dd0-model.onnx'
+            model.touch()
+            with patch.object(sys, 'argv', args + ['--speech-archive-dir', str(archive)]):
+                build_linux.main()
+            self.assertFalse(stage.call_args.kwargs['download_ced_tiny'])
+            self.assertEqual(stage.call_args.kwargs['ced_tiny'], model.resolve())
 
     def test_licenses_follow_the_app_selected_for_the_package(self):
         for app in build_linux.APPS:

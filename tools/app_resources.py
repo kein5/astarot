@@ -46,6 +46,8 @@ IRODORI_CPU_BUNDLE = 'irodori-cpu'
 
 # The readings' dictionary and the texts its license asks to ship with it (sudachi_dictionary.py).
 SUDACHI_FILES = ('system.dic', 'LEGAL', 'LICENSE-2.0.txt', 'dictionary.json')
+# The CED-Tiny sound-event classifier and its Apache-2.0 notices (ced_tiny_model.py, #386).
+CED_TINY_FILES = ('model.onnx', 'LICENSE-2.0.txt', 'NOTICE.md', 'model.json')
 
 # Bundled Japanese UI typeface for the CPUI desktop interface and caption overlay (SIL OFL 1.1;
 # The release flag `--include-cpui-fonts` or `ASTAROT_INCLUDE_CPUI_FONTS=1`
@@ -84,6 +86,8 @@ def required(platform, *, include_cpui_fonts=False):
     # The readings' SudachiDict with the license texts it ships with (sudachi_dictionary.py;
     # decision 3, issue #924). Without it messages have no readings, as in 0.5.0.
     names += [f'build/sudachi/{name}' for name in SUDACHI_FILES]
+    # CED-Tiny sound-event classifier with its Apache-2.0 license text and notice (ced_tiny_model.py, #386).
+    names += [f'build/ced-tiny/{name}' for name in CED_TINY_FILES]
     if include_cpui_fonts:
         # Bundled Noto Sans JP font and its SIL OFL 1.1 license/notice (opt-in until CPUI switch).
         names += list(BUNDLED_FONT_FILES)
@@ -128,6 +132,10 @@ def pairs(platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False
     sudachi = build / 'sudachi'
     if sudachi.is_dir():
         result += [(file, f'build/sudachi/{file.name}') for file in sorted(sudachi.iterdir()) if file.is_file()]
+    # CED-Tiny sound-event classifier (ced_tiny_model.py), required (CED_TINY_FILES).
+    ced_tiny = build / 'ced-tiny'
+    if ced_tiny.is_dir():
+        result += [(ced_tiny / name, f'build/ced-tiny/{name}') for name in CED_TINY_FILES if (ced_tiny / name).is_file()]
     for name in runtime_libraries(platform):
         file = build / name
         if file.is_file():

@@ -1378,10 +1378,12 @@ config_page:
             sound_events:
                 label: "音の字幕"
                 lead: "相手の音声の字幕に音の種類を表示します。"
-                desc: "受信中の音声から拍手、ノック、チャイムをオフラインで検出します。音を見逃したり、別の音と間違えたりすることがあります。"
+                desc: "受信中の音声から拍手、笑い声、ノック、チャイム、音楽をCED-Tinyでオフライン検出します。音を見逃したり、別の音と間違えたりすることがあります。"
                 applause: "[拍手]"
+                laughter: "[笑い声]"
                 knock: "[ノック]"
                 chime: "[チャイム]"
+                music: "[音楽]"
             external_cli_translation:
                 label: "外部CLI翻訳"
                 lead: "ローカルCLIで自分の発言を翻訳します。"

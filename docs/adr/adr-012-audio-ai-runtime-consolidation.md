@@ -231,6 +231,8 @@ A new exception is approved in its own ADR, following section 2.4. Before approv
 
 > **Exception addendum** (2026-12-26): Linux-only Japanese text to speech for Irodori-TTS v5 models through `nyosegawa/irodori-cpu` (`v0.2.1`, Apache-2.0) became a new managed exception ([ADR-031](adr-031-irodori-cpu-tts-runtime-exception.md)). It is an exception to section 2.2 assigning text to speech to speech.cpp, and speech.cpp TTS, in-app VOICEVOX CORE (ADR-019) and external engines (ADR-008) stay. On Linux x64 CPU (AMD Ryzen 9 9950X3D, 16 cores, AVX-512 VNNI), `irodori-cpu` runs the same Irodori-TTS v5 GGUF models 13x to 25x faster (`original`) and 7x to 11x faster (`w384-48k`) than `speech.cpp 0.20.0` CPU at roughly half the peak RAM and 0 VRAM. ASTAROT drives `irodori-cpu worker` over stdin and stdout pipes, exposes it as its own Linux-only node kind (`TTS (irodori-cpu)`), bundles the verified binary in Linux packages only, and manages the `fast-24k` decoder (MIT) through the consent-gated model catalog. The body has not been rewritten.
 
+> **Exception addendum** (2026-12-28, decision set 620, question 2, [Issue #386](https://github.com/kein5/astarot/issues/386)). The maintainers approved reusing the bundled ONNX Runtime on the CPU for CED-Tiny alone to classify incoming audio for experimental sound captions. speech.cpp lacks a sound event classifier. The published ONNX model runs offline without adding another runtime. Sound captions remain off by default. The adoption rules in sections 2.3 and 2.4 still apply to other audio AI models.
+
 ## 7. Verification and acceptance criteria
 
 A change that adopts a new model, runtime or exception checks the following.
@@ -486,6 +488,12 @@ ONNX Runtime 系の OCR とローカル翻訳は、2.2 の分担どおりなの�
 > **例外の追記**（2026-11-23、Issue #1061）：VOICEVOX CORE によるアプリ内の日本語読み上げを新しい管理対象の例外とした（[ADR-019](adr-019-voicevox-core-tts-runtime-exception.md)）。2.2 で読み上げの担当を speech.cpp としたことの例外で、既定の speech.cpp 読み上げと外部接続（ADR-008）は維持する。製品版 VVM は独自形式（`vv-bin`）と `voicevox_onnxruntime` 固有処理に依存し、規約上もリバースエンジニアリング禁止のため speech.cpp への変換・上流貢献や既存 ONNX Runtime（`1.31.0`）との共有ができない。薄い Rust 子プロセス（`astarot-voicevox-worker`）から同意取得した公式 `voicevox_core` C API（`0.17.1`、MIT）と `voicevox_onnxruntime` 正式版 `1.17.3`（CPU 版）を動的ロードし、初回は標準規約のみの代表パックから始める。本実装の着手は Windows・Linux 実機 PoC の結果を見て判断する。本文は書き換えていない。
 
 > **例外の追記**（2026-12-26）：`nyosegawa/irodori-cpu`（`v0.2.1`、Apache-2.0）による Irodori-TTS v5 モデル向けの Linux 専用日本語読み上げを新しい管理対象の例外とした（[ADR-031](adr-031-irodori-cpu-tts-runtime-exception.md)）。2.2 で読み上げの担当を speech.cpp としたことの例外で、speech.cpp 読み上げ、アプリ内 VOICEVOX CORE（ADR-019）、外部エンジン（ADR-008）は維持する。Linux x64 CPU（AMD Ryzen 9 9950X3D、16 コア、AVX-512 VNNI）で、同じ Irodori-TTS v5 GGUF モデルが `speech.cpp 0.20.0` CPU 比で `original` 13〜25 倍、`w384-48k` 7〜11 倍高速かつピーク RAM 約半分、VRAM 0 で動く。ASTAROT は `irodori-cpu worker` を標準入出力パイプで駆動し、Linux 専用のノード種別（`TTS（irodori-cpu）`）として提供し、Linux 配布物にのみ検証済みバイナリを同梱し、`fast-24k` デコーダー（MIT）を同意付きのモデルカタログで管理する。本文は書き換えていない。
+
+> **例外の追記**（2026-12-28、判断セット620の問2、[Issue #386](https://github.com/kein5/astarot/issues/386)）。保守担当者は実験的機能の音の字幕で受信音声を分類する場合に限り、同梱済みのONNX RuntimeをCPUで使ってCED-Tinyを動かすことを認めた。
+>
+> speech.cppには音の出来事を分類する機能がない。公開済みのONNXモデルを使えば、ランタイムを増やさずにオフラインで分類できる。音の字幕は既定でオフのままとする。
+>
+> ほかの音声AIモデルには引き続き2.3節と2.4節の採用規則を適用する。
 
 ## 7. Verification / Acceptance criteria（検証と受け入れの条件）
 
