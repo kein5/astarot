@@ -1,0 +1,1748 @@
+{
+  "live": {
+    "graph_add": {
+      "data": {
+        "action": "=mutated",
+        "before": "null",
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": false,
+        "outcomes": [
+          {
+            "nodeId": "string",
+            "op": "=addNode"
+          }
+        ],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "graph_batch_dry_run": {
+      "data": {
+        "action": "=mutated",
+        "before": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": true,
+        "outcomes": [
+          {
+            "key": "string",
+            "op": "=setPlanField"
+          }
+        ],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "graph_connect": {
+      "data": {
+        "action": "=mutated",
+        "before": "null",
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": false,
+        "outcomes": [
+          {
+            "op": "=connect",
+            "outcome": "=added"
+          }
+        ],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "graph_json": {
+      "data": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "graph_json_with_ports": {
+      "data": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "name": "string",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "ports": {
+              "inputs": [],
+              "outputs": [
+                {
+                  "cardinality": "string",
+                  "id": "string",
+                  "kind": "string"
+                }
+              ]
+            },
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          },
+          {
+            "id": "string",
+            "kind": "string",
+            "ports": {
+              "inputs": [
+                {
+                  "cardinality": "string",
+                  "id": "string",
+                  "kind": "string"
+                }
+              ],
+              "outputs": [
+                {
+                  "cardinality": "string",
+                  "id": "string",
+                  "kind": "string"
+                }
+              ]
+            },
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          },
+          {
+            "id": "string",
+            "kind": "string",
+            "ports": {
+              "inputs": [
+                {
+                  "cardinality": "string",
+                  "id": "string",
+                  "kind": "string"
+                }
+              ],
+              "outputs": []
+            },
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "projectId": "number",
+        "requires": {
+          "models": [],
+          "plugins": []
+        },
+        "revision": "number",
+        "schema": 3,
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "graph_validate_stdin": {
+      "data": {
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "live_start_translation": {
+      "data": {
+        "active": true,
+        "changed": true,
+        "feature": "=translation"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "live_start_tts": {
+      "data": {
+        "active": true,
+        "changed": true,
+        "feature": "=tts"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "live_start_unchanged": {
+      "data": {
+        "active": true,
+        "changed": false,
+        "feature": "=translation"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "live_status": {
+      "data": {
+        "activeWorkflow": "null",
+        "bootGeneration": "number",
+        "busyReasons": [],
+        "canSwitchNow": "bool",
+        "capabilities": {
+          "startMic": "bool",
+          "startPassive": "bool",
+          "startVoiceOut": "bool",
+          "voiceMute": "bool",
+          "voiceUnmute": "bool",
+          "workflowSwitch": "bool",
+          "workflowWrite": "bool"
+        },
+        "capabilityGeneration": "number",
+        "cliUndo": "null",
+        "deliveryEpoch": "number",
+        "editor": {
+          "dirty": "bool",
+          "generation": "number",
+          "openPlanId": "null",
+          "synced": "bool"
+        },
+        "featureReadiness": {
+          "listening": "FeatureReadinessEntry",
+          "mic": "FeatureReadinessEntry",
+          "ocr": "FeatureReadinessEntry",
+          "rvc": "FeatureReadinessEntry",
+          "translation": "FeatureReadinessEntry",
+          "tts": "FeatureReadinessEntry"
+        },
+        "features": {
+          "listening": "bool",
+          "mic": "bool",
+          "ocr": "bool",
+          "rvc": "bool",
+          "translation": "bool",
+          "tts": "bool"
+        },
+        "finalizingFiles": "bool",
+        "protocol": 2,
+        "recordingPhrase": "bool",
+        "runningWorkflow": "null",
+        "savingFiles": "bool",
+        "stoppingFiles": "bool",
+        "talkAiActive": "bool",
+        "uiLanguage": "string",
+        "voice": {
+          "muteOrigin": "=none",
+          "muted": false,
+          "observationGeneration": "number",
+          "observationToken": "string",
+          "route": {
+            "closed": "bool",
+            "coversDirect": "bool",
+            "error": "string|null",
+            "generation": "number",
+            "managed": "bool",
+            "notice": "string|null",
+            "observationId": "string",
+            "observedDirectSuppressed": "bool|null",
+            "observedMuted": "bool|null",
+            "pending": "bool",
+            "phase": "string",
+            "preparing": "bool",
+            "ready": "bool",
+            "requestedDirectSuppressed": "bool",
+            "requestedMuted": "bool"
+          },
+          "routeId": "string"
+        }
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "live_voice_mute": {
+      "data": {
+        "changed": true,
+        "muteOrigin": "=cli",
+        "muted": true,
+        "observationGeneration": "number",
+        "observationToken": "string",
+        "route": {
+          "closed": "bool",
+          "coversDirect": "bool",
+          "error": "string|null",
+          "generation": "number",
+          "managed": "bool",
+          "notice": "string|null",
+          "observationId": "string",
+          "observedDirectSuppressed": "bool|null",
+          "observedMuted": "bool|null",
+          "pending": "bool",
+          "phase": "string",
+          "preparing": "bool",
+          "ready": "bool",
+          "requestedDirectSuppressed": "bool",
+          "requestedMuted": "bool"
+        },
+        "routeId": "string"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "live_voice_unmute": {
+      "data": {
+        "changed": true,
+        "committed": true,
+        "observationGeneration": "number",
+        "observationToken": "string",
+        "previousMuteOrigin": "=cli",
+        "recordingErrors": [],
+        "requestId": "number",
+        "route": {
+          "closed": "bool",
+          "coversDirect": "bool",
+          "error": "string|null",
+          "generation": "number",
+          "managed": "bool",
+          "notice": "string|null",
+          "observationId": "string",
+          "observedDirectSuppressed": "bool|null",
+          "observedMuted": "bool|null",
+          "pending": "bool",
+          "phase": "string",
+          "preparing": "bool",
+          "ready": "bool",
+          "requestedDirectSuppressed": "bool",
+          "requestedMuted": "bool"
+        },
+        "routeId": "string",
+        "unmuted": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_apply_workflow": {
+      "data": {
+        "applied": true,
+        "deliveryEpoch": "number",
+        "id": "number",
+        "name": "string",
+        "revision": "number"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_export_preset": {
+      "data": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "format": "=astarot-workflow-1",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_import_preset": {
+      "data": {
+        "action": "=imported",
+        "before": "null",
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": false,
+        "outcomes": [],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_list": {
+      "data": [
+        {
+          "broken": "bool",
+          "id": "number",
+          "name": "string",
+          "revision": "number",
+          "schema": 3,
+          "unresolved": false
+        }
+      ],
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_reorder": {
+      "data": {
+        "order": [
+          "number"
+        ]
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_rm": {
+      "data": {
+        "deleted": true,
+        "dryRun": false,
+        "id": "number",
+        "name": "string",
+        "nodeCount": "number",
+        "replacedCliUndo": "null",
+        "revision": "number",
+        "undoToken": "string"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_rm_dry_run": {
+      "data": {
+        "deleted": false,
+        "dryRun": true,
+        "id": "number",
+        "name": "string",
+        "nodeCount": "number",
+        "replacedCliUndo": "null",
+        "revision": "number",
+        "undoToken": "null"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_save": {
+      "data": {
+        "action": "=saved",
+        "before": "null",
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": false,
+        "outcomes": [],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_save_dry_run": {
+      "data": {
+        "action": "=saved",
+        "before": "null",
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": true,
+        "outcomes": [],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_show_default": {
+      "data": {
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "name": "string",
+        "projectId": "number",
+        "providerMatches": "bool",
+        "revision": "number",
+        "schema": 3,
+        "unresolved": false
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_show_saved": {
+      "data": {
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "name": "string",
+        "projectId": "number",
+        "providerMatches": "bool",
+        "revision": "number",
+        "schema": 3,
+        "unresolved": false
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_undo_delete": {
+      "data": {
+        "id": "number",
+        "name": "string",
+        "restored": true,
+        "revision": "number"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_validate": {
+      "data": {
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    }
+  },
+  "watchEvent": {
+    "data": {
+      "bootGeneration": "number",
+      "kind": "=voice_muted",
+      "payload": {
+        "observationToken": "string",
+        "origin": "string"
+      },
+      "seq": "number"
+    },
+    "ok": true,
+    "schema": "=astarot-cli-2",
+    "warnings": []
+  },
+  "mcp": {
+    "activityStructuredContent": {
+      "asrListening": "bool",
+      "asrMic": "bool",
+      "rvc": "bool",
+      "translation": "bool",
+      "tts": "bool"
+    },
+    "readinessStructuredContent": {
+      "asrListening": "bool",
+      "asrMic": "bool",
+      "rvc": "bool",
+      "translation": "bool",
+      "tts": "bool"
+    }
+  },
+  "file": {
+    "plan_export_preset": {
+      "data": {
+        "edges": [
+          {
+            "from": [
+              "string"
+            ],
+            "to": [
+              "string"
+            ]
+          }
+        ],
+        "engines": {
+          "<tab>": "string"
+        },
+        "format": "=astarot-workflow-1",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "settings": "object<settings>",
+            "version": "number",
+            "xy": [
+              "number"
+            ]
+          }
+        ],
+        "own": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        },
+        "routes": {
+          "chat_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "mic_chatbox": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "ocr_caption": {
+            "on": "bool",
+            "translate": "bool"
+          },
+          "speaker_caption": {
+            "on": "bool",
+            "translate": "bool"
+          }
+        },
+        "tab": "string",
+        "targets": {
+          "<tab>": {
+            "<slot>": {
+              "country": "string",
+              "enable": "bool",
+              "language": "string"
+            }
+          }
+        }
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_list": {
+      "data": [
+        {
+          "broken": "bool",
+          "id": "number",
+          "name": "string",
+          "revision": "number",
+          "schema": 3,
+          "unresolved": false
+        }
+      ],
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_save": {
+      "data": {
+        "action": "=saved",
+        "before": "null",
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "dryRun": false,
+        "outcomes": [],
+        "valid": true
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plan_show_default": {
+      "data": {
+        "document": {
+          "edges": [
+            {
+              "from": [
+                "string"
+              ],
+              "to": [
+                "string"
+              ]
+            }
+          ],
+          "engines": {
+            "<tab>": "string"
+          },
+          "files": [
+            "number"
+          ],
+          "name": "string",
+          "nodes": [
+            {
+              "id": "string",
+              "kind": "string",
+              "settings": "object<settings>",
+              "version": "number",
+              "xy": [
+                "number"
+              ]
+            }
+          ],
+          "own": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          },
+          "projectId": "number",
+          "requires": {
+            "models": [],
+            "plugins": []
+          },
+          "revision": "number",
+          "routes": {
+            "chat_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "mic_chatbox": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "ocr_caption": {
+              "on": "bool",
+              "translate": "bool"
+            },
+            "speaker_caption": {
+              "on": "bool",
+              "translate": "bool"
+            }
+          },
+          "schema": 3,
+          "tab": "string",
+          "targets": {
+            "<tab>": {
+              "<slot>": {
+                "country": "string",
+                "enable": "bool",
+                "language": "string"
+              }
+            }
+          }
+        },
+        "name": "string",
+        "projectId": "number",
+        "providerMatches": "bool",
+        "revision": "number",
+        "schema": 3,
+        "unresolved": false
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    }
+  },
+  "plugin": {
+    "plugin_validate": {
+      "data": {
+        "actions": [],
+        "arch": "string",
+        "archiveSha256": "null",
+        "capabilities": [],
+        "files": [
+          {
+            "path": "string",
+            "sha256": "string"
+          }
+        ],
+        "id": "string",
+        "license": "string",
+        "maxPackageBytes": "number",
+        "nodes": [
+          {
+            "id": "string",
+            "kind": "string",
+            "name": "string",
+            "paramCount": "number"
+          }
+        ],
+        "os": "string",
+        "program": "string",
+        "protocol": 2,
+        "sha256": "string",
+        "totalBytes": "number",
+        "version": "string"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    },
+    "plugin_pack": {
+      "data": {
+        "archiveBytes": "number",
+        "archiveSha256": "string",
+        "id": "string",
+        "output": "string",
+        "programSha256": "string",
+        "totalBytes": "number",
+        "version": "string"
+      },
+      "ok": true,
+      "schema": "=astarot-cli-2",
+      "warnings": []
+    }
+  },
+  "errors": {
+    "capability_denied": {
+      "error": {
+        "code": "=CapabilityDenied",
+        "details": {
+          "capability": "string"
+        },
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "consent_required": {
+      "error": {
+        "code": "=ConsentRequired",
+        "details": {
+          "reason": "string"
+        },
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "editor_dirty": {
+      "error": {
+        "code": "=EditorDirty",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "graph_edit_error": {
+      "error": {
+        "code": "=GraphEditError",
+        "details": {
+          "reason": "string"
+        },
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "live_unavailable": {
+      "error": {
+        "code": "=LiveUnavailable",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "not_found": {
+      "error": {
+        "code": "=NotFound",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "output_exists": {
+      "error": {
+        "code": "=OutputExists",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "policy_denied": {
+      "error": {
+        "code": "=PolicyDenied",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "revision_conflict": {
+      "error": {
+        "code": "=RevisionConflict",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "usage": {
+      "error": {
+        "code": "=Usage",
+        "details": "null",
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "validation_failed": {
+      "error": {
+        "code": "=ValidationFailed",
+        "details": {
+          "issues": [
+            "string"
+          ]
+        },
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    },
+    "workflow_busy": {
+      "error": {
+        "code": "=WorkflowBusy",
+        "details": {
+          "reasons": [
+            "string"
+          ]
+        },
+        "message": "string"
+      },
+      "ok": false,
+      "schema": "=astarot-cli-2"
+    }
+  }
+}

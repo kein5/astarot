@@ -148,15 +148,35 @@ fn rejects_protocol_mismatch_wrong_instance_and_stale_endpoint() {
     assert!(host.sync().unwrap());
     let record = read_endpoint_record(&state_dir).unwrap();
 
-    // Wrong protocol version.
-    let bad_proto = EndpointRecord {
-        protocol: 99,
-        ..record.clone()
-    };
-    assert_eq!(
-        LiveClient::connect_record(&bad_proto).err(),
-        Some(PlanError::ProtocolMismatch)
-    );
+    // Wrong protocol version (including legacy `protocol: 1` under `astarot-cli-2`, D6).
+    for legacy_proto in [1u32, 99u32] {
+        let bad_proto = EndpointRecord {
+            protocol: legacy_proto,
+            ..record.clone()
+        };
+        assert_eq!(
+            LiveClient::connect_record(&bad_proto).err(),
+            Some(PlanError::ProtocolMismatch)
+        );
+    }
+
+    // Server also rejects a raw `protocol: 1` handshake sent directly over the socket.
+    #[cfg(unix)]
+    {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+        let mut raw = UnixStream::connect(&record.endpoint).unwrap();
+        raw.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let req = json!({"protocol": 1, "instance": record.instance});
+        writeln!(raw, "{req}").unwrap();
+        raw.flush().unwrap();
+        let mut line = String::new();
+        BufReader::new(raw).read_line(&mut line).unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["ok"], json!(false));
+        assert_eq!(reply["protocol"], json!(LIVE_PROTOCOL_VERSION));
+        assert_eq!(reply["error"], json!("ProtocolMismatch"));
+    }
 
     // Wrong 128-bit instance nonce.
     let bad_instance = EndpointRecord {

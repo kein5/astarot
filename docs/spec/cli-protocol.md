@@ -1,8 +1,8 @@
-# CLI protocol (`astarot-cli-1`)
+# CLI protocol (`astarot-cli-2`)
 
-[日本語版](#cliプロトコルastarot-cli-1日本語版)
+[日本語版](#cliプロトコルastarot-cli-2日本語版)
 
-This page specifies the target contract of `astarot-cli` (`native/graph-cli`) and the live control service (`controller::live` in `native/core`) being rolled out for 0.11.0 under [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md). It covers offline file mode, opt-in live mode over OS-native IPC, capabilities, safety invariants, Schema 3 editing, JSON envelopes, exit codes, localization, and migration from the experimental `astarot-graph` tool.
+This page specifies the contract of `astarot-cli` (`native/graph-cli`) and the live control service (`controller::live` in `native/core`) under `astarot-cli-2` (Issue #3033, Decisions D1-D6; originally introduced as `astarot-cli-1` in [ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md)). It covers offline file mode, opt-in live mode over OS-native IPC, capabilities, safety invariants, Schema 3 editing, normalized JSON envelopes and responses, exit codes, localization, and migration from earlier versions.
 
 ## Modes and distribution
 
@@ -72,7 +72,7 @@ When live acceptance is active, the app writes `<state_dir>/live-endpoint.json` 
 
 ```json
 {
-  "protocol": 1,
+  "protocol": 2,
   "transport": "unix",
   "endpoint": "/run/user/1000/astarot/live-a1b2c3d4e5f67890-12345.sock",
   "pid": 12345,
@@ -81,7 +81,7 @@ When live acceptance is active, the app writes `<state_dir>/live-endpoint.json` 
 }
 ```
 
-- **Handshake**: the client sends `protocol` and `instance` as its first frame. The server verifies `instance` in constant time and rejects mismatched protocols (`ProtocolMismatch`, exit code 5) or stale endpoints. Current capabilities are returned from live in-memory settings in the handshake response and in `live status`, not cached in the discovery file.
+- **Handshake**: the client sends `protocol` (`2`) and `instance` as its first frame. The server verifies `instance` in constant time and rejects mismatched protocols (including legacy `protocol: 1` peers, `ProtocolMismatch`, exit code 5) or stale endpoints. Current capabilities are returned from live in-memory settings in the handshake response and in `live status`, not cached in the discovery file.
 - **Linux**: Unix domain socket under `$XDG_RUNTIME_DIR/astarot/live-<sha256(canonical_state_dir)[..16]>-<pid>.sock` (directory `0o700`, socket `0o600`). The path length is checked in bytes; if `XDG_RUNTIME_DIR` is unset or the full path including the directory and filename suffix would exceed the 108-byte `sun_path` limit, the server falls back to a shorter `0o700` user-private temporary directory. After `accept()`, `SO_PEERCRED` checks that the peer UID equals the server UID and closes mismatched connections immediately.
 - **Windows**: Named Pipe `\\.\pipe\astarot-live-<sha256(canonical_state_dir)[..16]>-<pid>-<random8>` created with `PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE` on the first instance, and a DACL granting only the current user SID client read/write access (denying creation of extra pipe instances by other clients).
 - **Framing and limits**: UTF-8 NDJSON, 256 KiB maximum per line (saved workflow files keep their 64 KiB limit). Lines above the limit are rejected without partial application (`SizeLimitExceeded`). At most 8 concurrent connections; 2-second connect timeout; 5-second read/write timeout per ordinary request; up to 30 seconds for Stage 3 start requests that wait on model or server startup.
@@ -118,7 +118,7 @@ The UI pushes `(open_plan_id, dirty, editor_generation)` to a lightweight shared
 ### Asymmetric start-only control
 
 - Supported targets for `live start <FEATURE>`: `translation`, `listening`, `ocr`, `mic`, `tts`, `rvc`.
-- Already-running targets return success with `unchanged: true` without restarting.
+- Every `live start <FEATURE>` call returns the uniform minimal object `{"feature": "<FEATURE>", "active": true, "changed": true|false}` (Decision D2). Already-running targets return `changed: false` without restarting.
 - The server captures the stop generation, capability generation, and applied revision on receipt and re-checks them before commit so a user stop always beats a slow start request.
 - If starting direct voice would preempt an audition or recording, the live service rejects the request with `WorkflowBusy` (5) before calling start.
 - Clients never auto-retry a timed-out start request; they query `live status` instead.
@@ -162,12 +162,19 @@ Before saving, the engine clones the saved revision, validates every step and th
 
 ## JSON envelope, exit codes, and localization
 
-### JSON envelope (`astarot-cli-1`)
+### JSON envelope (`astarot-cli-2`)
 
-- Success: `{"ok": true, "schema": "astarot-cli-1", "data": ...}` (optional `"warnings": [...]`).
-- Failure: `{"ok": false, "schema": "astarot-cli-1", "error": {"code": "...", "message": "...", "details": ...}}`.
-- With `--json`, stdout emits exactly one JSON object per command. `live watch --json` is the only streaming exception: it emits one NDJSON event per line with a monotonic sequence number and boot generation (`seq`, `bootGeneration`); clients re-fetch `live status` on gaps or reconnects.
-- Compatibility within `astarot-cli-1`: only additive fields, additive subcommands, and new `error.code` values are allowed. Removing fields, changing field types, or changing exit code meanings requires `astarot-cli-2`.
+- Success: `{"ok": true, "schema": "astarot-cli-2", "data": ..., "warnings": [...]}`. The `warnings` array is always present (empty `[]` when there are no warnings, Decision D3).
+- Failure: `{"ok": false, "schema": "astarot-cli-2", "error": {"code": "...", "message": "...", "details": ...}}`. When present, `error.details` is always an object (for example `{"issues": [...]}` for `ValidationFailed`, `{"reasons": [...]}` for `WorkflowBusy`, `{"capability": "..."}` for `CapabilityDenied`, or `{"reason": "..."}` for `GraphEditError` and `ConsentRequired`).
+- With `--json`, stdout emits one JSON object per command across live mode, file mode, and `plugin` commands (Decision D1). `live watch --json` streams one `astarot-cli-2` success envelope per line (`{"ok": true, "schema": "astarot-cli-2", "data": {"seq": ..., "bootGeneration": ..., "kind": "...", "payload": {...}}, "warnings": []}`, Decision D5); clients re-fetch `live status` on gaps or reconnects, and `afterSeq` resume support can be added later as a backwards-compatible optional field on the `watch` frame.
+- Normalized response shapes in `astarot-cli-2`:
+  - `live start <FEATURE>` returns `{"feature", "active", "changed"}` uniformly across all six features (Decision D2).
+  - `plan save --name`, `plan apply --preset` (command name unchanged per Decision D4), and all `graph *` mutations return the uniform `WorkflowWriteResponse` (`{"action": "saved"|"imported"|"mutated", "dryRun", "valid", "before", "document", "outcomes"}`) for both committed writes and `--dry-run`.
+  - `plan show` returns the uniform `PlanDocumentResponse` (`{"projectId", "revision", "name", "schema", "unresolved", "providerMatches", "document"}`) across live default, file default, saved, and unresolved workflows.
+  - `plan rm` returns the uniform `DeleteWorkflowResponse` (`{"dryRun", "deleted", "id", "revision", "name", "nodeCount", "undoToken", "replacedCliUndo"}`) for both committed deletes and `--dry-run`.
+  - `live voice mute` and `live voice unmute` use `changed: bool` and uniform objects (`UnmuteVoiceResponse` always includes `committed`, `requestId`, `previousMuteOrigin`, `routeId`, `observationGeneration`, `observationToken`, `route`, and `recordingErrors: [...]`).
+  - `live status` uses canonical feature keys (`translation`, `mic`, `listening`, `ocr`, `tts`, `rvc`) in both `features` and `featureReadiness`, uniform 5-key `FeatureReadinessEntry` objects (`ready`, `reason`, `action`, `missing`, `budget`), and `camelCase` keys in `voice.route` (always including `notice`).
+- Compatibility within `astarot-cli-2`: `astarot-cli-2` (`protocol: 2`) is the default immediately without a phased `astarot-cli-1` compatibility layer (Decision D6). Within `astarot-cli-2`, only additive fields, additive subcommands, and new `error.code` values are allowed. Removing fields, changing field types, or changing exit code meanings requires a new schema version.
 
 ### Exit codes
 
@@ -193,9 +200,9 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 ---
 
-# CLIプロトコル（`astarot-cli-1`）（日本語版）
+# CLIプロトコル（`astarot-cli-2`）（日本語版）
 
-このページは、[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)に基づき0.11.0向けに段階的に導入する`astarot-cli`（`native/graph-cli`）とライブ操作サービス（`native/core`の`controller::live`）の予定契約を定める。オフラインのファイルモード、OSネイティブIPCによるオプトインのライブモード、権限、安全境界、Schema 3編集、JSONエンベロープ、終了コード、日英対応、実験版`astarot-graph`からの移行を扱う。
+このページは、`astarot-cli-2`（Issue #3033、判断D1〜D6。初版`astarot-cli-1`は[ADR-029](../adr/adr-029-live-graph-cli-and-shipping-contract.md#adr-029-astarot-cliを安定したschema-3契約とオプトインのosネイティブipcライブ操作付きで同梱する日本語版)）における`astarot-cli`（`native/graph-cli`）とライブ操作サービス（`native/core`の`controller::live`）の契約を定める。オフラインのファイルモード、OSネイティブIPCによるオプトインのライブモード、権限、安全境界、Schema 3編集、正規化したJSONエンベロープと応答、終了コード、日英対応、旧版からの移行を扱う。
 
 ## モードと配布
 
@@ -265,7 +272,7 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 
 ```json
 {
-  "protocol": 1,
+  "protocol": 2,
   "transport": "unix",
   "endpoint": "/run/user/1000/astarot/live-a1b2c3d4e5f67890-12345.sock",
   "pid": 12345,
@@ -274,7 +281,7 @@ Language resolution order: `--lang en|ja` -> connected app's `UI_LANGUAGE` (live
 }
 ```
 
-- **ハンドシェイク**: クライアントは最初のフレームで`protocol`と`instance`を送る。サーバーは`instance`を定数時間比較で検証し、プロトコル不一致（`ProtocolMismatch`、終了コード5）や古い発見ファイルへの誤接続を拒否する。現在の権限は発見ファイルへ固定せず、ハンドシェイク応答と`live status`でメモリ上の最新設定から返す。
+- **ハンドシェイク**: クライアントは最初のフレームで`protocol`（`2`）と`instance`を送る。サーバーは`instance`を定数時間比較で検証し、旧`protocol: 1`を含むプロトコル不一致（`ProtocolMismatch`、終了コード5）や古い発見ファイルへの誤接続を拒否する。現在の権限は発見ファイルへ固定せず、ハンドシェイク応答と`live status`でメモリ上の最新設定から返す。
 - **Linux**: `$XDG_RUNTIME_DIR/astarot/live-<sha256(canonical_state_dir)[..16]>-<pid>.sock`（ディレクトリ`0o700`、ソケット`0o600`）にUnixドメインソケットを作る。パスの長さはバイト単位で検査し、`$XDG_RUNTIME_DIR`が未設定のときだけでなく、ディレクトリと接尾辞を含めた完全なパスが`sun_path`の108バイト上限を超えるときも、より短いユーザー専用の`0o700`一時ディレクトリへ切り替える。`accept()`後に`SO_PEERCRED`でクライアントUIDと自プロセスUIDの一致を検証し、不一致なら即切断する。
 - **Windows**: `\\.\pipe\astarot-live-<sha256(canonical_state_dir)[..16]>-<pid>-<random8>`を`PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS`、初回インスタンス時`FILE_FLAG_FIRST_PIPE_INSTANCE`、現在ユーザーSIDにクライアント読み書き権限だけを与えるDACLで作成する（他クライアントによる別インスタンス作成を拒否する）。
 - **フレームと上限**: UTF-8のNDJSONとし、1行の上限は256 KiBとする（保存済みワークフローの64 KiB上限は維持）。超過時は途中まで適用せず`SizeLimitExceeded`を返す。同時接続は最大8本、接続タイムアウト2秒、通常要求の読み書きタイムアウト5秒、モデルやサーバー起動を伴うStage 3開始要求は最長30秒とする。
@@ -311,7 +318,7 @@ UIは`(open_plan_id, dirty, editor_generation)`を`native/core`側の軽量な�
 ### 非対称な開始専用操作
 
 - `live start <FEATURE>`の対象は`translation`、`listening`、`ocr`、`mic`、`tts`、`rvc`の6種とする。
-- すでに稼働中の対象には再起動せず`unchanged: true`で成功を返す。
+- どの`live start <FEATURE>`も均一な最小オブジェクト`{"feature": "<FEATURE>", "active": true, "changed": true|false}`を返す（判断D2）。すでに稼働中の対象は再起動せず`changed: false`で成功を返す。
 - サーバーは要求受理時に停止世代、権限世代、適用版を控え、確定直前に再照合することで、利用者の停止が遅延した開始要求に必ず勝つようにする。
 - 直接音声の開始が試聴や録音を退ける状態なら、開始呼び出し前に`WorkflowBusy`（5）で拒否する。
 - タイムアウトした開始要求をクライアントが自動再送してはならない。状態は`live status`で照会する。
@@ -355,12 +362,19 @@ UIは`(open_plan_id, dirty, editor_generation)`を`native/core`側の軽量な�
 
 ## JSONエンベロープ・終了コード・日英対応
 
-### JSONエンベロープ（`astarot-cli-1`）
+### JSONエンベロープ（`astarot-cli-2`）
 
-- 成功: `{"ok": true, "schema": "astarot-cli-1", "data": ...}`（任意で`"warnings": [...]`）。
-- 失敗: `{"ok": false, "schema": "astarot-cli-1", "error": {"code": "...", "message": "...", "details": ...}}`。
-- `--json`指定時の標準出力は1コマンドにつき結果JSONを1件だけ出力する。例外は`live watch --json`のみで、単調増加の連番と起動世代（`seq`、`bootGeneration`）を付けたNDJSONイベントを1行ずつ出力する。欠番や再接続時はクライアントが`live status`を取り直す。
-- `astarot-cli-1`内の後方互換性: フィールド追加、新サブコマンド追加、新`error.code`追加のみを許容する。既存フィールドの削除や型変更、終了コードの意味変更は`astarot-cli-2`で行う。
+- 成功: `{"ok": true, "schema": "astarot-cli-2", "data": ..., "warnings": [...]}`。`warnings`配列は警告がない場合も`[]`として常時出力する（判断D3）。
+- 失敗: `{"ok": false, "schema": "astarot-cli-2", "error": {"code": "...", "message": "...", "details": ...}}`。`error.details`は値がある場合つねにオブジェクト形式とする（`ValidationFailed`は`{"issues": [...]}`、`WorkflowBusy`は`{"reasons": [...]}`、`CapabilityDenied`は`{"capability": "..."}`、`GraphEditError`と`ConsentRequired`は`{"reason": "..."}`）。
+- `--json`指定時は、ライブモード・ファイルモード・`plugin`コマンドのすべてで`astarot-cli-2`のJSONエンベロープを出力する（判断D1）。`live watch --json`は1イベントにつき1行の`astarot-cli-2`成功エンベロープ（`{"ok": true, "schema": "astarot-cli-2", "data": {"seq": ..., "bootGeneration": ..., "kind": "...", "payload": {...}}, "warnings": []}`）をNDJSONで出力する（判断D5）。欠番や再接続時はクライアントが`live status`を取り直し、将来の`afterSeq`再開機能は`watch`フレームへの互換な任意フィールド追加で拡張する。
+- `astarot-cli-2`で正規化した応答形状:
+  - `live start <FEATURE>`は6機能すべてで`{"feature", "active", "changed"}`を返す（判断D2）。
+  - `plan save --name`、`plan apply --preset`（コマンド名は維持、判断D4）、全`graph *`編集は、確定実行と`--dry-run`の両方で均一な`WorkflowWriteResponse`（`{"action": "saved"|"imported"|"mutated", "dryRun", "valid", "before", "document", "outcomes"}`）を返す。
+  - `plan show`はライブ既定・ファイル既定・保存済み・未解決のすべてで均一な`PlanDocumentResponse`（`{"projectId", "revision", "name", "schema", "unresolved", "providerMatches", "document"}`）を返す。
+  - `plan rm`は確定削除と`--dry-run`の両方で均一な`DeleteWorkflowResponse`（`{"dryRun", "deleted", "id", "revision", "name", "nodeCount", "undoToken", "replacedCliUndo"}`）を返す。
+  - `live voice mute`と`live voice unmute`は`changed: bool`と均一なオブジェクトを使う（`UnmuteVoiceResponse`は`committed`、`requestId`、`previousMuteOrigin`、`routeId`、`observationGeneration`、`observationToken`、`route`、`recordingErrors: [...]`を常時含む）。
+  - `live status`は`features`と`featureReadiness`の双方で統一キー（`translation`、`mic`、`listening`、`ocr`、`tts`、`rvc`）を使い、`FeatureReadinessEntry`を5キー固定（`ready`、`reason`、`action`、`missing`、`budget`）、`voice.route`を`notice`常時付きの`camelCase`に統一する。
+- `astarot-cli-2`内の後方互換性: 段階的な併存層は置かず、最初から`astarot-cli-2`（`protocol: 2`）を既定とする（判断D6）。`astarot-cli-2`内ではフィールド追加、新サブコマンド追加、新`error.code`追加のみを許容し、既存フィールドの削除・型変更や終了コードの意味変更は次期スキーマ版で行う。
 
 ### 終了コード
 

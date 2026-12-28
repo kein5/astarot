@@ -1,8 +1,15 @@
-//! Typed `astarot-cli-1` protocol DTOs, events, and CLI JSON envelopes (Issue #3001 B-3, ADR-029).
+//! Typed `astarot-cli-2` protocol DTOs, events, and CLI JSON envelopes (Issue #3033, ADR-029).
 //!
 //! This module is the single source of truth for the wire and CLI response shapes of
-//! `astarot-cli-1`. Existing field names, casing, optionality, and variant shapes are preserved
-//! verbatim so that `astarot-cli-2` (#3033) can build on a frozen, golden-tested v1 baseline.
+//! `astarot-cli-2` (Decisions D1-D6):
+//! - D1: The entire CLI (live mode, file mode, plugin commands, errors, and watch stream) uses `astarot-cli-2`.
+//! - D2: `StartFeature` returns the uniform minimal object `{feature, active, changed}`.
+//! - D3: `CliSuccessEnvelope` always serializes `"warnings": [...]` (even when empty).
+//! - D4: `plan apply --preset` keeps its command name and returns the uniform `WorkflowWriteResponse`.
+//! - D5: `live watch --json` wraps each typed `LiveEvent` in `CliSuccessEnvelope<LiveEvent>`, leaving
+//!   `ClientFrame::Watch` wire-compatible for additive `afterSeq` later.
+//! - D6: `astarot-cli-2` (`LIVE_PROTOCOL_VERSION = 2`) is the default immediately; `protocol: 1`
+//!   peers fail handshake with `ProtocolMismatch`.
 
 use super::{EditorState, LiveCapabilities, LiveFeature, LiveRequest, MuteOrigin};
 use crate::controller::messages::plan::{
@@ -10,13 +17,12 @@ use crate::controller::messages::plan::{
     graph::{OpOutcome, Summary},
 };
 use crate::controller::readiness::{self, Action, Reason};
-use crate::controller::resource_budget::OverBudget;
+use crate::controller::resource_budget::{OverBudget, Resource};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// Stable CLI JSON envelope schema identifier for `astarot-cli-1`.
-pub const CLI_SCHEMA_V1: &str = "astarot-cli-1";
+/// Stable CLI JSON envelope schema identifier for `astarot-cli-2`.
+pub const CLI_SCHEMA_V2: &str = "astarot-cli-2";
 
 /// Legacy four-route switch entry embedded in saved workflow documents and presets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +63,7 @@ pub struct Schema3GraphNode {
     pub ports: Option<NodePortsDto>,
 }
 
-/// Schema 3 graph document emitted by `graph json` and live `plan show default`.
+/// Schema 3 graph document emitted by `graph json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Schema3GraphDocument {
@@ -166,59 +172,77 @@ pub struct LiveActiveFeatures {
     pub rvc: bool,
 }
 
-/// Readiness status of one feature in `featureReadiness` (`astarot-cli-1` wire shape).
+/// Resource budget overrun detail inside [`FeatureReadinessEntry`] (`astarot-cli-2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetDetailDto {
+    pub resource: Resource,
+    pub predicted_bytes: u64,
+    pub limit_bytes: u64,
+}
+
+impl From<OverBudget> for BudgetDetailDto {
+    fn from(over: OverBudget) -> Self {
+        Self {
+            resource: over.resource,
+            predicted_bytes: over.predicted_bytes,
+            limit_bytes: over.limit_bytes,
+        }
+    }
+}
+
+/// Uniform readiness status of one feature in `featureReadiness` (`astarot-cli-2`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum FeatureReadinessEntry {
-    Blocked {
-        ready: bool,
-        reason: Reason,
-        action: Option<Action>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        missing: Vec<Reason>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        budget: Option<OverBudget>,
-    },
-    Ready {
-        ready: bool,
-    },
+#[serde(rename_all = "camelCase")]
+pub struct FeatureReadinessEntry {
+    pub ready: bool,
+    pub reason: Option<Reason>,
+    pub action: Option<Action>,
+    pub missing: Vec<Reason>,
+    pub budget: Option<BudgetDetailDto>,
 }
 
 impl FeatureReadinessEntry {
     pub fn ready() -> Self {
-        Self::Ready { ready: true }
+        Self {
+            ready: true,
+            reason: None,
+            action: None,
+            missing: Vec::new(),
+            budget: None,
+        }
     }
 
     pub fn from_block(block: &readiness::Block) -> Self {
-        Self::Blocked {
+        Self {
             ready: false,
-            reason: block.reason,
+            reason: Some(block.reason),
             action: block.action,
             missing: block.missing.clone(),
-            budget: block.over_budget,
+            budget: block.over_budget.map(BudgetDetailDto::from),
         }
     }
 
     pub fn is_ready(&self) -> bool {
-        match self {
-            Self::Ready { ready } | Self::Blocked { ready, .. } => *ready,
-        }
+        self.ready
     }
 }
 
-/// Static readiness map of all six main switches (uses legacy `snake_case` switch IDs in `cli-1`).
+/// Static readiness map of all six controllable features (`astarot-cli-2`, matching `features` keys).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FeatureReadinessMap {
     pub translation: FeatureReadinessEntry,
-    pub transcription_send: FeatureReadinessEntry,
-    pub transcription_receive: FeatureReadinessEntry,
+    pub mic: FeatureReadinessEntry,
+    pub listening: FeatureReadinessEntry,
     pub ocr: FeatureReadinessEntry,
     pub tts: FeatureReadinessEntry,
     pub rvc: FeatureReadinessEntry,
 }
 
-/// Voice output route status snapshot (uses `snake_case` keys in `astarot-cli-1`).
+/// Voice output route status snapshot (`astarot-cli-2`, uniform `camelCase` keys).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VoiceRouteSnapshot {
     pub phase: String,
     pub managed: bool,
@@ -234,7 +258,6 @@ pub struct VoiceRouteSnapshot {
     pub observed_direct_suppressed: Option<bool>,
     pub observation_id: String,
     pub covers_direct: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
 }
 
@@ -288,101 +311,53 @@ pub struct WatchAckResponse {
     pub watching: bool,
 }
 
-/// Resolved saved workflow payload for `plan show` (`id > 0`, or `id == 0` in offline file mode).
+/// Uniform response payload for `GetPlan` (`plan show`) across default, saved, and unresolved plans.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SavedPlanDocument {
-    #[serde(flatten)]
-    pub document: StoredWorkflowDocument,
-    pub provider_matches: Option<bool>,
-    pub unresolved: bool,
-}
-
-/// Default workflow payload for live `plan show default` (`id == 0` in live mode).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DefaultLivePlanDocument {
-    #[serde(flatten)]
-    pub graph: Schema3GraphDocument,
-    pub provider_matches: bool,
-    pub unresolved: bool,
-}
-
-/// Read-only stub returned by `plan show` when a saved workflow contains unknown node kinds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UnresolvedPlanDocument {
+pub struct PlanDocumentResponse {
     pub project_id: u64,
     pub revision: u64,
     pub name: String,
     pub schema: Option<u64>,
     pub unresolved: bool,
+    pub provider_matches: Option<bool>,
+    pub document: Option<StoredWorkflowDocument>,
 }
 
-/// Response payload for `GetPlan` (`plan show`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum PlanDocumentResponse {
-    Saved(SavedPlanDocument),
-    DefaultLive(DefaultLivePlanDocument),
-    Unresolved(UnresolvedPlanDocument),
+/// Operation kind recorded by [`WorkflowWriteResponse`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowWriteAction {
+    Saved,
+    Imported,
+    Mutated,
 }
 
-/// Dry-run preview payload returned by `MutateGraph`, `SavePlan`, and `ImportPreset`.
+/// Uniform response payload for `SavePlan`, `ImportPreset` (`plan apply --preset`, D4), and
+/// `MutateGraph` (`graph *`), for both committed writes and `--dry-run` previews.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkflowDryRunDocument {
-    pub before: Option<StoredWorkflowDocument>,
-    pub after: ProjectDocument,
+pub struct WorkflowWriteResponse {
+    pub action: WorkflowWriteAction,
+    pub dry_run: bool,
     pub valid: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outcomes: Option<Vec<OpOutcome>>,
-}
-
-/// Committed `MutateGraph` payload (`ProjectDocument` plus `outcomes` and optional single-op fields).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MutatedWorkflowDocument {
-    #[serde(flatten)]
+    pub before: Option<StoredWorkflowDocument>,
     pub document: ProjectDocument,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connect_outcome: Option<String>,
     pub outcomes: Vec<OpOutcome>,
 }
 
-/// Dry-run preview payload for `DeleteWorkflow` (`plan rm --dry-run`).
+/// Uniform response payload for `LiveRequest::DeleteWorkflow` (`plan rm` and `plan rm --dry-run`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeleteWorkflowDryRun {
+pub struct DeleteWorkflowResponse {
     pub dry_run: bool,
-    pub id: u64,
-    pub revision: u64,
-    pub name: String,
-    pub node_count: usize,
-    pub replaces_cli_undo: Option<CliUndoRef>,
-}
-
-/// Committed payload for `DeleteWorkflow` (`plan rm`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeleteWorkflowCommitted {
     pub deleted: bool,
     pub id: u64,
     pub revision: u64,
     pub name: String,
     pub node_count: usize,
-    pub undo_token: String,
+    pub undo_token: Option<String>,
     pub replaced_cli_undo: Option<CliUndoRef>,
-}
-
-/// Response payload for `LiveRequest::DeleteWorkflow`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum DeleteWorkflowResponse {
-    Deleted(DeleteWorkflowCommitted),
-    DryRun(DeleteWorkflowDryRun),
 }
 
 /// Response payload for `LiveRequest::UndoDeleteWorkflow` (`plan undo-delete`).
@@ -413,44 +388,13 @@ pub struct ApplyWorkflowResponse {
     pub delivery_epoch: u64,
 }
 
-/// Legacy `astarot-cli-1` `StartFeature` inner `result` payload.
-///
-/// `translation`/`mic`/`listening`/`ocr` return a boolean (`true`), while `tts` and `rvc` return
-/// a status object. Uniform normalization is deferred to `astarot-cli-2` (#3033 D2).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum StartFeatureResult {
-    Flag(bool),
-    Object(Map<String, Value>),
-}
-
-impl TryFrom<Value> for StartFeatureResult {
-    type Error = &'static str;
-
-    fn try_from(value: Value) -> Result<Self, Self::Error> {
-        match value {
-            Value::Bool(flag) => Ok(Self::Flag(flag)),
-            Value::Object(map) => Ok(Self::Object(map)),
-            _ => Err("feature_start_result_invalid_type"),
-        }
-    }
-}
-
-/// Response payload for `LiveRequest::StartFeature` (`live start <FEATURE>`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum StartFeatureResponse {
-    Started {
-        feature: LiveFeature,
-        started: bool,
-        unchanged: bool,
-        result: StartFeatureResult,
-    },
-    Unchanged {
-        feature: LiveFeature,
-        started: bool,
-        unchanged: bool,
-    },
+/// Uniform minimal response payload for `LiveRequest::StartFeature` (`live start <FEATURE>`, D2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartFeatureResponse {
+    pub feature: LiveFeature,
+    pub active: bool,
+    pub changed: bool,
 }
 
 /// Response payload for `LiveRequest::MuteVoice` (`live voice mute`).
@@ -458,7 +402,7 @@ pub enum StartFeatureResponse {
 #[serde(rename_all = "camelCase")]
 pub struct MuteVoiceResponse {
     pub muted: bool,
-    pub unchanged: bool,
+    pub changed: bool,
     pub mute_origin: MuteOrigin,
     pub route_id: String,
     pub observation_generation: u64,
@@ -466,46 +410,25 @@ pub struct MuteVoiceResponse {
     pub route: VoiceRouteSnapshot,
 }
 
-/// Committed response payload for `LiveRequest::UnmuteVoice` when output was muted.
+/// Uniform response payload for `LiveRequest::UnmuteVoice` (`live voice unmute`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UnmuteVoiceCommitted {
+pub struct UnmuteVoiceResponse {
     pub unmuted: bool,
     pub committed: bool,
-    pub unchanged: bool,
-    pub request_id: u64,
+    pub changed: bool,
+    pub request_id: Option<u64>,
     pub previous_mute_origin: MuteOrigin,
     pub route_id: String,
     pub observation_generation: u64,
     pub observation_token: String,
     pub route: VoiceRouteSnapshot,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub recording_error: Vec<String>,
+    pub recording_errors: Vec<String>,
 }
 
-/// Unchanged response payload for `LiveRequest::UnmuteVoice` when output was already unmuted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UnmuteVoiceUnchanged {
-    pub unmuted: bool,
-    pub unchanged: bool,
-    pub route_id: String,
-    pub observation_token: String,
-}
-
-/// Response payload for `LiveRequest::UnmuteVoice` (`live voice unmute`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum UnmuteVoiceResponse {
-    Committed(UnmuteVoiceCommitted),
-    Unchanged(UnmuteVoiceUnchanged),
-}
-
-/// Typed `astarot-cli-1` IPC response payload carried by `ServerFrame::Response`.
+/// Typed `astarot-cli-2` IPC response payload carried by `ServerFrame::Response`.
 ///
-/// Variant ordering is significant for `#[serde(untagged)]` deserialization: more specific shapes
-/// (carrying required discriminating keys such as `after`, `outcomes`, `unresolved`, or `routes`)
-/// precede subsets (`ProjectDocument`, `Schema3GraphDocument`, `ValidResponse`).
+/// Every variant has a disjoint top-level key set.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum LiveResponse {
@@ -520,10 +443,8 @@ pub enum LiveResponse {
     MuteVoice(MuteVoiceResponse),
     UnmuteVoice(UnmuteVoiceResponse),
     Preset(PresetDocument),
-    WorkflowDryRun(WorkflowDryRunDocument),
-    WorkflowMutated(MutatedWorkflowDocument),
+    WorkflowWrite(WorkflowWriteResponse),
     Plan(PlanDocumentResponse),
-    WorkflowSaved(ProjectDocument),
     Graph(Schema3GraphDocument),
     Valid(ValidResponse),
 }
@@ -539,25 +460,23 @@ impl LiveResponse {
             LiveRequest::ValidatePlan { .. } | LiveRequest::ValidateDocument { .. } => {
                 matches!(self, Self::Valid(_))
             }
-            LiveRequest::MutateGraph { dry_run: true, .. }
-            | LiveRequest::SavePlan { dry_run: true, .. }
-            | LiveRequest::ImportPreset { dry_run: true, .. } => {
-                matches!(self, Self::WorkflowDryRun(_))
-            }
-            LiveRequest::MutateGraph { dry_run: false, .. } => {
-                matches!(self, Self::WorkflowMutated(_))
-            }
-            LiveRequest::SavePlan { dry_run: false, .. }
-            | LiveRequest::ImportPreset { dry_run: false, .. } => {
-                matches!(self, Self::WorkflowSaved(_))
-            }
+            LiveRequest::MutateGraph { dry_run, .. } => matches!(
+                self,
+                Self::WorkflowWrite(w) if w.action == WorkflowWriteAction::Mutated && w.dry_run == *dry_run
+            ),
+            LiveRequest::SavePlan { dry_run, .. } => matches!(
+                self,
+                Self::WorkflowWrite(w) if w.action == WorkflowWriteAction::Saved && w.dry_run == *dry_run
+            ),
+            LiveRequest::ImportPreset { dry_run, .. } => matches!(
+                self,
+                Self::WorkflowWrite(w) if w.action == WorkflowWriteAction::Imported && w.dry_run == *dry_run
+            ),
             LiveRequest::ExportPreset { .. } => matches!(self, Self::Preset(_)),
-            LiveRequest::DeleteWorkflow { dry_run: true, .. } => {
-                matches!(self, Self::DeleteWorkflow(DeleteWorkflowResponse::DryRun(_)))
-            }
-            LiveRequest::DeleteWorkflow { dry_run: false, .. } => {
-                matches!(self, Self::DeleteWorkflow(DeleteWorkflowResponse::Deleted(_)))
-            }
+            LiveRequest::DeleteWorkflow { dry_run, .. } => matches!(
+                self,
+                Self::DeleteWorkflow(d) if d.dry_run == *dry_run && d.deleted == !*dry_run
+            ),
             LiveRequest::UndoDeleteWorkflow { .. } => matches!(self, Self::UndoDeleteWorkflow(_)),
             LiveRequest::ReorderWorkflows { .. } => matches!(self, Self::ReorderWorkflows(_)),
             LiveRequest::ApplyWorkflow { .. } => matches!(self, Self::ApplyWorkflow(_)),
@@ -568,12 +487,12 @@ impl LiveResponse {
     }
 
     /// Serializes this typed response into its `serde_json::Value` wire representation.
-    pub fn to_value(&self) -> Value {
+    pub fn to_value(&self) -> serde_json::Value {
         serde_json::to_value(self).expect("LiveResponse serializes to JSON")
     }
 }
 
-/// Typed `astarot-cli-1` `live watch` event body (`kind` + `payload`).
+/// Typed `astarot-cli-2` `live watch` event body (`kind` + `payload`, D5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
 pub enum LiveEventBody {
@@ -642,7 +561,7 @@ impl LiveEventBody {
     }
 }
 
-/// Monotonic watch event emitted to `live watch` subscribers (`astarot-cli-1`).
+/// Monotonic watch event emitted to `live watch` subscribers (`astarot-cli-2`, D5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveEvent {
@@ -667,32 +586,34 @@ pub struct CliWarning {
     pub path: Option<String>,
 }
 
-/// CLI `--json` success envelope (`{"ok": true, "schema": "astarot-cli-1", "data": ...}`).
+/// CLI `--json` success envelope (`{"ok": true, "schema": "astarot-cli-2", "data": ..., "warnings": [...]}`).
+///
+/// Always serializes `warnings` (empty array `[]` when no warnings are present, D3).
+/// Also wraps each `live watch --json` NDJSON event line (D5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CliSuccessEnvelope<T> {
     pub ok: bool,
     pub schema: String,
     pub data: T,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<CliWarning>,
 }
 
 impl<T> CliSuccessEnvelope<T> {
-    pub fn v1(data: T, warnings: Vec<CliWarning>) -> Self {
+    pub fn v2(data: T, warnings: Vec<CliWarning>) -> Self {
         Self {
             ok: true,
-            schema: CLI_SCHEMA_V1.to_owned(),
+            schema: CLI_SCHEMA_V2.to_owned(),
             data,
             warnings,
         }
     }
 }
 
-/// Typed `error.details` shapes emitted by `astarot-cli-1`.
+/// Typed `error.details` shapes emitted by `astarot-cli-2` (always an object when present).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CliErrorDetails {
-    ValidationIssues(Vec<String>),
+    ValidationIssues { issues: Vec<String> },
     Reason { reason: String },
     Capability { capability: String },
     Reasons { reasons: Vec<String> },
@@ -706,7 +627,7 @@ pub struct CliErrorBody {
     pub details: Option<CliErrorDetails>,
 }
 
-/// CLI `--json` error envelope (`{"ok": false, "schema": "astarot-cli-1", "error": {...}}`).
+/// CLI `--json` error envelope (`{"ok": false, "schema": "astarot-cli-2", "error": {...}}`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CliErrorEnvelope {
     pub ok: bool,
@@ -715,10 +636,14 @@ pub struct CliErrorEnvelope {
 }
 
 impl CliErrorEnvelope {
-    pub fn v1(code: impl Into<String>, message: impl Into<String>, details: Option<CliErrorDetails>) -> Self {
+    pub fn v2(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        details: Option<CliErrorDetails>,
+    ) -> Self {
         Self {
             ok: false,
-            schema: CLI_SCHEMA_V1.to_owned(),
+            schema: CLI_SCHEMA_V2.to_owned(),
             error: CliErrorBody {
                 code: code.into(),
                 message: message.into(),
@@ -805,8 +730,8 @@ impl McpPipelineFlags {
             Self {
                 tts: status.feature_readiness.tts.is_ready(),
                 rvc: status.feature_readiness.rvc.is_ready(),
-                asr_mic: status.feature_readiness.transcription_send.is_ready(),
-                asr_listening: status.feature_readiness.transcription_receive.is_ready(),
+                asr_mic: status.feature_readiness.mic.is_ready(),
+                asr_listening: status.feature_readiness.listening.is_ready(),
                 translation: status.feature_readiness.translation.is_ready(),
             }
         } else {
@@ -824,11 +749,10 @@ impl McpPipelineFlags {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::resource_budget::Resource;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
-    fn live_event_all_eleven_variants_preserve_exact_v1_wire_shape_and_round_trip() {
+    fn live_event_all_eleven_variants_preserve_exact_v2_wire_shape_and_round_trip() {
         let cases: Vec<(LiveEventBody, Value)> = vec![
             (
                 LiveEventBody::LiveDisabled {},
@@ -897,35 +821,54 @@ mod tests {
     }
 
     #[test]
-    fn feature_readiness_entry_distinguishes_ready_and_blocked_shapes() {
+    fn feature_readiness_entry_uses_uniform_v2_shape_for_ready_and_blocked() {
         let ready = FeatureReadinessEntry::ready();
-        assert_eq!(serde_json::to_value(&ready).unwrap(), json!({"ready": true}));
         assert_eq!(
-            serde_json::from_value::<FeatureReadinessEntry>(json!({"ready": true})).unwrap(),
+            serde_json::to_value(&ready).unwrap(),
+            json!({"ready": true, "reason": null, "action": null, "missing": [], "budget": null})
+        );
+        assert_eq!(
+            serde_json::from_value::<FeatureReadinessEntry>(json!({
+                "ready": true,
+                "reason": null,
+                "action": null,
+                "missing": [],
+                "budget": null
+            }))
+            .unwrap(),
             ready
         );
 
-        let blocked_wait = FeatureReadinessEntry::Blocked {
+        let blocked_wait = FeatureReadinessEntry {
             ready: false,
-            reason: Reason::TranslationDownloading,
+            reason: Some(Reason::TranslationDownloading),
             action: None,
             missing: Vec::new(),
             budget: None,
         };
         let v = serde_json::to_value(&blocked_wait).unwrap();
-        assert_eq!(v, json!({"ready": false, "reason": "translation_downloading", "action": null}));
+        assert_eq!(
+            v,
+            json!({
+                "ready": false,
+                "reason": "translation_downloading",
+                "action": null,
+                "missing": [],
+                "budget": null
+            })
+        );
         assert_eq!(serde_json::from_value::<FeatureReadinessEntry>(v).unwrap(), blocked_wait);
 
-        let blocked_budget = FeatureReadinessEntry::Blocked {
+        let blocked_budget = FeatureReadinessEntry {
             ready: false,
-            reason: Reason::ResourceBudget,
+            reason: Some(Reason::ResourceBudget),
             action: Some(Action::AdvancedSettings),
             missing: vec![Reason::TtsModel, Reason::TtsOutputDevice],
-            budget: Some(OverBudget {
+            budget: Some(BudgetDetailDto::from(OverBudget {
                 resource: Resource::Vram,
                 predicted_bytes: 5_000,
                 limit_bytes: 4_000,
-            }),
+            })),
         };
         let v2 = serde_json::to_value(&blocked_budget).unwrap();
         assert_eq!(
@@ -935,9 +878,40 @@ mod tests {
                 "reason": "resource_budget",
                 "action": "advanced_settings",
                 "missing": ["tts_model", "tts_output_device"],
-                "budget": {"resource": "vram", "predicted_bytes": 5000, "limit_bytes": 4000}
+                "budget": {"resource": "vram", "predictedBytes": 5000, "limitBytes": 4000}
             })
         );
         assert_eq!(serde_json::from_value::<FeatureReadinessEntry>(v2).unwrap(), blocked_budget);
+    }
+
+    #[test]
+    fn cli_v2_success_envelope_always_serializes_warnings_and_d2_start_feature_shape() {
+        let start = StartFeatureResponse {
+            feature: LiveFeature::Tts,
+            active: true,
+            changed: true,
+        };
+        let envelope = CliSuccessEnvelope::v2(start.clone(), Vec::new());
+        let val = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(
+            val,
+            json!({
+                "ok": true,
+                "schema": "astarot-cli-2",
+                "data": {"feature": "tts", "active": true, "changed": true},
+                "warnings": []
+            })
+        );
+        let decoded: CliSuccessEnvelope<StartFeatureResponse> = serde_json::from_value(val).unwrap();
+        assert_eq!(decoded, envelope);
+        // Omitting `warnings` is rejected under strict `astarot-cli-2` deserialization (D3).
+        assert!(
+            serde_json::from_value::<CliSuccessEnvelope<StartFeatureResponse>>(json!({
+                "ok": true,
+                "schema": "astarot-cli-2",
+                "data": {"feature": "tts", "active": true, "changed": true}
+            }))
+            .is_err()
+        );
     }
 }

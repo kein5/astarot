@@ -69,7 +69,7 @@ astarot-cli --mode live --json live voice unmute --expected-observation <TOKEN>
 ## 言語とスクリプト向け出力
 
 - ヘルプやエラー文の言語は`--lang en`または`--lang ja`で選べます。ライブモードで省略した場合は、実行中のASTAROTの画面言語に合わせます。
-- スクリプトから使うときは`--json`を付けます。`live watch`（1行1イベントのNDJSON）を除き、1コマンドにつき1つのJSON（`"schema": "astarot-cli-1"`）を出力します。`schema`、`error.code`、`data`の列挙値、終了コードは`--lang`に関係なく英語の固定値です。
+- スクリプトから使うときは`--json`を付けます。すべてのコマンドが`"schema": "astarot-cli-2"`のJSON（成功時は`"warnings": [...]`付き）を出力し、`live watch --json`は1行につき1件のエンベロープ付きイベントJSONを出力します。`schema`、`error.code`、`data`の列挙値、終了コードは`--lang`に関係なく英語の固定値です。
 - 終了コード: `0`成功、`2`引数不正、`3`対象なし・検証失敗・ポリシー拒否、`4`競合・未保存編集、`5`ライブ無効・権限不足・稼働中、`6`タイムアウト・I/Oエラー。
 
 ## 実験版`astarot-graph`からの移行

@@ -101,7 +101,7 @@ None. The two points previously listed as provisional were confirmed on 2026-12-
 # ADR-029: astarot-cliを安定したSchema 3契約とオプトインのOSネイティブIPCライブ操作付きで同梱する（日本語版）
 
 Decision owners: リポジトリの保守担当者
-Related: [ADR-024](adr-024-offline-graph-cli.md)（置き換えるオフライン開発ツール）、[ADR-022](adr-022-route-graph-main-window.md)（経路グラフ）、[ADR-023](adr-023-final-text-plugins.md)（確定文プラグイン）、[ADR-028](adr-028-node-kinds-by-runtime.md)（ランタイムごとのノード種類）、[CLIプロトコル](../spec/cli-protocol.md#cliプロトコルastarot-cli-1日本語版)、[ワークフロー](../spec/workflows.md#ワークフロー経路グラフの画面と操作日本語版)、Issue #1930（エージェントからのアプリ操作）、PR #2257（初版オフラインツール）
+Related: [ADR-024](adr-024-offline-graph-cli.md)（置き換えるオフライン開発ツール）、[ADR-022](adr-022-route-graph-main-window.md)（経路グラフ）、[ADR-023](adr-023-final-text-plugins.md)（確定文プラグイン）、[ADR-028](adr-028-node-kinds-by-runtime.md)（ランタイムごとのノード種類）、[CLIプロトコル](../spec/cli-protocol.md#cliプロトコルastarot-cli-2日本語版)、[ワークフロー](../spec/workflows.md#ワークフロー経路グラフの画面と操作日本語版)、Issue #1930（エージェントからのアプリ操作）、PR #2257（初版オフラインツール）
 Status: 2026-12-26に採用。このADRは[ADR-024](adr-024-offline-graph-cli.md)を置き換える。7に挙げていた未決の点は2026-12-26にすべて確定した。
 
 このADRはコマンドラインツール`astarot-cli`（`native/graph-cli`）と、`native/core`およびCPUIデスクトップアプリのライブ操作境界に当てはまる。前提は0.11.0を対象とするRust中核、CPUIデスクトップアプリ、Schema 3ワークフローファイルである。

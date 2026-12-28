@@ -955,7 +955,27 @@ impl Voice {
     }
 
     fn route_status(&self) -> Value {
-        serde_json::to_value(self.route_status_typed()).expect("voice route status serializes")
+        let snap = self.route_status_typed();
+        let mut out = json!({
+            "phase": snap.phase,
+            "managed": snap.managed,
+            "requested_muted": snap.requested_muted,
+            "observed_muted": snap.observed_muted,
+            "ready": snap.ready,
+            "pending": snap.pending,
+            "error": snap.error,
+            "preparing": snap.preparing,
+            "generation": snap.generation,
+            "closed": snap.closed,
+            "requested_direct_suppressed": snap.requested_direct_suppressed,
+            "observed_direct_suppressed": snap.observed_direct_suppressed,
+            "observation_id": snap.observation_id,
+            "covers_direct": snap.covers_direct,
+        });
+        if let Some(notice) = snap.notice {
+            out["notice"] = json!(notice);
+        }
+        out
     }
 
     /// The user closed the notice of the virtual microphone's new name.

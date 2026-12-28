@@ -90,8 +90,8 @@ fn help_and_pre_connect_errors_localize_while_codes_and_exit_codes_stay_invarian
     assert_eq!(usage_ja.status.code(), Some(2));
     let u_en = parse_json(&usage_en);
     let u_ja = parse_json(&usage_ja);
-    assert_eq!(u_en["schema"], json!("astarot-cli-1"));
-    assert_eq!(u_ja["schema"], json!("astarot-cli-1"));
+    assert_eq!(u_en["schema"], json!("astarot-cli-2"));
+    assert_eq!(u_ja["schema"], json!("astarot-cli-2"));
     assert_eq!(u_en["error"]["code"], json!("Usage"));
     assert_eq!(u_ja["error"]["code"], json!("Usage"));
     assert_ne!(u_en["error"]["message"], u_ja["error"]["message"]);
@@ -138,7 +138,7 @@ fn live_mode_inherits_connected_app_ui_language_and_keeps_machine_fields_english
     );
     assert_eq!(dirty_auto.status.code(), Some(4));
     let d_auto = parse_json(&dirty_auto);
-    assert_eq!(d_auto["schema"], json!("astarot-cli-1"));
+    assert_eq!(d_auto["schema"], json!("astarot-cli-2"));
     assert_eq!(d_auto["error"]["code"], json!("EditorDirty"));
     assert!(d_auto["error"]["message"].as_str().unwrap().contains("未保存"));
 
