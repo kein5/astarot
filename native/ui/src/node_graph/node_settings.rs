@@ -100,6 +100,7 @@ pub enum SettingId {
     CaptionDelay,
     AudioGain,
     AudioDelay,
+    RegionSource,
     RegionX,
     RegionY,
     RegionW,
@@ -129,6 +130,7 @@ impl SettingId {
                 | Self::SwitchPattern
                 | Self::RandomCandidates
                 | Self::TriggerHotkey
+                | Self::RegionSource
                 | Self::RegionX
                 | Self::RegionY
                 | Self::RegionW
@@ -183,7 +185,8 @@ impl SettingId {
             | Self::SwitchMatchBy
             | Self::SwitchPattern
             | Self::RandomCandidates
-            | Self::TriggerHotkey => CardField::Words,
+            | Self::TriggerHotkey
+            | Self::RegionSource => CardField::Words,
         }
     }
 }
@@ -349,6 +352,8 @@ pub struct NodeSettings {
     pub(super) wiring_hint: super::inspector::WiringHint,
     /// A shorter list can put another disconnect button under the same pointer.
     pub(super) last_disconnect: Option<super::inspector::DisconnectPress>,
+    /// Active drag selection inside the `core.screen_region` picker canvas: `(node_id, anchor_01, current_01)`.
+    pub(super) region_drag: Option<(String, [f32; 2], [f32; 2])>,
     /// What this frame drew: the panel's rows, a field to type in, the field of the draft, and a
     /// field to type in that has the keyboard.
     drew: Drew,
@@ -796,6 +801,7 @@ impl NodeSettings {
             (SettingId::AudioDelay, SettingValue::Number(ms)) => {
                 NodeValue::AudioDelayMs(ms.round().clamp(0.0, 2_000.0) as u64)
             }
+            (SettingId::RegionSource, SettingValue::Choice(source)) => NodeValue::RegionSource(source),
             (SettingId::RegionX, SettingValue::Number(pct)) => {
                 NodeValue::RegionX((pct * 10.0).round().clamp(0.0, 999.0) as u64)
             }
@@ -894,7 +900,13 @@ impl NodeSettings {
             "core.caption_delay" => &[SettingId::CaptionDelay],
             "core.audio_gain" => &[SettingId::AudioGain],
             "core.audio_delay" => &[SettingId::AudioDelay],
-            "core.screen_region" => &[SettingId::RegionX, SettingId::RegionY, SettingId::RegionW, SettingId::RegionH],
+            "core.screen_region" => &[
+                SettingId::RegionSource,
+                SettingId::RegionX,
+                SettingId::RegionY,
+                SettingId::RegionW,
+                SettingId::RegionH,
+            ],
             _ => &[],
         }
     }
@@ -1374,6 +1386,16 @@ impl NodeSettings {
                     hint: Some(ng::settings::AUDIO_DELAY_HINT.to_string()),
                     ..row(ng::settings::AUDIO_DELAY.to_string(), own.is_some(), input)
                 }
+            }
+            SettingId::RegionSource => {
+                let own = node.and_then(GraphNode::own_region_source);
+                let value = node.map_or("window", GraphNode::screen_region_source).to_owned();
+                let options = vec![
+                    ("window".to_owned(), ng::settings::REGION_SOURCE_WINDOW.to_string()),
+                    ("monitor".to_owned(), ng::settings::REGION_SOURCE_MONITOR.to_string()),
+                    ("vr".to_owned(), ng::settings::REGION_SOURCE_VR.to_string()),
+                ];
+                row(ng::settings::REGION_SOURCE.to_string(), own.is_some(), SettingInput::Choice { value, options })
             }
             SettingId::RegionX => {
                 let own = node.and_then(GraphNode::own_region_x);

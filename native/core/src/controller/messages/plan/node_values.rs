@@ -65,6 +65,8 @@ const REGION_X: &str = "regionX";
 const REGION_Y: &str = "regionY";
 const REGION_W: &str = "regionW";
 const REGION_H: &str = "regionH";
+const REGION_SOURCE: &str = "regionSource";
+pub const DEFAULT_REGION_SOURCE: &str = "window";
 /// The limits of the common settings for the same values.
 const DEVICE_CHARS: usize = 512;
 const VOICE_CHARS: usize = 128;
@@ -208,6 +210,8 @@ pub enum NodeValue {
     RegionY(u64),
     RegionW(u64),
     RegionH(u64),
+    /// Screen capture source (`"window"`, `"monitor"`, or `"vr"`) for `core.screen_region`.
+    RegionSource(String),
 }
 
 /// What the nodes in use say for the runtime. `None` follows the common settings.
@@ -273,7 +277,7 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.caption_delay" => &[SLEEP_DELAY_MS],
         "core.audio_gain" => &[AUDIO_GAIN_DB],
         "core.audio_delay" => &[SLEEP_DELAY_MS],
-        "core.screen_region" => &[REGION_X, REGION_Y, REGION_W, REGION_H],
+        "core.screen_region" => &[REGION_X, REGION_Y, REGION_W, REGION_H, REGION_SOURCE],
         _ => &[],
     }
 }
@@ -693,6 +697,16 @@ impl GraphNode {
         self.own(REGION_H)?.as_u64().filter(|v| REGION_SIZE_RANGE.contains(v))
     }
 
+    pub fn own_region_source(&self) -> Option<&str> {
+        self.own(REGION_SOURCE)?
+            .as_str()
+            .filter(|v| matches!(*v, "window" | "monitor" | "vr"))
+    }
+
+    pub fn screen_region_source(&self) -> &str {
+        self.own_region_source().unwrap_or(DEFAULT_REGION_SOURCE)
+    }
+
     /// Normalized capture region `(x, y, w, h)` in permille (`0..=1000`).
     pub fn screen_region_permille(&self) -> (u64, u64, u64, u64) {
         let x = self.own_region_x().unwrap_or(0).min(999);
@@ -760,6 +774,7 @@ impl GraphNode {
             NodeValue::RegionY(v) => (REGION_Y, json!(v)),
             NodeValue::RegionW(v) => (REGION_W, json!(v)),
             NodeValue::RegionH(v) => (REGION_H, json!(v)),
+            NodeValue::RegionSource(v) => (REGION_SOURCE, json!(v)),
         };
         if self.settings.get(key) == Some(&stored) {
             return false;
@@ -806,6 +821,7 @@ impl GraphNode {
             NodeValue::RegionY(_) => next.own_region_y().is_some(),
             NodeValue::RegionW(_) => next.own_region_w().is_some(),
             NodeValue::RegionH(_) => next.own_region_h().is_some(),
+            NodeValue::RegionSource(_) => next.own_region_source().is_some(),
         };
         if holds {
             *self = next;
@@ -854,6 +870,7 @@ impl GraphNode {
             || self.own_region_y().is_some()
             || self.own_region_w().is_some()
             || self.own_region_h().is_some()
+            || self.own_region_source().is_some()
     }
 
     /// Drops the node's own settings: it follows the common ones again. Answers whether it had any.

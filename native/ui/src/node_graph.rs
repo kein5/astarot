@@ -249,6 +249,8 @@ pub enum NodeGraphAction {
     ToggleChat,
     /// Open "Saving to files" from the bottom bar.
     OpenFiles,
+    /// Trigger one explicit single-shot capture for a consented `core.screen_region` node.
+    TriggerScreenRegionOnce(String),
     /// Open this workflow on the graph (e.g. from a chatbox consent reason while in Settings).
     OpenInGraph(u64),
     /// Hide the blocked or refused reason shown for a bottom bar icon.
@@ -2741,6 +2743,40 @@ impl NodeGraphViewState {
             InspectorAction::Catalog => actions.push(NodeGraphAction::OpenSetting("models.catalog")),
             InspectorAction::OpenCommonSettingsPage(page) => {
                 actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+            }
+            InspectorAction::SetScreenRegionBounds { node_id, x, y, w, h } => {
+                use astarot_core::controller::messages::plan::free_graph::SCREEN_REGION_KIND;
+                use astarot_core::controller::messages::plan::node_values::NodeValue;
+
+                let mut candidate = self.current_project(projects);
+                let mut changed = false;
+                if let Some(node) = candidate
+                    .graph
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.id == node_id && n.kind == SCREEN_REGION_KIND)
+                {
+                    changed |= node.set_own(&NodeValue::RegionX(x));
+                    changed |= node.set_own(&NodeValue::RegionY(y));
+                    changed |= node.set_own(&NodeValue::RegionW(w));
+                    changed |= node.set_own(&NodeValue::RegionH(h));
+                }
+                if changed {
+                    self.commit_candidate_edit(candidate, projects);
+                }
+            }
+            InspectorAction::RequestScreenRegionConsent(id) => {
+                self.toggle_node_with_consent(&id, Some(true), projects);
+            }
+            InspectorAction::RevokeScreenRegionConsent(id) => {
+                let mut candidate = self.current_project(projects);
+                if let Some(node) = candidate.graph.nodes.iter_mut().find(|n| n.id == id) {
+                    node.revoke_consent();
+                    self.commit_candidate_edit(candidate, projects);
+                }
+            }
+            InspectorAction::TriggerScreenRegionOnce(id) => {
+                actions.push(NodeGraphAction::TriggerScreenRegionOnce(id));
             }
         }
     }

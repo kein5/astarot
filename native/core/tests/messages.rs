@@ -3339,7 +3339,9 @@ fn triggers_caption_delay_audio_utilities_and_explicit_screen_region_enforce_saf
         assert!(rg.set_own(&NodeValue::RegionY(200)));
         assert!(rg.set_own(&NodeValue::RegionW(400)));
         assert!(rg.set_own(&NodeValue::RegionH(300)));
+        rg.confirm_consent();
     }
+    project.graph.set_node_enabled(&region_id, true).unwrap();
     let cap_delay_id = project.graph.add_node(CAPTION_DELAY_KIND, [440, 320]).unwrap();
     project.graph.nodes.iter_mut().find(|n| n.id == cap_delay_id).unwrap().set_own(&NodeValue::CaptionDelayMs(60));
     project.graph.connect_ports(&hk_region, "event", &region_id, "event").unwrap();
@@ -3407,6 +3409,121 @@ fn triggers_caption_delay_audio_utilities_and_explicit_screen_region_enforce_saf
     let _ = core.revoke_delivery();
     // Wait briefly beyond interval to ensure no stray tick fires after Stop all.
     assert!(overlay_rx.recv_timeout(Duration::from_millis(150)).is_err());
+
+    run.ui.stop();
+}
+
+#[test]
+fn screen_region_image_port_enforces_consent_bounds_and_receiver_isolation() {
+    use astarot_core::controller::messages::ScreenRegionFrame;
+    use astarot_core::controller::messages::plan::free_graph::{
+        GraphEditError, PortKind, SCREEN_REGION_KIND, TRIGGER_HOTKEY_KIND, TRIGGER_INTERVAL_KIND,
+        ports_for_kind, requires_consent_kind,
+    };
+    use astarot_core::controller::messages::plan::node_values::NodeValue;
+    use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
+
+    struct SyntheticScreen;
+    impl ScreenReader for SyntheticScreen {
+        fn frame(&mut self) -> Result<Option<BgrImage>, &'static str> {
+            // 2000x1000 image with bright border markers outside the target crop.
+            let mut img = BgrImage::filled(2000, 1000, 255);
+            for y in 200..700 {
+                for x in 200..1800 {
+                    let idx = (y * 2000 + x) * 3;
+                    img.data[idx] = 10;
+                    img.data[idx + 1] = 20;
+                    img.data[idx + 2] = 30;
+                }
+            }
+            Ok(Some(img))
+        }
+    }
+
+    assert!(requires_consent_kind(SCREEN_REGION_KIND));
+    let (sr_in, sr_out) = ports_for_kind(SCREEN_REGION_KIND);
+    assert_eq!(sr_in.len(), 1);
+    assert_eq!(sr_in[0].kind, PortKind::Event);
+    assert!(sr_out.iter().any(|p| p.id == "image" && p.kind == PortKind::Image));
+    assert!(sr_out.iter().any(|p| p.id == "text" && p.kind == PortKind::Text));
+
+    let run = start(json!({ "ENABLE_TRANSLATION": false }), None);
+    let core = run.ui.backend.core();
+    let (img_tx, img_rx) = std::sync::mpsc::channel::<(String, ScreenRegionFrame)>();
+    core.set_screen_region_image_hook(Some(Arc::new(move |target, frame| {
+        let _ = img_tx.send((target.to_owned(), frame));
+    })));
+
+    let mut project = core.default_project().duplicate("Screen Region Image".into());
+    let chatbox_id = project.graph.nodes.iter().find(|n| n.kind == "core.chatbox").unwrap().id.clone();
+    let ocr_id = project.graph.nodes.iter().find(|n| n.kind == "core.ocr").unwrap().id.clone();
+    let hk_id = project.graph.add_node(TRIGGER_HOTKEY_KIND, [40, 80]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == hk_id).unwrap().set_own(&NodeValue::TriggerHotkey("Ctrl+F11".into()));
+    let region_id = project.graph.add_node(SCREEN_REGION_KIND, [240, 80]).unwrap();
+
+    // Starts disabled until explicit consent is confirmed.
+    assert!(!project.graph.node_is_enabled_in_graph(&region_id));
+    {
+        let rg = project.graph.nodes.iter_mut().find(|n| n.id == region_id).unwrap();
+        assert!(rg.set_own(&NodeValue::RegionX(100)));
+        assert!(rg.set_own(&NodeValue::RegionY(200)));
+        assert!(rg.set_own(&NodeValue::RegionW(800)));
+        assert!(rg.set_own(&NodeValue::RegionH(500)));
+        assert!(rg.set_own(&NodeValue::RegionSource("monitor".into())));
+    }
+
+    // Image port connects to core.ocr, while interval trigger and transitive public chatbox are refused.
+    project.graph.connect_ports(&hk_id, "event", &region_id, "event").unwrap();
+    project.graph.connect_ports(&region_id, "image", &ocr_id, "image").unwrap();
+    let interval_id = project.graph.add_node(TRIGGER_INTERVAL_KIND, [40, 220]).unwrap();
+    assert!(matches!(
+        project.graph.connect_ports(&interval_id, "event", &region_id, "event"),
+        Err(GraphEditError::SafetyGuardBypass(_))
+    ));
+    assert!(matches!(
+        project.graph.connect_ports(&ocr_id, "text", &chatbox_id, "text"),
+        Err(GraphEditError::PrivateSourceToPublicSink { .. })
+    ));
+
+    // Before consent, explicit trigger and deliver_screen_region_image are refused.
+    let saved_unconsented = core.save_project(project.clone()).unwrap();
+    assert!(core.select_project(saved_unconsented, core.revoke_delivery()));
+    let sample_frame = ScreenRegionFrame { width: 4, height: 4, bgr: vec![10, 20, 30].repeat(16) };
+    assert!(!core.deliver_screen_region_image(&region_id, sample_frame.clone()));
+    assert!(img_rx.recv_timeout(Duration::from_millis(80)).is_err());
+
+    // After consent & enable, bounded image frame is delivered along PortKind::Image.
+    project.graph.nodes.iter_mut().find(|n| n.id == region_id).unwrap().confirm_consent();
+    project.graph.set_node_enabled(&region_id, true).unwrap();
+    let saved_consented = core.save_project(project.clone()).unwrap();
+    assert!(core.select_project(saved_consented, core.revoke_delivery()));
+
+    // Verify ADR-039 crop & 1280px long-edge bounding on 2000x1000 -> 1600x500 -> 1280x400 with zero border leak.
+    let mut reader = SyntheticScreen;
+    let raw = reader.frame().unwrap().unwrap();
+    let bounded = ScreenRegionFrame::crop_from_bgr(
+        &raw.data,
+        raw.width as u32,
+        raw.height as u32,
+        (100, 200, 800, 500),
+    )
+    .unwrap();
+    assert_eq!((bounded.width, bounded.height), (1280, 400));
+    assert!(bounded.within_bounds());
+    assert!(bounded.bgr.chunks_exact(3).all(|p| p == [10, 20, 30]), "border pixels must not leak into crop");
+
+    assert!(core.deliver_screen_region_image(&region_id, bounded.clone()));
+    let (target, received) = img_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(target, ocr_id);
+    assert_eq!((received.width, received.height), (1280, 400));
+
+    // Revoking consent disables the node and blocks subsequent image delivery.
+    project.graph.nodes.iter_mut().find(|n| n.id == region_id).unwrap().revoke_consent();
+    assert!(!project.graph.node_is_enabled_in_graph(&region_id));
+    let saved_revoked = core.save_project(project).unwrap();
+    assert!(core.select_project(saved_revoked, core.revoke_delivery()));
+    assert!(!core.deliver_screen_region_image(&region_id, bounded));
+    assert!(img_rx.recv_timeout(Duration::from_millis(80)).is_err());
 
     run.ui.stop();
 }

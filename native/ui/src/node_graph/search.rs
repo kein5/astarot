@@ -139,6 +139,7 @@ pub fn port_label(kind: PortKind) -> Key {
         PortKind::Audio => ng::PORT_AUDIO,
         PortKind::Text => ng::PORT_TEXT,
         PortKind::Event => ng::PORT_EVENT,
+        PortKind::Image => ng::PORT_IMAGE,
     }
 }
 
@@ -332,7 +333,7 @@ fn describe_node(
     } else if matches!(
         node.id.as_str(),
         "in.speaker" | "asr.speaker" | "tx.receive" | "tx.speaker" | "in.ocr" | "tx.ocr" | "out.caption"
-    ) || matches!(node.kind.as_str(), "core.speaker" | "core.ocr" | "core.caption")
+    ) || matches!(node.kind.as_str(), "core.speaker" | "core.ocr" | "core.screen_region" | "core.caption")
     {
         NodeLane::Incoming
     } else {

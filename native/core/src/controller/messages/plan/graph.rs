@@ -610,6 +610,12 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             let v = value.parse::<u64>().map_err(|_| invalid("regionH must be in 1..=1000"))?;
             Ok(NodeValue::RegionH(v))
         }
+        "regionSource" => {
+            if !matches!(value, "window" | "monitor" | "vr") {
+                return Err(invalid("regionSource must be window, monitor, or vr"));
+            }
+            Ok(NodeValue::RegionSource(value.to_owned()))
+        }
         _ => Err(invalid(format!("unsupported node setting key: `{key}`"))),
     }
 }
@@ -662,6 +668,7 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::RegionY(v) => node.own_region_y() == Some(*v),
         NodeValue::RegionW(v) => node.own_region_w() == Some(*v),
         NodeValue::RegionH(v) => node.own_region_h() == Some(*v),
+        NodeValue::RegionSource(v) => node.own_region_source() == Some(v.as_str()),
     }
 }
 

@@ -249,6 +249,7 @@ pub enum PortKind {
     Audio,
     Text,
     Event,
+    Image,
 }
 
 /// How many incoming edges a port accepts.
@@ -516,10 +517,21 @@ impl GraphNode {
 
     /// Only the confirmation dialog issues this record. A switch is not consent.
     pub fn confirm_consent(&mut self) {
-        if matches!(self.kind.as_str(), "core.chatbox" | "core.talk_ai" | "core.avatar_link") {
+        if matches!(
+            self.kind.as_str(),
+            "core.chatbox" | "core.talk_ai" | "core.avatar_link" | SCREEN_REGION_KIND
+        ) {
             self.settings.insert("consentVersion".into(), json!(self.consent_version()));
             self.settings.insert("consentConfirmed".into(), json!(true));
         }
+    }
+
+    /// Revokes explicit node consent and disables the node so a fresh confirmation is required
+    /// before capturing or sending again (ADR-039).
+    pub fn revoke_consent(&mut self) {
+        self.settings.remove("consentConfirmed");
+        self.settings.remove("consentVersion");
+        self.settings.insert("enabled".into(), json!(false));
     }
 
     /// Whether this node has been flagged as a required safety guard that cannot be bypassed.
@@ -635,6 +647,11 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     const TEXT_OUT: &[PortSpec] = &[PortSpec::multi("text", PortKind::Text)];
     const EVENT_IN_MULTI: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
     const EVENT_OUT: &[PortSpec] = &[PortSpec::multi("event", PortKind::Event)];
+    const IMAGE_IN_MULTI: &[PortSpec] = &[PortSpec::multi("image", PortKind::Image)];
+    const SCREEN_REGION_OUT: &[PortSpec] = &[
+        PortSpec::multi("image", PortKind::Image),
+        PortSpec::multi("text", PortKind::Text),
+    ];
     const TOGGLE_GATE_IN: &[PortSpec] = &[
         PortSpec::multi("text", PortKind::Text),
         PortSpec::multi("toggle", PortKind::Event),
@@ -642,6 +659,10 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
     const SWITCH_OUT: &[PortSpec] = &[
         PortSpec::multi("match", PortKind::Text),
         PortSpec::multi("else", PortKind::Text),
+    ];
+    const TALK_AI_IN: &[PortSpec] = &[
+        PortSpec::single("audio", PortKind::Audio),
+        PortSpec::multi("image", PortKind::Image),
     ];
     const TALK_AI_OUT: &[PortSpec] = &[
         PortSpec::multi("audio", PortKind::Audio),
@@ -654,8 +675,10 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
 
     match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
-        "core.chat" | "core.ocr" => (EMPTY, TEXT_OUT),
-        PHRASE_SOURCE_KIND | SCREEN_REGION_KIND => (EVENT_IN_MULTI, TEXT_OUT),
+        "core.chat" => (EMPTY, TEXT_OUT),
+        "core.ocr" => (IMAGE_IN_MULTI, TEXT_OUT),
+        PHRASE_SOURCE_KIND => (EVENT_IN_MULTI, TEXT_OUT),
+        SCREEN_REGION_KIND => (EVENT_IN_MULTI, SCREEN_REGION_OUT),
         TRIGGER_HOTKEY_KIND | TRIGGER_INTERVAL_KIND => (EMPTY, EVENT_OUT),
         TRIGGER_AUDIO_LEVEL_KIND => (AUDIO_IN_SINGLE, EVENT_OUT),
         runtimes::RECOGNITION => (AUDIO_IN_SINGLE, TEXT_OUT),
@@ -676,7 +699,7 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
         "core.plugin" => (TEXT_IN_SINGLE, TEXT_OUT),
         "core.rvc" | AUDIO_GAIN_KIND | AUDIO_DELAY_KIND => (AUDIO_IN_SINGLE, AUDIO_OUT),
         AUDIO_MIXER_KIND => (AUDIO_IN_MULTI, AUDIO_OUT),
-        "core.talk_ai" => (AUDIO_IN_SINGLE, TALK_AI_OUT),
+        "core.talk_ai" => (TALK_AI_IN, TALK_AI_OUT),
         runtimes::SPEECH => (TEXT_IN_MULTI, AUDIO_OUT),
         "core.caption" => (CAPTION_IN_MULTI, EMPTY),
         "core.trimasel" => (TEXT_IN_SINGLE, EMPTY),
@@ -709,7 +732,10 @@ pub fn is_server_kind(kind: &str) -> bool {
 
 /// Kinds that start disabled when placed and require explicit user confirmation before enabling.
 pub fn requires_consent_kind(kind: &str) -> bool {
-    matches!(kind, "core.talk_ai" | "core.chatbox" | "core.avatar_link" | "core.plugin")
+    matches!(
+        kind,
+        "core.talk_ai" | "core.chatbox" | "core.avatar_link" | "core.plugin" | SCREEN_REGION_KIND
+    )
 }
 
 /// Input and output port specifications for a `core.plugin` node given its `settings.pluginRole`.
@@ -997,7 +1023,7 @@ fn finish_canonical(
             nodes.push(node(&id, kind, saved_xy, settings));
             let (from_node, from_port, to_port) = match port_kind {
                 PortKind::Audio => ("tts.self", "audio", "audio"),
-                PortKind::Text | PortKind::Event => (text_upstreams[i], "text", "text"),
+                PortKind::Text | PortKind::Event | PortKind::Image => (text_upstreams[i], "text", "text"),
             };
             edges.push(edge(from_node, from_port, &id, to_port, true));
         }
@@ -1699,7 +1725,7 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
-        if matches!(node.kind.as_str(), PHRASE_SOURCE_KIND | SCREEN_REGION_KIND) {
+        if matches!(node.kind.as_str(), "core.ocr" | PHRASE_SOURCE_KIND | SCREEN_REGION_KIND) {
             return false;
         }
         let (in_ports, _) = ports_for_node(node);

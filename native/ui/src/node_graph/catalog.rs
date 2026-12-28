@@ -16,8 +16,8 @@ use cpui::{Color, Font, FontWeight, Key, Sizing, Ui};
 use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
-    CardIconGlyph, PORT_AUDIO_COLOR, PORT_TEXT_COLOR, PortDirection, draw_kind_icon,
-    fit_text_width,
+    CardIconGlyph, PORT_AUDIO_COLOR, PORT_IMAGE_COLOR, PORT_TEXT_COLOR, PortDirection,
+    draw_kind_icon, fit_text_width,
 };
 use super::search::{alias_words, normalize_search};
 use super::workflow_name;
@@ -238,12 +238,13 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
     (glyph, color)
 }
 
-/// Port color fixed strictly by [`PortKind`] (Audio = teal, Text = purple).
+/// Port color fixed strictly by [`PortKind`] (Audio = teal, Text = purple, Image = sky blue).
 pub fn port_kind_color(kind: PortKind, theme: &SegalTheme) -> Color {
     match kind {
         PortKind::Audio => PORT_AUDIO_COLOR,
         PortKind::Text => PORT_TEXT_COLOR,
         PortKind::Event => theme.palette.speaker_c,
+        PortKind::Image => PORT_IMAGE_COLOR,
     }
 }
 
@@ -753,7 +754,12 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
         "core.audio_mixer" => ng::stage2::KIND_AUDIO_MIXER.to_string(),
         "core.screen_region" => {
             let (x, y, w, h) = node.screen_region_permille();
-            format!("{}%,{}% {}×{}%", x / 10, y / 10, w / 10, h / 10)
+            let src = match node.screen_region_source() {
+                "monitor" => ng::settings::REGION_SOURCE_MONITOR,
+                "vr" => ng::settings::REGION_SOURCE_VR,
+                _ => ng::settings::REGION_SOURCE_WINDOW,
+            };
+            format!("{src} · {}%,{}% {}×{}%", x / 10, y / 10, w / 10, h / 10)
         }
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
@@ -1087,6 +1093,8 @@ impl AddNodeDialog {
                 (PortDirection::In, PortKind::Audio) => ng::stage2::LINK_RELEASE_AUDIO_OUT.to_string(),
                 (PortDirection::Out, PortKind::Event) => ng::stage2::LINK_RELEASE_EVENT_IN.to_string(),
                 (PortDirection::In, PortKind::Event) => ng::stage2::LINK_RELEASE_EVENT_OUT.to_string(),
+                (PortDirection::Out, PortKind::Image) => ng::stage2::LINK_RELEASE_IMAGE_IN.to_string(),
+                (PortDirection::In, PortKind::Image) => ng::stage2::LINK_RELEASE_IMAGE_OUT.to_string(),
                 (PortDirection::Out, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_IN.to_string(),
                 (PortDirection::In, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
             },
@@ -1933,6 +1941,15 @@ pub fn show_consent_dialog(
                                     ng::stage2::CONSENT_TALK_AI_C3.to_string(),
                                 ],
                                 ng::stage2::CONSENT_TALK_AI_NOTE.to_string(),
+                            )
+                        } else if pending.node_kind == "core.screen_region" {
+                            (
+                                vec![
+                                    ng::stage2::CONSENT_SCREEN_REGION_C1.to_string(),
+                                    ng::stage2::CONSENT_SCREEN_REGION_C2.to_string(),
+                                    ng::stage2::CONSENT_SCREEN_REGION_C3.to_string(),
+                                ],
+                                ng::stage2::CONSENT_SCREEN_REGION_NOTE.to_string(),
                             )
                         } else {
                             (

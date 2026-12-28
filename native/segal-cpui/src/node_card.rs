@@ -318,6 +318,8 @@ pub fn hit_test_at(width: f32, card_x: f32, card_y: f32, in_count: usize, out_co
 pub const PORT_AUDIO_COLOR: Color = Color::hex(0x2dd4bf);
 /// Standard violet/purple color for Text ports (fixed by type per screen rules).
 pub const PORT_TEXT_COLOR: Color = Color::hex(0xa78bfa);
+/// Standard sky-blue color for Image ports (fixed by type per screen rules).
+pub const PORT_IMAGE_COLOR: Color = Color::hex(0x38bdf8);
 /// Active green status dot color.
 pub const STATUS_ACTIVE_GREEN: Color = Color::hex(0x34d399);
 
