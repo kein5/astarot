@@ -876,11 +876,12 @@ fn screen_region_section(
                     }
 
                     // Coordinate badge pinned inside bottom-right of canvas.
-                    let font = Font::ui(11.0).weight(FontWeight::SEMIBOLD);
+                    let font = Font::ui(theme.typography.description).weight(FontWeight::SEMIBOLD);
                     let tw = p.measure(font, &badge_text).ceil();
+                    let bh = (theme.typography.description + 6.0).ceil();
                     let bx = (w - tw - 14.0).max(6.0);
-                    let by = (h - 22.0).max(4.0);
-                    p.rounded(Rect::new(bx, by, tw + 10.0, 18.0), 4.0, palette.rail.alpha(0.88));
+                    let by = (h - bh - 4.0).max(4.0);
+                    p.rounded(Rect::new(bx, by, tw + 10.0, bh), 4.0, palette.rail.alpha(0.88));
                     p.text(font, (bx + 5.0, by + 2.0), &badge_text, palette.text);
                 })
         });

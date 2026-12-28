@@ -1501,7 +1501,7 @@ impl Core {
     }
 
     /// `setEnableTranslation`.
-    fn enable_translation(&self) -> Reply {
+    pub(crate) fn enable_translation(&self) -> Reply {
         let config = self.config();
         if config.read(keys::ENABLE_TRANSLATION) {
             return ok(json!(true));

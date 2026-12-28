@@ -45,6 +45,7 @@ const DEBOUNCE_MODE: &str = "mode";
 const TEXT_FIND: &str = "find";
 const TEXT_REPLACE: &str = "replace";
 const TEXT_CASE_SENSITIVE: &str = "caseSensitive";
+const TEXT_USE_REGEX: &str = "useRegex";
 const TEXT_MASK_WORDS: &str = "maskWords";
 const TEXT_MAX_CHARS: &str = "maxChars";
 const TEXT_TEMPLATE: &str = "template";
@@ -169,6 +170,8 @@ pub enum NodeValue {
     TextReplace(String),
     /// Case sensitivity toggle for `core.text_replace`.
     TextCaseSensitive(bool),
+    /// Regular expression mode toggle for `core.text_replace` (defaults to literal mode).
+    TextUseRegex(bool),
     /// Comma/newline separated words masked with `***` in `core.text_replace`.
     TextMaskWords(String),
     /// Maximum character length for `core.text_replace` (`0` = unlimited) or `core.text_split` (`10..=1000`).
@@ -262,7 +265,7 @@ fn keys(kind: &str) -> &'static [&'static str] {
         "core.translate" => &[LANGUAGES, TRANSLATION_INSTRUCTIONS],
         "core.rate_limit" => &[RATE_LIMIT_INTERVAL_MS, RATE_LIMIT_OVERFLOW],
         "core.debounce" => &[DEBOUNCE_WINDOW_MS, DEBOUNCE_MODE],
-        "core.text_replace" => &[TEXT_FIND, TEXT_REPLACE, TEXT_CASE_SENSITIVE, TEXT_MASK_WORDS, TEXT_MAX_CHARS],
+        "core.text_replace" => &[TEXT_FIND, TEXT_REPLACE, TEXT_CASE_SENSITIVE, TEXT_USE_REGEX, TEXT_MASK_WORDS, TEXT_MAX_CHARS],
         "core.text_template" => &[TEXT_TEMPLATE],
         "core.text_split" => &[SPLIT_MAX_CHARS, SPLIT_INTERVAL_MS],
         "core.phrase_source" => &[PHRASE_TEXT],
@@ -319,6 +322,7 @@ impl GraphNode {
             TEXT_FIND => self.own_text_find().is_some(),
             TEXT_REPLACE => self.own_text_replace().is_some(),
             TEXT_CASE_SENSITIVE => self.own_text_case_sensitive().is_some(),
+            TEXT_USE_REGEX => self.own_text_use_regex().is_some(),
             TEXT_MASK_WORDS => self.own_text_mask_words().is_some(),
             TEXT_MAX_CHARS => self.own_text_max_chars().is_some() || self.own_split_max_chars().is_some(),
             TEXT_TEMPLATE => self.own_text_template().is_some(),
@@ -481,6 +485,14 @@ impl GraphNode {
 
     pub fn text_case_sensitive(&self) -> bool {
         self.own_text_case_sensitive().unwrap_or(false)
+    }
+
+    pub fn own_text_use_regex(&self) -> Option<bool> {
+        self.own(TEXT_USE_REGEX)?.as_bool()
+    }
+
+    pub fn text_use_regex(&self) -> bool {
+        self.own_text_use_regex().unwrap_or(false)
     }
 
     pub fn own_text_mask_words(&self) -> Option<&str> {
@@ -752,6 +764,7 @@ impl GraphNode {
             NodeValue::TextFind(text) => (TEXT_FIND, json!(text)),
             NodeValue::TextReplace(text) => (TEXT_REPLACE, json!(text)),
             NodeValue::TextCaseSensitive(flag) => (TEXT_CASE_SENSITIVE, json!(flag)),
+            NodeValue::TextUseRegex(flag) => (TEXT_USE_REGEX, json!(flag)),
             NodeValue::TextMaskWords(words) => (TEXT_MASK_WORDS, json!(words)),
             NodeValue::TextMaxChars(n) => (TEXT_MAX_CHARS, json!(n)),
             NodeValue::TextTemplate(tpl) => (TEXT_TEMPLATE, json!(tpl)),
@@ -799,6 +812,7 @@ impl GraphNode {
             NodeValue::TextFind(_) => next.own_text_find().is_some(),
             NodeValue::TextReplace(_) => next.own_text_replace().is_some(),
             NodeValue::TextCaseSensitive(_) => next.own_text_case_sensitive().is_some(),
+            NodeValue::TextUseRegex(_) => next.own_text_use_regex().is_some(),
             NodeValue::TextMaskWords(_) => next.own_text_mask_words().is_some(),
             NodeValue::TextMaxChars(_) => next.own_text_max_chars().is_some() || next.own_split_max_chars().is_some(),
             NodeValue::TextTemplate(_) => next.own_text_template().is_some(),
@@ -847,6 +861,7 @@ impl GraphNode {
             || self.own_text_find().is_some()
             || self.own_text_replace().is_some()
             || self.own_text_case_sensitive().is_some()
+            || self.own_text_use_regex().is_some()
             || self.own_text_mask_words().is_some()
             || self.own_text_max_chars().is_some()
             || self.own_text_template().is_some()

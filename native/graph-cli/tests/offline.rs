@@ -862,3 +862,37 @@ fn repeated_modes_are_usage_errors() {
         "Usage"
     );
 }
+
+#[test]
+fn text_replace_regex_mode_roundtrips_and_rejects_invalid_patterns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    run(d, &["plan", "save", "default", "--name", "regex-test"], 0);
+    let added = run(d, &["graph", "add", "1", "core.text_replace", "--xy", "300,120"], 0);
+    let id = added["nodeId"].as_str().unwrap().to_owned();
+
+    run(d, &["graph", "node", "set", "1", &id, "useRegex=true"], 0);
+    run(d, &["graph", "node", "set", "1", &id, "find=(\\w+)-(\\d+)"], 0);
+    run(d, &["graph", "node", "set", "1", &id, "replace=$2:$1"], 0);
+
+    let shown = run(d, &["plan", "show", "1"], 0);
+    let node = shown["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap();
+    assert_eq!(node["settings"]["useRegex"], true);
+    assert_eq!(node["settings"]["find"], "(\\w+)-(\\d+)");
+
+    // Invalid regex is rejected during graph validation.
+    let bad = run(d, &["graph", "node", "set", "1", &id, "find=[unclosed"], 3);
+    assert_eq!(bad["code"], "ValidationFailed");
+
+    // Preset export and import preserves useRegex.
+    let preset = d.join("regex-preset.json");
+    let preset_str = preset.to_str().unwrap();
+    run(d, &["plan", "save", "1", "--preset", preset_str], 0);
+    run(d, &["plan", "validate", preset_str], 0);
+    let imported = run(d, &["plan", "apply", "--preset", preset_str, "--name", "Copy"], 0);
+    assert!(imported["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["kind"] == "core.text_replace" && n["settings"]["useRegex"] == true));
+}

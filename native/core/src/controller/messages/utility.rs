@@ -658,7 +658,11 @@ fn evaluate_text_replace(node: &GraphNode, text: &str) -> UtilityOutcome {
     let find = node.text_find();
     if !find.is_empty() {
         let replacement = node.text_replace();
-        if node.text_case_sensitive() {
+        if node.text_use_regex() {
+            if let Ok(re) = super::regex_lite::compile_regex(find, node.text_case_sensitive()) {
+                current = re.replace_all(&current, replacement);
+            }
+        } else if node.text_case_sensitive() {
             current = current.replace(find, replacement);
         } else {
             current = replace_case_insensitive(&current, find, replacement);
@@ -1509,6 +1513,58 @@ mod tests {
                 &mut runtime.begin_message_eval(),
             ),
             UtilityOutcome::Immediate(vec!["hello VRC *** ***…".into()])
+        );
+    }
+
+    #[test]
+    fn text_replace_regex_mode_supports_captures_case_flag_and_safe_invalid_fallback() {
+        let mut node = GraphNode {
+            id: "rep.re".into(),
+            kind: TEXT_REPLACE_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(node.set_own(&NodeValue::TextUseRegex(true)));
+        assert!(node.set_own(&NodeValue::TextFind(r"\[(\w+):\s*(\d+)\]".into())));
+        assert!(node.set_own(&NodeValue::TextReplace("$1#$2".into())));
+        assert!(node.set_own(&NodeValue::TextMaskWords("secret".into())));
+
+        let runtime = UtilityRuntime::default();
+        let ctx = UtilityContext::default();
+        assert_eq!(
+            runtime.evaluate_chain(
+                &[step(node.clone())],
+                "ping [room: 42] secret",
+                &ctx,
+                &mut runtime.begin_message_eval(),
+            ),
+            UtilityOutcome::Immediate(vec!["ping room#42 ***".into()])
+        );
+
+        // Case-insensitive by default in regex mode too.
+        assert!(node.set_own(&NodeValue::TextFind(r"\bvrchat\b".into())));
+        assert!(node.set_own(&NodeValue::TextReplace("VRC".into())));
+        assert_eq!(
+            runtime.evaluate_chain(
+                &[step(node.clone())],
+                "VRChat vrchatx",
+                &ctx,
+                &mut runtime.begin_message_eval(),
+            ),
+            UtilityOutcome::Immediate(vec!["VRC vrchatx".into()])
+        );
+
+        // Invalid regex at runtime degrades safely without panicking.
+        assert!(node.set_own(&NodeValue::TextFind("[unclosed".into())));
+        assert_eq!(
+            runtime.evaluate_chain(
+                &[step(node)],
+                "keep [unclosed text",
+                &ctx,
+                &mut runtime.begin_message_eval(),
+            ),
+            UtilityOutcome::Immediate(vec!["keep [unclosed text".into()])
         );
     }
 

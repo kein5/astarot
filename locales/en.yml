@@ -5107,6 +5107,8 @@ node_graph:
         text_replace_with: "Replace with"
         text_replace_placeholder: "Replacement text"
         text_case_sensitive: "Match case"
+        text_use_regex: "Regular expression"
+        text_use_regex_hint: "Supports linear-time regex patterns and $1–$9 capture references."
         text_mask_words: "Mask words"
         text_mask_words_placeholder: "Comma-separated words to mask with ***"
         text_max_chars: "Max characters"

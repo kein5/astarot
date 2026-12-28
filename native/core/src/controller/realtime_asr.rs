@@ -766,7 +766,7 @@ impl Core {
     }
 
     /// `getRealtimeASRState`.
-    fn realtime_state(&self) -> Value {
+    pub(crate) fn realtime_state(&self) -> Value {
         let mut result = serde_json::Map::new();
         let mut awaiting = Vec::new();
         let state = self.realtime().state();
@@ -804,6 +804,34 @@ impl Core {
         Value::Object(result)
     }
 
+    pub(crate) fn stamp_realtime_disable(&self, source: Source) {
+        let i = index(source);
+        let mut state = self.realtime().state();
+        // A second Listening press can arrive before the queued start registers
+        // its server wait, or during preflight with an external server.
+        if (source == Source::Speaker && state.owners[i].is_none())
+            || (source == Source::Mic && state.talk_owner.is_some())
+            || state.awaiting[i].is_some_and(|(generation, _)| generation == state.generation[i])
+        {
+            self.invalidate_locked(&mut state, source);
+        }
+    }
+
+    pub(crate) fn realtime_generation(&self, source: Source) -> u64 {
+        self.realtime().state().generation[index(source)]
+    }
+
+    pub(crate) fn publish_mic_resume_reply(&self, result: &Value, send: &dyn Fn(&Value)) {
+        // Settings can start or lose its session between a resume's handler
+        // and its reply (RO-27). Serialize the reply with the switch notices.
+        if self.realtime_toggles(Source::Mic) {
+            let toggle = self.realtime().toggle();
+            send(&json!(toggle.shown[index(Source::Mic)]));
+        } else {
+            send(result);
+        }
+    }
+
     /// Stamps a request before it waits in the queue, so that a fast stop also cancels its
     /// preparation ([`mainloop.py`]).
     ///
@@ -814,16 +842,7 @@ impl Core {
                 // Cancel the wait at receipt. The queued handler still performs the stop
                 // in order with other requests for this switch.
                 let source = if endpoint.ends_with("_send") { Source::Mic } else { Source::Speaker };
-                let i = index(source);
-                let mut state = self.realtime().state();
-                // A second Listening press can arrive before the queued start registers
-                // its server wait, or during preflight with an external server.
-                if (source == Source::Speaker && state.owners[i].is_none())
-                    || (source == Source::Mic && state.talk_owner.is_some())
-                    || state.awaiting[i].is_some_and(|(generation, _)| generation == state.generation[i])
-                {
-                    self.invalidate_locked(&mut state, source);
-                }
+                self.stamp_realtime_disable(source);
                 return;
             }
             "/set/enable/transcription_send" => Some(Source::Mic),
@@ -833,7 +852,7 @@ impl Core {
                     return;
                 }
                 let source = Option::<RealtimeSource>::from_request(data);
-                let generation = source.map(|RealtimeSource(s)| self.realtime().state().generation[index(s)]);
+                let generation = source.map(|RealtimeSource(s)| self.realtime_generation(s));
                 data["_realtime_generation"] = json!(generation);
                 return;
             }
@@ -843,7 +862,7 @@ impl Core {
         if !data.is_object() {
             *data = json!({});
         }
-        data["_realtime_generation"] = json!(self.realtime().state().generation[index(source)]);
+        data["_realtime_generation"] = json!(self.realtime_generation(source));
     }
 
     fn get_realtime_settings(&self) -> Reply {
@@ -997,7 +1016,7 @@ impl Core {
     }
 
     /// `stopRealtimeASR`.
-    fn stop_realtime(self: &Arc<Self>, source: Option<RealtimeSource>) -> Reply {
+    pub(crate) fn stop_realtime(self: &Arc<Self>, source: Option<RealtimeSource>) -> Reply {
         let Some(RealtimeSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         self.invalidate_locked(&mut self.realtime().state(), source);
         self.publish_realtime_toggle(source, None);
@@ -1930,7 +1949,7 @@ impl Core {
     /// `startRealtimeASR`. The model list is asked for before the session is placed (decision
     /// 81): a server that does not answer it, or does not list the saved model or its language,
     /// is answered here (409), where Python's session started and then failed with it.
-    fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
+    pub(crate) fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
         let Some(RealtimeStart { source, generation }) = start else { return refused(400, UiErrorCode::RealtimeStartInvalid.as_str()) };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let microphone = match self.microphone.recognition(source) {
@@ -2854,11 +2873,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     if b.core.services().transcription.caption_plan {
         let core = Arc::clone(b.core);
         b.routes.on_success("/set/enable/transcription_send", Arc::new(move |data, result, send| {
-            // Settings can start or lose its session between a resume's handler
-            // and its reply (RO-27). Serialize the reply with the switch notices.
-            if data.get("reason").and_then(Value::as_str) == Some("settings_resume") && core.realtime_toggles(Source::Mic) {
-                let toggle = core.realtime().toggle();
-                send(&json!(toggle.shown[index(Source::Mic)]));
+            if data.get("reason").and_then(Value::as_str) == Some("settings_resume") {
+                core.publish_mic_resume_reply(result, send);
             } else {
                 send(result);
             }

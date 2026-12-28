@@ -22,8 +22,13 @@
 //!
 //! [`src-python/mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
+mod command;
+
+pub use command::CoreCommand;
+
 use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -117,52 +122,146 @@ impl Routes {
     }
 }
 
-/// The lock an endpoint runs under.
-pub fn canonical_lock_key(endpoint: &str) -> String {
-    if endpoint == "/run/typing_message_box" || endpoint == "/run/stop_typing_message_box" {
-        return "/lock/typing_message_box".into();
-    }
-    for provider in [
-        "deepl", "google_cloud", "papago", "plamo", "gemini", "openai", "groq", "openrouter", "openai_compatible",
-        "groq_whisper", "openai_whisper", "custom_whisper", "deepgram", "lmstudio", "ollama",
-    ] {
-        // Papago's secret is checked with its Client ID, as the compatible endpoint's key is with
-        // its URL: the ID changes in turn with the secret's save and delete.
-        let credential = endpoint == format!("/set/data/{provider}_auth_key")
-            || endpoint == format!("/delete/data/{provider}_auth_key")
-            || endpoint == format!("/set/data/selected_{provider}_model")
-            || (provider == "papago" && endpoint == "/set/data/papago_client_id");
-        let url = matches!(provider, "openai_compatible" | "custom_whisper")
-            && (endpoint == format!("/set/data/{provider}_url")
-                || endpoint == format!("/set/data/{provider}_auth_key_and_url")
-                || (provider == "openai_compatible" && endpoint == "/run/openai_compatible_connection"));
-        // LM Studio and Ollama have no key: saving the address, checking the saved one, reading
-        // the model list and choosing a model each replace or read the one connection, so they
-        // take turns too (#2020). A check of the old address no longer drops the connection a new
-        // one put in, and the list an old server gave no longer stands for a new one's.
-        let server = matches!(provider, "lmstudio" | "ollama")
-            && (endpoint == format!("/set/data/{provider}_url")
-                || endpoint == format!("/run/{provider}_connection")
-                || endpoint == format!("/get/data/selectable_{provider}_model_list"));
-        if credential || url || server {
-            return format!("/lock/credential/{provider}");
+/// A provider whose credentials, URL, connection check, and model selection serialize under one lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CredentialProvider {
+    DeepL,
+    GoogleCloud,
+    Papago,
+    Plamo,
+    Gemini,
+    OpenAi,
+    Groq,
+    OpenRouter,
+    OpenAiCompatible,
+    GroqWhisper,
+    OpenAiWhisper,
+    CustomWhisper,
+    Deepgram,
+    LmStudio,
+    Ollama,
+}
+
+impl CredentialProvider {
+    pub const ALL: [Self; 15] = [
+        Self::DeepL,
+        Self::GoogleCloud,
+        Self::Papago,
+        Self::Plamo,
+        Self::Gemini,
+        Self::OpenAi,
+        Self::Groq,
+        Self::OpenRouter,
+        Self::OpenAiCompatible,
+        Self::GroqWhisper,
+        Self::OpenAiWhisper,
+        Self::CustomWhisper,
+        Self::Deepgram,
+        Self::LmStudio,
+        Self::Ollama,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DeepL => "deepl",
+            Self::GoogleCloud => "google_cloud",
+            Self::Papago => "papago",
+            Self::Plamo => "plamo",
+            Self::Gemini => "gemini",
+            Self::OpenAi => "openai",
+            Self::Groq => "groq",
+            Self::OpenRouter => "openrouter",
+            Self::OpenAiCompatible => "openai_compatible",
+            Self::GroqWhisper => "groq_whisper",
+            Self::OpenAiWhisper => "openai_whisper",
+            Self::CustomWhisper => "custom_whisper",
+            Self::Deepgram => "deepgram",
+            Self::LmStudio => "lmstudio",
+            Self::Ollama => "ollama",
         }
     }
-    if [
-        "/set/enable/websocket_server", "/set/disable/websocket_server",
-        "/set/enable/obs_browser_source", "/set/disable/obs_browser_source",
-        "/set/data/websocket_host", "/set/data/websocket_port",
-        "/set/data/obs_browser_source_port", "/set/data/websocket_tls",
-        "/run/regenerate_websocket_auth_token",
-    ]
-    .contains(&endpoint)
-    {
-        return "/lock/obs_websocket_lifecycle".into();
+}
+
+/// The typed lock key an endpoint or [`CoreCommand`] runs under.
+///
+/// Legacy wire requests and typed [`CoreCommand`]s resolve to equal `LockKey` values so they
+/// serialize in FIFO order on the same queue during the staged migration.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LockKey {
+    /// `/run/typing_message_box` and `/run/stop_typing_message_box`.
+    TypingMessageBox,
+    /// One provider's credentials, URL, connection check, and model selection.
+    Credential(CredentialProvider),
+    /// OBS Browser Source and WebSocket server lifecycle and configuration.
+    ObsWebSocketLifecycle,
+    /// Paired `/set/enable/<name>` and `/set/disable/<name>` toggle lock.
+    Toggle(Cow<'static, str>),
+    /// Single-endpoint lock.
+    Endpoint(Cow<'static, str>),
+}
+
+impl LockKey {
+    /// Resolves a legacy endpoint string to its typed [`LockKey`].
+    pub fn for_endpoint(endpoint: &str) -> Self {
+        if endpoint == "/run/typing_message_box" || endpoint == "/run/stop_typing_message_box" {
+            return Self::TypingMessageBox;
+        }
+        for provider in CredentialProvider::ALL {
+            let name = provider.as_str();
+            // Papago's secret is checked with its Client ID, as the compatible endpoint's key is with
+            // its URL: the ID changes in turn with the secret's save and delete.
+            let credential = endpoint == format!("/set/data/{name}_auth_key")
+                || endpoint == format!("/delete/data/{name}_auth_key")
+                || endpoint == format!("/set/data/selected_{name}_model")
+                || (provider == CredentialProvider::Papago && endpoint == "/set/data/papago_client_id");
+            let url = matches!(provider, CredentialProvider::OpenAiCompatible | CredentialProvider::CustomWhisper)
+                && (endpoint == format!("/set/data/{name}_url")
+                    || endpoint == format!("/set/data/{name}_auth_key_and_url")
+                    || (provider == CredentialProvider::OpenAiCompatible && endpoint == "/run/openai_compatible_connection"));
+            // LM Studio and Ollama have no key: saving the address, checking the saved one, reading
+            // the model list and choosing a model each replace or read the one connection, so they
+            // take turns too (#2020). A check of the old address no longer drops the connection a new
+            // one put in, and the list an old server gave no longer stands for a new one's.
+            let server = matches!(provider, CredentialProvider::LmStudio | CredentialProvider::Ollama)
+                && (endpoint == format!("/set/data/{name}_url")
+                    || endpoint == format!("/run/{name}_connection")
+                    || endpoint == format!("/get/data/selectable_{name}_model_list"));
+            if credential || url || server {
+                return Self::Credential(provider);
+            }
+        }
+        if [
+            "/set/enable/websocket_server", "/set/disable/websocket_server",
+            "/set/enable/obs_browser_source", "/set/disable/obs_browser_source",
+            "/set/data/websocket_host", "/set/data/websocket_port",
+            "/set/data/obs_browser_source_port", "/set/data/websocket_tls",
+            "/run/regenerate_websocket_auth_token",
+        ]
+        .contains(&endpoint)
+        {
+            return Self::ObsWebSocketLifecycle;
+        }
+        if let Some(name) = endpoint.strip_prefix("/set/enable/").or_else(|| endpoint.strip_prefix("/set/disable/")) {
+            return Self::Toggle(Cow::Owned(name.to_owned()));
+        }
+        Self::Endpoint(Cow::Owned(endpoint.to_owned()))
     }
-    if let Some(name) = endpoint.strip_prefix("/set/enable/").or_else(|| endpoint.strip_prefix("/set/disable/")) {
-        return format!("/lock/set/{name}");
+
+    /// Formats this lock key in its canonical wire string form.
+    pub fn as_wire(&self) -> String {
+        match self {
+            Self::TypingMessageBox => "/lock/typing_message_box".into(),
+            Self::Credential(provider) => format!("/lock/credential/{}", provider.as_str()),
+            Self::ObsWebSocketLifecycle => "/lock/obs_websocket_lifecycle".into(),
+            Self::Toggle(name) => format!("/lock/set/{name}"),
+            Self::Endpoint(endpoint) => endpoint.to_string(),
+        }
     }
-    endpoint.to_string()
+}
+
+/// The lock an endpoint runs under.
+pub fn canonical_lock_key(endpoint: &str) -> String {
+    LockKey::for_endpoint(endpoint).as_wire()
 }
 
 /// The settings window's requests (#1236). The app's shell names them so as it writes them; the
@@ -187,9 +286,42 @@ pub trait Output: Send + Sync {
 /// can invalidate (`_voice_generation`, `_realtime_generation`, `_direct_generation`).
 pub type Stamp = Arc<dyn Fn(&str, &mut Value) + Send + Sync>;
 
+/// Executes a typed [`CoreCommand`] and returns its [`Reply`].
+pub type CommandHandler = Arc<dyn Fn(&CoreCommand) -> Reply + Send + Sync>;
+
+/// Stamps a typed [`CoreCommand`] before it waits in the queue.
+pub type CommandStamp = Arc<dyn Fn(&mut CoreCommand) + Send + Sync>;
+
+/// Publishes a typed [`CoreCommand`]'s reply under any lock required to serialize with switch notices.
+pub type CommandPublish = Arc<dyn Fn(&CoreCommand, u16, &Value, &dyn Fn(&Value)) + Send + Sync>;
+
+/// Typed command callbacks wired into [`Dispatcher::with_commands`].
+#[derive(Clone)]
+pub struct CommandHooks {
+    pub handle: CommandHandler,
+    pub stamp: Option<CommandStamp>,
+    pub publish: Option<CommandPublish>,
+}
+
+enum PendingPayload {
+    Wire { endpoint: Option<String>, data: Value },
+    Command(CoreCommand),
+}
+
+impl PendingPayload {
+    fn is_transcription_disable(&self) -> bool {
+        match self {
+            Self::Wire { endpoint, .. } => matches!(
+                endpoint.as_deref(),
+                Some("/set/disable/transcription_send" | "/set/disable/transcription_receive")
+            ),
+            Self::Command(command) => command.is_transcription_disable(),
+        }
+    }
+}
+
 struct Pending {
-    endpoint: Option<String>,
-    data: Value,
+    payload: PendingPayload,
     reply_to: ReplyTo,
     attempt: u32,
     ready_at: Instant,
@@ -198,18 +330,19 @@ struct Pending {
 
 struct QueueState {
     pending: VecDeque<Pending>,
-    busy: HashSet<String>,
+    busy: HashSet<LockKey>,
     unfinished: usize,
 }
 
 /// The receiver and the workers.
 pub struct Dispatcher {
     routes: Routes,
+    commands: Option<CommandHooks>,
     initialized: AtomicBool,
     stopping: AtomicBool,
     output: Arc<dyn Output>,
     stamp: Option<Stamp>,
-    lock_keys: HashSet<String>,
+    lock_keys: HashSet<LockKey>,
     queue: Mutex<QueueState>,
     ready: Condvar,
     idle: Condvar,
@@ -218,9 +351,21 @@ pub struct Dispatcher {
 
 impl Dispatcher {
     pub fn new(routes: Routes, output: Arc<dyn Output>, stamp: Option<Stamp>) -> Arc<Self> {
-        let lock_keys = routes.endpoints().map(canonical_lock_key).collect();
+        Self::with_commands(routes, output, stamp, None)
+    }
+
+    /// Creates a dispatcher that serves both legacy [`Routes`] and typed [`CoreCommand`]s on the
+    /// same worker pool, queue, and [`LockKey`] serialization rules.
+    pub fn with_commands(
+        routes: Routes,
+        output: Arc<dyn Output>,
+        stamp: Option<Stamp>,
+        commands: Option<CommandHooks>,
+    ) -> Arc<Self> {
+        let lock_keys = routes.endpoints().map(LockKey::for_endpoint).collect();
         Arc::new(Self {
             routes,
+            commands,
             initialized: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             output,
@@ -270,12 +415,24 @@ impl Dispatcher {
         }
     }
 
-    pub fn receive(&self, request: Request) {
-        let Request { endpoint, mut data, reply_to } = request;
+    fn refuse_unknown_origin(&self, endpoint: Option<&str>, reply_to: &ReplyTo) -> bool {
         if reply_to.origin.as_ref().is_some_and(|origin| origin.as_str() != Some(SETTINGS_WINDOW_ORIGIN)) {
             self.output.note("Refused a request from an unknown origin");
             let code = crate::errors::UiErrorCode::RequestOriginRefused;
-            self.output.answer_for(crate::errors::refusal_status(code.as_str()), endpoint.as_deref(), &json!({ "error_code": code.as_str() }), &reply_to);
+            self.output.answer_for(
+                crate::errors::refusal_status(code.as_str()),
+                endpoint,
+                &json!({ "error_code": code.as_str() }),
+                reply_to,
+            );
+            return true;
+        }
+        false
+    }
+
+    pub fn receive(&self, request: Request) {
+        let Request { endpoint, mut data, reply_to } = request;
+        if self.refuse_unknown_origin(endpoint.as_deref(), &reply_to) {
             return;
         }
         if let Some(name) = endpoint.as_deref() {
@@ -291,19 +448,46 @@ impl Dispatcher {
                 stamp(name, &mut data);
             }
         }
-        self.enqueue(endpoint, data, reply_to);
+        self.enqueue(PendingPayload::Wire { endpoint, data }, reply_to);
     }
 
-    fn enqueue(&self, endpoint: Option<String>, data: Value, reply_to: ReplyTo) {
+    /// Receives a typed [`CoreCommand`] directly, bypassing wire framing and JSON decoding.
+    pub fn receive_command(&self, mut command: CoreCommand, reply_to: ReplyTo) {
+        let endpoint = command.endpoint();
+        if self.refuse_unknown_origin(Some(endpoint), &reply_to) {
+            return;
+        }
+        if !crate::log::is_quiet_poll(endpoint, 200) {
+            self.output.received(endpoint, &command.log_payload());
+        }
+        if command.is_immediate() {
+            let reply = self.call_command(&command);
+            self.output.answer_for(reply.status, Some(endpoint), &reply.result, &reply_to);
+            return;
+        }
+        if let Some(stamp) = self.commands.as_ref().and_then(|c| c.stamp.as_ref()) {
+            stamp(&mut command);
+        }
+        self.enqueue(PendingPayload::Command(command), reply_to);
+    }
+
+    fn enqueue(&self, payload: PendingPayload, reply_to: ReplyTo) {
         let mut queue = self.queue.lock().unwrap();
-        queue.pending.push_back(Pending { endpoint, data, reply_to, attempt: 0, ready_at: Instant::now(), busy_until: None });
+        queue.pending.push_back(Pending { payload, reply_to, attempt: 0, ready_at: Instant::now(), busy_until: None });
         queue.unfinished += 1;
         self.ready.notify_all();
     }
 
-    fn lock_key(&self, endpoint: Option<&str>) -> Option<String> {
-        let key = canonical_lock_key(endpoint?);
+    fn lock_key(&self, endpoint: Option<&str>) -> Option<LockKey> {
+        let key = LockKey::for_endpoint(endpoint?);
         self.lock_keys.contains(&key).then_some(key)
+    }
+
+    fn pending_lock_key(&self, pending: &Pending) -> Option<LockKey> {
+        match &pending.payload {
+            PendingPayload::Wire { endpoint, .. } => self.lock_key(endpoint.as_deref()),
+            PendingPayload::Command(command) => self.commands.is_some().then(|| command.lock_key()),
+        }
     }
 
     /// Runs a handler: 404 for an unknown endpoint, 423 while it waits for start-up, 500 for a panic.
@@ -327,8 +511,27 @@ impl Dispatcher {
         }
     }
 
+    /// Runs a typed [`CoreCommand`]: 404 when no command handler is wired, 423 while it waits for
+    /// start-up, 500 for a panic.
+    pub fn call_command(&self, command: &CoreCommand) -> Reply {
+        let Some(commands) = self.commands.as_ref() else {
+            return Reply::status(404, "Invalid endpoint");
+        };
+        if command.wait_for_init() && !self.is_open() {
+            return Reply::status(423, "Locked endpoint");
+        }
+        let handler = Arc::clone(&commands.handle);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(command))) {
+            Ok(reply) => reply,
+            Err(_) => {
+                self.output.note("A request handler failed");
+                Reply::status(500, "Internal error")
+            }
+        }
+    }
+
     /// Takes the first request that can run now (`_EndpointQueue.get_ready`).
-    fn next(&self, timeout: Duration) -> Option<(Pending, Option<String>, bool)> {
+    fn next(&self, timeout: Duration) -> Option<(Pending, Option<LockKey>, bool)> {
         let deadline = Instant::now() + timeout;
         let mut queue = self.queue.lock().unwrap();
         loop {
@@ -337,12 +540,13 @@ impl Dispatcher {
             }
             let now = Instant::now();
             let mut wake_at = deadline;
-            let mut seen = HashSet::new();
+            let mut seen: HashSet<LockKey> = HashSet::new();
             let mut chosen = None;
             for index in 0..queue.pending.len() {
-                let key = self.lock_key(queue.pending[index].endpoint.as_deref());
-                let seen_key = key.clone().unwrap_or_else(|| format!("\0{index}"));
-                if !seen.insert(seen_key) {
+                let key = self.pending_lock_key(&queue.pending[index]);
+                if let Some(ref key) = key
+                    && !seen.insert(key.clone())
+                {
                     continue;
                 }
                 let attempt = queue.pending[index].attempt;
@@ -362,8 +566,7 @@ impl Dispatcher {
                     }
                     // A long server start must not consume the user's stop. Preserve FIFO
                     // with the matching enable, but never turn this stop into a 423.
-                    Some(_) if matches!(queue.pending[index].endpoint.as_deref(),
-                        Some("/set/disable/transcription_send" | "/set/disable/transcription_receive")) => continue,
+                    Some(_) if queue.pending[index].payload.is_transcription_disable() => continue,
                     Some(_) => {
                         let busy_until = *queue.pending[index].busy_until.get_or_insert_with(|| {
                             now + LOCK_BUSY_RETRY_INTERVAL * LOCK_BUSY_MAX_RETRIES.saturating_sub(attempt)
@@ -389,7 +592,7 @@ impl Dispatcher {
     }
 
     /// Answered, or put back at the head of its line to be tried again (`_EndpointQueue.finish`).
-    fn finish(&self, mut request: Pending, lock: Option<String>, retry: bool) {
+    fn finish(&self, mut request: Pending, lock: Option<LockKey>, retry: bool) {
         let mut queue = self.queue.lock().unwrap();
         if retry {
             request.attempt += 1;
@@ -402,7 +605,7 @@ impl Dispatcher {
             // up while start-up runs.
             if let Some(lock) = &lock {
                 for waiting in queue.pending.iter_mut().skip(1) {
-                    if self.lock_key(waiting.endpoint.as_deref()).as_ref() == Some(lock) {
+                    if self.pending_lock_key(waiting).as_ref() == Some(lock) {
                         waiting.busy_until = None;
                     }
                 }
@@ -425,21 +628,38 @@ impl Dispatcher {
             let Some((request, lock, busy)) = self.next(Duration::from_millis(500)) else {
                 continue;
             };
-            let endpoint = request.endpoint.clone();
             let reply = if busy {
                 self.output.note("A request waited too long for its lock; answering 423");
                 Reply::status(423, "Locked endpoint (busy)")
             } else {
-                self.call(endpoint.as_deref(), &request.data)
+                match &request.payload {
+                    PendingPayload::Wire { endpoint, data } => self.call(endpoint.as_deref(), data),
+                    PendingPayload::Command(command) => self.call_command(command),
+                }
             };
             if reply.status == 423 && !busy && request.attempt < ENDPOINT_LOCKED_MAX_RETRIES {
                 self.finish(request, lock, true);
                 continue;
             }
-            let result = request_error_result(endpoint.as_deref(), &request.data, reply.result, reply.status);
-            self.routes.publish(endpoint.as_deref(), reply.status, &request.data, &result, |value| {
-                self.output.answer_for(reply.status, endpoint.as_deref(), value, &request.reply_to);
-            });
+            match &request.payload {
+                PendingPayload::Wire { endpoint, data } => {
+                    let result = request_error_result(endpoint.as_deref(), data, reply.result, reply.status);
+                    self.routes.publish(endpoint.as_deref(), reply.status, data, &result, |value| {
+                        self.output.answer_for(reply.status, endpoint.as_deref(), value, &request.reply_to);
+                    });
+                }
+                PendingPayload::Command(command) => {
+                    let endpoint = command.endpoint();
+                    let result = attach_error_identity(reply.result, reply.status, command.error_identity());
+                    if let Some(publish) = self.commands.as_ref().and_then(|c| c.publish.as_ref()) {
+                        publish(command, reply.status, &result, &|value| {
+                            self.output.answer_for(reply.status, Some(endpoint), value, &request.reply_to);
+                        });
+                    } else {
+                        self.output.answer_for(reply.status, Some(endpoint), &result, &request.reply_to);
+                    }
+                }
+            }
             self.finish(request, lock, false);
         }
     }
@@ -482,16 +702,20 @@ impl Dispatcher {
 /// (`_request_error_result`). Several can wait on one lock, so the UI cannot match a failure
 /// by its endpoint alone.
 fn request_error_result(endpoint: Option<&str>, data: &Value, result: Value, status: u16) -> Value {
+    let identity = match endpoint {
+        // Only the id: the message itself never goes back out.
+        Some("/run/send_message_box") => data.get("id").and_then(Value::as_str).map(|id| json!({ "id": id })),
+        _ => None,
+    };
+    attach_error_identity(result, status, identity)
+}
+
+fn attach_error_identity(result: Value, status: u16, identity: Option<Value>) -> Value {
     if !matches!(status, 404 | 423 | 500) {
         return result;
     }
-    let identity = match endpoint {
-        // Only the id: the message itself never goes back out.
-        Some("/run/send_message_box") => match data.get("id") {
-            Some(Value::String(id)) => json!({ "id": id }),
-            _ => return result,
-        },
-        _ => return result,
+    let Some(identity) = identity else {
+        return result;
     };
     let mut payload = match result {
         Value::Object(object) => object,

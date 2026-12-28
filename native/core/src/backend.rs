@@ -98,7 +98,7 @@ impl Output for LineOutput {
     fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, to: &ReplyTo) {
         self.log.response(status, endpoint, result);
         let line = crate::protocol::response_line_for(status, endpoint, result, to);
-        self.feed.send(line, status, endpoint, to.origin.as_ref(), &*self.sink.line);
+        self.feed.send(line, status, endpoint, to, result, &*self.sink.line);
         // After the line, with no lock of the feed held: the watch only notes it.
         if let Some(readiness) = self.readiness.get() {
             readiness.poke();
@@ -171,7 +171,8 @@ impl Backend {
         let routes = controller::routes(&core);
         let stamp_core = Arc::clone(&core);
         let stamp: dispatch::Stamp = Arc::new(move |endpoint, data| stamp_core.stamp(endpoint, data));
-        let dispatcher = Dispatcher::new(routes, output, Some(stamp));
+        let commands = controller::command_hooks(&core);
+        let dispatcher = Dispatcher::with_commands(routes, output, Some(stamp), Some(commands));
         core.live().set_feature_starter(Arc::new(
             controller::live::DispatcherFeatureStarter::new(Arc::downgrade(&dispatcher)),
         ));
@@ -321,9 +322,48 @@ impl Backend {
         *startup != Startup::Running
     }
 
-    /// Sends one endpoint request in-process using the standard wire framing.
+    /// Sends one endpoint request in-process directly to the dispatcher,
+    /// bypassing Base64 + JSON line framing.
     pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
-        self.write_line(&crate::protocol::request_line(endpoint, data));
+        self.send_request_with(endpoint, data, ReplyTo::default());
+    }
+
+    /// Sends one endpoint request in-process with a `request_id` (bounded by
+    /// [`crate::protocol::REQUEST_ID_MAX_LEN`]), bypassing Base64 + JSON line framing.
+    pub fn send_request_with_id(&self, endpoint: &str, data: Option<&Value>, request_id: &str) {
+        self.send_request_with(endpoint, data, reply_to_with_id(request_id));
+    }
+
+    /// Sends one structured request in-process directly to the dispatcher.
+    pub fn send_request_with(&self, endpoint: &str, data: Option<&Value>, reply_to: ReplyTo) {
+        if self.inner.ending.load(Ordering::SeqCst) {
+            return;
+        }
+        self.inner.dispatcher.receive(crate::protocol::Request {
+            endpoint: Some(endpoint.to_owned()),
+            data: data.cloned().unwrap_or(Value::Null),
+            reply_to,
+        });
+    }
+
+    /// Sends a typed [`dispatch::CoreCommand`] in-process directly to the dispatcher,
+    /// bypassing Base64 + JSON line framing and JSON request decoding.
+    pub fn send_command(&self, command: dispatch::CoreCommand) {
+        self.send_command_with(command, ReplyTo::default());
+    }
+
+    /// Sends a typed [`dispatch::CoreCommand`] with a `request_id` (bounded by
+    /// [`crate::protocol::REQUEST_ID_MAX_LEN`]), bypassing wire framing.
+    pub fn send_command_with_id(&self, command: dispatch::CoreCommand, request_id: &str) {
+        self.send_command_with(command, reply_to_with_id(request_id));
+    }
+
+    /// Sends a typed [`dispatch::CoreCommand`] with explicit routing metadata (`ReplyTo`).
+    pub fn send_command_with(&self, command: dispatch::CoreCommand, reply_to: ReplyTo) {
+        if self.inner.ending.load(Ordering::SeqCst) {
+            return;
+        }
+        self.inner.dispatcher.receive_command(command, reply_to);
     }
 
     /// The core's state as the windows show it, now (`ui_snapshot`, #1352). With `settings`, and
@@ -452,4 +492,10 @@ impl Backend {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *ended
     }
+}
+
+fn reply_to_with_id(request_id: &str) -> ReplyTo {
+    let request_id = (!request_id.is_empty() && request_id.len() <= crate::protocol::REQUEST_ID_MAX_LEN)
+        .then(|| request_id.to_owned());
+    ReplyTo { origin: None, request_id }
 }

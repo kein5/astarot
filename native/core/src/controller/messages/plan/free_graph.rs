@@ -2481,6 +2481,13 @@ impl FreeGraph {
             {
                 return Err(GraphValidationError::Invalid("automatic cloud or model fallback is forbidden".into()));
             }
+            if node.kind == TEXT_REPLACE_KIND
+                && node.text_use_regex()
+                && !node.text_find().is_empty()
+                && let Err(err) = crate::controller::messages::regex_lite::validate_regex_pattern(node.text_find())
+            {
+                return Err(GraphValidationError::Invalid(format!("invalid regex in {}: {}", node.id, err)));
+            }
             by_id.insert(node.id.as_str(), node);
         }
         if !unknown.is_empty() {
@@ -3421,8 +3428,13 @@ mod tests {
         ];
         for kind in single_audio_kinds {
             let (in_ports, _) = ports_for_kind(kind);
-            assert_eq!(in_ports.len(), 1, "{kind}");
-            assert!(!in_ports[0].allows_multiple_inputs(), "{kind} must stay single-input");
+            let expected_inputs = if kind == "core.talk_ai" { 2 } else { 1 };
+            assert_eq!(in_ports.len(), expected_inputs, "{kind}");
+            let audio_in = in_ports
+                .iter()
+                .find(|p| p.id == "audio" && p.kind == PortKind::Audio)
+                .expect("audio input port");
+            assert!(!audio_in.allows_multiple_inputs(), "{kind} audio port must stay single-input");
 
             let mut g = FreeGraph::default();
             let s1 = g.add_node("core.mic", [0, 0]).unwrap();
@@ -3438,6 +3450,16 @@ mod tests {
                 matches!(g.validate(), Err(GraphValidationError::Invalid(_))),
                 "{kind} must fail validate() with two incoming edges"
             );
+        }
+
+        // `core.ocr` and `core.talk_ai` accept multiple incoming `image` wires.
+        for kind in ["core.ocr", "core.talk_ai"] {
+            let (in_ports, _) = ports_for_kind(kind);
+            let img_in = in_ports
+                .iter()
+                .find(|p| p.id == "image" && p.kind == PortKind::Image)
+                .expect("image input port");
+            assert!(img_in.allows_multiple_inputs(), "{kind} image port must allow multiple inputs");
         }
 
         // `core.plugin` stays single-input on `text`.

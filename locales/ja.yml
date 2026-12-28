@@ -5093,6 +5093,8 @@ node_graph:
         text_replace_with: "置換後"
         text_replace_placeholder: "置き換え後の文字列"
         text_case_sensitive: "大文字小文字を区別"
+        text_use_regex: "正規表現を使う"
+        text_use_regex_hint: "線形時間の正規表現と $1〜$9 のキャプチャ参照に対応します。"
         text_mask_words: "伏せ字にする語句"
         text_mask_words_placeholder: "カンマ区切りで指定（*** に置換）"
         text_max_chars: "最大文字数"

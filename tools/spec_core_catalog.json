@@ -2577,6 +2577,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/screen_region_permission",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/screen_region_capture_once",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/run/import_saved_phrases_audio",
       "wait_for_init": false,
       "immediate": false
