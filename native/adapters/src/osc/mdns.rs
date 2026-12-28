@@ -31,7 +31,10 @@
 //!
 //! - Services are announced again every [`REANNOUNCE_EVERY`] instead of answering queries,
 //!   so VRChat finds them when it starts after the app. VRChat's mDNS (MeaMod.DNS) takes an
-//!   answer whatever port it came from.
+//!   answer whatever port it came from. Each announcement and goodbye puts the PTR record in
+//!   `answers` and its SRV, TXT and A records in `additionals`, as query replies do, because
+//!   `vrc-oscquery-lib`'s `MeaModDiscovery` (release 0.0.6, before upstream PR #59) looks for
+//!   SRV and A records only in `AdditionalRecords`.
 //! - Questions go from the OS-picked port, which makes them legacy unicast queries: VRChat
 //!   answers them to that port (RFC 6762, 6.7), with TTLs of at most 10 seconds. Browsing
 //!   therefore asks at least every [`BROWSE_UNHEARD_LIMIT`].
@@ -305,7 +308,7 @@ pub struct ServiceSpec {
 }
 
 impl ServiceSpec {
-    fn records(&self, ttl_scale: u32) -> Vec<Record> {
+    fn records(&self, ttl_scale: u32) -> [Record; 4] {
         let mut txt = Vec::new();
         for entry in &self.txt {
             let bytes = entry.as_bytes();
@@ -316,7 +319,7 @@ impl ServiceSpec {
         if txt.is_empty() {
             txt.push(0);
         }
-        vec![
+        [
             Record {
                 name: self.service_type.clone(),
                 rtype: TYPE_PTR,
@@ -346,6 +349,15 @@ impl ServiceSpec {
                 data: RData::A(self.address),
             },
         ]
+    }
+
+    /// An unsolicited DNS-SD announcement (or goodbye with `ttl_scale == 0`) for this service:
+    /// `PTR` in `answers` and `SRV`, `TXT` and `A` in `additionals`. `vrc-oscquery-lib`'s
+    /// `MeaModDiscovery` (release 0.0.6, before upstream PR #59) matches the service type in
+    /// `Answers` and reads `SRV` and `A` only from `AdditionalRecords`.
+    fn announcement(&self, ttl_scale: u32) -> Message {
+        let [ptr, srv, txt, a] = self.records(ttl_scale);
+        Message { flags: FLAGS_RESPONSE, answers: vec![ptr], additionals: vec![srv, txt, a], ..Default::default() }
     }
 }
 
@@ -453,8 +465,7 @@ impl State {
         let mut answers = Vec::new();
         let mut additionals = Vec::new();
         for service in &self.services {
-            let records = service.records(1);
-            let (ptr, srv, txt, a) = (&records[0], &records[1], &records[2], &records[3]);
+            let [ptr, srv, txt, a] = service.records(1);
             let wants = |t: u16| question.qtype == t || question.qtype == TYPE_ANY;
             if wants(TYPE_PTR) && same(&question.name, &service.service_type) {
                 answers.push(ptr.clone());
@@ -732,47 +743,47 @@ impl Shared {
         self.sockets.multicast(&Message { flags: FLAGS_RESPONSE, answers, additionals, ..Default::default() });
     }
 
-    fn tick(&self) {
-        let now = Instant::now();
+    fn collect_due(&self, now: Instant) -> Vec<Message> {
         let mut due = Vec::new();
         // Without a socket on port 5353 others' questions and announcements are not heard (#442).
         let unheard = self.sockets.listen.is_none();
+        let mut state = self.state();
+        if unheard
+            && !state.services.is_empty()
+            && state.announced.is_none_or(|last| now.saturating_duration_since(last) >= REANNOUNCE_EVERY)
         {
-            let mut state = self.state();
-            if unheard
-                && !state.services.is_empty()
-                && state.announced.is_none_or(|last| now.saturating_duration_since(last) >= REANNOUNCE_EVERY)
-            {
-                due.push(Message {
-                    flags: FLAGS_RESPONSE,
-                    answers: state.services.iter().flat_map(|s| s.records(1)).collect(),
-                    ..Default::default()
-                });
-                state.announced = Some(now);
-            }
-            state.cache.retain(|c| c.expires > now);
-            state.asked.retain(|(_, last, _)| now.saturating_duration_since(*last) < BROWSE_LIMIT);
-            let mut index = 0;
-            while index < state.pending.len() {
-                if state.pending[index].due <= now {
-                    due.push(state.pending.remove(index).message);
-                } else {
-                    index += 1;
-                }
-            }
-            for browse in &mut state.browsing {
-                if browse.next <= now {
-                    due.push(ptr_query(&browse.service_type));
-                    browse.next = now + browse.interval;
-                    browse.interval =
-                        (browse.interval * 2).min(if unheard { BROWSE_UNHEARD_LIMIT } else { BROWSE_LIMIT });
-                }
+            due.extend(state.services.iter().map(|s| s.announcement(1)));
+            state.announced = Some(now);
+        }
+        state.cache.retain(|c| c.expires > now);
+        state.asked.retain(|(_, last, _)| now.saturating_duration_since(*last) < BROWSE_LIMIT);
+        let mut index = 0;
+        while index < state.pending.len() {
+            if state.pending[index].due <= now {
+                due.push(state.pending.remove(index).message);
+            } else {
+                index += 1;
             }
         }
-        for message in due {
+        for browse in &mut state.browsing {
+            if browse.next <= now {
+                due.push(ptr_query(&browse.service_type));
+                browse.next = now + browse.interval;
+                browse.interval = (browse.interval * 2).min(if unheard { BROWSE_UNHEARD_LIMIT } else { BROWSE_LIMIT });
+            }
+        }
+        due
+    }
+
+    fn tick(&self) {
+        for message in self.collect_due(Instant::now()) {
             self.sockets.multicast(&message);
         }
     }
+}
+
+fn goodbye_messages(services: &[ServiceSpec]) -> Vec<Message> {
+    services.iter().map(|s| s.announcement(0)).collect()
 }
 
 fn ptr_query(service_type: &str) -> Message {
@@ -847,7 +858,7 @@ impl Mdns {
 
     /// Advertise `service` and announce it three times.
     pub fn register(&self, service: ServiceSpec) {
-        let announcement = Message { flags: FLAGS_RESPONSE, answers: service.records(1), ..Default::default() };
+        let announcement = service.announcement(1);
         let mut state = self.shared.state();
         state.services.push(service);
         let mut due = Instant::now();
@@ -873,16 +884,14 @@ impl Mdns {
         if services.is_empty() {
             return;
         }
-        let goodbye = Message {
-            flags: FLAGS_RESPONSE,
-            answers: services.iter().flat_map(|s| s.records(0)).collect(),
-            ..Default::default()
-        };
+        let goodbyes = goodbye_messages(&services);
         for round in 0..3 {
             if round > 0 {
                 thread::sleep(GOODBYE_GAP);
             }
-            self.shared.sockets.multicast(&goodbye);
+            for goodbye in &goodbyes {
+                self.shared.sockets.multicast(goodbye);
+            }
         }
     }
 
@@ -1077,5 +1086,114 @@ mod tests {
         let (size, _) = asker.recv_from(&mut buffer).expect("an answer");
         let reply = decode(&buffer[..size]).unwrap();
         assert_eq!(reply.answers[0].data, RData::Ptr("VRCT:test._oscjson._tcp.local.".into()));
+        assert_eq!(
+            meamod_discovery_records(&reply),
+            vec![("VRCT:test._oscjson._tcp.local.".into(), 4321, Ipv4Addr::LOCALHOST, 10)]
+        );
+    }
+
+    /// Models `vrc-oscquery-lib`'s `MeaModDiscovery.OnRemoteServiceInfo` (release 0.0.6, before
+    /// upstream PR #59): matches the service type in `answers`, then reads `SRV` and `A` records
+    /// only from `additionals`.
+    fn meamod_discovery_records(message: &Message) -> Vec<(String, u16, Ipv4Addr, u32)> {
+        if !message.is_response() {
+            return Vec::new();
+        }
+        let has_match = message.answers.iter().any(|r| {
+            let name = r.name.trim_end_matches('.').to_ascii_lowercase();
+            name == "_oscjson._tcp.local" || name == "_osc._udp.local"
+        });
+        if !has_match {
+            return Vec::new();
+        }
+        let ip = message.additionals.iter().find_map(|r| match r.data {
+            RData::A(addr) => Some(addr),
+            _ => None,
+        });
+        let Some(ip) = ip else { return Vec::new() };
+        message
+            .additionals
+            .iter()
+            .filter_map(|r| match &r.data {
+                RData::Srv { port, .. } => Some((r.name.clone(), *port, ip, r.ttl)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn announcements_place_srv_txt_and_a_in_additionals_for_vrchat_discovery() {
+        let oscjson = ServiceSpec {
+            service_type: "_oscjson._tcp.local.".into(),
+            instance: "ASTAROT:123._oscjson._tcp.local.".into(),
+            host: "ASTAROT:123.oscjson.local.".into(),
+            port: 54321,
+            txt: vec!["txtvers=1".into()],
+            address: Ipv4Addr::LOCALHOST,
+        };
+        let osc = ServiceSpec {
+            service_type: "_osc._udp.local.".into(),
+            instance: "ASTAROT:123._osc._udp.local.".into(),
+            host: "ASTAROT:123.osc.local.".into(),
+            port: 54322,
+            txt: vec!["txtvers=1".into()],
+            address: Ipv4Addr::LOCALHOST,
+        };
+
+        // 1. Initial announcements queued by `register`.
+        let mdns = Mdns { shared: Arc::new(shared_with(None)), threads: Mutex::new(Vec::new()) };
+        mdns.register(oscjson.clone());
+        mdns.register(osc.clone());
+        let queued: Vec<Message> =
+            mdns.shared.state().pending.iter().map(|p| decode(&encode(&p.message)).unwrap()).collect();
+        assert!(!queued.is_empty());
+        for message in &queued {
+            assert_eq!(message.answers.len(), 1);
+            assert_eq!(message.answers[0].rtype, TYPE_PTR);
+            let additional_types: Vec<u16> = message.additionals.iter().map(|r| r.rtype).collect();
+            assert_eq!(additional_types, vec![TYPE_SRV, TYPE_TXT, TYPE_A]);
+        }
+        assert!(queued.iter().any(|m| {
+            meamod_discovery_records(m) == vec![(oscjson.instance.clone(), oscjson.port, Ipv4Addr::LOCALHOST, HOST_TTL)]
+        }));
+        assert!(queued.iter().any(|m| {
+            meamod_discovery_records(m) == vec![(osc.instance.clone(), osc.port, Ipv4Addr::LOCALHOST, HOST_TTL)]
+        }));
+
+        // 2. Periodic re-announcements sent without a port 5353 socket (Windows, #442).
+        let now = Instant::now();
+        {
+            let mut state = mdns.shared.state();
+            state.pending.clear();
+            state.announced = Some(now - REANNOUNCE_EVERY);
+        }
+        let reannounced: Vec<Message> =
+            mdns.shared.collect_due(now).into_iter().map(|m| decode(&encode(&m)).unwrap()).collect();
+        assert_eq!(reannounced.len(), 2, "one message per advertised service");
+        assert_eq!(
+            meamod_discovery_records(&reannounced[0]),
+            vec![(oscjson.instance.clone(), oscjson.port, Ipv4Addr::LOCALHOST, HOST_TTL)]
+        );
+        assert_eq!(
+            meamod_discovery_records(&reannounced[1]),
+            vec![(osc.instance.clone(), osc.port, Ipv4Addr::LOCALHOST, HOST_TTL)]
+        );
+
+        // 3. Goodbyes sent on `unregister_all` (TTL 0 on SRV in additionals triggers removal).
+        let goodbyes: Vec<Message> = goodbye_messages(&[oscjson.clone(), osc.clone()])
+            .into_iter()
+            .map(|m| decode(&encode(&m)).unwrap())
+            .collect();
+        assert_eq!(goodbyes.len(), 2);
+        for message in &goodbyes {
+            assert_eq!(message.answers.len(), 1);
+            assert_eq!(message.answers[0].ttl, 0);
+            assert!(message.additionals.iter().all(|r| r.ttl == 0));
+        }
+        assert_eq!(
+            meamod_discovery_records(&goodbyes[0]),
+            vec![(oscjson.instance, oscjson.port, Ipv4Addr::LOCALHOST, 0)]
+        );
+        assert_eq!(meamod_discovery_records(&goodbyes[1]), vec![(osc.instance, osc.port, Ipv4Addr::LOCALHOST, 0)]);
     }
 }
