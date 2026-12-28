@@ -845,7 +845,7 @@ fn typed_commands_round_trip_through_core_link_and_request_slot() {
     assert_eq!(realtime.endpoint, "/get/data/realtime_asr_state");
     assert!(realtime.outcome.is_ok(), "{:?}", realtime.outcome);
 
-    // CT-20 immediate typed command answers synchronously before request_command returns.
+    // An immediate typed command answers synchronously before request_command returns.
     let stop_id = link.request_command(CoreCommand::StopVoice);
     let stop = link.take_reply(stop_id).expect("immediate typed command answers on receipt");
     assert_eq!(stop.endpoint, "/run/stop_voice");

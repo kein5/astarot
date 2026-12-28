@@ -680,6 +680,7 @@ fn typed_wait_command_waits_for_startup_and_runs_when_open() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
+// CT-20 (docs/spec/contracts.md): a typed stop command is answered while other work holds every worker.
 #[test]
 fn typed_immediate_stop_skips_busy_queue() {
     let mut routes = Routes::new();
