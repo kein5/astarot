@@ -2,6 +2,8 @@
 //! speech is, and the languages of the translation. Everything else is on the desktop.
 use astarot_core::config::{Config, TABS, keys};
 use astarot_core::controller::Core;
+use astarot_core::dispatch::{CoreCommand, CoreSwitch, OverlayLogKind};
+use astarot_core::protocol::input::{FromRequest, Int, LogWindow, OverlaySampleText, TabNoChoice};
 use astarot_i18n::keys::vr_pages::settings as words;
 use astarot_i18n::keys::config_page::vr as look_text;
 use astarot_i18n::tr;
@@ -10,7 +12,7 @@ use segal_cpui::{ItemMark, SegalTheme, SwitchOptions, paint_item_mark, scaled_sw
 use serde_json::{Value, json};
 
 use crate::caption_look::{Log, PARTS, change_of, sample_text};
-use crate::core_link::{CoreLink, endpoint};
+use crate::core_link::CoreLink;
 use crate::setting_rows::Writes;
 
 /// How loud the speech can be, as the core takes it (%).
@@ -125,16 +127,27 @@ impl Tune {
         let look = |writes: &mut Writes, log: Log, change: Value| {
             let mut request = writes.latest(log.write_id()).cloned().unwrap_or_else(|| change.clone());
             lay_over(&mut request, &change);
-            writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&request))
+            let kind = match log {
+                Log::Small => OverlayLogKind::Small,
+                Log::Large => OverlayLogKind::Large,
+            };
+            writes.send_command(
+                link,
+                log.write_id(),
+                CoreCommand::SetOverlayLogSettings {
+                    kind,
+                    settings: Option::<LogWindow>::from_request(&request),
+                },
+            )
         };
         let sent = match change {
             Change::Edit(_) => return false,
             Change::Show(log, on) => {
-                let name = match log {
-                    Log::Small => "overlay_small_log",
-                    Log::Large => "overlay_large_log",
+                let switch = match log {
+                    Log::Small => CoreSwitch::OverlaySmallLog,
+                    Log::Large => CoreSwitch::OverlayLargeLog,
                 };
-                writes.send(link, show_id(log), &format!("/set/{}/{name}", if on { "enable" } else { "disable" }), None) && on
+                writes.send_command(link, show_id(log), CoreCommand::SetSwitch { switch, enabled: on }) && on
             }
             Change::Step(log, step) => {
                 let look_now = look_of(link.backend().core().config(), log, writes);
@@ -144,17 +157,22 @@ impl Tune {
             Change::Attach(log, tracker) => look(writes, log, placed(change_of("tracker", json!(tracker)))),
             Change::ResetPlace(log) => look(writes, log, placed(change_of("tracker", Value::Null))),
             Change::Volume(volume) => {
-                writes.send(link, VOLUME, &endpoint::set_data("tts_output_volume"), Some(&json!(volume)));
+                writes.send_command(link, VOLUME, CoreCommand::SetTtsOutputVolume(Int(Some(volume))));
                 return false;
             }
             Change::Preset(tab) => {
-                writes.send(link, PRESET, &endpoint::set_data("selected_tab_no"), Some(&json!(tab)));
+                writes.send_command(
+                    link,
+                    PRESET,
+                    CoreCommand::SetSelectedTabNo(Option::<TabNoChoice>::from_request(&json!(tab))),
+                );
                 return false;
             }
         };
         if sent {
             // Its answer echoes the text, and nobody waits for it.
-            link.send(&endpoint::run("send_text_overlay"), Some(&json!(sample_text(0))));
+            let sample = sample_text(0);
+            link.send_command(CoreCommand::SendTextOverlay(OverlaySampleText::from_request(&json!(sample))));
         }
         sent
     }

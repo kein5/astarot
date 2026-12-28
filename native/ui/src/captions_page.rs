@@ -39,7 +39,6 @@ use crate::settings_frame::{Environment, PageUi, sections};
 /// How long after SteamVR did not answer it is asked again, while the page is shown.
 pub const STEAMVR_RETRY: Duration = Duration::from_secs(3);
 /// The line the core sends when what SteamVR holds changed, or SteamVR came or went.
-const STEAMVR_LINE: &str = "/run/steamvr_auto_launch";
 
 /// Whether SteamVR starts the app, as SteamVR holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +194,7 @@ impl CaptionsPage {
         // What the core said by itself since (SteamVR came or went, or its setting changed) is
         // a sign to read again, and not the value: a line and an answer carry nothing that
         // says which of them is newer.
-        if let Some(said) = link.latest_push(STEAMVR_LINE).filter(|said| said.seq > self.steamvr_seq) {
+        if let Some(said) = link.latest_event(crate::core_link::LatestPush::SteamVrAutoLaunch).filter(|said| said.seq > self.steamvr_seq) {
             self.steamvr_seq = said.seq;
             self.read_due = true;
         }

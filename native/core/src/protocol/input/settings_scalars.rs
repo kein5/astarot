@@ -11,7 +11,7 @@ use serde_json::{Number, Value, json};
 /// `/set/data/path_logs`: `null` resets to the default log folder; a string names a custom folder
 /// (filesystem checks still run in the handler).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LogDirectoryInput {
+pub enum LogDirectoryInput {
     Default,
     Custom(String),
 }

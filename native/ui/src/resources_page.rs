@@ -31,9 +31,11 @@ use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Style, Theme, Ui};
 use segal_cpui::setting_surface::setting_group;
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout, text_link, tint_over};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::feature_switches::{Block, Feature};
 use crate::io_flow::format_bytes;
 use crate::setting_rows::{SliderRow, Sliders, SwitchRow, Writes, slider_row, switch_row};
@@ -332,7 +334,7 @@ impl ResourcesPage {
                 }
             }
             self.usage_read
-                .send(link, &endpoint::get_data("resource_usage"), None);
+                .send_command(link, astarot_core::dispatch::CoreCommand::GetResourceUsage);
         }
         if self.assessment.is_some() {
             return Some(Duration::from_millis(100));
@@ -586,11 +588,12 @@ impl ResourcesPage {
         if let (Some(gib), Some(link)) = (chosen, link)
             && gib != snap.deduction_gib
         {
-            self.writes.send(
+            self.writes.send_command(
                 link,
                 rows::BUDGET_DEDUCTION,
-                &endpoint::set_data("resource_budget_deduction_gib"),
-                Some(&json!(gib)),
+                astarot_core::dispatch::CoreCommand::SetResourceBudgetDeductionGib(
+                    astarot_core::protocol::input::Int(Some(gib)),
+                ),
             );
             ui.request_repaint();
         }

@@ -195,7 +195,7 @@ impl VrchatPage {
         // What the core last said of the reception, also before it is ready: it says it while it
         // starts. The link keeps the newest of these lines however many others came since, so a
         // page that was not shown meanwhile reads what holds now.
-        if let Some(said) = link.latest_push(OSC_QUERY_LINE) {
+        if let Some(said) = link.latest_event(crate::core_link::LatestPush::OscQuery) {
             self.reception.take(&said);
         }
         if !ready {

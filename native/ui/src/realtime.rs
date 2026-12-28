@@ -1744,10 +1744,6 @@ impl RealtimeController {
         }
     }
 
-    pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
-        self.link.send(endpoint, data);
-    }
-
     pub fn send_command(&self, command: CoreCommand) {
         self.link.send_command(command);
     }

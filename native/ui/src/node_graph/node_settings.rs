@@ -39,7 +39,7 @@ use super::edit_session::UNSAVED_ID;
 use super::card_frame::{CardField, CardSettingsLayout, card_setting_row, card_settings_foot, card_stepper, card_value_row};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::engine_voices::{self, TermsButton, VoiceCheck};
 use crate::device_page::{self, DeviceList, Source, device_choices, device_options};
 use crate::language_settings::engine_label;
@@ -402,10 +402,10 @@ struct DeviceRead {
 }
 
 impl DeviceRead {
-    fn poll(&mut self, link: &CoreLink, name: &str, read: impl Fn(&Value) -> Vec<(String, String)>) {
+    fn poll(&mut self, link: &CoreLink, command: astarot_core::dispatch::CoreCommand, read: impl Fn(&Value) -> Vec<(String, String)>) {
         if self.wanted && !self.asked {
             self.asked = true;
-            self.slot.send(link, &endpoint::get_data(name), None);
+            self.slot.send_command(link, command);
         }
         if let Some(reply) = self.slot.poll(link) {
             self.failed = reply.outcome.is_err();
@@ -667,10 +667,20 @@ impl NodeSettings {
         }
         self.voices.poll(link);
         let [mic, speaker, outputs] = &mut self.lists;
-        mic.poll(link, "selectable_mic_device_options", device_options);
-        speaker.poll(link, "selectable_speaker_device_options", device_options);
-        outputs.poll(link, "voice_output_devices", tts_page::output_list);
-        self.apps.poll(link, "selectable_speaker_app_options", speaker_app_options);
+        mic.poll(link, astarot_core::dispatch::CoreCommand::GetSelectableMicDeviceOptions, device_options);
+        speaker.poll(link, astarot_core::dispatch::CoreCommand::GetSelectableSpeakerDeviceOptions, device_options);
+        outputs.poll(
+            link,
+            astarot_core::dispatch::CoreCommand::GetVoiceOutputDevices(
+                astarot_core::protocol::input::VoiceOutputDevicesQuery { talk_ai: false },
+            ),
+            tts_page::output_list,
+        );
+        self.apps.poll(
+            link,
+            astarot_core::dispatch::CoreCommand::GetSelectableSpeakerAppOptions,
+            speaker_app_options,
+        );
         // The core says the lists again by itself when a device comes or goes.
         for push in link.pushes_since(self.push_seq) {
             self.push_seq = push.seq;

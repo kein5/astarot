@@ -27,7 +27,7 @@ use serde_json::Value;
 
 use astarot_core::dispatch::{CoreCommand, CoreSwitch, CredentialProvider, RemoteSecretTarget, SecretKeyInput};
 use astarot_core::protocol::input::{FromRequest, KeyAndUrl, KeyAndUrlError, SpeechRemoteAuthKey, SpeechRemoteAuthKeyError};
-use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreError, CoreLink, RequestSlot};
 use crate::settings_frame::PageUi;
 
 /// Why the core refused a change, in words: the notice of its reason or code where it has one
@@ -82,24 +82,18 @@ impl Destination {
     }
 }
 
-enum QueuedWrite {
-    Wire { endpoint: String, data: Option<Value> },
-    Command { command: CoreCommand, draft: Option<Value> },
+struct QueuedWrite {
+    command: CoreCommand,
+    draft: Option<Value>,
 }
 
 impl QueuedWrite {
     fn endpoint(&self) -> &str {
-        match self {
-            Self::Wire { endpoint, .. } => endpoint,
-            Self::Command { command, .. } => command.endpoint(),
-        }
+        self.command.endpoint()
     }
 
     fn draft(&self) -> Option<&Value> {
-        match self {
-            Self::Wire { data, .. } => data.as_ref(),
-            Self::Command { draft, .. } => draft.as_ref(),
-        }
+        self.draft.as_ref()
     }
 }
 
@@ -188,18 +182,9 @@ impl Writes {
                 if let Some(queued) = request.next.take()
                     && link.is_ready()
                 {
-                    match queued {
-                        QueuedWrite::Wire { endpoint, data } => {
-                            *request = Pending::new(&endpoint);
-                            request.slot.send(link, &endpoint, data.as_ref());
-                            request.draft = data;
-                        }
-                        QueuedWrite::Command { command, draft } => {
-                            *request = Pending::new(command.endpoint());
-                            request.slot.send_command(link, command);
-                            request.draft = draft;
-                        }
-                    }
+                    *request = Pending::new(queued.command.endpoint());
+                    request.slot.send_command(link, queued.command);
+                    request.draft = queued.draft;
                     return true;
                 }
                 if let Err(error) = &reply.outcome {
@@ -229,27 +214,16 @@ impl Writes {
                 return false;
             }
             if let Some(request) = self.pending.get_mut(id) {
-                if let CoreCommand::SetVoiceSettings(Some(ref mut patch)) = command {
-                    match &request.next {
-                        Some(QueuedWrite::Command {
-                            command: CoreCommand::SetVoiceSettings(Some(previous)),
-                            ..
-                        }) => patch.fill_missing_from(previous),
-                        Some(QueuedWrite::Wire {
-                            endpoint,
-                            data: Some(previous),
-                        }) if endpoint == "/set/data/voice_settings" => {
-                            if let Some(previous) =
-                                astarot_core::protocol::input::VoiceSettingsChange::from_value(previous)
-                            {
-                                patch.fill_missing_from(&previous);
-                            }
-                        }
-                        _ => {}
-                    }
+                if let CoreCommand::SetVoiceSettings(Some(ref mut patch)) = command
+                    && let Some(QueuedWrite {
+                        command: CoreCommand::SetVoiceSettings(Some(previous)),
+                        ..
+                    }) = &request.next
+                {
+                    patch.fill_missing_from(previous);
                 }
                 let draft = command_draft(&command);
-                request.next = Some(QueuedWrite::Command { command, draft });
+                request.next = Some(QueuedWrite { command, draft });
             }
             return true;
         }
@@ -259,46 +233,6 @@ impl Writes {
         let draft = command_draft(&command);
         request.slot.send_command(link, command);
         request.draft = draft;
-        self.pending.insert(id, request);
-        true
-    }
-
-    /// Never replay an action or a credential. Ordinary edits are serialized per row.
-    pub fn send(&mut self, link: &CoreLink, id: &'static str, endpoint: &str, data: Option<&Value>) -> bool {
-        if !link.is_ready() {
-            self.refusals.insert(id, feedback::SAVE_FAILED.to_string());
-            return false;
-        }
-        if self.is_pending(id) {
-            if !endpoint.starts_with("/set/") || endpoint.contains("auth_key") { return false; }
-            if let Some(request) = self.pending.get_mut(id) {
-                let mut next = data.cloned();
-                if endpoint == "/set/data/voice_settings"
-                    && let Some(Value::Object(patch)) = &mut next
-                {
-                    let previous = match &request.next {
-                        Some(QueuedWrite::Wire { data: Some(Value::Object(prev)), .. }) => Some(prev.clone()),
-                        Some(QueuedWrite::Command { draft: Some(Value::Object(prev)), .. }) => Some(prev.clone()),
-                        _ => None,
-                    };
-                    if let Some(previous) = previous {
-                        for (key, value) in previous { patch.entry(key).or_insert(value); }
-                    }
-                }
-                request.next = Some(QueuedWrite::Wire { endpoint: endpoint.to_owned(), data: next });
-            }
-            return true;
-        }
-        self.clear_refusal(id);
-        self.take_ended(id);
-        let mut request = Pending::new(endpoint);
-        request.slot.send(link, endpoint, data);
-        if matches!(
-            endpoint,
-            "/set/data/direct_voice_settings" | "/set/data/voice_settings" | "/set/data/overlay_small_log_settings" | "/set/data/overlay_large_log_settings"
-        ) {
-            request.draft = data.cloned();
-        }
         self.pending.insert(id, request);
         true
     }
@@ -512,7 +446,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
         if let Some(switch) = CoreSwitch::from_name(row.name) {
             writes.send_command(link, row.id, CoreCommand::SetSwitch { switch, enabled: !current });
         } else {
-            writes.send(link, row.id, &endpoint::set_enabled(row.name, !current), None);
+            debug_assert!(false, "unregistered CoreSwitch: {}", row.name);
         }
         ui.request_repaint();
     }
@@ -1293,14 +1227,6 @@ pub fn key_placeholder(has_key: bool, asked: Option<Key>) -> String {
     asked.unwrap_or(if has_key { placeholder_text::API_KEY_REPLACE } else { placeholder_text::API_KEY }).to_string()
 }
 
-/// Where a typed key is sent, and with what: alone, or with the address it belongs to.
-pub fn key_write(name: &str, pair_url: Option<&str>, typed: &str) -> (String, Value) {
-    match pair_url {
-        Some(url) => (endpoint::set_data(&format!("{name}_and_url")), serde_json::json!({ "url": url, "auth_key": typed })),
-        None => (endpoint::set_data(name), serde_json::json!(typed)),
-    }
-}
-
 /// Draws a row with an API key: whether one is saved, a field that hides what is typed, and the
 /// way to delete the saved key. What is typed is sent only on Enter; an empty field keeps the saved key. Answers what was done ([`KeyAction`]).
 #[allow(clippy::too_many_arguments)]
@@ -1363,8 +1289,8 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
             };
             writes.send_command(link, row.id, command)
         } else {
-            let (endpoint, data) = key_write(row.name, row.pair_url, &typed);
-            writes.send(link, row.id, &endpoint, Some(&data))
+            debug_assert!(false, "unregistered CredentialProvider: {}", row.name);
+            false
         };
         if sent {
             texts.sent(row.id);
@@ -1379,7 +1305,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         if let Some(provider) = CredentialProvider::from_auth_key_endpoint(row.name) {
             writes.send_command(link, row.id, CoreCommand::DeleteCredential(provider));
         } else {
-            writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+            debug_assert!(false, "unregistered CredentialProvider: {}", row.name);
         }
         ui.request_repaint();
     }
@@ -1463,7 +1389,7 @@ impl RemoteSecret {
         if let Some(target) = RemoteSecretTarget::from_endpoint_name(name) {
             self.slot.send_command(link, CoreCommand::GetRemoteSecretStatus(target));
         } else {
-            self.slot.send(link, &endpoint::get_data(name), None);
+            debug_assert!(false, "unregistered RemoteSecretTarget: {name}");
         }
     }
 
@@ -1575,7 +1501,8 @@ pub fn remote_secret_row(
             let request = Result::<SpeechRemoteAuthKey, SpeechRemoteAuthKeyError>::from_request(&payload);
             writes.send_command(link, row.id, CoreCommand::SetRemoteSecret { target, request })
         } else {
-            writes.send(link, row.id, &endpoint::set_data(row.name), Some(&payload))
+            debug_assert!(false, "unregistered RemoteSecretTarget: {}", row.name);
+            false
         };
         if sent {
             texts.sent(row.id);
@@ -1588,7 +1515,7 @@ pub fn remote_secret_row(
         if let Some(target) = RemoteSecretTarget::from_endpoint_name(row.name) {
             writes.send_command(link, row.id, CoreCommand::DeleteRemoteSecret(target));
         } else {
-            writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+            debug_assert!(false, "unregistered RemoteSecretTarget: {}", row.name);
         }
         ui.request_repaint();
     }
@@ -1677,9 +1604,15 @@ mod tests {
     fn a_save_expires_once_at_five_seconds_and_keeps_the_latest_switch_position() {
         let mut save = Pending::new("/set/enable/example");
         assert_eq!(save.switch(), Some(true));
-        save.next = Some(QueuedWrite::Wire { endpoint: "/set/disable/example".into(), data: None });
+        save.next = Some(QueuedWrite {
+            command: CoreCommand::SetSwitch {
+                switch: astarot_core::dispatch::CoreSwitch::OverlayDesktop,
+                enabled: false,
+            },
+            draft: None,
+        });
         assert_eq!(save.switch(), Some(false));
-        save.next = Some(QueuedWrite::Command {
+        save.next = Some(QueuedWrite {
             command: CoreCommand::SetSwitch {
                 switch: astarot_core::dispatch::CoreSwitch::OverlayDesktop,
                 enabled: true,

@@ -15,7 +15,7 @@ use std::fmt;
 
 /// A request targeting an open Talk AI or proxy session (`{"session_id": u64}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkSessionId(pub Option<u64>);
+pub struct TalkSessionId(pub Option<u64>);
 
 impl FromRequest for TalkSessionId {
     fn from_request(data: &Value) -> Self {
@@ -25,7 +25,7 @@ impl FromRequest for TalkSessionId {
 
 /// Per-start Codex confirmation payload carried inside `consent.codex` (ADR-043, Decisions 2 & 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkCodexStartConsent {
+pub struct TalkCodexStartConsent {
     pub working_dir: String,
     pub permission: String,
 }
@@ -33,7 +33,7 @@ pub(crate) struct TalkCodexStartConsent {
 /// `/set/enable/talk_ai`: provider, destination, explicit audio consent, optional answer-routing
 /// consent, optional Codex working-folder/permission consent, and indicator visibility.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TalkAiStartRequest {
+pub struct TalkAiStartRequest {
     pub provider: Value,
     pub destination: Value,
     pub consent_audio: bool,
@@ -70,7 +70,7 @@ impl FromRequest for TalkAiStartRequest {
 
 /// The output device chosen on `/set/enable/talk_ai_audio`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TalkAudioOutput {
+pub enum TalkAudioOutput {
     Default,
     Device(String),
     Invalid,
@@ -78,7 +78,7 @@ pub(crate) enum TalkAudioOutput {
 
 /// `/set/enable/talk_ai_audio`: session id, indicator visibility, and optional output selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiAudioStartRequest {
+pub struct TalkAiAudioStartRequest {
     pub session_id: Option<u64>,
     pub indicator_visible: bool,
     pub has_output_fields: bool,
@@ -107,7 +107,7 @@ impl FromRequest for TalkAiAudioStartRequest {
 
 /// Optional review grant on `/set/enable/talk_ai_screen`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TalkScreenReviewGrant {
+pub struct TalkScreenReviewGrant {
     pub model: Value,
     pub node: Value,
     pub protocol: Value,
@@ -118,7 +118,7 @@ pub(crate) struct TalkScreenReviewGrant {
 /// `/set/enable/talk_ai_screen`: session id, screen consent, destination, indicator visibility,
 /// screen source (`window`, `vr`, or `monitor`), and optional review grant.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TalkAiScreenStartRequest {
+pub struct TalkAiScreenStartRequest {
     pub session_id: Option<u64>,
     pub consent_screen: bool,
     pub destination: Value,
@@ -156,7 +156,7 @@ impl FromRequest for TalkAiScreenStartRequest {
 /// `/set/enable/talk_ai_proxy`: backend, destination, proxy consent, virtual mic acknowledgement,
 /// and indicator visibility.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TalkAiProxyStartRequest {
+pub struct TalkAiProxyStartRequest {
     pub backend: Value,
     pub destination: Value,
     pub consent_proxy: bool,
@@ -178,7 +178,7 @@ impl FromRequest for TalkAiProxyStartRequest {
 
 /// `/set/data/talk_ai_provider`: one of the supported Talk AI providers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiProviderInput(pub &'static str);
+pub struct TalkAiProviderInput(pub &'static str);
 
 impl FromRequest for Option<TalkAiProviderInput> {
     fn from_request(data: &Value) -> Self {
@@ -326,7 +326,7 @@ impl FromRequest for Option<TalkAiCodexUserInputRequest> {
 
 /// `/set/data/talk_ai_gemini_model` and `/set/data/talk_ai_chatgpt_plan_model`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiModelInput(pub String);
+pub struct TalkAiModelInput(pub String);
 
 impl FromRequest for Option<TalkAiModelInput> {
     fn from_request(data: &Value) -> Self {
@@ -338,7 +338,7 @@ impl FromRequest for Option<TalkAiModelInput> {
 
 /// `/set/data/talk_ai_voice`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiVoiceInput(pub String);
+pub struct TalkAiVoiceInput(pub String);
 
 impl FromRequest for Option<TalkAiVoiceInput> {
     fn from_request(data: &Value) -> Self {
@@ -350,7 +350,7 @@ impl FromRequest for Option<TalkAiVoiceInput> {
 
 /// `/set/data/talk_ai_instructions`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiInstructionsInput(pub String);
+pub struct TalkAiInstructionsInput(pub String);
 
 impl FromRequest for Option<TalkAiInstructionsInput> {
     fn from_request(data: &Value) -> Self {
@@ -362,7 +362,7 @@ impl FromRequest for Option<TalkAiInstructionsInput> {
 
 /// `/set/data/talk_ai_local_url`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiLocalUrlInput(pub String);
+pub struct TalkAiLocalUrlInput(pub String);
 
 impl FromRequest for Option<TalkAiLocalUrlInput> {
     fn from_request(data: &Value) -> Self {
@@ -376,7 +376,7 @@ impl FromRequest for Option<TalkAiLocalUrlInput> {
 /// key; a trimmed non-empty printable ASCII string up to 4096 bytes sets it. Never prints the
 /// secret in `Debug`.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum TalkAiKeyInput {
+pub enum TalkAiKeyInput {
     Clear,
     Set(String),
 }
@@ -403,7 +403,7 @@ impl FromRequest for Option<TalkAiKeyInput> {
 
 /// `/set/data/talk_ai_avatar_model`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiAvatarModelInput(pub String);
+pub struct TalkAiAvatarModelInput(pub String);
 
 impl FromRequest for Option<TalkAiAvatarModelInput> {
     fn from_request(data: &Value) -> Self {
@@ -415,7 +415,7 @@ impl FromRequest for Option<TalkAiAvatarModelInput> {
 
 /// `/set/data/talk_ai_avatar_corner`: `"bottom_right"` or `"bottom_left"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiAvatarCornerInput(pub &'static str);
+pub struct TalkAiAvatarCornerInput(pub &'static str);
 
 impl FromRequest for Option<TalkAiAvatarCornerInput> {
     fn from_request(data: &Value) -> Self {
@@ -429,7 +429,7 @@ impl FromRequest for Option<TalkAiAvatarCornerInput> {
 
 /// `/set/data/talk_ai_avatar_size`: strict integer in `20..=80`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiAvatarSizeInput(pub i64);
+pub struct TalkAiAvatarSizeInput(pub i64);
 
 impl FromRequest for Option<TalkAiAvatarSizeInput> {
     fn from_request(data: &Value) -> Self {
@@ -439,7 +439,7 @@ impl FromRequest for Option<TalkAiAvatarSizeInput> {
 
 /// Input source for `/set/data/talk_ai_turn`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TalkAiTurnSource {
+pub enum TalkAiTurnSource {
     /// Typed text or explicit UI send (default when `"source"` is omitted).
     Text,
     /// Push-to-talk voice utterance (enforces voice safety rules on approvals and secrets).
@@ -449,7 +449,7 @@ pub(crate) enum TalkAiTurnSource {
 /// `/set/data/talk_ai_turn`: trimmed non-empty turn text (up to [`MAX_TURN_CHARS`], newlines
 /// allowed, other control characters refused), optional `session_id`, and optional `source`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiTurnRequest {
+pub struct TalkAiTurnRequest {
     pub session_id: Option<u64>,
     pub text: String,
     pub source: TalkAiTurnSource,
@@ -480,7 +480,7 @@ impl FromRequest for Option<TalkAiTurnRequest> {
 
 /// `/set/data/talk_ai_proxy_instructions`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiProxyInstructionsInput(pub String);
+pub struct TalkAiProxyInstructionsInput(pub String);
 
 impl FromRequest for Option<TalkAiProxyInstructionsInput> {
     fn from_request(data: &Value) -> Self {
@@ -492,7 +492,7 @@ impl FromRequest for Option<TalkAiProxyInstructionsInput> {
 
 /// `/set/data/talk_ai_proxy_backend`: `"openai"` or `"local"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiProxyBackendInput(pub &'static str);
+pub struct TalkAiProxyBackendInput(pub &'static str);
 
 impl FromRequest for Option<TalkAiProxyBackendInput> {
     fn from_request(data: &Value) -> Self {
@@ -506,7 +506,7 @@ impl FromRequest for Option<TalkAiProxyBackendInput> {
 
 /// `/set/data/talk_ai_proxy_model`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiProxyModelInput(pub String);
+pub struct TalkAiProxyModelInput(pub String);
 
 impl FromRequest for Option<TalkAiProxyModelInput> {
     fn from_request(data: &Value) -> Self {
@@ -518,7 +518,7 @@ impl FromRequest for Option<TalkAiProxyModelInput> {
 
 /// `/set/data/talk_ai_proxy_local_url`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiProxyLocalUrlInput(pub String);
+pub struct TalkAiProxyLocalUrlInput(pub String);
 
 impl FromRequest for Option<TalkAiProxyLocalUrlInput> {
     fn from_request(data: &Value) -> Self {
@@ -530,7 +530,7 @@ impl FromRequest for Option<TalkAiProxyLocalUrlInput> {
 
 /// `/set/data/talk_ai_proxy_notice_ack`: strict integer matching [`PROXY_NOTICE_VERSION`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiProxyNoticeAckInput(pub i64);
+pub struct TalkAiProxyNoticeAckInput(pub i64);
 
 impl FromRequest for Option<TalkAiProxyNoticeAckInput> {
     fn from_request(data: &Value) -> Self {
@@ -542,7 +542,7 @@ impl FromRequest for Option<TalkAiProxyNoticeAckInput> {
 
 /// `/set/data/talk_ai_screen_interval_ms`: strict integer in `250..=10_000`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiScreenIntervalMsInput(pub i64);
+pub struct TalkAiScreenIntervalMsInput(pub i64);
 
 impl FromRequest for Option<TalkAiScreenIntervalMsInput> {
     fn from_request(data: &Value) -> Self {
@@ -554,7 +554,7 @@ impl FromRequest for Option<TalkAiScreenIntervalMsInput> {
 
 /// `/set/data/talk_ai_screen_long_edge`: strict integer in `256..=2048`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiScreenLongEdgeInput(pub i64);
+pub struct TalkAiScreenLongEdgeInput(pub i64);
 
 impl FromRequest for Option<TalkAiScreenLongEdgeInput> {
     fn from_request(data: &Value) -> Self {
@@ -566,7 +566,7 @@ impl FromRequest for Option<TalkAiScreenLongEdgeInput> {
 
 /// `/set/data/talk_ai_screen_detail`: `"auto"`, `"low"`, or `"high"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiScreenDetailInput(pub &'static str);
+pub struct TalkAiScreenDetailInput(pub &'static str);
 
 impl FromRequest for Option<TalkAiScreenDetailInput> {
     fn from_request(data: &Value) -> Self {
