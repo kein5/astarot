@@ -245,6 +245,12 @@ impl Core {
             Err(code) => refused(409, code),
         }
     }
+    pub(crate) fn stop_saved_phrases_recording(&self) -> Reply {
+        match self.voice() {
+            Some(voice) => ok(voice.stop_saved_phrase_recording()),
+            None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
+        }
+    }
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
@@ -257,10 +263,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
     });
     // Answered as it arrives: it only stops.
-    b.with("/run/stop_saved_phrases_recording", OPEN, |core, _| match core.voice() {
-        Some(voice) => ok(voice.stop_saved_phrase_recording()),
-        None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
-    });
+    b.with("/run/stop_saved_phrases_recording", OPEN, |core, _| core.stop_saved_phrases_recording());
 }
 
 #[cfg(test)]

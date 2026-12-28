@@ -184,6 +184,10 @@ pub struct UiLine {
     /// The request's origin, repeated (`settings`); `None` for the main window's and
     /// for a notification.
     pub origin: Option<String>,
+    /// The request id repeated by the answer, when the request carried one.
+    pub request_id: Option<String>,
+    /// The structured answer or notification payload.
+    pub result: Value,
 }
 
 const DEFAULT_LANGUAGE: &str = "en";
@@ -330,13 +334,23 @@ impl Feed {
 
     /// One line the core sends: to `sink`, then, numbered, to the observer. One at a time, so the
     /// lines reach the sink in the order of their generations.
-    pub(crate) fn send(&self, text: String, status: u16, endpoint: Option<&str>, origin: Option<&Value>, sink: &(dyn Fn(String) + Send + Sync)) {
+    pub(crate) fn send(
+        &self,
+        text: String,
+        status: u16,
+        endpoint: Option<&str>,
+        to: &crate::protocol::ReplyTo,
+        result: &Value,
+        sink: &(dyn Fn(String) + Send + Sync),
+    ) {
         let mut state = self.lock();
         let line = self.observer.is_some().then(|| UiLine {
             text: text.clone(),
             status,
             endpoint: endpoint.map(str::to_owned),
-            origin: origin.and_then(Value::as_str).map(str::to_owned),
+            origin: to.origin.as_ref().and_then(Value::as_str).map(str::to_owned),
+            request_id: to.request_id.clone(),
+            result: result.clone(),
         });
         sink(text);
         self.advance(&mut state, line);

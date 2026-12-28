@@ -724,6 +724,18 @@ pub struct TranscriptionOn {
     pub mute_sync_losses: Option<u64>,
 }
 
+impl TranscriptionOn {
+    /// A plain ON request (not a Settings resume, not yet stamped by the queue).
+    pub const fn plain() -> Self {
+        Self { settings_resume: false, generation: RealtimeGeneration::Unstamped, mute_sync_losses: None }
+    }
+
+    /// A Settings resume ON request (not yet stamped by the queue).
+    pub const fn settings_resume() -> Self {
+        Self { settings_resume: true, generation: RealtimeGeneration::Unstamped, mute_sync_losses: None }
+    }
+}
+
 impl FromRequest for TranscriptionOn {
     fn from_request(data: &Value) -> Self {
         TranscriptionOn {

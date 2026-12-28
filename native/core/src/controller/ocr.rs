@@ -555,6 +555,38 @@ fn store_region<T: 'static>(core: &Core, key: Setting<T>, region: Option<Capture
     }
 }
 
+impl Core {
+    /// `setEnableOcrCapture`: the switch is on only once the models are loaded and the worker
+    /// runs; a refusal was told on `/run/enable_ocr_capture`.
+    pub(crate) fn enable_ocr_capture(self: &Arc<Self>) -> Reply {
+        let enabled = {
+            let _control = self.ocr.control.lock().unwrap();
+            if self.ocr.shutting_down() {
+                return ok(false);
+            }
+            self.config().read_json(keys::ENABLE_OCR_CAPTURE)
+        };
+        if enabled == json!(false) {
+            // Safe mode counts it as on while its models load (#1971).
+            let _start = self.budget_start(super::readiness::Feature::Ocr);
+            let started = self.start_ocr_capture();
+            let _control = self.ocr.control.lock().unwrap();
+            let _ = self.config().write_json(keys::ENABLE_OCR_CAPTURE, json!(started && !self.ocr.shutting_down()));
+        }
+        ok(self.config().read_json(keys::ENABLE_OCR_CAPTURE))
+    }
+
+    /// `setDisableOcrCapture`: messages still on their way are revoked, then the worker stops.
+    pub(crate) fn disable_ocr_capture(&self) -> Reply {
+        self.ocr.generation.fetch_add(1, Ordering::SeqCst);
+        if self.config().read(keys::ENABLE_OCR_CAPTURE) {
+            let _ = self.config().write(keys::ENABLE_OCR_CAPTURE, false);
+            self.ocr.stop();
+        }
+        ok(self.config().read_json(keys::ENABLE_OCR_CAPTURE))
+    }
+}
+
 pub(crate) fn add(b: &mut Builder<'_>) {
     let core = b.core;
     b.command(
@@ -603,32 +635,9 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     // `setEnableOcrCapture`: the switch is on only once the models are loaded and the worker
     // runs; a refusal was told on `/run/enable_ocr_capture`.
-    b.with("/set/enable/ocr_capture", WAIT, |core, _| {
-        let enabled = {
-            let _control = core.ocr.control.lock().unwrap();
-            if core.ocr.shutting_down() {
-                return ok(false);
-            }
-            core.config().read_json(keys::ENABLE_OCR_CAPTURE)
-        };
-        if enabled == json!(false) {
-            // Safe mode counts it as on while its models load (#1971).
-            let _start = core.budget_start(super::readiness::Feature::Ocr);
-            let started = core.start_ocr_capture();
-            let _control = core.ocr.control.lock().unwrap();
-            let _ = core.config().write_json(keys::ENABLE_OCR_CAPTURE, json!(started && !core.ocr.shutting_down()));
-        }
-        ok(core.config().read_json(keys::ENABLE_OCR_CAPTURE))
-    });
+    b.with("/set/enable/ocr_capture", WAIT, |core, _| core.enable_ocr_capture());
     // `setDisableOcrCapture`: messages still on their way are revoked, then the worker stops.
-    b.with("/set/disable/ocr_capture", WAIT, |core, _| {
-        core.ocr.generation.fetch_add(1, Ordering::SeqCst);
-        if core.config().read(keys::ENABLE_OCR_CAPTURE) {
-            let _ = core.config().write(keys::ENABLE_OCR_CAPTURE, false);
-            core.ocr.stop();
-        }
-        ok(core.config().read_json(keys::ENABLE_OCR_CAPTURE))
-    });
+    b.with("/set/disable/ocr_capture", WAIT, |core, _| core.disable_ocr_capture());
     // `setOcrSourceLanguage`
     b.command("/set/data/ocr_source_language", OPEN, |core, Text(language)| {
         let previous = core.config().read_json(keys::OCR_SOURCE_LANGUAGE);
