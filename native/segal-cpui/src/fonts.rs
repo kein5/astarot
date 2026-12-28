@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use cpui::{FontSet, FontSpec};
 
 /// Default Japanese UI font stack on Windows.
-pub const DEFAULT_WINDOWS_UI_FONTS: &[&str] = &[
+const DEFAULT_WINDOWS_UI_FONTS: &[&str] = &[
     "Yu Gothic UI",
     "BIZ UDGothic",
     "Meiryo",
@@ -25,7 +25,7 @@ pub const DEFAULT_WINDOWS_UI_FONTS: &[&str] = &[
 ];
 
 /// Default Japanese UI font stack on Linux.
-pub const DEFAULT_LINUX_UI_FONTS: &[&str] = &[
+const DEFAULT_LINUX_UI_FONTS: &[&str] = &[
     "Noto Sans CJK JP",
     "IBM Plex Sans JP",
     "IPAexGothic",
@@ -33,11 +33,11 @@ pub const DEFAULT_LINUX_UI_FONTS: &[&str] = &[
 ];
 
 /// Default Japanese UI font stack on macOS.
-pub const DEFAULT_MACOS_UI_FONTS: &[&str] = &["Hiragino Sans", "YuGothic"];
+const DEFAULT_MACOS_UI_FONTS: &[&str] = &["Hiragino Sans", "YuGothic"];
 
 /// Monospace stack of 0.8.x (`src-ui/views/app/_index_css/variables.css` in v0.8.0), with `Consolas`
 /// first so Windows resolves `consola.ttf` directly without scanning the Fonts directory.
-pub const DEFAULT_MONO_FONTS: &[&str] = &[
+const DEFAULT_MONO_FONTS: &[&str] = &[
     "Consolas",
     "Cascadia Mono",
     "DejaVu Sans Mono",

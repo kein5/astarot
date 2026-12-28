@@ -1,11 +1,11 @@
-//! Segal's look for widgets CPUI already has: tabs, the navigation sidebar, the combobox, the
+//! Segal's look for widgets CPUI already has: tabs, the navigation sidebar, the
 //! dialogs, the toasts and the progress bar.
 //!
 //! CPUI draws each of them from its theme alone. A function here declares CPUI's widget inside
 //! [`Ui::with_theme`], with the few tokens that widget reads set to Segal's colors and sizes, so
 //! nothing around the widget changes. Keyboard handling, focus and the accessibility roles stay
-//! CPUI's; what CPUI leaves out is added here: the role and name of a tab's page, of the sidebar
-//! and of its groups, and a progress bar for work of unknown length.
+//! CPUI's; what CPUI leaves out is added here: the role and name of the sidebar
+//! and of groups, and a progress bar for work of unknown length.
 //!
 //! Toasts are the exception. CPUI declares them after the app's interface, outside any scoped
 //! theme, so they are drawn with [`SegalTheme::to_cpui_theme`] as it is; [`toast`] sets their
@@ -21,23 +21,16 @@ use std::hash::Hash;
 
 use cpui::accesskit::Role;
 use cpui::{
-    Color, Edges, FontWeight, IconName, Rect, Response, Sizing, Style, Theme, Toast, ToastPosition, Ui, Widget,
+    Color, Edges, IconName, Rect, Response, Sizing, Style, Theme, Toast, ToastPosition, Ui, Widget,
 };
 
 use crate::components::ReadoutTone;
 use crate::tokens::SegalTheme;
 
-/// Width of the settings' navigation rail in logical px at 100% UI scaling (`DESIGN.md` "Layout").
-pub const SIDEBAR_WIDTH_BASE: f32 = 208.0;
-
 /// How far CPUI keeps the tabs inside their bar, in logical px.
 const TAB_INSET: f32 = 3.0;
 /// Width of the focus ring CPUI draws outside a widget, in logical px.
 const FOCUS_RING: f32 = 3.0;
-/// Horizontal padding CPUI gives a row of a list, in logical px.
-const ITEM_PADDING: f32 = 8.0;
-/// Height of a sidebar group's name at 100% UI scaling.
-const GROUP_LABEL_HEIGHT_BASE: f32 = 24.0;
 /// Thickness of a progress bar, in logical px, as CPUI's.
 const PROGRESS_HEIGHT: f32 = 6.0;
 /// The part of an indeterminate progress bar that is lit, and the seconds it takes to cross.
@@ -102,8 +95,7 @@ fn tabs_theme(base: &Theme, theme: &SegalTheme) -> Theme {
 /// A tab bar choosing one of `tabs`, named `label` for assistive technology.
 ///
 /// One hairline surrounds the tabs and the selected one is raised. Tab reaches the bar once;
-/// Left and Right change the tab, and Home and End go to the first and the last. Declare the
-/// selected tab's page after it, in [`tab_panel`].
+/// Left and Right change the tab, and Home and End go to the first and the last.
 ///
 /// The bar is as wide as its tabs and takes one row of its container. Where the tabs do not fit
 /// the container, they scroll sideways in that row, so no tab is dropped and the container is
@@ -136,18 +128,6 @@ pub fn tabs<V: PartialEq + Clone, T: Display>(
     })
 }
 
-/// The page of the selected tab: a column as wide as its container, which assistive technology
-/// reads as the tab panel named `label`, the tab's own words.
-pub fn tab_panel<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
-    let style = Style::column().w_fill().gap(theme.spacing.small);
-    region(ui, style, Role::TabPanel, label, body)
-}
-
-/// The width of the settings' navigation rail at the theme's UI scaling.
-pub fn sidebar_width(theme: &SegalTheme) -> f32 {
-    (SIDEBAR_WIDTH_BASE * scale(theme)).round()
-}
-
 /// The theme CPUI's sidebar items are drawn with: rows as high as a control, the control radius,
 /// and the selection's fill, which CPUI also shows at half strength under the pointer.
 fn sidebar_theme(base: &Theme, theme: &SegalTheme) -> Theme {
@@ -165,8 +145,7 @@ fn sidebar_theme(base: &Theme, theme: &SegalTheme) -> Theme {
 /// A navigation rail `width` wide and as tall as its container, on the rail's ground, named
 /// `label` for assistive technology. What does not fit scrolls.
 ///
-/// Declare [`sidebar_group`]s and [`sidebar_item`]s in it. [`sidebar_width`] is the width
-/// `DESIGN.md` gives the settings' rail.
+/// Declare [`sidebar_item`]s in it.
 pub fn sidebar<R>(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -181,29 +160,6 @@ pub fn sidebar<R>(
             .p(theme.spacing.small)
             .gap(theme.spacing.small + theme.spacing.xsmall)
             .children(body)
-    })
-}
-
-/// A group of sidebar items under its name, which is quieter than the items. Assistive
-/// technology reads the group by that name.
-pub fn sidebar_group<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
-    let style = Style::column().w_fill().gap(theme.spacing.xsmall);
-    region(ui, style, Role::Group, label, |ui| {
-        ui.row()
-            .w_fill()
-            .min_h((GROUP_LABEL_HEIGHT_BASE * scale(theme)).round())
-            .px(ITEM_PADDING)
-            .items_center()
-            .children(|ui| {
-                ui.text(label)
-                    .text_size(theme.typography.description)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.palette.secondary_text)
-                    .aria_label(label)
-                    .tooltip(label)
-                    .truncate();
-            });
-        body(ui)
     })
 }
 
@@ -226,96 +182,6 @@ pub fn sidebar_item<V: PartialEq>(
             Some(icon) => item.icon(icon).response(),
             None => item.response(),
         }
-    })
-}
-
-/// Width of the settings' icon rail in logical px at 100% UI scaling (`DESIGN.md` "Layout": the
-/// rail a narrow window shows, which widens over the page for the pointer and the keyboard).
-pub const SIDEBAR_COMPACT_WIDTH_BASE: f32 = 56.0;
-
-/// Minimum inner width of a compact sidebar row so CPUI's fixed horizontal item padding (8 px on
-/// each side) and 13 px icon fit without clipping at low UI scaling.
-const SIDEBAR_COMPACT_ITEM_MIN_WIDTH: f32 = 29.0;
-
-/// The width of the settings' icon rail at the theme's UI scaling.
-pub fn sidebar_compact_width(theme: &SegalTheme) -> f32 {
-    let min_width = (2.0 * theme.spacing.small + SIDEBAR_COMPACT_ITEM_MIN_WIDTH).ceil();
-    (SIDEBAR_COMPACT_WIDTH_BASE * scale(theme)).round().max(min_width)
-}
-
-/// A group of sidebar items in the icon rail, which has no room for the group's name: a hairline
-/// stands where [`sidebar_group`] has the name, as high as it, so the items do not move when the
-/// rail widens. Assistive technology still reads the group by its name.
-pub fn sidebar_group_rule<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
-    let style = Style::column().w_fill().gap(theme.spacing.xsmall);
-    region(ui, style, Role::Group, label, |ui| {
-        ui.row()
-            .w_fill()
-            .h((GROUP_LABEL_HEIGHT_BASE * scale(theme)).round())
-            .px(ITEM_PADDING)
-            .items_center()
-            .children(|ui| {
-                ui.row().w_fill().h(1.0).bg(theme.palette.border).children(|_| {});
-            });
-        body(ui)
-    })
-}
-
-/// What a [`sidebar_entry`] shows and is called.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SidebarEntry<'a> {
-    /// The words on the row.
-    pub label: &'a str,
-    /// The name for assistive technology, which is also the tooltip when the row does not show
-    /// it in full: a longer name than `label`, or the row of an icon rail.
-    pub name: &'a str,
-    pub icon: Option<IconName>,
-    /// The row of an icon rail: the icon alone.
-    pub compact: bool,
-}
-
-/// One page of a navigation rail, as [`sidebar_item`], whose row may show less than its name:
-/// a shorter label, or only its icon in an icon rail. The name is what assistive technology reads
-/// and what the tooltip says.
-pub fn sidebar_entry<V: PartialEq>(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    current: &mut V,
-    value: V,
-    entry: SidebarEntry<'_>,
-) -> Response {
-    let scoped = sidebar_theme(&ui.theme(), theme);
-    ui.with_theme(scoped, |ui| {
-        let shown = if entry.compact { "" } else { entry.label };
-        let mut item = ui.sidebar_item(current, value, shown).aria_label(entry.name);
-        if entry.compact || entry.name != entry.label {
-            item = item.tooltip(entry.name);
-        }
-        match entry.icon {
-            Some(icon) => item.icon(icon).response(),
-            None => item.response(),
-        }
-    })
-}
-
-/// A row of a navigation rail that does something instead of opening a page, such as showing more
-/// of the rail: shaped as [`sidebar_entry`]'s rows, so an icon rail keeps its column, and read by
-/// assistive technology as a button named `entry.name`. `tooltip` says what pressing it does.
-///
-/// Returns its response and whether it was pressed this frame, by the pointer or with Space or
-/// Enter while it has the keyboard.
-pub fn sidebar_action(ui: &mut Ui<'_>, theme: &SegalTheme, entry: SidebarEntry<'_>, tooltip: &str) -> (Response, bool) {
-    let scoped = sidebar_theme(&ui.theme(), theme);
-    ui.with_theme(scoped, |ui| {
-        // CPUI's row sets its value when pressed: a value it never holds makes every press count.
-        let mut pressed = false;
-        let shown = if entry.compact { "" } else { entry.label };
-        let item = ui.sidebar_item(&mut pressed, true, shown).aria_role(Role::Button).aria_label(entry.name).tooltip(tooltip);
-        let response = match entry.icon {
-            Some(icon) => item.icon(icon).response(),
-            None => item.response(),
-        };
-        (response, response.changed())
     })
 }
 
@@ -365,41 +231,6 @@ pub fn fold<R>(
     *open = section == Some(0);
     if *open { result } else { None }
 }
-/// The theme CPUI's combobox is drawn with: the field's border lightens under the pointer, as the
-/// kit's field does, and the row the keys or the pointer are on takes the lists' hover ground.
-fn combobox_theme(base: &Theme, theme: &SegalTheme) -> Theme {
-    let p = theme.palette;
-    Theme {
-        surface: p.surface,
-        border: p.field_border,
-        border_strong: p.description_text,
-        muted: p.secondary_hover,
-        foreground: p.text,
-        muted_foreground: p.description_text,
-        ..*base
-    }
-}
-
-/// A choice among many that is found by name: a field as wide as its container that lists
-/// `options` under it and filters them by what is typed. `label` names it for assistive
-/// technology, and `placeholder` shows while nothing is chosen.
-///
-/// Up and Down open the list and move through it, Enter chooses, and Escape closes the list and
-/// puts the chosen option back in the field, which keeps the keyboard.
-pub fn combobox<V: PartialEq + Clone, T: Display>(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    label: &str,
-    placeholder: &str,
-    value: &mut V,
-    options: &[(V, T)],
-) -> Response {
-    let scoped = combobox_theme(&ui.theme(), theme);
-    ui.with_theme(scoped, |ui| {
-        let field = ui.combobox(value, options).placeholder(placeholder).w_fill();
-        field.aria_label(label).response()
-    })
-}
 
 /// The theme a dialog's panel is drawn with: the dialogs' ground and edge, the dialog radius, no
 /// shadow, and a title of the title size, as in the browser kit (`packages/segal/src/Dialog.css.ts`
@@ -448,56 +279,6 @@ pub fn on_raised<R>(theme: &SegalTheme, body: impl FnOnce(&mut Ui<'_>) -> R) -> 
     move |ui| {
         let base = ui.theme();
         ui.with_theme(Theme { tooltip, ..base }, body)
-    }
-}
-
-/// The words of a [`confirm_dialog`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConfirmDialog<'a> {
-    pub title: &'a str,
-    pub description: Option<&'a str>,
-    pub cancel: &'a str,
-    pub confirm: &'a str,
-    /// The action cannot be undone: the confirming button's words take the failed color, and
-    /// the cancelling one the focus.
-    pub destructive: bool,
-}
-
-/// A modal question with two buttons, shown while the dialog `key` is open. Returns whether it
-/// was confirmed this frame, which also closes it.
-///
-/// The confirming button has the focus when it opens, or the cancelling one when the action is
-/// [destructive](ConfirmDialog::destructive). Escape cancels; a press outside does nothing.
-pub fn confirm_dialog(ui: &mut Ui<'_>, theme: &SegalTheme, key: impl Hash, dialog: ConfirmDialog<'_>) -> bool {
-    let mut scoped = dialog_theme(&ui.theme(), theme);
-    if dialog.destructive {
-        scoped = destructive_confirm_theme(&scoped, theme);
-    }
-    ui.with_theme(scoped, |ui| {
-        let mut alert = ui.alert_dialog(key, dialog.title).cancel(dialog.cancel).confirm(dialog.confirm);
-        if let Some(description) = dialog.description {
-            alert = alert.description(description);
-        }
-        if dialog.destructive {
-            alert = alert.danger();
-        }
-        alert.confirmed()
-    })
-}
-
-/// The theme of a destructive [`confirm_dialog`]: CPUI fills its confirming button with the
-/// danger colors, and ASTAROT's destructive action is red words on no fill (`DESIGN.md`
-/// "Components"). The button rests on the dialog's own ground, takes the surface under the
-/// pointer and the canvas when pressed, as the kit's quiet buttons do, and its words reach 4.5:1
-/// on all three. CPUI gives that button no edge.
-fn destructive_confirm_theme(base: &Theme, theme: &SegalTheme) -> Theme {
-    let p = theme.palette;
-    Theme {
-        danger: p.dialog,
-        danger_hover: p.surface,
-        danger_active: p.canvas,
-        danger_foreground: p.state_failed,
-        ..*base
     }
 }
 
@@ -623,7 +404,7 @@ pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
 /// keeps the keyboard and its tooltip, and the focus ring stays at full strength, so where the
 /// keyboard is stays plain to see. CPUI still lightens the fill a little toward the words while
 /// it is pressed.
-pub fn idle_danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+fn idle_danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let danger = danger_theme(base, theme);
     let half = |color: Color| color.alpha(color.a * base.disabled_opacity);
     let rest = half(danger.surface);
@@ -830,28 +611,18 @@ mod tests {
     const PAGES: [(u8, &str); 2] = [(0, "一行"), (1, "複数行")];
     const LONG_PAGES: [(u8, &str); 3] =
         [(0, "一行の字幕オーバーレイの設定"), (1, "複数行の字幕オーバーレイの設定"), (2, "位置と回転")];
-    const ENGINES: [(&str, &str); 4] = [
-        ("a", "Alpha"),
-        ("b", "Bravo"),
-        ("c", "Charlie"),
-        ("d", "お使いのPCで動かす翻訳エンジン（とても長い名前のモデル）"),
-    ];
     const NAV: [&str; 3] = ["翻訳", "音声認識", "詳細設定"];
     const LONG_NAV: [&str; 3] =
         ["翻訳と言語の組み合わせの設定", "音声認識（ASR）のモデルとサーバー", "テキスト読み上げ（TTS）の詳細設定"];
 
     const OPEN: &str = "開く";
-    const REMOVE: &str = "削除";
     const NOTIFY: &str = "通知";
     const REVIEW_TITLE: &str = "取得内容の確認";
     const FETCH: &str = "取得";
     const CLOSE: &str = "閉じる";
-    const CANCEL: &str = "キャンセル";
-    const CONFIRM: &str = "削除する";
     const NOTICE: &str = "保存しました";
     const NAV_LABEL: &str = "設定のページ";
     const TABS_LABEL: &str = "字幕の種類";
-    const ENGINE_LABEL: &str = "翻訳エンジン";
     const DOWNLOAD_LABEL: &str = "モデルの取得";
     const START_LABEL: &str = "サーバーの起動";
 
@@ -895,16 +666,12 @@ mod tests {
         long: bool,
         page: u8,
         nav: u8,
-        engine: &'static str,
         notice: ToastTone,
         /// Where the notices show, and how high the bars above them are.
         placement: (ToastPlacement, f32),
-        confirmed: u32,
         /// The surface of the theme the dialog's content was declared with.
         inner_surface: Option<Color>,
         inner_tooltip: Option<Color>,
-        /// Where the combobox's field is: CPUI's combobox node covers only the text in it.
-        field: Rect,
     }
 
     impl Gallery {
@@ -924,25 +691,17 @@ mod tests {
             place_toasts(ui, &theme, self.placement.0, self.rail, self.placement.1);
             ui.row().fill().bg(theme.palette.canvas).children(|ui| {
                 sidebar(ui, &theme, NAV_LABEL, self.rail, |ui| {
-                    sidebar_group(ui, &theme, "会話の基本", |ui| {
-                        sidebar_item(ui, &theme, &mut self.nav, 0, nav[0], Some(IconName::Settings));
-                        sidebar_item(ui, &theme, &mut self.nav, 1, nav[1], None);
-                    });
-                    sidebar_group(ui, &theme, "アプリ", |ui| {
-                        sidebar_item(ui, &theme, &mut self.nav, 2, nav[2], None);
-                    });
+                    sidebar_item(ui, &theme, &mut self.nav, 0, nav[0], Some(IconName::Settings));
+                    sidebar_item(ui, &theme, &mut self.nav, 1, nav[1], None);
+                    sidebar_item(ui, &theme, &mut self.nav, 2, nav[2], None);
                 });
                 ui.column().fill().p(16.0).gap(12.0).children(|ui| {
                     tabs(ui, &theme, TABS_LABEL, &mut self.page, pages);
-                    tab_panel(ui, &theme, pages[self.page as usize].1, |ui| {
-                        self.field = combobox(ui, &theme, ENGINE_LABEL, "エンジンを選択", &mut self.engine, &ENGINES).rect();
+                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                         progress(ui, &theme, ReadoutTone::Active, DOWNLOAD_LABEL, Some(0.4));
                         progress(ui, &theme, ReadoutTone::Warning, START_LABEL, None);
                         if ui.button(OPEN).clicked() {
                             ui.open_dialog("review");
-                        }
-                        if ui.button(REMOVE).clicked() {
-                            ui.open_dialog("remove");
                         }
                         if ui.button(NOTIFY).clicked() {
                             toast(ui, self.notice, NOTICE).description("設定を書き込みました");
@@ -957,14 +716,6 @@ mod tests {
                             ui.close_dialog("review");
                         }
                     });
-                    let words = ConfirmDialog {
-                        title: "モデルを削除しますか",
-                        description: Some("元に戻せません"),
-                        cancel: CANCEL,
-                        confirm: CONFIRM,
-                        destructive: true,
-                    };
-                    self.confirmed += u32::from(confirm_dialog(ui, &theme, "remove", words));
                 });
             });
         }
@@ -987,17 +738,14 @@ mod tests {
         fn with(theme: SegalTheme, width: f32, height: f32, long: bool) -> Self {
             let app = Gallery {
                 theme,
-                rail: sidebar_width(&theme).min((width * 0.4).round()),
+                rail: (208.0 * scale(&theme)).round().min((width * 0.4).round()),
                 long,
                 page: 0,
                 nav: 0,
-                engine: "",
                 notice: ToastTone::Success,
                 placement: (ToastPlacement::Settings, 0.0),
-                confirmed: 0,
                 inner_surface: None,
                 inner_tooltip: None,
-                field: Rect::new(0.0, 0.0, 0.0, 0.0),
             };
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
@@ -1032,11 +780,6 @@ mod tests {
             self.frames(1);
             self.ctx.input.shift = false;
             self.frames(1);
-        }
-
-        fn type_text(&mut self, text: &str) {
-            self.ctx.input.text.push_str(text);
-            self.frames(2);
         }
 
         /// Presses and releases at a point, then takes the pointer away.
@@ -1162,9 +905,7 @@ mod tests {
     fn every_widget_has_its_role_and_its_name() {
         let mut stage = Stage::new();
         let navigation = stage.node(Role::Navigation, NAV_LABEL);
-        assert_eq!(navigation.children().len(), 2, "two groups");
-        let group = stage.node(Role::Group, "会話の基本");
-        assert_eq!(group.children().len(), 3, "its name and two pages");
+        assert_eq!(navigation.children().len(), 3, "three pages");
         let current = stage.node(Role::Link, NAV[0]);
         assert_eq!(current.aria_current(), Some(AriaCurrent::Page));
         assert_eq!(stage.node(Role::Link, NAV[1]).aria_current(), None);
@@ -1173,14 +914,6 @@ mod tests {
         assert_eq!(list.children().len(), 2);
         assert_eq!(stage.node(Role::Tab, PAGES[0].1).is_selected(), Some(true));
         assert_eq!(stage.node(Role::Tab, PAGES[1].1).is_selected(), Some(false));
-        // The page is named by its tab, and holds what was declared in it.
-        let panel = stage.node(Role::TabPanel, PAGES[0].1);
-        assert_eq!(panel.children().len(), 6);
-
-        // The combobox carries its name itself, and nothing around it is named again.
-        let combobox = stage.node(Role::ComboBox, ENGINE_LABEL);
-        assert_eq!(combobox.is_expanded(), Some(false));
-        assert!(stage.find(Role::Group, ENGINE_LABEL).is_none());
 
         let download = stage.node(Role::ProgressIndicator, DOWNLOAD_LABEL);
         assert_eq!((download.numeric_value(), download.min_numeric_value(), download.max_numeric_value()), (Some(0.4), Some(0.0), Some(1.0)));
@@ -1237,7 +970,6 @@ mod tests {
         stage.key(Key::Right);
         assert_eq!(stage.app.page, 1);
         assert_eq!(stage.node(Role::Tab, LONG_PAGES[1].1).is_selected(), Some(true));
-        assert!(stage.find(Role::TabPanel, LONG_PAGES[1].1).is_some(), "the page is the selected tab's");
         stage.key(Key::End);
         assert_eq!(stage.app.page, 2);
         stage.key(Key::Home);
@@ -1246,7 +978,7 @@ mod tests {
         assert_eq!(stage.app.page, 0, "the first tab is an end");
         // The bar is one stop: the next Tab leaves it.
         stage.key(Key::Tab);
-        assert_eq!(stage.focused().map(|(role, _)| role), Some(Role::ComboBox));
+        assert!(stage.is_focused(Role::Button, OPEN));
         stage.shift_tab();
         assert!(stage.is_focused(Role::TabList, TABS_LABEL));
 
@@ -1269,9 +1001,6 @@ mod tests {
         assert_pixel(&stage, (left, middle), p.border, "the bar's hairline on the left");
         assert_pixel(&stage, (right - 1.5, middle), p.canvas, "the tabs are cut off within the page");
         assert_pixel(&stage, (right + 4.0, middle), p.canvas, "and nothing is drawn past it");
-        // The page under the bar keeps its width and its place.
-        let panel = stage.rect(Role::TabPanel, LONG_PAGES[0].1);
-        assert_eq!((panel.x, panel.y, panel.w), (left, 16.0 + 38.0 + 12.0, right - left));
 
         // The keys still reach every tab, and the focus ring shows. The bar runs past the edge
         // of the window, so CPUI draws the ring inside it.
@@ -1327,82 +1056,6 @@ mod tests {
         assert_eq!(stage.app.nav, 2);
         stage.shift_tab();
         assert!(stage.is_focused(Role::Link, NAV[1]));
-    }
-
-    #[test]
-    fn the_combobox_is_the_field_and_lists_its_options_under_it() {
-        for (name, theme) in themes() {
-            let mut stage = Stage::with(theme, 900.0, 600.0, false);
-            let p = stage.palette();
-            let field = stage.app.field;
-            assert_eq!(field.h, 40.0, "{name}");
-            assert_pixel(&stage, left_of(field, 0.0), p.field_border, &format!("{name}: the field's border"));
-            assert_pixel(&stage, left_of(field, 4.0), p.surface, &format!("{name}: the field's fill"));
-
-            stage.tab_to(Role::ComboBox, ENGINE_LABEL);
-            stage.key(Key::Down);
-            let list = rect_of(&stage.first(Role::ListBox).expect("the list"));
-            assert_eq!((list.x, list.w), (field.x, field.w), "{name}: as wide as the field");
-            assert!(list.y >= field.y + field.h, "{name}: under the field");
-            assert_pixel(&stage, left_of(list, 0.0), p.field_border, &format!("{name}: the list's edge"));
-            let (active, rest) = (stage.rect(Role::ListBoxOption, "Alpha"), stage.rect(Role::ListBoxOption, "Bravo"));
-            assert_pixel(&stage, left_of(active, 3.0), p.secondary_hover, &format!("{name}: the row the keys are on"));
-            assert_pixel(&stage, left_of(rest, 3.0), p.surface, &format!("{name}: a row at rest"));
-        }
-    }
-
-    /// The plan of Segal's stage 2 lists the combobox with the switch as a target that UI scaling
-    /// does not reach (impeccable critique P2 #13). Its field is CPUI's own and as tall as the
-    /// scaled controls, so a press anywhere on it opens the list at any scaling.
-    #[test]
-    fn the_combobox_takes_a_press_anywhere_on_its_field_at_any_ui_scaling() {
-        for percent in [100, 150, 200] {
-            let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
-            let mut stage = Stage::with(theme, 900.0, 600.0, false);
-            let field = stage.app.field;
-            assert_eq!(field.h, theme.to_cpui_theme().control_height, "{percent}%: the field's height");
-            let expanded = |stage: &Stage| stage.first(Role::ComboBox).and_then(|n| n.is_expanded());
-            assert_eq!(expanded(&stage), Some(false), "{percent}%");
-            // Just inside the field's top left corner, past its edge and rounding.
-            let inset = theme.radii.control.max(2.0);
-            stage.click_at(field.x + inset, field.y + 2.0);
-            assert_eq!(expanded(&stage), Some(true), "{percent}%: a press at the field's top left opens the list");
-        }
-    }
-
-    #[test]
-    fn the_keyboard_opens_filters_chooses_and_closes_the_combobox() {
-        let mut stage = Stage::new();
-        stage.tab_to(Role::ComboBox, ENGINE_LABEL);
-        let expanded = |stage: &Stage| stage.first(Role::ComboBox).and_then(|n| n.is_expanded());
-        assert_eq!(expanded(&stage), Some(false));
-        stage.key(Key::Down);
-        assert_eq!(expanded(&stage), Some(true));
-        assert_eq!(stage.first(Role::ListBox).and_then(|n| n.size_of_set()), Some(ENGINES.len()));
-        stage.key(Key::Down);
-        stage.key(Key::Enter);
-        assert_eq!(stage.app.engine, "b");
-        assert_eq!(expanded(&stage), Some(false));
-        assert_eq!(stage.first(Role::ComboBox).and_then(|n| n.value().map(str::to_owned)).as_deref(), Some("Bravo"));
-
-        // Escape closes the list, keeps the choice and leaves the keyboard in the field.
-        stage.key(Key::Down);
-        stage.key(Key::Up);
-        stage.key(Key::Escape);
-        assert_eq!(expanded(&stage), Some(false));
-        assert!(stage.first(Role::ListBox).is_none());
-        assert_eq!(stage.app.engine, "b");
-        assert!(stage.is_focused(Role::ComboBox, ENGINE_LABEL), "{:?}", stage.focused());
-
-        // What is typed filters the options; tabbed into, the field is typed over.
-        stage.shift_tab();
-        stage.tab_to(Role::ComboBox, ENGINE_LABEL);
-        stage.type_text("ch");
-        assert_eq!(expanded(&stage), Some(true));
-        assert_eq!(stage.first(Role::ListBox).and_then(|n| n.size_of_set()), Some(1));
-        stage.key(Key::Enter);
-        assert_eq!(stage.app.engine, "c");
-        assert_eq!(expanded(&stage), Some(false));
     }
 
     #[test]
@@ -1467,53 +1120,6 @@ mod tests {
     }
 
     #[test]
-    fn a_question_starts_on_cancel_and_answers_from_the_keyboard() {
-        let mut stage = Stage::new();
-        stage.tab_to(Role::Button, REMOVE);
-        stage.key(Key::Enter);
-        let title = "モデルを削除しますか";
-        let question = stage.node(Role::Dialog, title);
-        assert!(question.is_modal());
-        assert!(stage.is_focused(Role::Button, CANCEL), "what cannot be undone starts on cancel: {:?}", stage.focused());
-        stage.key(Key::Tab);
-        assert!(stage.is_focused(Role::Button, CONFIRM));
-        stage.key(Key::Tab);
-        assert!(stage.is_focused(Role::Button, CANCEL), "Tab stays in the question");
-
-        // A press outside does nothing, and Escape cancels.
-        stage.click_at(880.0, 590.0);
-        assert!(stage.find(Role::Dialog, title).is_some());
-        stage.key(Key::Escape);
-        assert!(stage.first(Role::Dialog).is_none());
-        assert_eq!(stage.app.confirmed, 0);
-        assert!(stage.is_focused(Role::Button, REMOVE), "the focus is back: {:?}", stage.focused());
-
-        stage.key(Key::Enter);
-        stage.key(Key::Tab);
-        assert!(stage.is_focused(Role::Button, CONFIRM));
-        stage.key(Key::Enter);
-        assert_eq!(stage.app.confirmed, 1, "confirmed once");
-        assert!(stage.first(Role::Dialog).is_none());
-        assert!(stage.is_focused(Role::Button, REMOVE), "{:?}", stage.focused());
-
-        // The question is the dialogs' ground too.
-        let p = stage.palette();
-        stage.key(Key::Enter);
-        let panel = stage.rect(Role::Dialog, title);
-        assert_pixel(&stage, left_of(panel, 6.0), p.dialog, "the question's ground");
-        assert_pixel(&stage, left_of(panel, 0.0), p.dialog_border, "the question's edge");
-
-        // What cannot be undone is red words on no fill (`DESIGN.md` "Components"): the
-        // confirming button rests on the question's ground and takes the surface under the
-        // pointer, as CPUI's filled danger button would not.
-        let confirm = stage.rect(Role::Button, CONFIRM);
-        assert_pixel(&stage, left_of(confirm, 3.0), p.dialog, "the confirming button at rest");
-        stage.ctx.input.pointer = Some(left_of(confirm, 3.0));
-        stage.frames(3);
-        assert_pixel(&stage, left_of(confirm, 3.0), p.surface, "the confirming button under the pointer");
-    }
-
-    #[test]
     fn a_notice_shows_beside_the_rail_and_closes_from_the_keyboard() {
         for (name, theme) in themes() {
             let mut stage = Stage::with(theme, 900.0, 600.0, false);
@@ -1539,7 +1145,7 @@ mod tests {
         stage.key(Key::Tab);
         assert_eq!(stage.focused().map(|(role, _)| role), Some(Role::Button));
         let (_, close) = stage.focused().expect("the notice's close button");
-        assert!(![OPEN, REMOVE, NOTIFY].contains(&close.as_str()), "{close}");
+        assert!(![OPEN, NOTIFY].contains(&close.as_str()), "{close}");
         assert_eq!(close, cpui::Locale::en().ok);
         stage.key(Key::Escape);
         stage.frames(2);
@@ -1616,10 +1222,6 @@ mod tests {
             assert_pixel(&stage, outside(page), p.rail, &format!("{name}: and gone from it"));
             let bar = stage.rect(Role::TabList, TABS_LABEL);
             assert_pixel(&stage, outside(bar), on(p.canvas, ring), &format!("{name}: round the tabs"));
-            stage.key(Key::Tab);
-            let field = stage.app.field;
-            assert_pixel(&stage, outside(field), on(p.canvas, ring), &format!("{name}: round the combobox"));
-            assert_pixel(&stage, left_of(field, 0.0), p.primary, &format!("{name}: whose border turns to the accent"));
 
             stage.tab_to(Role::Button, OPEN);
             stage.key(Key::Enter);
@@ -1703,16 +1305,8 @@ mod tests {
                         let tab = stage.rect(Role::Tab, name);
                         assert!(tab.w >= 1.0 && tab.h >= 24.0, "{at}: tab {name}: {tab:?}");
                     }
-                    check(&stage, Role::TabPanel, pages[0].1);
-                    check(&stage, Role::ComboBox, ENGINE_LABEL);
                     check(&stage, Role::ProgressIndicator, DOWNLOAD_LABEL);
                     check(&stage, Role::ProgressIndicator, START_LABEL);
-
-                    stage.tab_to(Role::ComboBox, ENGINE_LABEL);
-                    stage.key(Key::Down);
-                    let list = rect_of(&stage.first(Role::ListBox).expect("list"));
-                    assert!(list.h >= 1.0 && list.x + list.w <= width + 0.5, "{at}: the list: {list:?}");
-                    stage.key(Key::Escape);
 
                     stage.click(Role::Button, NOTIFY);
                     check(&stage, Role::Status, NOTICE);
@@ -1794,21 +1388,13 @@ mod tests {
         };
         for (name, theme) in themes() {
             let mut stage = Stage::with(theme, 900.0, 600.0, false);
-            stage.app.engine = "b";
             stage.click(Role::Button, NOTIFY);
             stage.tab_to(Role::TabList, TABS_LABEL);
             dump(&stage, &format!("{name}-page"));
-            stage.key(Key::Tab);
-            stage.key(Key::Down);
-            dump(&stage, &format!("{name}-combobox"));
-            stage.key(Key::Escape);
             stage.tab_to(Role::Button, OPEN);
             stage.key(Key::Enter);
             dump(&stage, &format!("{name}-dialog"));
             stage.key(Key::Escape);
-            stage.tab_to(Role::Button, REMOVE);
-            stage.key(Key::Enter);
-            dump(&stage, &format!("{name}-question"));
         }
         for (percent, width) in [(40, 480.0), (200, 480.0), (150, 900.0)] {
             let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
@@ -1818,19 +1404,12 @@ mod tests {
         }
     }
 
-    const TTS_NAME: &str = "テキスト読み上げ（TTS）";
-    const TTS_LABEL: &str = "テキスト読み上げ";
-    const MORE: &str = "ほかのページ（2）";
-    const MORE_HINT: &str = "用途で選んだものでは出さないページです";
     const FOLD: &str = "詳細設定";
     const INSIDE: &str = "中の操作";
 
-    /// A rail whose rows show less than their names, with a row that acts, beside a fold.
+    /// A fold panel beside a focusable button.
     struct RailAndFold {
         theme: SegalTheme,
-        compact: bool,
-        page: u8,
-        pressed: u32,
         open: bool,
         fold_returned: Option<()>,
     }
@@ -1838,25 +1417,7 @@ mod tests {
     impl App for RailAndFold {
         fn ui(&mut self, ui: &mut Ui<'_>) {
             let theme = self.theme;
-            let compact = self.compact;
-            let width = if compact { sidebar_compact_width(&theme) } else { sidebar_width(&theme) };
             ui.row().fill().bg(theme.palette.canvas).children(|ui| {
-                ui.column().w(width).h_fill().p(8.0).bg(theme.palette.rail).children(|ui| {
-                    let mut rows = |ui: &mut Ui<'_>| {
-                        let tts = SidebarEntry { label: TTS_LABEL, name: TTS_NAME, icon: Some(IconName::Settings), compact };
-                        sidebar_entry(ui, &theme, &mut self.page, 0, tts);
-                        let plain = SidebarEntry { label: NAV[0], name: NAV[0], icon: Some(IconName::Settings), compact };
-                        sidebar_entry(ui, &theme, &mut self.page, 1, plain);
-                    };
-                    if compact {
-                        sidebar_group_rule(ui, &theme, "会話の基本", &mut rows);
-                    } else {
-                        sidebar_group(ui, &theme, "会話の基本", &mut rows);
-                    }
-                    let more = SidebarEntry { label: MORE, name: MORE, icon: Some(IconName::ChevronDown), compact };
-                    let (_, pressed) = sidebar_action(ui, &theme, more, MORE_HINT);
-                    self.pressed += u32::from(pressed);
-                });
                 ui.column().fill().p(16.0).gap(12.0).children(|ui| {
                     self.fold_returned = fold(ui, &theme, FOLD, &mut self.open, |ui| {
                         ui.button(INSIDE);
@@ -1961,51 +1522,9 @@ mod tests {
         }
     }
 
-    fn rail_and_fold(compact: bool, reduced_motion: bool) -> Bench<RailAndFold> {
+    fn rail_and_fold(_compact: bool, reduced_motion: bool) -> Bench<RailAndFold> {
         let theme = SegalTheme::lilac().with_reduced_motion(reduced_motion);
-        Bench::new(theme, RailAndFold { theme, compact, page: 1, pressed: 0, open: false, fold_returned: None })
-    }
-
-    #[test]
-    fn a_sidebar_entry_is_read_by_its_name_whatever_its_row_shows() {
-        let full = rail_and_fold(false, true);
-        let icons = rail_and_fold(true, true);
-        for bench in [&full, &icons] {
-            // The name carries the short name in its bracket; the row shows less.
-            let tts = bench.node(Role::Link, TTS_NAME);
-            assert_eq!(tts.aria_current(), None);
-            assert_eq!(bench.node(Role::Link, NAV[0]).aria_current(), Some(AriaCurrent::Page));
-            // The group keeps its name with or without room for it: its two pages, and in the
-            // wide rail the words of its name before them.
-            let parts = if bench.app.compact { 2 } else { 3 };
-            assert_eq!(bench.node(Role::Group, "会話の基本").children().len(), parts);
-        }
-        // The icon rail's rows are as high as the wide rail's and stand where they stand there:
-        // a hairline takes the place of the group's name.
-        let (wide, narrow) = (rect_of(&full.node(Role::Link, TTS_NAME)), rect_of(&icons.node(Role::Link, TTS_NAME)));
-        assert_eq!((wide.y, wide.h), (narrow.y, narrow.h));
-        assert_eq!(wide.w, sidebar_width(&full.app.theme) - 16.0);
-        assert_eq!(narrow.w, sidebar_compact_width(&icons.app.theme) - 16.0);
-        assert_eq!(sidebar_compact_width(&SegalTheme::lilac().with_ui_scaling(100)), 56.0);
-        assert_eq!(sidebar_compact_width(&SegalTheme::lilac().with_ui_scaling(200)), 112.0);
-        // At 40% scale the rail keeps room for its padding plus CPUI's item padding and 13 px icon.
-        let low = SegalTheme::lilac().with_ui_scaling(40);
-        assert!(sidebar_compact_width(&low) >= 2.0 * low.spacing.small + 29.0);
-    }
-
-    #[test]
-    fn a_sidebar_action_is_a_button_pressed_by_the_pointer_and_the_keys() {
-        for compact in [false, true] {
-            let mut bench = rail_and_fold(compact, true);
-            assert!(!bench.has(Role::Link, MORE), "it opens no page");
-            bench.click(Role::Button, MORE);
-            assert_eq!(bench.app.pressed, 1, "compact: {compact}");
-            bench.tab_to(Role::Button, MORE);
-            bench.key(Key::Enter);
-            bench.key(Key::Space);
-            assert_eq!(bench.app.pressed, 3, "every press counts");
-            assert_eq!(bench.app.page, 1, "and the page stays");
-        }
+        Bench::new(theme, RailAndFold { theme, open: false, fold_returned: None })
     }
 
     #[test]
