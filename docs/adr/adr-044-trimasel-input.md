@@ -108,7 +108,7 @@ Related: [ADR-041](adr-041-trimasel.md) を置き換え、[ライブCLI](adr-029
 
 [ADR-041](adr-041-trimasel.md) では ASTAROT から TRIMASEL へ確認用の文を送る片方向の出力ノード（`core.trimasel`）を定めていました。しかし TRIMASEL は日本語入力支援アプリであり、TRIMASEL で入力・確定したテキストを ASTAROT の読み上げや翻訳などのワークフローへ流すのが本来の想定でした。
 
-0.11.0（Rust の中核 `native/core`）において、リポジトリの保守担当者は 2026-12-28（Issue #3047）に連携の向きを TRIMASEL → ASTAROT の片方向入力のみへ反転し、旧来の出力ノードを廃止すると決定しました。
+0.11.0（Rust の中核 `native/core`）では、リポジトリの保守担当者が 2026-12-28（Issue #3047）に連携の向きを TRIMASEL → ASTAROT の片方向入力のみへ反転し、旧来の出力ノードを廃止すると決定しました。
 
 ## 2. Decision（決定）
 
@@ -129,20 +129,20 @@ Related: [ADR-041](adr-041-trimasel.md) を置き換え、[ライブCLI](adr-029
 
 フレームはすべて LF 区切りの UTF-8 JSON で、サイズ上限に末尾の LF は含めません。受信側（ASTAROT）が先に話します。
 
-1. **準備完了通知（ASTAROT → TRIMASEL、上限 1,024 バイト）**：
+1. **準備完了通知（ASTAROT → TRIMASEL、上限 1,024 バイト）**
    - Linux：`{"protocol":2,"ready":true}`
    - Windows：`{"protocol":2,"ready":true,"nonce":"<小文字16進数32桁>"}`
    - TRIMASEL は本文を送る前に `protocol == 2` と `ready == true` を確認します。Windows では `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce` を読み込み、`ready.nonce` と定数時間で照合します。
-2. **入力フレーム（TRIMASEL → ASTAROT、JSON エスケープ込みで上限 256 KiB）**：
+2. **入力フレーム（TRIMASEL → ASTAROT、JSON エスケープ込みで上限 256 KiB）**
    - `{"kind":"input","text":"..."}`
    - 1 接続につき 1 フレームとし、後続バイトのパイプライン送信は拒否します。本文はデータとして扱い、UTF-8 の改行は保持し、NUL バイトや空白のみの本文は拒否します。
-3. **応答（ASTAROT → TRIMASEL、上限 1,024 バイト）**：
+3. **応答（ASTAROT → TRIMASEL、上限 1,024 バイト）**
    - 有界 FIFO 配送キュー（上限 32 件）へ受理できたとき：`{"ok":true}`
    - 拒否するとき：`{"ok":false,"reason":"<コード>"}`（`too_large`・`invalid_request`・`invalid_kind`・`invalid_text`・`empty_text`・`busy`・`inactive` のいずれか）
    - ASTAROT は応答を書き出したら直ちに接続を閉じます。
    - `{"ok":true}` は適用中ワークフローのキューへ受理したことを示し、後段の翻訳・読み上げ・VRChat 送信の完了は待たず保証もしません。
 
-制限時間と失敗時の扱い：
+制限時間と失敗時の扱いは次のとおりです。
 
 - Windows でパイプが使用中のときの接続待ちは最大 1 秒。
 - 1 接続あたりの往復全体（準備完了通知＋入力＋応答）の期限は 1 秒。
