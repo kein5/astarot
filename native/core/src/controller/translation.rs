@@ -26,6 +26,7 @@
 
 use super::languages::LOCAL_ENGINE;
 use super::routes::{Builder, OPEN, WAIT};
+use crate::protocol::input::connections::{ApiUrlInput, PapagoClientIdInput};
 use crate::protocol::input::{Text, Trimmed, WeightChoice};
 use super::{error, ok, Core};
 use crate::errors::{DiagnosticCause, ErrorReply, UiErrorCode};
@@ -878,15 +879,11 @@ impl Core {
 
     /// Papago's Client ID (core only). Like the URL of the OpenAI-compatible endpoint, it
     /// changes only while no secret is saved: the secret is checked with the ID.
-    fn set_papago_client_id(&self, data: &Value) -> Reply {
+    fn set_papago_client_id(&self, id: Option<PapagoClientIdInput>) -> Reply {
         let current = || self.config().read_json(keys::PAPAGO_CLIENT_ID);
-        let id = match data {
-            Value::String(text) => text.trim().to_string(),
-            _ => return error(UiErrorCode::AuthPapagoInvalid, current()),
-        };
-        if id.is_empty() || id.chars().any(char::is_whitespace) {
+        let Some(PapagoClientIdInput(id)) = id else {
             return error(UiErrorCode::AuthPapagoInvalid, current());
-        }
+        };
         let _guard = self.credential_lock.lock().unwrap();
         if current() == json!(id) {
             return ok(current());
@@ -1316,18 +1313,14 @@ impl Core {
     /// address is asked apart from the live session, which it replaces only once a server there
     /// lists a model: a refused address leaves the saved one, the session, its models and the
     /// selection as they were, so that a mistyped address does not stop a server that works.
-    fn set_server_url(&self, provider: Provider, data: &Value) -> Reply {
+    fn set_server_url(&self, provider: Provider, url: Option<ApiUrlInput>) -> Reply {
         let key = url_key(provider).expect("a server the user runs");
         let code =
             if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioUrlInvalid } else { UiErrorCode::ConnectionOllamaUrlInvalid };
         let invalid = |core: &Core| error(code, core.config().read_json(key));
-        let url = match data {
-            Value::String(text) => text.trim().to_string(),
-            _ => return invalid(self),
-        };
-        if validate_api_url(&url, false).is_err() {
+        let Some(ApiUrlInput(url)) = url else {
             return invalid(self);
-        }
+        };
         let session = Session { base: url.clone(), key: None, client_id: None, model: None };
         let answered = self.translation.server_answers(provider, &url);
         let models = if answered { self.translation.models(provider, &session) } else { Vec::new() };
@@ -2353,7 +2346,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     // The official machine translation APIs (core only, #277).
     b.command("/set/data/google_cloud_auth_key", WAIT, |core, key| core.set_google_cloud_key(key));
-    b.with("/set/data/papago_client_id", WAIT, |core, data| core.set_papago_client_id(data));
+    b.command("/set/data/papago_client_id", WAIT, |core, id| core.set_papago_client_id(id));
     b.command("/set/data/papago_auth_key", WAIT, |core, secret| core.set_papago_key(secret));
 
     b.with("/get/data/connected_lmstudio", OPEN, |core, _| {
@@ -2364,7 +2357,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         ok(json!(core.local_server_models(Provider::LmStudio)))
     });
     b.command("/set/data/selected_lmstudio_model", WAIT, |core, model| core.set_model(Provider::LmStudio, model));
-    b.with("/set/data/lmstudio_url", WAIT, |core, data| core.set_server_url(Provider::LmStudio, data));
+    b.command("/set/data/lmstudio_url", WAIT, |core, url| core.set_server_url(Provider::LmStudio, url));
 
     b.command("/set/data/openai_compatible_auth_key", WAIT, |core, key| core.set_compatible_key(key));
     b.command("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, request| core.set_compatible_key_and_url(request));
@@ -2380,7 +2373,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     });
     b.command("/set/data/selected_ollama_model", WAIT, |core, model| core.set_model(Provider::Ollama, model));
     // Core only: where Ollama runs (Python always used localhost:11434).
-    b.with("/set/data/ollama_url", WAIT, |core, data| core.set_server_url(Provider::Ollama, data));
+    b.command("/set/data/ollama_url", WAIT, |core, url| core.set_server_url(Provider::Ollama, url));
 
     b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());
@@ -3024,7 +3017,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), faked(&fake));
         let provider = Provider::LmStudio;
-        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        assert_eq!(core.set_server_url(provider, Some(ApiUrlInput(fake.url_of("/lmstudio/v1")))).status, 200);
         assert!(core.translation.session(provider).is_some());
         let generation = core.translation.stop_generation.load(Ordering::Acquire);
         let (_cloned_session, inflight) = core.translation.request_destination(provider, generation).unwrap();
@@ -3060,11 +3053,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), faked(&fake));
         let (provider, engine) = (Provider::LmStudio, Provider::LmStudio.engine());
-        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        assert_eq!(core.set_server_url(provider, Some(ApiUrlInput(fake.url_of("/lmstudio/v1")))).status, 200);
         let generation = with_history(&core, engine);
         let history = core.history_for(engine, generation, None);
         assert_eq!(history.len(), 1, "the message read the history");
-        assert_eq!(core.set_server_url(provider, &json!(moved.url_of("/lmstudio/v1"))).status, 200);
+        assert_eq!(core.set_server_url(provider, Some(ApiUrlInput(moved.url_of("/lmstudio/v1")))).status, 200);
         assert!(attempt_with(&core, engine, &history, generation), "the new server translated");
         assert!(!carried(&moved, "/lmstudio/v1"), "the history read before the save went to the new server");
         assert_eq!(core.check_local_server(provider).status, 200);
@@ -3078,7 +3071,7 @@ mod tests {
 
         let third = FakeProviders::start();
         third.models("/lmstudio/v1", &["m"]);
-        assert_eq!(core.set_server_url(provider, &json!(third.url_of("/lmstudio/v1"))).status, 200);
+        assert_eq!(core.set_server_url(provider, Some(ApiUrlInput(third.url_of("/lmstudio/v1")))).status, 200);
         let generation = with_history(&core, engine);
         let history = core.history_for(engine, generation, None);
         assert!(attempt_with(&core, engine, &history, generation));
@@ -3162,13 +3155,13 @@ mod tests {
         fake.key("/compatible/v1", "k").models("/compatible/v1", &["m"]);
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), faked(&fake));
-        let server = json!(fake.url_of("/lmstudio/v1"));
-        assert_eq!(core.set_server_url(Provider::LmStudio, &server).status, 200);
+        let server = ApiUrlInput(fake.url_of("/lmstudio/v1"));
+        assert_eq!(core.set_server_url(Provider::LmStudio, Some(server.clone())).status, 200);
         core.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(fake.url_of("/compatible/v1"))).unwrap();
         assert_eq!(core.set_compatible_key(Trimmed("k".into())).status, 200);
         let pair = json!({ "url": fake.url_of("/compatible/v1"), "auth_key": "k" });
         let saves: [(Provider, &str, Box<dyn Fn() -> Reply>); 2] = [
-            (Provider::LmStudio, "/lmstudio/v1", Box::new(|| core.set_server_url(Provider::LmStudio, &server))),
+            (Provider::LmStudio, "/lmstudio/v1", Box::new(|| core.set_server_url(Provider::LmStudio, Some(server.clone())))),
             (Provider::OpenAiCompatible, "/compatible/v1", Box::new(|| core.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&pair)))),
         ];
         for (provider, prefix, save) in saves {
@@ -3197,7 +3190,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), faked(&fake));
         let provider = Provider::LmStudio;
-        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        assert_eq!(core.set_server_url(provider, Some(ApiUrlInput(fake.url_of("/lmstudio/v1")))).status, 200);
         let since = core.translation.destination(provider).expect("a session").since;
         assert_ne!(since, PENDING);
         let mark_while_saving = |url: String| {
@@ -3206,7 +3199,7 @@ mod tests {
                 let mut save = None;
                 let mut mark = None;
                 core.config().update(keys::ENABLE_TRANSLATION.name(), |value| {
-                    save = Some(scope.spawn(|| core.set_server_url(provider, &json!(url))));
+                    save = Some(scope.spawn(|| core.set_server_url(provider, Some(ApiUrlInput(url)))));
                     let deadline = Instant::now() + Duration::from_secs(10);
                     while core.translation.changes(provider) == before && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(5));

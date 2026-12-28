@@ -5,8 +5,8 @@
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    get, integer, integer_or_message, set_compute_device, store, store_expected, store_object, store_typed, switch,
-    threshold, transcription_model, vad_switch,
+    get, set_compute_device, set_integer, set_integer_or_message, set_threshold, set_transcription_model,
+    store_object, store_typed, store_usage_presets, switch, vad_switch,
 };
 use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
@@ -17,8 +17,12 @@ use crate::protocol::input::settings_objects::{
     AvatarParametersChange, ComputeDeviceChoice, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
     MessageFormatInput, RouteSwitchesChange, SavedPhrasesChange, ThemeInput, WindowGeometryInput, WordFilterList,
 };
+use crate::protocol::input::settings_scalars::{
+    CatalogLayoutInput, JsonNumberInput, LlmInstructionsInput, LlmTemperatureInput, OcrPortalRestoreTokenInput,
+    SendMessageButtonTypeInput, StrictString, UiLanguageInput, UsageEnvironmentInput, UsagePresetsWrite,
+};
 use crate::protocol::input::{
-    DesktopCaptions, DesktopPlacement, EnginesChoice, FromRequest, Int, IoFlowOverlay, TargetLanguagesChoice, Text, YourLanguagesChoice,
+    DesktopCaptions, DesktopPlacement, EnginesChoice, FromRequest, Int, IoFlowOverlay, Measure, TargetLanguagesChoice, Text, YourLanguagesChoice,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -134,10 +138,11 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         }
         b.get(&format!("/get/data/selectable_{provider}_model_list"), OPEN, list);
         b.get(&format!("/get/data/selected_{provider}_model"), OPEN, key);
-        let set = transcription_model(core, list, key);
         // Start-up keeps the models it found without the credential lock, so a choice waits for
         // it to end (RV-14 in `docs/spec/atomicity.md`, #2056).
-        b.add(&format!("/set/data/selected_{provider}_model"), WAIT, set);
+        b.command(&format!("/set/data/selected_{provider}_model"), WAIT, move |core, name: Text| {
+            set_transcription_model(core, list, key, name)
+        });
     }
 
     b.get("/get/data/selectable_release_channels", OPEN, keys::SELECTABLE_RELEASE_CHANNEL_LIST);
@@ -166,10 +171,11 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // /get/data/feature_readiness, which is sent again when either changes.
     b.switch("safe_mode", keys::SAFE_MODE, true);
     b.get("/get/data/resource_budget_deduction_gib", OPEN, keys::RESOURCE_BUDGET_DEDUCTION_GIB);
-    let deduction = integer(core, keys::RESOURCE_BUDGET_DEDUCTION_GIB, UiErrorCode::ValidationConfigValueInvalid, |v, _| {
-        (0..=crate::config::schema::MAX_BUDGET_DEDUCTION_GIB).contains(&v)
+    b.command("/set/data/resource_budget_deduction_gib", OPEN, |core, value: Int| {
+        set_integer(core, keys::RESOURCE_BUDGET_DEDUCTION_GIB, UiErrorCode::ValidationConfigValueInvalid, value, |v, _| {
+            (0..=crate::config::schema::MAX_BUDGET_DEDUCTION_GIB).contains(&v)
+        })
     });
-    b.add("/set/data/resource_budget_deduction_gib", OPEN, deduction);
     b.with("/run/shutdown", OPEN, |core, _| {
         core.shutdown();
         ok_true()
@@ -202,16 +208,16 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // starts: 0 (the default) lets the worker choose. Refused unless 0 or 20 to 200 ms in
     // steps of 20; the saved value stays.
     b.get("/get/data/rvc_block_ms", OPEN, keys::RVC_BLOCK_MS);
-    let rvc_block = integer(core, keys::RVC_BLOCK_MS, UiErrorCode::ValidationRvcBlockMs, |v, _| u32::try_from(v).is_ok_and(crate::config::schema::is_valid_rvc_block));
     // Choosing Automatic, again or not, has the GPU timed again at the next start instead of
     // using the length kept for that voice model and GPU (decided 2026-11-21).
-    let asking = Arc::clone(core);
-    b.add("/set/data/rvc_block_ms", OPEN, move |data: &Value| {
-        let reply = rvc_block(data);
+    b.command("/set/data/rvc_block_ms", OPEN, |core, value: Int| {
+        let reply = set_integer(core, keys::RVC_BLOCK_MS, UiErrorCode::ValidationRvcBlockMs, value, |v, _| {
+            u32::try_from(v).is_ok_and(crate::config::schema::is_valid_rvc_block)
+        });
         let automatic = json!(astarot_voice_conversion::worker::AUTO_BLOCK_MS);
-        if Int::from_request(data).0 == Some(0) && asking.config().read_json(keys::RVC_BLOCK_MS) == automatic {
+        if value.0 == Some(0) && core.config().read_json(keys::RVC_BLOCK_MS) == automatic {
             // Unwritten (a full disk), the kept length is used as before; the choice is saved.
-            let runtimes = asking.config().environment().state_dir.join(crate::shipped_libraries::RUNTIMES_FOLDER);
+            let runtimes = core.config().environment().state_dir.join(crate::shipped_libraries::RUNTIMES_FOLDER);
             let _ = astarot_voice_conversion::worker::ask_block_timing(&runtimes);
         }
         reply
@@ -222,34 +228,44 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // middle of a sentence. Anything else is refused, and the saved volume stays.
     for (name, key) in [("tts_output_volume", keys::TTS_OUTPUT_VOLUME), ("rvc_output_volume", keys::RVC_OUTPUT_VOLUME)] {
         b.get(&format!("/get/data/{name}"), OPEN, key);
-        let volume = integer(core, key, UiErrorCode::ValidationConfigValueInvalid, |v, _| u16::try_from(v).is_ok_and(|v| crate::config::schema::OUTPUT_VOLUMES.contains(&v)));
-        b.add(&format!("/set/data/{name}"), OPEN, volume);
+        b.command(&format!("/set/data/{name}"), OPEN, move |core, value: Int| {
+            set_integer(core, key, UiErrorCode::ValidationConfigValueInvalid, value, |v, _| {
+                u16::try_from(v).is_ok_and(|v| crate::config::schema::OUTPUT_VOLUMES.contains(&v))
+            })
+        });
     }
 
     // Appearance
     b.get("/get/data/version", OPEN, keys::VERSION);
     b.get("/get/data/transparency", OPEN, keys::TRANSPARENCY);
-    let transparency = integer_or_message(core, keys::TRANSPARENCY, "Transparency must be a number");
-    b.add("/set/data/transparency", OPEN, transparency);
+    b.command("/set/data/transparency", OPEN, |core, value: Int| {
+        set_integer_or_message(core, keys::TRANSPARENCY, "Transparency must be a number", value)
+    });
     b.get("/get/data/ui_scaling", OPEN, keys::UI_SCALING);
-    let ui_scaling = integer_or_message(core, keys::UI_SCALING, "UI scaling must be a number");
-    b.add("/set/data/ui_scaling", OPEN, ui_scaling);
+    b.command("/set/data/ui_scaling", OPEN, |core, value: Int| {
+        set_integer_or_message(core, keys::UI_SCALING, "UI scaling must be a number", value)
+    });
     b.get("/get/data/textbox_ui_scaling", OPEN, keys::TEXTBOX_UI_SCALING);
-    let textbox = integer_or_message(core, keys::TEXTBOX_UI_SCALING, "Textbox UI scaling must be a number");
-    b.add("/set/data/textbox_ui_scaling", OPEN, textbox);
+    b.command("/set/data/textbox_ui_scaling", OPEN, |core, value: Int| {
+        set_integer_or_message(core, keys::TEXTBOX_UI_SCALING, "Textbox UI scaling must be a number", value)
+    });
     b.get("/get/data/message_box_ratio", OPEN, keys::MESSAGE_BOX_RATIO);
-    let ratio = store(core, keys::MESSAGE_BOX_RATIO, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/message_box_ratio", OPEN, ratio);
+    b.command("/set/data/message_box_ratio", OPEN, |core, ratio: Option<JsonNumberInput>| {
+        store_typed(core, keys::MESSAGE_BOX_RATIO, UiErrorCode::ValidationConfigValueInvalid, ratio.map(|JsonNumberInput(n)| Value::Number(n)))
+    });
     b.get("/get/data/send_message_button_type", OPEN, keys::SEND_MESSAGE_BUTTON_TYPE);
-    let button = store(core, keys::SEND_MESSAGE_BUTTON_TYPE, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/send_message_button_type", OPEN, button);
+    b.command("/set/data/send_message_button_type", OPEN, |core, button: Option<SendMessageButtonTypeInput>| {
+        store_typed(core, keys::SEND_MESSAGE_BUTTON_TYPE, UiErrorCode::ValidationConfigValueInvalid, button.map(|SendMessageButtonTypeInput(kind)| json!(kind)))
+    });
     b.switch("show_resend_button", keys::SHOW_RESEND_BUTTON, true);
     b.get("/get/data/font_family", OPEN, keys::FONT_FAMILY);
-    let font = store(core, keys::FONT_FAMILY, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/font_family", OPEN, font);
+    b.command("/set/data/font_family", OPEN, |core, font: Option<StrictString>| {
+        store_typed(core, keys::FONT_FAMILY, UiErrorCode::ValidationConfigValueInvalid, font.map(|StrictString(name)| json!(name)))
+    });
     b.get("/get/data/ui_language", OPEN, keys::UI_LANGUAGE);
-    let ui_language = store(core, keys::UI_LANGUAGE, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/ui_language", OPEN, ui_language);
+    b.command("/set/data/ui_language", OPEN, |core, lang: Option<UiLanguageInput>| {
+        store_typed(core, keys::UI_LANGUAGE, UiErrorCode::ValidationConfigValueInvalid, lang.map(|UiLanguageInput(code)| json!(code)))
+    });
     b.get("/get/data/main_window_geometry", OPEN, keys::MAIN_WINDOW_GEOMETRY);
     b.command("/set/data/main_window_geometry", OPEN, |core, geometry: Option<WindowGeometryInput>| {
         store_object(core, keys::MAIN_WINDOW_GEOMETRY, geometry)
@@ -293,24 +309,28 @@ pub fn routes(core: &Arc<Core>) -> Routes {
 
     // Transcription settings
     b.get("/get/data/mic_threshold", OPEN, keys::MIC_THRESHOLD);
-    let mic_threshold = integer(core, keys::MIC_THRESHOLD, UiErrorCode::ValidationMicThreshold, |v, c| {
-        v >= 0 && v <= c.config().read_json(keys::MAX_MIC_THRESHOLD).as_i64().unwrap_or(0)
+    b.command("/set/data/mic_threshold", OPEN, |core, value: Int| {
+        set_integer(core, keys::MIC_THRESHOLD, UiErrorCode::ValidationMicThreshold, value, |v, c| {
+            v >= 0 && v <= c.config().read_json(keys::MAX_MIC_THRESHOLD).as_i64().unwrap_or(0)
+        })
     });
-    b.add("/set/data/mic_threshold", OPEN, mic_threshold);
     b.switch("mic_automatic_threshold", keys::MIC_AUTOMATIC_THRESHOLD, true);
     b.get("/get/data/mic_record_timeout", OPEN, keys::MIC_RECORD_TIMEOUT);
-    let record = integer(core, keys::MIC_RECORD_TIMEOUT, UiErrorCode::ValidationMicRecordTimeout, |v, c| {
-        v >= 0 && v <= c.config().read_json(keys::MIC_PHRASE_TIMEOUT).as_i64().unwrap_or(0)
+    b.command("/set/data/mic_record_timeout", OPEN, |core, value: Int| {
+        set_integer(core, keys::MIC_RECORD_TIMEOUT, UiErrorCode::ValidationMicRecordTimeout, value, |v, c| {
+            v >= 0 && v <= c.config().read_json(keys::MIC_PHRASE_TIMEOUT).as_i64().unwrap_or(0)
+        })
     });
-    b.add("/set/data/mic_record_timeout", OPEN, record);
     b.get("/get/data/mic_phrase_timeout", OPEN, keys::MIC_PHRASE_TIMEOUT);
-    let phrase = integer(core, keys::MIC_PHRASE_TIMEOUT, UiErrorCode::ValidationMicPhraseTimeout, |v, c| {
-        v >= c.config().read_json(keys::MIC_RECORD_TIMEOUT).as_i64().unwrap_or(0)
+    b.command("/set/data/mic_phrase_timeout", OPEN, |core, value: Int| {
+        set_integer(core, keys::MIC_PHRASE_TIMEOUT, UiErrorCode::ValidationMicPhraseTimeout, value, |v, c| {
+            v >= c.config().read_json(keys::MIC_RECORD_TIMEOUT).as_i64().unwrap_or(0)
+        })
     });
-    b.add("/set/data/mic_phrase_timeout", OPEN, phrase);
     b.get("/get/data/mic_max_phrases", OPEN, keys::MIC_MAX_PHRASES);
-    let phrases = integer(core, keys::MIC_MAX_PHRASES, UiErrorCode::ValidationMicMaxPhrases, |v, _| v >= 0);
-    b.add("/set/data/mic_max_phrases", OPEN, phrases);
+    b.command("/set/data/mic_max_phrases", OPEN, |core, value: Int| {
+        set_integer(core, keys::MIC_MAX_PHRASES, UiErrorCode::ValidationMicMaxPhrases, value, |v, _| v >= 0)
+    });
     b.get("/get/data/hotkeys", OPEN, keys::HOTKEYS);
     b.command("/set/data/hotkeys", OPEN, |core, change: Option<HotkeysChange>| {
         store_typed(core, keys::HOTKEYS, UiErrorCode::ValidationConfigValueInvalid, change.map(|c| c.to_value()))
@@ -382,32 +402,39 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     // A change of the presets is made against the list the UI read (AR-07): a list another window
     // saved meanwhile is not overwritten.
-    let presets = store_expected(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/usage_presets", OPEN, presets);
+    b.command("/set/data/usage_presets", OPEN, |core, write: UsagePresetsWrite| {
+        store_usage_presets(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid, write)
+    });
     // Where the app is used (#1569): the usage presets' other axis.
     b.get("/get/data/usage_environment", OPEN, keys::USAGE_ENVIRONMENT);
-    let environment = store(core, keys::USAGE_ENVIRONMENT, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/usage_environment", OPEN, environment);
+    b.command("/set/data/usage_environment", OPEN, |core, env: Option<UsageEnvironmentInput>| {
+        store_typed(core, keys::USAGE_ENVIRONMENT, UiErrorCode::ValidationConfigValueInvalid, env.map(|UsageEnvironmentInput(id)| json!(id)))
+    });
     b.get("/get/data/catalog_layout", OPEN, keys::CATALOG_LAYOUT);
-    let layout = store(core, keys::CATALOG_LAYOUT, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/catalog_layout", OPEN, layout);
+    b.command("/set/data/catalog_layout", OPEN, |core, layout: Option<CatalogLayoutInput>| {
+        store_typed(core, keys::CATALOG_LAYOUT, UiErrorCode::ValidationConfigValueInvalid, layout.map(|CatalogLayoutInput(id)| json!(id)))
+    });
     b.get("/get/data/theme", OPEN, keys::THEME);
     b.command("/set/data/theme", OPEN, |core, theme: Option<ThemeInput>| {
         store_typed(core, keys::THEME, UiErrorCode::ValidationConfigValueInvalid, theme.map(|t| t.to_value()))
     });
     // What the AI translation providers are asked besides the text (#392).
     b.get("/get/data/llm_translation_temperature", OPEN, keys::LLM_TRANSLATION_TEMPERATURE);
-    let temperature = store(core, keys::LLM_TRANSLATION_TEMPERATURE, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/llm_translation_temperature", OPEN, temperature);
+    b.command("/set/data/llm_translation_temperature", OPEN, |core, temp: Option<LlmTemperatureInput>| {
+        store_typed(core, keys::LLM_TRANSLATION_TEMPERATURE, UiErrorCode::ValidationConfigValueInvalid, temp.map(|LlmTemperatureInput(t)| json!(t)))
+    });
     b.get("/get/data/llm_translation_instructions", OPEN, keys::LLM_TRANSLATION_INSTRUCTIONS);
-    let instructions = store(core, keys::LLM_TRANSLATION_INSTRUCTIONS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/llm_translation_instructions", OPEN, instructions);
+    b.command("/set/data/llm_translation_instructions", OPEN, |core, instructions: Option<LlmInstructionsInput>| {
+        store_typed(core, keys::LLM_TRANSLATION_INSTRUCTIONS, UiErrorCode::ValidationConfigValueInvalid, instructions.map(|LlmInstructionsInput(t)| json!(t)))
+    });
     b.get("/get/data/mic_avg_logprob", OPEN, keys::MIC_AVG_LOGPROB);
-    let logprob = threshold(core, keys::MIC_AVG_LOGPROB, "Mic average logprob must be finite and between -2 and 0");
-    b.add("/set/data/mic_avg_logprob", OPEN, logprob);
+    b.command("/set/data/mic_avg_logprob", OPEN, |core, value: Measure| {
+        set_threshold(core, keys::MIC_AVG_LOGPROB, "Mic average logprob must be finite and between -2 and 0", value)
+    });
     b.get("/get/data/mic_no_speech_prob", OPEN, keys::MIC_NO_SPEECH_PROB);
-    let no_speech = threshold(core, keys::MIC_NO_SPEECH_PROB, "Mic no-speech probability must be finite and between 0 and 1");
-    b.add("/set/data/mic_no_speech_prob", OPEN, no_speech);
+    b.command("/set/data/mic_no_speech_prob", OPEN, |core, value: Measure| {
+        set_threshold(core, keys::MIC_NO_SPEECH_PROB, "Mic no-speech probability must be finite and between 0 and 1", value)
+    });
     b.vad_switch("mic_vad_filter", keys::MIC_ENABLE_VAD);
     b.get("/get/data/mic_word_filter", OPEN, keys::MIC_WORD_FILTER);
     // The filter is applied by the recognition, which reads the stored words when it starts.
@@ -422,31 +449,36 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.switch("mic_confirm_before_send", keys::MIC_CONFIRM_BEFORE_SEND, true);
 
     b.get("/get/data/speaker_threshold", OPEN, keys::SPEAKER_THRESHOLD);
-    let speaker_threshold = integer(core, keys::SPEAKER_THRESHOLD, UiErrorCode::ValidationSpeakerThreshold, |v, c| {
-        v >= 0 && v <= c.config().read_json(keys::MAX_SPEAKER_THRESHOLD).as_i64().unwrap_or(0)
+    b.command("/set/data/speaker_threshold", OPEN, |core, value: Int| {
+        set_integer(core, keys::SPEAKER_THRESHOLD, UiErrorCode::ValidationSpeakerThreshold, value, |v, c| {
+            v >= 0 && v <= c.config().read_json(keys::MAX_SPEAKER_THRESHOLD).as_i64().unwrap_or(0)
+        })
     });
-    b.add("/set/data/speaker_threshold", OPEN, speaker_threshold);
     b.switch("speaker_automatic_threshold", keys::SPEAKER_AUTOMATIC_THRESHOLD, true);
     b.get("/get/data/speaker_record_timeout", OPEN, keys::SPEAKER_RECORD_TIMEOUT);
-    let speaker_record = integer(core, keys::SPEAKER_RECORD_TIMEOUT, UiErrorCode::ValidationSpeakerRecordTimeout, |v, c| {
-        v >= 0 && v <= c.config().read_json(keys::SPEAKER_PHRASE_TIMEOUT).as_i64().unwrap_or(0)
+    b.command("/set/data/speaker_record_timeout", OPEN, |core, value: Int| {
+        set_integer(core, keys::SPEAKER_RECORD_TIMEOUT, UiErrorCode::ValidationSpeakerRecordTimeout, value, |v, c| {
+            v >= 0 && v <= c.config().read_json(keys::SPEAKER_PHRASE_TIMEOUT).as_i64().unwrap_or(0)
+        })
     });
-    b.add("/set/data/speaker_record_timeout", OPEN, speaker_record);
     b.get("/get/data/speaker_phrase_timeout", OPEN, keys::SPEAKER_PHRASE_TIMEOUT);
-    let speaker_phrase = integer(core, keys::SPEAKER_PHRASE_TIMEOUT, UiErrorCode::ValidationSpeakerPhraseTimeout, |v, c| {
-        v >= 0 && v >= c.config().read_json(keys::SPEAKER_RECORD_TIMEOUT).as_i64().unwrap_or(0)
+    b.command("/set/data/speaker_phrase_timeout", OPEN, |core, value: Int| {
+        set_integer(core, keys::SPEAKER_PHRASE_TIMEOUT, UiErrorCode::ValidationSpeakerPhraseTimeout, value, |v, c| {
+            v >= 0 && v >= c.config().read_json(keys::SPEAKER_RECORD_TIMEOUT).as_i64().unwrap_or(0)
+        })
     });
-    b.add("/set/data/speaker_phrase_timeout", OPEN, speaker_phrase);
     b.get("/get/data/speaker_max_phrases", OPEN, keys::SPEAKER_MAX_PHRASES);
-    let speaker_phrases = integer(core, keys::SPEAKER_MAX_PHRASES, UiErrorCode::ValidationSpeakerMaxPhrases, |v, _| v >= 0);
-    b.add("/set/data/speaker_max_phrases", OPEN, speaker_phrases);
+    b.command("/set/data/speaker_max_phrases", OPEN, |core, value: Int| {
+        set_integer(core, keys::SPEAKER_MAX_PHRASES, UiErrorCode::ValidationSpeakerMaxPhrases, value, |v, _| v >= 0)
+    });
     b.get("/get/data/speaker_avg_logprob", OPEN, keys::SPEAKER_AVG_LOGPROB);
-    let speaker_logprob = threshold(core, keys::SPEAKER_AVG_LOGPROB, "Speaker average logprob must be finite and between -2 and 0");
-    b.add("/set/data/speaker_avg_logprob", OPEN, speaker_logprob);
+    b.command("/set/data/speaker_avg_logprob", OPEN, |core, value: Measure| {
+        set_threshold(core, keys::SPEAKER_AVG_LOGPROB, "Speaker average logprob must be finite and between -2 and 0", value)
+    });
     b.get("/get/data/speaker_no_speech_prob", OPEN, keys::SPEAKER_NO_SPEECH_PROB);
-    let speaker_no_speech =
-        threshold(core, keys::SPEAKER_NO_SPEECH_PROB, "Speaker no-speech probability must be finite and between 0 and 1");
-    b.add("/set/data/speaker_no_speech_prob", OPEN, speaker_no_speech);
+    b.command("/set/data/speaker_no_speech_prob", OPEN, |core, value: Measure| {
+        set_threshold(core, keys::SPEAKER_NO_SPEECH_PROB, "Speaker no-speech probability must be finite and between 0 and 1", value)
+    });
     b.vad_switch("speaker_vad_filter", keys::SPEAKER_ENABLE_VAD);
     // Whether the VAD switches can be turned on: the speech.cpp server is set up for Silero VAD
     // (decision 13).
@@ -569,8 +601,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/ocr_chatbox_filter", OPEN, keys::OCR_CHATBOX_FILTER);
     b.get("/get/data/ocr_use_chatbox_detector", OPEN, keys::OCR_USE_CHATBOX_DETECTOR);
     b.get("/get/data/ocr_portal_restore_token", OPEN, keys::OCR_PORTAL_RESTORE_TOKEN);
-    let portal = store(core, keys::OCR_PORTAL_RESTORE_TOKEN, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/ocr_portal_restore_token", OPEN, portal);
+    b.command("/set/data/ocr_portal_restore_token", OPEN, |core, token: Option<OcrPortalRestoreTokenInput>| {
+        store_typed(core, keys::OCR_PORTAL_RESTORE_TOKEN, UiErrorCode::ValidationConfigValueInvalid, token.map(|OcrPortalRestoreTokenInput(t)| json!(t)))
+    });
 
     // Advanced settings
     b.get("/get/data/osc_ip_address", OPEN, keys::OSC_IP_ADDRESS);

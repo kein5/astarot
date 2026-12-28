@@ -585,8 +585,8 @@ impl Core {
         }))
     }
 
-    fn set_chatgpt_plan_consent(&self, data: &Value) -> Reply {
-        let Some(accepted) = data.as_bool() else {
+    fn set_chatgpt_plan_consent(&self, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
+        let Some(crate::protocol::input::StrictBool(accepted)) = consent else {
             return error(UiErrorCode::ValidationConfigValueInvalid, self.config().read_json(keys::CHATGPT_PLAN_CONSENT));
         };
         // Synchronize consent changes with credential commits (`credential_lock`) so a concurrent
@@ -818,7 +818,7 @@ impl Core {
 
 pub(crate) fn add_siwc_routes(b: &mut Builder<'_>) {
     b.with("/get/data/chatgpt_plan_status", OPEN, |core, _| core.chatgpt_plan_status());
-    b.with("/set/data/chatgpt_plan_consent", WAIT, |core, data| core.set_chatgpt_plan_consent(data));
+    b.command("/set/data/chatgpt_plan_consent", WAIT, |core, consent| core.set_chatgpt_plan_consent(consent));
     b.command("/set/data/selected_chatgpt_plan_model", WAIT, |core, model| core.set_chatgpt_plan_model(model));
     b.with("/run/chatgpt_plan_sign_in", WAIT, |core, _| core.chatgpt_plan_sign_in());
     b.with("/run/chatgpt_plan_sign_out", WAIT, |core, _| core.chatgpt_plan_sign_out());

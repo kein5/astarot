@@ -113,6 +113,30 @@ impl FromRequest for Result<SpeechRemoteAuthKey, SpeechRemoteAuthKeyError> {
     }
 }
 
+/// `/set/data/openai_compatible_url`, `/set/data/custom_whisper_url`, `/set/data/lmstudio_url`,
+/// and `/set/data/ollama_url`: a trimmed string passing [`validate_api_url`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ApiUrlInput(pub String);
+
+impl FromRequest for Option<ApiUrlInput> {
+    fn from_request(data: &Value) -> Self {
+        let url = data.as_str()?.trim();
+        validate_api_url(url, false).ok()?;
+        Some(ApiUrlInput(url.to_owned()))
+    }
+}
+
+/// `/set/data/papago_client_id`: a trimmed non-empty string with no whitespace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PapagoClientIdInput(pub String);
+
+impl FromRequest for Option<PapagoClientIdInput> {
+    fn from_request(data: &Value) -> Self {
+        let id = data.as_str()?.trim();
+        (!id.is_empty() && !id.chars().any(char::is_whitespace)).then(|| PapagoClientIdInput(id.to_owned()))
+    }
+}
+
 /// `/get/data/voice_output_devices`: optional `{"talk_ai": true}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VoiceOutputDevicesQuery {
@@ -205,5 +229,28 @@ mod tests {
         assert!(SpeechServerDevicesQuery::from_request(&json!({"refresh": true})).refresh);
         assert!(!SpeechServerDevicesQuery::from_request(&Value::Null).refresh);
         assert!(!SpeechServerDevicesQuery::from_request(&json!({"refresh": 1})).refresh);
+    }
+
+    #[test]
+    fn api_url_and_papago_client_id_validate_at_boundary() {
+        assert_eq!(
+            Option::<ApiUrlInput>::from_request(&json!("  https://api.example.com/v1  ")),
+            Some(ApiUrlInput("https://api.example.com/v1".into()))
+        );
+        assert_eq!(
+            Option::<ApiUrlInput>::from_request(&json!("http://127.0.0.1:1234/v1")),
+            Some(ApiUrlInput("http://127.0.0.1:1234/v1".into()))
+        );
+        for bad in [json!(""), json!("   "), json!("ftp://example.com"), json!("http://example.com/v1"), json!(123), json!(null)] {
+            assert_eq!(Option::<ApiUrlInput>::from_request(&bad), None, "{bad}");
+        }
+
+        assert_eq!(
+            Option::<PapagoClientIdInput>::from_request(&json!("  client-123  ")),
+            Some(PapagoClientIdInput("client-123".into()))
+        );
+        for bad in [json!(""), json!("   "), json!("has space"), json!("tab\there"), json!(123), json!(null)] {
+            assert_eq!(Option::<PapagoClientIdInput>::from_request(&bad), None, "{bad}");
+        }
     }
 }
