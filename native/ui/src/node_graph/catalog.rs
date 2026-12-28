@@ -194,6 +194,8 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.output" => CardIconGlyph::VirtualMic,
         "core.speaker_output" => CardIconGlyph::SpeakerOut,
         "core.file.srt" | "core.file.txt" | "core.file.translated_srt" | "core.file.wav" => CardIconGlyph::File,
+        "core.file_append" => CardIconGlyph::FileAppend,
+        "core.osc_send" => CardIconGlyph::OscSend,
         _ => CardIconGlyph::Plugin,
     }
 }
@@ -228,12 +230,17 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::Switch
         | CardIconGlyph::LanguageDetect
         | CardIconGlyph::RandomChoice
-        | CardIconGlyph::File => PORT_TEXT_COLOR,
+        | CardIconGlyph::File
+        | CardIconGlyph::FileAppend => PORT_TEXT_COLOR,
         CardIconGlyph::TriggerHotkey | CardIconGlyph::TriggerInterval | CardIconGlyph::TriggerAudioLevel => theme.palette.speaker_c,
         CardIconGlyph::Asr | CardIconGlyph::Caption | CardIconGlyph::CaptionDelay => Color::hex(0x60a5fa),
         CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
         CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
-        CardIconGlyph::TalkAi | CardIconGlyph::AvatarLink | CardIconGlyph::Chatbox | CardIconGlyph::Plugin => theme.palette.state_warning,
+        CardIconGlyph::TalkAi
+        | CardIconGlyph::AvatarLink
+        | CardIconGlyph::Chatbox
+        | CardIconGlyph::OscSend
+        | CardIconGlyph::Plugin => theme.palette.state_warning,
     };
     (glyph, color)
 }
@@ -335,6 +342,8 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.file.txt" => ng::node_kind::FILE_TXT.to_string(),
         "core.file.translated_srt" => ng::node_kind::FILE_TRANSLATED_SRT.to_string(),
         "core.file.wav" => ng::node_kind::FILE_WAV.to_string(),
+        "core.file_append" => ng::stage2::KIND_FILE_APPEND.to_string(),
+        "core.osc_send" => ng::stage2::KIND_OSC_SEND.to_string(),
         "core.plugin" => ng::stage2::KIND_PLUGIN.to_string(),
         _ => ng::node_kind::UNKNOWN.to_string(),
     }
@@ -395,6 +404,8 @@ pub(super) fn short_card_name(kind: &str) -> Option<String> {
         "core.file.translated_srt" => short::FILE_TRANSLATED_SRT,
         "core.file.txt" => short::FILE_TXT,
         "core.file.wav" => short::FILE_WAV,
+        "core.file_append" => short::FILE_APPEND,
+        "core.osc_send" => short::OSC_SEND,
         _ => return None,
     };
     Some(key.to_string())
@@ -446,6 +457,8 @@ pub fn kind_description(kind: &str) -> String {
         "core.file.txt" => ng::stage2::DESC_TXT.to_string(),
         "core.file.translated_srt" => ng::stage2::DESC_TRANSLATED_SRT.to_string(),
         "core.file.wav" => ng::stage2::DESC_WAV.to_string(),
+        "core.file_append" => ng::stage2::DESC_FILE_APPEND.to_string(),
+        "core.osc_send" => ng::stage2::DESC_OSC_SEND.to_string(),
         _ => ng::stage2::DESC_PLUGIN.to_string(),
     }
 }
@@ -756,6 +769,8 @@ pub fn real_status_summary(node: &GraphNode, project: &Project, cfg: &NodeConfig
             let (x, y, w, h) = node.screen_region_permille();
             format!("{}%,{}% {}×{}%", x / 10, y / 10, w / 10, h / 10)
         }
+        "core.file_append" => format!("{} ({})", node.append_file(), node.append_format()),
+        "core.osc_send" => format!("{}:{} {}", node.osc_host(), node.osc_port(), node.osc_address()),
         "core.output" => {
             if !cfg.virtual_mic_device.trim().is_empty() {
                 cfg.virtual_mic_device.clone()
@@ -781,7 +796,8 @@ pub(super) fn outlet_words(kind: &str) -> Option<astarot_i18n::Key> {
         "core.output" => ng::sidebar::VOICE,
         "core.caption" => ng::sidebar::CAPTIONS,
         "core.speaker_output" => ng::sidebar::SPEAKER,
-        _ if kind.starts_with("core.file.") => ng::LIVE_AUDIENCE_RECORDING,
+        _ if kind.starts_with("core.file.") || kind == "core.file_append" => ng::LIVE_AUDIENCE_RECORDING,
+        "core.osc_send" => ng::stage2::AVATAR_LINK_OSC,
         _ => return None,
     })
 }
@@ -1925,6 +1941,22 @@ pub fn show_consent_dialog(
                                     ng::stage2::CONSENT_AVATAR_CONTROL.to_string(),
                                 ],
                                 ng::stage2::DESC_AVATAR_LINK.to_string(),
+                            )
+                        } else if pending.node_kind == "core.file_append" {
+                            (
+                                vec![
+                                    ng::stage2::CONSENT_FILE_APPEND_C1.to_string(),
+                                    ng::stage2::CONSENT_FILE_APPEND_C2.to_string(),
+                                ],
+                                ng::stage2::DESC_FILE_APPEND.to_string(),
+                            )
+                        } else if pending.node_kind == "core.osc_send" {
+                            (
+                                vec![
+                                    ng::stage2::CONSENT_OSC_SEND_C1.to_string(),
+                                    ng::stage2::CONSENT_OSC_SEND_C2.to_string(),
+                                ],
+                                ng::stage2::DESC_OSC_SEND.to_string(),
                             )
                         } else if pending.node_kind == "core.talk_ai" {
                             (
