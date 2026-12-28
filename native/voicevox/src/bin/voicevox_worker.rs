@@ -33,7 +33,7 @@ use libloading::Library;
 use serde_json::Value;
 
 use astarot_voicevox::files;
-use astarot_voicevox::protocol::{codes, Device, Event, Measured, Ready, Request, Style, Synthesis, Voice, MAX_THREADS};
+use astarot_voicevox::protocol::{codes, valid_name, valid_speaker_uuid, Device, Event, Measured, Ready, Request, Style, Synthesis, Voice, MAX_THREADS};
 use astarot_voicevox::synthesis::{measure, serve, Synthesizer};
 
 /// `VoicevoxResultCode`.
@@ -236,12 +236,12 @@ unsafe fn take_bytes(api: &Api, pointer: *mut u8, length: usize) -> Vec<u8> {
 /// The characters of a VVM's metas and their styles that read text (not the singing ones).
 fn voices_of(metas: &str) -> Vec<Voice> {
     let Ok(Value::Array(speakers)) = serde_json::from_str::<Value>(metas) else { return Vec::new() };
-    let name_ok = |name: &&str| (1..=128).contains(&name.chars().count()) && !name.chars().any(char::is_control);
+    let name_ok = |name: &&str| valid_name(name);
     speakers
         .iter()
         .filter_map(|speaker| {
             let name = speaker.get("name").and_then(Value::as_str).filter(name_ok)?;
-            let speaker_uuid = speaker.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| (1..=64).contains(&uuid.len()) && uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))?;
+            let speaker_uuid = speaker.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| valid_speaker_uuid(uuid))?;
             let styles: Vec<Style> = speaker
                 .get("styles")
                 .and_then(Value::as_array)?
