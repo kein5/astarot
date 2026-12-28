@@ -91,7 +91,7 @@ fn saved_device(state_dir: &Path) -> Option<String> {
 
 /// What a start loads.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Choice {
+pub(crate) struct Choice {
     /// The ONNX Runtime library and those to load before it; none when nothing was found.
     onnx_runtime: Option<(PathBuf, Vec<PathBuf>)>,
     /// The GPU build it is, if it is one.
@@ -138,6 +138,21 @@ pub fn use_openvr_library(app_dir: &Path) {
 
 static CHOSEN: OnceLock<Choice> = OnceLock::new();
 
+/// Recovers any interrupted runtime library repair and selects the libraries for `app_dir` and
+/// `state_dir`, without modifying process-global state.
+pub(crate) fn select_libraries(app_dir: &Path, state_dir: &Path) -> Choice {
+    // A runtime repair stopped part way gets its earlier libraries back before they are
+    // looked for (#517), not only when the voice area starts, and one the app's own
+    // libraries held up last time puts its new ones in place before they are loaded (#900).
+    let put = runtimes::recover_libraries(&state_dir.join(RUNTIMES_FOLDER));
+    let mut choice = choose(app_dir, state_dir);
+    for (runtime, done) in put {
+        let outcome = if done { "put in place" } else { "still waiting" };
+        choice.line.push_str(&format!(", the repaired libraries of {runtime} {outcome}"));
+    }
+    choice
+}
+
 /// Points chat reading, translation and OpenVR at their libraries ([`choose`]). Returns a line
 /// for the log. The first call decides for the whole process, as ONNX Runtime is loaded once;
 /// later calls return the same line. Call before any of them is used, and before the
@@ -145,15 +160,7 @@ static CHOSEN: OnceLock<Choice> = OnceLock::new();
 pub fn use_libraries(app_dir: &Path, state_dir: &Path) -> String {
     CHOSEN
         .get_or_init(|| {
-            // A runtime repair stopped part way gets its earlier libraries back before they are
-            // looked for (#517), not only when the voice area starts, and one the app's own
-            // libraries held up last time puts its new ones in place before they are loaded (#900).
-            let put = runtimes::recover_libraries(&state_dir.join(RUNTIMES_FOLDER));
-            let mut choice = choose(app_dir, state_dir);
-            for (runtime, done) in put {
-                let outcome = if done { "put in place" } else { "still waiting" };
-                choice.line.push_str(&format!(", the repaired libraries of {runtime} {outcome}"));
-            }
+            let choice = select_libraries(app_dir, state_dir);
             if let Some((library, dependencies)) = &choice.onnx_runtime {
                 astarot_onnx_runtime::use_library_with(library.clone(), dependencies.clone());
             }
@@ -166,16 +173,20 @@ pub fn use_libraries(app_dir: &Path, state_dir: &Path) -> String {
         .clone()
 }
 
+/// The ONNX Runtime library paths recorded in `choice`.
+pub(crate) fn loaded_onnx_runtime_from(choice: Option<&Choice>) -> Vec<PathBuf> {
+    choice
+        .and_then(|choice| choice.onnx_runtime.as_ref())
+        .map(|(library, dependencies)| std::iter::once(library.clone()).chain(dependencies.iter().cloned()).collect())
+        .unwrap_or_default()
+}
+
 /// The ONNX Runtime library the start pointed this process at and those loaded before it: what a
 /// repair of the runtime that holds them cannot replace on Windows while the app runs, so it puts
 /// them in place at the next start (#880, #900).
 /// Empty before [`use_libraries`].
 pub fn loaded_onnx_runtime() -> Vec<PathBuf> {
-    CHOSEN
-        .get()
-        .and_then(|choice| choice.onnx_runtime.as_ref())
-        .map(|(library, dependencies)| std::iter::once(library.clone()).chain(dependencies.iter().cloned()).collect())
-        .unwrap_or_default()
+    loaded_onnx_runtime_from(CHOSEN.get())
 }
 
 /// The ONNX Runtime library the process loads, as the start decided it.
@@ -190,16 +201,22 @@ pub enum OnnxRuntimeLibrary {
     Other,
 }
 
-/// Which library [`use_libraries`] pointed ONNX Runtime at. `ORT_DYLIB_PATH` wins over it.
-pub fn onnx_runtime_library() -> OnnxRuntimeLibrary {
-    if std::env::var_os(astarot_onnx_runtime::LIBRARY_VARIABLE).is_some_and(|path| !path.is_empty()) {
+/// Classifies the ONNX Runtime library from an explicit `ORT_DYLIB_PATH` override and selection.
+pub(crate) fn onnx_runtime_library_from(env_override: Option<&std::ffi::OsStr>, chosen: Option<&Choice>) -> OnnxRuntimeLibrary {
+    if env_override.is_some_and(|path| !path.is_empty()) {
         return OnnxRuntimeLibrary::Other;
     }
-    match CHOSEN.get() {
+    match chosen {
         Some(Choice { gpu: Some(device), .. }) => OnnxRuntimeLibrary::Gpu(device),
         Some(Choice { onnx_runtime: Some(_), .. }) => OnnxRuntimeLibrary::Shipped,
         _ => OnnxRuntimeLibrary::Other,
     }
+}
+
+/// Which library [`use_libraries`] pointed ONNX Runtime at. `ORT_DYLIB_PATH` wins over it.
+pub fn onnx_runtime_library() -> OnnxRuntimeLibrary {
+    let env_override = std::env::var_os(astarot_onnx_runtime::LIBRARY_VARIABLE);
+    onnx_runtime_library_from(env_override.as_deref(), CHOSEN.get())
 }
 
 #[cfg(test)]
@@ -358,5 +375,23 @@ mod tests {
         assert_eq!(saved_device(state.path()), None);
         save_device(state.path(), "directml");
         assert_eq!(saved_device(state.path()).as_deref(), Some("directml"));
+    }
+
+    #[test]
+    fn onnx_runtime_library_from_respects_override_and_choice_without_globals() {
+        use std::ffi::OsStr;
+        let shipped = Choice { onnx_runtime: Some((PathBuf::from("/lib/ort.so"), Vec::new())), gpu: None, openvr: None, line: String::new() };
+        let gpu = Choice { onnx_runtime: Some((PathBuf::from("/lib/ort.so"), vec![PathBuf::from("/lib/cu.so")])), gpu: Some("cuda"), openvr: None, line: String::new() };
+        let empty = Choice { onnx_runtime: None, gpu: None, openvr: None, line: String::new() };
+
+        assert_eq!(onnx_runtime_library_from(None, None), OnnxRuntimeLibrary::Other);
+        assert_eq!(onnx_runtime_library_from(None, Some(&empty)), OnnxRuntimeLibrary::Other);
+        assert_eq!(onnx_runtime_library_from(None, Some(&shipped)), OnnxRuntimeLibrary::Shipped);
+        assert_eq!(onnx_runtime_library_from(Some(OsStr::new("")), Some(&shipped)), OnnxRuntimeLibrary::Shipped);
+        assert_eq!(onnx_runtime_library_from(Some(OsStr::new("/override/ort.so")), Some(&shipped)), OnnxRuntimeLibrary::Other);
+        assert_eq!(onnx_runtime_library_from(None, Some(&gpu)), OnnxRuntimeLibrary::Gpu("cuda"));
+        assert_eq!(onnx_runtime_library_from(Some(OsStr::new("/override/ort.so")), Some(&gpu)), OnnxRuntimeLibrary::Other);
+        assert_eq!(loaded_onnx_runtime_from(None), Vec::<PathBuf>::new());
+        assert_eq!(loaded_onnx_runtime_from(Some(&gpu)), vec![PathBuf::from("/lib/ort.so"), PathBuf::from("/lib/cu.so")]);
     }
 }

@@ -243,7 +243,13 @@ fn redact_url(url: &str) -> String {
 /// replace safely (`/`).
 pub fn home_prefixes() -> Vec<String> {
     let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let Some(home) = std::env::var_os(variable).map(|h| h.to_string_lossy().trim_end_matches(['/', '\\']).to_string()) else {
+    home_prefixes_from(std::env::var_os(variable).as_deref())
+}
+
+/// [`home_prefixes`] for an explicitly provided home directory value instead of reading the
+/// process environment.
+pub fn home_prefixes_from(home: Option<&std::ffi::OsStr>) -> Vec<String> {
+    let Some(home) = home.map(|h| h.to_string_lossy().trim_end_matches(['/', '\\']).to_string()) else {
         return Vec::new();
     };
     if home.chars().filter(|c| !matches!(c, '/' | '\\')).count() < 2 {
@@ -1160,6 +1166,19 @@ mod tests {
         let written = read(dir.path(), "process.log");
         assert!(written.contains(" - process - WARNING - 1 line was dropped"), "{written}");
         assert!(written.contains("A line after the note") && !written.contains("A dropped line"), "{written}");
+    }
+
+    #[test]
+    fn home_prefixes_from_uses_injected_home_value() {
+        use std::ffi::OsStr;
+        assert!(home_prefixes_from(None).is_empty());
+        assert!(home_prefixes_from(Some(OsStr::new("/"))).is_empty());
+        assert!(home_prefixes_from(Some(OsStr::new("/a"))).is_empty());
+        assert_eq!(home_prefixes_from(Some(OsStr::new("/home/alice/"))), vec!["/home/alice"]);
+        assert_eq!(
+            home_prefixes_from(Some(OsStr::new(r"C:\Users\alice\"))),
+            vec![r"C:\Users\alice", "C:/Users/alice", r"C:\\Users\\alice"]
+        );
     }
 
     #[test]

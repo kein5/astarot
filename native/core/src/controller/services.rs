@@ -7,7 +7,7 @@
 //! from its port alone where it can be: [`super::translation::Translators::new`] reads
 //! [`TranslationPorts`], the downloads [`OpsPorts`], the adapters [`AdapterPorts`].
 
-use super::{adapters, clipboard, downloads, messages, ocr, overlay, speech, steamvr, talk_ai, telemetry, translation, updates, voice};
+use super::{adapters, clipboard, downloads, files, messages, ocr, overlay, speech, steamvr, talk_ai, telemetry, translation, updates, voice};
 use super::RealtimeLimits;
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,6 +65,9 @@ pub struct Services {
     /// ([`super::resource_budget`], #1971), once per run off the request thread. Tests give fixed
     /// sizes, or none.
     pub machine_memory: Arc<dyn Fn() -> super::resource_budget::Machine + Send + Sync>,
+    /// Opens a folder in the OS file manager ([`files::open_folder`]). Tests capture the path
+    /// instead of spawning a file manager.
+    pub open_folder: Arc<dyn Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync>,
 }
 
 /// The model downloads and the usage events ([`super::downloads`], [`super::telemetry`]).
@@ -298,6 +301,7 @@ impl Default for Services {
             process_usage: crate::process_usage::native_reader(),
             resource_usage_refresh: super::gpu_memory::REFRESH,
             machine_memory: Arc::new(super::resource_budget::native_machine),
+            open_folder: Arc::new(files::open_folder),
         }
     }
 }

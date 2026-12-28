@@ -292,6 +292,12 @@ pub fn unregister(vr: &dyn Vr, install: Option<&Install>) -> Unregistered {
     }
 }
 
+/// [`unregister`] for an explicit executable path over the supplied SteamVR handle.
+pub fn unregister_install_at(executable: Option<&std::path::Path>, vr: &dyn Vr) -> Unregistered {
+    let install = executable.and_then(Install::beside);
+    unregister(vr, install.as_ref())
+}
+
 /// [`unregister`] for the executable that runs, over SteamVR itself: the uninstaller runs
 /// `astarot.exe --steamvr-unregister` before it removes the files.
 pub fn unregister_this_install() -> Unregistered {
@@ -300,18 +306,23 @@ pub fn unregister_this_install() -> Unregistered {
     if let Some(app_dir) = executable.as_deref().and_then(std::path::Path::parent) {
         crate::shipped_libraries::use_openvr_library(app_dir);
     }
-    let install = executable.and_then(|executable| Install::beside(&executable));
     let vr = astarot_vr_overlay::openvr::OpenVr::new();
-    unregister(&vr, install.as_ref())
+    unregister_install_at(executable.as_deref(), &vr)
+}
+
+/// Locates the SteamVR manifest beside `executable` when `supported` is true (Windows packages).
+pub(crate) fn install_at(executable: Option<&std::path::Path>, supported: bool) -> Option<Install> {
+    if !supported {
+        return None;
+    }
+    executable.and_then(Install::beside)
 }
 
 /// This install, for [`super::VrPorts::steamvr_install`]: Windows packages only, as only they
 /// ship the manifest.
 pub(crate) fn this_install() -> Option<Install> {
-    if !cfg!(windows) {
-        return None;
-    }
-    std::env::current_exe().ok().and_then(|executable| Install::beside(&executable))
+    let executable = std::env::current_exe().ok();
+    install_at(executable.as_deref(), cfg!(windows))
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
@@ -358,5 +369,23 @@ mod tests {
         assert_eq!(Unasked::NotRunning.state(), AutoLaunch::SteamVrNotRunning);
         assert_eq!(Unasked::Refused(ApplicationError(105)).state(), AutoLaunch::SteamVrUnreachable);
         assert_eq!(Unasked::Connect("VRInitError 108".into()).state(), AutoLaunch::SteamVrUnreachable);
+    }
+
+    #[test]
+    fn install_at_and_unregister_install_at_use_injected_executable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("astarot.exe");
+        assert!(install_at(None, true).is_none());
+        assert!(install_at(Some(&exe), false).is_none());
+        assert!(install_at(Some(&exe), true).is_none());
+
+        let manifest = dir.path().join(astarot_app_identity::steamvr::MANIFEST);
+        std::fs::write(&manifest, r#"{"applications":[{"app_key":"io.github.kein5.astarot"}]}"#).unwrap();
+        assert!(install_at(Some(&exe), false).is_none());
+        assert!(install_at(Some(&exe), true).is_some());
+
+        let fake = astarot_vr_overlay::runtime::fake::FakeVr::default();
+        assert_eq!(unregister_install_at(None, &fake), Unregistered::NoManifest);
+        assert_eq!(unregister_install_at(Some(&exe), &fake), Unregistered::SteamVrNotRunning);
     }
 }
