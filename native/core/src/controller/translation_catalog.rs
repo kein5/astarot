@@ -310,7 +310,7 @@ impl Core {
         let url = entry["url"].as_str().unwrap_or_default();
         let keyless = entry["key_optional"] == true;
         let used = match self.config().secret(&key_entry(id)) {
-            Ok(Some(key)) => self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key })),
+            Ok(Some(key)) => self.set_compatible_key_and_url(crate::protocol::input::FromRequest::from_request(&json!({ "url": url, "auth_key": key }))),
             Ok(None) if keyless && openai_compatible::is_local(url) => self.set_compatible_url_keyless(url),
             Ok(None) => return failure(UiErrorCode::TranslationCatalogKeyMissing.as_str()),
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).

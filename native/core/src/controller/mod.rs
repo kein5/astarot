@@ -11,7 +11,7 @@ pub mod adapters;
 pub mod audio_devices;
 pub mod avatar;
 pub mod clipboard;
-mod credentials;
+pub(crate) mod credentials;
 pub mod talk_ai;
 mod files;
 pub mod gpu_check;
