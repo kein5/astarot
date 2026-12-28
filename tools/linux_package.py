@@ -114,7 +114,7 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False, incl
             path = root / name
             if not path.is_file():
                 raise ValueError(f'Missing runtime component: {name}')
-            if name in ('astarot', 'astarot-cli') or name.startswith('_internal/build/vrct-') or name.endswith(('/speech', '/irodori-cpu')):
+            if name in ('astarot', 'astarot-cli') or name.startswith('_internal/build/astarot-') or name.endswith(('/speech', '/irodori-cpu')):
                 with path.open('rb') as src:
                     header = src.read(20)
                 if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00' or not os.access(path, os.X_OK):
