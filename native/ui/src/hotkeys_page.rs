@@ -497,6 +497,145 @@ impl HotkeysPage {
         self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
     }
 
+    /// Compact inline hotkey control for dense tables (such as Saved phrases): shows keycaps and
+    /// an icon-only clear button when assigned, a compact keyboard icon button when unassigned,
+    /// and a waiting frame while recording keys. Call [`Self::action_notices`] underneath the row
+    /// to show recording hints, conflicts, or desktop shortcut status.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compact_control(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        action: &'static str,
+        config: &Config,
+        link: Option<&CoreLink>,
+        hotkeys: &dyn HotkeyService,
+    ) {
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let busy = self.writes.has_pending();
+        let saved = &config.hotkey_bindings();
+        let label = action_label(action);
+        let keys = saved_keys(saved, action);
+        let id = row_id(action);
+        let recording = self.recording == Some(action);
+        let disabled = !ready || busy;
+        let words = if recording {
+            text::INPUT_PLACEHOLDER.to_string()
+        } else {
+            keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
+        };
+        let said = [label.as_str(), words.as_str()].join(": ");
+        let mut pressed: Option<cpui::Response> = None;
+        let mut cleared = false;
+
+        ui.row().gap(2.0).items_center().children(|ui| {
+            let field = if !recording && keys.is_none() {
+                let mut s = ui.theme();
+                let side = s.control_height_sm;
+                s.spacing = 0.0;
+                ui.with_theme(s, |ui| {
+                    ui.button("")
+                        .w(side)
+                        .icon(IconName::Keyboard)
+                        .small()
+                        .ghost()
+                        .disabled(disabled)
+                        .aria_label(&said)
+                        .tooltip(&said)
+                        .response()
+                })
+            } else {
+                let face = if recording {
+                    HotkeyFace::Waiting(&words)
+                } else {
+                    HotkeyFace::Keys(keys.as_deref().unwrap_or(&[]))
+                };
+                let factor = theme.ui_scaling_percent as f32 / 100.0;
+                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
+                drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
+                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).tooltip(&said).response()
+                })
+            };
+            land(ui, page, id, &field, disabled);
+            if saved.get(action).is_some_and(|keys| !keys.is_null()) {
+                let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
+                let mut s = ui.theme();
+                let side = (s.control_height_sm - 4.0).max(20.0);
+                s.control_height_sm = side;
+                s.spacing = 0.0;
+                let clear = ui.with_theme(s, |ui| {
+                    ui.button("")
+                        .w(side)
+                        .icon(IconName::Close)
+                        .small()
+                        .ghost()
+                        .disabled(disabled)
+                        .aria_label(&clear_words)
+                        .tooltip(&clear_words)
+                        .response()
+                });
+                if !disabled {
+                    page.tab_stop(&clear);
+                }
+                if clear.clicked() && !disabled {
+                    cleared = true;
+                    page.hand_over(ui, &field);
+                }
+            }
+            pressed = Some(field);
+        });
+
+        if let Some(field) = pressed {
+            if recording {
+                self.listen(ui, action, &field, config, link, hotkeys);
+            } else if field.clicked() && !disabled {
+                self.recording = Some(action);
+                let started_by = ui
+                    .input()
+                    .shortcuts
+                    .iter()
+                    .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                    .map(|shortcut| shortcut.key);
+                self.starter = started_by.map(|key| (key, std::time::Instant::now()));
+                self.said = None;
+                ui.focus(&field);
+            }
+        }
+        if cleared {
+            self.recording = None;
+            self.send(action, Value::Null, link);
+        }
+    }
+
+    /// Renders recording hints, conflicts, save refusals, or Wayland desktop-shortcut status
+    /// beneath a row that uses [`Self::compact_control`].
+    pub(crate) fn action_notices(&self, ui: &mut Ui<'_>, theme: &SegalTheme, action: &'static str, config: &Config, hotkeys: &dyn HotkeyService) {
+        let saved = &config.hotkey_bindings();
+        let keys = saved_keys(saved, action);
+        let id = row_id(action);
+        if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
+            if let Some(actual) = assigned.get(action) {
+                let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
+                status_readout(ui, theme, ReadoutTone::Info, &words);
+            } else if keys.is_some() {
+                status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
+            }
+        }
+        if self.recording == Some(action) {
+            status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
+        }
+        if let Some((said_for, Said::Refused(words))) = &self.said
+            && *said_for == action
+        {
+            status_readout(ui, theme, ReadoutTone::Warning, words);
+        }
+        said_under(ui, theme, None, self.writes.refusal(id));
+        if let Some(item) = self.unbound.iter().find(|item| item.action == action) {
+            status_readout(ui, theme, ReadoutTone::Warning, &item.words());
+        }
+    }
+
     /// Binds the saved keys of the actions served now again, where the page is not shown and the
     /// actions served changed: the Saved phrases feature was turned on or off.
     pub fn rebind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {

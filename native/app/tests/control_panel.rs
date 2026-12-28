@@ -1393,6 +1393,7 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
     frames(&mut ctx, &mut target, &mut app, 4);
 
     // 1. Choose an unreadable WAV file for slot 1; the real core refuses it and sets audio_problem.
+    click_button(&mut ctx, &mut target, &mut app, &mut frames, "Audio settings for saved phrase 1");
     click_button(&mut ctx, &mut target, &mut app, &mut frames, "Audio for saved phrase 1: Choose file");
     let dialog_id = opened_dialog.take().expect("file picker opened for bad wav");
     ctx.input.file_dialog = Some((dialog_id, vec![bad_wav.clone()]));
@@ -1538,6 +1539,7 @@ fn losing_focus_before_poll_cancels_record_after_save() {
     frames(&mut ctx, &mut target, &mut app, 4);
 
     // Edit slot 2 and press Record while holding /set/data/saved_phrases so record_after_save arms.
+    click(&mut ctx, &mut target, &mut app, &mut frames, Role::Button, "Audio settings for saved phrase 2");
     click(&mut ctx, &mut target, &mut app, &mut frames, Role::TextInput, "Saved phrase 2");
     ctx.input.keys.push(Key::SelectAll);
     frames(&mut ctx, &mut target, &mut app, 2);
