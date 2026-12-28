@@ -39,7 +39,7 @@ For [0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0), the Windows
 | Ubuntu 24.04, Debian 13 (x64) | deb | Supported | Installed on a clean system: the libraries resolve, the bundled speech engine starts, removal leaves nothing. The window is not opened | Not verified |
 | Fedora 44 (x64) | rpm | Supported | Same as the deb | Not verified |
 | Linux (x64, glibc 2.39 or later) | AppImage | Supported | On a virtual X11 display on Ubuntu 24.04, started by extraction: startup and drawing the main window. Starting through FUSE is not tested | 0.5.2: start through FUSE and by extraction, drawing, the settings screen and shutdown (CachyOS, KDE Plasma on Wayland) |
-| Linux (x64, glibc 2.39 or later) | tar.gz | Best effort | On a virtual X11 display on Ubuntu 24.04, from a read-only location: startup and drawing the main window | Not verified |
+| Linux (x64, glibc 2.39 or later) | tar.gz | Best effort | On a virtual X11 display on Ubuntu 24.04, from a read-only location: startup and drawing the main window | 0.11.0: desktop checks on CachyOS in virtual Wayland sessions (see below) |
 | Other Linux (x64) | deb, rpm, AppImage, tar.gz | Best effort | None | Not verified |
 | ARM64 on Windows or Linux | None | Not supported | None | None |
 | macOS | None | Not supported | None | None |
@@ -50,9 +50,14 @@ Windows records that give the OS version come from Windows 11 Insider Preview bu
 
 | Desktop | Real PC | Notes |
 |---|---|---|
-| KDE Plasma (Wayland) | 0.5.2: start, drawing and the settings screen of the AppImage | The app can run on Wayland or XWayland. ASTAROT uses the desktop's GlobalShortcuts portal. Key delivery is unverified |
-| GNOME and other desktops | Not verified | Where the tray cannot be shown, closing the main window quits the app |
+| KDE Plasma (Wayland) | 0.11.0: KWin 6.8.4 displayed VRM 0.x and 1.0 using layer shell. 0.5.2: AppImage startup, drawing and settings | Screen sharing and hotkeys worked in the same virtual session as the avatars |
+| GNOME (Wayland) | 0.11.0: Mutter 51.2 displayed both VRM formats through XWayland. GNOME Shell 51.2 handled screen sharing and hotkeys in a separate session | Without XWayland or layer shell the avatar cannot appear. Using these features together in a logged-in GNOME session is unverified |
+| Other desktops | Not verified | Where the tray cannot be shown, closing the main window quits the app |
 | X11 session | Not verified | CI runs on a virtual X11 display with no window manager |
+
+On both desktops, the 0.11.0 tar.gz ran in virtual sessions on CachyOS. The Talk AI screen picker captured a monitor or a window. Cancelling started no capture.
+
+The checks did not send images to a service.
 
 The desktop caption overlay runs under X11, XWayland or Wayland with layer shell.
 
@@ -76,15 +81,15 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 | Speech recognition (ASR) and realtime captions | 0.7.0: Listening on a second server with its own model, switches starting/stopping ASR servers, and first-run setup downloading both models | 0.8.0: bundled speech.cpp 0.11.4 Vulkan build. Full captions in the app not verified since 0.5 (checked before 0.5) | Tests without models only |
 | Text to speech (TTS) | 0.8.0: setting up in-app VOICEVOX and reading aloud on CPU and DirectML GPU, and bundled speech servers stopping on GPU. Reading aloud with speech.cpp in the app not verified since 0.5 (checked before 0.5) | Not verified since 0.5 (checked before 0.5). In-app VOICEVOX on Linux (CPU) not verified | Tests without models only |
 | Voice changer (RVC) | Not verified since 0.5 (checked before 0.5) | Not verified since 0.5 (checked before 0.5) | Tests without models only |
-| Talk AI and proxy conversation | 0.8.0: the Talk AI's pill during a conversation. Real Gemini Live, vLLM-Omni screen sharing, the VRM avatar window and proxy conversation in VRChat are not verified | Not verified | Tests with stand-in Realtime, Live and OpenAI-compatible servers |
+| Talk AI and proxy conversation | 0.8.0: the Talk AI's pill during a conversation. Real Gemini Live, vLLM-Omni screen sharing, the VRM avatar window and proxy conversation in VRChat are not verified | 0.11.0: opening the Talk AI and proxy settings did not start a connection. VRM display and local screen capture worked. Live services and proxy conversation in VRChat remain unverified | Tests with stand-in Realtime, Live and OpenAI-compatible servers |
 | Saved phrases and avatar parameter link | Not verified on a real PC (avatar link in VRChat not verified) | Not verified | Core and OSC adapter tests |
-| Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. ASTAROT cannot open the native Wayland screen picker | Tests without models only |
+| Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. Chat reading cannot use the Wayland screen picker that Talk AI uses | Tests without models only |
 | Sending messages to VRChat (OSC) | 0.6.0-beta.1: used with real VRChat without a Windows Firewall prompt | Not verified | Tests without devices, and an integration test with a stand-in OSC receiver (both systems) |
 | Desktop log | Not verified on 0.11.0 | Not verified on 0.11.0 | Open "Log" in the sidebar and select a row to check the text and timing |
 | Launcher on your wrist in VR | Not verified with a real headset | Not verified with a real headset | Tests with a fake SteamVR, from a controller to the core and back |
 | VR captions and earlier VR controls | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
 | Desktop caption overlay | Not verified since 0.5. Before 0.5, shown on top of VRChat | Not verified | Linux X11 window test |
-| Hotkeys | Not verified since 0.5. Checked before 0.5 with keys sent by a program | Not verified | CPUI hotkey tests |
+| Hotkeys | Not verified since 0.5. Checked before 0.5 with keys sent by a program | 0.11.0: on KDE and GNOME, all four Talk AI shortcuts worked with another app in front. Permissions survived an app restart and a simulated login | CPUI hotkey tests |
 | In-app update | 0.5.1: updating the installer version from 0.5.0 | AppImage not verified. deb and rpm update through the package manager | Windows installer update and rollback with a small stand-in payload |
 
 How you update depends on the package. You can update the installer version, a writable AppImage and a replaceable tar.gz folder from inside the app. The ZIP and a read-only AppImage only tell you a new version is out. The deb and rpm do not check for updates ([Install](install#updates)).
