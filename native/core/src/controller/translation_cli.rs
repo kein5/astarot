@@ -693,16 +693,19 @@ impl Core {
         })
     }
 
-    fn set_external_cli_translation(&self, data: Option<&Value>) -> Reply {
-        let Some(value) = data else {
-            return error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
+    fn set_external_cli_translation(&self, request: crate::protocol::input::settings_objects::ExternalCliTranslationRequest) -> Reply {
+        use crate::protocol::input::settings_objects::ExternalCliTranslationRequest;
+        let ExternalCliTranslationRequest::Valid(change) = request else {
+            let ExternalCliTranslationRequest::Invalid(raw) = request else { unreachable!() };
+            return error(UiErrorCode::ValidationConfigValueInvalid, raw);
         };
+        let value = change.to_value();
         match self.config().set("EXTERNAL_CLI_TRANSLATION", value.clone()) {
             Ok(stored) => {
                 self.sync_external_cli_availability();
                 ok(stored)
             }
-            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, value.clone()),
+            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, value),
         }
     }
 
@@ -736,7 +739,7 @@ impl Core {
 
 pub(crate) fn add_cli_routes(b: &mut Builder) {
     b.get("/get/data/external_cli_translation", OPEN, keys::EXTERNAL_CLI_TRANSLATION);
-    b.with("/set/data/external_cli_translation", WAIT, |core, data| core.set_external_cli_translation(Some(data)));
+    b.command("/set/data/external_cli_translation", WAIT, |core, request| core.set_external_cli_translation(request));
     b.with("/get/data/external_cli_status", OPEN, |core, _| ok(core.external_cli_status_json()));
     b.with("/run/test_external_cli_translation", WAIT, |core, _| core.test_external_cli_translation());
 }

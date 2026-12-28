@@ -536,13 +536,17 @@ fn clear_transcript(core: &Core) {
 
 pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
     use super::super::routes::OPEN;
-    for (name, key) in [
-        ("names", keys::TALK_AI_PROXY_NAMES.as_json()),
-        ("options", keys::TALK_AI_PROXY_OPTIONS.as_json()),
-    ] {
-        b.get(&format!("/get/data/talk_ai_proxy_{name}"), OPEN, key);
-        b.with(&format!("/set/data/talk_ai_proxy_{name}"), OPEN, move |core, data| store(core, key, data));
-    }
+    use crate::protocol::input::settings_objects::{ProxyNamesInput, ProxyOptionsChange};
+    b.get("/get/data/talk_ai_proxy_names", OPEN, keys::TALK_AI_PROXY_NAMES);
+    b.command("/set/data/talk_ai_proxy_names", OPEN, |core, names: Option<ProxyNamesInput>| match names {
+        Some(ProxyNamesInput(names)) => store(core, keys::TALK_AI_PROXY_NAMES, &json!(names)),
+        None => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
+    });
+    b.get("/get/data/talk_ai_proxy_options", OPEN, keys::TALK_AI_PROXY_OPTIONS);
+    b.command("/set/data/talk_ai_proxy_options", OPEN, |core, options: Option<ProxyOptionsChange>| match options {
+        Some(options) => store(core, keys::TALK_AI_PROXY_OPTIONS, &options.to_value()),
+        None => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
+    });
     for (name, key) in [
         ("instructions", keys::TALK_AI_PROXY_INSTRUCTIONS),
         ("backend", keys::TALK_AI_PROXY_BACKEND),
