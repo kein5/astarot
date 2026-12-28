@@ -23,6 +23,7 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 pub mod plan;
+pub(crate) mod lang_detect;
 pub(crate) mod local_sinks;
 pub(crate) mod regex_lite;
 pub(crate) mod utility;

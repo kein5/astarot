@@ -119,8 +119,8 @@ pub(crate) struct UtilityStep {
 /// single consistent message timestamp.
 pub(crate) struct UtilityEvalCache {
     base_now_ms: u64,
-    entries: HashMap<(String, String, u64), UtilityOutcome>,
-    switch_matches: HashMap<(String, String, u64), bool>,
+    entries: HashMap<(String, String, u64, String), UtilityOutcome>,
+    switch_matches: HashMap<(String, String, u64, String), bool>,
 }
 
 impl UtilityEvalCache {
@@ -419,28 +419,32 @@ impl UtilityRuntime {
             return UtilityOutcome::Immediate(vec![input.to_owned()]);
         }
         let base_now = cache.base_now_ms;
-        let mut active_ctx = ctx.clone();
-        let mut current: Vec<(u64, String)> = vec![(0, input.to_owned())];
+        let mut current: Vec<(u64, String, UtilityContext)> = vec![(0, input.to_owned(), ctx.clone())];
         for step in chain {
-            let mut next = Vec::new();
-            for (delay_so_far, text) in current {
+            let mut next: Vec<(u64, String, UtilityContext)> = Vec::new();
+            for (delay_so_far, text, mut item_ctx) in current {
                 let effective_now = base_now.saturating_add(delay_so_far);
                 if step.node.kind == LANGUAGE_DETECT_KIND {
                     if let Some(detected) = detect_language(&text) {
-                        active_ctx.language = detected.to_owned();
+                        item_ctx.language = detected.to_owned();
                     }
-                    next.push((delay_so_far, text));
+                    next.push((delay_so_far, text, item_ctx));
                     continue;
                 }
                 if step.node.kind == SWITCH_KIND {
-                    let key = (step.node.id.clone(), text.clone(), delay_so_far);
+                    let key = (
+                        step.node.id.clone(),
+                        text.clone(),
+                        delay_so_far,
+                        item_ctx.language.clone(),
+                    );
                     let matched = *cache
                         .switch_matches
                         .entry(key)
-                        .or_insert_with(|| evaluate_switch(&step.node, &text, &active_ctx));
+                        .or_insert_with(|| evaluate_switch(&step.node, &text, &item_ctx));
                     let port = if matched { "match" } else { "else" };
                     if step.allowed_ports.is_empty() || step.allowed_ports.contains(port) {
-                        next.push((delay_so_far, text));
+                        next.push((delay_so_far, text, item_ctx));
                     }
                     continue;
                 }
@@ -449,18 +453,22 @@ impl UtilityRuntime {
                     &text,
                     delay_so_far,
                     effective_now,
-                    &active_ctx,
+                    &item_ctx,
                     cache,
                 );
                 match out {
                     UtilityOutcome::Immediate(outs) => {
                         for out in outs {
-                            next.push((delay_so_far, out));
+                            next.push((delay_so_far, out, item_ctx.clone()));
                         }
                     }
                     UtilityOutcome::Delayed(outs) => {
                         for (extra_delay, out) in outs {
-                            next.push((delay_so_far.saturating_add(extra_delay), out));
+                            next.push((
+                                delay_so_far.saturating_add(extra_delay),
+                                out,
+                                item_ctx.clone(),
+                            ));
                         }
                     }
                     UtilityOutcome::Dropped => {}
@@ -471,10 +479,15 @@ impl UtilityRuntime {
             }
             current = next;
         }
-        if current.iter().all(|(delay, _)| *delay == 0) {
-            UtilityOutcome::Immediate(current.into_iter().map(|(_, text)| text).collect())
+        if current.iter().all(|(delay, _, _)| *delay == 0) {
+            UtilityOutcome::Immediate(current.into_iter().map(|(_, text, _)| text).collect())
         } else {
-            UtilityOutcome::Delayed(current)
+            UtilityOutcome::Delayed(
+                current
+                    .into_iter()
+                    .map(|(delay, text, _)| (delay, text))
+                    .collect(),
+            )
         }
     }
 
@@ -487,7 +500,12 @@ impl UtilityRuntime {
         ctx: &UtilityContext,
         cache: &mut UtilityEvalCache,
     ) -> UtilityOutcome {
-        let key = (node.id.clone(), text.to_owned(), delay_so_far);
+        let key = (
+            node.id.clone(),
+            text.to_owned(),
+            delay_so_far,
+            ctx.language.clone(),
+        );
         if let Some(cached) = cache.entries.get(&key) {
             return cached.clone();
         }
@@ -962,54 +980,9 @@ fn evaluate_switch(node: &GraphNode, text: &str, ctx: &UtilityContext) -> bool {
     }
 }
 
-/// Offline script-based language detector for routing and templates (no external dependencies).
+/// Offline script + statistical language detector for routing and templates (no external deps).
 pub(crate) fn detect_language(text: &str) -> Option<&'static str> {
-    let mut kana = 0usize;
-    let mut han = 0usize;
-    let mut hangul = 0usize;
-    let mut cyrillic = 0usize;
-    let mut arabic = 0usize;
-    let mut greek = 0usize;
-    let mut thai = 0usize;
-    let mut latin = 0usize;
-    for ch in text.chars() {
-        match ch as u32 {
-            0x3040..=0x309F | 0x30A0..=0x30FF | 0xFF66..=0xFF9F => kana += 1,
-            0x4E00..=0x9FFF | 0x3400..=0x4DBF => han += 1,
-            0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => hangul += 1,
-            0x0400..=0x04FF => cyrillic += 1,
-            0x0600..=0x06FF => arabic += 1,
-            0x0370..=0x03FF => greek += 1,
-            0x0E00..=0x0E7F => thai += 1,
-            _ if ch.is_ascii_alphabetic() => latin += 1,
-            _ => {}
-        }
-    }
-    if kana > 0 {
-        return Some("Japanese");
-    }
-    if hangul > 0 {
-        return Some("Korean");
-    }
-    if han > 0 {
-        return Some("Chinese");
-    }
-    if cyrillic > 0 {
-        return Some("Russian");
-    }
-    if arabic > 0 {
-        return Some("Arabic");
-    }
-    if greek > 0 {
-        return Some("Greek");
-    }
-    if thai > 0 {
-        return Some("Thai");
-    }
-    if latin > 0 {
-        return Some("English");
-    }
-    None
+    super::lang_detect::detect_language(text)
 }
 
 fn pick_random_index(len: usize) -> usize {
@@ -1869,5 +1842,75 @@ mod tests {
         assert_eq!(qw, 640);
         assert_eq!(qh, 360);
         assert_eq!(qbuf.len(), (qw * qh * 3) as usize);
+    }
+
+    #[test]
+    fn split_fragments_keep_per_fragment_detected_language_for_template_and_switch() {
+        let runtime = UtilityRuntime::default();
+        let ctx = UtilityContext::default();
+
+        let mut split = GraphNode {
+            id: "sp.lang".into(),
+            kind: TEXT_SPLIT_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(split.set_own(&NodeValue::TextMaxChars(14)));
+
+        let lang = GraphNode {
+            id: "ld.lang".into(),
+            kind: LANGUAGE_DETECT_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+
+        let mut tpl = GraphNode {
+            id: "tpl.lang".into(),
+            kind: TEXT_TEMPLATE_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(tpl.set_own(&NodeValue::TextTemplate("[{lang}] {text}".into())));
+
+        let mut sw = GraphNode {
+            id: "sw.lang".into(),
+            kind: SWITCH_KIND.into(),
+            version: 1,
+            xy: [0, 0],
+            settings: BTreeMap::new(),
+        };
+        assert!(sw.set_own(&NodeValue::SwitchMatchBy("language".into())));
+        assert!(sw.set_own(&NodeValue::SwitchPattern("French".into())));
+
+        // 1. text_split -> language_detect -> text_template keeps French and German per fragment.
+        let tpl_chain = vec![step(split.clone()), step(lang.clone()), step(tpl)];
+        assert_eq!(
+            runtime.evaluate_chain(
+                &tpl_chain,
+                "Bonjour merci. Hallo danke.",
+                &ctx,
+                &mut runtime.begin_message_eval(),
+            ),
+            UtilityOutcome::Immediate(vec![
+                "[French] Bonjour merci.".into(),
+                "[German] Hallo danke.".into(),
+            ])
+        );
+
+        // 2. text_split -> language_detect -> switch routes each fragment by its own language.
+        let match_chain = vec![step(split.clone()), step(lang.clone()), switch_step(sw.clone(), "match")];
+        let else_chain = vec![step(split), step(lang), switch_step(sw, "else")];
+        let mut cache = runtime.begin_message_eval();
+        assert_eq!(
+            runtime.evaluate_chain(&match_chain, "Bonjour merci. Hallo danke.", &ctx, &mut cache),
+            UtilityOutcome::Immediate(vec!["Bonjour merci.".into()])
+        );
+        assert_eq!(
+            runtime.evaluate_chain(&else_chain, "Bonjour merci. Hallo danke.", &ctx, &mut cache),
+            UtilityOutcome::Immediate(vec!["Hallo danke.".into()])
+        );
     }
 }
