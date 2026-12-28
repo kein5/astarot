@@ -586,6 +586,24 @@ impl HotkeysPage {
             pressed = Some(field);
         });
 
+        self.finish_hotkey_press(ui, action, pressed, cleared, recording, disabled, config, link, hotkeys);
+    }
+
+    /// Handles recording start/listen and clearing after a hotkey button and optional clear
+    /// button have been drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_hotkey_press(
+        &mut self,
+        ui: &mut Ui<'_>,
+        action: &'static str,
+        pressed: Option<cpui::Response>,
+        cleared: bool,
+        recording: bool,
+        disabled: bool,
+        config: &Config,
+        link: Option<&CoreLink>,
+        hotkeys: &dyn HotkeyService,
+    ) {
         if let Some(field) = pressed {
             if recording {
                 self.listen(ui, action, &field, config, link, hotkeys);
@@ -835,54 +853,11 @@ impl HotkeysPage {
             focused
         };
         setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Button, control, |ui| {
-            if let Some(field) = pressed.take() {
-                if recording {
-                    self.listen(ui, action, &field, config, link, hotkeys);
-                } else if field.clicked() && !disabled {
-                    // The button waits for keys; it keeps the keyboard, so that the keys
-                    // pressed next come to it.
-                    self.recording = Some(action);
-                    // Started by the keyboard: the key that pressed the button is noted.
-                    let started_by = ui
-                        .input()
-                        .shortcuts
-                        .iter()
-                        .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
-                        .map(|shortcut| shortcut.key);
-                    self.starter = started_by.map(|key| (key, std::time::Instant::now()));
-                    self.said = None;
-                    ui.focus(&field);
-                }
-            }
-            if cleared.get() {
-                self.recording = None;
-                self.send(action, Value::Null, link);
-            }
-            if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
-                if let Some(actual) = assigned.get(action) {
-                    let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
-                    status_readout(ui, theme, ReadoutTone::Info, &words);
-                } else if keys.is_some() {
-                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
-                }
-            }
-            if self.recording == Some(action) {
-                status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
-            }
-            let refused = match &self.said {
-                Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
-                _ => None,
-            };
-            if let Some(refused) = refused {
-                status_readout(ui, theme, ReadoutTone::Warning, refused);
-            }
-            said_under(ui, theme, None, self.writes.refusal(id));
+            self.finish_hotkey_press(ui, action, pressed.take(), cleared.get(), recording, disabled, config, link, hotkeys);
+            self.action_notices(ui, theme, action, config, hotkeys);
             if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
                 let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
                 status_readout(ui, theme, ReadoutTone::Info, &words);
-            }
-            if let Some(item) = self.unbound.iter().find(|item| item.action == action) {
-                status_readout(ui, theme, ReadoutTone::Warning, &item.words());
             }
         });
     }

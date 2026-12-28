@@ -542,37 +542,41 @@ impl SavedPhrasesPage {
             border_strong: p.field_border,
             ..ui.theme()
         };
-        let details_tip = tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS).to_string();
+        let details_tip = format!(
+            "{}\n{}",
+            own_text::LEAD,
+            tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS),
+        );
 
         page.section(ui, sections::SAVED_PHRASES, |ui, page| {
             ui.with_theme(compact, |ui| {
                 ui.column().w_fill().gap((8.0 * factor).round()).children(|ui| {
-                    // Single quiet status strip: details live on the info icon's tooltip.
+                    // Single quiet status strip: details live on the info icon's tooltip & aria description.
                     let info_size = (13.0 * factor).round().max(11.0);
                     let status_size = (12.0 * factor).round().max(10.0);
-                    if hotkeys.is_supported() {
-                        ui.row().w_fill().items_center().gap((6.0 * factor).round()).children(|ui| {
-                            let info = ui
-                                .row()
-                                .items_center()
-                                .children_with_response(|ui| {
-                                    ui.icon(IconName::Info).size(info_size).text_color(p.description_text);
-                                })
-                                .1;
-                            ui.tooltip_with(&info, &details_tip);
-                            if hotkeys_page.is_paused() {
-                                let notice = hotkeys_text::DISABLED_NOTICE.to_string();
-                                ui.text(&notice)
-                                    .w_fill()
-                                    .aria_role(Role::Status)
-                                    .aria_label(&notice)
-                                    .text_size(status_size)
-                                    .text_color(p.description_text);
-                            }
-                        });
-                    } else {
-                        status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
-                    }
+                    ui.row().w_fill().items_center().gap((6.0 * factor).round()).children(|ui| {
+                        let lead_label = own_text::LEAD.to_string();
+                        let info = ui
+                            .icon(IconName::Info)
+                            .size(info_size)
+                            .text_color(p.description_text)
+                            .aria_label(&lead_label)
+                            .aria_description(&details_tip)
+                            .tooltip(&details_tip)
+                            .response();
+                        let _ = info;
+                        if !hotkeys.is_supported() {
+                            status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
+                        } else if hotkeys_page.is_paused() {
+                            let notice = hotkeys_text::DISABLED_NOTICE.to_string();
+                            ui.text(&notice)
+                                .w_fill()
+                                .aria_role(Role::Status)
+                                .aria_label(&notice)
+                                .text_size(status_size)
+                                .text_color(p.description_text);
+                        }
+                    });
                     crate::hotkeys_page::desktop_controls(ui, theme, page, hotkeys);
                     if self.picker_missing {
                         status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());

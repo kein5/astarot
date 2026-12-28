@@ -3421,14 +3421,8 @@ fn saved_phrases_fits_all_eight_slots_within_the_default_window_even_with_one_dr
         settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true });
     });
     run.ready();
-    let config = run.link.backend().core().config();
-    config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
-    let theme = SegalTheme::for_setting("graphite", "", "").with_reduced_motion(true);
-    let mut frame = SettingsFrame::new();
-    frame.open_page(PageId::SavedPhrases);
-    let applied_language = config.read(keys::UI_LANGUAGE);
-    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), languages: LanguageSettings::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), tts_live_servers: None, rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), talk_ai: TalkAiPage::default(), resources: ResourcesPage::new(), plugins: PluginsPage::default(), about: AboutPage::new(), experimental: ExperimentalPage::new() };
-    let mut stage = Stage::new(host, theme.to_cpui_theme(), 870.0, 654.0);
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    stage.target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
     stage.frames(4);
 
     let slot8_label = astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::slot::LABEL, number = 8).to_string();
