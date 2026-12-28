@@ -43,11 +43,12 @@ pub mod controls;
 pub mod downloads;
 pub mod settings_objects;
 pub mod settings_scalars;
-pub(crate) mod talk_ai;
+pub mod talk_ai;
 
 pub use actions::{
-    ImportSavedPhraseAudioRequest, PlaySavedPhraseAudioRequest, SavedPhraseSlotRequest,
-    SendMessageBoxRequest, SpeakerNamesRequest, VirtualMicTestRequest, VocabularyFetchRequest,
+    ImportSavedPhraseAudioRequest, LanguageHotkeyRequest, PlaySavedPhraseAudioRequest,
+    SavedPhraseSlotRequest, SendMessageBoxRequest, SpeakerNamesRequest, VirtualMicTestRequest,
+    VocabularyFetchRequest,
 };
 pub use astarot_voice_conversion::runtime::SetupRequest;
 pub use connections::{
@@ -56,7 +57,8 @@ pub use connections::{
 };
 pub use controls::{
     CaptureRegionInput, DeviceIdInput, DeviceNameInput, MicHostInput, ObsNumericInput,
-    OverlayFontFamily, OverlaySampleText, PortNumber, TabNoChoice, WebSocketHostInput,
+    OscIpAddressInput, OverlayFontFamily, OverlaySampleText, PortNumber, TabNoChoice,
+    WebSocketHostInput,
 };
 pub use downloads::{
     ApplyModelDownloadRequest, ApplyUserModelRequest, CancelModelDownloadRequest,
@@ -66,11 +68,21 @@ pub use downloads::{
 pub use settings_objects::{
     AvatarParametersChange, ExperimentalFeaturesChange, ExternalCliTranslationChange,
     ExternalCliTranslationRequest, HotkeysChange, HotkeysExtraChange, MessageFormatInput,
-    SavedPhrasesChange, ThemeInput, WordFilterList,
+    ProxyNamesInput, ProxyOptionsChange, SavedPhrasesChange, ThemeInput, WordFilterList,
 };
 pub use settings_scalars::{
-    LlmTemperatureInput, OcrBubbleMinTextLengthInput, OcrMinConfidenceInput,
+    LlmTemperatureInput, LogDirectoryInput, OcrBubbleMinTextLengthInput, OcrMinConfidenceInput,
     OcrPollIntervalMsInput, SendMessageButtonTypeInput, UiLanguageInput,
+};
+pub use talk_ai::{
+    TalkAiAudioStartRequest, TalkAiAvatarCornerInput, TalkAiAvatarModelInput,
+    TalkAiAvatarSizeInput, TalkAiInstructionsInput, TalkAiKeyInput, TalkAiLocalUrlInput,
+    TalkAiModelInput, TalkAiProviderInput, TalkAiProxyBackendInput,
+    TalkAiProxyInstructionsInput, TalkAiProxyLocalUrlInput, TalkAiProxyModelInput,
+    TalkAiProxyNoticeAckInput, TalkAiProxyStartRequest, TalkAiScreenDetailInput,
+    TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest,
+    TalkAiStartRequest, TalkAiTurnRequest, TalkAiTurnSource, TalkAiVoiceInput, TalkAudioOutput,
+    TalkCodexStartConsent, TalkScreenReviewGrant, TalkSessionId,
 };
 
 use super::coerce::{python_float, python_int, python_str, truthy};

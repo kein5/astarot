@@ -189,7 +189,7 @@ impl FromRequest for VirtualMicTestRequest {
 /// `/run/swap_translation_languages` and `/run/next_language_preset`: the context snapshot
 /// (`{"tab", "epoch", "generation", "running"}`) produced by `Core::language_hotkey_context`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LanguageHotkeyRequest {
+pub struct LanguageHotkeyRequest {
     pub tab: String,
     pub epoch: u64,
     pub generation: u64,

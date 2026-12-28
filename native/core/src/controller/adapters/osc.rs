@@ -61,7 +61,7 @@ pub(super) fn with(core: &Arc<crate::controller::Core>, f: impl FnOnce(&Arc<Adap
 impl Adapters {
     // ---------------------------------------------------------------- destination
 
-    fn set_osc_ip_address(self: &Arc<Self>, input: OscIpAddressInput) -> Reply {
+    pub(crate) fn set_osc_ip_address(self: &Arc<Self>, input: OscIpAddressInput) -> Reply {
         let _control = self.osc_control.lock().unwrap();
         // Python's ip_address also takes an integer; the handler then fails to open it.
         let ip = match input {
@@ -87,7 +87,7 @@ impl Adapters {
         reply
     }
 
-    fn set_osc_port(self: &Arc<Self>, port: Option<PortNumber>) -> Reply {
+    pub(crate) fn set_osc_port(self: &Arc<Self>, port: Option<PortNumber>) -> Reply {
         let Some(PortNumber(port)) = port else {
             return error(UiErrorCode::ValidationOscPortInvalid, self.config.read_json(keys::OSC_PORT));
         };
@@ -136,7 +136,7 @@ impl Adapters {
     /// advertisement and the discovery stop; mic mute sync then cannot run and is turned off as
     /// when OSCQuery could not start, and VRChat's presence reads unknown. Messages are still
     /// sent. On, receiving starts again for the destination; sync stays as it was left.
-    fn set_osc_query(self: &Arc<Self>, on: bool) -> Reply {
+    pub(crate) fn set_osc_query(self: &Arc<Self>, on: bool) -> Reply {
         let generation = {
             let _control = self.osc_control.lock().unwrap();
             if self.config.read(keys::OSC_QUERY) != on {

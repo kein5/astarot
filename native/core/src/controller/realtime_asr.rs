@@ -936,7 +936,7 @@ impl Core {
     }
 
     /// Running applications currently producing audio, for per-app `core.speaker` selection.
-    fn selectable_speaker_app_options(&self) -> Reply {
+    pub(crate) fn selectable_speaker_app_options(&self) -> Reply {
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.audio_apps() {
             Ok(apps) => ok(json!(

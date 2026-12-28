@@ -431,7 +431,7 @@ impl UpdaterPage {
             && asked_on == channel
         {
             self.answered_on = Some(asked_on);
-            if let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE)) {
+            if let Some(said) = link.and_then(|link| link.latest_event(crate::core_link::LatestPush::SoftwareUpdateInfo)) {
                 self.info_seq = said.seq;
             }
         }
@@ -580,7 +580,7 @@ impl UpdaterPage {
         if self.is_busy() || self.restart_waits {
             return;
         }
-        let Some(said) = link.latest_push(UPDATE_INFO_LINE).filter(|said| said.seq > self.info_seq) else { return };
+        let Some(said) = link.latest_event(crate::core_link::LatestPush::SoftwareUpdateInfo).filter(|said| said.seq > self.info_seq) else { return };
         self.info_seq = said.seq;
         if said.status != 200 || said.result.get("is_update_available").and_then(Value::as_bool) != Some(true) {
             return;

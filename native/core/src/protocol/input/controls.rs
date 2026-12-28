@@ -35,7 +35,7 @@ fn valid_ip(text: &str) -> bool {
 /// handler refuses with `VALIDATION_CANNOT_SET_IP`), or any other invalid value
 /// (`VALIDATION_INVALID_IP`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum OscIpAddressInput {
+pub enum OscIpAddressInput {
     Valid(String),
     Numeric,
     Invalid,

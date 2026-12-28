@@ -146,6 +146,51 @@ const STATE_LINES: [&str; 3] = [
     "/run/software_update_info",
 ];
 
+/// Typed key for unsolicited state / meter lines tracked by [`CoreLink::latest_event`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LatestPush {
+    CheckMicVolume,
+    CheckSpeakerVolume,
+    CheckMicThresholdStopped,
+    CheckSpeakerThresholdStopped,
+    VadAvailable,
+    FeatureReadiness,
+    OscQuery,
+    SteamVrAutoLaunch,
+    SoftwareUpdateInfo,
+}
+
+impl LatestPush {
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::CheckMicVolume => "/run/check_mic_volume",
+            Self::CheckSpeakerVolume => "/run/check_speaker_volume",
+            Self::CheckMicThresholdStopped => "/set/disable/check_mic_threshold",
+            Self::CheckSpeakerThresholdStopped => "/set/disable/check_speaker_threshold",
+            Self::VadAvailable => "/get/data/vad_available",
+            Self::FeatureReadiness => "/get/data/feature_readiness",
+            Self::OscQuery => "/run/enable_osc_query",
+            Self::SteamVrAutoLaunch => "/run/steamvr_auto_launch",
+            Self::SoftwareUpdateInfo => "/run/software_update_info",
+        }
+    }
+
+    pub fn from_endpoint(endpoint: &str) -> Option<Self> {
+        match endpoint {
+            "/run/check_mic_volume" => Some(Self::CheckMicVolume),
+            "/run/check_speaker_volume" => Some(Self::CheckSpeakerVolume),
+            "/set/disable/check_mic_threshold" => Some(Self::CheckMicThresholdStopped),
+            "/set/disable/check_speaker_threshold" => Some(Self::CheckSpeakerThresholdStopped),
+            "/get/data/vad_available" => Some(Self::VadAvailable),
+            "/get/data/feature_readiness" => Some(Self::FeatureReadiness),
+            "/run/enable_osc_query" => Some(Self::OscQuery),
+            "/run/steamvr_auto_launch" => Some(Self::SteamVrAutoLaunch),
+            "/run/software_update_info" => Some(Self::SoftwareUpdateInfo),
+            _ => None,
+        }
+    }
+}
+
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].
 #[derive(Debug, Clone, PartialEq)]
@@ -1042,14 +1087,15 @@ impl CoreLink {
         self.shared.lock().pushes.iter().filter(|push| push.seq > seq).cloned().collect()
     }
 
-    /// The newest line the core sent of a state it says by itself (`/run/enable_osc_query`), or
-    /// none while it has not said it in this run. Unlike [`Self::pushes_since`] it does not
-    /// depend on how many other lines came since: a screen that was not shown meanwhile still
-    /// reads what holds now. None for an endpoint that is not such a state. The level of a
-    /// volume check, that the core stopped one, and whether VAD can be used are read this way
-    /// too; their lines are numbered among themselves, apart from the lines kept in order.
+    /// The newest unsolicited line for the typed [`LatestPush`] channel, or `None` while the core
+    /// has not emitted it in this run.
+    pub fn latest_event(&self, kind: LatestPush) -> Option<Push> {
+        self.shared.lock().latest.get(kind.endpoint()).cloned()
+    }
+
+    /// String-keyed wrapper around [`Self::latest_event`].
     pub fn latest_push(&self, endpoint: &str) -> Option<Push> {
-        self.shared.lock().latest.get(endpoint).cloned()
+        LatestPush::from_endpoint(endpoint).and_then(|kind| self.latest_event(kind))
     }
 
     pub(crate) fn proxy_updates(&self) -> (u64, bool) {

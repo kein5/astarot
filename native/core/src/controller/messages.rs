@@ -4085,7 +4085,7 @@ impl Core {
         ok(json!({ "path": path, "error_code": log.destination_error.map(UiErrorCode::as_str) }))
     }
 
-    fn set_log_directory(&self, input: Option<crate::protocol::input::settings_scalars::LogDirectoryInput>) -> Reply {
+    pub(crate) fn set_log_directory(&self, input: Option<crate::protocol::input::settings_scalars::LogDirectoryInput>) -> Reply {
         use crate::protocol::input::settings_scalars::LogDirectoryInput;
         let mut log = self.messages().log.lock().unwrap();
         let selected = match input {
@@ -4143,7 +4143,7 @@ impl Core {
         self.messages().log.lock().unwrap().stop();
     }
 
-    fn set_logger(&self, on: bool) -> Reply {
+    pub(crate) fn set_logger(&self, on: bool) -> Reply {
         let config = self.config();
         let mut log = self.messages().log.lock().unwrap();
         if config.read(keys::LOGGER_FEATURE) != on {
@@ -4158,6 +4158,64 @@ impl Core {
         ok(config.read_json(keys::LOGGER_FEATURE))
     }
 
+    pub(crate) fn trigger_screen_region_capture_once(self: &Arc<Self>, node_id: Option<&str>) -> Reply {
+        let Some(node_id) = node_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Reply::status(400, json!({ "error": "screen_region_node_required" }));
+        };
+        let Some(project) = self.active_project() else {
+            return Reply::conflict("screen_region_no_project");
+        };
+        let Some(node) = project
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id && n.kind == plan::free_graph::SCREEN_REGION_KIND)
+        else {
+            return Reply::status(400, json!({ "error": "screen_region_node_missing" }));
+        };
+        if !node.consent_confirmed() {
+            return Reply::conflict("screen_region_consent_required");
+        }
+        if !project.graph.node_is_enabled_in_graph(node_id) {
+            return Reply::conflict("screen_region_disabled");
+        }
+        let region = node.screen_region_permille();
+        let source = node.screen_region_source().to_owned();
+        let captured = self.capture_screen_region_frame(&source, region);
+        let (delivered_image, width, height) = match captured {
+            Ok(frame) => {
+                let (w, h) = (frame.width, frame.height);
+                let sent = self.deliver_screen_region_image(node_id, frame);
+                (sent, Some(w), Some(h))
+            }
+            Err(code) => {
+                let text_hook = self.messages().screen_region_hook.read().unwrap().clone();
+                if let Some(text) = text_hook.and_then(|cb| cb(region))
+                    && self.deliver_screen_region_text(node_id, &text)
+                {
+                    return Reply::ok(json!({
+                        "captured": true,
+                        "source": source,
+                        "deliveredImage": false,
+                        "deliveredText": true,
+                    }));
+                }
+                return Reply::conflict(code);
+            }
+        };
+        let text_hook = self.messages().screen_region_hook.read().unwrap().clone();
+        let delivered_text = text_hook
+            .and_then(|cb| cb(region))
+            .is_some_and(|text| self.deliver_screen_region_text(node_id, &text));
+        Reply::ok(json!({
+            "captured": true,
+            "source": source,
+            "width": width,
+            "height": height,
+            "deliveredImage": delivered_image,
+            "deliveredText": delivered_text,
+        }))
+    }
 }
 
 fn check_log_directory(path: &Path) -> Result<(), UiErrorCode> {
@@ -4212,62 +4270,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         }))
     });
     b.with("/run/screen_region_capture_once", super::routes::OPEN, |core, data| {
-        let Some(node_id) = data.get("nodeId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
-            return Reply::status(400, json!({ "error": "screen_region_node_required" }));
-        };
-        let Some(project) = core.active_project() else {
-            return Reply::conflict("screen_region_no_project");
-        };
-        let Some(node) = project
-            .graph
-            .nodes
-            .iter()
-            .find(|n| n.id == node_id && n.kind == plan::free_graph::SCREEN_REGION_KIND)
-        else {
-            return Reply::status(400, json!({ "error": "screen_region_node_missing" }));
-        };
-        if !node.consent_confirmed() {
-            return Reply::conflict("screen_region_consent_required");
-        }
-        if !project.graph.node_is_enabled_in_graph(node_id) {
-            return Reply::conflict("screen_region_disabled");
-        }
-        let region = node.screen_region_permille();
-        let source = node.screen_region_source().to_owned();
-        let captured = core.capture_screen_region_frame(&source, region);
-        let (delivered_image, width, height) = match captured {
-            Ok(frame) => {
-                let (w, h) = (frame.width, frame.height);
-                let sent = core.deliver_screen_region_image(node_id, frame);
-                (sent, Some(w), Some(h))
-            }
-            Err(code) => {
-                let text_hook = core.messages().screen_region_hook.read().unwrap().clone();
-                if let Some(text) = text_hook.and_then(|cb| cb(region))
-                    && core.deliver_screen_region_text(node_id, &text)
-                {
-                    return Reply::ok(json!({
-                        "captured": true,
-                        "source": source,
-                        "deliveredImage": false,
-                        "deliveredText": true,
-                    }));
-                }
-                return Reply::conflict(code);
-            }
-        };
-        let text_hook = core.messages().screen_region_hook.read().unwrap().clone();
-        let delivered_text = text_hook
-            .and_then(|cb| cb(region))
-            .is_some_and(|text| core.deliver_screen_region_text(node_id, &text));
-        Reply::ok(json!({
-            "captured": true,
-            "source": source,
-            "width": width,
-            "height": height,
-            "deliveredImage": delivered_image,
-            "deliveredText": delivered_text,
-        }))
+        core.trigger_screen_region_capture_once(data.get("nodeId").and_then(Value::as_str))
     });
 }
 

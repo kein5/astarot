@@ -147,7 +147,7 @@ impl Screen {
     }
 }
 
-fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
+pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let session = core.talk_ai.lock().unwrap();
     if let Some(state) = &session.state
         && matches!(
@@ -340,7 +340,7 @@ fn jpeg(frame: BgrImage, max_edge: usize) -> Result<Vec<u8>, &'static str> {
 /// Captures at most one screen image on explicit user action for single-shot Talk AI providers
 /// (ChatGPT Plan and Codex). Never starts a background loop; the single JPEG is staged for the
 /// next turn only and refused while speech output is shared to a virtual microphone.
-fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
+pub(super) fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let (session_id, source, edge, factory) = {
         let session = core.talk_ai.lock().unwrap();
         let Some(state) = &session.state else {
@@ -413,6 +413,22 @@ fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::Talk
     ok(json!({ "captured": true, "source": source, "bytes": byte_len }))
 }
 
+pub(super) fn sources_reply() -> Reply {
+    ok(json!([WINDOW, VR, MONITOR]))
+}
+
+pub(super) fn disable(core: &Core, session_id: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+    let mut session = core.talk_ai.lock().unwrap();
+    if session.state.as_ref().is_some_and(|state| {
+        let state = state.lock().unwrap();
+        state.screen.is_some() && session_id.0 == Some(state.id)
+    }) {
+        // Ending the conversation also revokes every image already in its send queue.
+        session.stop();
+    }
+    ok(session.status())
+}
+
 pub(super) fn add(b: &mut Builder<'_>) {
     use crate::protocol::input::talk_ai::{
         TalkAiScreenDetailInput, TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput,
@@ -429,22 +445,10 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.command("/set/data/talk_ai_screen_detail", OPEN, |core, detail: Option<TalkAiScreenDetailInput>| {
         super::store_typed(core, keys::TALK_AI_SCREEN_DETAIL, detail.map(|v| json!(v.0)))
     });
-    b.with("/get/data/talk_ai_screen_sources", OPEN, |_, _| {
-        ok(json!([WINDOW, VR, MONITOR]))
-    });
+    b.with("/get/data/talk_ai_screen_sources", OPEN, |_, _| sources_reply());
     b.command("/set/enable/talk_ai_screen", OPEN, start);
     b.command("/run/talk_ai_capture_screen_once", OPEN, capture_once);
-    b.command("/set/disable/talk_ai_screen", OPEN, |core, session_id: crate::protocol::input::talk_ai::TalkSessionId| {
-        let mut session = core.talk_ai.lock().unwrap();
-        if session.state.as_ref().is_some_and(|state| {
-            let state = state.lock().unwrap();
-            state.screen.is_some() && session_id.0 == Some(state.id)
-        }) {
-            // Ending the conversation also revokes every image already in its send queue.
-            session.stop();
-        }
-        ok(session.status())
-    });
+    b.command("/set/disable/talk_ai_screen", OPEN, |core, session_id| disable(core, session_id));
 }
 
 #[cfg(test)]

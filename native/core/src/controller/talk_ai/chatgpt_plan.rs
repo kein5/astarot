@@ -561,7 +561,7 @@ pub(super) fn speak_reply(
 
 // ------------------------------------------------------------------------- IPC handlers
 
-fn status_payload(core: &Core) -> Value {
+pub(super) fn status_payload(core: &Core) -> Value {
     let consent = core.config().read(keys::TALK_AI_CHATGPT_PLAN_CONSENT);
     let tokens = core.read_chatgpt_plan_tokens();
     let signed_in = tokens.is_some();
@@ -598,7 +598,7 @@ fn status_payload(core: &Core) -> Value {
     })
 }
 
-fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
+pub(super) fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
     let Some(crate::protocol::input::StrictBool(accepted)) = consent else {
         return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
     };
@@ -611,7 +611,7 @@ fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>)
     ok(json!(accepted))
 }
 
-fn sign_in(core: &Core) -> Reply {
+pub(super) fn sign_in(core: &Core) -> Reply {
     if !core.config().read(keys::TALK_AI_CHATGPT_PLAN_CONSENT) {
         return error(UiErrorCode::ChatgptPlanConsentRequired, Value::Null);
     }
@@ -628,17 +628,17 @@ fn sign_in(core: &Core) -> Reply {
     }
 }
 
-fn sign_out(core: &Core) -> Reply {
+pub(super) fn sign_out(core: &Core) -> Reply {
     core.perform_chatgpt_plan_sign_out();
     ok(status_payload(core))
 }
 
-fn reset_limit(core: &Core) -> Reply {
+pub(super) fn reset_limit(core: &Core) -> Reply {
     core.translation.siwc.set_rate_limited(false);
     ok(status_payload(core))
 }
 
-fn send_turn(core: &Core, request: Option<crate::protocol::input::talk_ai::TalkAiTurnRequest>) -> Reply {
+pub(super) fn send_turn(core: &Core, request: Option<crate::protocol::input::talk_ai::TalkAiTurnRequest>) -> Reply {
     let Some(request) = request else {
         return invalid(UiErrorCode::TalkTurnInvalid.as_str());
     };

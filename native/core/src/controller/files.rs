@@ -172,7 +172,7 @@ impl Core {
         }
     }
 
-    fn open_folder_reply(&self, path: &Path) -> Reply {
+    pub(crate) fn open_folder_reply(&self, path: &Path) -> Reply {
         match (self.services().open_folder)(path) {
             Ok(()) => ok_true(),
             // Python let a failed start raise: 500.

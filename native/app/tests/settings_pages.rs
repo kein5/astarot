@@ -338,9 +338,15 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     // A plain switch: the core saves the other value, and the row is free again.
     assert!(!config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES), "off by default");
     let row = "vrchat.send_only_translated_messages";
-    assert!(page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", true), None));
+    assert!(page.writes_mut().send_command(link, row, astarot_core::dispatch::CoreCommand::SetSwitch {
+        switch: astarot_core::dispatch::CoreSwitch::SendOnlyTranslatedMessages,
+        enabled: true,
+    }));
     assert!(page.writes_mut().is_pending(row));
-    assert!(page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", false), None), "the next change waits behind the first");
+    assert!(page.writes_mut().send_command(link, row, astarot_core::dispatch::CoreCommand::SetSwitch {
+        switch: astarot_core::dispatch::CoreSwitch::SendOnlyTranslatedMessages,
+        enabled: false,
+    }), "the next change waits behind the first");
     assert!(!run.received().iter().any(|e| e == "/set/disable/send_only_translated_messages"));
     eventually("the core answers", || {
         page.poll(link, config, Instant::now());
@@ -358,7 +364,10 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     // The mute sync needs OSCQuery, which these settings have off: the core refuses, the row
     // says why in words, and the setting stays as it was.
     let sync = "vrchat.vrc_mic_mute_sync";
-    assert!(page.writes_mut().send(link, sync, &endpoint::set_enabled("vrc_mic_mute_sync", true), None));
+    assert!(page.writes_mut().send_command(link, sync, astarot_core::dispatch::CoreCommand::SetSwitch {
+        switch: astarot_core::dispatch::CoreSwitch::VrcMicMuteSync,
+        enabled: true,
+    }));
     eventually("the core answers", || {
         page.poll(link, config, Instant::now());
         !page.writes_mut().is_pending(sync)
@@ -368,7 +377,10 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     assert!(!words.is_empty() && !words.contains("VRC_MIC_MUTE_SYNC_OSC_DISABLED"), "in words, not by its code: {words}");
     // Another row's refusal is not this one's.
     assert_eq!(page.writes_mut().refusal(row), None);
-    assert!(page.writes_mut().send(link, row, &endpoint::set_enabled("send_only_translated_messages", true), None));
+    assert!(page.writes_mut().send_command(link, row, astarot_core::dispatch::CoreCommand::SetSwitch {
+        switch: astarot_core::dispatch::CoreSwitch::SendOnlyTranslatedMessages,
+        enabled: true,
+    }));
     eventually("the last change is saved", || {
         page.poll(link, config, Instant::now());
         !page.writes_mut().is_pending(row) && config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES)
@@ -431,7 +443,11 @@ fn a_message_format_is_saved_whole_and_the_default_is_the_cores_own() {
     format.translation.separator = " / ".into();
     format.translation_first = true;
     let kind = FormatKind::Send;
-    assert!(page.writes_mut().send(link, kind.id(), &endpoint::set_data(kind.name()), Some(&format.to_stored())));
+    let send_format = <Option<astarot_core::protocol::input::MessageFormatInput> as astarot_core::protocol::input::FromRequest>::from_request(&format.to_stored());
+    assert!(page.writes_mut().send_command(link, kind.id(), astarot_core::dispatch::CoreCommand::SetMessageFormatParts {
+        kind: astarot_core::dispatch::MessageFormatKind::Send,
+        format: send_format,
+    }));
     eventually("the core answers", || {
         page.poll(link, config, Instant::now());
         !page.writes_mut().is_pending(kind.id())
@@ -443,7 +459,11 @@ fn a_message_format_is_saved_whole_and_the_default_is_the_cores_own() {
     // A format with a part missing is refused whole: the saved one stays, and the row says so.
     let kind = FormatKind::Received;
     let broken = serde_json::json!({ "message": { "prefix": "" }, "separator": "\n" });
-    assert!(page.writes_mut().send(link, kind.id(), &endpoint::set_data(kind.name()), Some(&broken)));
+    let broken_format = <Option<astarot_core::protocol::input::MessageFormatInput> as astarot_core::protocol::input::FromRequest>::from_request(&broken);
+    assert!(page.writes_mut().send_command(link, kind.id(), astarot_core::dispatch::CoreCommand::SetMessageFormatParts {
+        kind: astarot_core::dispatch::MessageFormatKind::Received,
+        format: broken_format,
+    }));
     eventually("the core answers", || {
         page.poll(link, config, Instant::now());
         !page.writes_mut().is_pending(kind.id())
@@ -1209,7 +1229,10 @@ fn leaving_advanced_settings_still_consumes_the_auto_save_reply() {
     run.ready();
     let mut page = AdvancedPage::new();
     let logger = astarot_ui::advanced_page::rows::LOGGER;
-    assert!(page.writes_mut().send(&run.link, logger, &endpoint::set_enabled("logger_feature", false), None));
+    assert!(page.writes_mut().send_command(&run.link, logger, astarot_core::dispatch::CoreCommand::SetSwitch {
+        switch: astarot_core::dispatch::CoreSwitch::LoggerFeature,
+        enabled: false,
+    }));
     eventually("the auto-save reply is taken away from the page", || {
         page.poll_away(&run.link, Instant::now());
         !page.writes_mut().is_pending(logger)

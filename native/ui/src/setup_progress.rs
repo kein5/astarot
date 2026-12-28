@@ -592,7 +592,7 @@ impl SetupMonitor {
         }
 
         // Consume unsolicited `/get/data/feature_readiness` pushes from the core's watch thread.
-        if let Some(push) = link.latest_push(FEATURE_READINESS_ENDPOINT)
+        if let Some(push) = link.latest_event(crate::core_link::LatestPush::FeatureReadiness)
             && push.seq > self.readiness_seq
         {
             self.readiness_seq = push.seq;

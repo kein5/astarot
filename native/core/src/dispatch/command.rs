@@ -13,18 +13,27 @@ use crate::protocol::input::{
     DeviceNameInput, DirectStart, DirectVoiceSettings, EngineVoicesQuery, EnginesChoice,
     ExperimentalFeaturesChange, ExternalCliTranslationRequest, HardwareRefreshRequest,
     HotkeysChange, HotkeysExtraChange, ImportSavedPhraseAudioRequest, Int, KeyAndUrl,
-    KeyAndUrlError, LlmTemperatureInput, LogWindow, Measure, MessageFormatInput, MicHostInput,
-    ModelCatalogRequest, ModelsSource, ObsNumericInput, OcrBubbleMinTextLengthInput,
-    OcrMinConfidenceInput, OcrPollIntervalMsInput, OverlayFontFamily, OverlaySampleText,
-    PapagoClientIdInput, PlaySavedPhraseAudioRequest, PortNumber, RealtimeSettingsChange,
-    RealtimeSource, RealtimeStart, RegisterUserModelRequest, RemoveUserModelRequest,
-    SavedPhraseSlotRequest, SavedPhrasesChange, SendMessageBoxRequest, SendMessageButtonTypeInput,
-    SetupRequest, SpeakerNamesRequest, SpeechRemoteAuthKey, SpeechRemoteAuthKeyError,
-    SpeechServerSettingsChange, SpeechServerStop, StartModelDownloadRequest, StrictBool,
-    TabNoChoice, TargetLanguagesChoice, TelemetryAnswer, Text, ThemeInput, TranscriptionOff,
-    TranscriptionOn, Trimmed, TtsModelQuery, TtsOn, UiLanguageInput, VcRuntimeCancel,
-    VirtualMicTestRequest, VocabularyFetchRequest, VoiceOutputDevicesQuery, VoiceSettingsChange,
-    WebSocketHostInput, WebSocketTlsFiles, WeightChoice, WordFilterList, YourLanguagesChoice,
+    KeyAndUrlError, LanguageHotkeyRequest, LlmTemperatureInput, LogDirectoryInput, LogWindow,
+    Measure, MessageFormatInput, MicHostInput, ModelCatalogRequest, ModelsSource, ObsNumericInput,
+    OcrBubbleMinTextLengthInput, OcrMinConfidenceInput, OcrPollIntervalMsInput,
+    OscIpAddressInput, OverlayFontFamily, OverlaySampleText, PapagoClientIdInput,
+    PlaySavedPhraseAudioRequest, PortNumber, ProxyNamesInput, ProxyOptionsChange,
+    RealtimeSettingsChange, RealtimeSource, RealtimeStart, RegisterUserModelRequest,
+    RemoveUserModelRequest, SavedPhraseSlotRequest, SavedPhrasesChange, SendMessageBoxRequest,
+    SendMessageButtonTypeInput, SetupRequest, SpeakerNamesRequest, SpeechRemoteAuthKey,
+    SpeechRemoteAuthKeyError, SpeechServerSettingsChange, SpeechServerStop,
+    StartModelDownloadRequest, StrictBool, TabNoChoice, TalkAiAudioStartRequest,
+    TalkAiAvatarCornerInput, TalkAiAvatarModelInput, TalkAiAvatarSizeInput,
+    TalkAiInstructionsInput, TalkAiKeyInput, TalkAiLocalUrlInput, TalkAiModelInput,
+    TalkAiProviderInput, TalkAiProxyBackendInput, TalkAiProxyInstructionsInput,
+    TalkAiProxyLocalUrlInput, TalkAiProxyModelInput, TalkAiProxyNoticeAckInput,
+    TalkAiProxyStartRequest, TalkAiScreenDetailInput, TalkAiScreenIntervalMsInput,
+    TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest, TalkAiStartRequest, TalkAiTurnRequest,
+    TalkAiVoiceInput, TalkSessionId, TargetLanguagesChoice, TelemetryAnswer, Text, ThemeInput,
+    TranscriptionOff, TranscriptionOn, Trimmed, TtsModelQuery, TtsOn, UiLanguageInput,
+    VcRuntimeCancel, VirtualMicTestRequest, VocabularyFetchRequest, VoiceOutputDevicesQuery,
+    VoiceSettingsChange, WebSocketHostInput, WebSocketTlsFiles, WeightChoice, WordFilterList,
+    YourLanguagesChoice,
 };
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -375,6 +384,31 @@ impl MessageFormatKind {
     }
 }
 
+/// Which Talk AI API key slot a read or write targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TalkAiKeySlot {
+    OpenAi,
+    Gemini,
+}
+
+impl TalkAiKeySlot {
+    pub const ALL: [Self; 2] = [Self::OpenAi, Self::Gemini];
+
+    pub const fn get_endpoint(self) -> &'static str {
+        match self {
+            Self::OpenAi => "/get/data/talk_ai_auth_key",
+            Self::Gemini => "/get/data/talk_ai_gemini_auth_key",
+        }
+    }
+
+    pub const fn set_endpoint(self) -> &'static str {
+        match self {
+            Self::OpenAi => "/set/data/talk_ai_auth_key",
+            Self::Gemini => "/set/data/talk_ai_gemini_auth_key",
+        }
+    }
+}
+
 /// A typed boolean toggle handled through [`CoreCommand::SetSwitch`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CoreSwitch {
@@ -415,11 +449,14 @@ pub enum CoreSwitch {
     StartSpeechServersAtLaunch,
     TalkAiLocalVision,
     TalkAiAvatarOverlay,
+    LoggerFeature,
+    OscQuery,
+    SafeMode,
 }
 
 impl CoreSwitch {
     /// All defined switch variants, for exhaustive lock-key and route tests.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 40] = [
         Self::AutoMicSelect,
         Self::AutoSpeakerSelect,
         Self::SendMessageToVrc,
@@ -457,6 +494,9 @@ impl CoreSwitch {
         Self::StartSpeechServersAtLaunch,
         Self::TalkAiLocalVision,
         Self::TalkAiAvatarOverlay,
+        Self::LoggerFeature,
+        Self::OscQuery,
+        Self::SafeMode,
     ];
 
     /// Resolves a switch name suffix (after `/set/enable/` or `/set/disable/`) to its variant.
@@ -504,6 +544,9 @@ impl CoreSwitch {
             Self::StartSpeechServersAtLaunch => "start_speech_servers_at_launch",
             Self::TalkAiLocalVision => "talk_ai_local_vision",
             Self::TalkAiAvatarOverlay => "talk_ai_avatar_overlay",
+            Self::LoggerFeature => "logger_feature",
+            Self::OscQuery => "osc_query",
+            Self::SafeMode => "safe_mode",
         }
     }
 
@@ -584,6 +627,12 @@ impl CoreSwitch {
             (Self::TalkAiLocalVision, false) => "/set/disable/talk_ai_local_vision",
             (Self::TalkAiAvatarOverlay, true) => "/set/enable/talk_ai_avatar_overlay",
             (Self::TalkAiAvatarOverlay, false) => "/set/disable/talk_ai_avatar_overlay",
+            (Self::LoggerFeature, true) => "/set/enable/logger_feature",
+            (Self::LoggerFeature, false) => "/set/disable/logger_feature",
+            (Self::OscQuery, true) => "/set/enable/osc_query",
+            (Self::OscQuery, false) => "/set/disable/osc_query",
+            (Self::SafeMode, true) => "/set/enable/safe_mode",
+            (Self::SafeMode, false) => "/set/disable/safe_mode",
         }
     }
 
@@ -717,6 +766,59 @@ pub enum CoreCommand {
     TypingMessageBox,
     StopTypingMessageBox,
 
+    // Advanced, resources, VR UI, settings shell, node graph
+    OpenFilepathLogs,
+    OpenFilepathConfigFile,
+    SetOscIpAddress(OscIpAddressInput),
+    SetOscPort(Option<PortNumber>),
+    SetPathLogs(Option<LogDirectoryInput>),
+    SetResourceBudgetDeductionGib(Int),
+    SetRvcBlockMs(Int),
+    SetTtsOutputVolume(Int),
+    SwapTranslationLanguages(Option<LanguageHotkeyRequest>),
+    NextLanguagePreset(Option<LanguageHotkeyRequest>),
+    TriggerScreenRegionCaptureOnce { node_id: Option<String> },
+
+    // Talk AI direct, ChatGPT Plan, and proxy
+    EnableTalkAi(TalkAiStartRequest),
+    EnableTalkAiAudio(TalkAiAudioStartRequest),
+    EnableTalkAiScreen(TalkAiScreenStartRequest),
+    DisableTalkAiScreen(TalkSessionId),
+    CaptureTalkAiScreenOnce(TalkAiScreenStartRequest),
+    CheckTalkAiLocalServer,
+    InterruptTalkAi(TalkSessionId),
+    EndTalkAiTurn(TalkSessionId),
+    SetTalkAiProvider(Option<TalkAiProviderInput>),
+    SetTalkAiLocalUrl(Option<TalkAiLocalUrlInput>),
+    SetTalkAiGeminiModel(Option<TalkAiModelInput>),
+    SetTalkAiVoice(Option<TalkAiVoiceInput>),
+    SetTalkAiInstructions(Option<TalkAiInstructionsInput>),
+    SetTalkAiAuthKey { slot: TalkAiKeySlot, input: Option<TalkAiKeyInput> },
+    SetTalkAiScreenIntervalMs(Option<TalkAiScreenIntervalMsInput>),
+    SetTalkAiScreenLongEdge(Option<TalkAiScreenLongEdgeInput>),
+    SetTalkAiScreenDetail(Option<TalkAiScreenDetailInput>),
+    SetTalkAiAvatarModel(Option<TalkAiAvatarModelInput>),
+    SetTalkAiAvatarCorner(Option<TalkAiAvatarCornerInput>),
+    SetTalkAiAvatarSize(Option<TalkAiAvatarSizeInput>),
+    SendTalkAiTurn(Option<TalkAiTurnRequest>),
+    SetTalkAiChatgptPlanConsent(Option<StrictBool>),
+    SetTalkAiChatgptPlanModel(Option<TalkAiModelInput>),
+    TalkAiChatgptPlanSignIn,
+    TalkAiChatgptPlanSignOut,
+    TalkAiChatgptPlanResetLimit,
+    EnableTalkAiProxy(TalkAiProxyStartRequest),
+    DisableTalkAiProxy,
+    StopTalkAiProxyAnswer(TalkSessionId),
+    ResumeTalkAiProxy(TalkSessionId),
+    ClearTalkAiProxyTranscript,
+    SetTalkAiProxyNames(Option<ProxyNamesInput>),
+    SetTalkAiProxyOptions(Option<ProxyOptionsChange>),
+    SetTalkAiProxyInstructions(Option<TalkAiProxyInstructionsInput>),
+    SetTalkAiProxyBackend(Option<TalkAiProxyBackendInput>),
+    SetTalkAiProxyModel(Option<TalkAiProxyModelInput>),
+    SetTalkAiProxyLocalUrl(Option<TalkAiProxyLocalUrlInput>),
+    SetTalkAiProxyNoticeAck(Option<TalkAiProxyNoticeAckInput>),
+
     // CT-20 immediate stop, mute, and resume controls
     StopVoice,
     DisableTts,
@@ -775,6 +877,15 @@ pub enum CoreCommand {
     GetVcRuntimeState,
     GetUserModels,
     GetSavedPhrasesRecording,
+    GetResourceUsage,
+    GetSelectableSpeakerAppOptions,
+    GetTalkAiStatus,
+    GetTalkAiCatalog,
+    GetTalkAiScreenSources,
+    GetTalkAiAuthKey(TalkAiKeySlot),
+    GetTalkAiChatgptPlanStatus,
+    GetTalkAiProxyReadiness,
+    GetTalkAiProxyTranscript,
 }
 
 impl CoreCommand {
@@ -882,6 +993,55 @@ impl CoreCommand {
             Self::PlaySavedPhrasesAudio(_) => "/run/play_saved_phrases_audio",
             Self::TypingMessageBox => "/run/typing_message_box",
             Self::StopTypingMessageBox => "/run/stop_typing_message_box",
+            Self::OpenFilepathLogs => "/run/open_filepath_logs",
+            Self::OpenFilepathConfigFile => "/run/open_filepath_config_file",
+            Self::SetOscIpAddress(_) => "/set/data/osc_ip_address",
+            Self::SetOscPort(_) => "/set/data/osc_port",
+            Self::SetPathLogs(_) => "/set/data/path_logs",
+            Self::SetResourceBudgetDeductionGib(_) => "/set/data/resource_budget_deduction_gib",
+            Self::SetRvcBlockMs(_) => "/set/data/rvc_block_ms",
+            Self::SetTtsOutputVolume(_) => "/set/data/tts_output_volume",
+            Self::SwapTranslationLanguages(_) => "/run/swap_translation_languages",
+            Self::NextLanguagePreset(_) => "/run/next_language_preset",
+            Self::TriggerScreenRegionCaptureOnce { .. } => "/run/screen_region_capture_once",
+            Self::EnableTalkAi(_) => "/set/enable/talk_ai",
+            Self::EnableTalkAiAudio(_) => "/set/enable/talk_ai_audio",
+            Self::EnableTalkAiScreen(_) => "/set/enable/talk_ai_screen",
+            Self::DisableTalkAiScreen(_) => "/set/disable/talk_ai_screen",
+            Self::CaptureTalkAiScreenOnce(_) => "/run/talk_ai_capture_screen_once",
+            Self::CheckTalkAiLocalServer => "/run/check_talk_ai_local_server",
+            Self::InterruptTalkAi(_) => "/set/data/talk_ai_interrupt",
+            Self::EndTalkAiTurn(_) => "/set/data/talk_ai_end_turn",
+            Self::SetTalkAiProvider(_) => "/set/data/talk_ai_provider",
+            Self::SetTalkAiLocalUrl(_) => "/set/data/talk_ai_local_url",
+            Self::SetTalkAiGeminiModel(_) => "/set/data/talk_ai_gemini_model",
+            Self::SetTalkAiVoice(_) => "/set/data/talk_ai_voice",
+            Self::SetTalkAiInstructions(_) => "/set/data/talk_ai_instructions",
+            Self::SetTalkAiAuthKey { slot, .. } => slot.set_endpoint(),
+            Self::SetTalkAiScreenIntervalMs(_) => "/set/data/talk_ai_screen_interval_ms",
+            Self::SetTalkAiScreenLongEdge(_) => "/set/data/talk_ai_screen_long_edge",
+            Self::SetTalkAiScreenDetail(_) => "/set/data/talk_ai_screen_detail",
+            Self::SetTalkAiAvatarModel(_) => "/set/data/talk_ai_avatar_model",
+            Self::SetTalkAiAvatarCorner(_) => "/set/data/talk_ai_avatar_corner",
+            Self::SetTalkAiAvatarSize(_) => "/set/data/talk_ai_avatar_size",
+            Self::SendTalkAiTurn(_) => "/set/data/talk_ai_turn",
+            Self::SetTalkAiChatgptPlanConsent(_) => "/set/data/talk_ai_chatgpt_plan_consent",
+            Self::SetTalkAiChatgptPlanModel(_) => "/set/data/talk_ai_chatgpt_plan_model",
+            Self::TalkAiChatgptPlanSignIn => "/run/talk_ai_chatgpt_plan_sign_in",
+            Self::TalkAiChatgptPlanSignOut => "/run/talk_ai_chatgpt_plan_sign_out",
+            Self::TalkAiChatgptPlanResetLimit => "/run/talk_ai_chatgpt_plan_reset_limit",
+            Self::EnableTalkAiProxy(_) => "/set/enable/talk_ai_proxy",
+            Self::DisableTalkAiProxy => "/set/disable/talk_ai_proxy",
+            Self::StopTalkAiProxyAnswer(_) => "/set/data/talk_ai_proxy_stop_answer",
+            Self::ResumeTalkAiProxy(_) => "/set/data/talk_ai_proxy_resume",
+            Self::ClearTalkAiProxyTranscript => "/set/data/talk_ai_proxy_clear_transcript",
+            Self::SetTalkAiProxyNames(_) => "/set/data/talk_ai_proxy_names",
+            Self::SetTalkAiProxyOptions(_) => "/set/data/talk_ai_proxy_options",
+            Self::SetTalkAiProxyInstructions(_) => "/set/data/talk_ai_proxy_instructions",
+            Self::SetTalkAiProxyBackend(_) => "/set/data/talk_ai_proxy_backend",
+            Self::SetTalkAiProxyModel(_) => "/set/data/talk_ai_proxy_model",
+            Self::SetTalkAiProxyLocalUrl(_) => "/set/data/talk_ai_proxy_local_url",
+            Self::SetTalkAiProxyNoticeAck(_) => "/set/data/talk_ai_proxy_notice_ack",
             Self::StopVoice => "/run/stop_voice",
             Self::DisableTts => "/run/disable_tts",
             Self::MuteVoice => "/run/mute_voice",
@@ -937,6 +1097,15 @@ impl CoreCommand {
             Self::GetVcRuntimeState => "/get/data/vc_runtime_state",
             Self::GetUserModels => "/get/data/user_models",
             Self::GetSavedPhrasesRecording => "/get/data/saved_phrases_recording",
+            Self::GetResourceUsage => "/get/data/resource_usage",
+            Self::GetSelectableSpeakerAppOptions => "/get/data/selectable_speaker_app_options",
+            Self::GetTalkAiStatus => "/get/data/talk_ai_status",
+            Self::GetTalkAiCatalog => "/get/data/talk_ai_catalog",
+            Self::GetTalkAiScreenSources => "/get/data/talk_ai_screen_sources",
+            Self::GetTalkAiAuthKey(slot) => slot.get_endpoint(),
+            Self::GetTalkAiChatgptPlanStatus => "/get/data/talk_ai_chatgpt_plan_status",
+            Self::GetTalkAiProxyReadiness => "/get/data/talk_ai_proxy_readiness",
+            Self::GetTalkAiProxyTranscript => "/get/data/talk_ai_proxy_transcript",
         }
     }
 
@@ -955,7 +1124,16 @@ impl CoreCommand {
             Self::EnableOcrCapture | Self::DisableOcrCapture => {
                 LockKey::Toggle(Cow::Borrowed("ocr_capture"))
             }
-            Self::DisableTalkAi => LockKey::Toggle(Cow::Borrowed("talk_ai")),
+            Self::EnableTalkAi(_) | Self::DisableTalkAi => {
+                LockKey::Toggle(Cow::Borrowed("talk_ai"))
+            }
+            Self::EnableTalkAiAudio(_) => LockKey::Toggle(Cow::Borrowed("talk_ai_audio")),
+            Self::EnableTalkAiScreen(_) | Self::DisableTalkAiScreen(_) => {
+                LockKey::Toggle(Cow::Borrowed("talk_ai_screen"))
+            }
+            Self::EnableTalkAiProxy(_) | Self::DisableTalkAiProxy => {
+                LockKey::Toggle(Cow::Borrowed("talk_ai_proxy"))
+            }
             Self::SetSwitch { switch, .. } => switch.lock_key(),
             Self::TypingMessageBox | Self::StopTypingMessageBox => LockKey::TypingMessageBox,
             Self::SetCredential { provider, .. }
@@ -1007,7 +1185,13 @@ impl CoreCommand {
             | Self::GetSelectedTranslationEngines
             | Self::SetSelectedTranscriptionEngine(_)
             | Self::TypingMessageBox
-            | Self::StopTypingMessageBox => true,
+            | Self::StopTypingMessageBox
+            | Self::SwapTranslationLanguages(_)
+            | Self::NextLanguagePreset(_)
+            | Self::SetTalkAiChatgptPlanConsent(_)
+            | Self::TalkAiChatgptPlanSignIn
+            | Self::TalkAiChatgptPlanSignOut
+            | Self::TalkAiChatgptPlanResetLimit => true,
             Self::ApplyModelDownload(Some(req)) => req.select_if_empty,
             Self::SetSwitch { switch, .. } => switch.wait_for_init(),
             _ => false,
@@ -1318,7 +1502,67 @@ mod tests {
             CoreCommand::GetVcRuntimeState,
             CoreCommand::GetUserModels,
             CoreCommand::GetSavedPhrasesRecording,
+            CoreCommand::OpenFilepathLogs,
+            CoreCommand::OpenFilepathConfigFile,
+            CoreCommand::SetOscIpAddress(OscIpAddressInput::Invalid),
+            CoreCommand::SetOscPort(Some(PortNumber(9000))),
+            CoreCommand::SetPathLogs(None),
+            CoreCommand::SetResourceBudgetDeductionGib(Int(Some(0))),
+            CoreCommand::SetRvcBlockMs(Int(Some(0))),
+            CoreCommand::SetTtsOutputVolume(Int(Some(100))),
+            CoreCommand::SwapTranslationLanguages(None),
+            CoreCommand::NextLanguagePreset(None),
+            CoreCommand::TriggerScreenRegionCaptureOnce { node_id: None },
+            CoreCommand::EnableTalkAi(crate::protocol::input::FromRequest::from_request(&Value::Null)),
+            CoreCommand::EnableTalkAiAudio(crate::protocol::input::FromRequest::from_request(&Value::Null)),
+            CoreCommand::EnableTalkAiScreen(crate::protocol::input::FromRequest::from_request(&Value::Null)),
+            CoreCommand::DisableTalkAiScreen(TalkSessionId(None)),
+            CoreCommand::CaptureTalkAiScreenOnce(crate::protocol::input::FromRequest::from_request(&Value::Null)),
+            CoreCommand::CheckTalkAiLocalServer,
+            CoreCommand::InterruptTalkAi(TalkSessionId(None)),
+            CoreCommand::EndTalkAiTurn(TalkSessionId(None)),
+            CoreCommand::SetTalkAiProvider(None),
+            CoreCommand::SetTalkAiLocalUrl(None),
+            CoreCommand::SetTalkAiGeminiModel(None),
+            CoreCommand::SetTalkAiVoice(None),
+            CoreCommand::SetTalkAiInstructions(None),
+            CoreCommand::SetTalkAiScreenIntervalMs(None),
+            CoreCommand::SetTalkAiScreenLongEdge(None),
+            CoreCommand::SetTalkAiScreenDetail(None),
+            CoreCommand::SetTalkAiAvatarModel(None),
+            CoreCommand::SetTalkAiAvatarCorner(None),
+            CoreCommand::SetTalkAiAvatarSize(None),
+            CoreCommand::SendTalkAiTurn(None),
+            CoreCommand::SetTalkAiChatgptPlanConsent(None),
+            CoreCommand::SetTalkAiChatgptPlanModel(None),
+            CoreCommand::TalkAiChatgptPlanSignIn,
+            CoreCommand::TalkAiChatgptPlanSignOut,
+            CoreCommand::TalkAiChatgptPlanResetLimit,
+            CoreCommand::EnableTalkAiProxy(crate::protocol::input::FromRequest::from_request(&Value::Null)),
+            CoreCommand::DisableTalkAiProxy,
+            CoreCommand::StopTalkAiProxyAnswer(TalkSessionId(None)),
+            CoreCommand::ResumeTalkAiProxy(TalkSessionId(None)),
+            CoreCommand::ClearTalkAiProxyTranscript,
+            CoreCommand::SetTalkAiProxyNames(None),
+            CoreCommand::SetTalkAiProxyOptions(None),
+            CoreCommand::SetTalkAiProxyInstructions(None),
+            CoreCommand::SetTalkAiProxyBackend(None),
+            CoreCommand::SetTalkAiProxyModel(None),
+            CoreCommand::SetTalkAiProxyLocalUrl(None),
+            CoreCommand::SetTalkAiProxyNoticeAck(None),
+            CoreCommand::GetResourceUsage,
+            CoreCommand::GetSelectableSpeakerAppOptions,
+            CoreCommand::GetTalkAiStatus,
+            CoreCommand::GetTalkAiCatalog,
+            CoreCommand::GetTalkAiScreenSources,
+            CoreCommand::GetTalkAiChatgptPlanStatus,
+            CoreCommand::GetTalkAiProxyReadiness,
+            CoreCommand::GetTalkAiProxyTranscript,
         ]);
+        for slot in TalkAiKeySlot::ALL {
+            commands.push(CoreCommand::GetTalkAiAuthKey(slot));
+            commands.push(CoreCommand::SetTalkAiAuthKey { slot, input: None });
+        }
         commands
     }
 

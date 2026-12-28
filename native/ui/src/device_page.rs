@@ -162,17 +162,17 @@ impl Source {
         }
     }
 
-    fn level_line(self) -> &'static str {
+    fn level_event(self) -> crate::core_link::LatestPush {
         match self {
-            Self::Mic => "/run/check_mic_volume",
-            Self::Speaker => "/run/check_speaker_volume",
+            Self::Mic => crate::core_link::LatestPush::CheckMicVolume,
+            Self::Speaker => crate::core_link::LatestPush::CheckSpeakerVolume,
         }
     }
 
-    fn stopped_line(self) -> &'static str {
+    fn stopped_event(self) -> crate::core_link::LatestPush {
         match self {
-            Self::Mic => "/set/disable/check_mic_threshold",
-            Self::Speaker => "/set/disable/check_speaker_threshold",
+            Self::Mic => crate::core_link::LatestPush::CheckMicThresholdStopped,
+            Self::Speaker => crate::core_link::LatestPush::CheckSpeakerThresholdStopped,
         }
     }
 
@@ -469,10 +469,10 @@ impl DevicePage {
             self.push_seq = link.push_seq();
             for source in Source::BOTH {
                 let check = &mut self.checks[source.at()];
-                check.level_seq = link.latest_push(source.level_line()).map_or(0, |push| push.seq);
-                check.stopped_seq = link.latest_push(source.stopped_line()).map_or(0, |push| push.seq);
+                check.level_seq = link.latest_event(source.level_event()).map_or(0, |push| push.seq);
+                check.stopped_seq = link.latest_event(source.stopped_event()).map_or(0, |push| push.seq);
             }
-            self.vad_seq = link.latest_push("/get/data/vad_available").map_or(0, |push| push.seq);
+            self.vad_seq = link.latest_event(crate::core_link::LatestPush::VadAvailable).map_or(0, |push| push.seq);
             self.hosts_read.send_command(link, CoreCommand::GetSelectableMicHostList);
             self.devices_read[Source::Mic.at()].send_command(link, CoreCommand::GetSelectableMicDeviceOptions);
             self.devices_read[Source::Speaker.at()].send_command(link, CoreCommand::GetSelectableSpeakerDeviceOptions);
@@ -595,7 +595,7 @@ impl DevicePage {
                 _ => {}
             }
         }
-        if let Some(said) = link.latest_push("/get/data/vad_available").filter(|said| said.seq > self.vad_seq) {
+        if let Some(said) = link.latest_event(crate::core_link::LatestPush::VadAvailable).filter(|said| said.seq > self.vad_seq) {
             self.vad_seq = said.seq;
             self.vad_available = said.result.as_bool() == Some(true);
             self.vad_said_since_read = self.vad_read.is_pending();
@@ -634,13 +634,13 @@ impl DevicePage {
                 check.level = 0;
                 check.stopped_while_asked = false;
             }
-            if let Some(stopped) = link.latest_push(source.stopped_line()).filter(|stopped| stopped.seq > check.stopped_seq) {
+            if let Some(stopped) = link.latest_event(source.stopped_event()).filter(|stopped| stopped.seq > check.stopped_seq) {
                 check.stopped_seq = stopped.seq;
                 check.on = false;
                 check.level = 0;
                 check.stopped_while_asked = check.write.is_pending();
             }
-            if let Some(level) = link.latest_push(source.level_line()).filter(|level| level.seq > check.level_seq) {
+            if let Some(level) = link.latest_event(source.level_event()).filter(|level| level.seq > check.level_seq) {
                 check.level_seq = level.seq;
                 if check.on {
                     check.level = level.result.as_u64().map_or(0, |level| u32::try_from(level).unwrap_or(u32::MAX));
@@ -1116,7 +1116,7 @@ impl DevicePage {
             check.problem = None;
             check.level = 0;
             // The levels of a check before this one are not this one's.
-            check.level_seq = link.latest_push(source.level_line()).map_or(check.level_seq, |push| push.seq);
+            check.level_seq = link.latest_event(source.level_event()).map_or(check.level_seq, |push| push.seq);
             check.stopped_while_asked = false;
             check.sent += 1;
             check.write.send_command(

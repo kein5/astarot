@@ -1109,6 +1109,143 @@ impl Core {
             CoreCommand::PlaySavedPhrasesAudio(request) => self.play_saved_phrase_audio(*request),
             CoreCommand::TypingMessageBox => with_adapters(&|a| a.typing()),
             CoreCommand::StopTypingMessageBox => with_adapters(&|a| a.stop_typing()),
+            CoreCommand::OpenFilepathLogs => self.open_folder_reply(&self.conversation_log_directory()),
+            CoreCommand::OpenFilepathConfigFile => {
+                self.open_folder_reply(&self.config().environment().state_dir)
+            }
+            CoreCommand::SetOscIpAddress(input) => {
+                with_adapters(&|a| a.set_osc_ip_address(input.clone()))
+            }
+            CoreCommand::SetOscPort(port) => with_adapters(&|a| a.set_osc_port(*port)),
+            CoreCommand::SetPathLogs(dir) => self.set_log_directory(dir.clone()),
+            CoreCommand::SetResourceBudgetDeductionGib(value) => set_integer(
+                self,
+                keys::RESOURCE_BUDGET_DEDUCTION_GIB,
+                UiErrorCode::ValidationConfigValueInvalid,
+                *value,
+                |v, _| (0..=crate::config::schema::MAX_BUDGET_DEDUCTION_GIB).contains(&v),
+            ),
+            CoreCommand::SetRvcBlockMs(value) => {
+                let reply = set_integer(
+                    self,
+                    keys::RVC_BLOCK_MS,
+                    UiErrorCode::ValidationRvcBlockMs,
+                    *value,
+                    |v, _| u32::try_from(v).is_ok_and(crate::config::schema::is_valid_rvc_block),
+                );
+                let automatic = json!(astarot_voice_conversion::worker::AUTO_BLOCK_MS);
+                if value.0 == Some(0) && self.config().read_json(keys::RVC_BLOCK_MS) == automatic {
+                    let runtimes = self
+                        .config()
+                        .environment()
+                        .state_dir
+                        .join(crate::shipped_libraries::RUNTIMES_FOLDER);
+                    let _ = astarot_voice_conversion::worker::ask_block_timing(&runtimes);
+                }
+                reply
+            }
+            CoreCommand::SetTtsOutputVolume(value) => set_integer(
+                self,
+                keys::TTS_OUTPUT_VOLUME,
+                UiErrorCode::ValidationConfigValueInvalid,
+                *value,
+                |v, _| u16::try_from(v).is_ok_and(|v| crate::config::schema::OUTPUT_VOLUMES.contains(&v)),
+            ),
+            CoreCommand::SwapTranslationLanguages(expected) => {
+                languages::language_hotkey(self, false, expected.clone())
+            }
+            CoreCommand::NextLanguagePreset(expected) => {
+                languages::language_hotkey(self, true, expected.clone())
+            }
+            CoreCommand::TriggerScreenRegionCaptureOnce { node_id } => {
+                self.trigger_screen_region_capture_once(node_id.as_deref())
+            }
+            CoreCommand::EnableTalkAi(request) => self.enable_talk_ai_reply(request.clone()),
+            CoreCommand::EnableTalkAiAudio(request) => self.enable_talk_ai_audio_reply(request.clone()),
+            CoreCommand::EnableTalkAiScreen(request) => {
+                self.enable_talk_ai_screen_reply(request.clone())
+            }
+            CoreCommand::DisableTalkAiScreen(session_id) => {
+                self.disable_talk_ai_screen_reply(*session_id)
+            }
+            CoreCommand::CaptureTalkAiScreenOnce(request) => {
+                self.capture_talk_ai_screen_once_reply(request.clone())
+            }
+            CoreCommand::CheckTalkAiLocalServer => self.check_talk_ai_local_server_reply(),
+            CoreCommand::InterruptTalkAi(session_id) => self.interrupt_talk_ai_reply(*session_id),
+            CoreCommand::EndTalkAiTurn(session_id) => self.end_talk_ai_turn_reply(*session_id),
+            CoreCommand::SetTalkAiProvider(provider) => self.set_talk_ai_provider_reply(*provider),
+            CoreCommand::SetTalkAiLocalUrl(url) => self.set_talk_ai_local_url_reply(url.clone()),
+            CoreCommand::SetTalkAiGeminiModel(model) => {
+                self.set_talk_ai_gemini_model_reply(model.clone())
+            }
+            CoreCommand::SetTalkAiVoice(voice) => self.set_talk_ai_voice_reply(voice.clone()),
+            CoreCommand::SetTalkAiInstructions(text) => {
+                self.set_talk_ai_instructions_reply(text.clone())
+            }
+            CoreCommand::SetTalkAiAuthKey { slot, input } => {
+                self.set_talk_ai_auth_key_reply(*slot, input.clone())
+            }
+            CoreCommand::SetTalkAiScreenIntervalMs(ms) => {
+                self.set_talk_ai_screen_interval_ms_reply(*ms)
+            }
+            CoreCommand::SetTalkAiScreenLongEdge(edge) => {
+                self.set_talk_ai_screen_long_edge_reply(*edge)
+            }
+            CoreCommand::SetTalkAiScreenDetail(detail) => {
+                self.set_talk_ai_screen_detail_reply(*detail)
+            }
+            CoreCommand::SetTalkAiAvatarModel(model) => {
+                self.set_talk_ai_avatar_model_reply(model.clone())
+            }
+            CoreCommand::SetTalkAiAvatarCorner(corner) => {
+                self.set_talk_ai_avatar_corner_reply(*corner)
+            }
+            CoreCommand::SetTalkAiAvatarSize(size) => self.set_talk_ai_avatar_size_reply(*size),
+            CoreCommand::SendTalkAiTurn(request) => self.send_talk_ai_turn_reply(request.clone()),
+            CoreCommand::SetTalkAiChatgptPlanConsent(consent) => {
+                self.set_talk_ai_chatgpt_plan_consent_reply(*consent)
+            }
+            CoreCommand::SetTalkAiChatgptPlanModel(model) => {
+                self.set_talk_ai_chatgpt_plan_model_reply(model.clone())
+            }
+            CoreCommand::TalkAiChatgptPlanSignIn => self.talk_ai_chatgpt_plan_sign_in_reply(),
+            CoreCommand::TalkAiChatgptPlanSignOut => self.talk_ai_chatgpt_plan_sign_out_reply(),
+            CoreCommand::TalkAiChatgptPlanResetLimit => {
+                self.talk_ai_chatgpt_plan_reset_limit_reply()
+            }
+            CoreCommand::EnableTalkAiProxy(request) => {
+                self.enable_talk_ai_proxy_reply(request.clone())
+            }
+            CoreCommand::DisableTalkAiProxy => self.disable_talk_ai_proxy_reply(),
+            CoreCommand::StopTalkAiProxyAnswer(session_id) => {
+                self.stop_talk_ai_proxy_answer_reply(*session_id)
+            }
+            CoreCommand::ResumeTalkAiProxy(session_id) => {
+                self.resume_talk_ai_proxy_reply(*session_id)
+            }
+            CoreCommand::ClearTalkAiProxyTranscript => self.clear_talk_ai_proxy_transcript_reply(),
+            CoreCommand::SetTalkAiProxyNames(names) => {
+                self.set_talk_ai_proxy_names_reply(names.clone())
+            }
+            CoreCommand::SetTalkAiProxyOptions(options) => {
+                self.set_talk_ai_proxy_options_reply(options.clone())
+            }
+            CoreCommand::SetTalkAiProxyInstructions(note) => {
+                self.set_talk_ai_proxy_instructions_reply(note.clone())
+            }
+            CoreCommand::SetTalkAiProxyBackend(backend) => {
+                self.set_talk_ai_proxy_backend_reply(*backend)
+            }
+            CoreCommand::SetTalkAiProxyModel(model) => {
+                self.set_talk_ai_proxy_model_reply(model.clone())
+            }
+            CoreCommand::SetTalkAiProxyLocalUrl(url) => {
+                self.set_talk_ai_proxy_local_url_reply(url.clone())
+            }
+            CoreCommand::SetTalkAiProxyNoticeAck(ack) => {
+                self.set_talk_ai_proxy_notice_ack_reply(*ack)
+            }
             CoreCommand::StopVoice => self.stop_voice_command(),
             CoreCommand::DisableTts => self.disable_tts_command(),
             CoreCommand::MuteVoice => self.mute_voice_command(),
@@ -1180,6 +1317,15 @@ impl Core {
             CoreCommand::GetVcRuntimeState => self.vc_runtime_state_reply(),
             CoreCommand::GetUserModels => self.user_models_reply(),
             CoreCommand::GetSavedPhrasesRecording => self.saved_phrases_recording_reply(),
+            CoreCommand::GetResourceUsage => ok(self.resource_usage()),
+            CoreCommand::GetSelectableSpeakerAppOptions => self.selectable_speaker_app_options(),
+            CoreCommand::GetTalkAiStatus => ok(self.talk_ai_status()),
+            CoreCommand::GetTalkAiCatalog => self.talk_ai_catalog_reply(),
+            CoreCommand::GetTalkAiScreenSources => self.talk_ai_screen_sources_reply(),
+            CoreCommand::GetTalkAiAuthKey(slot) => self.talk_ai_auth_key_reply(*slot),
+            CoreCommand::GetTalkAiChatgptPlanStatus => self.talk_ai_chatgpt_plan_status_reply(),
+            CoreCommand::GetTalkAiProxyReadiness => self.talk_ai_proxy_readiness_reply(),
+            CoreCommand::GetTalkAiProxyTranscript => self.talk_ai_proxy_transcript_reply(),
         }
     }
 
@@ -1302,6 +1448,9 @@ impl Core {
             }
             CoreSwitch::TalkAiLocalVision => self.set_talk_ai_local_vision_command(enabled),
             CoreSwitch::TalkAiAvatarOverlay => self.set_talk_ai_avatar_overlay_command(enabled),
+            CoreSwitch::LoggerFeature => self.set_logger(enabled),
+            CoreSwitch::OscQuery => with_adapters(&|a| a.set_osc_query(enabled)),
+            CoreSwitch::SafeMode => super::settings::set_switch(self, keys::SAFE_MODE, enabled),
         }
     }
 
