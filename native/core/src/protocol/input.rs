@@ -42,6 +42,7 @@ pub(crate) mod connections;
 pub(crate) mod controls;
 pub(crate) mod downloads;
 pub(crate) mod settings_objects;
+pub(crate) mod settings_scalars;
 pub(crate) mod talk_ai;
 
 use super::coerce::{python_float, python_int, python_str, truthy};
@@ -69,30 +70,13 @@ pub trait ObjectSetting {
     fn setting(&self, saved: &Value) -> Value;
 }
 
-/// The value as the UI sent it, for a key's own check to read.
-impl FromRequest for Value {
-    fn from_request(data: &Value) -> Self {
-        data.clone()
-    }
-}
+/// A strict JSON boolean (`true` or `false`); anything else decodes as `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrictBool(pub bool);
 
-/// A write of a setting whose value is never such an object, made against the value it read
-/// (`/set/data/usage_presets`, AR-07 in `docs/spec/atomicity.md`): `{"value": …, "expected": …}`
-/// stores `value` only while the saved value is still `expected`. A request of any other shape is
-/// the value itself ([`ExpectedWrite::Any`]), stored whatever is saved, as before; the key's check
-/// decides what it keeps of either.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ExpectedWrite {
-    Any(Value),
-    Expecting { value: Value, expected: Value },
-}
-
-impl FromRequest for ExpectedWrite {
+impl FromRequest for Option<StrictBool> {
     fn from_request(data: &Value) -> Self {
-        match exactly(data, &["value", "expected"]) {
-            Some(object) => ExpectedWrite::Expecting { value: object["value"].clone(), expected: object["expected"].clone() },
-            None => ExpectedWrite::Any(data.clone()),
-        }
+        data.as_bool().map(StrictBool)
     }
 }
 

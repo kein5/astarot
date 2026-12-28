@@ -10,7 +10,7 @@
 //! [`super::translation`] for translation and [`super::transcription`] for recognition. Choosing a
 //! translation model checks it against the models the service listed for the session, asked again
 //! once that list is older than `RECENT` in [`super::translation`]; choosing a recognition model
-//! checks it against the saved list ([`super::settings::transcription_model`]).
+//! checks it against the saved list ([`super::settings::set_transcription_model`]).
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
@@ -18,8 +18,8 @@ use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, error, ok};
 use crate::config::{Config, Kept, Setting, keys};
 use crate::errors::UiErrorCode;
-use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
+use crate::protocol::input::connections::ApiUrlInput;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -232,14 +232,10 @@ impl Core {
 
     /// `setOpenAICompatibleURL` and `setCustomWhisperURL`: a new destination for a saved key
     /// needs the key again, so the URL changes only while no key is saved (`key_saved`).
-    fn set_endpoint_url(&self, key: Setting<String>, key_saved: impl Fn(&Config) -> bool, invalid: UiErrorCode, data: &Value) -> Reply {
-        let url = match data {
-            Value::String(s) => s.trim().to_string(),
-            _ => return error(invalid, self.config().read_json(key)),
-        };
-        if validate_api_url(&url, false).is_err() {
+    fn set_endpoint_url(&self, key: Setting<String>, key_saved: impl Fn(&Config) -> bool, invalid: UiErrorCode, url: Option<ApiUrlInput>) -> Reply {
+        let Some(ApiUrlInput(url)) = url else {
             return error(invalid, self.config().read_json(key));
-        }
+        };
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().read_json(key) == json!(url) {
             return ok(self.config().read_json(key));
@@ -283,9 +279,9 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         )
     });
     b.get("/get/data/openai_compatible_url", OPEN, keys::OPENAI_COMPATIBLE_URL);
-    b.with("/set/data/openai_compatible_url", WAIT, |core, data| {
+    b.command("/set/data/openai_compatible_url", WAIT, |core, url| {
         let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
-        core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
+        core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, url)
     });
     b.get("/get/data/selectable_openai_compatible_model_list", OPEN, keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST);
     b.get("/get/data/selected_openai_compatible_model", OPEN, keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
@@ -306,9 +302,9 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.add(&format!("/get/data/{name}_auth_key"), OPEN, read(b.core, keys::TRANSCRIPTION_AUTH_KEYS, service.engine));
         b.with(&format!("/delete/data/{name}_auth_key"), WAIT, move |core, _| core.delete_transcription_key(&service));
     }
-    b.with("/set/data/custom_whisper_url", WAIT, |core, data| {
+    b.command("/set/data/custom_whisper_url", WAIT, |core, url| {
         let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
-        core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
+        core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, url)
     });
 }
 

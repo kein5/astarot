@@ -5,7 +5,11 @@
 //! field-level consent and indicator checks.
 
 use super::FromRequest;
+use crate::config::talk_ai as talk_ai_rules;
+use crate::controller::talk_ai::chatgpt_plan::MAX_TURN_CHARS;
+use crate::controller::talk_ai::proxy::NOTICE_VERSION as PROXY_NOTICE_VERSION;
 use serde_json::Value;
+use std::fmt;
 
 /// A request targeting an open Talk AI or proxy session (`{"session_id": u64}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +159,260 @@ impl FromRequest for TalkAiProxyStartRequest {
     }
 }
 
+/// `/set/data/talk_ai_provider`: one of the supported Talk AI providers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiProviderInput(pub &'static str);
+
+impl FromRequest for Option<TalkAiProviderInput> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_str()? {
+            "openai" => Some(TalkAiProviderInput("openai")),
+            "vllm_omni" => Some(TalkAiProviderInput("vllm_omni")),
+            "gemini" => Some(TalkAiProviderInput("gemini")),
+            "chatgpt_plan" => Some(TalkAiProviderInput("chatgpt_plan")),
+            _ => None,
+        }
+    }
+}
+
+/// `/set/data/talk_ai_gemini_model` and `/set/data/talk_ai_chatgpt_plan_model`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiModelInput(pub String);
+
+impl FromRequest for Option<TalkAiModelInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|model| talk_ai_rules::valid_model(model))
+            .map(|model| TalkAiModelInput(model.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_voice`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiVoiceInput(pub String);
+
+impl FromRequest for Option<TalkAiVoiceInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|voice| talk_ai_rules::valid_voice(voice))
+            .map(|voice| TalkAiVoiceInput(voice.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_instructions`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiInstructionsInput(pub String);
+
+impl FromRequest for Option<TalkAiInstructionsInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|text| talk_ai_rules::valid_instructions(text))
+            .map(|text| TalkAiInstructionsInput(text.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_local_url`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiLocalUrlInput(pub String);
+
+impl FromRequest for Option<TalkAiLocalUrlInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|url| talk_ai_rules::valid_local_url(url))
+            .map(|url| TalkAiLocalUrlInput(url.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_auth_key` and `/set/data/talk_ai_gemini_auth_key`: `null` clears the saved
+/// key; a trimmed non-empty printable ASCII string up to 4096 bytes sets it. Never prints the
+/// secret in `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum TalkAiKeyInput {
+    Clear,
+    Set(String),
+}
+
+impl fmt::Debug for TalkAiKeyInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clear => f.write_str("Clear"),
+            Self::Set(_) => f.debug_tuple("Set").field(&"<redacted>").finish(),
+        }
+    }
+}
+
+impl FromRequest for Option<TalkAiKeyInput> {
+    fn from_request(data: &Value) -> Self {
+        if data.is_null() {
+            return Some(TalkAiKeyInput::Clear);
+        }
+        let key = data.as_str()?.trim();
+        (!key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic()))
+            .then(|| TalkAiKeyInput::Set(key.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_avatar_model`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiAvatarModelInput(pub String);
+
+impl FromRequest for Option<TalkAiAvatarModelInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|path| talk_ai_rules::valid_avatar_model(path))
+            .map(|path| TalkAiAvatarModelInput(path.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_avatar_corner`: `"bottom_right"` or `"bottom_left"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiAvatarCornerInput(pub &'static str);
+
+impl FromRequest for Option<TalkAiAvatarCornerInput> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_str()? {
+            "bottom_right" => Some(TalkAiAvatarCornerInput("bottom_right")),
+            "bottom_left" => Some(TalkAiAvatarCornerInput("bottom_left")),
+            _ => None,
+        }
+    }
+}
+
+/// `/set/data/talk_ai_avatar_size`: strict integer in `20..=80`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiAvatarSizeInput(pub i64);
+
+impl FromRequest for Option<TalkAiAvatarSizeInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_i64().filter(|size| (20..=80).contains(size)).map(TalkAiAvatarSizeInput)
+    }
+}
+
+/// `/set/data/talk_ai_turn`: trimmed non-empty turn text (up to [`MAX_TURN_CHARS`], newlines
+/// allowed, other control characters refused) and optional `session_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiTurnRequest {
+    pub session_id: Option<u64>,
+    pub text: String,
+}
+
+impl FromRequest for Option<TalkAiTurnRequest> {
+    fn from_request(data: &Value) -> Self {
+        let text = data["text"].as_str()?.trim();
+        if text.is_empty()
+            || text.chars().count() > MAX_TURN_CHARS
+            || text.chars().any(|c| c.is_control() && c != '\n')
+        {
+            return None;
+        }
+        Some(TalkAiTurnRequest {
+            session_id: data["session_id"].as_u64(),
+            text: text.to_owned(),
+        })
+    }
+}
+
+/// `/set/data/talk_ai_proxy_instructions`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiProxyInstructionsInput(pub String);
+
+impl FromRequest for Option<TalkAiProxyInstructionsInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|note| talk_ai_rules::valid_proxy_note(note))
+            .map(|note| TalkAiProxyInstructionsInput(note.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_proxy_backend`: `"openai"` or `"local"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiProxyBackendInput(pub &'static str);
+
+impl FromRequest for Option<TalkAiProxyBackendInput> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_str()? {
+            "openai" => Some(TalkAiProxyBackendInput("openai")),
+            "local" => Some(TalkAiProxyBackendInput("local")),
+            _ => None,
+        }
+    }
+}
+
+/// `/set/data/talk_ai_proxy_model`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiProxyModelInput(pub String);
+
+impl FromRequest for Option<TalkAiProxyModelInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|model| talk_ai_rules::valid_proxy_model(model))
+            .map(|model| TalkAiProxyModelInput(model.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_proxy_local_url`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiProxyLocalUrlInput(pub String);
+
+impl FromRequest for Option<TalkAiProxyLocalUrlInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|url| talk_ai_rules::valid_proxy_local_url(url))
+            .map(|url| TalkAiProxyLocalUrlInput(url.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_proxy_notice_ack`: strict integer matching [`PROXY_NOTICE_VERSION`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiProxyNoticeAckInput(pub i64);
+
+impl FromRequest for Option<TalkAiProxyNoticeAckInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_i64()
+            .filter(|&version| version == PROXY_NOTICE_VERSION)
+            .map(TalkAiProxyNoticeAckInput)
+    }
+}
+
+/// `/set/data/talk_ai_screen_interval_ms`: strict integer in `250..=10_000`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiScreenIntervalMsInput(pub i64);
+
+impl FromRequest for Option<TalkAiScreenIntervalMsInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_i64()
+            .filter(|ms| (250..=10_000).contains(ms))
+            .map(TalkAiScreenIntervalMsInput)
+    }
+}
+
+/// `/set/data/talk_ai_screen_long_edge`: strict integer in `256..=2048`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiScreenLongEdgeInput(pub i64);
+
+impl FromRequest for Option<TalkAiScreenLongEdgeInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_i64()
+            .filter(|px| (256..=2048).contains(px))
+            .map(TalkAiScreenLongEdgeInput)
+    }
+}
+
+/// `/set/data/talk_ai_screen_detail`: `"auto"`, `"low"`, or `"high"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiScreenDetailInput(pub &'static str);
+
+impl FromRequest for Option<TalkAiScreenDetailInput> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_str()? {
+            "auto" => Some(TalkAiScreenDetailInput("auto")),
+            "low" => Some(TalkAiScreenDetailInput("low")),
+            "high" => Some(TalkAiScreenDetailInput("high")),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +501,81 @@ mod tests {
         assert!(proxy.consent_proxy);
         assert!(proxy.virtual_mic_ack);
         assert!(proxy.indicator_visible);
+    }
+
+    #[test]
+    fn talk_ai_settings_and_key_inputs_validate_at_boundary() {
+        for p in ["openai", "vllm_omni", "gemini", "chatgpt_plan"] {
+            assert_eq!(Option::<TalkAiProviderInput>::from_request(&json!(p)), Some(TalkAiProviderInput(p)));
+        }
+        assert_eq!(Option::<TalkAiProviderInput>::from_request(&json!("unknown")), None);
+        assert_eq!(Option::<TalkAiProviderInput>::from_request(&json!(1)), None);
+
+        assert_eq!(Option::<TalkAiModelInput>::from_request(&json!("models/gemini-2.5")), Some(TalkAiModelInput("models/gemini-2.5".into())));
+        assert_eq!(Option::<TalkAiModelInput>::from_request(&json!("")), Some(TalkAiModelInput(String::new())));
+        assert_eq!(Option::<TalkAiModelInput>::from_request(&json!("bad space")), None);
+
+        assert_eq!(Option::<TalkAiVoiceInput>::from_request(&json!("Kore")), Some(TalkAiVoiceInput("Kore".into())));
+        assert_eq!(Option::<TalkAiVoiceInput>::from_request(&json!("bad voice")), None);
+
+        assert_eq!(Option::<TalkAiInstructionsInput>::from_request(&json!("line1\nline2")), Some(TalkAiInstructionsInput("line1\nline2".into())));
+        assert_eq!(Option::<TalkAiInstructionsInput>::from_request(&json!("bad\rline")), None);
+
+        assert_eq!(
+            Option::<TalkAiLocalUrlInput>::from_request(&json!("ws://127.0.0.1:8000/v1/realtime")),
+            Some(TalkAiLocalUrlInput("ws://127.0.0.1:8000/v1/realtime".into()))
+        );
+        assert_eq!(Option::<TalkAiLocalUrlInput>::from_request(&json!("wss://example.com/v1")), None);
+
+        assert_eq!(Option::<TalkAiKeyInput>::from_request(&Value::Null), Some(TalkAiKeyInput::Clear));
+        let set = Option::<TalkAiKeyInput>::from_request(&json!("  secret-key  ")).unwrap();
+        assert_eq!(set, TalkAiKeyInput::Set("secret-key".into()));
+        assert!(!format!("{set:?}").contains("secret-key"));
+        for bad in [json!(""), json!("   "), json!("has space"), json!("a".repeat(4097)), json!(42)] {
+            assert_eq!(Option::<TalkAiKeyInput>::from_request(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn talk_ai_avatar_turn_proxy_and_screen_inputs_validate_at_boundary() {
+        assert_eq!(Option::<TalkAiAvatarModelInput>::from_request(&json!("a.vrm")), Some(TalkAiAvatarModelInput("a.vrm".into())));
+        assert_eq!(Option::<TalkAiAvatarModelInput>::from_request(&json!("a.glb")), None);
+        assert_eq!(Option::<TalkAiAvatarCornerInput>::from_request(&json!("bottom_left")), Some(TalkAiAvatarCornerInput("bottom_left")));
+        assert_eq!(Option::<TalkAiAvatarCornerInput>::from_request(&json!("top_left")), None);
+        assert_eq!(Option::<TalkAiAvatarSizeInput>::from_request(&json!(20)), Some(TalkAiAvatarSizeInput(20)));
+        assert_eq!(Option::<TalkAiAvatarSizeInput>::from_request(&json!(80)), Some(TalkAiAvatarSizeInput(80)));
+        for bad in [json!(19), json!(81), json!(40.0), json!("40")] {
+            assert_eq!(Option::<TalkAiAvatarSizeInput>::from_request(&bad), None, "{bad}");
+        }
+
+        let turn = Option::<TalkAiTurnRequest>::from_request(&json!({"session_id": 5, "text": "  hello\nworld  "})).unwrap();
+        assert_eq!(turn, TalkAiTurnRequest { session_id: Some(5), text: "hello\nworld".into() });
+        let no_sid = Option::<TalkAiTurnRequest>::from_request(&json!({"text": "hi"})).unwrap();
+        assert_eq!(no_sid.session_id, None);
+        for bad in [json!({}), json!({"text": "   "}), json!({"text": "a\x00b"}), json!({"text": "a".repeat(MAX_TURN_CHARS + 1)}), json!({"text": 1})] {
+            assert_eq!(Option::<TalkAiTurnRequest>::from_request(&bad), None, "{bad}");
+        }
+
+        assert_eq!(Option::<TalkAiProxyInstructionsInput>::from_request(&json!("be brief")), Some(TalkAiProxyInstructionsInput("be brief".into())));
+        assert_eq!(Option::<TalkAiProxyBackendInput>::from_request(&json!("local")), Some(TalkAiProxyBackendInput("local")));
+        assert_eq!(Option::<TalkAiProxyBackendInput>::from_request(&json!("other")), None);
+        assert_eq!(Option::<TalkAiProxyModelInput>::from_request(&json!("qwen3:8b")), Some(TalkAiProxyModelInput("qwen3:8b".into())));
+        assert_eq!(Option::<TalkAiProxyModelInput>::from_request(&json!("bad model")), None);
+        assert_eq!(
+            Option::<TalkAiProxyLocalUrlInput>::from_request(&json!("http://127.0.0.1:11434/v1")),
+            Some(TalkAiProxyLocalUrlInput("http://127.0.0.1:11434/v1".into()))
+        );
+        assert_eq!(Option::<TalkAiProxyLocalUrlInput>::from_request(&json!("https://api.openai.com/v1")), None);
+        assert_eq!(Option::<TalkAiProxyNoticeAckInput>::from_request(&json!(PROXY_NOTICE_VERSION)), Some(TalkAiProxyNoticeAckInput(PROXY_NOTICE_VERSION)));
+        for bad in [json!(0), json!(PROXY_NOTICE_VERSION + 1), json!("1"), json!(true)] {
+            assert_eq!(Option::<TalkAiProxyNoticeAckInput>::from_request(&bad), None, "{bad}");
+        }
+
+        assert_eq!(Option::<TalkAiScreenIntervalMsInput>::from_request(&json!(250)), Some(TalkAiScreenIntervalMsInput(250)));
+        assert_eq!(Option::<TalkAiScreenIntervalMsInput>::from_request(&json!(249)), None);
+        assert_eq!(Option::<TalkAiScreenLongEdgeInput>::from_request(&json!(2048)), Some(TalkAiScreenLongEdgeInput(2048)));
+        assert_eq!(Option::<TalkAiScreenLongEdgeInput>::from_request(&json!(255)), None);
+        assert_eq!(Option::<TalkAiScreenDetailInput>::from_request(&json!("high")), Some(TalkAiScreenDetailInput("high")));
+        assert_eq!(Option::<TalkAiScreenDetailInput>::from_request(&json!("ultra")), None);
     }
 }

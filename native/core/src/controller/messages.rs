@@ -3486,33 +3486,34 @@ impl Core {
         self.resolve_log_directory(&mut self.messages().log.lock().unwrap())
     }
 
-    fn log_directory_reply(&self, data: Option<&Value>) -> Reply {
+    fn get_log_directory(&self) -> Reply {
         let mut log = self.messages().log.lock().unwrap();
-        let path = match data {
-            None => self.resolve_log_directory(&mut log),
-            Some(value) => {
-                let selected = match value {
-                    Value::Null => Ok(None),
-                    Value::String(path) => check_log_directory(Path::new(path)).map(|()| Some(path)),
-                    _ => Err(UiErrorCode::LogDirectoryInvalid),
-                };
-                let path = match selected {
-                    Ok(path) => {
-                        let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, json!(path));
-                        log.destination_error = None;
-                        path.map_or_else(|| PathBuf::from(self.config().read(keys::PATH_LOGS)), PathBuf::from)
-                    }
-                    Err(code) => {
-                        self.reset_log_directory(&mut log, code);
-                        return Reply::status(400, json!({ "path": self.config().read_json(keys::PATH_LOGS), "error_code": code.as_str() }));
-                    }
-                };
-                if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(&path)) {
-                    log.start(&path);
-                }
-                path
+        let path = self.resolve_log_directory(&mut log);
+        ok(json!({ "path": path, "error_code": log.destination_error.map(UiErrorCode::as_str) }))
+    }
+
+    fn set_log_directory(&self, input: Option<crate::protocol::input::settings_scalars::LogDirectoryInput>) -> Reply {
+        use crate::protocol::input::settings_scalars::LogDirectoryInput;
+        let mut log = self.messages().log.lock().unwrap();
+        let selected = match input {
+            Some(LogDirectoryInput::Default) => Ok(None),
+            Some(LogDirectoryInput::Custom(path)) => check_log_directory(Path::new(&path)).map(|()| Some(path)),
+            None => Err(UiErrorCode::LogDirectoryInvalid),
+        };
+        let path = match selected {
+            Ok(path) => {
+                let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, json!(path));
+                log.destination_error = None;
+                path.map_or_else(|| PathBuf::from(self.config().read(keys::PATH_LOGS)), PathBuf::from)
+            }
+            Err(code) => {
+                self.reset_log_directory(&mut log, code);
+                return Reply::status(400, json!({ "path": self.config().read_json(keys::PATH_LOGS), "error_code": code.as_str() }));
             }
         };
+        if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(&path)) {
+            log.start(&path);
+        }
         ok(json!({ "path": path, "error_code": log.destination_error.map(UiErrorCode::as_str) }))
     }
 
@@ -3596,8 +3597,8 @@ fn check_log_directory(path: &Path) -> Result<(), UiErrorCode> {
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/run/send_message_box", WAIT, |core, request| core.send_message_box(request));
-    b.with("/get/data/path_logs", super::routes::OPEN, |core, _| core.log_directory_reply(None));
-    b.with("/set/data/path_logs", super::routes::OPEN, |core, data| core.log_directory_reply(Some(data)));
+    b.with("/get/data/path_logs", super::routes::OPEN, |core, _| core.get_log_directory());
+    b.command("/set/data/path_logs", super::routes::OPEN, |core, dir| core.set_log_directory(dir));
     b.get("/get/data/logger_feature", super::routes::OPEN, keys::LOGGER_FEATURE);
     b.with("/set/enable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(true));
     b.with("/set/disable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(false));

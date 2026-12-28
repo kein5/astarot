@@ -380,7 +380,7 @@ fn compute_type() -> Check {
 pub const LLM_INSTRUCTIONS_MAX_CHARS: usize = 500;
 
 /// Empty, or a decimal from 0 to 2 with at most two places (`0`, `0.3`, `1.25`, `2`).
-fn llm_temperature_valid(text: &str) -> bool {
+pub(crate) fn llm_temperature_valid(text: &str) -> bool {
     if text.is_empty() {
         return true;
     }
@@ -1053,6 +1053,25 @@ pub const USAGE_PRESET_IDS: &[&str] = &["translation", "nonverbal", "voice_chang
 /// what is shown.
 pub const USAGE_ENVIRONMENT_IDS: &[&str] = &["vr", "desktop", "both"];
 
+/// Send-message button display modes (`SEND_MESSAGE_BUTTON_TYPE_LIST`).
+pub(crate) const SEND_MESSAGE_BUTTON_TYPES: &[&str] = &["show", "hide", "show_and_disable_enter_key"];
+
+/// Supported UI language codes (`SELECTABLE_UI_LANGUAGE_LIST`).
+pub(crate) const UI_LANGUAGES: &[&str] = &["en", "ja"];
+
+/// Model catalog layout modes (`CATALOG_LAYOUT`).
+pub(crate) const CATALOG_LAYOUTS: &[&str] = &["grid", "list"];
+
+/// Normalizes a list of preset ids into canonical order; `"all"` collapses any mix, and unknown
+/// ids are ignored (returns `None` if no known id remains).
+pub(crate) fn normalize_usage_presets(ids: &[&str]) -> Option<Vec<&'static str>> {
+    if ids.contains(&"all") {
+        return Some(vec!["all"]);
+    }
+    let picked: Vec<&'static str> = USAGE_PRESET_IDS.iter().copied().filter(|id| ids.contains(id)).collect();
+    (!picked.is_empty()).then_some(picked)
+}
+
 /// Several specific presets can be picked; the menu and the switches show what any of them shows.
 /// `"all"` and specific presets are mutually exclusive (#1107): a list that mixes them collapses
 /// to `["all"]` so nothing currently visible disappears unexpectedly. The value is kept in the
@@ -1065,11 +1084,8 @@ fn usage_presets() -> Check {
         for item in given {
             ids.push(item.as_str()?);
         }
-        if ids.contains(&"all") {
-            return Some(json!(["all"]));
-        }
-        let picked: Vec<Value> = USAGE_PRESET_IDS.iter().filter(|id| ids.contains(id)).map(|id| json!(id)).collect();
-        (!picked.is_empty()).then_some(Value::Array(picked))
+        let picked = normalize_usage_presets(&ids)?;
+        Some(Value::Array(picked.into_iter().map(|id| json!(id)).collect()))
     })
 }
 
@@ -1250,7 +1266,7 @@ pub fn keys() -> Vec<Key> {
         immediate("USAGE_ENVIRONMENT", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|v| USAGE_ENVIRONMENT_IDS.contains(&v)))),
         // How the model catalogs lay out their cards: "grid" or "list" (the settings' catalogs). It
         // changes no model and no feature.
-        key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
+        key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| CATALOG_LAYOUTS.contains(&s)))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
         key("SPEAKER_THRESHOLD", managed(Ty::Int, false, |v, ctx| {
@@ -1446,9 +1462,14 @@ pub fn keys() -> Vec<Key> {
         key("OCR_CHATBOX_FILTER", b()),
         key("OCR_USE_CHATBOX_DETECTOR", b()),
         immediate("OCR_PORTAL_RESTORE_TOKEN", managed(Ty::Str, false, |v, _| {
-            v.as_str().is_some_and(|s| s.chars().count() <= 512 && !s.chars().any(|c| (c as u32) < 32 || c as u32 == 127))
+            v.as_str().is_some_and(is_valid_ocr_portal_restore_token)
         })),
     ]
+}
+
+/// Validates a portal screen-capture restore token (`OCR_PORTAL_RESTORE_TOKEN`).
+pub(crate) fn is_valid_ocr_portal_restore_token(token: &str) -> bool {
+    token.chars().count() <= 512 && !token.chars().any(|c| (c as u32) < 32 || c as u32 == 127)
 }
 
 fn obs_numeric(name: &'static str) -> Check {
@@ -1505,11 +1526,11 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST", json!(weights)),
         ("SELECTABLE_TRANSLATION_ENGINE_LIST", json!(engines)),
         ("SELECTABLE_TRANSCRIPTION_ENGINE_LIST", json!(transcription_engines)),
-        ("SELECTABLE_UI_LANGUAGE_LIST", json!(["en", "ja"])),
+        ("SELECTABLE_UI_LANGUAGE_LIST", json!(UI_LANGUAGES)),
         ("SELECTABLE_OCR_SOURCE_LANGUAGE_LIST", json!(languages::OCR_SOURCE_LANGUAGES)),
         ("COMPUTE_MODE", json!(compute_mode)),
         ("SELECTABLE_COMPUTE_DEVICE_LIST", compute.clone()),
-        ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(["show", "hide", "show_and_disable_enter_key"])),
+        ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(SEND_MESSAGE_BUTTON_TYPES)),
         ("ENABLE_TRANSLATION", json!(false)),
         ("ENABLE_TRANSCRIPTION_SEND", json!(false)),
         ("ENABLE_TRANSCRIPTION_RECEIVE", json!(false)),

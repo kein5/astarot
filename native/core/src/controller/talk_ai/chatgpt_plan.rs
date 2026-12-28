@@ -42,7 +42,7 @@ pub(super) const CHATGPT_PLAN: Provider = Provider {
 /// Maximum turns kept in memory for a single session (10 user/assistant exchanges).
 const MAX_HISTORY_TURNS: usize = 20;
 /// Maximum characters accepted in one explicit text turn.
-const MAX_TURN_CHARS: usize = 4000;
+pub(crate) const MAX_TURN_CHARS: usize = 4000;
 /// PCM frame size pushed to Talk AI audio output: 20 ms at 24 kHz mono s16le.
 const PLAYBACK_FRAME_SAMPLES: usize = RATE as usize / 50;
 
@@ -598,8 +598,8 @@ fn status_payload(core: &Core) -> Value {
     })
 }
 
-fn set_consent(core: &Core, data: &Value) -> Reply {
-    let Some(accepted) = data.as_bool() else {
+fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
+    let Some(crate::protocol::input::StrictBool(accepted)) = consent else {
         return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
     };
     if core.config().write(keys::TALK_AI_CHATGPT_PLAN_CONSENT, accepted).is_err() {
@@ -638,42 +638,37 @@ fn reset_limit(core: &Core) -> Reply {
     ok(status_payload(core))
 }
 
-fn send_turn(core: &Core, data: &Value) -> Reply {
-    let Some(text) = data["text"].as_str().map(str::trim) else {
+fn send_turn(core: &Core, request: Option<crate::protocol::input::talk_ai::TalkAiTurnRequest>) -> Reply {
+    let Some(request) = request else {
         return invalid(UiErrorCode::TalkTurnInvalid.as_str());
     };
-    if text.is_empty()
-        || text.chars().count() > MAX_TURN_CHARS
-        || text.chars().any(|c| c.is_control() && c != '\n')
-    {
-        return invalid(UiErrorCode::TalkTurnInvalid.as_str());
-    }
     let session = core.talk_ai.lock().unwrap();
     let (Some(state), Some(handle)) = (&session.state, &session.chatgpt_plan) else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let st = state.lock().unwrap();
-    if st.phase != "ready" || data["session_id"].as_u64() != Some(st.id) {
+    if st.phase != "ready" || request.session_id != Some(st.id) {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     let handle = Arc::clone(handle);
     drop(st);
     drop(session);
-    match handle.send_turn(text.to_owned()) {
+    match handle.send_turn(request.text) {
         Ok(()) => ok(json!({ "accepted": true })),
         Err(code) => Reply::conflict(code.as_str()),
     }
 }
 
 pub(super) fn add(b: &mut Builder<'_>) {
+    use crate::protocol::input::talk_ai::TalkAiModelInput;
     b.with("/get/data/talk_ai_chatgpt_plan_status", OPEN, |core, _| ok(status_payload(core)));
-    b.with("/set/data/talk_ai_chatgpt_plan_consent", WAIT, |core, data| set_consent(core, data));
+    b.command("/set/data/talk_ai_chatgpt_plan_consent", WAIT, |core, consent| set_consent(core, consent));
     b.get("/get/data/talk_ai_chatgpt_plan_model", OPEN, keys::TALK_AI_CHATGPT_PLAN_MODEL);
-    b.with("/set/data/talk_ai_chatgpt_plan_model", OPEN, |core, data| {
-        super::store(core, keys::TALK_AI_CHATGPT_PLAN_MODEL, data)
+    b.command("/set/data/talk_ai_chatgpt_plan_model", OPEN, |core, model: Option<TalkAiModelInput>| {
+        super::store_typed(core, keys::TALK_AI_CHATGPT_PLAN_MODEL, model.map(|v| json!(v.0)))
     });
     b.with("/run/talk_ai_chatgpt_plan_sign_in", WAIT, |core, _| sign_in(core));
     b.with("/run/talk_ai_chatgpt_plan_sign_out", WAIT, |core, _| sign_out(core));
     b.with("/run/talk_ai_chatgpt_plan_reset_limit", WAIT, |core, _| reset_limit(core));
-    b.with("/set/data/talk_ai_turn", OPEN, |core, data| send_turn(core, data));
+    b.command("/set/data/talk_ai_turn", OPEN, |core, request| send_turn(core, request));
 }

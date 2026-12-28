@@ -396,16 +396,21 @@ fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::Talk
 }
 
 pub(super) fn add(b: &mut Builder<'_>) {
-    for (name, key) in [
-        ("talk_ai_screen_interval_ms", keys::TALK_AI_SCREEN_INTERVAL_MS.as_json()),
-        ("talk_ai_screen_long_edge", keys::TALK_AI_SCREEN_LONG_EDGE.as_json()),
-        ("talk_ai_screen_detail", keys::TALK_AI_SCREEN_DETAIL.as_json()),
-    ] {
-        b.get(&format!("/get/data/{name}"), OPEN, key);
-        b.with(&format!("/set/data/{name}"), OPEN, move |core, data| {
-            super::store(core, key, data)
-        });
-    }
+    use crate::protocol::input::talk_ai::{
+        TalkAiScreenDetailInput, TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput,
+    };
+    b.get("/get/data/talk_ai_screen_interval_ms", OPEN, keys::TALK_AI_SCREEN_INTERVAL_MS);
+    b.command("/set/data/talk_ai_screen_interval_ms", OPEN, |core, ms: Option<TalkAiScreenIntervalMsInput>| {
+        super::store_typed(core, keys::TALK_AI_SCREEN_INTERVAL_MS, ms.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_screen_long_edge", OPEN, keys::TALK_AI_SCREEN_LONG_EDGE);
+    b.command("/set/data/talk_ai_screen_long_edge", OPEN, |core, edge: Option<TalkAiScreenLongEdgeInput>| {
+        super::store_typed(core, keys::TALK_AI_SCREEN_LONG_EDGE, edge.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_screen_detail", OPEN, keys::TALK_AI_SCREEN_DETAIL);
+    b.command("/set/data/talk_ai_screen_detail", OPEN, |core, detail: Option<TalkAiScreenDetailInput>| {
+        super::store_typed(core, keys::TALK_AI_SCREEN_DETAIL, detail.map(|v| json!(v.0)))
+    });
     b.with("/get/data/talk_ai_screen_sources", OPEN, |_, _| {
         ok(json!([WINDOW, VR, MONITOR]))
     });

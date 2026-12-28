@@ -14,7 +14,7 @@
 
 pub use super::messages::Guard;
 use super::routes::{Builder, OPEN, WAIT};
-use super::settings::{store, switch};
+use super::settings::{store_typed, switch};
 use super::{Core, error, ok, run_endpoint};
 use crate::protocol::input::controls::CaptureRegionInput;
 use crate::protocol::input::{Text, Trimmed};
@@ -565,13 +565,27 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OCR_WINDOW_TITLE)),
         }),
     );
-    for (endpoint, key) in [
-        ("/set/data/ocr_poll_interval_ms", keys::OCR_POLL_INTERVAL_MS.as_json()),
-        ("/set/data/ocr_min_confidence", keys::OCR_MIN_CONFIDENCE.as_json()),
-        ("/set/data/ocr_bubble_min_text_length", keys::OCR_BUBBLE_MIN_TEXT_LENGTH.as_json()),
-    ] {
-        b.add(endpoint, OPEN, then_update(core, store(core, key, UiErrorCode::ValidationConfigValueInvalid)));
-    }
+    b.command(
+        "/set/data/ocr_poll_interval_ms",
+        OPEN,
+        then_update_command(|core, ms: Option<crate::protocol::input::settings_scalars::OcrPollIntervalMsInput>| {
+            store_typed(core, keys::OCR_POLL_INTERVAL_MS, UiErrorCode::ValidationConfigValueInvalid, ms.map(|v| json!(v.0)))
+        }),
+    );
+    b.command(
+        "/set/data/ocr_min_confidence",
+        OPEN,
+        then_update_command(|core, conf: Option<crate::protocol::input::settings_scalars::OcrMinConfidenceInput>| {
+            store_typed(core, keys::OCR_MIN_CONFIDENCE, UiErrorCode::ValidationConfigValueInvalid, conf.map(|v| Value::Number(v.0)))
+        }),
+    );
+    b.command(
+        "/set/data/ocr_bubble_min_text_length",
+        OPEN,
+        then_update_command(|core, len: Option<crate::protocol::input::settings_scalars::OcrBubbleMinTextLengthInput>| {
+            store_typed(core, keys::OCR_BUBBLE_MIN_TEXT_LENGTH, UiErrorCode::ValidationConfigValueInvalid, len.map(|v| json!(v.0)))
+        }),
+    );
     b.command(
         "/set/data/ocr_capture_region",
         OPEN,

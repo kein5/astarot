@@ -17,8 +17,8 @@ use crate::config::{Setting, keys};
 mod answers;
 mod audio;
 mod avatar_cues;
-mod chatgpt_plan;
-mod proxy;
+pub(crate) mod chatgpt_plan;
+pub(crate) mod proxy;
 mod proxy_engine;
 mod screen;
 mod review;
@@ -530,9 +530,12 @@ fn check_local(core: &Core) -> Reply {
     ok(json!({ "destination": url, "answered": checked.is_ok(), "error": checked.err().map(OpenError::code) }))
 }
 
-fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
+fn store_typed<T>(core: &Core, key: Setting<T>, value: Option<Value>) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
-    match core.config().write_json(key, data.clone()) {
+    let Some(value) = value else {
+        return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
+    };
+    match core.config().write_json(key, value) {
         Ok(value) => {
             session.stop();
             ok(value)
@@ -545,10 +548,13 @@ fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
 /// with its own voice (#1504). The partner is saved and the voice emptied under the session's
 /// lock, which a voice's own save takes too: emptied after the lock, a voice saved right behind
 /// the partner was lost (`docs/spec/atomicity.md`, RV-11).
-fn set_provider(core: &Core, data: &Value) -> Reply {
+fn set_provider(core: &Core, provider: Option<crate::protocol::input::talk_ai::TalkAiProviderInput>) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
+    let Some(crate::protocol::input::talk_ai::TalkAiProviderInput(provider)) = provider else {
+        return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
+    };
     let before = core.config().read_json(keys::TALK_AI_PROVIDER);
-    match core.config().write_json(keys::TALK_AI_PROVIDER, data.clone()) {
+    match core.config().write_json(keys::TALK_AI_PROVIDER, json!(provider)) {
         Ok(value) => {
             if value != before {
                 let _ = core.config().write_json(keys::TALK_AI_VOICE, json!(""));
@@ -560,25 +566,26 @@ fn set_provider(core: &Core, data: &Value) -> Reply {
     }
 }
 
-fn set_key(core: &Core, slot: &str, data: &Value) -> Reply {
+fn set_key(core: &Core, slot: &str, input: Option<crate::protocol::input::talk_ai::TalkAiKeyInput>) -> Reply {
+    use crate::protocol::input::talk_ai::TalkAiKeyInput;
     let mut session = core.talk_ai.lock().unwrap();
     // The proxy's cloud engine uses the OpenAI key too: a new key ends its session.
     if slot == SECRET {
         core.stop_talk_proxy();
     }
-    if data.is_null() {
-        session.stop();
-        core.config().forget_secret(slot);
-        return ok(json!({ "configured": false }));
+    match input {
+        Some(TalkAiKeyInput::Clear) => {
+            session.stop();
+            core.config().forget_secret(slot);
+            ok(json!({ "configured": false }))
+        }
+        Some(TalkAiKeyInput::Set(key)) => {
+            session.stop();
+            let kept = core.config().keep_secret(slot, &key, Box::new(|| {}));
+            ok(json!({ "configured": true, "stored": matches!(kept, Kept::Stored) }))
+        }
+        None => invalid(UiErrorCode::TalkKeyInvalid.as_str()),
     }
-    let Some(key) = data.as_str().map(str::trim).filter(|key| {
-        !key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic())
-    }) else {
-        return invalid(UiErrorCode::TalkKeyInvalid.as_str());
-    };
-    session.stop();
-    let kept = core.config().keep_secret(slot, key, Box::new(|| {}));
-    ok(json!({ "configured": true, "stored": matches!(kept, Kept::Stored) }))
 }
 
 pub(super) fn add(b: &mut Builder<'_>) {
@@ -602,52 +609,57 @@ pub(super) fn add(b: &mut Builder<'_>) {
           "model": chatgpt_plan::effective_model(core),
           "usage_url": astarot_translation::siwc::USAGE_SETTINGS_URL }
     ])));
+    use crate::protocol::input::talk_ai::{
+        TalkAiAvatarCornerInput, TalkAiAvatarModelInput, TalkAiAvatarSizeInput, TalkAiInstructionsInput,
+        TalkAiLocalUrlInput, TalkAiModelInput, TalkAiVoiceInput,
+    };
     b.get("/get/data/talk_ai_provider", OPEN, keys::TALK_AI_PROVIDER);
     b.get("/get/data/talk_ai_local_url", OPEN, keys::TALK_AI_LOCAL_URL);
     b.get("/get/data/talk_ai_local_vision", OPEN, keys::TALK_AI_LOCAL_VISION);
-    b.with("/set/data/talk_ai_provider", OPEN, |core, data| set_provider(core, data));
+    b.command("/set/data/talk_ai_provider", OPEN, |core, provider| set_provider(core, provider));
     b.get("/get/data/talk_ai_gemini_model", OPEN, keys::TALK_AI_GEMINI_MODEL);
     b.get("/get/data/talk_ai_voice", OPEN, keys::TALK_AI_VOICE);
     b.get("/get/data/talk_ai_instructions", OPEN, keys::TALK_AI_INSTRUCTIONS);
-    b.with("/set/data/talk_ai_gemini_model", OPEN, |core, data| {
-        store(core, keys::TALK_AI_GEMINI_MODEL, data)
+    b.command("/set/data/talk_ai_gemini_model", OPEN, |core, model: Option<TalkAiModelInput>| {
+        store_typed(core, keys::TALK_AI_GEMINI_MODEL, model.map(|v| json!(v.0)))
     });
-    b.with("/set/data/talk_ai_voice", OPEN, |core, data| store(core, keys::TALK_AI_VOICE, data));
-    b.with("/set/data/talk_ai_instructions", OPEN, |core, data| {
-        store(core, keys::TALK_AI_INSTRUCTIONS, data)
+    b.command("/set/data/talk_ai_voice", OPEN, |core, voice: Option<TalkAiVoiceInput>| {
+        store_typed(core, keys::TALK_AI_VOICE, voice.map(|v| json!(v.0)))
+    });
+    b.command("/set/data/talk_ai_instructions", OPEN, |core, text: Option<TalkAiInstructionsInput>| {
+        store_typed(core, keys::TALK_AI_INSTRUCTIONS, text.map(|v| json!(v.0)))
     });
     b.with("/get/data/talk_ai_gemini_auth_key", OPEN, |core, _| match core.config().secret(GEMINI_SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(GEMINI_SECRET) })),
         Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
     });
-    b.with("/set/data/talk_ai_gemini_auth_key", OPEN, |core, data| {
-        set_key(core, GEMINI_SECRET, data)
+    b.command("/set/data/talk_ai_gemini_auth_key", OPEN, |core, key| {
+        set_key(core, GEMINI_SECRET, key)
     });
-    b.with("/set/data/talk_ai_local_url", OPEN, |core, data| {
-        store(core, keys::TALK_AI_LOCAL_URL, data)
+    b.command("/set/data/talk_ai_local_url", OPEN, |core, url: Option<TalkAiLocalUrlInput>| {
+        store_typed(core, keys::TALK_AI_LOCAL_URL, url.map(|v| json!(v.0)))
     });
     // Like the other settings a conversation starts with, a change ends the one in progress.
     b.with("/set/enable/talk_ai_local_vision", OPEN, |core, _| {
-        store(core, keys::TALK_AI_LOCAL_VISION, &json!(true))
+        store_typed(core, keys::TALK_AI_LOCAL_VISION, Some(json!(true)))
     });
     b.with("/set/disable/talk_ai_local_vision", OPEN, |core, _| {
-        store(core, keys::TALK_AI_LOCAL_VISION, &json!(false))
+        store_typed(core, keys::TALK_AI_LOCAL_VISION, Some(json!(false)))
     });
     b.with("/get/data/talk_ai_auth_key", OPEN, |core, _| match core.config().secret(SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(SECRET) })),
         Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
     });
-    b.with("/set/data/talk_ai_auth_key", OPEN, |core, data| {
-        set_key(core, SECRET, data)
+    b.command("/set/data/talk_ai_auth_key", OPEN, |core, key| {
+        set_key(core, SECRET, key)
     });
     // The AI's avatar on the screen (#977). Unlike the settings above, none of these ends a
     // conversation: they change only what the avatar's window shows.
     let overlay = keys::TALK_AI_AVATAR_OVERLAY;
     b.get("/get/data/talk_ai_avatar_overlay", OPEN, overlay);
-    let enable = super::settings::switch(b.core, overlay, true);
-    b.with("/set/enable/talk_ai_avatar_overlay", OPEN, move |core, data| {
+    b.with("/set/enable/talk_ai_avatar_overlay", OPEN, move |core, _| {
         let was_on = core.config().read(overlay);
-        let reply = enable(data);
+        let reply = super::settings::set_switch(core, overlay, true);
         if !was_on && reply.result == true {
             let state = core.talk_ai.lock().unwrap().state.clone();
             if let Some(state) = state {
@@ -658,15 +670,18 @@ pub(super) fn add(b: &mut Builder<'_>) {
         reply
     });
     b.add("/set/disable/talk_ai_avatar_overlay", OPEN, super::settings::switch(b.core, overlay, false));
-    for (name, key) in [
-        ("talk_ai_avatar_model", keys::TALK_AI_AVATAR_MODEL.as_json()),
-        ("talk_ai_avatar_corner", keys::TALK_AI_AVATAR_CORNER.as_json()),
-        ("talk_ai_avatar_size", keys::TALK_AI_AVATAR_SIZE.as_json()),
-    ] {
-        b.get(&format!("/get/data/{name}"), OPEN, key);
-        let set = super::settings::store(b.core, key, UiErrorCode::ValidationConfigValueInvalid);
-        b.add(&format!("/set/data/{name}"), OPEN, set);
-    }
+    b.get("/get/data/talk_ai_avatar_model", OPEN, keys::TALK_AI_AVATAR_MODEL);
+    b.command("/set/data/talk_ai_avatar_model", OPEN, |core, model: Option<TalkAiAvatarModelInput>| {
+        super::settings::store_typed(core, keys::TALK_AI_AVATAR_MODEL, UiErrorCode::ValidationConfigValueInvalid, model.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_avatar_corner", OPEN, keys::TALK_AI_AVATAR_CORNER);
+    b.command("/set/data/talk_ai_avatar_corner", OPEN, |core, corner: Option<TalkAiAvatarCornerInput>| {
+        super::settings::store_typed(core, keys::TALK_AI_AVATAR_CORNER, UiErrorCode::ValidationConfigValueInvalid, corner.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_avatar_size", OPEN, keys::TALK_AI_AVATAR_SIZE);
+    b.command("/set/data/talk_ai_avatar_size", OPEN, |core, size: Option<TalkAiAvatarSizeInput>| {
+        super::settings::store_typed(core, keys::TALK_AI_AVATAR_SIZE, UiErrorCode::ValidationConfigValueInvalid, size.map(|v| json!(v.0)))
+    });
     b.with("/get/data/talk_ai_status", OPEN, |core, _| ok(core.talk_ai_status()));
     b.with("/run/check_talk_ai_local_server", OPEN, |core, _| check_local(core));
     screen::add(b);
@@ -688,11 +703,13 @@ pub(super) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{set_provider, store};
+    use super::{set_provider, store_typed};
     use crate::config::{Config, Environment, Platform, keys};
     use crate::controller::{Core, Services};
     use crate::dispatch::Output;
     use crate::log::Log;
+    use crate::protocol::input::FromRequest;
+    use crate::protocol::input::talk_ai::TalkAiProviderInput;
     use serde_json::{Value, json};
     use std::sync::Arc;
 
@@ -729,14 +746,14 @@ mod tests {
         let core = core(dir.path());
         for round in 0..20 {
             let (from, to) = if round % 2 == 0 { ("openai", "gemini") } else { ("gemini", "openai") };
-            assert_eq!(set_provider(&core, &json!(from)).status, 200);
+            assert_eq!(set_provider(&core, Option::<TalkAiProviderInput>::from_request(&json!(from))).status, 200);
             std::thread::scope(|scope| {
-                scope.spawn(|| set_provider(&core, &json!(to)));
+                scope.spawn(|| set_provider(&core, Option::<TalkAiProviderInput>::from_request(&json!(to))));
                 scope.spawn(|| {
                     while core.config().read_json(keys::TALK_AI_PROVIDER) != json!(to) {
                         std::thread::yield_now();
                     }
-                    store(&core, keys::TALK_AI_VOICE, &json!("Kore"))
+                    store_typed(&core, keys::TALK_AI_VOICE, Some(json!("Kore")))
                 });
             });
             assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!("Kore"), "round {round}: the voice was emptied");
@@ -747,13 +764,13 @@ mod tests {
     fn only_another_partner_empties_the_voice() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path());
-        assert_eq!(set_provider(&core, &json!("gemini")).status, 200);
-        assert_eq!(store(&core, keys::TALK_AI_VOICE, &json!("Kore")).status, 200);
-        assert_eq!(set_provider(&core, &json!("gemini")).status, 200);
+        assert_eq!(set_provider(&core, Option::<TalkAiProviderInput>::from_request(&json!("gemini"))).status, 200);
+        assert_eq!(store_typed(&core, keys::TALK_AI_VOICE, Some(json!("Kore"))).status, 200);
+        assert_eq!(set_provider(&core, Option::<TalkAiProviderInput>::from_request(&json!("gemini"))).status, 200);
         assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!("Kore"), "the same partner keeps it");
-        assert_eq!(set_provider(&core, &json!("no such partner")).status, 400);
+        assert_eq!(set_provider(&core, Option::<TalkAiProviderInput>::from_request(&json!("no such partner"))).status, 400);
         assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!("Kore"), "a refused partner keeps it");
-        assert_eq!(set_provider(&core, &json!("openai")).status, 200);
+        assert_eq!(set_provider(&core, Option::<TalkAiProviderInput>::from_request(&json!("openai"))).status, 200);
         assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!(""));
     }
 }

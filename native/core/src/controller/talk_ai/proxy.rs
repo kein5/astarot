@@ -505,9 +505,12 @@ fn control(core: &Core, session_id: crate::protocol::input::talk_ai::TalkSession
 }
 
 /// A setting of the proxy: saved, and the open session ends, as it was started with the old one.
-fn store<T>(core: &Core, key: crate::config::Setting<T>, data: &Value) -> Reply {
+fn store_typed<T>(core: &Core, key: crate::config::Setting<T>, value: Option<Value>) -> Reply {
     let _session = core.talk_ai.lock().unwrap();
-    match core.config().write_json(key, data.clone()) {
+    let Some(value) = value else {
+        return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
+    };
+    match core.config().write_json(key, value) {
         Ok(value) => {
             core.stop_talk_proxy();
             ok(value)
@@ -537,32 +540,41 @@ fn clear_transcript(core: &Core) {
 pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
     use super::super::routes::OPEN;
     use crate::protocol::input::settings_objects::{ProxyNamesInput, ProxyOptionsChange};
+    use crate::protocol::input::talk_ai::{
+        TalkAiProxyBackendInput, TalkAiProxyInstructionsInput, TalkAiProxyLocalUrlInput,
+        TalkAiProxyModelInput, TalkAiProxyNoticeAckInput,
+    };
     b.get("/get/data/talk_ai_proxy_names", OPEN, keys::TALK_AI_PROXY_NAMES);
-    b.command("/set/data/talk_ai_proxy_names", OPEN, |core, names: Option<ProxyNamesInput>| match names {
-        Some(ProxyNamesInput(names)) => store(core, keys::TALK_AI_PROXY_NAMES, &json!(names)),
-        None => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
+    b.command("/set/data/talk_ai_proxy_names", OPEN, |core, names: Option<ProxyNamesInput>| {
+        store_typed(core, keys::TALK_AI_PROXY_NAMES, names.map(|ProxyNamesInput(n)| json!(n)))
     });
     b.get("/get/data/talk_ai_proxy_options", OPEN, keys::TALK_AI_PROXY_OPTIONS);
-    b.command("/set/data/talk_ai_proxy_options", OPEN, |core, options: Option<ProxyOptionsChange>| match options {
-        Some(options) => store(core, keys::TALK_AI_PROXY_OPTIONS, &options.to_value()),
-        None => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
+    b.command("/set/data/talk_ai_proxy_options", OPEN, |core, options: Option<ProxyOptionsChange>| {
+        store_typed(core, keys::TALK_AI_PROXY_OPTIONS, options.map(|o| o.to_value()))
     });
-    for (name, key) in [
-        ("instructions", keys::TALK_AI_PROXY_INSTRUCTIONS),
-        ("backend", keys::TALK_AI_PROXY_BACKEND),
-        ("model", keys::TALK_AI_PROXY_MODEL),
-        ("local_url", keys::TALK_AI_PROXY_LOCAL_URL),
-    ] {
-        b.get(&format!("/get/data/talk_ai_proxy_{name}"), OPEN, key);
-        b.with(&format!("/set/data/talk_ai_proxy_{name}"), OPEN, move |core, data| store(core, key, data));
-    }
+    b.get("/get/data/talk_ai_proxy_instructions", OPEN, keys::TALK_AI_PROXY_INSTRUCTIONS);
+    b.command("/set/data/talk_ai_proxy_instructions", OPEN, |core, note: Option<TalkAiProxyInstructionsInput>| {
+        store_typed(core, keys::TALK_AI_PROXY_INSTRUCTIONS, note.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_proxy_backend", OPEN, keys::TALK_AI_PROXY_BACKEND);
+    b.command("/set/data/talk_ai_proxy_backend", OPEN, |core, backend: Option<TalkAiProxyBackendInput>| {
+        store_typed(core, keys::TALK_AI_PROXY_BACKEND, backend.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_proxy_model", OPEN, keys::TALK_AI_PROXY_MODEL);
+    b.command("/set/data/talk_ai_proxy_model", OPEN, |core, model: Option<TalkAiProxyModelInput>| {
+        store_typed(core, keys::TALK_AI_PROXY_MODEL, model.map(|v| json!(v.0)))
+    });
+    b.get("/get/data/talk_ai_proxy_local_url", OPEN, keys::TALK_AI_PROXY_LOCAL_URL);
+    b.command("/set/data/talk_ai_proxy_local_url", OPEN, |core, url: Option<TalkAiProxyLocalUrlInput>| {
+        store_typed(core, keys::TALK_AI_PROXY_LOCAL_URL, url.map(|v| json!(v.0)))
+    });
     b.get("/get/data/talk_ai_proxy_notice_ack", OPEN, keys::TALK_AI_PROXY_NOTICE_ACK);
-    b.with("/set/data/talk_ai_proxy_notice_ack", OPEN, |core, data| {
+    b.command("/set/data/talk_ai_proxy_notice_ack", OPEN, |core, ack: Option<TalkAiProxyNoticeAckInput>| {
         // Only the notice this version shows can be acknowledged.
-        if data.as_i64() != Some(NOTICE_VERSION) {
+        let Some(TalkAiProxyNoticeAckInput(version)) = ack else {
             return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
-        }
-        match core.config().write_json(keys::TALK_AI_PROXY_NOTICE_ACK, data.clone()) {
+        };
+        match core.config().write_json(keys::TALK_AI_PROXY_NOTICE_ACK, json!(version)) {
             Ok(value) => ok(value),
             Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
         }
