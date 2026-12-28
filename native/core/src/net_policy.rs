@@ -253,6 +253,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn percent_encoded_secret_query_keys_are_refused() {
+        assert!(validate_api_url("https://api.example.com/v1?%61pi%5Fkey=1", false).is_err());
+        assert!(validate_api_url("https://api.example.com/v1?%63%6f%64%65=1", false).is_err());
+        assert!(validate_api_url("https://api.example.com/v1?%73%69%67=1", false).is_err());
+        assert!(validate_api_url("https://api.example.com/v1?co%39de=1", false).is_ok());
+    }
+
+    #[test]
+    fn max_valid_port_65535_is_accepted() {
+        assert!(validate_api_url("https://api.example.com:65535/v1", false).is_ok());
+    }
+
+    #[test]
+    fn valid_saved_api_url_accepts_empty_string_and_rejects_non_string() {
+        assert!(valid_saved_api_url(&serde_json::json!("")));
+        assert!(valid_saved_api_url(&serde_json::json!("https://api.example.com/v1")));
+        assert!(!valid_saved_api_url(&serde_json::json!(123)));
+    }
+
+    #[test]
+    fn scheme_starting_with_digit_is_not_loopback() {
+        assert!(!is_loopback_url("1http://localhost/"));
+    }
+
     // Properties (#550): a URL that may be saved is one the HTTP client reads when it connects, and
     // without a query the check refuses only what the client refuses. The two read URLs apart, so
     // that a rule changed on one side alone shows here.

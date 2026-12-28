@@ -65,3 +65,44 @@ fn each_target_has_its_kind() {
     let speech: Vec<&str> = KINDS.iter().filter(|kind| kind.speech).map(|kind| kind.id).collect();
     assert_eq!(speech, ["japanese", "multilingual"]);
 }
+
+#[test]
+fn kind_user_files_and_pathless_flags_match_each_target() {
+    for id in ["japanese", "multilingual", "asr", "vad", "diarization"] {
+        let k = astarot_model_catalog::kind(id).unwrap();
+        assert!(!k.pathless, "{id}");
+        assert_eq!(k.user_files, [("model", ".gguf")], "{id}");
+    }
+    let rvc = astarot_model_catalog::kind("rvc").unwrap();
+    assert!(!rvc.pathless);
+    assert_eq!(rvc.user_files, [("model", ".pth"), ("index", ".index")]);
+    for id in ["ocr", "codec_decoder", "translation", "voicevox"] {
+        let k = astarot_model_catalog::kind(id).unwrap();
+        assert!(k.pathless && k.user_files.is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn kind_matches_target_names_exactly() {
+    for id in ["", "ocr ", "OCR", "ocr2", " voicevox", "rvc\0"] {
+        assert_eq!(astarot_model_catalog::kind(id), None, "{id:?}");
+    }
+}
+
+#[test]
+fn of_target_lists_multilingual_order_and_requires_exact_target() {
+    let ids: Vec<&str> = of_target("multilingual").map(|m| m.id).collect();
+    assert_eq!(ids, ["qwen3-06b-q8", "qwen3-06b-q5", "qwen3-17b-q8"]);
+    assert!(of_target("asr").next().is_none());
+    assert!(of_target("oc").next().is_none());
+}
+
+#[test]
+fn find_and_artifact_require_exact_ids_and_roles() {
+    assert_eq!(find("ppocrv5"), None);
+    assert_eq!(find("rvc-saisho "), None);
+    let rvc = find("rvc-saisho").unwrap();
+    assert_eq!(rvc.artifact("index").unwrap().filename, "model.index");
+    assert_eq!(rvc.artifact("model").unwrap().filename, "model.pth");
+    assert_eq!(rvc.artifact("ind"), None);
+}

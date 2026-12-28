@@ -12,7 +12,7 @@ speech.cpp and the helpers in `_internal` beside the binary.
 Add `--appimage --download-appimage-tools` for an additional inspected AppImage;
 see [AppImage build and acceptance](appimage.md). The CI builds both formats.
 
-For the 0.9.0 release, the `astarot` in the candidate is the CPUI app (`native/app`, the Cargo package
+Since 0.9.0 the `astarot` in the candidate has been the CPUI app (`native/app`, the Cargo package
 `astarot-app`). `--app cpui`, the default, builds it with `--features pipewire` and
 `ASTAROT_LINUX_BUNDLE=1`. In this build, `state_dir` defaults to `$XDG_CONFIG_HOME/astarot`
 and `data_dir` to `$XDG_DATA_HOME/astarot`. The [environment variables](../spec/data-and-persistence.md#environment-variables)
@@ -233,7 +233,7 @@ These are the gates that still apply; the first releases have been published.
 
 `tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.20.3の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
 
-0.9.0では候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。このビルドでは、`state_dir`の既定値は`$XDG_CONFIG_HOME/astarot`、`data_dir`の既定値は`$XDG_DATA_HOME/astarot`です。[環境変数](../spec/data-and-persistence.md#環境変数)の`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`で、それぞれの既定値を上書きできます。[旧フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)できないときは、その`vrct-vox`フォルダーを使い続け、次の起動時にもう一度移動を試みます。
+0.9.0から候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。このビルドでは、`state_dir`の既定値は`$XDG_CONFIG_HOME/astarot`、`data_dir`の既定値は`$XDG_DATA_HOME/astarot`です。[環境変数](../spec/data-and-persistence.md#環境変数)の`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`で、それぞれの既定値を上書きできます。[旧フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)できないときは、その`vrct-vox`フォルダーを使い続け、次の起動時にもう一度移動を試みます。
 
 マニフェストの `app` には `cpui` を記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
 

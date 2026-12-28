@@ -44,7 +44,7 @@ Some models cannot translate some languages. For example, M2M100 does not suppor
 
 ### Use an external translation API
 
-You can use DeepL, PLaMo, Gemini, OpenAI, Groq, OpenRouter, Google Cloud Translation and Papago Translation (NAVER Cloud Platform). Register the credentials for your service (for Papago, the client ID and client secret) under "API (cloud or your own server)", then choose it under "Engine used for translation" at the top of the page or under "Translator" on the main screen.
+You can use DeepL, PLaMo, Gemini, OpenAI, Groq, OpenRouter, Google Cloud Translation and Papago Translation (NAVER Cloud Platform). Register the credentials for your service (for Papago, the client ID and client secret) under "API (cloud or your own server)", then choose it under "Engine used for translation" at the top of the page.
 
 - The text to translate is sent to the service you choose.
 - LLM engines (Gemini, OpenAI, Groq, OpenRouter, a local LLM and so on) also receive up to five recent messages of the conversation, each with the time it was said, and the speaker labels (`voice A` and so on, never the names you gave them) when game audio voices are told apart. Terms from the term dictionary that appear in the text are passed on as names.

@@ -274,6 +274,15 @@ mod tests {
     }
 
     #[test]
+    fn single_extra_kana_goes_only_to_the_first_kanji_block() {
+        let kana: Vec<String> = split_kanji_okurigana("取り敢えず", "トリアエズア", false)
+            .into_iter()
+            .map(|p| p.kana)
+            .collect();
+        assert_eq!(kana, ["トリ", "ア", "エ", "ズア"]);
+    }
+
+    #[test]
     fn a_next_part_without_a_reading_is_judged_by_its_own_katakana() {
         // The expected readings are the Python rule's for the same parts.
         let part = |orig: &str, kana: &str| Reading {

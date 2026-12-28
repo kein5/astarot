@@ -342,5 +342,7 @@ mod tests {
         assert!(MIRRORED.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert!(MIRRORED.iter().all(|&(from, to)| mirrored(to) == from));
         assert_eq!(mirrored('a'), 'a');
+        assert_eq!(mirrored('\u{2220}'), '\u{2220}');
+        assert_eq!(mirrored('\u{1f600}'), '\u{1f600}');
     }
 }

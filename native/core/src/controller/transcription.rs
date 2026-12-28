@@ -1275,7 +1275,7 @@ impl Core {
     }
 
     /// `_setEndpointCredential("Custom_Whisper")`: a URL and a key, checked together first.
-    pub(super) fn set_custom_whisper_key_and_url(self: &Arc<Self>, data: &Value) -> Reply {
+    pub(super) fn set_custom_whisper_key_and_url(self: &Arc<Self>, request: Result<crate::protocol::input::connections::KeyAndUrl, crate::protocol::input::connections::KeyAndUrlError>) -> Reply {
         let config = self.config();
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
@@ -1283,20 +1283,12 @@ impl Core {
                 core.config().read_json(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].clone(),
             ))
         };
-        let Some(object) = data.as_object().filter(|o| o.len() == 2 && o.contains_key("url") && o.contains_key("auth_key")) else {
-            return refused(self);
-        };
-        let url = match &object["url"] {
-            Value::String(text) => text.trim().to_string(),
-            _ => String::new(),
-        };
-        if crate::net_policy::validate_api_url(&url, false).is_err() {
-            return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.read_json(keys::TRANSCRIPTION_CUSTOM_URL)));
-        }
-        let key = match &object["auth_key"] {
-            Value::Null => None,
-            Value::String(text) => Some(text.trim().to_string()).filter(|k| !k.is_empty()),
-            _ => return refused(self),
+        let crate::protocol::input::connections::KeyAndUrl { url, key } = match request {
+            Ok(pair) => pair,
+            Err(crate::protocol::input::connections::KeyAndUrlError::InvalidShapeOrKey) => return refused(self),
+            Err(crate::protocol::input::connections::KeyAndUrlError::InvalidUrl) => {
+                return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.read_json(keys::TRANSCRIPTION_CUSTOM_URL)));
+            }
         };
         let previous = {
             let _guard = self.credential_lock.lock().unwrap();
@@ -1577,7 +1569,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let base = core.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
         core.set_transcription_key("Custom_Whisper", key, base)
     });
-    b.with("/set/data/custom_whisper_auth_key_and_url", WAIT, |core, data| core.set_custom_whisper_key_and_url(data));
+    b.command("/set/data/custom_whisper_auth_key_and_url", WAIT, |core, request| core.set_custom_whisper_key_and_url(request));
     b.command("/set/data/deepgram_auth_key", WAIT, |core, key| {
         let base = core.services().transcription.endpoints.deepgram.clone();
         core.set_transcription_key("Deepgram", key, base)

@@ -72,6 +72,7 @@ pub mod rows {
     pub const LIVE_CLI_ALLOW_START_VOICE_OUT: &str = "advanced.live_cli_allow_start_voice_out";
     pub const LIVE_CLI_ALLOW_VOICE_MUTE: &str = "advanced.live_cli_allow_voice_mute";
     pub const LIVE_CLI_ALLOW_VOICE_UNMUTE: &str = "advanced.live_cli_allow_voice_unmute";
+    pub const REMOTE_SERVER: &str = "advanced.remote_server";
 }
 
 /// The press that opens the folder of the message logs: a request of its own beside the
@@ -885,7 +886,9 @@ impl AdvancedPage {
             });
         });
 
-        self.remote.show(ui, theme, link);
+        page.section(ui, sections::ADVANCED_REMOTE_SERVER, |ui, page| {
+            self.remote.show(ui, theme, page, link);
+        });
         self.show_live_cli_section(ui, theme, page, config, link, live_host);
 
         for (id, text) in typed {
@@ -1281,7 +1284,7 @@ struct RemotePanel {
 }
 
 impl RemotePanel {
-    fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>) {
+    fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>) {
         use text::remote_server as words;
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
@@ -1308,7 +1311,9 @@ impl RemotePanel {
                 if ui.button(words::COPY_KEY.to_string()).small().outline().response().clicked() {
                     ui.copy_text(server.key());
                 }
-                if ui.button(words::STOP.to_string()).response().clicked() {
+                let stop = ui.button(words::STOP.to_string()).response();
+                land(ui, page, rows::REMOTE_SERVER, &stop, false);
+                if stop.clicked() {
                     self.server = None;
                     ui.request_repaint();
                 }
@@ -1319,9 +1324,18 @@ impl RemotePanel {
                 return;
             }
             let core = link.filter(|l| l.is_ready()).map(|l| l.backend().core());
-            ui.text_input(&mut self.address).aria_label(words::ADDRESS.to_string()).placeholder(words::ADDRESS.to_string()).w_fill().response();
+            let address_input = page.row(ui, rows::REMOTE_SERVER, 0.0, |ui, page| {
+                let response = ui.text_input(&mut self.address).aria_label(words::ADDRESS.to_string()).placeholder(words::ADDRESS.to_string()).w_fill().response();
+                land(ui, page, rows::REMOTE_SERVER, &response, false);
+                response
+            });
+            let _ = address_input;
             for (label, rotate) in [(words::START, false), (words::ROTATE, true)] {
-                if ui.button(label.to_string()).disabled(core.is_none()).response().clicked()
+                let button = ui.button(label.to_string()).disabled(core.is_none()).response();
+                if core.is_some() {
+                    page.tab_stop(&button);
+                }
+                if button.clicked()
                     && let Some(core) = core.cloned()
                 {
                     self.failed = false;

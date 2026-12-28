@@ -686,13 +686,15 @@ impl TranscriptionPage {
                 let name = own_text::CAPTION_ADDRESS.to_string();
                 let placeholder = example_placeholder("http://192.168.1.10:8080");
                 let (mut focused, mut submitted) = (false, false);
-                setting_row_with_focus(ui, theme, &name, None, |ui| {
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_ADDRESS, name: &name, description: None, saved: &display_address, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_ADDRESS) };
-                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                        said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_ADDRESS));
+                page.row(ui, rows::CAPTION_ADDRESS, 0.0, |ui, page| {
+                    setting_row_with_focus(ui, theme, &name, None, |ui| {
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_ADDRESS, name: &name, description: None, saved: &display_address, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_ADDRESS) };
+                            (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                            said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_ADDRESS));
+                        });
+                        focused
                     });
-                    focused
                 });
                 self.asr_destination.cancel_escape(&mut self.texts, &mut self.writes, rows::CAPTION_ADDRESS, rows::ASR_AUTH_KEY);
                 if submitted && self.texts.text(rows::CAPTION_ADDRESS).unwrap_or(&display_address).trim() == grant.address.trim() {
@@ -731,23 +733,25 @@ impl TranscriptionPage {
                 let checking = self.asr_check.is_pending();
                 let off = checking || self.writes.is_pending(rows::CAPTION_ADDRESS) || self.writes.is_pending(rows::ASR_AUTH_KEY);
                 let mut check_clicked = false;
-                setting_row_with_focus(ui, theme, &check_label, None, |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let button = ui.button(&check_label).small().outline().disabled(off).aria_label(&check_label).response();
-                        land(ui, page, rows::ASR_CHECK, &button, off);
-                        check_clicked = button.clicked() && !off;
-                        focused = button.focused();
-                        if checking {
-                            status_readout(ui, theme, ReadoutTone::Info, &common_text::connection_check::CHECKING.to_string());
-                        } else if let Some(models) = &self.asr_check_models {
-                            let words = tr!(own_text::EXTERNAL_ASR_CONNECTED, count = models.len()).to_string();
-                            status_readout(ui, theme, ReadoutTone::Active, &words);
-                        } else if let Some(err) = &self.asr_check_error {
-                            status_readout(ui, theme, ReadoutTone::Warning, err);
-                        }
+                page.row(ui, rows::ASR_CHECK, 0.0, |ui, page| {
+                    setting_row_with_focus(ui, theme, &check_label, None, |ui| {
+                        let mut focused = false;
+                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                            let button = ui.button(&check_label).small().outline().disabled(off).aria_label(&check_label).response();
+                            land(ui, page, rows::ASR_CHECK, &button, off);
+                            check_clicked = button.clicked() && !off;
+                            focused = button.focused();
+                            if checking {
+                                status_readout(ui, theme, ReadoutTone::Info, &common_text::connection_check::CHECKING.to_string());
+                            } else if let Some(models) = &self.asr_check_models {
+                                let words = tr!(own_text::EXTERNAL_ASR_CONNECTED, count = models.len()).to_string();
+                                status_readout(ui, theme, ReadoutTone::Active, &words);
+                            } else if let Some(err) = &self.asr_check_error {
+                                status_readout(ui, theme, ReadoutTone::Warning, err);
+                            }
+                        });
+                        focused
                     });
-                    focused
                 });
                 if check_clicked {
                     self.asr_check.send(link, &endpoint::get_data("realtime_asr_models"), Some(&json!({ "source": "mic" })));
@@ -777,10 +781,12 @@ impl TranscriptionPage {
                 let name = own_text::CAPTION_MODEL.to_string();
                 let placeholder = placeholder_text::CAPTION_MODEL.to_string();
                 let (mut focused, mut submitted) = (false, false);
-                setting_row_with_focus(ui, theme, &name, None, |ui| {
-                    let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_MODEL, name: &name, description: None, saved: grant.model.as_str(), placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_MODEL) };
-                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                    focused
+                page.row(ui, rows::CAPTION_MODEL, 0.0, |ui, page| {
+                    setting_row_with_focus(ui, theme, &name, None, |ui| {
+                        let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_MODEL, name: &name, description: None, saved: grant.model.as_str(), placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_MODEL) };
+                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                        focused
+                    });
                 });
                 said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_MODEL));
                 if let Some(typed) = self.texts.settle(rows::CAPTION_MODEL, grant.model.as_str(), focused, submitted) {
@@ -1338,6 +1344,14 @@ impl TranscriptionPage {
             self.writes.send(link, count.row, &endpoint::set_data(count.name), Some(&json!(chosen)));
             ui.request_repaint();
         }
+    }
+}
+
+/// The search and the page must agree on which external speech-server rows are drawn.
+pub(crate) fn row_visible(id: &str, asr: &Value) -> bool {
+    match id {
+        rows::CAPTION_ADDRESS | rows::ASR_AUTH_KEY | rows::ASR_CHECK | rows::CAPTION_MODEL => asr["server"] == "external",
+        _ => true,
     }
 }
 

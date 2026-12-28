@@ -36,7 +36,10 @@
 //! boolean, keeps the saved slot, and the setting's check keeps the saved engine of a tab whose
 //! engine cannot be selected now.
 
+pub(crate) mod actions;
 pub(crate) mod catalog;
+pub(crate) mod connections;
+pub(crate) mod downloads;
 pub(crate) mod talk_ai;
 
 use super::coerce::{python_float, python_int, python_str, truthy};

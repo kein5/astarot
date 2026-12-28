@@ -721,10 +721,12 @@ impl TranslationPage {
                 };
                 self.model_row(ui, theme, page, config, link, ready, &model, rows::COMPATIBLE_KEY, None);
             });
-            if config.read(keys::EXPERIMENTAL_FEATURES).external_cli_translation_enabled() {
-                self.show_external_cli(ui, theme, page, config, link, ready);
-            }
         });
+        if config.read(keys::EXPERIMENTAL_FEATURES).external_cli_translation_enabled() {
+            page.section(ui, sections::TRANSLATION_EXTERNAL_CLI, |ui, page| {
+                self.show_external_cli(ui, theme, page, config, link, ready);
+            });
+        }
 
         if !config.translation().llm_instructions.trim().is_empty() {
             ui.text(astarot_i18n::keys::config_page::common::INSTRUCTIONS_SET.to_string()).w_fill().text_color(theme.palette.secondary_text);

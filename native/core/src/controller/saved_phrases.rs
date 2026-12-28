@@ -61,16 +61,6 @@ pub(crate) fn random_hex() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The slot a request names in `"slot"`, when the request holds exactly `keys`.
-fn slot_of(data: &Value, keys: &[&str]) -> Option<&'static str> {
-    let object = data.as_object()?;
-    if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
-        return None;
-    }
-    let slot = object.get("slot")?.as_str()?;
-    SAVED_PHRASE_IDS.iter().copied().find(|id| *id == slot)
-}
-
 /// What the settings show of a chosen file: its own name, on one line and cut to
 /// [`SAVED_PHRASE_AUDIO_NAME_MAX_CHARS`] characters.
 fn shown_name(path: &Path) -> String {
@@ -146,15 +136,14 @@ impl Core {
         stored
     }
 
-    fn import_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot", "path"]) else { return refused(400, REQUEST_INVALID.as_str()) };
-        let Some(path) = data["path"].as_str().map(Path::new).filter(|path| path.is_absolute()) else {
+    fn import_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::ImportSavedPhraseAudioRequest>) -> Reply {
+        let Some(crate::protocol::input::actions::ImportSavedPhraseAudioRequest { slot, path }) = request else {
             return refused(400, REQUEST_INVALID.as_str());
         };
         if !self.saved_phrases_on() {
             return refused(409, FEATURE_OFF.as_str());
         }
-        let clip = match Clip::open(path) {
+        let clip = match Clip::open(&path) {
             Ok(clip) => clip,
             Err(error) => return refused(400, error.code()),
         };
@@ -166,7 +155,7 @@ impl Core {
             self.step(&format!("[saved phrases] the audio could not be kept ({})", error.code()));
             return refused(500, error.code());
         }
-        let audio = json!({ "file": file, "source": "file", "name": shown_name(path), "ms": length_ms(&clip) });
+        let audio = json!({ "file": file, "source": "file", "name": shown_name(&path), "ms": length_ms(&clip) });
         ok(self.set_saved_phrase_audio(slot, Some(audio)))
     }
 
@@ -200,8 +189,10 @@ impl Core {
         Ok(())
     }
 
-    fn record_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID.as_str()) };
+    fn record_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::SavedPhraseSlotRequest>) -> Reply {
+        let Some(crate::protocol::input::actions::SavedPhraseSlotRequest { slot }) = request else {
+            return refused(400, REQUEST_INVALID.as_str());
+        };
         if !self.saved_phrases_on() {
             return refused(409, FEATURE_OFF.as_str());
         }
@@ -216,8 +207,10 @@ impl Core {
         voice.start_saved_phrase_recording(self, slot, text, language)
     }
 
-    fn remove_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID.as_str()) };
+    fn remove_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::SavedPhraseSlotRequest>) -> Reply {
+        let Some(crate::protocol::input::actions::SavedPhraseSlotRequest { slot }) = request else {
+            return refused(400, REQUEST_INVALID.as_str());
+        };
         if !self.saved_phrases_on() {
             return refused(409, FEATURE_OFF.as_str());
         }
@@ -225,12 +218,12 @@ impl Core {
         ok(self.set_saved_phrase_audio(slot, None))
     }
 
-    fn play_saved_phrase_audio(&self, data: &Value) -> Reply {
+    fn play_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::PlaySavedPhraseAudioRequest>) -> Reply {
         // The speech's generation at the request's admission (`Core::stamp_voice`): a Stop speech
         // while it waited, or while the file is read, refuses it, as it refuses typed text.
-        let mut request = data.clone();
-        let stamped = request.as_object_mut().and_then(|object| object.remove("_voice_generation")).and_then(|value| value.as_u64());
-        let Some(slot) = slot_of(&request, &["slot"]) else { return refused(400, REQUEST_INVALID.as_str()) };
+        let Some(crate::protocol::input::actions::PlaySavedPhraseAudioRequest { slot, voice_generation: stamped }) = request else {
+            return refused(400, REQUEST_INVALID.as_str());
+        };
         if !self.saved_phrases_on() {
             return refused(409, FEATURE_OFF.as_str());
         }
@@ -255,10 +248,10 @@ impl Core {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
-    b.with("/run/import_saved_phrases_audio", OPEN, |core, data| core.import_saved_phrase_audio(data));
-    b.with("/run/remove_saved_phrases_audio", OPEN, |core, data| core.remove_saved_phrase_audio(data));
-    b.with("/run/play_saved_phrases_audio", OPEN, |core, data| core.play_saved_phrase_audio(data));
-    b.with("/run/record_saved_phrases_audio", OPEN, |core, data| core.record_saved_phrase_audio(data));
+    b.command("/run/import_saved_phrases_audio", OPEN, |core, request| core.import_saved_phrase_audio(request));
+    b.command("/run/remove_saved_phrases_audio", OPEN, |core, request| core.remove_saved_phrase_audio(request));
+    b.command("/run/play_saved_phrases_audio", OPEN, |core, request| core.play_saved_phrase_audio(request));
+    b.command("/run/record_saved_phrases_audio", OPEN, |core, request| core.record_saved_phrase_audio(request));
     b.with("/get/data/saved_phrases_recording", OPEN, |core, _| match core.voice() {
         Some(voice) => ok(voice.saved_phrase_recording()),
         None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
@@ -276,12 +269,16 @@ mod tests {
 
     #[test]
     fn a_request_names_one_known_slot_and_nothing_else() {
-        assert_eq!(slot_of(&json!({ "slot": "saved_phrase_3" }), &["slot"]), Some("saved_phrase_3"));
-        assert_eq!(slot_of(&json!({ "slot": "saved_phrase_9" }), &["slot"]), None);
-        assert_eq!(slot_of(&json!({ "slot": 3 }), &["slot"]), None);
-        assert_eq!(slot_of(&json!({ "slot": "saved_phrase_3", "more": 1 }), &["slot"]), None);
-        assert_eq!(slot_of(&json!({ "slot": "saved_phrase_3" }), &["slot", "path"]), None);
-        assert_eq!(slot_of(&json!(["saved_phrase_3"]), &["slot"]), None);
+        use crate::protocol::input::{
+            FromRequest,
+            actions::{ImportSavedPhraseAudioRequest, SavedPhraseSlotRequest},
+        };
+        assert_eq!(Option::<SavedPhraseSlotRequest>::from_request(&json!({ "slot": "saved_phrase_3" })), Some(SavedPhraseSlotRequest { slot: "saved_phrase_3" }));
+        assert_eq!(Option::<SavedPhraseSlotRequest>::from_request(&json!({ "slot": "saved_phrase_9" })), None);
+        assert_eq!(Option::<SavedPhraseSlotRequest>::from_request(&json!({ "slot": 3 })), None);
+        assert_eq!(Option::<SavedPhraseSlotRequest>::from_request(&json!({ "slot": "saved_phrase_3", "more": 1 })), None);
+        assert_eq!(Option::<ImportSavedPhraseAudioRequest>::from_request(&json!({ "slot": "saved_phrase_3" })), None);
+        assert_eq!(Option::<SavedPhraseSlotRequest>::from_request(&json!(["saved_phrase_3"])), None);
     }
 
     #[test]

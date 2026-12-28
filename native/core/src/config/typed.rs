@@ -40,8 +40,8 @@
 
 use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
-    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, SavedPhrases, TabEngines,
-    TargetLanguages, TranscriptionKeys, YourLanguages,
+    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, SavedPhrases, SavedWindowGeometry, TabEngines,
+    TargetLanguages, Theme, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
 use super::voice_settings::{DirectSettings, RealtimeAsrSettings};
@@ -360,7 +360,7 @@ macro_rules! groups {
         pub mod keys {
             use super::{
                 AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, LegacyModelConsents, MessageFormat, ModelLanguages, ProxyOptions,
-                RealtimeAsrSettings, RouteSwitches, SavedPhrases, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
+                RealtimeAsrSettings, RouteSwitches, SavedPhrases, SavedWindowGeometry, Setting, SpeechServerSettings, TabEngines, TargetLanguages, Theme, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
             use super::{DesktopCaptions, DesktopPlacement, IoFlowOverlay, LogWindow};
@@ -425,9 +425,9 @@ groups! {
         /// One of `SELECTABLE_UI_LANGUAGE_LIST`.
         ui_language: String = UI_LANGUAGE,
         /// `x_pos`, `y_pos`, `width` and `height`.
-        main_window_geometry: Value = MAIN_WINDOW_GEOMETRY,
+        main_window_geometry: SavedWindowGeometry = MAIN_WINDOW_GEOMETRY,
         /// `x_pos`, `y_pos`, `width` and `height` (#1236).
-        settings_window_geometry: Value = SETTINGS_WINDOW_GEOMETRY,
+        settings_window_geometry: SavedWindowGeometry = SETTINGS_WINDOW_GEOMETRY,
         /// What the settings menu and the main switches show (#554): what the app is used for.
         usage_presets: Vec<String> = USAGE_PRESETS,
         /// Where the app is used: `vr`, `desktop` or `both` (#1569).
@@ -435,7 +435,7 @@ groups! {
         /// `grid` or `list`.
         catalog_layout: String = CATALOG_LAYOUT,
         /// `preset` and the `custom` colors (#965).
-        theme: Value = THEME,
+        theme: Theme = THEME,
     }
 
     /// The hotkeys, and the saved phrases they send.
@@ -1146,6 +1146,42 @@ mod tests {
         let parsed_langs = ModelLanguages::from_stored(&langs);
         assert_eq!(parsed_langs.get("nova-3"), Some(&["ja".to_owned(), "en".to_owned()][..]));
         assert_eq!(parsed_langs.to_stored().to_string(), langs.to_string());
+        config.close();
+    }
+
+    #[test]
+    fn typed_appearance_writes_keep_the_same_config_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        for key in [keys::MAIN_WINDOW_GEOMETRY, keys::SETTINGS_WINDOW_GEOMETRY] {
+            for geometry in [
+                config.read_json(key),
+                json!({ "x_pos": -1200, "y_pos": 48, "width": 1088, "height": 818 }),
+            ] {
+                config.write_json(key, geometry.clone()).unwrap();
+                config.save_now();
+                let before = std::fs::read(config.path()).unwrap();
+                let typed = config.read(key);
+                assert_eq!(typed.to_stored().to_string(), geometry.to_string());
+                config.write(key, typed).unwrap();
+                config.save_now();
+                assert_eq!(std::fs::read(config.path()).unwrap(), before);
+            }
+        }
+        for theme in [
+            config.read_json(keys::THEME),
+            json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } }),
+            json!({ "preset": "midnight", "custom": { "base": "#261633", "accent": "#a47af5" } }),
+        ] {
+            config.write_json(keys::THEME, theme.clone()).unwrap();
+            config.save_now();
+            let before = std::fs::read(config.path()).unwrap();
+            let typed = config.read(keys::THEME);
+            assert_eq!(typed.to_stored().to_string(), theme.to_string());
+            config.write(keys::THEME, typed).unwrap();
+            config.save_now();
+            assert_eq!(std::fs::read(config.path()).unwrap(), before);
+        }
         config.close();
     }
 
