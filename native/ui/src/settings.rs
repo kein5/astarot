@@ -395,7 +395,7 @@ pub struct SettingsApp {
     /// The rows of the Appearance page the core keeps, and the font of the headset's captions.
     appearance: AppearancePage,
     /// The saved theme the screen is drawn with: another one saved is taken at the next frame.
-    applied_theme: Value,
+    applied_theme: astarot_core::config::Theme,
     /// The saved UI language last applied: another one saved switches the screen at once.
     applied_language: String,
     /// The last stop of the speech told in the bottom bar (`VoiceState::stops`).
@@ -2028,6 +2028,17 @@ impl App for SettingsApp {
         let whisper = self.config.transcription().engine.as_deref().is_some_and(|engine| crate::transcription_page::WHISPER_ENGINES.contains(&engine));
         if !whisper {
             absent_sections.push(sections::TRANSCRIPTION_FILTER);
+        }
+        // Talk AI screen sharing is unavailable on Windows, and the proxy section needs a live core.
+        if self.config.environment().platform == astarot_core::config::Platform::Windows {
+            absent_sections.push(sections::TALK_AI_SCREEN);
+        }
+        if self.core_link.is_none() {
+            absent_sections.push(sections::TALK_AI_PROXY);
+        }
+        // External TTS engine / server settings are drawn only when an installed engine or external server is chosen.
+        if !crate::tts_page::has_external_section(&self.config.get("VOICE_SETTINGS")) {
+            absent_sections.push(sections::TTS_EXTERNAL);
         }
         if let Some(controller) = &self.realtime {
             self.node_graph.sync_workflows(controller);
@@ -5266,16 +5277,14 @@ pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
 
 /// [`theme_from_config`], and the `THEME` it was built from: both from one read, so that what is
 /// drawn and what it is compared with are the same.
-fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, Value) {
+fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, astarot_core::config::Theme) {
     let appearance = config.appearance();
     (theme_of(&appearance, reduced_motion), appearance.theme)
 }
 
 /// The theme of the appearance settings that were read.
 fn theme_of(appearance: &astarot_core::config::AppearanceConfig, reduced_motion: bool) -> SegalTheme {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let custom = &appearance.theme["custom"];
-    SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
+    SegalTheme::for_setting(&appearance.theme.preset, &appearance.theme.custom.base, &appearance.theme.custom.accent)
         .with_ui_scaling(appearance.ui_scaling)
         .with_reduced_motion(reduced_motion)
 }

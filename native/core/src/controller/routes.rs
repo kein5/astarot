@@ -174,8 +174,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         core.shutdown();
         ok_true()
     });
-    b.with("/run/swap_translation_languages", WAIT, |core, expected| languages::language_hotkey(core, false, expected));
-    b.with("/run/next_language_preset", WAIT, |core, expected| languages::language_hotkey(core, true, expected));
+    b.command("/run/swap_translation_languages", WAIT, |core, expected| languages::language_hotkey(core, false, expected));
+    b.command("/run/next_language_preset", WAIT, |core, expected| languages::language_hotkey(core, true, expected));
     b.with("/run/swap_your_language_and_target_language", OPEN, |core, _| languages::swap_languages(core));
     // Turning translation on loads the local model and waits for the translation pipeline;
     // turning it off clears the switch and the microphone's queued speech of translations.

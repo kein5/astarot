@@ -214,31 +214,33 @@ fn overlay_desktop_placement() -> Check {
     })
 }
 
+pub(super) fn normalize_theme(value: &Value) -> Option<Value> {
+    let value = value.as_object()?;
+    if value.len() != 2 {
+        return None;
+    }
+    let preset = value.get("preset")?.as_str()?;
+    let id = preset.len() <= 32
+        && preset.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && preset.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let custom = value.get("custom")?.as_object()?;
+    if !id || custom.len() != 2 {
+        return None;
+    }
+    let color = |name: &str| {
+        let hex = custom.get(name)?.as_str()?;
+        let digits = hex.strip_prefix('#')?;
+        (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+    };
+    Some(json!({ "preset": preset, "custom": { "base": color("base")?, "accent": color("accent")? } }))
+}
+
 /// The app's theme (#965): the preset in use and the user's own two colours, kept while a preset
 /// is in use. The preset is checked only as an id ("custom" or a preset's): the UI knows its
 /// presets, and one it does not know (saved by a newer version) is the default there. The colours
 /// are "#rrggbb", saved in lower case.
 fn theme() -> Check {
-    validated(|value, _| {
-        let value = value.as_object()?;
-        if value.len() != 2 {
-            return None;
-        }
-        let preset = value.get("preset")?.as_str()?;
-        let id = preset.len() <= 32
-            && preset.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-            && preset.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-        let custom = value.get("custom")?.as_object()?;
-        if !id || custom.len() != 2 {
-            return None;
-        }
-        let color = |name: &str| {
-            let hex = custom.get(name)?.as_str()?;
-            let digits = hex.strip_prefix('#')?;
-            (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
-        };
-        Some(json!({ "preset": preset, "custom": { "base": color("base")?, "accent": color("accent")? } }))
-    })
+    validated(|value, _| normalize_theme(value))
 }
 
 fn io_flow_overlay() -> Check {

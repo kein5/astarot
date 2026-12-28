@@ -49,10 +49,13 @@ pub fn worker_name() -> &'static str {
     }
 }
 
-/// The files the worker refuses to start without.
+/// Every required library and dictionary file must be a nonempty regular file.
 pub fn runtime_complete(runtime: &Path) -> bool {
     let lib = runtime.join(LIB);
-    [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY).all(|name| lib.join(name).is_file())
+    [core_library(), onnxruntime_library()]
+        .into_iter()
+        .chain(DICTIONARY)
+        .all(|name| lib.join(name).metadata().is_ok_and(|file| file.is_file() && file.len() > 0))
 }
 
 #[cfg(test)]
@@ -66,6 +69,12 @@ mod tests {
         std::fs::create_dir_all(&lib).unwrap();
         assert!(!runtime_complete(dir.path()));
         for name in [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY) {
+            std::fs::write(lib.join(name), b"x").unwrap();
+        }
+        assert!(runtime_complete(dir.path()));
+        for name in [core_library(), onnxruntime_library()].into_iter().chain(DICTIONARY) {
+            std::fs::write(lib.join(name), b"").unwrap();
+            assert!(!runtime_complete(dir.path()), "{name} is empty");
             std::fs::write(lib.join(name), b"x").unwrap();
         }
         assert!(runtime_complete(dir.path()));

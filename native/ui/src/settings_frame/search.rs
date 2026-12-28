@@ -11,9 +11,17 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, io_flow, main_page, model_catalog, model_downloads, quick_chat, realtime, source_models, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, io_flow, main_page, model_catalog, model_downloads, quick_chat, realtime, source_models, speech_servers, talk_ai, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
+
+use crate::advanced_page::rows as advanced_rows;
+use crate::ocr_page::rows as ocr_rows;
+use crate::resources_page::rows as resources_rows;
+use crate::talk_ai_page::rows as talk_ai_rows;
+use crate::transcription_page::rows as transcription_rows;
+use crate::translation_page::rows as translation_rows;
+use crate::tts_page::rows as tts_rows;
 
 use super::pages::PageId;
 
@@ -23,6 +31,8 @@ pub mod sections {
     pub const VOICE_ROUTE: &str = "voice_route";
     /// The engine that recognizes speech.
     pub const TRANSCRIPTION_ENGINE: &str = "transcription_engine";
+    /// The term dictionary for speech recognition.
+    pub const GLOSSARY: &str = "glossary";
     /// The server and the models of speech.cpp, which recognizes on this PC.
     pub const TRANSCRIPTION_LOCAL: &str = "transcription_local";
     /// The downloads of its models, under them.
@@ -47,6 +57,8 @@ pub mod sections {
     pub const TRANSLATION_API: &str = "translation_api";
     /// LM Studio, Ollama and the OpenAI-compatible server.
     pub const TRANSLATION_SERVERS: &str = "translation_servers";
+    /// Experimental external CLI translation providers.
+    pub const TRANSLATION_EXTERNAL_CLI: &str = "translation_external_cli";
     /// What the LLM engines are asked besides the text: the temperature.
     pub const TRANSLATION_LLM: &str = "translation_llm";
     /// The font, the UI size and the window's behavior.
@@ -87,6 +99,8 @@ pub mod sections {
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// Safe mode, and what its limit leaves of each memory (#1971).
     pub const ADVANCED_SAFE_MODE: &str = "advanced_safe_mode";
+    /// LAN inference server for remote speech recognition, synthesis and translation.
+    pub const ADVANCED_REMOTE_SERVER: &str = "advanced_remote_server";
     /// Opt-in live CLI control and per-stage capability switches (ADR-029).
     pub const ADVANCED_LIVE_CLI: &str = "advanced_live_cli";
     /// Resources page: safe mode controls and budget reserve.
@@ -155,6 +169,14 @@ pub mod sections {
     pub const HOTKEYS_QUICK_CHAT: &str = "hotkeys_quick_chat";
     /// The saved phrases: each one's words, audio and key.
     pub const SAVED_PHRASES: &str = "saved_phrases";
+    /// Talk AI: service selection, credentials, voice, behavior and output routing.
+    pub const TALK_AI: &str = "talk_ai";
+    /// Talk AI proxy conversation settings and transcript.
+    pub const TALK_AI_PROXY: &str = "talk_ai_proxy";
+    /// Talk AI screen sharing settings (non-Windows).
+    pub const TALK_AI_SCREEN: &str = "talk_ai_screen";
+    /// Talk AI VRM avatar settings.
+    pub const TALK_AI_AVATAR: &str = "talk_ai_avatar";
     /// The features being tried out, and the avatar link's parts and names.
     pub const EXPERIMENTAL_FEATURES: &str = "experimental_features";
     /// The voice changer: its state, choosing RVC, its model, runtime and numbers, its input.
@@ -415,6 +437,78 @@ pub const SETTINGS: &[SettingEntry] = &[
         ..entry("translation.select_openai_compatible_model", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_MODEL, None, &[config_page::common::connection_check::BUTTON_LABEL])
     },
     SettingEntry {
+        names: &["Codex", "Claude", "CLI"],
+        ..entry(
+            translation_rows::EXTERNAL_CLI_PRESET,
+            PageId::Translation,
+            sections::TRANSLATION_EXTERNAL_CLI,
+            config_page::translation::external_cli::PRESET_LABEL,
+            None,
+            &[
+                config_page::translation::external_cli::TITLE,
+                config_page::translation::external_cli::PRESET_CODEX,
+                config_page::translation::external_cli::PRESET_CLAUDE,
+                config_page::translation::external_cli::PRESET_CUSTOM,
+            ],
+        )
+    },
+    entry(
+        translation_rows::EXTERNAL_CLI_EXECUTABLE,
+        PageId::Translation,
+        sections::TRANSLATION_EXTERNAL_CLI,
+        config_page::translation::external_cli::EXECUTABLE_LABEL,
+        Some(config_page::translation::external_cli::EXECUTABLE_DESC),
+        &[config_page::translation::external_cli::TITLE],
+    ),
+    entry(
+        translation_rows::EXTERNAL_CLI_MODEL,
+        PageId::Translation,
+        sections::TRANSLATION_EXTERNAL_CLI,
+        config_page::translation::external_cli::MODEL_LABEL,
+        Some(config_page::translation::external_cli::MODEL_DESC),
+        &[config_page::translation::external_cli::TITLE],
+    ),
+    entry(
+        translation_rows::EXTERNAL_CLI_FORMAT,
+        PageId::Translation,
+        sections::TRANSLATION_EXTERNAL_CLI,
+        config_page::translation::external_cli::OUTPUT_FORMAT_LABEL,
+        None,
+        &[
+            config_page::translation::external_cli::TITLE,
+            config_page::translation::external_cli::FORMAT_CODEX_JSONL,
+            config_page::translation::external_cli::FORMAT_CLAUDE_JSON,
+            config_page::translation::external_cli::FORMAT_PLAIN,
+        ],
+    ),
+    entry(
+        translation_rows::EXTERNAL_CLI_ARGS,
+        PageId::Translation,
+        sections::TRANSLATION_EXTERNAL_CLI,
+        config_page::translation::external_cli::ARGS_LABEL,
+        Some(config_page::translation::external_cli::ARGS_DESC),
+        &[config_page::translation::external_cli::TITLE],
+    ),
+    entry(
+        translation_rows::EXTERNAL_CLI_TIMEOUT,
+        PageId::Translation,
+        sections::TRANSLATION_EXTERNAL_CLI,
+        config_page::translation::external_cli::TIMEOUT_LABEL,
+        Some(config_page::translation::external_cli::TIMEOUT_DESC),
+        &[config_page::translation::external_cli::TITLE],
+    ),
+    entry(
+        translation_rows::EXTERNAL_CLI_TEST,
+        PageId::Translation,
+        sections::TRANSLATION_EXTERNAL_CLI,
+        config_page::translation::external_cli::TEST_LABEL,
+        None,
+        &[
+            config_page::translation::external_cli::TITLE,
+            config_page::translation::external_cli::TEST_BUTTON,
+        ],
+    ),
+    SettingEntry {
         advanced: true,
         ..entry(
             "translation.temperature",
@@ -482,8 +576,40 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
-    entry("transcription.glossary", PageId::Transcription, "glossary", astarot_i18n::keys::cpui::glossary::TITLE, None, &[astarot_i18n::keys::cpui::glossary::URL]),
-    entry("transcription.server", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, text::transcription::SERVER, Some(text::transcription::SERVER_HELP), &[]),
+    entry("transcription.glossary", PageId::Transcription, sections::GLOSSARY, astarot_i18n::keys::cpui::glossary::TITLE, None, &[astarot_i18n::keys::cpui::glossary::URL]),
+    entry("transcription.server", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, text::transcription::SERVER, Some(text::transcription::SERVER_HELP), &[speech_servers::BUNDLED, speech_servers::EXTERNAL]),
+    entry(
+        transcription_rows::CAPTION_ADDRESS,
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        text::transcription::CAPTION_ADDRESS,
+        None,
+        &[config_page::transcription::speechcpp_section::LABEL, speech_servers::EXTERNAL],
+    ),
+    entry(
+        transcription_rows::ASR_AUTH_KEY,
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        text::transcription::EXTERNAL_ASR_AUTH_KEY,
+        None,
+        &[config_page::transcription::speechcpp_section::LABEL, speech_servers::EXTERNAL],
+    ),
+    entry(
+        transcription_rows::ASR_CHECK,
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        text::transcription::EXTERNAL_ASR_CHECK,
+        None,
+        &[config_page::transcription::speechcpp_section::LABEL, speech_servers::EXTERNAL],
+    ),
+    entry(
+        transcription_rows::CAPTION_MODEL,
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        text::transcription::CAPTION_MODEL,
+        None,
+        &[config_page::transcription::speechcpp_section::LABEL, speech_servers::EXTERNAL],
+    ),
     entry(
         "transcription.mic_model",
         PageId::Transcription,
@@ -901,6 +1027,297 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::vr::overlay_font_family::DESC),
         &[config_page::vr::overlay_font_family::AUTO],
     ),
+    // Talk AI: service, local/cloud credentials, voice/behavior, output, proxy, screen sharing and avatar.
+    SettingEntry {
+        names: &["OpenAI", "OpenAI Realtime", "Gemini", "Gemini Live", "vLLM-Omni"],
+        ..entry(
+            talk_ai_rows::PROVIDER,
+            PageId::TalkAi,
+            sections::TALK_AI,
+            text::talk_ai::PROVIDER,
+            Some(talk_ai::providers::INTRO),
+            &[talk_ai::providers::TITLE, talk_ai::SECTION_LABEL],
+        )
+    },
+    SettingEntry {
+        names: &["vLLM-Omni"],
+        ..entry(
+            talk_ai_rows::LOCAL_URL,
+            PageId::TalkAi,
+            sections::TALK_AI,
+            talk_ai::local_url::LABEL,
+            Some(talk_ai::local_url::DESC),
+            &[talk_ai::providers::group::LOCAL, config_page::common::connection_check::BUTTON_LABEL],
+        )
+    },
+    entry(
+        talk_ai_rows::LOCAL_VISION,
+        PageId::TalkAi,
+        sections::TALK_AI,
+        text::talk_ai::VISION,
+        Some(talk_ai::local_vision::DESC),
+        &[talk_ai::providers::group::LOCAL, talk_ai::local_vision::LABEL],
+    ),
+    SettingEntry {
+        names: &["OpenAI", "OpenAI Realtime"],
+        ..entry(
+            talk_ai_rows::OPENAI_KEY,
+            PageId::TalkAi,
+            sections::TALK_AI,
+            talk_ai::key::LABEL,
+            Some(talk_ai::key::DESC),
+            &[talk_ai::providers::group::API],
+        )
+    },
+    SettingEntry {
+        names: &["Gemini", "Gemini Live"],
+        ..entry(
+            talk_ai_rows::GEMINI_KEY,
+            PageId::TalkAi,
+            sections::TALK_AI,
+            talk_ai::key_gemini::LABEL,
+            Some(talk_ai::key_gemini::DESC),
+            &[talk_ai::providers::group::API],
+        )
+    },
+    SettingEntry {
+        names: &["Gemini", "Gemini Live"],
+        ..entry(
+            talk_ai_rows::GEMINI_MODEL,
+            PageId::TalkAi,
+            sections::TALK_AI,
+            talk_ai::gemini_model::LABEL,
+            Some(talk_ai::gemini_model::DESC),
+            &[talk_ai::providers::group::API],
+        )
+    },
+    entry(
+        talk_ai_rows::VOICE,
+        PageId::TalkAi,
+        sections::TALK_AI,
+        text::talk_ai::VOICE,
+        Some(talk_ai::voice::DESC),
+        &[talk_ai::behavior::TITLE, talk_ai::voice::LABEL],
+    ),
+    entry(
+        talk_ai_rows::INSTRUCTIONS,
+        PageId::TalkAi,
+        sections::TALK_AI,
+        text::talk_ai::INSTRUCTIONS,
+        Some(talk_ai::instructions::DESC),
+        &[talk_ai::behavior::TITLE, talk_ai::instructions::LABEL],
+    ),
+    entry(
+        talk_ai_rows::OUTPUT,
+        PageId::TalkAi,
+        sections::TALK_AI,
+        talk_ai::output::PURPOSE,
+        Some(talk_ai::output::ROUTES),
+        &[talk_ai::output::GAME, talk_ai::output::STREAM, talk_ai::output::BOTH, talk_ai::START],
+    ),
+    entry(
+        talk_ai_rows::GAME_DEVICE,
+        PageId::TalkAi,
+        sections::TALK_AI,
+        talk_ai::output::GAME_DEVICE,
+        None,
+        &[talk_ai::output::PURPOSE],
+    ),
+    entry(
+        talk_ai_rows::STREAM_DEVICE,
+        PageId::TalkAi,
+        sections::TALK_AI,
+        talk_ai::output::STREAM_DEVICE,
+        None,
+        &[talk_ai::output::PURPOSE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_NAMES,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::names::LABEL,
+        Some(talk_ai::proxy::names::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_INSTRUCTIONS,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::instructions::LABEL,
+        Some(talk_ai::proxy::instructions::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    SettingEntry {
+        names: &["OpenAI", "Ollama", "LM Studio"],
+        ..entry(
+            talk_ai_rows::PROXY_BACKEND,
+            PageId::TalkAi,
+            sections::TALK_AI_PROXY,
+            talk_ai::proxy::backend::LABEL,
+            Some(talk_ai::proxy::backend::DESC),
+            &[talk_ai::proxy::TITLE, talk_ai::proxy::backend::OPENAI, talk_ai::proxy::backend::LOCAL],
+        )
+    },
+    SettingEntry {
+        names: &["Ollama", "LM Studio"],
+        ..entry(
+            talk_ai_rows::PROXY_LOCAL_URL,
+            PageId::TalkAi,
+            sections::TALK_AI_PROXY,
+            talk_ai::proxy::local_url::LABEL,
+            Some(talk_ai::proxy::local_url::DESC),
+            &[talk_ai::proxy::TITLE],
+        )
+    },
+    entry(
+        talk_ai_rows::PROXY_MODEL,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::model::LABEL,
+        Some(talk_ai::proxy::model::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_RESUME_SECONDS,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::resume_seconds::LABEL,
+        Some(talk_ai::proxy::resume_seconds::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_PER_MINUTE,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::per_minute::LABEL,
+        Some(talk_ai::proxy::per_minute::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_PER_TEN_MINUTES,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::per_ten_minutes::LABEL,
+        Some(talk_ai::proxy::per_ten_minutes::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_AUTO_STOP_MINUTES,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::auto_stop::LABEL,
+        Some(talk_ai::proxy::auto_stop::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_QUIET_GREETING,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::quiet_greeting::LABEL,
+        Some(talk_ai::proxy::quiet_greeting::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_CHATBOX,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::chatbox::LABEL,
+        Some(talk_ai::proxy::chatbox::DESC),
+        &[talk_ai::proxy::TITLE],
+    ),
+    entry(
+        talk_ai_rows::PROXY_TRANSCRIPT,
+        PageId::TalkAi,
+        sections::TALK_AI_PROXY,
+        talk_ai::proxy::transcript::TITLE,
+        Some(talk_ai::proxy::transcript::DESC),
+        &[talk_ai::proxy::TITLE, talk_ai::proxy::transcript::SHOW, talk_ai::proxy::transcript::CLEAR],
+    ),
+    entry(
+        talk_ai_rows::SCREEN_SOURCE,
+        PageId::TalkAi,
+        sections::TALK_AI_SCREEN,
+        talk_ai::screen::source::LABEL,
+        Some(talk_ai::screen::source::DESC),
+        &[talk_ai::screen::TITLE, talk_ai::screen::source::WINDOW, talk_ai::screen::source::VR, talk_ai::screen::source::MONITOR],
+    ),
+    entry(
+        talk_ai_rows::SCREEN_INTERVAL_MS,
+        PageId::TalkAi,
+        sections::TALK_AI_SCREEN,
+        text::talk_ai::INTERVAL,
+        Some(talk_ai::screen::interval::DESC),
+        &[talk_ai::screen::TITLE, talk_ai::screen::interval::LABEL],
+    ),
+    entry(
+        talk_ai_rows::SCREEN_LONG_EDGE,
+        PageId::TalkAi,
+        sections::TALK_AI_SCREEN,
+        text::talk_ai::SIZE,
+        Some(talk_ai::screen::long_edge::DESC),
+        &[talk_ai::screen::TITLE, talk_ai::screen::long_edge::LABEL],
+    ),
+    entry(
+        talk_ai_rows::SCREEN_DETAIL,
+        PageId::TalkAi,
+        sections::TALK_AI_SCREEN,
+        text::talk_ai::DETAIL,
+        Some(talk_ai::screen::detail::DESC),
+        &[talk_ai::screen::TITLE, talk_ai::screen::detail::LABEL],
+    ),
+    entry(
+        talk_ai_rows::AVATAR_OVERLAY,
+        PageId::TalkAi,
+        sections::TALK_AI_AVATAR,
+        talk_ai::avatar::enable::LABEL,
+        Some(talk_ai::avatar::enable::DESC),
+        &[talk_ai::avatar::TITLE],
+    ),
+    SettingEntry {
+        names: &["VRM"],
+        ..entry(
+            talk_ai_rows::AVATAR_MODEL,
+            PageId::TalkAi,
+            sections::TALK_AI_AVATAR,
+            talk_ai::avatar::model::LABEL,
+            Some(talk_ai::avatar::model::DESC),
+            &[talk_ai::avatar::TITLE, talk_ai::avatar::model::CHOOSE],
+        )
+    },
+    entry(
+        talk_ai_rows::AVATAR_CORNER,
+        PageId::TalkAi,
+        sections::TALK_AI_AVATAR,
+        talk_ai::avatar::corner::LABEL,
+        Some(talk_ai::avatar::corner::DESC),
+        &[talk_ai::avatar::TITLE, talk_ai::avatar::corner::BOTTOM_RIGHT, talk_ai::avatar::corner::BOTTOM_LEFT],
+    ),
+    entry(
+        talk_ai_rows::AVATAR_SIZE,
+        PageId::TalkAi,
+        sections::TALK_AI_AVATAR,
+        talk_ai::avatar::size::LABEL,
+        Some(talk_ai::avatar::size::DESC),
+        &[talk_ai::avatar::TITLE],
+    ),
+    // Saved phrases: eight phrase slots with optional WAV/recorded audio and hotkeys.
+    SettingEntry {
+        names: &["WAV"],
+        ..entry(
+            "saved_phrases.slots",
+            PageId::SavedPhrases,
+            sections::SAVED_PHRASES,
+            config_page::saved_phrases::SECTION_LABEL,
+            Some(text::saved_phrases::LEAD),
+            &[
+                config_page::side_menu_labels::SAVED_PHRASES,
+                config_page::saved_phrases::slot::LABEL,
+                config_page::saved_phrases::audio::LABEL,
+                config_page::saved_phrases::audio::RECORD,
+                config_page::saved_phrases::hotkey::LABEL,
+            ],
+        )
+    },
     entry(
         "voice_cable.guide",
         PageId::Tts,
@@ -922,6 +1339,30 @@ pub const SETTINGS: &[SettingEntry] = &[
             voice_ui::engine::LABEL,
             Some(voice_ui::engine::DESCRIPTION_SPEECHCPP),
             &[voice_ui::engine::SPEECHCPP, voice_ui::engine::IRODORI_CPU, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
+        )
+    },
+    entry(tts_rows::JAPANESE_SERVER, PageId::Tts, sections::TTS_ENGINE, speech_servers::JAPANESE_SELECTION, None, &[speech_servers::JAPANESE, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
+    entry(tts_rows::JAPANESE_VOICE, PageId::Tts, sections::TTS_ENGINE, voice::JAPANESE_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::JAPANESE]),
+    SettingEntry {
+        names: &["VOICEVOX", "VOICEVOX CORE"],
+        ..entry(
+            tts_rows::VOICEVOX_DEVICE,
+            PageId::Tts,
+            sections::TTS_ENGINE,
+            voice_ui::voicevox::DEVICE,
+            Some(voice_ui::voicevox::DEVICE_HINT),
+            &[voice_ui::voicevox::TITLE, voice_ui::voicevox::DEVICE_GPU, voice_ui::voicevox::DEVICE_CPU],
+        )
+    },
+    SettingEntry {
+        names: &["VOICEVOX", "VOICEVOX CORE"],
+        ..entry(
+            tts_rows::VOICEVOX_VOICE,
+            PageId::Tts,
+            sections::TTS_ENGINE,
+            voice_ui::engine::VOICE,
+            None,
+            &[voice_ui::voicevox::TITLE],
         )
     },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
@@ -948,6 +1389,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::tts::MODEL_DESC),
         &[speech_servers::MULTILINGUAL, config_page::tts::local_section::LABEL],
     ),
+    entry(tts_rows::ENGINE_URL, PageId::Tts, sections::TTS_EXTERNAL, voice_ui::engine::URL, Some(voice_ui::engine::URL_HINT), &[config_page::tts::external_section::LABEL]),
+    entry(tts_rows::ENGINE_VOICE, PageId::Tts, sections::TTS_EXTERNAL, voice_ui::engine::VOICE, None, &[config_page::tts::external_section::LABEL]),
+    entry(tts_rows::JAPANESE_URL, PageId::Tts, sections::TTS_EXTERNAL, voice::JAPANESE_URL, None, &[config_page::tts::external_section::LABEL, speech_servers::JAPANESE]),
+    entry(tts_rows::JAPANESE_AUTH_KEY, PageId::Tts, sections::TTS_EXTERNAL, text::tts::EXTERNAL_TTS_AUTH_KEY, None, &[config_page::tts::external_section::LABEL, speech_servers::JAPANESE]),
+    entry(tts_rows::JAPANESE_CHECK, PageId::Tts, sections::TTS_EXTERNAL, text::tts::EXTERNAL_TTS_CHECK, None, &[config_page::tts::external_section::LABEL, speech_servers::JAPANESE]),
+    entry(tts_rows::MULTILINGUAL_URL, PageId::Tts, sections::TTS_EXTERNAL, voice::MULTILINGUAL_URL, None, &[config_page::tts::external_section::LABEL, speech_servers::MULTILINGUAL]),
+    entry(tts_rows::MULTILINGUAL_AUTH_KEY, PageId::Tts, sections::TTS_EXTERNAL, text::tts::EXTERNAL_TTS_AUTH_KEY, None, &[config_page::tts::external_section::LABEL, speech_servers::MULTILINGUAL]),
+    entry(tts_rows::MULTILINGUAL_CHECK, PageId::Tts, sections::TTS_EXTERNAL, text::tts::EXTERNAL_TTS_CHECK, None, &[config_page::tts::external_section::LABEL, speech_servers::MULTILINGUAL]),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
     SettingEntry {
         names: &["speech.cpp", "irodori-cpu", "VOICEVOX CORE"],
@@ -1062,6 +1511,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     SettingEntry { advanced: true, ..entry("hotkeys.swap_translation_languages", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::swap_translation_languages::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
     SettingEntry { advanced: true, ..entry("hotkeys.next_language_preset", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::next_language_preset::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
     entry("hotkeys.stop_recognition_translation_tts", PageId::Hotkeys, sections::HOTKEYS_STOP, config_page::hotkeys::stop_recognition_translation_tts::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_STOP]),
+    entry("hotkeys.stop_all", PageId::Hotkeys, sections::HOTKEYS_STOP, io_flow::STOP_ALL, None, &[config_page::hotkeys::SECTION_LABEL_STOP]),
     SettingEntry { advanced: true, ..entry("hotkeys.hold_mic_input", PageId::Hotkeys, sections::HOTKEYS_TOGGLES, config_page::hotkeys::hold_mic_input::LABEL, None, &[config_page::hotkeys::SECTION_LABEL_TOGGLES]) },
     entry(
         "hotkeys.stop_voice",
@@ -1590,6 +2040,21 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::advanced_settings::resource_budget_deduction::DESC),
         &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
     ),
+    SettingEntry {
+        names: &["LAN"],
+        ..entry(
+            advanced_rows::REMOTE_SERVER,
+            PageId::AdvancedSettings,
+            sections::ADVANCED_REMOTE_SERVER,
+            config_page::advanced_settings::remote_server::TITLE,
+            Some(config_page::advanced_settings::remote_server::WARNING),
+            &[
+                config_page::advanced_settings::remote_server::ADDRESS,
+                config_page::advanced_settings::remote_server::START,
+                config_page::advanced_settings::remote_server::ROTATE,
+            ],
+        )
+    },
     entry(
         "advanced.live_cli_enabled",
         PageId::AdvancedSettings,
@@ -1658,7 +2123,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         ],
     ),
     entry(
-        "resources.graph",
+        resources_rows::GRAPH,
         PageId::Resources,
         sections::RESOURCES_USAGE,
         astarot_i18n::keys::cpui::resources::SEARCH_GRAPH_LABEL,
@@ -1669,6 +2134,22 @@ pub const SETTINGS: &[SettingEntry] = &[
             astarot_i18n::keys::cpui::resources::SECTION_HOLDS,
             astarot_i18n::keys::cpui::resources::SECTION_SAFE_MODE,
         ],
+    ),
+    entry(
+        resources_rows::SAFE_MODE,
+        PageId::Resources,
+        sections::RESOURCES_SAFE_MODE,
+        config_page::advanced_settings::safe_mode::LABEL,
+        Some(config_page::advanced_settings::safe_mode::DESC),
+        &[astarot_i18n::keys::cpui::resources::SECTION_SAFE_MODE],
+    ),
+    entry(
+        resources_rows::BUDGET_DEDUCTION,
+        PageId::Resources,
+        sections::RESOURCES_SAFE_MODE,
+        config_page::advanced_settings::resource_budget_deduction::LABEL,
+        Some(config_page::advanced_settings::resource_budget_deduction::DESC),
+        &[astarot_i18n::keys::cpui::resources::SECTION_SAFE_MODE],
     ),
     entry(
         "plugins.manage",
@@ -1744,7 +2225,18 @@ pub const SETTINGS: &[SettingEntry] = &[
             sections::OCR_DETECTION,
             config_page::ocr::region::WINDOW_LABEL,
             Some(config_page::ocr::region::DESC),
-            &[config_page::ocr::region::LABEL, config_page::ocr::region::RESET, config_page::ocr::region::VR_LABEL],
+            &[config_page::ocr::region::LABEL, config_page::ocr::region::RESET],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            ocr_rows::VR_REGION,
+            PageId::Ocr,
+            sections::OCR_DETECTION,
+            config_page::ocr::region::VR_LABEL,
+            Some(config_page::ocr::region::VR_DESC),
+            &[config_page::ocr::region::LABEL, config_page::ocr::region::VR_RESET],
         )
     },
     SettingEntry {
@@ -2072,6 +2564,7 @@ mod tests {
             without_voice,
             [
                 "vrchat.vrc_mic_mute_sync",
+                talk_ai_rows::OUTPUT,
                 "tts.monitor",
                 "tts.mic_mode",
                 "tts.conversion",
@@ -2112,5 +2605,77 @@ mod tests {
         assert_eq!(highlight_parts("UI font", "zzz"), [("UI font", false)]);
         assert_eq!(highlight_parts("UI font", " "), [("UI font", false)]);
         assert_eq!(highlight_parts("", "a"), [("", false)]);
+    }
+
+    #[test]
+    fn every_visible_settings_page_and_key_definition_is_indexed() {
+        for page in PageId::all().filter(|page| !page.spec().hidden) {
+            assert!(
+                SETTINGS.iter().any(|entry| entry.page == page),
+                "settings page {:?} has no entries in SETTINGS",
+                page
+            );
+        }
+        for id in talk_ai_rows::ALL {
+            let entry = SettingEntry::find(id).unwrap_or_else(|| panic!("Talk AI row {id} is missing from SETTINGS"));
+            assert_eq!(entry.page, PageId::TalkAi, "{id}");
+        }
+        for action in crate::hotkeys_page::SERVED.into_iter().chain(["hold_mic_input"]) {
+            let id = crate::hotkeys_page::row_id(action);
+            let entry = SettingEntry::find(id).unwrap_or_else(|| panic!("hotkey {id} is missing from SETTINGS"));
+            assert_eq!(entry.page, PageId::Hotkeys, "{id}");
+        }
+        for &(feature, ..) in crate::experimental_page::FEATURES {
+            let id = crate::experimental_page::feature_row_id(feature);
+            let entry = SettingEntry::find(id).unwrap_or_else(|| panic!("experimental feature {id} is missing from SETTINGS"));
+            assert_eq!(entry.page, PageId::ExperimentalFeatures, "{id}");
+        }
+    }
+
+    #[test]
+    fn talk_ai_and_other_previously_missing_settings_are_searchable_in_both_languages() {
+        let _en = astarot_i18n::testing::use_language("en");
+        for (query, expected) in [
+            ("ai service", talk_ai_rows::PROVIDER),
+            ("vllm-omni", talk_ai_rows::LOCAL_URL),
+            ("openai api key", talk_ai_rows::OPENAI_KEY),
+            ("gemini live model", talk_ai_rows::GEMINI_MODEL),
+            ("ai voice name", talk_ai_rows::VOICE),
+            ("instructions for the ai", talk_ai_rows::INSTRUCTIONS),
+            ("conversation use", talk_ai_rows::OUTPUT),
+            ("game output", talk_ai_rows::GAME_DEVICE),
+            ("call names", talk_ai_rows::PROXY_NAMES),
+            ("proxy transcript", talk_ai_rows::PROXY_TRANSCRIPT),
+            ("time between screenshots", talk_ai_rows::SCREEN_INTERVAL_MS),
+            ("vrm file", talk_ai_rows::AVATAR_MODEL),
+            ("saved phrases", "saved_phrases.slots"),
+            ("stop all", "hotkeys.stop_all"),
+            ("cli preset", translation_rows::EXTERNAL_CLI_PRESET),
+            ("lan inference server", advanced_rows::REMOTE_SERVER),
+            ("japanese server", tts_rows::JAPANESE_SERVER),
+            ("japanese voice name", tts_rows::JAPANESE_VOICE),
+            ("external asr server url", transcription_rows::CAPTION_ADDRESS),
+            ("headset reading area", ocr_rows::VR_REGION),
+            ("safe mode", resources_rows::SAFE_MODE),
+        ] {
+            assert!(found(query, "en").contains(&expected), "en query {query:?} did not find {expected}");
+        }
+        drop(_en);
+        let _ja = astarot_i18n::testing::use_language("ja");
+        for (query, expected) in [
+            ("対話の相手", talk_ai_rows::PROVIDER),
+            ("ai service", talk_ai_rows::PROVIDER),
+            ("代理会話", talk_ai_rows::PROXY_NAMES),
+            ("画面の共有", talk_ai_rows::SCREEN_SOURCE),
+            ("vrm", talk_ai_rows::AVATAR_MODEL),
+            ("定型文", "saved_phrases.slots"),
+            ("すべて停止", "hotkeys.stop_all"),
+            ("外部cli", translation_rows::EXTERNAL_CLI_PRESET),
+            ("lan推論サーバー", advanced_rows::REMOTE_SERVER),
+            ("日本語のサーバー", tts_rows::JAPANESE_SERVER),
+            ("外部の音声認識サーバー", transcription_rows::CAPTION_ADDRESS),
+        ] {
+            assert!(found(query, "ja").contains(&expected), "ja query {query:?} did not find {expected}");
+        }
     }
 }

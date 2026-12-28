@@ -9,11 +9,11 @@ use segal_cpui::{SwitchOptions, scaled_switch, setting_toggle_row};
 use std::time::{Duration, Instant};
 use text::proxy::{self as p, consent};
 
-pub(super) const NAMES: &str = "talk_ai_proxy_names";
-pub(super) const NOTE: &str = "talk_ai_proxy_instructions";
-pub(super) const MODEL: &str = "talk_ai_proxy_model";
-pub(super) const URL: &str = "talk_ai_proxy_local_url";
-const BACKEND: &str = "talk_ai_proxy_backend";
+pub(super) const NAMES: &str = rows::PROXY_NAMES;
+pub(super) const NOTE: &str = rows::PROXY_INSTRUCTIONS;
+pub(super) const MODEL: &str = rows::PROXY_MODEL;
+pub(super) const URL: &str = rows::PROXY_LOCAL_URL;
+const BACKEND: &str = rows::PROXY_BACKEND;
 const OPTIONS: &str = "talk_ai_proxy_options";
 const ACK: &str = "talk_ai_proxy_notice_ack";
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -195,7 +195,7 @@ impl TalkAiPage {
                 refusal: self.writes.refusal(BACKEND),
             },
         ) {
-            self.writes.send(link, BACKEND, &endpoint::set_data(BACKEND), Some(&json!(next)));
+            self.writes.send(link, BACKEND, &endpoint::set_data(endpoint_name(BACKEND)), Some(&json!(next)));
         }
         if local {
             self.field(ui, theme, page, Some(link), URL, p::local_url::LABEL, p::local_url::DESC, &url, Some(example_placeholder("http://127.0.0.1:11434/v1")));
@@ -283,13 +283,13 @@ impl TalkAiPage {
     }
 
     fn proxy_options(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: &CoreLink, options: &Value) {
-        for (id, label, desc, min, max) in [
-            ("resume_seconds", p::resume_seconds::LABEL, p::resume_seconds::DESC, 5, 300),
-            ("per_minute", p::per_minute::LABEL, p::per_minute::DESC, 1, 20),
-            ("per_ten_minutes", p::per_ten_minutes::LABEL, p::per_ten_minutes::DESC, 1, 100),
-            ("auto_stop_minutes", p::auto_stop::LABEL, p::auto_stop::DESC, 0, 480),
+        for (row_id, key, label, desc, min, max) in [
+            (rows::PROXY_RESUME_SECONDS, "resume_seconds", p::resume_seconds::LABEL, p::resume_seconds::DESC, 5, 300),
+            (rows::PROXY_PER_MINUTE, "per_minute", p::per_minute::LABEL, p::per_minute::DESC, 1, 20),
+            (rows::PROXY_PER_TEN_MINUTES, "per_ten_minutes", p::per_ten_minutes::LABEL, p::per_ten_minutes::DESC, 1, 100),
+            (rows::PROXY_AUTO_STOP_MINUTES, "auto_stop_minutes", p::auto_stop::LABEL, p::auto_stop::DESC, 0, 480),
         ] {
-            let said = |value: i64| match id {
+            let said = |value: i64| match key {
                 "resume_seconds" => tr!(p::resume_seconds::VALUE, seconds = value).to_string(),
                 "auto_stop_minutes" if value == 0 => p::auto_stop::OFF.to_string(),
                 "auto_stop_minutes" => tr!(p::auto_stop::VALUE, minutes = value).to_string(),
@@ -302,10 +302,10 @@ impl TalkAiPage {
                 &mut self.proxy.sliders,
                 SliderRow {
                     blocked: None,
-                    id,
+                    id: row_id,
                     label,
                     description: Some(desc),
-                    value: options[id].as_i64().unwrap_or(min),
+                    value: options[key].as_i64().unwrap_or(min),
                     min,
                     max,
                     step: 1,
@@ -314,35 +314,37 @@ impl TalkAiPage {
                     refusal: None,
                 },
             ) {
-                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(id):value})));
+                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(key):value})));
             }
         }
-        for (id, label, desc) in [
-            ("quiet_greeting", p::quiet_greeting::LABEL, p::quiet_greeting::DESC),
-            ("chatbox", p::chatbox::LABEL, p::chatbox::DESC),
+        for (row_id, key, label, desc) in [
+            (rows::PROXY_QUIET_GREETING, "quiet_greeting", p::quiet_greeting::LABEL, p::quiet_greeting::DESC),
+            (rows::PROXY_CHATBOX, "chatbox", p::chatbox::LABEL, p::chatbox::DESC),
         ] {
             let label = label.to_string();
             let desc = desc.to_string();
-            let mut on = options[id] == true;
+            let mut on = options[key] == true;
             let disabled = self.writes.is_pending(OPTIONS);
             let mut switch_resp = None;
-            let interaction = setting_toggle_row(ui, theme, &label, Some(&desc), |ui| {
-                let response = scaled_switch(
-                    ui,
-                    theme,
-                    &mut on,
-                    "",
-                    SwitchOptions { disabled, name: Some(&label), description: Some(&desc), at_row_end: true, ..Default::default() },
-                );
-                land(ui, page, id, &response, disabled);
-                let focused = response.focused();
-                switch_resp = Some(response);
-                focused
+            let interaction = page.row(ui, row_id, 0.0, |ui, page| {
+                setting_toggle_row(ui, theme, &label, Some(&desc), |ui| {
+                    let response = scaled_switch(
+                        ui,
+                        theme,
+                        &mut on,
+                        "",
+                        SwitchOptions { disabled, name: Some(&label), description: Some(&desc), at_row_end: true, ..Default::default() },
+                    );
+                    land(ui, page, row_id, &response, disabled);
+                    let focused = response.focused();
+                    switch_resp = Some(response);
+                    focused
+                })
             });
             if let Some(switch) = switch_resp.as_ref()
                 && interaction.apply_to_switch(ui, switch, &mut on, disabled)
             {
-                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(id):on})));
+                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(key):on})));
             }
         }
         said_under(ui, theme, None, self.writes.refusal(OPTIONS));

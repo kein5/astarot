@@ -8,11 +8,80 @@
 //! gives the field's empty value or its default, which no checked value has. It writes the form
 //! the check keeps, so the check passes it as it is.
 
+use super::bootstrap::{Theme, ThemeColors};
 use super::schema::{AVATAR_PARAMETER_NAMES, EXPERIMENTAL_FEATURE_IDS, SAVED_PHRASE_IDS};
 use super::typed::SettingValue;
 use super::{Config, keys};
 use astarot_tts::settings::{ENGINES, EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
 use serde_json::{Map, Number, Value, json};
+
+/// A window's saved place and size (`MAIN_WINDOW_GEOMETRY` and `SETTINGS_WINDOW_GEOMETRY`, #1477):
+/// four whole numbers (`x_pos`, `y_pos`, `width`, `height`), defaulting to the built-in size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedWindowGeometry {
+    pub x_pos: i64,
+    pub y_pos: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+impl Default for SavedWindowGeometry {
+    fn default() -> Self {
+        Self { x_pos: 0, y_pos: 0, width: 870, height: 654 }
+    }
+}
+
+impl SettingValue for SavedWindowGeometry {
+    fn from_stored(value: &Value) -> Self {
+        let default = Self::default();
+        let int = |key: &str, fallback: i64| value.get(key).and_then(Value::as_i64).unwrap_or(fallback);
+        Self {
+            x_pos: int("x_pos", default.x_pos),
+            y_pos: int("y_pos", default.y_pos),
+            width: int("width", default.width),
+            height: int("height", default.height),
+        }
+    }
+
+    fn to_stored(&self) -> Value {
+        json!({ "x_pos": self.x_pos, "y_pos": self.y_pos, "width": self.width, "height": self.height })
+    }
+
+    fn holds(value: &Value) -> bool {
+        let Some(object) = value.as_object() else { return false };
+        object.len() == 4
+            && ["x_pos", "y_pos", "width", "height"]
+                .iter()
+                .all(|key| object.get(*key).is_some_and(|v| v.as_i64().is_some()))
+    }
+}
+
+/// `THEME` (#965, #1477): the active preset id and the user's own base and accent `#rrggbb`
+/// colours in lower case.
+impl SettingValue for Theme {
+    fn from_stored(value: &Value) -> Self {
+        let text = |part: Option<&Value>| part.and_then(Value::as_str).unwrap_or_default().to_owned();
+        let custom = value.get("custom");
+        Theme {
+            preset: text(value.get("preset")),
+            custom: ThemeColors {
+                base: text(custom.and_then(|c| c.get("base"))),
+                accent: text(custom.and_then(|c| c.get("accent"))),
+            },
+        }
+    }
+
+    fn to_stored(&self) -> Value {
+        json!({
+            "preset": self.preset,
+            "custom": { "base": self.custom.base, "accent": self.custom.accent },
+        })
+    }
+
+    fn holds(value: &Value) -> bool {
+        super::schema::normalize_theme(value).is_some_and(|normalized| normalized == *value)
+    }
+}
 
 /// One entry in [`HotkeyBindings`]: unbound (`null`), a chord of key names, or another JSON shape
 /// preserved from a newer version for lossless round-trips.
