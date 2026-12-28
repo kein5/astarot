@@ -116,7 +116,7 @@ impl FromRequest for Result<SpeechRemoteAuthKey, SpeechRemoteAuthKeyError> {
 /// `/set/data/openai_compatible_url`, `/set/data/custom_whisper_url`, `/set/data/lmstudio_url`,
 /// and `/set/data/ollama_url`: a trimmed string passing [`validate_api_url`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ApiUrlInput(pub String);
+pub struct ApiUrlInput(pub String);
 
 impl FromRequest for Option<ApiUrlInput> {
     fn from_request(data: &Value) -> Self {
@@ -128,7 +128,7 @@ impl FromRequest for Option<ApiUrlInput> {
 
 /// `/set/data/papago_client_id`: a trimmed non-empty string with no whitespace.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PapagoClientIdInput(pub String);
+pub struct PapagoClientIdInput(pub String);
 
 impl FromRequest for Option<PapagoClientIdInput> {
     fn from_request(data: &Value) -> Self {
@@ -139,7 +139,7 @@ impl FromRequest for Option<PapagoClientIdInput> {
 
 /// `/get/data/voice_output_devices`: optional `{"talk_ai": true}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct VoiceOutputDevicesQuery {
+pub struct VoiceOutputDevicesQuery {
     pub talk_ai: bool,
 }
 

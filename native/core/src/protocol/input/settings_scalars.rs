@@ -104,7 +104,7 @@ impl FromRequest for Option<CatalogLayoutInput> {
 
 /// `/set/data/llm_translation_temperature`: empty or decimal in `0..=2` with at most 2 places.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LlmTemperatureInput(pub String);
+pub struct LlmTemperatureInput(pub String);
 
 impl FromRequest for Option<LlmTemperatureInput> {
     fn from_request(data: &Value) -> Self {

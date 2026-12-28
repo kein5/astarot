@@ -25,8 +25,9 @@
 mod command;
 
 pub use command::{
-    CoreCommand, CoreSwitch, MessageFormatKind, ObsColorField, ObsNumericField, OverlayLogKind,
-    RemoteSecretTarget, SecretKeyInput,
+    CoreCommand, CoreSwitch, LocalServer, MessageFormatKind, ObsColorField, ObsNumericField,
+    OverlayLogKind, ProviderConnectionTarget, ProviderModelTarget, ProviderUrlTarget,
+    RemoteSecretTarget, SecretKeyInput, TranscriptionCountField, WhisperThresholdField,
 };
 
 use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};

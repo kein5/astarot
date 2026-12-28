@@ -40,9 +40,14 @@ use serde_json::{Value, json};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::speech::usable_gguf;
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{
+    ApplyModelDownloadRequest, CancelModelDownloadRequest, FromRequest, HardwareRefreshRequest,
+    ModelCatalogRequest, StartModelDownloadRequest,
+};
 
 use crate::bundled_asr_proposal::{BundledAsrProposal, is_external_asr_server};
-use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestId, RequestSlot};
 use crate::feature_switches::Feature;
 use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
 use crate::fetch_flow::{self, Fetch, review_buttons, review_in};
@@ -1308,7 +1313,7 @@ impl ModelDownloads {
         }
         self.expire_retry(now);
         if self.restore_followup(now) || self.needs_retry_read(now) {
-            self.retry_read.send(link, &endpoint::get_data("model_download_state"), None);
+            self.retry_read.send_command(link, CoreCommand::GetModelDownloadState);
         }
 
         // Advance a pending check or download waiting to apply once its job reaches `ready`.
@@ -1352,7 +1357,13 @@ impl ModelDownloads {
                             self.fetch.check_companion_vad(link, &req, now);
                         } else {
                             let req = json!({ "id": cv.vad_id, "consent": true, "catalog_version": cv.catalog_version });
-                            self.fetch.send(link, "start_model_download", &req, now);
+                            let parsed = Result::<StartModelDownloadRequest, &'static str>::from_request(&req);
+                            self.fetch.send_command(
+                                link,
+                                CoreCommand::StartModelDownload(parsed),
+                                Some(cv.vad_id.clone()),
+                                now,
+                            );
                         }
                         self.pending_apply = Some(PendingApply {
                             explicit: false,
@@ -1509,15 +1520,15 @@ impl ModelDownloads {
         let PendingApply { explicit, id, target, expected, speaker, retry_if_busy, .. } = pending;
         let (id, target) = (id.as_str(), target.as_str());
         self.superseded_starts.remove(id);
-        let mut req = json!({ "id": id, "job_id": job_id, "expected": expected });
-        if matches!(target, "asr" | "vad") {
-            req["select_if_empty"] = json!(true);
-        }
-        if speaker {
-            req["source"] = json!("speaker");
-        }
+        let req = (!id.is_empty() && !job_id.is_empty()).then(|| ApplyModelDownloadRequest {
+            id: id.to_owned(),
+            job_id: job_id.to_owned(),
+            expected: expected.clone(),
+            listening: speaker,
+            select_if_empty: matches!(target, "asr" | "vad"),
+        });
         let mut slot = RequestSlot::default();
-        let request_id = slot.send(link, &endpoint::run("apply_model_download"), Some(&req));
+        let request_id = slot.send_command(link, CoreCommand::ApplyModelDownload(req));
         let companion = self.companion_vad.take_if(|cv| cv.after_model == id && cv.job_id.as_deref() == Some(job_id));
         self.track_apply(explicit, ApplyRequest {
             id: id.to_owned(), job_id: job_id.to_owned(),
@@ -1557,7 +1568,8 @@ impl ModelDownloads {
     fn check_before_apply(&mut self, link: &CoreLink, mut pa: PendingApply, now: Instant) {
         let req = json!({ "id": pa.id, "catalog_version": self.catalog_version });
         self.superseded_starts.remove(&pa.id);
-        self.fetch.send(link, "check_model_download", &req, now);
+        let parsed = Option::<ModelCatalogRequest>::from_request(&req);
+        self.fetch.send_command(link, CoreCommand::CheckModelDownload(parsed), Some(pa.id.clone()), now);
         // The other input already committed the reviewed ASR job. Its VAD
         // does not depend on the new check being accepted or answered in time.
         if pa.job_id.is_some() {
@@ -1598,7 +1610,7 @@ impl ModelDownloads {
         let due = self.hardware_asked.is_none_or(|asked| probing && now.saturating_duration_since(asked) >= POLL_EVERY);
         if due && !self.hardware_read.is_pending() && !self.hardware_refresh.is_pending() {
             self.hardware_asked = Some(now);
-            self.hardware_read.send(link, &endpoint::get_data("model_download_hardware"), None);
+            self.hardware_read.send_command(link, CoreCommand::GetModelDownloadHardware);
         }
         probing.then_some(POLL_EVERY)
     }
@@ -1610,7 +1622,10 @@ impl ModelDownloads {
         }
         self.hardware_started = true;
         self.hardware_read_stale = self.hardware_read.is_pending();
-        self.hardware_refresh.send(link, &endpoint::run("refresh_model_download_hardware"), Some(&json!({})));
+        self.hardware_refresh.send_command(
+            link,
+            CoreCommand::RefreshModelDownloadHardware(Some(HardwareRefreshRequest)),
+        );
     }
 
     /// The uses that take a model of one's own, as the catalog lists them.
@@ -1820,7 +1835,13 @@ impl ModelDownloads {
         self.refusal = None;
         self.anchor_model = Some(model.id.clone());
         self.superseded_starts.remove(&model.id);
-        let request_id = self.fetch.send(link, "start_model_download", &request, now);
+        let parsed = Result::<StartModelDownloadRequest, &'static str>::from_request(&request);
+        let request_id = self.fetch.send_command(
+            link,
+            CoreCommand::StartModelDownload(parsed),
+            Some(model.id.clone()),
+            now,
+        );
         if auto_apply.is_some() {
             self.track_replacement(request_id, &model.target);
         } else if companion_vad.is_some() {
@@ -1869,7 +1890,11 @@ impl ModelDownloads {
         // The core can have committed before the cancellation arrived. Only
         // the apply reply tells whether its reviewed VAD may proceed.
         self.cancelling_job = Some((id.to_owned(), job_id.clone()));
-        self.cancellation.cancel(link, "cancel_model_download", id, &job_id, now);
+        let cancel = (!id.is_empty() && !job_id.is_empty()).then(|| CancelModelDownloadRequest {
+            id: id.to_owned(),
+            job_id: job_id.clone(),
+        });
+        self.cancellation.cancel_command(link, CoreCommand::CancelModelDownload(cancel), Some(id.to_owned()), now);
         true
     }
 
@@ -2612,7 +2637,14 @@ pub(crate) fn links(ui: &mut Ui<'_>, theme: &SegalTheme, urls: &dyn UrlOpener, l
     }
 }
 
-fetch_flow::fetched!(ModelDownloads, Review, "model_download_catalog", "model_download_state", "download_failed", REVIEW_DIALOG);
+fetch_flow::fetched!(
+    ModelDownloads,
+    Review,
+    CoreCommand::GetModelDownloadCatalog,
+    CoreCommand::GetModelDownloadState,
+    "download_failed",
+    REVIEW_DIALOG
+);
 
 #[cfg(test)]
 mod tests {

@@ -167,7 +167,7 @@ impl Adapters {
 
     // ---------------------------------------------------------------- typing and sending
 
-    fn typing(&self) -> Reply {
+    pub(crate) fn typing(&self) -> Reply {
         let mut active = self.typing.lock().unwrap();
         if self.config.read(keys::SEND_MESSAGE_TO_VRC) {
             let Ok(shown) = self.send_typing(true) else {
@@ -178,7 +178,7 @@ impl Adapters {
         ok_true()
     }
 
-    fn stop_typing(&self) -> Reply {
+    pub(crate) fn stop_typing(&self) -> Reply {
         let mut active = self.typing.lock().unwrap();
         if self.stop_typing_locked(&mut active).is_err() {
             return Reply::status(500, "Internal error");

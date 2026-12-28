@@ -292,6 +292,16 @@ impl Core {
         }
         ok(self.config().read_json(key))
     }
+
+    pub(crate) fn set_openai_compatible_url(&self, url: Option<ApiUrlInput>) -> Reply {
+        let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
+        self.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, url)
+    }
+
+    pub(crate) fn set_custom_whisper_url(&self, url: Option<ApiUrlInput>) -> Reply {
+        let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
+        self.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, url)
+    }
 }
 
 /// A service's key as the setting stores it: the string, or `null` for none.

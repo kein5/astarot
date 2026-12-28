@@ -8,15 +8,23 @@
 
 use super::{CredentialProvider, LockKey};
 use crate::protocol::input::{
-    AvatarParametersChange, CaptureRegionInput, DesktopCaptions, DeviceIdInput, DeviceNameInput,
-    DirectStart, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange, Int, KeyAndUrl,
-    KeyAndUrlError, LogWindow, MessageFormatInput, MicHostInput, ObsNumericInput,
-    OcrBubbleMinTextLengthInput, OcrMinConfidenceInput, OcrPollIntervalMsInput, OverlayFontFamily,
-    OverlaySampleText, PortNumber, RealtimeSettingsChange, RealtimeSource, RealtimeStart,
-    SendMessageBoxRequest, SendMessageButtonTypeInput, SpeakerNamesRequest, SpeechRemoteAuthKey,
-    SpeechRemoteAuthKeyError, SpeechServerStop, TelemetryAnswer, Text, ThemeInput,
-    TranscriptionOff, TranscriptionOn, Trimmed, TtsOn, UiLanguageInput, VirtualMicTestRequest,
-    VoiceSettingsChange, WebSocketHostInput, WebSocketTlsFiles,
+    ApiUrlInput, ApplyModelDownloadRequest, ApplyUserModelRequest, AvatarParametersChange,
+    CancelModelDownloadRequest, CaptureRegionInput, DesktopCaptions, DeviceIdInput,
+    DeviceNameInput, DirectStart, DirectVoiceSettings, EngineVoicesQuery, EnginesChoice,
+    ExperimentalFeaturesChange, ExternalCliTranslationRequest, HardwareRefreshRequest,
+    HotkeysChange, HotkeysExtraChange, ImportSavedPhraseAudioRequest, Int, KeyAndUrl,
+    KeyAndUrlError, LlmTemperatureInput, LogWindow, Measure, MessageFormatInput, MicHostInput,
+    ModelCatalogRequest, ModelsSource, ObsNumericInput, OcrBubbleMinTextLengthInput,
+    OcrMinConfidenceInput, OcrPollIntervalMsInput, OverlayFontFamily, OverlaySampleText,
+    PapagoClientIdInput, PlaySavedPhraseAudioRequest, PortNumber, RealtimeSettingsChange,
+    RealtimeSource, RealtimeStart, RegisterUserModelRequest, RemoveUserModelRequest,
+    SavedPhraseSlotRequest, SavedPhrasesChange, SendMessageBoxRequest, SendMessageButtonTypeInput,
+    SetupRequest, SpeakerNamesRequest, SpeechRemoteAuthKey, SpeechRemoteAuthKeyError,
+    SpeechServerSettingsChange, SpeechServerStop, StartModelDownloadRequest, StrictBool,
+    TabNoChoice, TargetLanguagesChoice, TelemetryAnswer, Text, ThemeInput, TranscriptionOff,
+    TranscriptionOn, Trimmed, TtsModelQuery, TtsOn, UiLanguageInput, VcRuntimeCancel,
+    VirtualMicTestRequest, VocabularyFetchRequest, VoiceOutputDevicesQuery, VoiceSettingsChange,
+    WebSocketHostInput, WebSocketTlsFiles, WeightChoice, WordFilterList, YourLanguagesChoice,
 };
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -137,6 +145,216 @@ impl ObsColorField {
         match self {
             Self::FontColor => "/set/data/obs_browser_source_font_color",
             Self::FontOutlineColor => "/set/data/obs_browser_source_font_outline_color",
+        }
+    }
+}
+
+/// Which local LLM translation server a connection-status read targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LocalServer {
+    LmStudio,
+    Ollama,
+}
+
+impl LocalServer {
+    pub const ALL: [Self; 2] = [Self::LmStudio, Self::Ollama];
+
+    pub const fn connected_endpoint(self) -> &'static str {
+        match self {
+            Self::LmStudio => "/get/data/connected_lmstudio",
+            Self::Ollama => "/get/data/connected_ollama",
+        }
+    }
+}
+
+/// Which provider a `/set/data/selected_<provider>_model` command targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProviderModelTarget {
+    Plamo,
+    Gemini,
+    OpenAi,
+    Groq,
+    OpenRouter,
+    LmStudio,
+    Ollama,
+    OpenAiCompatible,
+    GroqWhisper,
+    OpenAiWhisper,
+    Deepgram,
+    CustomWhisper,
+}
+
+impl ProviderModelTarget {
+    pub const ALL: [Self; 12] = [
+        Self::Plamo,
+        Self::Gemini,
+        Self::OpenAi,
+        Self::Groq,
+        Self::OpenRouter,
+        Self::LmStudio,
+        Self::Ollama,
+        Self::OpenAiCompatible,
+        Self::GroqWhisper,
+        Self::OpenAiWhisper,
+        Self::Deepgram,
+        Self::CustomWhisper,
+    ];
+
+    pub const fn provider(self) -> CredentialProvider {
+        match self {
+            Self::Plamo => CredentialProvider::Plamo,
+            Self::Gemini => CredentialProvider::Gemini,
+            Self::OpenAi => CredentialProvider::OpenAi,
+            Self::Groq => CredentialProvider::Groq,
+            Self::OpenRouter => CredentialProvider::OpenRouter,
+            Self::LmStudio => CredentialProvider::LmStudio,
+            Self::Ollama => CredentialProvider::Ollama,
+            Self::OpenAiCompatible => CredentialProvider::OpenAiCompatible,
+            Self::GroqWhisper => CredentialProvider::GroqWhisper,
+            Self::OpenAiWhisper => CredentialProvider::OpenAiWhisper,
+            Self::Deepgram => CredentialProvider::Deepgram,
+            Self::CustomWhisper => CredentialProvider::CustomWhisper,
+        }
+    }
+
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::Plamo => "/set/data/selected_plamo_model",
+            Self::Gemini => "/set/data/selected_gemini_model",
+            Self::OpenAi => "/set/data/selected_openai_model",
+            Self::Groq => "/set/data/selected_groq_model",
+            Self::OpenRouter => "/set/data/selected_openrouter_model",
+            Self::LmStudio => "/set/data/selected_lmstudio_model",
+            Self::Ollama => "/set/data/selected_ollama_model",
+            Self::OpenAiCompatible => "/set/data/selected_openai_compatible_model",
+            Self::GroqWhisper => "/set/data/selected_groq_whisper_model",
+            Self::OpenAiWhisper => "/set/data/selected_openai_whisper_model",
+            Self::Deepgram => "/set/data/selected_deepgram_model",
+            Self::CustomWhisper => "/set/data/selected_custom_whisper_model",
+        }
+    }
+}
+
+/// Which provider a `/set/data/<provider>_url` command targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProviderUrlTarget {
+    LmStudio,
+    Ollama,
+    OpenAiCompatible,
+    CustomWhisper,
+}
+
+impl ProviderUrlTarget {
+    pub const ALL: [Self; 4] = [
+        Self::LmStudio,
+        Self::Ollama,
+        Self::OpenAiCompatible,
+        Self::CustomWhisper,
+    ];
+
+    pub const fn provider(self) -> CredentialProvider {
+        match self {
+            Self::LmStudio => CredentialProvider::LmStudio,
+            Self::Ollama => CredentialProvider::Ollama,
+            Self::OpenAiCompatible => CredentialProvider::OpenAiCompatible,
+            Self::CustomWhisper => CredentialProvider::CustomWhisper,
+        }
+    }
+
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::LmStudio => "/set/data/lmstudio_url",
+            Self::Ollama => "/set/data/ollama_url",
+            Self::OpenAiCompatible => "/set/data/openai_compatible_url",
+            Self::CustomWhisper => "/set/data/custom_whisper_url",
+        }
+    }
+}
+
+/// Which server a `/run/<provider>_connection` check targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProviderConnectionTarget {
+    LmStudio,
+    Ollama,
+    OpenAiCompatible,
+}
+
+impl ProviderConnectionTarget {
+    pub const ALL: [Self; 3] = [Self::LmStudio, Self::Ollama, Self::OpenAiCompatible];
+
+    pub const fn provider(self) -> CredentialProvider {
+        match self {
+            Self::LmStudio => CredentialProvider::LmStudio,
+            Self::Ollama => CredentialProvider::Ollama,
+            Self::OpenAiCompatible => CredentialProvider::OpenAiCompatible,
+        }
+    }
+
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::LmStudio => "/run/lmstudio_connection",
+            Self::Ollama => "/run/ollama_connection",
+            Self::OpenAiCompatible => "/run/openai_compatible_connection",
+        }
+    }
+}
+
+/// Which Whisper confidence filter threshold a write targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WhisperThresholdField {
+    MicAvgLogprob,
+    MicNoSpeechProb,
+    SpeakerAvgLogprob,
+    SpeakerNoSpeechProb,
+}
+
+impl WhisperThresholdField {
+    pub const ALL: [Self; 4] = [
+        Self::MicAvgLogprob,
+        Self::MicNoSpeechProb,
+        Self::SpeakerAvgLogprob,
+        Self::SpeakerNoSpeechProb,
+    ];
+
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::MicAvgLogprob => "/set/data/mic_avg_logprob",
+            Self::MicNoSpeechProb => "/set/data/mic_no_speech_prob",
+            Self::SpeakerAvgLogprob => "/set/data/speaker_avg_logprob",
+            Self::SpeakerNoSpeechProb => "/set/data/speaker_no_speech_prob",
+        }
+    }
+}
+
+/// Which transcription timeout or phrase-count setting a write targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TranscriptionCountField {
+    MicRecordTimeout,
+    MicPhraseTimeout,
+    MicMaxPhrases,
+    SpeakerRecordTimeout,
+    SpeakerPhraseTimeout,
+    SpeakerMaxPhrases,
+}
+
+impl TranscriptionCountField {
+    pub const ALL: [Self; 6] = [
+        Self::MicRecordTimeout,
+        Self::MicPhraseTimeout,
+        Self::MicMaxPhrases,
+        Self::SpeakerRecordTimeout,
+        Self::SpeakerPhraseTimeout,
+        Self::SpeakerMaxPhrases,
+    ];
+
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::MicRecordTimeout => "/set/data/mic_record_timeout",
+            Self::MicPhraseTimeout => "/set/data/mic_phrase_timeout",
+            Self::MicMaxPhrases => "/set/data/mic_max_phrases",
+            Self::SpeakerRecordTimeout => "/set/data/speaker_record_timeout",
+            Self::SpeakerPhraseTimeout => "/set/data/speaker_phrase_timeout",
+            Self::SpeakerMaxPhrases => "/set/data/speaker_max_phrases",
         }
     }
 }
@@ -456,6 +674,49 @@ pub enum CoreCommand {
     SetMessageFormatParts { kind: MessageFormatKind, format: Option<MessageFormatInput> },
     SetSpeakerNames(Option<SpeakerNamesRequest>),
 
+    // Translation, languages, transcription, speech servers, models, downloads, saved phrases
+    SetChatgptPlanConsent(Option<StrictBool>),
+    SetChatgptPlanModel(Text),
+    ChatgptPlanSignIn,
+    ChatgptPlanSignOut,
+    SetExternalCliTranslation(ExternalCliTranslationRequest),
+    TestExternalCliTranslation,
+    SetCtranslate2WeightType(WeightChoice),
+    SetLlmTranslationTemperature(Option<LlmTemperatureInput>),
+    SetPapagoClientId(Option<PapagoClientIdInput>),
+    CheckProviderConnection(ProviderConnectionTarget),
+    SetProviderUrl { target: ProviderUrlTarget, url: Option<ApiUrlInput> },
+    SetProviderModel { target: ProviderModelTarget, model: Text },
+    SetSelectedTabNo(Option<TabNoChoice>),
+    SetSelectedYourLanguages(Option<YourLanguagesChoice>),
+    SetSelectedTargetLanguages(Option<TargetLanguagesChoice>),
+    SetSelectedTranslationEngines(Option<EnginesChoice>),
+    SwapYourLanguageAndTargetLanguage,
+    SetSpeechServerSettings(Option<SpeechServerSettingsChange>),
+    SetSelectedTranscriptionEngine(Text),
+    SetWhisperThreshold { field: WhisperThresholdField, value: Measure },
+    SetMicWordFilter(Option<WordFilterList>),
+    SetTranscriptionCount { field: TranscriptionCountField, value: Int },
+    FetchVocabulary(VocabularyFetchRequest),
+    SetDirectVoiceSettings(Option<DirectVoiceSettings>),
+    RefreshModelDownloadHardware(Option<HardwareRefreshRequest>),
+    StartModelDownload(Result<StartModelDownloadRequest, &'static str>),
+    CheckModelDownload(Option<ModelCatalogRequest>),
+    CancelModelDownload(Option<CancelModelDownloadRequest>),
+    ApplyModelDownload(Option<ApplyModelDownloadRequest>),
+    StartVcRuntimeSetup(Option<SetupRequest>),
+    CancelVcRuntimeSetup(Option<VcRuntimeCancel>),
+    RegisterUserModel(Result<RegisterUserModelRequest, &'static str>),
+    RemoveUserModel(Option<RemoveUserModelRequest>),
+    ApplyUserModel(Option<ApplyUserModelRequest>),
+    SetSavedPhrases(Option<SavedPhrasesChange>),
+    RecordSavedPhrasesAudio(Option<SavedPhraseSlotRequest>),
+    ImportSavedPhrasesAudio(Option<ImportSavedPhraseAudioRequest>),
+    RemoveSavedPhrasesAudio(Option<SavedPhraseSlotRequest>),
+    PlaySavedPhrasesAudio(Option<PlaySavedPhraseAudioRequest>),
+    TypingMessageBox,
+    StopTypingMessageBox,
+
     // CT-20 immediate stop, mute, and resume controls
     StopVoice,
     DisableTts,
@@ -493,6 +754,27 @@ pub enum CoreCommand {
     GetTelemetryNotice,
     GetTelemetryPreview,
     GetGpuCheckState,
+    GetTranslationCatalog,
+    GetChatgptPlanStatus,
+    GetLocalServerConnected(LocalServer),
+    GetSelectedTabNo,
+    GetSelectedYourLanguages,
+    GetSelectedTargetLanguages,
+    GetSelectedTranslationEngines,
+    GetSelectableTranslationEngines,
+    GetSelectableLanguageList,
+    GetRealtimeAsrModels(Option<ModelsSource>),
+    GetSpeechServerState,
+    GetVoiceOutputDevices(VoiceOutputDevicesQuery),
+    GetTtsModelOptions(Option<TtsModelQuery>),
+    GetTtsEngineVoices(Option<EngineVoicesQuery>),
+    GetModelDownloadCatalog,
+    GetModelDownloadState,
+    GetModelDownloadHardware,
+    GetVcRuntimeCatalog,
+    GetVcRuntimeState,
+    GetUserModels,
+    GetSavedPhrasesRecording,
 }
 
 impl CoreCommand {
@@ -559,6 +841,47 @@ impl CoreCommand {
             Self::StopGpuCheck => "/run/stop_gpu_check",
             Self::SetMessageFormatParts { kind, .. } => kind.endpoint(),
             Self::SetSpeakerNames(_) => "/set/data/speaker_names",
+            Self::SetChatgptPlanConsent(_) => "/set/data/chatgpt_plan_consent",
+            Self::SetChatgptPlanModel(_) => "/set/data/selected_chatgpt_plan_model",
+            Self::ChatgptPlanSignIn => "/run/chatgpt_plan_sign_in",
+            Self::ChatgptPlanSignOut => "/run/chatgpt_plan_sign_out",
+            Self::SetExternalCliTranslation(_) => "/set/data/external_cli_translation",
+            Self::TestExternalCliTranslation => "/run/test_external_cli_translation",
+            Self::SetCtranslate2WeightType(_) => "/set/data/selected_ctranslate2_weight_type",
+            Self::SetLlmTranslationTemperature(_) => "/set/data/llm_translation_temperature",
+            Self::SetPapagoClientId(_) => "/set/data/papago_client_id",
+            Self::CheckProviderConnection(target) => target.endpoint(),
+            Self::SetProviderUrl { target, .. } => target.endpoint(),
+            Self::SetProviderModel { target, .. } => target.endpoint(),
+            Self::SetSelectedTabNo(_) => "/set/data/selected_tab_no",
+            Self::SetSelectedYourLanguages(_) => "/set/data/selected_your_languages",
+            Self::SetSelectedTargetLanguages(_) => "/set/data/selected_target_languages",
+            Self::SetSelectedTranslationEngines(_) => "/set/data/selected_translation_engines",
+            Self::SwapYourLanguageAndTargetLanguage => "/run/swap_your_language_and_target_language",
+            Self::SetSpeechServerSettings(_) => "/set/data/speech_server_settings",
+            Self::SetSelectedTranscriptionEngine(_) => "/set/data/selected_transcription_engine",
+            Self::SetWhisperThreshold { field, .. } => field.endpoint(),
+            Self::SetMicWordFilter(_) => "/set/data/mic_word_filter",
+            Self::SetTranscriptionCount { field, .. } => field.endpoint(),
+            Self::FetchVocabulary(_) => "/run/fetch_vocabulary",
+            Self::SetDirectVoiceSettings(_) => "/set/data/direct_voice_settings",
+            Self::RefreshModelDownloadHardware(_) => "/run/refresh_model_download_hardware",
+            Self::StartModelDownload(_) => "/run/start_model_download",
+            Self::CheckModelDownload(_) => "/run/check_model_download",
+            Self::CancelModelDownload(_) => "/run/cancel_model_download",
+            Self::ApplyModelDownload(_) => "/run/apply_model_download",
+            Self::StartVcRuntimeSetup(_) => "/run/start_vc_runtime_setup",
+            Self::CancelVcRuntimeSetup(_) => "/run/cancel_vc_runtime_setup",
+            Self::RegisterUserModel(_) => "/run/register_user_model",
+            Self::RemoveUserModel(_) => "/run/remove_user_model",
+            Self::ApplyUserModel(_) => "/run/apply_user_model",
+            Self::SetSavedPhrases(_) => "/set/data/saved_phrases",
+            Self::RecordSavedPhrasesAudio(_) => "/run/record_saved_phrases_audio",
+            Self::ImportSavedPhrasesAudio(_) => "/run/import_saved_phrases_audio",
+            Self::RemoveSavedPhrasesAudio(_) => "/run/remove_saved_phrases_audio",
+            Self::PlaySavedPhrasesAudio(_) => "/run/play_saved_phrases_audio",
+            Self::TypingMessageBox => "/run/typing_message_box",
+            Self::StopTypingMessageBox => "/run/stop_typing_message_box",
             Self::StopVoice => "/run/stop_voice",
             Self::DisableTts => "/run/disable_tts",
             Self::MuteVoice => "/run/mute_voice",
@@ -593,6 +916,27 @@ impl CoreCommand {
             Self::GetTelemetryNotice => "/get/data/telemetry_notice",
             Self::GetTelemetryPreview => "/get/data/telemetry_preview",
             Self::GetGpuCheckState => "/get/data/gpu_check_state",
+            Self::GetTranslationCatalog => "/get/data/translation_catalog",
+            Self::GetChatgptPlanStatus => "/get/data/chatgpt_plan_status",
+            Self::GetLocalServerConnected(server) => server.connected_endpoint(),
+            Self::GetSelectedTabNo => "/get/data/selected_tab_no",
+            Self::GetSelectedYourLanguages => "/get/data/selected_your_languages",
+            Self::GetSelectedTargetLanguages => "/get/data/selected_target_languages",
+            Self::GetSelectedTranslationEngines => "/get/data/selected_translation_engines",
+            Self::GetSelectableTranslationEngines => "/get/data/selectable_translation_engines",
+            Self::GetSelectableLanguageList => "/get/data/selectable_language_list",
+            Self::GetRealtimeAsrModels(_) => "/get/data/realtime_asr_models",
+            Self::GetSpeechServerState => "/get/data/speech_server_state",
+            Self::GetVoiceOutputDevices(_) => "/get/data/voice_output_devices",
+            Self::GetTtsModelOptions(_) => "/get/data/tts_model_options",
+            Self::GetTtsEngineVoices(_) => "/get/data/tts_engine_voices",
+            Self::GetModelDownloadCatalog => "/get/data/model_download_catalog",
+            Self::GetModelDownloadState => "/get/data/model_download_state",
+            Self::GetModelDownloadHardware => "/get/data/model_download_hardware",
+            Self::GetVcRuntimeCatalog => "/get/data/vc_runtime_catalog",
+            Self::GetVcRuntimeState => "/get/data/vc_runtime_state",
+            Self::GetUserModels => "/get/data/user_models",
+            Self::GetSavedPhrasesRecording => "/get/data/saved_phrases_recording",
         }
     }
 
@@ -613,9 +957,14 @@ impl CoreCommand {
             }
             Self::DisableTalkAi => LockKey::Toggle(Cow::Borrowed("talk_ai")),
             Self::SetSwitch { switch, .. } => switch.lock_key(),
+            Self::TypingMessageBox | Self::StopTypingMessageBox => LockKey::TypingMessageBox,
             Self::SetCredential { provider, .. }
             | Self::SetCredentialWithUrl { provider, .. }
             | Self::DeleteCredential(provider) => LockKey::Credential(*provider),
+            Self::SetPapagoClientId(_) => LockKey::Credential(CredentialProvider::Papago),
+            Self::CheckProviderConnection(target) => LockKey::Credential(target.provider()),
+            Self::SetProviderUrl { target, .. } => LockKey::Credential(target.provider()),
+            Self::SetProviderModel { target, .. } => LockKey::Credential(target.provider()),
             Self::SetWebSocketTls(_)
             | Self::SetWebSocketHost(_)
             | Self::SetWebSocketPort(_)
@@ -644,7 +993,22 @@ impl CoreCommand {
             | Self::SetWebSocketHost(_)
             | Self::SetWebSocketPort(_)
             | Self::SetObsBrowserSourcePort(_)
-            | Self::RegenerateWebSocketAuthToken => true,
+            | Self::RegenerateWebSocketAuthToken
+            | Self::SetChatgptPlanConsent(_)
+            | Self::SetChatgptPlanModel(_)
+            | Self::ChatgptPlanSignIn
+            | Self::ChatgptPlanSignOut
+            | Self::SetExternalCliTranslation(_)
+            | Self::TestExternalCliTranslation
+            | Self::SetPapagoClientId(_)
+            | Self::CheckProviderConnection(_)
+            | Self::SetProviderUrl { .. }
+            | Self::SetProviderModel { .. }
+            | Self::GetSelectedTranslationEngines
+            | Self::SetSelectedTranscriptionEngine(_)
+            | Self::TypingMessageBox
+            | Self::StopTypingMessageBox => true,
+            Self::ApplyModelDownload(Some(req)) => req.select_if_empty,
             Self::SetSwitch { switch, .. } => switch.wait_for_init(),
             _ => false,
         }
@@ -879,6 +1243,82 @@ mod tests {
                 value: ObsNumericInput::Int(1),
             });
         }
+        for server in LocalServer::ALL {
+            commands.push(CoreCommand::GetLocalServerConnected(server));
+        }
+        for target in ProviderConnectionTarget::ALL {
+            commands.push(CoreCommand::CheckProviderConnection(target));
+        }
+        for target in ProviderUrlTarget::ALL {
+            commands.push(CoreCommand::SetProviderUrl { target, url: None });
+        }
+        for target in ProviderModelTarget::ALL {
+            commands.push(CoreCommand::SetProviderModel { target, model: Text("m".into()) });
+        }
+        for field in WhisperThresholdField::ALL {
+            commands.push(CoreCommand::SetWhisperThreshold { field, value: Measure(Some(0.5)) });
+        }
+        for field in TranscriptionCountField::ALL {
+            commands.push(CoreCommand::SetTranscriptionCount { field, value: Int(Some(1)) });
+        }
+        commands.extend([
+            CoreCommand::SetChatgptPlanConsent(Some(StrictBool(true))),
+            CoreCommand::SetChatgptPlanModel(Text("gpt-5".into())),
+            CoreCommand::ChatgptPlanSignIn,
+            CoreCommand::ChatgptPlanSignOut,
+            CoreCommand::SetExternalCliTranslation(ExternalCliTranslationRequest::Invalid(Value::Null)),
+            CoreCommand::TestExternalCliTranslation,
+            CoreCommand::SetCtranslate2WeightType(WeightChoice { weight: "small".into(), accepted: false }),
+            CoreCommand::SetLlmTranslationTemperature(None),
+            CoreCommand::SetPapagoClientId(None),
+            CoreCommand::SetSelectedTabNo(Some(TabNoChoice("1"))),
+            CoreCommand::SetSelectedYourLanguages(None),
+            CoreCommand::SetSelectedTargetLanguages(None),
+            CoreCommand::SetSelectedTranslationEngines(None),
+            CoreCommand::SwapYourLanguageAndTargetLanguage,
+            CoreCommand::SetSpeechServerSettings(None),
+            CoreCommand::SetSelectedTranscriptionEngine(Text("speech.cpp".into())),
+            CoreCommand::SetMicWordFilter(None),
+            CoreCommand::FetchVocabulary(VocabularyFetchRequest { url: String::new() }),
+            CoreCommand::SetDirectVoiceSettings(None),
+            CoreCommand::RefreshModelDownloadHardware(Some(HardwareRefreshRequest)),
+            CoreCommand::StartModelDownload(Err("download_request_invalid")),
+            CoreCommand::CheckModelDownload(None),
+            CoreCommand::CancelModelDownload(None),
+            CoreCommand::ApplyModelDownload(None),
+            CoreCommand::StartVcRuntimeSetup(None),
+            CoreCommand::CancelVcRuntimeSetup(None),
+            CoreCommand::RegisterUserModel(Err("user_model_invalid")),
+            CoreCommand::RemoveUserModel(None),
+            CoreCommand::ApplyUserModel(None),
+            CoreCommand::SetSavedPhrases(None),
+            CoreCommand::RecordSavedPhrasesAudio(None),
+            CoreCommand::ImportSavedPhrasesAudio(None),
+            CoreCommand::RemoveSavedPhrasesAudio(None),
+            CoreCommand::PlaySavedPhrasesAudio(None),
+            CoreCommand::TypingMessageBox,
+            CoreCommand::StopTypingMessageBox,
+            CoreCommand::GetTranslationCatalog,
+            CoreCommand::GetChatgptPlanStatus,
+            CoreCommand::GetSelectedTabNo,
+            CoreCommand::GetSelectedYourLanguages,
+            CoreCommand::GetSelectedTargetLanguages,
+            CoreCommand::GetSelectedTranslationEngines,
+            CoreCommand::GetSelectableTranslationEngines,
+            CoreCommand::GetSelectableLanguageList,
+            CoreCommand::GetRealtimeAsrModels(Some(ModelsSource::MIC)),
+            CoreCommand::GetSpeechServerState,
+            CoreCommand::GetVoiceOutputDevices(VoiceOutputDevicesQuery { talk_ai: false }),
+            CoreCommand::GetTtsModelOptions(None),
+            CoreCommand::GetTtsEngineVoices(None),
+            CoreCommand::GetModelDownloadCatalog,
+            CoreCommand::GetModelDownloadState,
+            CoreCommand::GetModelDownloadHardware,
+            CoreCommand::GetVcRuntimeCatalog,
+            CoreCommand::GetVcRuntimeState,
+            CoreCommand::GetUserModels,
+            CoreCommand::GetSavedPhrasesRecording,
+        ]);
         commands
     }
 

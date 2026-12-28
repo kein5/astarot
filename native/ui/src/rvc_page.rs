@@ -25,6 +25,9 @@ use astarot_i18n::keys::cpui::settings::translation as feedback;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{DirectStart, DirectVoiceSettings, FromRequest};
+use astarot_core::voice_settings::DirectMode;
 use astarot_i18n::keys::config_page::{advanced_settings, side_menu_labels};
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::cpui::settings::rvc as own_text;
@@ -35,7 +38,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group_with_hint, setting_row_with_focus, setting_toggle_row, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::core_link::voice_settings::Routing;
 use crate::setting_rows::{Again, ChoiceRow, TextSpec, Texts, Writes, choice_row, land, listed_choice_row, page_pointer, range_placeholder, said_under, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
@@ -394,12 +397,12 @@ impl RvcPage {
         if !self.shown {
             // Shown anew: the inputs are listed once.
             self.shown = true;
-            self.sources_read.send(link, &endpoint::get_data("direct_voice_sources"), None);
+            self.sources_read.send_command(link, CoreCommand::GetDirectVoiceSources);
         }
         let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= STATE_EVERY);
         if due && !self.state_read.is_pending() {
             self.state_asked = Some(now);
-            self.state_read.send(link, &endpoint::get_data("direct_voice_state"), None);
+            self.state_read.send_command(link, CoreCommand::GetDirectVoiceState);
         }
         Some(STATE_EVERY)
     }
@@ -467,7 +470,7 @@ impl RvcPage {
             let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= STATE_EVERY);
             if due && !self.state_read.is_pending() {
                 self.state_asked = Some(now);
-                self.state_read.send(link, &endpoint::get_data("direct_voice_state"), None);
+                self.state_read.send_command(link, CoreCommand::GetDirectVoiceState);
             }
         }
     }
@@ -521,7 +524,8 @@ impl RvcPage {
         }
         let mut settings = self.saved(config);
         settings[name] = value;
-        self.writes.send(link, SETTINGS_ROW, &endpoint::set_data("direct_voice_settings"), Some(&settings))
+        let parsed = Option::<DirectVoiceSettings>::from_request(&settings);
+        self.writes.send_command(link, SETTINGS_ROW, CoreCommand::SetDirectVoiceSettings(parsed))
     }
 
     /// Saves what was typed into the field `id`, or says why not.
@@ -595,7 +599,8 @@ impl RvcPage {
                             let mut selection = saved.clone();
                             selection["mode"] = json!("converted");
                             selection["engine"] = json!("rvc");
-                            self.writes.send(link, SETTINGS_ROW, &endpoint::set_data("direct_voice_settings"), Some(&selection));
+                            let parsed = Option::<DirectVoiceSettings>::from_request(&selection);
+                            self.writes.send_command(link, SETTINGS_ROW, CoreCommand::SetDirectVoiceSettings(parsed));
                         }
                         button.focused()
                     });
@@ -722,7 +727,7 @@ impl RvcPage {
                 if refresh
                     && let Some(link) = link
                 {
-                    self.sources_read.send(link, &endpoint::get_data("direct_voice_sources"), None);
+                    self.sources_read.send_command(link, CoreCommand::GetDirectVoiceSources);
                 }
                 // Start and Stop, and what Start waits for.
                 let why = blocked(StartInputs {
@@ -748,8 +753,9 @@ impl RvcPage {
                         && let (Some(link), Some(source)) = (link, &source)
                     {
                         self.refusal = None;
-                        let request = json!({ "source": source.id, "mode": "converted", "options": start_options(&saved) });
-                        self.start.send(link, &endpoint::run("start_direct_voice"), Some(&request));
+                        if let Some(start) = DirectStart::new(&source.id, DirectMode::Converted, &start_options(&saved)) {
+                            self.start.send_command(link, CoreCommand::StartDirectVoice(start));
+                        }
                     }
                     // Stop stops the voice changer only: input forwarding, which another page
                     // starts, is left running.
@@ -765,7 +771,7 @@ impl RvcPage {
                         && let Some(link) = link
                     {
                         self.refusal = None;
-                        self.start.send(link, &endpoint::run("stop_direct_voice"), None);
+                        self.start.send_command(link, CoreCommand::StopDirectVoice);
                     }
                 });
                 if let Some(why) = why.filter(|_| !busy) {

@@ -23,6 +23,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, SetupRequest, VcRuntimeCancel};
 use astarot_i18n::keys::model_downloads as model_text;
 use astarot_i18n::keys::vc_runtime as text;
 use astarot_i18n::{Key, tr};
@@ -316,7 +318,8 @@ impl RuntimeSetup {
         }
         let request = start_request(runtime, &review.version);
         self.asked_of = Some(runtime.id.clone());
-        self.fetch.send(link, "start_vc_runtime_setup", &request, now);
+        let parsed = Option::<SetupRequest>::from_request(&request);
+        self.fetch.send_command(link, CoreCommand::StartVcRuntimeSetup(parsed), Some(runtime.id.clone()), now);
         self.review = None;
         true
     }
@@ -324,7 +327,11 @@ impl RuntimeSetup {
     /// Stops the setup of a runtime that runs.
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
         let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
-        self.fetch.cancel(link, "cancel_vc_runtime_setup", id, &job.job_id, now);
+        let cancel = (!id.is_empty() && !job.job_id.is_empty()).then(|| VcRuntimeCancel {
+            id: id.to_owned(),
+            job_id: job.job_id.clone(),
+        });
+        self.fetch.cancel_command(link, CoreCommand::CancelVcRuntimeSetup(cancel), Some(id.to_owned()), now);
         self.asked_of = Some(id.to_owned());
         true
     }
@@ -522,7 +529,14 @@ impl RuntimeSetup {
     }
 }
 
-fetch_flow::fetched!(RuntimeSetup, Review, "vc_runtime_catalog", "vc_runtime_state", "vc_runtime_failed", REVIEW_DIALOG);
+fetch_flow::fetched!(
+    RuntimeSetup,
+    Review,
+    CoreCommand::GetVcRuntimeCatalog,
+    CoreCommand::GetVcRuntimeState,
+    "vc_runtime_failed",
+    REVIEW_DIALOG
+);
 
 #[cfg(test)]
 mod tests {

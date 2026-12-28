@@ -12,8 +12,9 @@ use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
 use crate::errors::UiErrorCode;
 use crate::dispatch::{
-    CommandHooks, CoreCommand, CoreSwitch, CredentialProvider, MessageFormatKind, OverlayLogKind,
-    RemoteSecretTarget, Routes,
+    CommandHooks, CoreCommand, CoreSwitch, CredentialProvider, LocalServer, MessageFormatKind,
+    OverlayLogKind, ProviderModelTarget, ProviderUrlTarget, RemoteSecretTarget, Routes,
+    TranscriptionCountField, WhisperThresholdField,
 };
 use crate::protocol::Reply;
 use crate::protocol::input::settings_objects::{
@@ -688,6 +689,11 @@ impl Core {
                     *voice_generation = Some(generation);
                 }
             }
+            CoreCommand::PlaySavedPhrasesAudio(Some(request)) => {
+                if let Some(generation) = self.voice_bus_generation() {
+                    request.voice_generation = Some(generation);
+                }
+            }
             _ => {}
         }
     }
@@ -918,6 +924,191 @@ impl Core {
                 )
             }
             CoreCommand::SetSpeakerNames(request) => super::speakers::set_names(self, request.clone()),
+            CoreCommand::SetChatgptPlanConsent(consent) => self.set_chatgpt_plan_consent(*consent),
+            CoreCommand::SetChatgptPlanModel(model) => self.set_chatgpt_plan_model(model.clone()),
+            CoreCommand::ChatgptPlanSignIn => self.chatgpt_plan_sign_in(),
+            CoreCommand::ChatgptPlanSignOut => self.chatgpt_plan_sign_out(),
+            CoreCommand::SetExternalCliTranslation(request) => {
+                self.set_external_cli_translation(request.clone())
+            }
+            CoreCommand::TestExternalCliTranslation => self.test_external_cli_translation(),
+            CoreCommand::SetCtranslate2WeightType(choice) => self.set_weight_type(choice.clone()),
+            CoreCommand::SetLlmTranslationTemperature(temp) => store_typed(
+                self,
+                keys::LLM_TRANSLATION_TEMPERATURE,
+                UiErrorCode::ValidationConfigValueInvalid,
+                temp.as_ref().map(|LlmTemperatureInput(t)| json!(t)),
+            ),
+            CoreCommand::SetPapagoClientId(id) => self.set_papago_client_id(id.clone()),
+            CoreCommand::CheckProviderConnection(target) => self.check_provider_connection(*target),
+            CoreCommand::SetProviderUrl { target, url } => match target {
+                ProviderUrlTarget::LmStudio => self.set_local_server_url(LocalServer::LmStudio, url.clone()),
+                ProviderUrlTarget::Ollama => self.set_local_server_url(LocalServer::Ollama, url.clone()),
+                ProviderUrlTarget::OpenAiCompatible => self.set_openai_compatible_url(url.clone()),
+                ProviderUrlTarget::CustomWhisper => self.set_custom_whisper_url(url.clone()),
+            },
+            CoreCommand::SetProviderModel { target, model } => match target {
+                ProviderModelTarget::GroqWhisper => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_GROQ_WHISPER_MODEL_LIST,
+                    keys::SELECTED_GROQ_WHISPER_MODEL,
+                    model.clone(),
+                ),
+                ProviderModelTarget::OpenAiWhisper => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_OPENAI_WHISPER_MODEL_LIST,
+                    keys::SELECTED_OPENAI_WHISPER_MODEL,
+                    model.clone(),
+                ),
+                ProviderModelTarget::CustomWhisper => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST,
+                    keys::SELECTED_CUSTOM_WHISPER_MODEL,
+                    model.clone(),
+                ),
+                ProviderModelTarget::Deepgram => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_DEEPGRAM_MODEL_LIST,
+                    keys::SELECTED_DEEPGRAM_MODEL,
+                    model.clone(),
+                ),
+                other => self.set_translation_provider_model(*other, model.clone()),
+            },
+            CoreCommand::SetSelectedTabNo(tab) => languages::set_tab(self, *tab),
+            CoreCommand::SetSelectedYourLanguages(own) => {
+                languages::set_languages(self, keys::SELECTED_YOUR_LANGUAGES, own.clone())
+            }
+            CoreCommand::SetSelectedTargetLanguages(targets) => {
+                languages::set_languages(self, keys::SELECTED_TARGET_LANGUAGES, targets.clone())
+            }
+            CoreCommand::SetSelectedTranslationEngines(engines) => {
+                languages::set_engines(self, engines.clone())
+            }
+            CoreCommand::SwapYourLanguageAndTargetLanguage => languages::swap_languages(self),
+            CoreCommand::SetSpeechServerSettings(change) => {
+                super::speech::set_settings(self, change.clone())
+            }
+            CoreCommand::SetSelectedTranscriptionEngine(Text(engine)) => {
+                let listed = self.config().read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_LIST);
+                if !listed.as_array().is_some_and(|engines| engines.contains(&json!(engine))) {
+                    return super::error(
+                        UiErrorCode::ValidationConfigValueInvalid,
+                        self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
+                    );
+                }
+                if !self.ensure_transcription_engine(engine) {
+                    return ok(self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE));
+                }
+                self.update_transcription_engine(Some(json!(engine)));
+                ok(self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE))
+            }
+            CoreCommand::SetWhisperThreshold { field, value } => match field {
+                WhisperThresholdField::MicAvgLogprob => set_threshold(
+                    self,
+                    keys::MIC_AVG_LOGPROB,
+                    "Mic average logprob must be finite and between -2 and 0",
+                    *value,
+                ),
+                WhisperThresholdField::MicNoSpeechProb => set_threshold(
+                    self,
+                    keys::MIC_NO_SPEECH_PROB,
+                    "Mic no-speech probability must be finite and between 0 and 1",
+                    *value,
+                ),
+                WhisperThresholdField::SpeakerAvgLogprob => set_threshold(
+                    self,
+                    keys::SPEAKER_AVG_LOGPROB,
+                    "Speaker average logprob must be finite and between -2 and 0",
+                    *value,
+                ),
+                WhisperThresholdField::SpeakerNoSpeechProb => set_threshold(
+                    self,
+                    keys::SPEAKER_NO_SPEECH_PROB,
+                    "Speaker no-speech probability must be finite and between 0 and 1",
+                    *value,
+                ),
+            },
+            CoreCommand::SetMicWordFilter(words) => match words
+                .as_ref()
+                .and_then(|WordFilterList(words)| self.config().write(keys::MIC_WORD_FILTER, words.clone()).ok())
+            {
+                Some(words) => ok(json!(words)),
+                None => Reply::status(500, "Internal error"),
+            },
+            CoreCommand::SetTranscriptionCount { field, value } => match field {
+                TranscriptionCountField::MicRecordTimeout => set_integer(
+                    self,
+                    keys::MIC_RECORD_TIMEOUT,
+                    UiErrorCode::ValidationMicRecordTimeout,
+                    *value,
+                    |v, c| v >= 0 && v <= c.config().read_json(keys::MIC_PHRASE_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::MicPhraseTimeout => set_integer(
+                    self,
+                    keys::MIC_PHRASE_TIMEOUT,
+                    UiErrorCode::ValidationMicPhraseTimeout,
+                    *value,
+                    |v, c| v >= 0 && v >= c.config().read_json(keys::MIC_RECORD_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::MicMaxPhrases => set_integer(
+                    self,
+                    keys::MIC_MAX_PHRASES,
+                    UiErrorCode::ValidationMicMaxPhrases,
+                    *value,
+                    |v, _| v >= 0,
+                ),
+                TranscriptionCountField::SpeakerRecordTimeout => set_integer(
+                    self,
+                    keys::SPEAKER_RECORD_TIMEOUT,
+                    UiErrorCode::ValidationSpeakerRecordTimeout,
+                    *value,
+                    |v, c| v >= 0 && v <= c.config().read_json(keys::SPEAKER_PHRASE_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::SpeakerPhraseTimeout => set_integer(
+                    self,
+                    keys::SPEAKER_PHRASE_TIMEOUT,
+                    UiErrorCode::ValidationSpeakerPhraseTimeout,
+                    *value,
+                    |v, c| v >= 0 && v >= c.config().read_json(keys::SPEAKER_RECORD_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::SpeakerMaxPhrases => set_integer(
+                    self,
+                    keys::SPEAKER_MAX_PHRASES,
+                    UiErrorCode::ValidationSpeakerMaxPhrases,
+                    *value,
+                    |v, _| v >= 0,
+                ),
+            },
+            CoreCommand::FetchVocabulary(request) => self.fetch_vocabulary(request.clone()),
+            CoreCommand::SetDirectVoiceSettings(settings) => {
+                self.set_direct_voice_settings_reply(settings.clone())
+            }
+            CoreCommand::RefreshModelDownloadHardware(request) => {
+                self.refresh_model_download_hardware_reply(*request)
+            }
+            CoreCommand::StartModelDownload(request) => self.start_model_download_reply(request.clone()),
+            CoreCommand::CheckModelDownload(request) => self.check_model_download_reply(request.clone()),
+            CoreCommand::CancelModelDownload(request) => self.cancel_model_download_reply(request.clone()),
+            CoreCommand::ApplyModelDownload(request) => self.apply_model_download_reply(request.clone()),
+            CoreCommand::StartVcRuntimeSetup(request) => self.start_vc_runtime_setup_reply(request.clone()),
+            CoreCommand::CancelVcRuntimeSetup(cancel) => self.cancel_vc_runtime_setup_reply(cancel.clone()),
+            CoreCommand::RegisterUserModel(request) => self.register_user_model_reply(request.clone()),
+            CoreCommand::RemoveUserModel(request) => self.remove_user_model_reply(request.clone()),
+            CoreCommand::ApplyUserModel(request) => self.apply_user_model_reply(request.clone()),
+            CoreCommand::SetSavedPhrases(change) => store_typed(
+                self,
+                keys::SAVED_PHRASES,
+                UiErrorCode::ValidationConfigValueInvalid,
+                change.as_ref().map(|c| c.to_value()),
+            ),
+            CoreCommand::RecordSavedPhrasesAudio(request) => self.record_saved_phrase_audio(*request),
+            CoreCommand::ImportSavedPhrasesAudio(request) => {
+                self.import_saved_phrase_audio(request.clone())
+            }
+            CoreCommand::RemoveSavedPhrasesAudio(request) => self.remove_saved_phrase_audio(*request),
+            CoreCommand::PlaySavedPhrasesAudio(request) => self.play_saved_phrase_audio(*request),
+            CoreCommand::TypingMessageBox => with_adapters(&|a| a.typing()),
+            CoreCommand::StopTypingMessageBox => with_adapters(&|a| a.stop_typing()),
             CoreCommand::StopVoice => self.stop_voice_command(),
             CoreCommand::DisableTts => self.disable_tts_command(),
             CoreCommand::MuteVoice => self.mute_voice_command(),
@@ -960,6 +1151,35 @@ impl Core {
             CoreCommand::GetTelemetryNotice => ok(self.telemetry_notice()),
             CoreCommand::GetTelemetryPreview => self.telemetry_preview_reply(),
             CoreCommand::GetGpuCheckState => self.gpu_check_state_reply(),
+            CoreCommand::GetTranslationCatalog => self.translation_catalog_reply(),
+            CoreCommand::GetChatgptPlanStatus => self.chatgpt_plan_status(),
+            CoreCommand::GetLocalServerConnected(server) => ok(json!(self.local_server_connected(*server))),
+            CoreCommand::GetSelectedTabNo => ok(self.config().read_json(keys::SELECTED_TAB_NO)),
+            CoreCommand::GetSelectedYourLanguages => {
+                ok(self.config().read_json(keys::SELECTED_YOUR_LANGUAGES))
+            }
+            CoreCommand::GetSelectedTargetLanguages => {
+                ok(self.config().read_json(keys::SELECTED_TARGET_LANGUAGES))
+            }
+            CoreCommand::GetSelectedTranslationEngines => {
+                ok(self.config().read_json(keys::SELECTED_TRANSLATION_ENGINES))
+            }
+            CoreCommand::GetSelectableTranslationEngines => {
+                ok(json!(self.selectable_translation_engines()))
+            }
+            CoreCommand::GetSelectableLanguageList => ok(json!(self.language_and_country_list())),
+            CoreCommand::GetRealtimeAsrModels(source) => self.realtime_models(*source),
+            CoreCommand::GetSpeechServerState => ok(self.speech.state()),
+            CoreCommand::GetVoiceOutputDevices(query) => self.voice_output_devices_reply(*query),
+            CoreCommand::GetTtsModelOptions(query) => self.tts_model_options_reply(query.clone()),
+            CoreCommand::GetTtsEngineVoices(query) => self.tts_engine_voices_reply(query.clone()),
+            CoreCommand::GetModelDownloadCatalog => self.model_download_catalog_reply(),
+            CoreCommand::GetModelDownloadState => self.model_download_state_reply(),
+            CoreCommand::GetModelDownloadHardware => self.model_download_hardware_reply(),
+            CoreCommand::GetVcRuntimeCatalog => self.vc_runtime_catalog_reply(),
+            CoreCommand::GetVcRuntimeState => self.vc_runtime_state_reply(),
+            CoreCommand::GetUserModels => self.user_models_reply(),
+            CoreCommand::GetSavedPhrasesRecording => self.saved_phrases_recording_reply(),
         }
     }
 
