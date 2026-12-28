@@ -131,6 +131,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.speaker",
     "core.chat",
     PHRASE_SOURCE_KIND,
+    SCREEN_REGION_KIND,
     // Recognize & Transform
     "core.asr.speechcpp",
     "core.asr.groq",
@@ -141,21 +142,6 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.glossary",
     "core.rvc",
     "core.talk_ai",
-    RATE_LIMIT_KIND,
-    DEBOUNCE_KIND,
-    TEXT_REPLACE_KIND,
-    TEXT_TEMPLATE_KIND,
-    TEXT_SPLIT_KIND,
-    SLEEP_KIND,
-    COUNTER_KIND,
-    TOGGLE_GATE_KIND,
-    SWITCH_KIND,
-    LANGUAGE_DETECT_KIND,
-    RANDOM_CHOICE_KIND,
-    CAPTION_DELAY_KIND,
-    AUDIO_GAIN_KIND,
-    AUDIO_DELAY_KIND,
-    AUDIO_MIXER_KIND,
     // Speech (TTS)
     "core.tts.speechcpp",
     "core.tts.irodori_cpu",
@@ -171,31 +157,48 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     "core.output",
     "core.speaker_output",
     "core.file.srt",
-    // Extension
-    "core.avatar_link",
+    // Control & Utilities
     TRIGGER_HOTKEY_KIND,
     TRIGGER_INTERVAL_KIND,
     TRIGGER_AUDIO_LEVEL_KIND,
-    SCREEN_REGION_KIND,
+    RATE_LIMIT_KIND,
+    DEBOUNCE_KIND,
+    SLEEP_KIND,
+    COUNTER_KIND,
+    TOGGLE_GATE_KIND,
+    SWITCH_KIND,
+    LANGUAGE_DETECT_KIND,
+    RANDOM_CHOICE_KIND,
+    TEXT_REPLACE_KIND,
+    TEXT_TEMPLATE_KIND,
+    TEXT_SPLIT_KIND,
+    CAPTION_DELAY_KIND,
+    AUDIO_GAIN_KIND,
+    AUDIO_DELAY_KIND,
+    AUDIO_MIXER_KIND,
+    // Extension
+    "core.avatar_link",
     "core.plugin",
 ];
 
-/// Palette category for the Add Node dialog (5 groups, 2-column grid).
+/// Palette category for the Add Node dialog (6 groups, 2-column grid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NodeCategory {
     Input,
     RecognizeTransform,
     Speech,
     Output,
+    Utility,
     Extension,
 }
 
 impl NodeCategory {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Input,
         Self::RecognizeTransform,
         Self::Speech,
         Self::Output,
+        Self::Utility,
         Self::Extension,
     ];
 }
@@ -207,10 +210,26 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | "core.speaker"
         | "core.chat"
         | "core.ocr"
-        | PHRASE_SOURCE_KIND => NodeCategory::Input,
+        | PHRASE_SOURCE_KIND
+        | SCREEN_REGION_KIND => NodeCategory::Input,
         runtimes::RECOGNITION
         | "core.translate"
         | "core.glossary"
+        | "core.rvc"
+        | "core.talk_ai" => NodeCategory::RecognizeTransform,
+        runtimes::SPEECH => NodeCategory::Speech,
+        "core.caption"
+        | "core.chatbox"
+        | "core.trimasel"
+        | "core.output"
+        | "core.speaker_output"
+        | "core.file.txt"
+        | "core.file.srt"
+        | "core.file.translated_srt"
+        | "core.file.wav" => NodeCategory::Output,
+        TRIGGER_HOTKEY_KIND
+        | TRIGGER_INTERVAL_KIND
+        | TRIGGER_AUDIO_LEVEL_KIND
         | RATE_LIMIT_KIND
         | DEBOUNCE_KIND
         | TEXT_REPLACE_KIND
@@ -225,19 +244,7 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | CAPTION_DELAY_KIND
         | AUDIO_GAIN_KIND
         | AUDIO_DELAY_KIND
-        | AUDIO_MIXER_KIND
-        | "core.rvc"
-        | "core.talk_ai" => NodeCategory::RecognizeTransform,
-        runtimes::SPEECH => NodeCategory::Speech,
-        "core.caption"
-        | "core.chatbox"
-        | "core.trimasel"
-        | "core.output"
-        | "core.speaker_output"
-        | "core.file.txt"
-        | "core.file.srt"
-        | "core.file.translated_srt"
-        | "core.file.wav" => NodeCategory::Output,
+        | AUDIO_MIXER_KIND => NodeCategory::Utility,
         _ => NodeCategory::Extension,
     }
 }

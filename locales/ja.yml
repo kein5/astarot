@@ -5247,6 +5247,7 @@ node_graph:
         cat_recognize: "認識と変換"
         cat_speech: "読み上げ"
         cat_output: "出力"
+        cat_utility: "制御とユーティリティ"
         cat_extension: "拡張"
         kind_glossary: "用語辞書"
         kind_rate_limit: "レート制限"

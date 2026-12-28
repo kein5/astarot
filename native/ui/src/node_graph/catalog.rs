@@ -457,6 +457,7 @@ pub fn category_label(cat: NodeCategory) -> String {
         NodeCategory::RecognizeTransform => ng::stage2::CAT_RECOGNIZE.to_string(),
         NodeCategory::Speech => ng::stage2::CAT_SPEECH.to_string(),
         NodeCategory::Output => ng::stage2::CAT_OUTPUT.to_string(),
+        NodeCategory::Utility => ng::stage2::CAT_UTILITY.to_string(),
         NodeCategory::Extension => ng::stage2::CAT_EXTENSION.to_string(),
     }
 }
@@ -913,7 +914,7 @@ pub enum AddDialogAction {
     Close,
 }
 
-/// Searchable 5-category 2-column Add Node / Link Release modal dialog.
+/// Searchable 6-category 2-column Add Node / Link Release modal dialog.
 #[derive(Debug, Default)]
 pub struct AddNodeDialog {
     pub mode: Option<AddDialogMode>,
@@ -2760,8 +2761,8 @@ mod tests {
         let kinds = dialog.filtered_kinds();
         assert!(kinds.contains(&"core.rate_limit"));
         assert!(kinds.contains(&"core.debounce"));
-        assert_eq!(category_for_kind("core.rate_limit"), NodeCategory::RecognizeTransform);
-        assert_eq!(category_for_kind("core.debounce"), NodeCategory::RecognizeTransform);
+        assert_eq!(category_for_kind("core.rate_limit"), NodeCategory::Utility);
+        assert_eq!(category_for_kind("core.debounce"), NodeCategory::Utility);
         assert!(!display_kind_name("core.rate_limit").is_empty());
         assert!(!display_kind_name("core.debounce").is_empty());
         assert!(!kind_description("core.rate_limit").is_empty());
@@ -2776,5 +2777,68 @@ mod tests {
         let cfg = NodeConfigSummary::default();
         assert!(real_status_summary(rl_node, &project, &cfg).contains("1.5s"));
         assert!(real_status_summary(db_node, &project, &cfg).contains("2.0s"));
+    }
+
+    #[test]
+    fn sixth_category_organizes_utilities_triggers_and_screen_region() {
+        assert_eq!(NodeCategory::ALL.len(), 6);
+        assert_eq!(
+            NodeCategory::ALL,
+            [
+                NodeCategory::Input,
+                NodeCategory::RecognizeTransform,
+                NodeCategory::Speech,
+                NodeCategory::Output,
+                NodeCategory::Utility,
+                NodeCategory::Extension,
+            ]
+        );
+        // Input keeps phrase source and screen region capture alongside core inputs.
+        for kind in ["core.mic", "core.speaker", "core.chat", "core.ocr", "core.phrase_source", "core.screen_region"] {
+            assert_eq!(category_for_kind(kind), NodeCategory::Input, "{kind}");
+        }
+        // Recognition & Transform stays focused on core AI / media transforms.
+        for kind in ["core.asr.speechcpp", "core.translate", "core.glossary", "core.rvc", "core.talk_ai"] {
+            assert_eq!(category_for_kind(kind), NodeCategory::RecognizeTransform, "{kind}");
+        }
+        // All 18 triggers, flow control, text shaping, timing, and audio utility nodes live in Utility.
+        for kind in [
+            "core.trigger.hotkey",
+            "core.trigger.interval",
+            "core.trigger.audio_level",
+            "core.rate_limit",
+            "core.debounce",
+            "core.sleep",
+            "core.counter",
+            "core.toggle_gate",
+            "core.switch",
+            "core.language_detect",
+            "core.random_choice",
+            "core.text_replace",
+            "core.text_template",
+            "core.text_split",
+            "core.caption_delay",
+            "core.audio_gain",
+            "core.audio_delay",
+            "core.audio_mixer",
+        ] {
+            assert_eq!(category_for_kind(kind), NodeCategory::Utility, "{kind}");
+        }
+        // Extension holds avatar link and plugin.
+        for kind in ["core.avatar_link", "core.plugin"] {
+            assert_eq!(category_for_kind(kind), NodeCategory::Extension, "{kind}");
+        }
+        // Searching by the 6th category label in both languages finds utility nodes.
+        for (lang, query) in [("ja", "ユーティリティ"), ("en", "Utilities")] {
+            let _guard = astarot_i18n::testing::use_language(lang);
+            let mut dialog = AddNodeDialog::default();
+            dialog.open(AddDialogMode::Palette);
+            dialog.query = query.to_owned();
+            let kinds = dialog.filtered_kinds();
+            assert!(kinds.contains(&"core.trigger.hotkey"), "{lang}: missing hotkey trigger");
+            assert!(kinds.contains(&"core.rate_limit"), "{lang}: missing rate_limit");
+            assert!(kinds.contains(&"core.caption_delay"), "{lang}: missing caption_delay");
+            assert!(!kinds.contains(&"core.mic"), "{lang}: unexpected input node");
+        }
     }
 }

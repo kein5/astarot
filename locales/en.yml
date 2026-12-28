@@ -5261,6 +5261,7 @@ node_graph:
         cat_recognize: "Recognition & Transform"
         cat_speech: "Speech"
         cat_output: "Output"
+        cat_utility: "Control & Utilities"
         cat_extension: "Extension"
         kind_glossary: "Glossary"
         kind_rate_limit: "Rate limit"
