@@ -18,6 +18,7 @@ mod answers;
 mod audio;
 mod avatar_cues;
 pub(crate) mod chatgpt_plan;
+pub(crate) mod codex;
 pub(crate) mod proxy;
 mod proxy_engine;
 mod screen;
@@ -66,6 +67,7 @@ const GEMINI: Provider = Provider {
 pub(super) struct Session {
     talk: Option<Arc<Talk>>,
     chatgpt_plan: Option<Arc<chatgpt_plan::Handle>>,
+    codex: Option<Arc<codex::Handle>>,
     state: Option<Arc<Mutex<State>>>,
     /// The last session that started was a proxy session ([`proxy`]): the status is its own.
     proxy_last: bool,
@@ -110,6 +112,9 @@ impl Session {
         if let Some(handle) = self.chatgpt_plan.take() {
             handle.cancel();
         }
+        if let Some(handle) = self.codex.take() {
+            handle.cancel();
+        }
         if let Some(state) = self.state.take() {
             state.lock().unwrap().stop_media();
         }
@@ -126,7 +131,7 @@ impl Session {
 
     /// Whether a conversation with the talk AI is open: a proxy session cannot start meanwhile.
     fn direct_open(&self) -> bool {
-        (self.talk.is_some() || self.chatgpt_plan.is_some())
+        (self.talk.is_some() || self.chatgpt_plan.is_some() || self.codex.is_some())
             && self.state.as_ref().is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
     }
 
@@ -196,25 +201,70 @@ impl Core {
         }
     }
 
-    /// Routes a recognized user microphone utterance into an active ChatGPT Plan Talk AI session
-    /// when audio is active. Returns `true` if Talk AI consumed the utterance.
-    pub(crate) fn talk_ai_chatgpt_plan_mic_utterance(&self, text: &str) -> bool {
+    /// Ends an active Codex Talk AI session (e.g. when `talk_ai_codex` is turned off or consent is revoked).
+    pub(crate) fn stop_talk_ai_codex(&self) {
+        let stopped = {
+            let mut session = self.talk_ai.lock().unwrap();
+            if session.codex.is_some() {
+                session.stop();
+                Some(session.status())
+            } else {
+                None
+            }
+        };
+        if let Some(status) = stopped {
+            self.notify("talk_ai_status", status);
+        }
+    }
+
+    /// Stops any active Codex Talk AI session when the `talk_ai_codex` experimental flag is off.
+    pub(crate) fn stop_talk_ai_codex_unless_enabled(&self) {
+        if !self.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+            self.stop_talk_ai_codex();
+        }
+    }
+
+    /// Routes a recognized user microphone utterance into an active turn-based Talk AI session
+    /// (ChatGPT Plan, or Codex when `TALK_AI_CODEX_INPUT_TRIGGER == "open_mic"`).
+    /// Returns `true` if Talk AI consumed the utterance.
+    pub(crate) fn talk_ai_direct_mic_utterance(&self, text: &str) -> bool {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return false;
         }
-        let handle = {
+        enum Target {
+            ChatgptPlan(Arc<chatgpt_plan::Handle>),
+            Codex(Arc<codex::Handle>),
+        }
+        let target = {
             let session = self.talk_ai.lock().unwrap();
-            let (Some(state), Some(handle)) = (&session.state, &session.chatgpt_plan) else {
+            let Some(state) = &session.state else {
                 return false;
             };
             let st = state.lock().unwrap();
             if st.phase != "ready" || !st.audio.as_ref().is_some_and(|a| a.sending()) {
                 return false;
             }
-            Arc::clone(handle)
+            if let Some(handle) = &session.chatgpt_plan {
+                Target::ChatgptPlan(Arc::clone(handle))
+            } else if let Some(handle) = &session.codex {
+                // ADR-043 ★6: PTT or explicit send is default; open-mic auto-dispatch is opt-in.
+                if self.config().read(keys::TALK_AI_CODEX_INPUT_TRIGGER) != "open_mic" {
+                    return false;
+                }
+                Target::Codex(Arc::clone(handle))
+            } else {
+                return false;
+            }
         };
-        let _ = handle.send_turn(trimmed.to_owned());
+        match target {
+            Target::ChatgptPlan(handle) => {
+                let _ = handle.send_turn(trimmed.to_owned());
+            }
+            Target::Codex(handle) => {
+                let _ = handle.send_turn(trimmed.to_owned(), astarot_talk_ai::codex::task::InputChannel::Voice);
+            }
+        }
         true
     }
 
@@ -268,12 +318,23 @@ fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiStart
     let local = provider == VLLM_OMNI.id;
     let is_gemini = provider == GEMINI.id;
     let is_chatgpt_plan = provider == chatgpt_plan::CHATGPT_PLAN.id;
+    let is_codex = provider == codex::CODEX.id;
+    if is_codex {
+        if !core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+            return Reply::conflict(UiErrorCode::TalkCodexDisabled.as_str());
+        }
+        if !core.config().read(keys::TALK_AI_CODEX_CONSENT) {
+            return Reply::conflict(UiErrorCode::TalkCodexConsentRequired.as_str());
+        }
+    }
     let url = if local {
         core.config().read_json(keys::TALK_AI_LOCAL_URL)
     } else if is_gemini {
         json!(core.services().talk_ai.gemini_url)
     } else if is_chatgpt_plan {
         json!(chatgpt_plan::destination(core))
+    } else if is_codex {
+        json!(codex::DESTINATION)
     } else {
         json!(core.services().talk_ai.cloud_url)
     };
@@ -284,10 +345,28 @@ fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiStart
     {
         return invalid(UiErrorCode::TalkConsentRequired.as_str());
     }
+    if is_codex {
+        let saved_dir = core.config().read(keys::TALK_AI_CODEX_WORKDIR);
+        let saved_perm = core.config().read(keys::TALK_AI_CODEX_PERMISSION);
+        let Some(codex_consent) = &request.codex_consent else {
+            return invalid(UiErrorCode::TalkConsentRequired.as_str());
+        };
+        if codex_consent.working_dir != saved_dir || codex_consent.permission != saved_perm {
+            return invalid(UiErrorCode::TalkConsentRequired.as_str());
+        }
+    }
     // Opening the connection can send instructions before any microphone block.
     if !request.indicator_visible {
         return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
+    let codex_params = if is_codex {
+        match codex::validate_start_params(core) {
+            Ok(params) => Some(params),
+            Err(code) => return Reply::conflict(code.as_str()),
+        }
+    } else {
+        None
+    };
     let answers = match super::messages::plan::conversation::Conversation::resolve(&request.raw, core.delivery_epoch(), &local_outputs) {
         Ok(plan) => plan,
         Err(code) => return invalid(code.as_str()),
@@ -317,7 +396,7 @@ fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiStart
             return Reply::conflict(UiErrorCode::TalkChatgptPlanScopeMissing.as_str());
         }
     }
-    let key = if local || is_chatgpt_plan {
+    let key = if local || is_chatgpt_plan || is_codex {
         None
     } else {
         match core.config().secret(if is_gemini { GEMINI_SECRET } else { SECRET }) {
@@ -354,6 +433,8 @@ fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiStart
             GEMINI
         } else if is_chatgpt_plan {
             chatgpt_plan::CHATGPT_PLAN
+        } else if is_codex {
+            codex::CODEX
         } else {
             OPENAI
         },
@@ -379,6 +460,20 @@ fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiStart
             pending_screen_shot,
         );
         session.chatgpt_plan = Some(handle);
+        session.state = Some(state);
+        session.set_proxy_last(false);
+        return ok(session.status());
+    }
+    if let Some(params) = codex_params {
+        let handle = codex::start_session(
+            core,
+            Arc::clone(&state),
+            Arc::clone(&answers_said),
+            Arc::clone(&cues),
+            params,
+            pending_screen_shot,
+        );
+        session.codex = Some(handle);
         session.state = Some(state);
         session.set_proxy_last(false);
         return ok(session.status());
@@ -553,6 +648,9 @@ fn set_provider(core: &Core, provider: Option<crate::protocol::input::talk_ai::T
     let Some(crate::protocol::input::talk_ai::TalkAiProviderInput(provider)) = provider else {
         return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
     };
+    if provider == codex::CODEX.id && !core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+        return Reply::conflict(UiErrorCode::TalkCodexDisabled.as_str());
+    }
     let before = core.config().read_json(keys::TALK_AI_PROVIDER);
     match core.config().write_json(keys::TALK_AI_PROVIDER, json!(provider)) {
         Ok(value) => {
@@ -589,26 +687,45 @@ fn set_key(core: &Core, slot: &str, input: Option<crate::protocol::input::talk_a
 }
 
 pub(super) fn add(b: &mut Builder<'_>) {
-    b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
-        { "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
-        // The user's own server sees the screen once the user says its model takes images (#388):
-        // vLLM-Omni passes `input_image` on to the model, and Qwen3-Omni takes images.
-        { "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": core.config().read_json(keys::TALK_AI_LOCAL_VISION), "cloud": false,
-          "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
-          "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 },
-        // #1504: its own key and a model the user names. Google means the Live API for a server's
-        // connections; the app connects from the user's PC with the user's key (ADR-018, 4), which
-        // the card and the consent say (`direct_client`).
-        { "id": GEMINI.id, "name": GEMINI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.gemini_url,
-          "model": core.config().read_json(keys::TALK_AI_GEMINI_MODEL), "direct_client": true },
-        // Plan A: 4th provider using Sign in with ChatGPT (SIWC) against `POST /v1/responses`
-        // with explicit single-shot screen capture and zero paid fallback on quota limit.
-        { "id": chatgpt_plan::CHATGPT_PLAN.id, "name": chatgpt_plan::CHATGPT_PLAN.name,
-          "vision": true, "vision_mode": "single_shot", "cloud": true, "auth": "siwc",
-          "destination": chatgpt_plan::destination(core),
-          "model": chatgpt_plan::effective_model(core),
-          "usage_url": astarot_translation::siwc::USAGE_SETTINGS_URL }
-    ])));
+    b.with("/get/data/talk_ai_catalog", OPEN, |core, _| {
+        let mut entries = vec![
+            json!({ "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url }),
+            // The user's own server sees the screen once the user says its model takes images (#388):
+            // vLLM-Omni passes `input_image` on to the model, and Qwen3-Omni takes images.
+            json!({ "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": core.config().read_json(keys::TALK_AI_LOCAL_VISION), "cloud": false,
+              "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
+              "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }),
+            // #1504: its own key and a model the user names. Google means the Live API for a server's
+            // connections; the app connects from the user's PC with the user's key (ADR-018, 4), which
+            // the card and the consent say (`direct_client`).
+            json!({ "id": GEMINI.id, "name": GEMINI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.gemini_url,
+              "model": core.config().read_json(keys::TALK_AI_GEMINI_MODEL), "direct_client": true }),
+            // Plan A: 4th provider using Sign in with ChatGPT (SIWC) against `POST /v1/responses`
+            // with explicit single-shot screen capture and zero paid fallback on quota limit.
+            json!({ "id": chatgpt_plan::CHATGPT_PLAN.id, "name": chatgpt_plan::CHATGPT_PLAN.name,
+              "vision": true, "vision_mode": "single_shot", "cloud": true, "auth": "siwc",
+              "destination": chatgpt_plan::destination(core),
+              "model": chatgpt_plan::effective_model(core),
+              "usage_url": astarot_translation::siwc::USAGE_SETTINGS_URL }),
+        ];
+        // Issue #3038 / ADR-043: 5th provider backed by a local `codex app-server` over stdio.
+        // Hidden from the catalog while `talk_ai_codex` is off so existing Talk AI users are unaffected.
+        if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+            entries.push(json!({
+                "id": codex::CODEX.id,
+                "name": codex::CODEX.name,
+                "vision": true,
+                "vision_mode": "single_shot",
+                "cloud": false,
+                "auth": "codex_cli",
+                "destination": codex::DESTINATION,
+                "permission": core.config().read_json(keys::TALK_AI_CODEX_PERMISSION),
+                "input_trigger": core.config().read_json(keys::TALK_AI_CODEX_INPUT_TRIGGER),
+                "model": core.config().read_json(keys::TALK_AI_CODEX_MODEL),
+            }));
+        }
+        ok(Value::Array(entries))
+    });
     use crate::protocol::input::talk_ai::{
         TalkAiAvatarCornerInput, TalkAiAvatarModelInput, TalkAiAvatarSizeInput, TalkAiInstructionsInput,
         TalkAiLocalUrlInput, TalkAiModelInput, TalkAiVoiceInput,
@@ -698,6 +815,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
         ok(core.talk_ai_status())
     });
     chatgpt_plan::add(b);
+    codex::add(b);
     proxy::add(b);
 }
 

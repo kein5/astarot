@@ -372,6 +372,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         drop(pause);
         if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
             core.stop_talk_proxy_unless_enabled();
+            core.stop_talk_ai_codex_unless_enabled();
         } else {
             core.stop_talk_ai();
         }

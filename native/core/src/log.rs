@@ -50,7 +50,7 @@ pub const FLUSH_LIMIT: Duration = Duration::from_secs(2);
 /// core only), and `proxy_names` and `proxy_transcript`: the user's call names and what proxy
 /// conversation heard and answered (#1563, core only). `listening_model` covers both the
 /// saved path and the previous path sent in `expected_listening_model` when clearing it.
-pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 17] = [
+pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 20] = [
     "auth_key",
     "api_key",
     "password",
@@ -68,10 +68,19 @@ pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 17] = [
     "proxy_names",
     "proxy_transcript",
     "listening_model",
+    "codex_user_input",
+    "codex_working_dir",
+    "codex_status",
 ];
 
 /// Notifications that are never written to the log.
-pub const UNLOGGED_ENDPOINTS: [&str; 4] = ["/run/realtime_caption", "/run/word_filter", "/run/io_trace", "/run/talk_ai_answer"];
+pub const UNLOGGED_ENDPOINTS: [&str; 5] = [
+    "/run/realtime_caption",
+    "/run/word_filter",
+    "/run/io_trace",
+    "/run/talk_ai_answer",
+    "/run/talk_ai_codex_status",
+];
 
 /// States the UI asks for every 0.5 to 2 s (the flow panel's route map and GPU memory only
 /// while it is shown).

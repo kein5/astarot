@@ -669,7 +669,7 @@ groups! {
 
     /// The Talk AI conversation.
     Saved TalkAiConfig, fn talk_ai {
-        /// `openai`, `vllm_omni`, `gemini` or `chatgpt_plan`.
+        /// `openai`, `vllm_omni`, `gemini`, `chatgpt_plan` or `codex`.
         provider: String = TALK_AI_PROVIDER,
         local_url: String = TALK_AI_LOCAL_URL,
         /// The user's own server takes pictures of the screen: its model takes images.
@@ -682,6 +682,14 @@ groups! {
         chatgpt_plan_model: String = TALK_AI_CHATGPT_PLAN_MODEL,
         /// Explicit user consent for using a local Codex app-server session with Talk AI (ADR-043).
         codex_consent: bool = TALK_AI_CODEX_CONSENT,
+        /// User-selected working folder for Codex Talk AI (ADR-043); empty when unset.
+        codex_working_dir: String = TALK_AI_CODEX_WORKDIR,
+        /// Codex permission profile: `read_only` (Level 0, default) or `workspace_write` (Level 1).
+        codex_permission: String = TALK_AI_CODEX_PERMISSION,
+        /// Codex input trigger: `manual` (PTT/explicit send, default) or `open_mic` (opt-in).
+        codex_input_trigger: String = TALK_AI_CODEX_INPUT_TRIGGER,
+        /// Optional Codex model override; empty uses Codex's default.
+        codex_model: String = TALK_AI_CODEX_MODEL,
         /// The answer's voice by the service's name for it; empty for the service's own.
         voice: String = TALK_AI_VOICE,
         /// Short instructions for the AI; empty for none.

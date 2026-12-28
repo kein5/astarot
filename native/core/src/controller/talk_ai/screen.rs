@@ -150,7 +150,10 @@ impl Screen {
 fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let session = core.talk_ai.lock().unwrap();
     if let Some(state) = &session.state
-        && state.lock().unwrap().provider.id == super::chatgpt_plan::CHATGPT_PLAN.id
+        && matches!(
+            state.lock().unwrap().provider.id,
+            id if id == super::chatgpt_plan::CHATGPT_PLAN.id || id == super::codex::CODEX.id
+        )
     {
         return invalid(UiErrorCode::TalkScreenSingleShotOnly.as_str());
     }
@@ -334,20 +337,28 @@ fn jpeg(frame: BgrImage, max_edge: usize) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
-/// Captures at most one screen image on explicit user action for ChatGPT Plan Talk AI.
-/// Never starts a background loop; the single JPEG is staged for the next turn only.
+/// Captures at most one screen image on explicit user action for single-shot Talk AI providers
+/// (ChatGPT Plan and Codex). Never starts a background loop; the single JPEG is staged for the
+/// next turn only and refused while speech output is shared to a virtual microphone.
 fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let (session_id, source, edge, factory) = {
         let session = core.talk_ai.lock().unwrap();
-        let (Some(state), Some(_)) = (&session.state, &session.chatgpt_plan) else {
+        let Some(state) = &session.state else {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         };
+        if session.chatgpt_plan.is_none() && session.codex.is_none() {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        }
         let current = state.lock().unwrap();
         if current.phase != "ready" || request.session_id != Some(current.id) {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         }
-        // Same privacy guard: never send a private screen when answers are shared aloud.
-        if !current.vision || current.answers.as_ref().is_some_and(|plan| plan.shared()) {
+        // Same privacy guard: never send a private screen when answers are shared aloud
+        // (ADR-043, Decision 5).
+        if !current.vision
+            || current.answers.as_ref().is_some_and(|plan| plan.shared())
+            || current.audio.as_ref().is_some_and(|audio| audio.shares_output())
+        {
             return Reply::conflict(UiErrorCode::TalkVisionUnavailable.as_str());
         }
         if !request.consent_screen || request.destination != current.destination.as_str() {
@@ -382,14 +393,21 @@ fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::Talk
     let byte_len = bytes.len();
 
     let session = core.talk_ai.lock().unwrap();
-    let (Some(state), Some(handle)) = (&session.state, &session.chatgpt_plan) else {
+    let Some(state) = &session.state else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let current = state.lock().unwrap();
     if current.phase != "ready" || current.id != session_id {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
-    if !handle.stage_image(bytes) {
+    let staged = if let Some(handle) = &session.chatgpt_plan {
+        handle.stage_image(bytes)
+    } else if let Some(handle) = &session.codex {
+        handle.stage_image(bytes)
+    } else {
+        false
+    };
+    if !staged {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     ok(json!({ "captured": true, "source": source, "bytes": byte_len }))

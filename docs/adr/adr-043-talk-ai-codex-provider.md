@@ -5,14 +5,19 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-12-28
-implementation_note: "Protocol contract tests in native/talk-ai/src/codex.rs and native/talk-ai/tests/codex_contract.rs and settings keys in native/core/src/config/schema.rs are in place; the core provider, audio scheduler, and CPUI screens remain pending (Issue #3038)."
+implementation_note: "Protocol contract tests, duplex transport, task state machine, and priority speech queue (native/talk-ai/src/codex.rs), plus the core Codex runtime, safety boundaries, child cleanup, IPC endpoints, and integration tests (native/core/src/controller/talk_ai/codex.rs, native/core/tests/talk_ai_codex.rs) are in place; CPUI screens, approval UI card, and live real-machine verification remain pending (Issue #3038)."
 evidence:
   - docs/adr/adr-043-talk-ai-codex-provider.md
   - native/talk-ai/src/codex.rs
+  - native/talk-ai/src/codex/connection.rs
+  - native/talk-ai/src/codex/speech.rs
+  - native/talk-ai/src/codex/task.rs
   - native/talk-ai/tests/codex_contract.rs
   - native/core/src/config/schema.rs
   - native/core/src/config/objects.rs
   - native/core/src/config/typed.rs
+  - native/core/src/controller/talk_ai/codex.rs
+  - native/core/tests/talk_ai_codex.rs
 ---
 # ADR-043: Add Codex via local app-server over stdio as an asynchronous, opt-in Talk AI provider with human-gated approvals
 

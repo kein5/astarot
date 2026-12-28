@@ -1228,7 +1228,7 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
         key("TALK_AI_SCREEN_DETAIL", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("auto" | "low" | "high")))),
-        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini" | "chatgpt_plan")))),
+        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini" | "chatgpt_plan" | "codex")))),
         // Talk AI's model for Gemini Live, its voice and its instructions (#1504): empty is the
         // service's own (none for the model, which a start then asks for).
         key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
@@ -1238,6 +1238,15 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_CHATGPT_PLAN_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
         // Explicit user consent for using a local Codex app-server session with Talk AI (Issue #3038, ADR-043).
         key("TALK_AI_CODEX_CONSENT", b()),
+        // User-selected working folder for Codex Talk AI (Issue #3038, ADR-043).
+        key("TALK_AI_CODEX_WORKDIR", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_codex_working_dir))),
+        // Codex permission profile: Level 0 (`read_only`, default) or Level 1 (`workspace_write`).
+        // Full-access and auto-approve modes are never offered (ADR-043, Decision 2).
+        key("TALK_AI_CODEX_PERMISSION", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("read_only" | "workspace_write")))),
+        // Codex input trigger: `manual` (PTT or explicit send, default) or `open_mic` (opt-in).
+        key("TALK_AI_CODEX_INPUT_TRIGGER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("manual" | "open_mic")))),
+        // Optional Codex model override; empty lets Codex use its own default.
+        key("TALK_AI_CODEX_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_model))),
         key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_voice))),
         key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(talk_ai::valid_local_url))),
@@ -1594,6 +1603,10 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("TALK_AI_CHATGPT_PLAN_CONSENT", json!(false)),
         ("TALK_AI_CHATGPT_PLAN_MODEL", json!("")),
         ("TALK_AI_CODEX_CONSENT", json!(false)),
+        ("TALK_AI_CODEX_WORKDIR", json!("")),
+        ("TALK_AI_CODEX_PERMISSION", json!("read_only")),
+        ("TALK_AI_CODEX_INPUT_TRIGGER", json!("manual")),
+        ("TALK_AI_CODEX_MODEL", json!("")),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),
         ("TALK_AI_PROXY_NAMES", json!([])),
