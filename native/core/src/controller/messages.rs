@@ -3026,6 +3026,8 @@ impl Core {
                 only_translated: snapshot.overlay_only_translated,
                 speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                 session: voices.map(|v| v.session.clone()),
+                redraw_until: None,
+                target_languages: Vec::new(),
             };
             let Some(event) = event.for_route(self.output_route(route), snapshot.translation_enabled) else {
                 continue;
@@ -3036,7 +3038,7 @@ impl Core {
             }
             let _ = match &custom {
                 Some(hook) => hook(&event),
-                None => self.show_overlay_log(log == OverlayLog::Small, &event.for_overlay(), &check),
+                None => self.show_overlay_log(log == OverlayLog::Small, &event, &check),
             };
         }
     }
