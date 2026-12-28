@@ -372,7 +372,9 @@ impl Request {
     }
 
     pub fn write(&self, writer: &mut dyn Write) -> io::Result<()> {
-        write_packet(writer, &self.header(), &[])
+        let header = self.header();
+        Self::parse(header.as_object().expect("request header"), &[]).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.0))?;
+        write_packet(writer, &header, &[])
     }
 
     /// A request from its packet. Requests carry no audio.
@@ -436,7 +438,11 @@ impl Event {
             Event::Audio { pcm, .. } => pcm,
             _ => &[],
         };
-        write_packet(writer, &self.header(), pcm)
+        let header = self.header();
+        // Only Audio can carry samples. Validate its header without copying the PCM;
+        // write_packet checks the actual byte count and alignment before writing.
+        Self::parse(header.as_object().expect("event header"), Vec::new()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.0))?;
+        write_packet(writer, &header, pcm)
     }
 
     /// An event from its packet. Names and versions longer than 128 characters, or with
@@ -479,7 +485,12 @@ impl Event {
             "error" => Ok(Event::Error { id: id(header, "id").ok_or(INVALID)?, code: known_code(header, &codes::REQUEST).ok_or(INVALID)? }),
             "measured" if protocol_ok() => {
                 let number = |key: &str| header.get(key).and_then(Value::as_u64).filter(|ms| *ms < 1 << 40).ok_or(INVALID);
-                Ok(Event::Measured(Measured { audio_ms: number("audio_ms")?, elapsed_ms: number("elapsed_ms")?, first_part_ms: number("first_part_ms")?, gpu: flag("gpu").ok_or(INVALID)? }))
+                let elapsed_ms = number("elapsed_ms")?;
+                let first_part_ms = number("first_part_ms")?;
+                if first_part_ms > elapsed_ms {
+                    return Err(INVALID);
+                }
+                Ok(Event::Measured(Measured { audio_ms: number("audio_ms")?, elapsed_ms, first_part_ms, gpu: flag("gpu").ok_or(INVALID)? }))
             }
             "checked" if protocol_ok() => Ok(Event::Checked { version: name(header.get("version")).ok_or(INVALID)?, gpu: flag("gpu").ok_or(INVALID)? }),
             _ => Err(INVALID),
@@ -506,6 +517,86 @@ mod tests {
         let mut bytes = Vec::new();
         event.write(&mut bytes).unwrap();
         assert_eq!(Event::read(&mut bytes.as_slice()).unwrap(), event);
+    }
+
+    #[test]
+    fn invalid_requests_and_events_write_no_bytes() {
+        let limit = 1 << 53;
+        let speak = Speak { id: 1, style: 0, text: "a".into(), scales: Scales::default() };
+        let mut bytes = Vec::new();
+        for request in [
+            Request::Cancel { through: limit },
+            Request::Speak(Speak { id: limit, ..speak.clone() }),
+            Request::Speak(Speak { text: " ".into(), ..speak.clone() }),
+            Request::Speak(Speak { scales: Scales { speed: 3.0, ..Scales::default() }, ..speak }),
+        ] {
+            assert_eq!(request.write(&mut bytes).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            assert!(bytes.is_empty());
+        }
+        let ready = Ready { version: "1".into(), gpu: false, threads: 1, synthesis: Synthesis::Parts, voices: Vec::new() };
+        let bad_voice = Voice { speaker_uuid: "x".into(), name: "A".into(), styles: Vec::new() };
+        for event in [
+            Event::Ready(Ready { threads: 0, ..ready.clone() }),
+            Event::Ready(Ready { voices: vec![bad_voice], ..ready }),
+            Event::Checked { version: String::new(), gpu: false },
+            Event::Measured(Measured { audio_ms: 1 << 40, elapsed_ms: 1, first_part_ms: 1, gpu: false }),
+            Event::Failed { code: "unknown" },
+            Event::Error { id: 1, code: codes::GPU_UNAVAILABLE },
+            Event::Error { id: limit, code: codes::TEXT_INVALID },
+            Event::Audio { id: limit, pcm: vec![1, 0] },
+            Event::End { id: limit, cancelled: false },
+        ] {
+            assert_eq!(event.write(&mut bytes).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            assert!(bytes.is_empty());
+        }
+        round_trip_request(Request::Cancel { through: limit - 1 });
+        round_trip_event(Event::End { id: limit - 1, cancelled: false });
+    }
+
+    #[test]
+    fn first_part_must_finish_within_the_total_time_in_both_directions() {
+        let measurement = |first_part_ms| Event::Measured(Measured { audio_ms: 100, elapsed_ms: 0, first_part_ms, gpu: false });
+        round_trip_event(measurement(0));
+        let invalid = measurement(1);
+        let mut bytes = Vec::new();
+        assert_eq!(invalid.write(&mut bytes).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(bytes.is_empty());
+        write_packet(&mut bytes, &invalid.header(), &[]).unwrap();
+        assert_eq!(Event::read(&mut bytes.as_slice()), Err(INVALID));
+    }
+
+    #[test]
+    fn an_unused_overflowing_number_invalidates_the_entire_packet() {
+        for (number, valid) in [("1e308", true), ("1e999", false)] {
+            let header = format!(r#"{{"type":"quit","pcm_bytes":0,"unused":{{"n":{number}}}}}"#);
+            let mut bytes = MAGIC.to_vec();
+            bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(header.as_bytes());
+            assert_eq!(Request::read(&mut bytes.as_slice()), if valid { Ok(Request::Quit) } else { Err(INVALID) });
+        }
+    }
+
+    #[test]
+    fn only_known_speed_steps_may_round_to_the_adjacent_float() {
+        // Without serde_json/float_roundtrip, these 11 hundredth steps can shift by
+        // one ULP. Exact equality still applies to every other field and step. Decimal
+        // inputs near speed 0.5/2.0 and pitch 0.15 can also round across a boundary:
+        // the range check uses the decoded f64, with no tolerance beyond the endpoints.
+        for step in 0..=150 {
+            let speed = 0.5 + f64::from(step) / 100.0;
+            let mut expected = Speak { id: 7, style: 3, text: "a".into(), scales: Scales { speed, ..Scales::default() } };
+            let mut bytes = Vec::new();
+            Request::Speak(expected.clone()).write(&mut bytes).unwrap();
+            let Request::Speak(actual) = Request::read(&mut bytes.as_slice()).unwrap() else { panic!("expected speak") };
+            if actual.scales.speed != speed {
+                expected.scales.speed = match step {
+                    41 | 42 | 43 | 59 | 61 | 84 | 86 => speed.next_up(),
+                    64 | 66 | 89 | 91 => speed.next_down(),
+                    _ => speed,
+                };
+            }
+            assert_eq!(actual, expected, "step {step}");
+        }
     }
 
     #[test]
