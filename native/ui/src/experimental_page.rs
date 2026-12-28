@@ -495,8 +495,14 @@ mod tests {
 
     #[test]
     fn switches_match_the_core() {
+        // Experimental feature IDs reserved in the core schema without a CPUI switch (#3038, ADR-020 D5).
+        const UNWIRED_IN_UI: &[&str] = &["talk_ai_codex"];
         let ids: Vec<&str> = FEATURES.iter().map(|(id, ..)| *id).collect();
-        let core_ids = astarot_core::config::schema::EXPERIMENTAL_FEATURE_IDS;
+        let core_ids: Vec<&str> = astarot_core::config::schema::EXPERIMENTAL_FEATURE_IDS
+            .iter()
+            .copied()
+            .filter(|id| !UNWIRED_IN_UI.contains(id))
+            .collect();
         assert!(core_ids.contains(&"talk_ai_proxy"));
         assert_eq!(ids, core_ids);
         let parts: Vec<&str> = AVATAR_DEFAULT_NAMES.iter().map(|(part, _)| *part).collect();

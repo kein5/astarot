@@ -135,7 +135,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
 // LIVE_CLI_* (ADR-029) too: the Python backend had no live CLI control.
-const CORE_ONLY_KEYS: [&str; 69] = [
+const CORE_ONLY_KEYS: [&str; 70] = [
     "HOTKEYS_EXTRA",
     "CHATGPT_PLAN_HOST_ID",
     "CHATGPT_PLAN_CONSENT",
@@ -175,6 +175,7 @@ const CORE_ONLY_KEYS: [&str; 69] = [
     "TALK_AI_GEMINI_MODEL",
     "TALK_AI_CHATGPT_PLAN_CONSENT",
     "TALK_AI_CHATGPT_PLAN_MODEL",
+    "TALK_AI_CODEX_CONSENT",
     "TALK_AI_VOICE",
     "TALK_AI_INSTRUCTIONS",
     "TALK_AI_PROXY_NAMES",
@@ -223,6 +224,7 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
         assert_eq!(features.shift_remove("own_voice"), Some(Value::Bool(false)));
         features.shift_remove("external_cli_translation");
         assert_eq!(features.shift_remove("sound_events"), Some(Value::Bool(false)));
+        assert_eq!(features.shift_remove("talk_ai_codex"), Some(Value::Bool(false)));
     }
     if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {

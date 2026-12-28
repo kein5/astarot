@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (190)
+## Keys saved in config.json (191)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -44,7 +44,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `HOTKEYS_EXTRA` | `HotkeyBindings` | validated by `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | immediately |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | immediately | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `SavedPhrases` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false, "talk_ai_codex": false}` | immediately | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | validated by `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | immediately | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int (250 to 10_000) | `1000` | batched after 2 seconds |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int (256 to 2048) | `1024` | batched after 2 seconds |  |
@@ -53,6 +53,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_GEMINI_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | Gemini Live's model; empty until the user gives one. |
 | `TALK_AI_CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | batched after 2 seconds | Explicit user consent for using Sign in with ChatGPT (ChatGPT Plan) with Talk AI. |
 | `TALK_AI_CHATGPT_PLAN_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | Optional model override for ChatGPT Plan in Talk AI; empty uses the signed-in default. |
+| `TALK_AI_CODEX_CONSENT` | `bool` | bool | `false` | batched after 2 seconds | Explicit user consent for using a local Codex app-server session with Talk AI (ADR-043). |
 | `TALK_AI_VOICE` | `String` | str, custom validation | `""` | batched after 2 seconds | The answer's voice by the service's name for it; empty for the service's own. |
 | `TALK_AI_INSTRUCTIONS` | `String` | str, custom validation | `""` | batched after 2 seconds | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str, custom validation | `"ws://127.0.0.1:8000/v1/realtime"` | batched after 2 seconds |  |
@@ -285,7 +286,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（190件）
+## config.jsonに保存するキー（191件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -315,7 +316,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `HOTKEYS_EXTRA` | `HotkeyBindings` | 検証 `hotkeys` | `{"swap_translation_languages": null, "next_language_preset": null, "stop_recognition_translation_tts": null, "hold_mic_input": null}` | 即時 |  |
 | `QUICK_CHAT_HOTKEY_MIGRATED` | `bool` | bool | `false` | 即時 | CPUI has offered its default once, even if another action already had the keys. |
 | `SAVED_PHRASES` | `SavedPhrases` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 | `{slot: {"text": phrase}}` for the eight slots (#445). |
-| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
+| `EXPERIMENTAL_FEATURES` | `ExperimentalFeatures` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_conversation": false, "talk_ai_proxy": false, "avatar_parameters": false, "own_voice": false, "external_cli_translation": false, "sound_events": false, "talk_ai_codex": false}` | 即時 | `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`. |
 | `AVATAR_PARAMETERS` | `AvatarParameters` | 検証 `avatar_parameters` | `{"state": true, "controls": true, "proxy": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs", "proxy": "ASTAROT/Proxy"}}` | 即時 | The avatar link's parts and the avatar's parameter names (#382). |
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int（250〜10_000） | `1000` | 2秒後にまとめて |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int（256〜2048） | `1024` | 2秒後にまとめて |  |
@@ -324,6 +325,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_GEMINI_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Gemini Live's model; empty until the user gives one. |
 | `TALK_AI_CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | 2秒後にまとめて | Explicit user consent for using Sign in with ChatGPT (ChatGPT Plan) with Talk AI. |
 | `TALK_AI_CHATGPT_PLAN_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Optional model override for ChatGPT Plan in Talk AI; empty uses the signed-in default. |
+| `TALK_AI_CODEX_CONSENT` | `bool` | bool | `false` | 2秒後にまとめて | Explicit user consent for using a local Codex app-server session with Talk AI (ADR-043). |
 | `TALK_AI_VOICE` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The answer's voice by the service's name for it; empty for the service's own. |
 | `TALK_AI_INSTRUCTIONS` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |  |
