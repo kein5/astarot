@@ -81,6 +81,7 @@ pub enum SettingId {
     TextFind,
     TextReplace,
     TextCaseSensitive,
+    TextUseRegex,
     TextMaskWords,
     TextMaxChars,
     TextTemplate,
@@ -143,6 +144,7 @@ impl SettingId {
             | Self::SpeakerAuto
             | Self::Translate
             | Self::TextCaseSensitive
+            | Self::TextUseRegex
             | Self::GateOpen => CardField::Switch,
             Self::RvcPitch
             | Self::RvcBlend
@@ -759,6 +761,7 @@ impl NodeSettings {
             (SettingId::TextFind, SettingValue::Text(text)) => NodeValue::TextFind(text),
             (SettingId::TextReplace, SettingValue::Text(text)) => NodeValue::TextReplace(text),
             (SettingId::TextCaseSensitive, SettingValue::Switch(flag)) => NodeValue::TextCaseSensitive(flag),
+            (SettingId::TextUseRegex, SettingValue::Switch(flag)) => NodeValue::TextUseRegex(flag),
             (SettingId::TextMaskWords, SettingValue::Text(words)) => NodeValue::TextMaskWords(words),
             (SettingId::TextMaxChars, SettingValue::Number(n)) => NodeValue::TextMaxChars(n.round().clamp(0.0, 2000.0) as u64),
             (SettingId::TextTemplate, SettingValue::Text(tpl)) => NodeValue::TextTemplate(tpl),
@@ -877,6 +880,7 @@ impl NodeSettings {
                 SettingId::TextFind,
                 SettingId::TextReplace,
                 SettingId::TextCaseSensitive,
+                SettingId::TextUseRegex,
                 SettingId::TextMaskWords,
                 SettingId::TextMaxChars,
             ],
@@ -1188,6 +1192,14 @@ impl NodeSettings {
                 let own = node.and_then(GraphNode::own_text_case_sensitive);
                 let flag = node.is_some_and(GraphNode::text_case_sensitive);
                 row(ng::settings::TEXT_CASE_SENSITIVE.to_string(), own.is_some(), SettingInput::Switch(flag))
+            }
+            SettingId::TextUseRegex => {
+                let own = node.and_then(GraphNode::own_text_use_regex);
+                let flag = node.is_some_and(GraphNode::text_use_regex);
+                NodeSetting {
+                    hint: Some(ng::settings::TEXT_USE_REGEX_HINT.to_string()),
+                    ..row(ng::settings::TEXT_USE_REGEX.to_string(), own.is_some(), SettingInput::Switch(flag))
+                }
             }
             SettingId::TextMaskWords => {
                 let own = node.and_then(GraphNode::own_text_mask_words);

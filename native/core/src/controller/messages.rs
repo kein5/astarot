@@ -23,6 +23,7 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 pub mod plan;
+pub(crate) mod regex_lite;
 pub(crate) mod utility;
 pub use utility::{
     AudioDelayLine, SCREEN_REGION_MAX_LONG_EDGE, apply_gain_db, crop_and_bound_bgr, mix_pcm_f32,

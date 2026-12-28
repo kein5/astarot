@@ -509,6 +509,12 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
                 .map_err(|_| invalid("caseSensitive must be true or false"))?;
             Ok(NodeValue::TextCaseSensitive(flag))
         }
+        "useRegex" => {
+            let flag = value
+                .parse::<bool>()
+                .map_err(|_| invalid("useRegex must be true or false"))?;
+            Ok(NodeValue::TextUseRegex(flag))
+        }
         "maskWords" => Ok(NodeValue::TextMaskWords(value.to_owned())),
         "maxChars" => {
             let n = value
@@ -638,6 +644,7 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::TextFind(text) => node.own_text_find() == Some(text.as_str()),
         NodeValue::TextReplace(text) => node.own_text_replace() == Some(text.as_str()),
         NodeValue::TextCaseSensitive(flag) => node.own_text_case_sensitive() == Some(*flag),
+        NodeValue::TextUseRegex(flag) => node.own_text_use_regex() == Some(*flag),
         NodeValue::TextMaskWords(words) => node.own_text_mask_words() == Some(words.as_str()),
         NodeValue::TextMaxChars(n) => {
             node.own_text_max_chars() == Some(*n) || node.own_split_max_chars() == Some(*n)
