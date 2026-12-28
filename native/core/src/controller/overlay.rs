@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 use astarot_vr_overlay::engine::{self, Event, Options, Overlay, Surface, WindowSettings};
-use astarot_vr_overlay::fonts::{FontLibrary, valid_family_name};
+use astarot_vr_overlay::fonts::FontLibrary;
 use astarot_vr_overlay::panes::{Pane, PaneEvent, PaneView, Picture};
 use astarot_vr_overlay::subtitle::{CaptionId, CaptionState, Direction, LargePicture, Reading, Renderer, Subtitle, Subtitles, Translation};
 use crate::config::{Setting, keys};
@@ -313,17 +313,14 @@ impl Core {
 
     /// `/set/data/overlay_font_family`: a family on this system, or "" for automatic. The
     /// subtitles drawn after use it.
-    fn set_overlay_font_family(&self, data: &Value) -> Reply {
+    fn set_overlay_font_family(&self, family: Option<crate::protocol::input::controls::OverlayFontFamily>) -> Reply {
         let current = || self.config().read_json(keys::OVERLAY_FONT_FAMILY);
-        let Some(family) = data.as_str().map(str::trim) else {
+        let Some(crate::protocol::input::controls::OverlayFontFamily(family)) = family else {
             return error(UiErrorCode::ValidationConfigValueInvalid, current());
         };
-        if !family.is_empty() && !valid_family_name(family) {
-            return error(UiErrorCode::ValidationConfigValueInvalid, current());
-        }
         if let Some(vr) = self.vr()
             && !family.is_empty()
-            && !vr.subtitles.renderer.library().has_family(family)
+            && !vr.subtitles.renderer.library().has_family(&family)
         {
             return error(UiErrorCode::OverlayFontNotFound, current());
         }
@@ -331,7 +328,7 @@ impl Core {
             return error(UiErrorCode::ValidationConfigValueInvalid, current());
         }
         if let Some(vr) = self.vr() {
-            vr.subtitles.renderer.set_font_family(Some(family));
+            vr.subtitles.renderer.set_font_family(Some(&family));
         }
         ok(current())
     }
@@ -438,17 +435,12 @@ impl Core {
     }
 
     /// `sendTextOverlay`: the settings' sample text on the logs that are on.
-    fn send_text_overlay(&self, data: &Value) -> Reply {
-        let Some(vr) = self.vr() else { return ok(data.clone()) };
-        let text = match data {
-            Value::String(text) => text.clone(),
-            Value::Null => String::new(),
-            other => other.to_string(),
-        };
+    fn send_text_overlay(&self, sample: crate::protocol::input::controls::OverlaySampleText) -> Reply {
+        let Some(vr) = self.vr() else { return ok(sample.echo) };
         let config = self.config();
         if config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Small);
-            if let Ok(picture) = vr.subtitles.renderer.small_sample(&text) {
+            if let Ok(picture) = vr.subtitles.renderer.small_sample(&sample.text) {
                 let current = || config.read(keys::OVERLAY_SMALL_LOG);
                 if current() && vr.engine.publication_current(Surface::Small, token) {
                     let _ = vr.engine.show_sample(Surface::Small, &picture, token, &current);
@@ -457,14 +449,14 @@ impl Core {
         }
         if config.read(keys::OVERLAY_LARGE_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Large);
-            if let Ok(picture) = vr.subtitles.renderer.large_sample(&text, &astarot_vr_overlay::subtitle::local_time()) {
+            if let Ok(picture) = vr.subtitles.renderer.large_sample(&sample.text, &astarot_vr_overlay::subtitle::local_time()) {
                 let current = || config.read(keys::OVERLAY_LARGE_LOG);
                 if current() && vr.engine.publication_current(Surface::Large, token) {
                     let _ = vr.engine.show_sample(Surface::Large, &picture, token, &current);
                 }
             }
         }
-        ok(data.clone())
+        ok(sample.echo)
     }
 
     fn publish_large(&self, vr: &VrOverlay, picture: &LargePicture, current: &dyn Fn() -> bool) -> bool {
@@ -712,7 +704,7 @@ impl Core {
 pub(crate) fn add(b: &mut Builder<'_>) {
     let core = b.core;
     Core::make_overlay(core);
-    b.with("/run/send_text_overlay", OPEN, |core, data| core.send_text_overlay(data));
+    b.command("/run/send_text_overlay", OPEN, |core, sample| core.send_text_overlay(sample));
     b.with("/set/enable/overlay_small_log", OPEN, |core, _| core.enable_in_vr(keys::OVERLAY_SMALL_LOG));
     b.with("/set/disable/overlay_small_log", OPEN, |core, _| core.disable_log(keys::OVERLAY_SMALL_LOG, Surface::Small));
     b.command("/set/data/overlay_small_log_settings", OPEN, |core, settings| {
@@ -726,7 +718,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/vr_launcher", OPEN, |core, _| core.enable_in_vr(keys::VR_LAUNCHER));
     b.with("/set/disable/vr_launcher", OPEN, |core, _| core.disable_launcher());
     b.get("/get/data/overlay_font_family", OPEN, keys::OVERLAY_FONT_FAMILY);
-    b.with("/set/data/overlay_font_family", OPEN, |core, data| core.set_overlay_font_family(data));
+    b.command("/set/data/overlay_font_family", OPEN, |core, family| core.set_overlay_font_family(family));
     b.with("/get/data/overlay_font_missing_languages", OPEN, |core, _| ok(core.overlay_font_missing_languages()));
 }
 

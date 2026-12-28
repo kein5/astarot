@@ -787,14 +787,19 @@ impl AudioDevices {
     }
 
     /// A host change alone must not select a different manual microphone.
-    fn set_mic_host(&self, data: &Value) -> Reply {
-        if data.is_array() || data.is_object() {
-            // Python looked the value up in a dict: an unhashable value raised.
-            return Reply::status(500, "Internal error");
-        }
+    fn set_mic_host(&self, host: crate::protocol::input::controls::MicHostInput) -> Reply {
+        use crate::protocol::input::controls::MicHostInput;
+        let host = match host {
+            MicHostInput::Name(host) => host,
+            MicHostInput::Unhashable => {
+                // Python looked the value up in a dict: an unhashable value raised.
+                return Reply::status(500, "Internal error");
+            }
+            MicHostInput::Invalid => return self.rollback(keys::SELECTED_MIC_HOST),
+        };
         let _guard = self.lock(Source::Mic);
         let snapshot = self.snapshot();
-        let Some(devices) = data.as_str().and_then(|host| snapshot.mics(host)) else {
+        let Some(devices) = snapshot.mics(&host) else {
             return self.rollback(keys::SELECTED_MIC_HOST);
         };
         let own = self.node_choice(Source::Mic).is_some();
@@ -805,7 +810,7 @@ impl AudioDevices {
         let chosen = if saved.auto {
             resolve_device(devices, "", Some(&saved.name)).or_else(|| devices.iter().find(|d| !d.is_no_device())).cloned()
         } else {
-            self.config.store_json(keys::SELECTED_MIC_HOST, data.clone());
+            self.config.store_json(keys::SELECTED_MIC_HOST, json!(host));
             let canonical = selection::stable_pipewire_id(Source::Mic, &saved.id);
             let lookup = canonical.as_deref().unwrap_or(saved.id.as_str());
             resolve_device(devices, lookup, Some(&saved.name)).cloned()
@@ -819,20 +824,35 @@ impl AudioDevices {
         ok(self.config.read_json(keys::SELECTED_MIC_HOST))
     }
 
-    /// `setSelected*Device` (a name, accepted when one row has it) and `setSelected*DeviceId`.
-    fn set_device(&self, source: Source, data: &Value, by_id: bool) -> Reply {
-        let key = if by_id { device_keys(source).id } else { device_keys(source).device };
+    /// `setSelected*Device` (a name, accepted when one row has it).
+    fn set_device_by_name(&self, source: Source, name: Option<crate::protocol::input::controls::DeviceNameInput>) -> Reply {
+        let key = device_keys(source).device;
         let _guard = self.lock(source);
         let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
-        let chosen = match (by_id, data.as_str()) {
-            (true, Some(id)) if !id.is_empty() => {
-                let canonical = selection::stable_pipewire_id(source, id);
-                let lookup = canonical.as_deref().unwrap_or(id);
-                resolve_device(&devices, lookup, None)
-            }
-            (false, Some(name)) => resolve_device(&devices, "", Some(name)).filter(|d| source != Source::Speaker || d.node_name.is_none()),
-            _ => None,
-        };
+        let chosen = name
+            .as_ref()
+            .and_then(|choice| resolve_device(&devices, "", Some(&choice.0)))
+            .filter(|d| source != Source::Speaker || d.node_name.is_none());
+        let Some(chosen) = chosen.cloned() else { return self.rollback(key) };
+        if self.node_choice(source).is_some() {
+            self.publish_common(source, Some(&chosen));
+            return ok(self.config.read_json(key));
+        }
+        self.advance(source);
+        self.reconcile_locked(source, None, false, Some(Some(chosen)), None);
+        ok(self.config.read_json(key))
+    }
+
+    /// `setSelected*DeviceId`.
+    fn set_device_by_id(&self, source: Source, id: Option<crate::protocol::input::controls::DeviceIdInput>) -> Reply {
+        let key = device_keys(source).id;
+        let _guard = self.lock(source);
+        let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
+        let chosen = id.as_ref().and_then(|choice| {
+            let canonical = selection::stable_pipewire_id(source, &choice.0);
+            let lookup = canonical.as_deref().unwrap_or(&choice.0);
+            resolve_device(&devices, lookup, None)
+        });
         let Some(chosen) = chosen.cloned() else { return self.rollback(key) };
         if self.node_choice(source).is_some() {
             self.publish_common(source, Some(&chosen));
@@ -1013,10 +1033,10 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.with(&format!("/set/enable/auto_{s}_select"), OPEN, move |core, _| core.audio_devices().set_auto(source, true));
         b.with(&format!("/set/disable/auto_{s}_select"), OPEN, move |core, _| core.audio_devices().set_auto(source, false));
         b.with(&format!("/get/data/selectable_{s}_device_options"), OPEN, move |core, _| ok(core.audio_devices().options(source)));
-        b.with(&format!("/set/data/selected_{s}_device"), OPEN, move |core, data| core.audio_devices().set_device(source, data, false));
-        b.with(&format!("/set/data/selected_{s}_device_id"), OPEN, move |core, data| core.audio_devices().set_device(source, data, true));
+        b.command(&format!("/set/data/selected_{s}_device"), OPEN, move |core, choice| core.audio_devices().set_device_by_name(source, choice));
+        b.command(&format!("/set/data/selected_{s}_device_id"), OPEN, move |core, choice| core.audio_devices().set_device_by_id(source, choice));
     }
-    b.with("/set/data/selected_mic_host", OPEN, |core, data| core.audio_devices().set_mic_host(data));
+    b.command("/set/data/selected_mic_host", OPEN, |core, host| core.audio_devices().set_mic_host(host));
     b.with("/get/data/virtual_mic_status", OPEN, |core, _| ok(core.audio_devices().virtual_mic_status()));
     b.command("/run/virtual_mic_test", OPEN, |core, request| core.audio_devices().virtual_mic_test(request));
 }

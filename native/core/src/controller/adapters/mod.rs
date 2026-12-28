@@ -398,9 +398,11 @@ fn stop_within(adapters: &Adapters, label: &'static str, stop: impl FnOnce() + S
     }
 }
 
-/// `int(value)` for a port already checked by `is_valid_port`.
-fn port_of(value: &Value) -> u16 {
-    value.as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0)
+impl Adapters {
+    /// Reads a port setting (`1..=65535`) as `u16`, returning `0` if out of range.
+    pub(super) fn configured_port(&self, key: crate::config::Setting<i64>) -> u16 {
+        u16::try_from(self.config.read(key)).unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
