@@ -259,4 +259,38 @@ mod tests {
         let produced: usize = (0..100).map(|_| up.process(&[0.0; 441]).len()).sum();
         assert!((produced as i64 - 48000).abs() < 40, "{produced}");
     }
+
+    #[test]
+    fn ratecv_interpolates_samples_and_passes_through_zero_rates() {
+        assert_eq!(ratecv(&[0, 100, 200, 300], 1, 2), vec![0, 50, 100, 150, 200, 250, 300]);
+        assert_eq!(ratecv(&[10, 20, 30, 40, 50, 60], 48_000, 16_000), vec![10, 40]);
+        assert_eq!(ratecv(&[42], 48_000, 16_000), vec![42]);
+        assert_eq!(ratecv(&[10, 20, 30], 0, 16_000), vec![10, 20, 30]);
+        assert_eq!(ratecv(&[10, 20, 30], 16_000, 0), vec![10, 20, 30]);
+        assert_eq!(to_mono(&[10, -20], 1), vec![10, -20]);
+        assert_eq!(to_mono(&[10, -20], 0), vec![10, -20]);
+    }
+
+    #[test]
+    fn resampler_identity_downsampling_delay_upsample_impulse_and_pcm_helpers() {
+        let mut identity = Resampler::new(24_000, 24_000);
+        assert_eq!(identity.process(&[0.25, -0.5, 0.75]), vec![0.25, -0.5, 0.75]);
+        assert_eq!(identity.pending(), 0);
+
+        let mut down = Resampler::new(48_000, 24_000);
+        assert!(down.process(&[0.0; 30]).is_empty());
+        assert_eq!(down.pending(), 30);
+
+        let mut up = Resampler::new(16_000, 48_000);
+        let mut sig = vec![0.0f32; 40];
+        sig[0] = 1.0;
+        let out = up.process(&sig);
+        assert!(!out.is_empty());
+        assert!((out[0] - 0.95).abs() < 0.05, "out[0]={}", out[0]);
+        assert!(up.pending() > 0 && up.pending() < sig.len());
+
+        let xs = vec![i16::MIN, -1, 0, 1, i16::MAX];
+        assert_eq!(samples(&bytes(&xs)), xs);
+        assert_eq!(to_i16(&to_f32(&xs)), xs);
+    }
 }

@@ -342,6 +342,13 @@ mod tests {
     #[test]
     fn a_picture_that_rounds_to_no_rows_is_refused_as_rapidocr_refuses_it() {
         assert!(matches!(resize_rounded(&BgrImage::filled(100, 10, 0), 1.0), Err(Error::Invalid(_))));
+        // Width rounding to zero is refused as well.
+        assert!(matches!(resize_rounded(&BgrImage::filled(10, 100, 0), 1.0), Err(Error::Invalid(_))));
+        // Scaled dimensions truncate before rounding to 32: 33 * 0.5 = 16.5 -> 16 -> 0 (error),
+        // and 95 * 0.5 = 47.5 -> 47 -> 32 (not 48 -> 64).
+        assert!(matches!(resize_rounded(&BgrImage::filled(33, 64, 0), 0.5), Err(Error::Invalid(_))));
+        let (resized, _, _) = resize_rounded(&BgrImage::filled(95, 64, 1), 0.5).unwrap();
+        assert_eq!((resized.width, resized.height), (32, 32));
     }
 
     #[test]
@@ -411,5 +418,9 @@ mod tests {
         assert_eq!((wide_unpadded.width, wide_unpadded.height, pad), (400, 40, 0));
         let (short_padded, pad) = vertical_padding(&no_ratio, BgrImage::filled(40, 20, 15));
         assert_eq!((short_padded.width, short_padded.height, pad), (40, 60, 20));
+
+        // Odd height difference truncates half-padding rather than rounding up: (60 - 29) / 2 = 15.
+        let (odd, pad) = vertical_padding(&config, BgrImage::filled(40, 29, 16));
+        assert_eq!((odd.width, odd.height, pad), (40, 59, 15));
     }
 }

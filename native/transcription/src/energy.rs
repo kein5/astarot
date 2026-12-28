@@ -226,4 +226,66 @@ mod tests {
         assert_eq!(heard.energies.len(), 100, "two channels: a buffer is 2048 samples");
         assert!(listener.threshold < 300.0 && listener.threshold > 150.0, "{}", listener.threshold);
     }
+
+    #[test]
+    fn reset_clears_pending_samples_frames_and_open_phrase() {
+        let mut listener = EnergyListener::new(10_240, 1, 100.0, false, 0.0);
+        listener.feed(&tone(5, 2000));
+        listener.feed(&[50; 17]);
+        listener.reset();
+        assert!(listener.feed(&tone(10, 0)).phrases.is_empty());
+
+        listener.feed(&tone(5, 2000));
+        listener.reset();
+        let heard = listener.feed(&[tone(4, 2000), tone(9, 0)].concat());
+        assert_eq!(heard.phrases.len(), 1);
+        assert_eq!(heard.phrases[0].len(), (4 + 5) * CHUNK);
+        assert_eq!(listener.feed(&vec![0; CHUNK - 1]).energies.len(), 0);
+    }
+
+    #[test]
+    fn pause_resets_on_resumed_speech_and_boundaries_are_strict() {
+        let mut listener = EnergyListener::new(2048, 1, 100.0, false, 0.0);
+        let at_threshold = listener.feed(&[tone(1, 100), tone(1, 500), tone(3, 0)].concat());
+        assert_eq!(at_threshold.energies, vec![100, 500, 0, 0, 0]);
+        assert!(at_threshold.phrases.is_empty());
+
+        let mut resumed = EnergyListener::new(4096, 1, 100.0, false, 0.0);
+        resumed.feed(&tone(3, 0));
+        let loud = resumed.feed(&tone(3, 500));
+        assert_eq!(loud.energies, vec![500, 500, 500]);
+        assert!(resumed.feed(&tone(3, 0)).phrases.is_empty());
+        assert!(resumed.feed(&tone(1, 500)).phrases.is_empty());
+        assert!(resumed.feed(&tone(4, 100)).phrases.is_empty());
+        let ended = resumed.feed(&tone(1, 100));
+        assert_eq!(ended.phrases.len(), 1);
+        assert_eq!(ended.phrases[0].len(), 10 * CHUNK);
+    }
+
+    #[test]
+    fn dropped_click_clears_frames_wait_timeout_resets_and_limit_hands_over() {
+        let mut listener = EnergyListener::new(2048, 1, 100.0, false, 1.0);
+        assert!(listener.feed(&[tone(1, 1000), tone(3, 0)].concat()).phrases.is_empty());
+        let after_click = listener.feed(&[tone(2, 1000), tone(3, 0)].concat());
+        assert_eq!(after_click.phrases.len(), 1);
+        assert_eq!(after_click.phrases[0].len(), 3 * CHUNK);
+
+        let mut limited = EnergyListener::new(2048, 1, 100.0, false, 1.0);
+        assert!(limited.feed(&tone(3, 1000)).phrases.is_empty());
+        let cut = limited.feed(&tone(1, 1000));
+        assert_eq!(cut.phrases.len(), 1);
+        assert_eq!(cut.energies, vec![1000]);
+        assert_eq!(limited.feed(&[tone(1, 1000), tone(3, 0)].concat()).phrases.len(), 1);
+
+        let mut at_wait_limit = EnergyListener::new(4096, 1, 100.0, false, 0.0);
+        at_wait_limit.feed(&tone(3, 0));
+        let no_clear = at_wait_limit.feed(&[tone(3, 1000), tone(5, 0)].concat());
+        assert_eq!(no_clear.phrases[0].len(), (1 + 3 + 2) * CHUNK);
+
+        let mut past_wait_limit = EnergyListener::new(4096, 1, 100.0, false, 0.0);
+        past_wait_limit.feed(&tone(5, 0));
+        past_wait_limit.feed(&tone(1, 0));
+        let reset_elapsed = past_wait_limit.feed(&[tone(3, 1000), tone(5, 0)].concat());
+        assert_eq!(reset_elapsed.phrases[0].len(), (1 + 3 + 2) * CHUNK);
+    }
 }

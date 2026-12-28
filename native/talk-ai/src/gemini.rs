@@ -403,4 +403,130 @@ mod tests {
         assert_eq!(rx.recv_timeout(wait).unwrap(), Update::Closed { reason: Closed::Stopped, playing: false });
         server.join().unwrap();
     }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum Obs {
+        Audio(u64),
+        Text(u64, String),
+        Generated(u64),
+        Complete(u64),
+        Discard,
+        Usage(u64),
+        GoAway,
+    }
+
+    fn observed() -> (Gemini, std::sync::Arc<std::sync::Mutex<Vec<Obs>>>) {
+        let mut g = Gemini::new(settings());
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let copy = std::sync::Arc::clone(&log);
+        g.observer = Some(Box::new(move |ev| {
+            let item = match ev {
+                Observation::Audio(t) => Obs::Audio(t),
+                Observation::Text(t, s) => Obs::Text(t, s.to_owned()),
+                Observation::Generated(t) => Obs::Generated(t),
+                Observation::Complete(t) => Obs::Complete(t),
+                Observation::Discard => Obs::Discard,
+                Observation::Usage(t, _) => Obs::Usage(t),
+                Observation::GoAway => Obs::GoAway,
+            };
+            copy.lock().unwrap().push(item);
+        }));
+        (g, log)
+    }
+
+    #[test]
+    fn cancel_for_another_turn_does_not_cancel_current_turn() {
+        let (mut g, log) = observed();
+        g.read(&audio(1)).unwrap();
+        log.lock().unwrap().clear();
+        g.write(ProviderCommand::CancelResponse { response_id: answer_id(7) });
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(g.read(TURN_COMPLETE), Ok(vec![done(0, Status::Completed)]));
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Complete(0)]);
+    }
+
+    #[test]
+    fn interrupted_clears_cancelled_flag_for_next_turn() {
+        let (mut g, log) = observed();
+        g.read(&audio(1)).unwrap();
+        g.write(ProviderCommand::CancelResponse { response_id: answer_id(0) });
+        log.lock().unwrap().clear();
+        g.read(INTERRUPTED).unwrap();
+        assert!(log.lock().unwrap().is_empty(), "already discarded on cancel");
+        g.read(TURN_COMPLETE).unwrap();
+        g.read(&audio(1)).unwrap();
+        assert_eq!(g.read(TURN_COMPLETE), Ok(vec![done(1, Status::Completed)]));
+    }
+
+    #[test]
+    fn empty_and_odd_length_pcm_are_dropped() {
+        let mut g = Gemini::new(settings());
+        let empty = r#"{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":""}}]}}}"#;
+        let odd = r#"{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQ=="}}]}}}"#;
+        assert_eq!(g.read(empty), Ok(Vec::new()));
+        assert_eq!(g.read(odd), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn observations_cover_server_messages_and_turn_completion_states() {
+        const TEXT: &str = r#"{"serverContent":{"outputTranscription":{"text":"hello"}}}"#;
+        const GEN: &str = r#"{"serverContent":{"generationComplete":true}}"#;
+        let (mut g, log) = observed();
+
+        g.read("not json").unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Discard]);
+        log.lock().unwrap().clear();
+
+        g.read(r#"{"usageMetadata":{"promptTokenCount":1},"error":{"code":500}}"#).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Usage(0), Obs::Discard]);
+        log.lock().unwrap().clear();
+
+        assert_eq!(g.read(r#"{"goAway":{}}"#), Err(Failure::ServerClosed));
+        assert_eq!(*log.lock().unwrap(), vec![Obs::GoAway]);
+        log.lock().unwrap().clear();
+
+        g.read(TEXT).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Text(0, "hello".into())]);
+        log.lock().unwrap().clear();
+
+        g.read(r#"{"serverContent":{"outputTranscription":{"text":null}}}"#).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Discard]);
+        log.lock().unwrap().clear();
+
+        g.read(GEN).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Generated(0)]);
+        log.lock().unwrap().clear();
+
+        g.read(r#"{"serverContent":{"turnComplete":true,"turnCompleteReason":"NORMAL"}}"#).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Complete(0)]);
+        log.lock().unwrap().clear();
+
+        g.read(r#"{"serverContent":{"turnComplete":true,"turnCompleteReason":"TURN_COMPLETE"}}"#).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Complete(1)]);
+        log.lock().unwrap().clear();
+
+        g.read(r#"{"serverContent":{"turnComplete":true,"interactionStatus":"IN_PROGRESS"}}"#).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Discard]);
+        log.lock().unwrap().clear();
+
+        g.read(r#"{"serverContent":{"turnComplete":true,"turnCompleteReason":"OTHER"}}"#).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Discard]);
+        log.lock().unwrap().clear();
+
+        // Cancelled turn ignores generationComplete and emits no extra observation on turnComplete.
+        g.write(ProviderCommand::CancelResponse { response_id: answer_id(4) });
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Discard]);
+        log.lock().unwrap().clear();
+        g.read(GEN).unwrap();
+        g.read(TURN_COMPLETE).unwrap();
+        assert!(log.lock().unwrap().is_empty());
+
+        // Cut pending ignores generationComplete and emits no extra observation on turnComplete.
+        g.read(INTERRUPTED).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Obs::Discard]);
+        log.lock().unwrap().clear();
+        g.read(GEN).unwrap();
+        g.read(TURN_COMPLETE).unwrap();
+        assert!(log.lock().unwrap().is_empty());
+    }
 }

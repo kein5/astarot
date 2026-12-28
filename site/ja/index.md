@@ -1,7 +1,7 @@
 ---
 pageType: home
 titleSuffix: VRChatの翻訳・字幕・読み上げ
-releaseNote: 正式版はASTAROT 0.10.0です。
+releaseNote: 正式版はASTAROT 0.11.0です。
 installLink: インストール方法
 description: VRChat向けの翻訳・音声認識・読み上げ・声の変換・チャット読み取りアプリASTAROTの使い方
 hero:

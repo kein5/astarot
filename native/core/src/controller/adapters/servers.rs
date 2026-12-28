@@ -95,7 +95,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/websocket_host", WAIT, |core, data| with(core, |a| a.set_websocket_host(data)));
     b.with("/set/data/websocket_port", WAIT, |core, data| with(core, |a| a.set_websocket_port(data)));
     b.with("/run/regenerate_websocket_auth_token", WAIT, |core, _| with(core, |a| a.regenerate_token()));
-    b.with("/set/data/websocket_tls", WAIT, |core, data| with(core, |a| a.set_websocket_tls(data)));
+    b.command("/set/data/websocket_tls", WAIT, |core, files| with(core, |a| a.set_websocket_tls(files)));
     b.with("/set/enable/websocket_server", WAIT, |core, _| with(core, |a| a.enable_websocket_server()));
     b.with("/set/disable/websocket_server", WAIT, |core, _| with(core, |a| a.disable_websocket_server()));
     b.with("/set/enable/obs_browser_source", WAIT, |core, _| with(core, |a| a.enable_obs()));
@@ -463,18 +463,12 @@ impl Adapters {
     /// `setWebSocketTls`: `{"cert_file", "key_file"}`, saved only when the pair loads. Both empty
     /// clears them, except while the host is beyond this PC. Servers already listening there
     /// restart with the new pair first and go back to the old one on failure.
-    fn set_websocket_tls(&self, data: &Value) -> Reply {
+    fn set_websocket_tls(&self, files: Option<crate::protocol::input::connections::WebSocketTlsFiles>) -> Reply {
         let current = self.tls_files_value();
-        let pair = data.as_object().filter(|object| {
-            object.len() == 2 && ["cert_file", "key_file"].iter().all(|name| object.get(*name).is_some_and(Value::is_string))
-        });
-        let Some(pair) = pair else {
+        let Some(files) = files else {
             return error(UiErrorCode::WebsocketTlsInvalid, current);
         };
-        let files = (
-            pair["cert_file"].as_str().unwrap_or_default().trim().to_string(),
-            pair["key_file"].as_str().unwrap_or_default().trim().to_string(),
-        );
+        let files = (files.cert_file, files.key_file);
         let host = self.host();
         if files.0.is_empty() && files.1.is_empty() {
             if tls::requires_tls(&host) {

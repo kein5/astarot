@@ -401,7 +401,7 @@ impl HotkeysPage {
 
     pub(crate) fn keymap_changed(&mut self, config: &Config, binding: HotkeyBinding, conflicted: bool) {
         let action = binding.id.0;
-        let Some(names) = saved_keys(&config.hotkeys().hotkeys, &action) else { return };
+        let Some(names) = config.hotkeys().hotkeys.keys(&action).map(<[String]>::to_vec) else { return };
         // The user may have edited the shortcut while the event was in the inbox.
         if !Chord::from_keys(&names).is_ok_and(|chord| chord.accelerator() == binding.accelerator) {
             return;

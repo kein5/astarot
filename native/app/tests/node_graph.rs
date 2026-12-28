@@ -3218,7 +3218,7 @@ fn stop_all_hotkey_is_unassigned_and_stops_without_restarting_the_workflow() {
     use astarot_platform::{AppCommand, HotkeyId};
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
-    assert_eq!(core.config().hotkeys().hotkeys.get("stop_all"), Some(&serde_json::Value::Null));
+    assert_eq!(core.config().hotkeys().hotkeys.get("stop_all"), Some(&astarot_core::config::HotkeyEntry::Unbound));
     let saved = core.save_project(core.default_project().duplicate("Local".into())).unwrap();
     assert!(core.activate_workflow(saved.clone(), core.revoke_delivery()));
     let mut app = run.build_app();

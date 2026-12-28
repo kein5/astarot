@@ -88,6 +88,17 @@ mod tests {
     }
 
     #[test]
+    fn padded_unregister_argument_does_not_select_uninstall() {
+        assert_eq!(Launch::from_args([" --steamvr-unregister"]), Launch::App);
+        assert_eq!(Launch::from_args(["--steamvr-unregister "]), Launch::App);
+    }
+
+    #[test]
+    fn empty_first_argument_does_not_skip_to_unregister() {
+        assert_eq!(Launch::from_args(["", STEAMVR_UNREGISTER]), Launch::App);
+    }
+
+    #[test]
     fn the_argument_is_the_one_the_installer_passes() {
         // distribution/nsis/template.nsi runs `"<binary>" --steamvr-unregister`.
         // Read when the test runs, not built into it: the crate itself needs no file of the

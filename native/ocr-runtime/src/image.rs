@@ -120,7 +120,9 @@ mod tests {
     fn a_buffer_of_another_size_is_not_a_picture() {
         assert!(matches!(BgrImage::new(2, 2, vec![0; 11]), Err(Error::Invalid(_))));
         assert!(matches!(BgrImage::new(2, 2, vec![0; 13]), Err(Error::Invalid(_))));
+        assert!(matches!(BgrImage::new(2, 2, vec![0; 15]), Err(Error::Invalid(_))));
         assert_eq!(BgrImage::new(2, 2, vec![7; 12]).unwrap(), BgrImage::filled(2, 2, 7));
+        assert_eq!(BgrImage::new(0, 2, Vec::new()).unwrap().height, 2);
     }
 
     #[test]

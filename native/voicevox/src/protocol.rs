@@ -556,4 +556,530 @@ mod tests {
         assert_eq!((Device::Gpu.threads(), Device::Cpu.threads()), (4, 8));
         assert_eq!(Measured { audio_ms: 3300, elapsed_ms: 2000, first_part_ms: 50, gpu: true }.speed(), 1.65);
     }
+
+    fn raw_packet(header_bytes: &[u8], pcm: &[u8]) -> Vec<u8> {
+        let mut packet = Vec::with_capacity(8 + header_bytes.len() + pcm.len());
+        packet.extend_from_slice(MAGIC);
+        packet.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
+        packet.extend_from_slice(header_bytes);
+        packet.extend_from_slice(pcm);
+        packet
+    }
+
+    fn ready_header() -> Value {
+        Event::Ready(Ready {
+            version: "0.17.1".into(),
+            gpu: false,
+            threads: 8,
+            synthesis: Synthesis::Parts,
+            voices: vec![Voice { speaker_uuid: "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9".into(), name: "ずんだもん".into(), styles: vec![Style { id: 3, name: "ノーマル".into() }] }],
+        })
+        .header()
+    }
+
+    fn parse_event_json(header: Value, pcm: Vec<u8>) -> Result<Event, ProtocolError> {
+        let map = header.as_object().unwrap().clone();
+        Event::parse(&map, pcm)
+    }
+
+    fn parse_request_json(header: Value, pcm: &[u8]) -> Result<Request, ProtocolError> {
+        let map = header.as_object().unwrap().clone();
+        Request::parse(&map, pcm)
+    }
+
+    #[test]
+    fn scales_validate_all_endpoints_and_map_all_changed_fields() {
+        let min_scales = Scales { speed: 0.5, volume: 0.0, pitch: -0.15, intonation: 0.0 };
+        let max_scales = Scales { speed: 2.0, volume: 2.0, pitch: 0.15, intonation: 2.0 };
+        assert!(min_scales.valid());
+        assert!(max_scales.valid());
+        for bad in [
+            Scales { speed: 0.499, ..Scales::default() },
+            Scales { speed: 2.001, ..Scales::default() },
+            Scales { volume: -0.001, ..Scales::default() },
+            Scales { volume: 2.001, ..Scales::default() },
+            Scales { pitch: -0.151, ..Scales::default() },
+            Scales { pitch: 0.151, ..Scales::default() },
+            Scales { intonation: -0.001, ..Scales::default() },
+            Scales { intonation: 2.001, ..Scales::default() },
+            Scales { speed: f64::INFINITY, ..Scales::default() },
+            Scales { intonation: f64::NEG_INFINITY, ..Scales::default() },
+        ] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
+        assert_eq!(Scales { speed: 1.25, ..Scales::default() }.changed(), vec![("speedScale", 1.25)]);
+        assert_eq!(Scales { volume: 0.5, ..Scales::default() }.changed(), vec![("volumeScale", 0.5)]);
+        assert_eq!(Scales { speed: 1.25, volume: 0.5, pitch: -0.1, intonation: 1.5 }.changed(), vec![("speedScale", 1.25), ("volumeScale", 0.5), ("pitchScale", -0.1), ("intonationScale", 1.5)]);
+    }
+
+    #[test]
+    fn speak_request_checks_text_boundaries_scales_ids_and_envelope() {
+        let max_id = (1u64 << 53) - 1;
+        let big_id = (1u64 << 32) + 7;
+        let padded_4000 = format!(" {} ", "あ".repeat(MAX_TEXT_CHARS - 2));
+        assert_eq!(padded_4000.chars().count(), MAX_TEXT_CHARS);
+
+        let valid = Request::Speak(Speak { id: big_id, style: u32::MAX, text: padded_4000.clone(), scales: Scales { speed: 0.75, volume: 0.5, pitch: 0.1, intonation: 1.5 } });
+        assert_eq!(parse_request_json(valid.header(), &[]).unwrap(), valid);
+
+        let zero_req = Request::Speak(Speak { id: 0, style: 0, text: " あ ".into(), scales: Scales::default() });
+        assert_eq!(parse_request_json(zero_req.header(), &[]).unwrap(), zero_req);
+
+        let max_id_req = Request::Speak(Speak { id: max_id, style: 1, text: "あ".repeat(MAX_TEXT_CHARS), scales: Scales::default() });
+        assert_eq!(parse_request_json(max_id_req.header(), &[]).unwrap(), max_id_req);
+
+        // Non-empty PCM is refused even when every field of speak is valid.
+        assert_eq!(parse_request_json(valid.header(), &[1, 0]), Err(INVALID));
+
+        let mut cases: Vec<(&str, Value)> = Vec::new();
+        let base = zero_req.header();
+        let with = |mutate: &dyn Fn(&mut Value)| {
+            let mut h = base.clone();
+            mutate(&mut h);
+            h
+        };
+        cases.push(("4001 with spaces", with(&|h| h["text"] = json!(format!(" {} ", "あ".repeat(MAX_TEXT_CHARS - 1))))));
+        cases.push(("non-ascii space", with(&|h| h["text"] = json!("\u{3000}"))));
+        cases.push(("interior nul", with(&|h| h["text"] = json!("a\0b"))));
+        cases.push(("capitalized type", with(&|h| h["type"] = json!("Speak"))));
+        cases.push(("id at 2^53", with(&|h| h["id"] = json!(1u64 << 53))));
+        cases.push((
+            "id missing with through",
+            with(&|h| {
+                h.as_object_mut().unwrap().remove("id");
+                h["through"] = json!(1);
+            }),
+        ));
+        cases.push(("style overflow", with(&|h| h["style"] = json!(u64::from(u32::MAX) + 1))));
+        cases.push(("style string", with(&|h| h["style"] = json!("3"))));
+        cases.push((
+            "style missing",
+            with(&|h| {
+                h.as_object_mut().unwrap().remove("style");
+            }),
+        ));
+        cases.push(("volume out of range", with(&|h| h["volume"] = json!(2.5))));
+        cases.push(("pitch out of range", with(&|h| h["pitch"] = json!(-0.16))));
+        cases.push(("intonation out of range", with(&|h| h["intonation"] = json!(-0.5))));
+        for (label, header) in cases {
+            assert_eq!(parse_request_json(header, &[]), Err(INVALID), "{label}");
+        }
+    }
+
+    #[test]
+    fn control_requests_check_bounds_key_selection_and_envelope() {
+        let max_id = (1u64 << 53) - 1;
+        assert_eq!(parse_request_json(json!({"type": "cancel", "through": 0}), &[]).unwrap(), Request::Cancel { through: 0 });
+        assert_eq!(parse_request_json(json!({"type": "cancel", "through": max_id}), &[]).unwrap(), Request::Cancel { through: max_id });
+        assert_eq!(parse_request_json(json!({"type": "cancel", "id": 5, "through": 9}), &[]).unwrap(), Request::Cancel { through: 9 });
+        assert_eq!(parse_request_json(json!({"type": "quit", "through": 9}), &[]).unwrap(), Request::Quit);
+
+        for (label, header, pcm) in [
+            ("cancel at 2^53", json!({"type": "cancel", "through": 1u64 << 53}), &[][..]),
+            ("cancel missing through", json!({"type": "cancel", "id": 5}), &[][..]),
+            ("cancel string through", json!({"type": "cancel", "through": "1"}), &[][..]),
+            ("cancel with pcm", json!({"type": "cancel", "through": 1}), &[1, 0][..]),
+            ("quit uppercase", json!({"type": "QUIT"}), &[][..]),
+            ("quit with pcm", json!({"type": "quit"}), &[1, 0][..]),
+        ] {
+            assert_eq!(parse_request_json(header, pcm), Err(INVALID), "{label}");
+        }
+    }
+
+    #[test]
+    fn ready_event_checks_names_uuids_threads_synthesis_and_lists() {
+        let upper_uuid = "388F246B-8C41-4AC1-8E2D-5D79F3FF56D9";
+        let max_name = "あ".repeat(128);
+        let padded_name = " ずんだもん ";
+
+        // Boundary valid Ready: threads=1 and 64, synthesis=whole, empty lists, duplicate ids/uuids, uppercase UUID, 128-char name, padded name.
+        let mut h = ready_header();
+        h["threads"] = json!(1);
+        h["synthesis"] = json!("whole");
+        h["version"] = json!(max_name);
+        h["voices"] = json!([
+            {"speaker_uuid": upper_uuid, "name": padded_name, "styles": [{"id": 0, "name": max_name}, {"id": u32::MAX, "name": "a"}, {"id": u32::MAX, "name": "b"}]},
+            {"speaker_uuid": upper_uuid, "name": "二番目", "styles": []}
+        ]);
+        let Event::Ready(parsed) = parse_event_json(h, Vec::new()).unwrap() else { panic!("expected Ready") };
+        assert_eq!(parsed.threads, 1);
+        assert_eq!(parsed.synthesis, Synthesis::Whole);
+        assert_eq!(parsed.version, max_name);
+        assert_eq!(parsed.voices.len(), 2);
+        assert_eq!(parsed.voices[0].speaker_uuid, upper_uuid);
+        assert_eq!(parsed.voices[0].name, padded_name);
+        assert_eq!(parsed.voices[0].styles.len(), 3);
+        assert_eq!(parsed.voices[0].styles[0].id, 0);
+        assert_eq!(parsed.voices[0].styles[1].id, u32::MAX);
+        assert_eq!(parsed.voices[0].styles[2].id, u32::MAX);
+        assert!(parsed.voices[1].styles.is_empty());
+
+        let mut h64 = ready_header();
+        h64["threads"] = json!(64);
+        h64["voices"] = json!([]);
+        let Event::Ready(parsed64) = parse_event_json(h64, Vec::new()).unwrap() else { panic!("expected Ready") };
+        assert_eq!(parsed64.threads, 64);
+        assert!(parsed64.voices.is_empty());
+
+        let mut invalid_cases: Vec<(&str, Value)> = Vec::new();
+        let base = ready_header();
+        let with = |mutate: &dyn Fn(&mut Value)| {
+            let mut h = base.clone();
+            mutate(&mut h);
+            h
+        };
+        invalid_cases.push(("threads 65", with(&|h| h["threads"] = json!(65))));
+        invalid_cases.push(("threads u16 wrap", with(&|h| h["threads"] = json!(65537))));
+        invalid_cases.push(("synthesis uppercase", with(&|h| h["synthesis"] = json!("WHOLE"))));
+        invalid_cases.push(("protocol 2", with(&|h| h["protocol"] = json!(2))));
+        invalid_cases.push(("rate 48000", with(&|h| h["rate"] = json!(48000))));
+        invalid_cases.push(("empty version", with(&|h| h["version"] = json!(""))));
+        invalid_cases.push(("129-char version", with(&|h| h["version"] = json!("a".repeat(129)))));
+        invalid_cases.push(("version with nul", with(&|h| h["version"] = json!("0\u{0000}1"))));
+        invalid_cases.push(("version with del", with(&|h| h["version"] = json!("0\x7f1"))));
+        invalid_cases.push(("version with C1 control", with(&|h| h["version"] = json!("0\u{0085}1"))));
+        invalid_cases.push(("empty uuid", with(&|h| h["voices"][0]["speaker_uuid"] = json!(""))));
+        invalid_cases.push(("65-byte uuid", with(&|h| h["voices"][0]["speaker_uuid"] = json!("a".repeat(65)))));
+        invalid_cases.push(("uuid bad tail char", with(&|h| h["voices"][0]["speaker_uuid"] = json!("388f246b-8c41-4ac1-8e2d-5d79f3ff56dg"))));
+        invalid_cases.push(("uuid underscore", with(&|h| h["voices"][0]["speaker_uuid"] = json!("388f246b-8c41-4ac1-8e2d-5d79f3ff56d_"))));
+        invalid_cases.push(("uuid bad upper G", with(&|h| h["voices"][0]["speaker_uuid"] = json!("388f246b-8c41-4ac1-8e2d-5d79f3ff56dG"))));
+        invalid_cases.push((
+            "second style missing id",
+            with(&|h| {
+                h["voices"][0]["styles"] = json!([{"id": 1, "name": "ok"}, {"name": "bad"}]);
+            }),
+        ));
+        invalid_cases.push((
+            "second style id overflow",
+            with(&|h| {
+                h["voices"][0]["styles"] = json!([{"id": 1, "name": "ok"}, {"id": u64::from(u32::MAX) + 1, "name": "bad"}]);
+            }),
+        ));
+        invalid_cases.push((
+            "second style empty name",
+            with(&|h| {
+                h["voices"][0]["styles"] = json!([{"id": 1, "name": "ok"}, {"id": 2, "name": ""}]);
+            }),
+        ));
+        invalid_cases.push((
+            "second voice missing styles",
+            with(&|h| {
+                h["voices"] = json!([
+                    {"speaker_uuid": upper_uuid, "name": "ok", "styles": [{"id": 1, "name": "a"}]},
+                    {"speaker_uuid": upper_uuid, "name": "bad"}
+                ]);
+            }),
+        ));
+        for (label, header) in invalid_cases {
+            assert_eq!(parse_event_json(header, Vec::new()), Err(INVALID), "{label}");
+        }
+    }
+
+    #[test]
+    fn error_failed_audio_end_measured_and_checked_events_check_all_contracts() {
+        let max_id = (1u64 << 53) - 1;
+        let max_ms = (1u64 << 40) - 1;
+
+        // Full code matrix across Failed (START + REQUEST) and Error (REQUEST only).
+        for code in codes::START {
+            assert_eq!(parse_event_json(json!({"type": "failed", "protocol": 1, "code": code}), Vec::new()).unwrap(), Event::Failed { code });
+            assert_eq!(parse_event_json(json!({"type": "error", "id": 1, "code": code}), Vec::new()), Err(INVALID), "error rejects start code {code}");
+        }
+        for code in codes::REQUEST {
+            assert_eq!(parse_event_json(json!({"type": "failed", "protocol": 1, "code": code}), Vec::new()).unwrap(), Event::Failed { code });
+            assert_eq!(parse_event_json(json!({"type": "error", "id": 0, "code": code}), Vec::new()).unwrap(), Event::Error { id: 0, code });
+            assert_eq!(parse_event_json(json!({"type": "error", "id": max_id, "code": code}), Vec::new()).unwrap(), Event::Error { id: max_id, code });
+        }
+        for (label, header, pcm) in [
+            ("failed uppercase code", json!({"type": "failed", "protocol": 1, "code": "VOICEVOX_GPU_UNAVAILABLE"}), Vec::new()),
+            ("failed prefix code", json!({"type": "failed", "protocol": 1, "code": "voicevox_gpu_unavailable_extra"}), Vec::new()),
+            ("failed protocol 0", json!({"type": "failed", "protocol": 0, "code": codes::GPU_UNAVAILABLE}), Vec::new()),
+            ("failed protocol 2", json!({"type": "failed", "protocol": 2, "code": codes::GPU_UNAVAILABLE}), Vec::new()),
+            ("failed protocol str", json!({"type": "failed", "protocol": "1", "code": codes::GPU_UNAVAILABLE}), Vec::new()),
+            ("failed protocol missing", json!({"type": "failed", "code": codes::GPU_UNAVAILABLE}), Vec::new()),
+            ("failed with pcm", json!({"type": "failed", "protocol": 1, "code": codes::GPU_UNAVAILABLE}), vec![1, 0]),
+            ("error with pcm", json!({"type": "error", "id": 1, "code": codes::TEXT_INVALID}), vec![1, 0]),
+            ("error id 2^53", json!({"type": "error", "id": 1u64 << 53, "code": codes::TEXT_INVALID}), Vec::new()),
+        ] {
+            assert_eq!(parse_event_json(header, pcm), Err(INVALID), "{label}");
+        }
+
+        // End event boundaries and strict bool/type checks.
+        assert_eq!(parse_event_json(json!({"type": "end", "id": 0, "cancelled": false}), Vec::new()).unwrap(), Event::End { id: 0, cancelled: false });
+        assert_eq!(parse_event_json(json!({"type": "end", "id": max_id, "cancelled": true}), Vec::new()).unwrap(), Event::End { id: max_id, cancelled: true });
+        for (label, header) in [
+            ("end non-bool cancelled", json!({"type": "end", "id": 1, "cancelled": "false"})),
+            ("end missing cancelled", json!({"type": "end", "id": 1})),
+            ("end uppercase type", json!({"type": "END", "id": 1, "cancelled": false})),
+            ("end id 2^53", json!({"type": "end", "id": 1u64 << 53, "cancelled": false})),
+            ("end missing id with through", json!({"type": "end", "through": 1, "cancelled": false})),
+        ] {
+            assert_eq!(parse_event_json(header, Vec::new()), Err(INVALID), "{label}");
+        }
+
+        // Audio event boundaries and rate/type checks.
+        assert_eq!(parse_event_json(json!({"type": "audio", "id": 0, "rate": RATE}), Vec::new()).unwrap(), Event::Audio { id: 0, pcm: Vec::new() });
+        assert_eq!(parse_event_json(json!({"type": "audio", "id": max_id, "rate": RATE}), vec![1, 0]).unwrap(), Event::Audio { id: max_id, pcm: vec![1, 0] });
+        for (label, header) in [
+            ("audio rate 23999", json!({"type": "audio", "id": 1, "rate": 23999})),
+            ("audio rate 24001", json!({"type": "audio", "id": 1, "rate": 24001})),
+            ("audio rate missing", json!({"type": "audio", "id": 1})),
+            ("audio rate str", json!({"type": "audio", "id": 1, "rate": "24000"})),
+            ("audio uppercase type", json!({"type": "AUDIO", "id": 1, "rate": RATE})),
+            ("audio id 2^53", json!({"type": "audio", "id": 1u64 << 53, "rate": RATE})),
+        ] {
+            assert_eq!(parse_event_json(header, Vec::new()), Err(INVALID), "{label}");
+        }
+
+        // Measured event boundaries, gpu=false, protocol, and PCM refusal.
+        assert_eq!(
+            parse_event_json(json!({"type": "measured", "protocol": 1, "audio_ms": 0, "elapsed_ms": max_ms, "first_part_ms": 0, "gpu": false}), Vec::new()).unwrap(),
+            Event::Measured(Measured { audio_ms: 0, elapsed_ms: max_ms, first_part_ms: 0, gpu: false })
+        );
+        for (label, header, pcm) in [
+            ("measured audio_ms 2^40", json!({"type": "measured", "protocol": 1, "audio_ms": 1u64 << 40, "elapsed_ms": 1, "first_part_ms": 1, "gpu": false}), Vec::new()),
+            ("measured protocol 2", json!({"type": "measured", "protocol": 2, "audio_ms": 1, "elapsed_ms": 1, "first_part_ms": 1, "gpu": false}), Vec::new()),
+            ("measured with pcm", json!({"type": "measured", "protocol": 1, "audio_ms": 1, "elapsed_ms": 1, "first_part_ms": 1, "gpu": false}), vec![1, 0]),
+        ] {
+            assert_eq!(parse_event_json(header, pcm), Err(INVALID), "{label}");
+        }
+
+        // Checked event boundaries, gpu=false, protocol, and PCM refusal.
+        let v128 = "あ".repeat(128);
+        assert_eq!(parse_event_json(json!({"type": "checked", "protocol": 1, "version": v128, "gpu": false}), Vec::new()).unwrap(), Event::Checked { version: v128, gpu: false });
+        for (label, header, pcm) in [
+            ("checked version empty", json!({"type": "checked", "protocol": 1, "version": "", "gpu": false}), Vec::new()),
+            ("checked version 129", json!({"type": "checked", "protocol": 1, "version": "a".repeat(129), "gpu": false}), Vec::new()),
+            ("checked version C1", json!({"type": "checked", "protocol": 1, "version": "1\u{0085}", "gpu": false}), Vec::new()),
+            ("checked protocol 2", json!({"type": "checked", "protocol": 2, "version": "0.17.1", "gpu": false}), Vec::new()),
+            ("checked with pcm", json!({"type": "checked", "protocol": 1, "version": "0.17.1", "gpu": false}), vec![1, 0]),
+        ] {
+            assert_eq!(parse_event_json(header, pcm), Err(INVALID), "{label}");
+        }
+    }
+
+    #[test]
+    fn packet_framing_checks_prefix_size_limits_and_body_consumption() {
+        // Magic bytes: changing each byte (including the 4th) of an otherwise valid packet is refused.
+        for pos in 0..4 {
+            let mut bad_magic = raw_packet(br#"{"pcm_bytes":0}"#, &[]);
+            bad_magic[pos] ^= 1;
+            assert_eq!(read_packet(&mut bad_magic.as_slice()).unwrap_err(), INVALID, "magic byte {pos}");
+        }
+        // Header length 1, HEADER_LIMIT + 1, and high-byte non-zero fail before reading body (INVALID, not EOF).
+        for length in [1u32, (HEADER_LIMIT + 1) as u32, (1u32 << 24) | 2] {
+            let mut prefix = MAGIC.to_vec();
+            prefix.extend_from_slice(&length.to_le_bytes());
+            assert_eq!(read_packet(&mut prefix.as_slice()).unwrap_err(), INVALID, "length {length}");
+        }
+
+        // Exact HEADER_LIMIT (65536) succeeds in write_packet (with 32-bit LE length) and read_packet.
+        let base_len = serde_json::to_vec(&json!({"type": "quit", "pad": "", "pcm_bytes": 0})).unwrap().len();
+        let pad_exact = "a".repeat(HEADER_LIMIT - base_len);
+        let mut exact_header_bytes = Vec::new();
+        write_packet(&mut exact_header_bytes, &json!({"type": "quit", "pad": pad_exact}), &[]).unwrap();
+        assert_eq!(&exact_header_bytes[4..8], &(HEADER_LIMIT as u32).to_le_bytes());
+        let (parsed_header, parsed_pcm) = read_packet(&mut exact_header_bytes.as_slice()).unwrap();
+        assert_eq!(parsed_header["type"], json!("quit"));
+        assert!(parsed_pcm.is_empty());
+
+        // HEADER_LIMIT + 1 fails in write_packet.
+        let pad_over = "a".repeat(HEADER_LIMIT - base_len + 1);
+        assert_eq!(write_packet(&mut Vec::new(), &json!({"type": "quit", "pad": pad_over}), &[]).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+
+        // Exact MAX_PCM_BYTES succeeds in write_packet and read_packet; MAX_PCM_BYTES + 2 fails in both.
+        let max_pcm = vec![0u8; MAX_PCM_BYTES];
+        let mut max_pcm_bytes = Vec::new();
+        write_packet(&mut max_pcm_bytes, &json!({"type": "audio"}), &max_pcm).unwrap();
+        let (_, read_max_pcm) = read_packet(&mut max_pcm_bytes.as_slice()).unwrap();
+        assert_eq!(read_max_pcm.len(), MAX_PCM_BYTES);
+        assert_eq!(write_packet(&mut Vec::new(), &json!({"type": "audio"}), &vec![0u8; MAX_PCM_BYTES + 2]).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+
+        // Direct read_packet checks: odd pcm_bytes, missing pcm_bytes, string pcm_bytes, over-limit pcm_bytes, truncated PCM body.
+        for (label, header, pcm) in [
+            ("odd pcm_bytes", br#"{"pcm_bytes":3}"#.as_slice(), &[1u8, 2, 3][..]),
+            ("missing pcm_bytes", br#"{"type":"quit"}"#.as_slice(), &[][..]),
+            ("string pcm_bytes", br#"{"pcm_bytes":"2"}"#.as_slice(), &[1u8, 2][..]),
+            ("over MAX_PCM_BYTES", br#"{"pcm_bytes":96002}"#.as_slice(), &[][..]),
+        ] {
+            let raw = raw_packet(header, pcm);
+            let mut cursor = raw.as_slice();
+            assert_eq!(read_packet(&mut cursor).unwrap_err(), INVALID, "{label}");
+            assert_eq!(cursor.len(), pcm.len(), "{label}: invalid declaration must not consume trailing bytes");
+        }
+
+        let truncated_pcm = raw_packet(br#"{"pcm_bytes":4}"#, &[1, 2]);
+        let mut cursor = truncated_pcm.as_slice();
+        assert_eq!(read_packet(&mut cursor).unwrap_err(), EOF);
+        assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn read_packet_retries_interrupted_reads_and_stops_on_other_errors() {
+        enum Step {
+            Chunk(usize),
+            Interrupted,
+            BrokenPipe,
+        }
+        struct ScriptedReader {
+            data: Vec<u8>,
+            pos: usize,
+            steps: std::collections::VecDeque<Step>,
+            calls: usize,
+        }
+        impl Read for ScriptedReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.calls += 1;
+                match self.steps.pop_front() {
+                    Some(Step::Interrupted) => Err(io::Error::from(io::ErrorKind::Interrupted)),
+                    Some(Step::BrokenPipe) => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+                    Some(Step::Chunk(n)) => {
+                        let take = n.min(buf.len()).min(self.data.len() - self.pos);
+                        buf[..take].copy_from_slice(&self.data[self.pos..self.pos + take]);
+                        self.pos += take;
+                        Ok(take)
+                    }
+                    None => {
+                        let take = buf.len().min(self.data.len() - self.pos);
+                        buf[..take].copy_from_slice(&self.data[self.pos..self.pos + take]);
+                        self.pos += take;
+                        Ok(take)
+                    }
+                }
+            }
+        }
+
+        let mut encoded = Vec::new();
+        Event::Audio { id: 1, pcm: vec![1, 2, 3, 4] }.write(&mut encoded).unwrap();
+        let mut reader = ScriptedReader {
+            data: encoded,
+            pos: 0,
+            steps: std::collections::VecDeque::from([
+                Step::Interrupted, // at filled == 0 of prefix
+                Step::Chunk(3),
+                Step::Interrupted, // at filled > 0 of prefix
+                Step::Chunk(5),
+                Step::Chunk(2), // split header across multiple reads
+            ]),
+            calls: 0,
+        };
+        let (header, pcm) = read_packet(&mut reader).unwrap();
+        assert_eq!(header["id"], json!(1));
+        assert_eq!(pcm, vec![1, 2, 3, 4]);
+
+        // Non-Interrupted error returns EOF immediately without retrying.
+        let mut err_reader = ScriptedReader { data: vec![0; 16], pos: 0, steps: std::collections::VecDeque::from([Step::BrokenPipe, Step::Chunk(16)]), calls: 0 };
+        assert_eq!(read_packet(&mut err_reader).unwrap_err(), EOF);
+        assert_eq!(err_reader.calls, 1);
+    }
+
+    #[test]
+    fn write_packet_flushes_once_on_success_and_propagates_write_and_flush_errors() {
+        enum WriteStep {
+            Partial(usize),
+            Interrupted,
+            Err(io::ErrorKind),
+        }
+        struct ScriptedWriter {
+            steps: std::collections::VecDeque<WriteStep>,
+            flush_err: Option<io::ErrorKind>,
+            written: Vec<u8>,
+            flushes: usize,
+        }
+        impl Write for ScriptedWriter {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                match self.steps.pop_front() {
+                    Some(WriteStep::Interrupted) => Err(io::Error::from(io::ErrorKind::Interrupted)),
+                    Some(WriteStep::Err(kind)) => Err(io::Error::from(kind)),
+                    Some(WriteStep::Partial(n)) => {
+                        let take = n.min(buf.len());
+                        self.written.extend_from_slice(&buf[..take]);
+                        Ok(take)
+                    }
+                    None => {
+                        self.written.extend_from_slice(buf);
+                        Ok(buf.len())
+                    }
+                }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushes += 1;
+                if let Some(kind) = self.flush_err.take() {
+                    return Err(io::Error::from(kind));
+                }
+                Ok(())
+            }
+        }
+
+        // Partial writes + Interrupted succeed and flush exactly once.
+        let mut ok_writer =
+            ScriptedWriter { steps: std::collections::VecDeque::from([WriteStep::Interrupted, WriteStep::Partial(4), WriteStep::Partial(3)]), flush_err: None, written: Vec::new(), flushes: 0 };
+        write_packet(&mut ok_writer, &json!({"type": "quit"}), &[]).unwrap();
+        assert_eq!(ok_writer.flushes, 1);
+        assert_eq!(Request::read(&mut ok_writer.written.as_slice()).unwrap(), Request::Quit);
+
+        // Write failure propagates error and never calls flush.
+        let mut fail_write =
+            ScriptedWriter { steps: std::collections::VecDeque::from([WriteStep::Partial(4), WriteStep::Err(io::ErrorKind::BrokenPipe)]), flush_err: None, written: Vec::new(), flushes: 0 };
+        assert_eq!(write_packet(&mut fail_write, &json!({"type": "quit"}), &[]).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(fail_write.flushes, 0);
+
+        // Flush failure propagates error without retrying flush.
+        let mut fail_flush = ScriptedWriter { steps: std::collections::VecDeque::new(), flush_err: Some(io::ErrorKind::BrokenPipe), written: Vec::new(), flushes: 0 };
+        assert_eq!(write_packet(&mut fail_flush, &json!({"type": "quit"}), &[]).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(fail_flush.flushes, 1);
+    }
+
+    #[test]
+    fn headers_serialize_exact_keys_and_full_width_values() {
+        let wide = (1u64 << 32) + 5;
+        let uuid1 = "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9";
+        let uuid2 = "00000000-0000-0000-0000-000000000000";
+
+        assert_eq!(
+            Event::Measured(Measured { audio_ms: wide, elapsed_ms: 0, first_part_ms: wide + 1, gpu: false }).header(),
+            json!({"type": "measured", "protocol": PROTOCOL, "audio_ms": wide, "elapsed_ms": 0, "first_part_ms": wide + 1, "gpu": false})
+        );
+        assert_eq!(
+            Event::Measured(Measured { audio_ms: 1, elapsed_ms: wide + 2, first_part_ms: 1, gpu: true }).header(),
+            json!({"type": "measured", "protocol": PROTOCOL, "audio_ms": 1, "elapsed_ms": wide + 2, "first_part_ms": 1, "gpu": true})
+        );
+        assert_eq!(Event::Checked { version: " \"0.17\\1\" ".into(), gpu: false }.header(), json!({"type": "checked", "protocol": PROTOCOL, "version": " \"0.17\\1\" ", "gpu": false}));
+        assert_eq!(Event::Checked { version: "".into(), gpu: false }.header(), json!({"type": "checked", "protocol": PROTOCOL, "version": "", "gpu": false}));
+        assert_eq!(Request::Quit.header(), json!({"type": "quit"}));
+        assert_eq!(Request::Cancel { through: 0 }.header(), json!({"type": "cancel", "through": 0}));
+        assert_eq!(Request::Cancel { through: wide }.header(), json!({"type": "cancel", "through": wide}));
+        assert_eq!(Event::End { id: 0, cancelled: false }.header(), json!({"type": "end", "id": 0, "cancelled": false}));
+        assert_eq!(Event::End { id: wide, cancelled: true }.header(), json!({"type": "end", "id": wide, "cancelled": true}));
+        assert_eq!(Event::Error { id: 0, code: codes::STYLE_MISSING }.header(), json!({"type": "error", "id": 0, "code": codes::STYLE_MISSING}));
+        assert_eq!(Event::Error { id: wide, code: codes::SYNTHESIS_FAILED }.header(), json!({"type": "error", "id": wide, "code": codes::SYNTHESIS_FAILED}));
+        assert_eq!(Event::Failed { code: codes::MODEL_FAILED }.header(), json!({"type": "failed", "protocol": PROTOCOL, "code": codes::MODEL_FAILED}));
+        assert_eq!(Event::Failed { code: codes::TEXT_INVALID }.header(), json!({"type": "failed", "protocol": PROTOCOL, "code": codes::TEXT_INVALID}));
+        assert_eq!(Event::Audio { id: 0, pcm: vec![1, 0] }.header(), json!({"type": "audio", "id": 0, "rate": RATE}));
+        assert_eq!(Event::Audio { id: wide, pcm: Vec::new() }.header(), json!({"type": "audio", "id": wide, "rate": RATE}));
+        assert_eq!(
+            Event::Ready(Ready {
+                version: "0.17.1".into(),
+                gpu: true,
+                threads: 64,
+                synthesis: Synthesis::Whole,
+                voices: vec![
+                    Voice { speaker_uuid: uuid1.into(), name: "A".into(), styles: vec![Style { id: 0, name: "s0".into() }, Style { id: u32::MAX, name: "s1".into() }] },
+                    Voice { speaker_uuid: uuid2.into(), name: "B".into(), styles: vec![Style { id: 2, name: "s2".into() }] },
+                ],
+            })
+            .header(),
+            json!({
+                "type": "ready", "protocol": PROTOCOL, "version": "0.17.1", "gpu": true, "threads": 64, "synthesis": "whole", "rate": RATE,
+                "voices": [
+                    {"speaker_uuid": uuid1, "name": "A", "styles": [{"id": 0, "name": "s0"}, {"id": u32::MAX, "name": "s1"}]},
+                    {"speaker_uuid": uuid2, "name": "B", "styles": [{"id": 2, "name": "s2"}]}
+                ]
+            })
+        );
+        assert_eq!(
+            Request::Speak(Speak { id: wide, style: u32::MAX, text: "あ".into(), scales: Scales { speed: 1.25, volume: 0.5, pitch: -0.1, intonation: 1.5 } }).header(),
+            json!({"type": "speak", "id": wide, "style": u32::MAX, "text": "あ", "speed": 1.25, "volume": 0.5, "pitch": -0.1, "intonation": 1.5})
+        );
+    }
 }
