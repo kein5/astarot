@@ -4644,7 +4644,7 @@ impl SettingsApp {
         }
 
         if page.id() == PageId::TalkAi && !self.hidden_in_tray && !self.window_minimized() {
-            if let Some(open) = self.talk_ai.show(ui, theme, page, &self.config, self.core_link.as_deref(), self.platform.dialogs.as_ref()) {
+            if let Some(open) = self.talk_ai.show(ui, theme, page, &self.config, self.core_link.as_deref(), self.platform.dialogs.as_ref(), self.platform.urls.as_ref()) {
                 self.page_to_open = Some(open);
             }
         } else {

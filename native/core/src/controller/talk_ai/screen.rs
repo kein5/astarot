@@ -149,6 +149,11 @@ impl Screen {
 
 fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
     let session = core.talk_ai.lock().unwrap();
+    if let Some(state) = &session.state
+        && state.lock().unwrap().provider.id == super::chatgpt_plan::CHATGPT_PLAN.id
+    {
+        return invalid(UiErrorCode::TalkScreenSingleShotOnly.as_str());
+    }
     let (Some(state), Some(talk)) = (&session.state, &session.talk) else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
@@ -329,6 +334,67 @@ fn jpeg(frame: BgrImage, max_edge: usize) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
+/// Captures at most one screen image on explicit user action for ChatGPT Plan Talk AI.
+/// Never starts a background loop; the single JPEG is staged for the next turn only.
+fn capture_once(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
+    let (session_id, source, edge, factory) = {
+        let session = core.talk_ai.lock().unwrap();
+        let (Some(state), Some(_)) = (&session.state, &session.chatgpt_plan) else {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        };
+        let current = state.lock().unwrap();
+        if current.phase != "ready" || request.session_id != Some(current.id) {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        }
+        // Same privacy guard: never send a private screen when answers are shared aloud.
+        if !current.vision || current.answers.as_ref().is_some_and(|plan| plan.shared()) {
+            return Reply::conflict(UiErrorCode::TalkVisionUnavailable.as_str());
+        }
+        if !request.consent_screen || request.destination != current.destination.as_str() {
+            return invalid(UiErrorCode::TalkConsentRequired.as_str());
+        }
+        if !request.indicator_visible {
+            return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
+        }
+        let Some(source) = request.source else {
+            return invalid(UiErrorCode::TalkScreenSourceInvalid.as_str());
+        };
+        let settings = Settings::load(core);
+        (current.id, source, settings.edge, Arc::clone(&core.services().talk_ai.screen))
+    };
+
+    let stopped = AtomicBool::new(false);
+    let mut capture = match factory(source, &stopped) {
+        Ok(capture) => capture,
+        Err(code) => return Reply::conflict(code),
+    };
+    let frame = match capture.frame() {
+        Ok(Some(frame)) if !frame.is_empty() => frame,
+        Ok(_) => return Reply::conflict(UiErrorCode::TalkWindowUnavailable.as_str()),
+        Err(code) => return Reply::conflict(code),
+    };
+    drop(capture);
+
+    let bytes = match jpeg(frame, edge) {
+        Ok(bytes) => bytes,
+        Err(code) => return Reply::conflict(code),
+    };
+    let byte_len = bytes.len();
+
+    let session = core.talk_ai.lock().unwrap();
+    let (Some(state), Some(handle)) = (&session.state, &session.chatgpt_plan) else {
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+    };
+    let current = state.lock().unwrap();
+    if current.phase != "ready" || current.id != session_id {
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+    }
+    if !handle.stage_image(bytes) {
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+    }
+    ok(json!({ "captured": true, "source": source, "bytes": byte_len }))
+}
+
 pub(super) fn add(b: &mut Builder<'_>) {
     for (name, key) in [
         ("talk_ai_screen_interval_ms", keys::TALK_AI_SCREEN_INTERVAL_MS.as_json()),
@@ -344,6 +410,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
         ok(json!([WINDOW, VR, MONITOR]))
     });
     b.command("/set/enable/talk_ai_screen", OPEN, start);
+    b.command("/run/talk_ai_capture_screen_once", OPEN, capture_once);
     b.command("/set/disable/talk_ai_screen", OPEN, |core, session_id: crate::protocol::input::talk_ai::TalkSessionId| {
         let mut session = core.talk_ai.lock().unwrap();
         if session.state.as_ref().is_some_and(|state| {

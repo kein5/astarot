@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (188)
+## Keys saved in config.json (190)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -49,8 +49,10 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int (250 to 10_000) | `1000` | batched after 2 seconds |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int (256 to 2048) | `1024` | batched after 2 seconds |  |
 | `TALK_AI_SCREEN_DETAIL` | `String` | str, custom validation | `"auto"` | batched after 2 seconds | `auto`, `low` or `high`. |
-| `TALK_AI_PROVIDER` | `String` | str, custom validation | `"openai"` | batched after 2 seconds | `openai`, `vllm_omni` or `gemini` (#1504). |
+| `TALK_AI_PROVIDER` | `String` | str, custom validation | `"openai"` | batched after 2 seconds | `openai`, `vllm_omni`, `gemini` or `chatgpt_plan`. |
 | `TALK_AI_GEMINI_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | Gemini Live's model; empty until the user gives one. |
+| `TALK_AI_CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | batched after 2 seconds | Explicit user consent for using Sign in with ChatGPT (ChatGPT Plan) with Talk AI. |
+| `TALK_AI_CHATGPT_PLAN_MODEL` | `String` | str, custom validation | `""` | batched after 2 seconds | Optional model override for ChatGPT Plan in Talk AI; empty uses the signed-in default. |
 | `TALK_AI_VOICE` | `String` | str, custom validation | `""` | batched after 2 seconds | The answer's voice by the service's name for it; empty for the service's own. |
 | `TALK_AI_INSTRUCTIONS` | `String` | str, custom validation | `""` | batched after 2 seconds | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str, custom validation | `"ws://127.0.0.1:8000/v1/realtime"` | batched after 2 seconds |  |
@@ -283,7 +285,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（188件）
+## config.jsonに保存するキー（190件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -318,8 +320,10 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_SCREEN_INTERVAL_MS` | `i64` | int（250〜10_000） | `1000` | 2秒後にまとめて |  |
 | `TALK_AI_SCREEN_LONG_EDGE` | `i64` | int（256〜2048） | `1024` | 2秒後にまとめて |  |
 | `TALK_AI_SCREEN_DETAIL` | `String` | str、独自の検証 | `"auto"` | 2秒後にまとめて | `auto`, `low` or `high`. |
-| `TALK_AI_PROVIDER` | `String` | str、独自の検証 | `"openai"` | 2秒後にまとめて | `openai`, `vllm_omni` or `gemini` (#1504). |
+| `TALK_AI_PROVIDER` | `String` | str、独自の検証 | `"openai"` | 2秒後にまとめて | `openai`, `vllm_omni`, `gemini` or `chatgpt_plan`. |
 | `TALK_AI_GEMINI_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Gemini Live's model; empty until the user gives one. |
+| `TALK_AI_CHATGPT_PLAN_CONSENT` | `bool` | bool | `false` | 2秒後にまとめて | Explicit user consent for using Sign in with ChatGPT (ChatGPT Plan) with Talk AI. |
+| `TALK_AI_CHATGPT_PLAN_MODEL` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Optional model override for ChatGPT Plan in Talk AI; empty uses the signed-in default. |
 | `TALK_AI_VOICE` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | The answer's voice by the service's name for it; empty for the service's own. |
 | `TALK_AI_INSTRUCTIONS` | `String` | str、独自の検証 | `""` | 2秒後にまとめて | Short instructions for the AI; empty for none. |
 | `TALK_AI_LOCAL_URL` | `String` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |  |

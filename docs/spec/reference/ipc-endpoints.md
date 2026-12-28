@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (592: get 261, set 151, delete 16, enable 50, disable 53, run 61)
+## Requests (601: get 263, set 154, delete 16, enable 50, disable 53, run 65)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -402,12 +402,21 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/talk_ai_screen_detail` | set | accepted |  |
 | `/get/data/talk_ai_screen_sources` | get | accepted |  |
 | `/set/enable/talk_ai_screen` | enable | accepted |  |
+| `/run/talk_ai_capture_screen_once` | run | accepted |  |
 | `/set/disable/talk_ai_screen` | disable | accepted |  |
 | `/set/enable/talk_ai_audio` | enable | accepted |  |
 | `/set/data/talk_ai_interrupt` | set | accepted |  |
 | `/set/data/talk_ai_end_turn` | set | accepted |  |
 | `/set/enable/talk_ai` | enable | accepted |  |
 | `/set/disable/talk_ai` | disable | accepted |  |
+| `/get/data/talk_ai_chatgpt_plan_status` | get | accepted |  |
+| `/set/data/talk_ai_chatgpt_plan_consent` | set | waits |  |
+| `/get/data/talk_ai_chatgpt_plan_model` | get | accepted |  |
+| `/set/data/talk_ai_chatgpt_plan_model` | set | accepted |  |
+| `/run/talk_ai_chatgpt_plan_sign_in` | run | waits |  |
+| `/run/talk_ai_chatgpt_plan_sign_out` | run | waits |  |
+| `/run/talk_ai_chatgpt_plan_reset_limit` | run | waits |  |
+| `/set/data/talk_ai_turn` | set | accepted |  |
 | `/get/data/talk_ai_proxy_names` | get | accepted | masked in the log |
 | `/set/data/talk_ai_proxy_names` | set | accepted | masked in the log |
 | `/get/data/talk_ai_proxy_options` | get | accepted |  |
@@ -759,7 +768,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（592件: 取得 261、設定 151、削除 16、有効化 50、無効化 53、実行 61）
+## 要求（601件: 取得 263、設定 154、削除 16、有効化 50、無効化 53、実行 65）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1149,12 +1158,21 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/talk_ai_screen_detail` | 設定 | 可 |  |
 | `/get/data/talk_ai_screen_sources` | 取得 | 可 |  |
 | `/set/enable/talk_ai_screen` | 有効化 | 可 |  |
+| `/run/talk_ai_capture_screen_once` | 実行 | 可 |  |
 | `/set/disable/talk_ai_screen` | 無効化 | 可 |  |
 | `/set/enable/talk_ai_audio` | 有効化 | 可 |  |
 | `/set/data/talk_ai_interrupt` | 設定 | 可 |  |
 | `/set/data/talk_ai_end_turn` | 設定 | 可 |  |
 | `/set/enable/talk_ai` | 有効化 | 可 |  |
 | `/set/disable/talk_ai` | 無効化 | 可 |  |
+| `/get/data/talk_ai_chatgpt_plan_status` | 取得 | 可 |  |
+| `/set/data/talk_ai_chatgpt_plan_consent` | 設定 | 待つ |  |
+| `/get/data/talk_ai_chatgpt_plan_model` | 取得 | 可 |  |
+| `/set/data/talk_ai_chatgpt_plan_model` | 設定 | 可 |  |
+| `/run/talk_ai_chatgpt_plan_sign_in` | 実行 | 待つ |  |
+| `/run/talk_ai_chatgpt_plan_sign_out` | 実行 | 待つ |  |
+| `/run/talk_ai_chatgpt_plan_reset_limit` | 実行 | 待つ |  |
+| `/set/data/talk_ai_turn` | 設定 | 可 |  |
 | `/get/data/talk_ai_proxy_names` | 取得 | 可 | ログで伏せる |
 | `/set/data/talk_ai_proxy_names` | 設定 | 可 | ログで伏せる |
 | `/get/data/talk_ai_proxy_options` | 取得 | 可 |  |

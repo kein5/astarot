@@ -106,11 +106,12 @@ pub const POLLED_ENDPOINTS: [&str; 19] = [
 
 const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker_volume"];
 
-const CONVERSATION_ENDPOINTS: [&str; 4] = [
+const CONVERSATION_ENDPOINTS: [&str; 5] = [
     "/run/send_message_box",
     "/run/transcription_send_mic_message",
     "/run/transcription_receive_speaker_message",
     "/run/transcription_ocr_message",
+    "/set/data/talk_ai_turn",
 ];
 
 const CONVERSATION_KEYS: [&str; 6] = ["message", "original", "translation", "translations", "transliteration", "text"];

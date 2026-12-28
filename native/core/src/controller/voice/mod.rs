@@ -1718,6 +1718,19 @@ impl Voice {
         }
     }
 
+    /// Synthesizes one Talk AI reply into raw PCM frames when text to speech is enabled, without
+    /// routing through the chat speech bus. Returns `None` if TTS is closed, disabled, or cannot
+    /// synthesize the reply so Talk AI can continue cleanly with text output.
+    pub(crate) fn synthesize_for_talk_ai(&self, text: &str, token: &CancelToken) -> Option<astarot_tts::playback::Frames> {
+        let status = self.bus.status();
+        if status.closed || !status.tts_enabled {
+            return None;
+        }
+        let japanese = text.chars().any(|c| matches!(c, '\u{3040}'..='\u{30FF}' | '\u{4E00}'..='\u{9FFF}'));
+        let language = if japanese { Some("ja") } else { Some("en") };
+        self.bus.synthesize(text, language, token).ok().map(|(frames, _)| frames)
+    }
+
     /// Speaks a proxy answer as typed chat is spoken, in either speech mode: the answer is the
     /// text to say whether speech says the original or the translation. Whether it was queued.
     pub(crate) fn speak_proxy_answer(&self, id: String, text: &str, japanese: bool) -> bool {

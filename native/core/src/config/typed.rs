@@ -669,13 +669,17 @@ groups! {
 
     /// The Talk AI conversation.
     Saved TalkAiConfig, fn talk_ai {
-        /// `openai`, `vllm_omni` or `gemini` (#1504).
+        /// `openai`, `vllm_omni`, `gemini` or `chatgpt_plan`.
         provider: String = TALK_AI_PROVIDER,
         local_url: String = TALK_AI_LOCAL_URL,
         /// The user's own server takes pictures of the screen: its model takes images.
         local_vision: bool = TALK_AI_LOCAL_VISION,
         /// Gemini Live's model; empty until the user gives one.
         gemini_model: String = TALK_AI_GEMINI_MODEL,
+        /// Explicit user consent for using Sign in with ChatGPT (ChatGPT Plan) with Talk AI.
+        chatgpt_plan_consent: bool = TALK_AI_CHATGPT_PLAN_CONSENT,
+        /// Optional model override for ChatGPT Plan in Talk AI; empty uses the signed-in default.
+        chatgpt_plan_model: String = TALK_AI_CHATGPT_PLAN_MODEL,
         /// The answer's voice by the service's name for it; empty for the service's own.
         voice: String = TALK_AI_VOICE,
         /// Short instructions for the AI; empty for none.

@@ -1244,6 +1244,14 @@ impl Core {
         if mic && self.mic_held_back() {
             return None;
         }
+        // When a ChatGPT Plan Talk AI session is active with voice input enabled, route the
+        // user's own microphone utterances to Talk AI instead of sending them as VRChat chat.
+        if mic
+            && guard.as_ref().is_none_or(|g| g())
+            && self.talk_ai_chatgpt_plan_mic_utterance(message)
+        {
+            return None;
+        }
         let current = {
             let core = Arc::clone(self);
             move || !core.shutdown_requested() && guard.as_ref().is_none_or(|g| g()) && !(mic && core.mic_held_back())
