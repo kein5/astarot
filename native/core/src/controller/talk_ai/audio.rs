@@ -140,13 +140,13 @@ pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::
     let capture = (core.services().transcription.capture)(core.config().environment());
     let microphone = microphone(core, capture.as_ref());
     let local = core.services().audio.local_playback();
-    let (state, lease, destination, epoch, is_chatgpt_plan) = {
+    let (state, lease, destination, epoch, is_playback_only) = {
         let session = core.talk_ai.lock().unwrap();
         let Some(state) = &session.state else {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         };
-        let is_chatgpt_plan = session.chatgpt_plan.is_some();
-        if !is_chatgpt_plan && session.talk.is_none() {
+        let is_playback_only = session.chatgpt_plan.is_some() || session.codex.is_some();
+        if !is_playback_only && session.talk.is_none() {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         }
         let answers = {
@@ -210,8 +210,9 @@ pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::
         {
             return invalid(UiErrorCode::TalkMicrophoneFeedback.as_str());
         }
-        // ChatGPT Plan uses existing mic ASR finals instead of claiming exclusive raw capture.
-        let lease = if is_chatgpt_plan {
+        // Turn-based providers (ChatGPT Plan and Codex) use existing mic ASR / explicit turns
+        // instead of claiming exclusive raw capture.
+        let lease = if is_playback_only {
             None
         } else {
             // Another start of this conversation's audio holds it already.
@@ -220,9 +221,9 @@ pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::
             };
             Some(lease)
         };
-        (Arc::clone(state), lease, destination, epoch, is_chatgpt_plan)
+        (Arc::clone(state), lease, destination, epoch, is_playback_only)
     };
-    let (lease, handover) = if is_chatgpt_plan {
+    let (lease, handover) = if is_playback_only {
         (None, None)
     } else {
         // The recognition gives the microphone up: the selected microphone's recorder and any
@@ -253,8 +254,16 @@ pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::
     if core.shutdown_requested() || !Arc::ptr_eq(current, &state) || epoch.is_some_and(|e| core.delivery_epoch() != e) {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
-    if is_chatgpt_plan {
-        let Some(handle) = &session.chatgpt_plan else {
+    if is_playback_only {
+        enum PlaybackOwner {
+            ChatgptPlan(Weak<super::chatgpt_plan::Handle>),
+            Codex(Weak<super::codex::Handle>),
+        }
+        let owner = if let Some(handle) = &session.chatgpt_plan {
+            PlaybackOwner::ChatgptPlan(Arc::downgrade(handle))
+        } else if let Some(handle) = &session.codex {
+            PlaybackOwner::Codex(Arc::downgrade(handle))
+        } else {
             return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         };
         let (output, chunks) = mpsc::sync_channel(64);
@@ -278,20 +287,34 @@ pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::
             }
             state.audio = Some(Arc::clone(&audio));
         }
-        let (handle_ref, core_ref) = (Arc::downgrade(handle), Arc::downgrade(core));
+        let core_ref = Arc::downgrade(core);
         let worker_state = Arc::clone(&state);
         let worker = std::thread::Builder::new().name("talk-ai-audio-playback".into()).spawn(move || {
             let result = run_playback_only(&core_ref, &audio, destination, chunks);
             if let Err(code) = result {
                 fail(&worker_state, code);
-                if let Some(handle) = handle_ref.upgrade() {
-                    handle.cancel();
+                match owner {
+                    PlaybackOwner::ChatgptPlan(r) => {
+                        if let Some(h) = r.upgrade() {
+                            h.cancel();
+                        }
+                    }
+                    PlaybackOwner::Codex(r) => {
+                        if let Some(h) = r.upgrade() {
+                            h.cancel();
+                        }
+                    }
                 }
             }
         });
         if worker.is_err() {
             fail(&state, UiErrorCode::TalkAudioWorker.as_str());
-            handle.cancel();
+            if let Some(h) = &session.chatgpt_plan {
+                h.cancel();
+            }
+            if let Some(h) = &session.codex {
+                h.cancel();
+            }
         }
         return ok(session.status());
     }
@@ -367,6 +390,21 @@ pub(super) fn control(core: &Core, session_id: crate::protocol::input::talk_ai::
             audio.interrupt();
         }
         handle.interrupt();
+        state.cues.hear(super::avatar_cues::Happening::Stopped);
+        return ok(true);
+    }
+    if let Some(handle) = &session.codex {
+        if state.phase != "ready" {
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
+        }
+        if end_turn {
+            return invalid(UiErrorCode::TalkAutomaticTurns.as_str());
+        }
+        if let Some(audio) = &state.audio {
+            audio.interrupt();
+        }
+        // ADR-043 Decision 4: speech interruption stops only current playback, keeping the active task running.
+        handle.interrupt_speech();
         state.cues.hear(super::avatar_cues::Happening::Stopped);
         return ok(true);
     }

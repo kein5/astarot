@@ -492,7 +492,7 @@ fn run_worker(
     finish_session(&core, &state, &answers_said, &cues, &handle, None);
 }
 
-fn speak_reply(
+pub(super) fn speak_reply(
     voice: &super::super::voice::Voice,
     audio: &super::audio::Audio,
     cues: &avatar_cues::Cues,
@@ -642,6 +642,10 @@ fn send_turn(core: &Core, request: Option<crate::protocol::input::talk_ai::TalkA
     let Some(request) = request else {
         return invalid(UiErrorCode::TalkTurnInvalid.as_str());
     };
+    let is_codex = core.talk_ai.lock().unwrap().codex.is_some();
+    if is_codex {
+        return super::codex::send_turn(core, request);
+    }
     let session = core.talk_ai.lock().unwrap();
     let (Some(state), Some(handle)) = (&session.state, &session.chatgpt_plan) else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());

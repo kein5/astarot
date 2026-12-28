@@ -30,6 +30,19 @@ pub(crate) fn valid_instructions(text: &str) -> bool {
     text.chars().count() <= INSTRUCTIONS_MAX_CHARS && !text.chars().any(|c| c.is_control() && c != '\n')
 }
 
+/// The working folder path for Codex Talk AI (Issue #3038, ADR-043): empty when unset, or a
+/// single-line local directory path up to 1024 chars without control characters or URI schemes.
+pub(crate) const CODEX_WORKDIR_MAX_CHARS: usize = 1024;
+pub(crate) fn valid_codex_working_dir(path: &str) -> bool {
+    if path.is_empty() {
+        return true;
+    }
+    !path.contains("://")
+        && path.chars().count() <= CODEX_WORKDIR_MAX_CHARS
+        && !path.chars().any(char::is_control)
+        && path.trim() == path
+}
+
 /// The longest path of the avatar's VRM file, in characters.
 pub(crate) const AVATAR_MODEL_MAX_CHARS: usize = 1024;
 /// The avatar's VRM file (#977): empty for none, or a path on the user's PC that ends in `.vrm`, on

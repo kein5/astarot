@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (603: get 264, set 154, delete 16, enable 50, disable 53, run 66)
+## Requests (617: get 269, set 163, delete 16, enable 50, disable 53, run 66)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -417,6 +417,20 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/talk_ai_chatgpt_plan_sign_out` | run | waits |  |
 | `/run/talk_ai_chatgpt_plan_reset_limit` | run | waits |  |
 | `/set/data/talk_ai_turn` | set | accepted |  |
+| `/get/data/talk_ai_codex_status` | get | accepted | masked in the log |
+| `/set/data/talk_ai_codex_consent` | set | waits |  |
+| `/get/data/talk_ai_codex_working_dir` | get | accepted | masked in the log |
+| `/set/data/talk_ai_codex_working_dir` | set | accepted | masked in the log |
+| `/get/data/talk_ai_codex_permission` | get | accepted |  |
+| `/set/data/talk_ai_codex_permission` | set | accepted |  |
+| `/get/data/talk_ai_codex_input_trigger` | get | accepted |  |
+| `/set/data/talk_ai_codex_input_trigger` | set | accepted |  |
+| `/get/data/talk_ai_codex_model` | get | accepted |  |
+| `/set/data/talk_ai_codex_model` | set | accepted |  |
+| `/set/data/talk_ai_codex_cancel_turn` | set | accepted |  |
+| `/set/data/talk_ai_codex_new_thread` | set | accepted |  |
+| `/set/data/talk_ai_codex_approval` | set | accepted |  |
+| `/set/data/talk_ai_codex_user_input` | set | accepted | masked in the log |
 | `/get/data/talk_ai_proxy_names` | get | accepted | masked in the log |
 | `/set/data/talk_ai_proxy_names` | set | accepted | masked in the log |
 | `/get/data/talk_ai_proxy_options` | get | accepted |  |
@@ -656,7 +670,7 @@ The core's side of features that the CPUI app does not show.
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volume of the converted voice (#1837). It plays at the saved value, which no screen changes. The panel inside VR changes the volume of speech | judged from the code |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | Starting and stopping one bundled server and the devices it can run on. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
-## Notifications (core to UI, 95)
+## Notifications (core to UI, 96)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -751,6 +765,7 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `config_save_recovered` | `/run/config_save_recovered` |
 | `secret_store_failed` | `/run/secret_store_failed` |
 | `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_codex_status` | `/run/talk_ai_codex_status` |
 | `talk_ai_answer` | `/run/talk_ai_answer` |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
 | `talk_ai_avatar` | `/run/talk_ai_avatar` |
@@ -770,7 +785,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（603件: 取得 264、設定 154、削除 16、有効化 50、無効化 53、実行 66）
+## 要求（617件: 取得 269、設定 163、削除 16、有効化 50、無効化 53、実行 66）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1175,6 +1190,20 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/talk_ai_chatgpt_plan_sign_out` | 実行 | 待つ |  |
 | `/run/talk_ai_chatgpt_plan_reset_limit` | 実行 | 待つ |  |
 | `/set/data/talk_ai_turn` | 設定 | 可 |  |
+| `/get/data/talk_ai_codex_status` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_codex_consent` | 設定 | 待つ |  |
+| `/get/data/talk_ai_codex_working_dir` | 取得 | 可 | ログで伏せる |
+| `/set/data/talk_ai_codex_working_dir` | 設定 | 可 | ログで伏せる |
+| `/get/data/talk_ai_codex_permission` | 取得 | 可 |  |
+| `/set/data/talk_ai_codex_permission` | 設定 | 可 |  |
+| `/get/data/talk_ai_codex_input_trigger` | 取得 | 可 |  |
+| `/set/data/talk_ai_codex_input_trigger` | 設定 | 可 |  |
+| `/get/data/talk_ai_codex_model` | 取得 | 可 |  |
+| `/set/data/talk_ai_codex_model` | 設定 | 可 |  |
+| `/set/data/talk_ai_codex_cancel_turn` | 設定 | 可 |  |
+| `/set/data/talk_ai_codex_new_thread` | 設定 | 可 |  |
+| `/set/data/talk_ai_codex_approval` | 設定 | 可 |  |
+| `/set/data/talk_ai_codex_user_input` | 設定 | 可 | ログで伏せる |
 | `/get/data/talk_ai_proxy_names` | 取得 | 可 | ログで伏せる |
 | `/set/data/talk_ai_proxy_names` | 設定 | 可 | ログで伏せる |
 | `/get/data/talk_ai_proxy_options` | 取得 | 可 |  |
@@ -1414,7 +1443,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない。読み上げの音量はVRの中のパネルで変える | コードからの判断 |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | 同梱サーバーを1つずつ起動し停止する操作と、動かせる装置。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
-## 通知（中核からUIへ、95件）
+## 通知（中核からUIへ、96件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1509,6 +1538,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `config_save_recovered` | `/run/config_save_recovered` |
 | `secret_store_failed` | `/run/secret_store_failed` |
 | `talk_ai_status` | `/run/talk_ai_status` |
+| `talk_ai_codex_status` | `/run/talk_ai_codex_status` |
 | `talk_ai_answer` | `/run/talk_ai_answer` |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` |
 | `talk_ai_avatar` | `/run/talk_ai_avatar` |

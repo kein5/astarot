@@ -135,7 +135,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
 // LIVE_CLI_* (ADR-029) too: the Python backend had no live CLI control.
-const CORE_ONLY_KEYS: [&str; 70] = [
+const CORE_ONLY_KEYS: [&str; 74] = [
     "HOTKEYS_EXTRA",
     "CHATGPT_PLAN_HOST_ID",
     "CHATGPT_PLAN_CONSENT",
@@ -176,6 +176,10 @@ const CORE_ONLY_KEYS: [&str; 70] = [
     "TALK_AI_CHATGPT_PLAN_CONSENT",
     "TALK_AI_CHATGPT_PLAN_MODEL",
     "TALK_AI_CODEX_CONSENT",
+    "TALK_AI_CODEX_WORKDIR",
+    "TALK_AI_CODEX_PERMISSION",
+    "TALK_AI_CODEX_INPUT_TRIGGER",
+    "TALK_AI_CODEX_MODEL",
     "TALK_AI_VOICE",
     "TALK_AI_INSTRUCTIONS",
     "TALK_AI_PROXY_NAMES",

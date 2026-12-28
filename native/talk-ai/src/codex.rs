@@ -24,6 +24,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+pub mod connection;
+pub mod speech;
+pub mod task;
+
 /// Checks whether a host environment variable name is permitted for a child `codex app-server`.
 ///
 /// Explicitly excludes pay-per-token API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
@@ -664,6 +668,32 @@ impl ChildSpawnConfig {
             extra_env: Vec::new(),
         }
     }
+
+    /// Builds a `std::process::Command` with a cleared, allowlisted environment (stripping
+    /// pay-per-token API keys such as `OPENAI_API_KEY`) and piped stdio.
+    pub fn build_command(&self) -> Command {
+        let filtered = match &self.base_env {
+            Some(vars) => filter_env_os(
+                vars.iter()
+                    .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+            ),
+            None => filter_env_os(std::env::vars_os()),
+        };
+
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args)
+            .env_clear()
+            .envs(filtered)
+            .envs(self.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        if let Some(dir) = &self.working_dir {
+            cmd.current_dir(dir);
+        }
+        cmd
+    }
 }
 
 /// ASTAROT-owned stdio child process running `codex app-server --listen stdio://`.
@@ -676,27 +706,7 @@ pub struct StdioChildTransport {
 impl StdioChildTransport {
     /// Spawns the child process with a cleared, allowlisted environment (stripping API keys).
     pub fn spawn(config: &ChildSpawnConfig) -> Result<Self, CodexError> {
-        let filtered = match &config.base_env {
-            Some(vars) => filter_env_os(
-                vars.iter()
-                    .map(|(k, v)| (OsString::from(k), OsString::from(v))),
-            ),
-            None => filter_env_os(std::env::vars_os()),
-        };
-
-        let mut cmd = Command::new(&config.program);
-        cmd.args(&config.args)
-            .env_clear()
-            .envs(filtered)
-            .envs(config.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-
-        if let Some(dir) = &config.working_dir {
-            cmd.current_dir(dir);
-        }
-
+        let mut cmd = config.build_command();
         let mut child = cmd.spawn().map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
                 CodexError::NotInstalled
@@ -712,6 +722,32 @@ impl StdioChildTransport {
             child,
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
+        })
+    }
+
+    /// Spawns the child process and splits it into a full-duplex [`connection::SplitTransport`]
+    /// whose closer immediately kills and reaps the child process.
+    pub fn spawn_split(config: &ChildSpawnConfig) -> Result<connection::SplitTransport, CodexError> {
+        let mut cmd = config.build_command();
+        let mut child = cmd.spawn().map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CodexError::NotInstalled
+            } else {
+                CodexError::SpawnFailed
+            }
+        })?;
+        let stdin = child.stdin.take().ok_or(CodexError::SpawnFailed)?;
+        let stdout = child.stdout.take().ok_or(CodexError::SpawnFailed)?;
+        let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+        let closer = std::sync::Arc::new(move || {
+            let mut guard = child.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = guard.kill();
+            let _ = guard.wait();
+        });
+        Ok(connection::SplitTransport {
+            writer: Box::new(stdin),
+            reader: Box::new(BufReader::new(stdout)),
+            closer,
         })
     }
 }
@@ -773,56 +809,15 @@ impl<T: CodexTransport> CodexClient<T> {
         client_name: &str,
         client_version: &str,
     ) -> Result<InitializeInfo, CodexError> {
-        let result = self.call(
-            "initialize",
-            Some(json!({
-                "clientInfo": {
-                    "name": client_name,
-                    "version": client_version,
-                },
-                "capabilities": null,
-            })),
-        )?;
+        let result = self.call("initialize", Some(initialize_params(client_name, client_version)))?;
         self.send_notification("initialized", None)?;
-        let user_agent = result
-            .get("userAgent")
-            .and_then(Value::as_str)
-            .ok_or(CodexError::UnexpectedResponse { method: "initialize" })?
-            .to_owned();
-        Ok(InitializeInfo {
-            user_agent,
-            codex_home: result.get("codexHome").and_then(Value::as_str).map(str::to_owned),
-            platform_family: result
-                .get("platformFamily")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            platform_os: result.get("platformOs").and_then(Value::as_str).map(str::to_owned),
-        })
+        parse_initialize_result(&result)
     }
 
     /// Calls `account/read` without forcing a token refresh.
     pub fn read_account(&mut self) -> Result<AccountStatus, CodexError> {
         let result = self.call("account/read", Some(json!({ "refreshToken": false })))?;
-        let requires_openai_auth = result
-            .get("requiresOpenaiAuth")
-            .and_then(Value::as_bool)
-            .ok_or(CodexError::UnexpectedResponse { method: "account/read" })?;
-        let account = match result.get("account") {
-            None | Some(Value::Null) => AccountKind::Missing,
-            Some(Value::Object(obj)) => match obj.get("type").and_then(Value::as_str) {
-                Some("chatgpt") => AccountKind::ChatGpt {
-                    plan_type: obj.get("planType").and_then(Value::as_str).map(str::to_owned),
-                },
-                Some("apiKey") => AccountKind::ApiKey,
-                Some(other) => AccountKind::Other(other.to_owned()),
-                None => return Err(CodexError::UnexpectedResponse { method: "account/read" }),
-            },
-            Some(_) => return Err(CodexError::UnexpectedResponse { method: "account/read" }),
-        };
-        Ok(AccountStatus {
-            account,
-            requires_openai_auth,
-        })
+        parse_account_result(&result)
     }
 
     /// Calls `account/rateLimits/read`.
@@ -834,37 +829,8 @@ impl<T: CodexTransport> CodexClient<T> {
 
     /// Calls `thread/start`, pinning `approvalsReviewer: "user"` and `ephemeral: false`.
     pub fn start_thread(&mut self, config: &ThreadStartConfig) -> Result<ThreadInfo, CodexError> {
-        let mut params = Map::new();
-        params.insert("cwd".into(), json!(config.cwd));
-        params.insert("sandbox".into(), json!(config.profile.sandbox_mode()));
-        params.insert("approvalPolicy".into(), json!(config.profile.approval_policy()));
-        params.insert("approvalsReviewer".into(), json!("user"));
-        params.insert("ephemeral".into(), json!(false));
-        if let Some(model) = &config.model {
-            params.insert("model".into(), json!(model));
-        }
-        if let Some(instructions) = &config.developer_instructions {
-            params.insert("developerInstructions".into(), json!(instructions));
-        }
-
-        let result = self.call("thread/start", Some(Value::Object(params)))?;
-        let thread_id = result
-            .get("thread")
-            .and_then(|t| t.get("id"))
-            .and_then(Value::as_str)
-            .ok_or(CodexError::UnexpectedResponse { method: "thread/start" })?
-            .to_owned();
-        Ok(ThreadInfo {
-            thread_id,
-            approvals_reviewer: result
-                .get("approvalsReviewer")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            approval_policy: result
-                .get("approvalPolicy")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        })
+        let result = self.call("thread/start", Some(thread_start_params(config)))?;
+        parse_thread_start_result(&result)
     }
 
     /// Calls `turn/start`, pinning `approvalsReviewer: "user"` and the profile's sandbox policy.
@@ -874,31 +840,8 @@ impl<T: CodexTransport> CodexClient<T> {
         input: &[TurnInput],
         profile: &PermissionProfile,
     ) -> Result<TurnInfo, CodexError> {
-        let items: Vec<Value> = input.iter().map(TurnInput::to_json).collect();
-        let result = self.call(
-            "turn/start",
-            Some(json!({
-                "threadId": thread_id,
-                "input": items,
-                "approvalPolicy": profile.approval_policy(),
-                "approvalsReviewer": "user",
-                "sandboxPolicy": profile.sandbox_policy_json(),
-            })),
-        )?;
-        let turn = result
-            .get("turn")
-            .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?;
-        let turn_id = turn
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?
-            .to_owned();
-        let status = turn
-            .get("status")
-            .and_then(Value::as_str)
-            .and_then(TurnStatus::parse)
-            .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?;
-        Ok(TurnInfo { turn_id, status })
+        let result = self.call("turn/start", Some(turn_start_params(thread_id, input, profile)))?;
+        parse_turn_start_result(&result)
     }
 
     /// Calls `turn/steer` with an `expectedTurnId` precondition.
@@ -908,39 +851,17 @@ impl<T: CodexTransport> CodexClient<T> {
         expected_turn_id: &str,
         input: &[TurnInput],
     ) -> Result<SteerResult, CodexError> {
-        let items: Vec<Value> = input.iter().map(TurnInput::to_json).collect();
-        match self.call(
+        map_steer_call(self.call(
             "turn/steer",
-            Some(json!({
-                "threadId": thread_id,
-                "expectedTurnId": expected_turn_id,
-                "input": items,
-            })),
-        ) {
-            Ok(result) => {
-                let turn_id = result
-                    .get("turnId")
-                    .and_then(Value::as_str)
-                    .ok_or(CodexError::UnexpectedResponse { method: "turn/steer" })?
-                    .to_owned();
-                Ok(SteerResult::Steered { turn_id })
-            }
-            Err(CodexError::RpcError {
-                kind: Some(CodexErrorKind::ActiveTurnNotSteerable),
-                ..
-            }) => Ok(SteerResult::NotSteerable),
-            Err(other) => Err(other),
-        }
+            Some(steer_turn_params(thread_id, expected_turn_id, input)),
+        ))
     }
 
     /// Calls `turn/interrupt` for an active turn.
     pub fn interrupt_turn(&mut self, thread_id: &str, turn_id: &str) -> Result<(), CodexError> {
         let _ = self.call(
             "turn/interrupt",
-            Some(json!({
-                "threadId": thread_id,
-                "turnId": turn_id,
-            })),
+            Some(json!({ "threadId": thread_id, "turnId": turn_id })),
         )?;
         Ok(())
     }
@@ -974,23 +895,12 @@ impl<T: CodexTransport> CodexClient<T> {
         id: &RequestId,
         answers: &BTreeMap<String, Vec<String>>,
     ) -> Result<(), CodexError> {
-        let mut map = Map::new();
-        for (question_id, list) in answers {
-            map.insert(question_id.clone(), json!({ "answers": list }));
-        }
-        self.send_response(id, json!({ "answers": map }))
+        self.send_response(id, user_input_response_json(answers))
     }
 
     /// Declines `mcpServer/elicitation/request`.
     pub fn respond_mcp_elicitation_decline(&mut self, id: &RequestId) -> Result<(), CodexError> {
-        self.send_response(
-            id,
-            json!({
-                "action": "decline",
-                "content": null,
-                "_meta": null,
-            }),
-        )
+        self.send_response(id, mcp_elicitation_decline_json())
     }
 
     /// Returns the next buffered or incoming server event (notification or server request).
@@ -1078,6 +988,159 @@ impl<T: CodexTransport> CodexClient<T> {
             return parse_incoming_frame(&value);
         }
     }
+}
+
+pub(super) fn initialize_params(client_name: &str, client_version: &str) -> Value {
+    json!({
+        "clientInfo": { "name": client_name, "version": client_version },
+        "capabilities": null,
+    })
+}
+
+pub(super) fn parse_initialize_result(result: &Value) -> Result<InitializeInfo, CodexError> {
+    let user_agent = result
+        .get("userAgent")
+        .and_then(Value::as_str)
+        .ok_or(CodexError::UnexpectedResponse { method: "initialize" })?
+        .to_owned();
+    Ok(InitializeInfo {
+        user_agent,
+        codex_home: result.get("codexHome").and_then(Value::as_str).map(str::to_owned),
+        platform_family: result.get("platformFamily").and_then(Value::as_str).map(str::to_owned),
+        platform_os: result.get("platformOs").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+pub(super) fn parse_account_result(result: &Value) -> Result<AccountStatus, CodexError> {
+    let requires_openai_auth = result
+        .get("requiresOpenaiAuth")
+        .and_then(Value::as_bool)
+        .ok_or(CodexError::UnexpectedResponse { method: "account/read" })?;
+    let account = match result.get("account") {
+        None | Some(Value::Null) => AccountKind::Missing,
+        Some(Value::Object(obj)) => match obj.get("type").and_then(Value::as_str) {
+            Some("chatgpt") => AccountKind::ChatGpt {
+                plan_type: obj.get("planType").and_then(Value::as_str).map(str::to_owned),
+            },
+            Some("apiKey") => AccountKind::ApiKey,
+            Some(other) => AccountKind::Other(other.to_owned()),
+            None => return Err(CodexError::UnexpectedResponse { method: "account/read" }),
+        },
+        Some(_) => return Err(CodexError::UnexpectedResponse { method: "account/read" }),
+    };
+    Ok(AccountStatus {
+        account,
+        requires_openai_auth,
+    })
+}
+
+pub(super) fn thread_start_params(config: &ThreadStartConfig) -> Value {
+    let mut params = Map::new();
+    params.insert("cwd".into(), json!(config.cwd));
+    params.insert("sandbox".into(), json!(config.profile.sandbox_mode()));
+    params.insert("approvalPolicy".into(), json!(config.profile.approval_policy()));
+    params.insert("approvalsReviewer".into(), json!("user"));
+    params.insert("ephemeral".into(), json!(false));
+    if let Some(model) = &config.model {
+        params.insert("model".into(), json!(model));
+    }
+    if let Some(instructions) = &config.developer_instructions {
+        params.insert("developerInstructions".into(), json!(instructions));
+    }
+    Value::Object(params)
+}
+
+pub(super) fn parse_thread_start_result(result: &Value) -> Result<ThreadInfo, CodexError> {
+    let thread_id = result
+        .get("thread")
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .ok_or(CodexError::UnexpectedResponse { method: "thread/start" })?
+        .to_owned();
+    Ok(ThreadInfo {
+        thread_id,
+        approvals_reviewer: result.get("approvalsReviewer").and_then(Value::as_str).map(str::to_owned),
+        approval_policy: result.get("approvalPolicy").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+pub(super) fn turn_start_params(
+    thread_id: &str,
+    input: &[TurnInput],
+    profile: &PermissionProfile,
+) -> Value {
+    let items: Vec<Value> = input.iter().map(TurnInput::to_json).collect();
+    json!({
+        "threadId": thread_id,
+        "input": items,
+        "approvalPolicy": profile.approval_policy(),
+        "approvalsReviewer": "user",
+        "sandboxPolicy": profile.sandbox_policy_json(),
+    })
+}
+
+pub(super) fn parse_turn_start_result(result: &Value) -> Result<TurnInfo, CodexError> {
+    let turn = result
+        .get("turn")
+        .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?;
+    let turn_id = turn
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?
+        .to_owned();
+    let status = turn
+        .get("status")
+        .and_then(Value::as_str)
+        .and_then(TurnStatus::parse)
+        .ok_or(CodexError::UnexpectedResponse { method: "turn/start" })?;
+    Ok(TurnInfo { turn_id, status })
+}
+
+pub(super) fn steer_turn_params(
+    thread_id: &str,
+    expected_turn_id: &str,
+    input: &[TurnInput],
+) -> Value {
+    let items: Vec<Value> = input.iter().map(TurnInput::to_json).collect();
+    json!({
+        "threadId": thread_id,
+        "expectedTurnId": expected_turn_id,
+        "input": items,
+    })
+}
+
+pub(super) fn map_steer_call(call_result: Result<Value, CodexError>) -> Result<SteerResult, CodexError> {
+    match call_result {
+        Ok(result) => {
+            let turn_id = result
+                .get("turnId")
+                .and_then(Value::as_str)
+                .ok_or(CodexError::UnexpectedResponse { method: "turn/steer" })?
+                .to_owned();
+            Ok(SteerResult::Steered { turn_id })
+        }
+        Err(CodexError::RpcError {
+            kind: Some(CodexErrorKind::ActiveTurnNotSteerable),
+            ..
+        }) => Ok(SteerResult::NotSteerable),
+        Err(other) => Err(other),
+    }
+}
+
+pub(super) fn user_input_response_json(answers: &BTreeMap<String, Vec<String>>) -> Value {
+    let mut map = Map::new();
+    for (question_id, list) in answers {
+        map.insert(question_id.clone(), json!({ "answers": list }));
+    }
+    json!({ "answers": map })
+}
+
+pub(super) fn mcp_elicitation_decline_json() -> Value {
+    json!({
+        "action": "decline",
+        "content": null,
+        "_meta": null,
+    })
 }
 
 enum IncomingFrame {

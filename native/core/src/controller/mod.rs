@@ -173,6 +173,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("config_save_recovered", "/run/config_save_recovered"),
     ("secret_store_failed", "/run/secret_store_failed"),
     ("talk_ai_status", "/run/talk_ai_status"),
+    // Codex Talk AI asynchronous task status, pending approval, and user input. Never logged.
+    ("talk_ai_codex_status", "/run/talk_ai_codex_status"),
     // What Talk AI answered in a conversation, for the log page. Never logged.
     ("talk_ai_answer", "/run/talk_ai_answer"),
     // The proxy session's transcript, to the settings windows only (#1563).

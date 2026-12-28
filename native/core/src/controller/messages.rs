@@ -1926,11 +1926,12 @@ impl Core {
         if mic && self.mic_held_back() {
             return None;
         }
-        // When a ChatGPT Plan Talk AI session is active with voice input enabled, route the
-        // user's own microphone utterances to Talk AI instead of sending them as VRChat chat.
+        // When a turn-based Talk AI session (ChatGPT Plan, or Codex with open-mic opt-in) is
+        // active with voice input enabled, route the user's own microphone utterances to Talk AI
+        // instead of sending them as VRChat chat.
         if mic
             && guard.as_ref().is_none_or(|g| g())
-            && self.talk_ai_chatgpt_plan_mic_utterance(message)
+            && self.talk_ai_direct_mic_utterance(message)
         {
             return None;
         }

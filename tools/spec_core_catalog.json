@@ -1997,6 +1997,76 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_codex_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_consent",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_codex_working_dir",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_working_dir",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_codex_permission",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_permission",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_codex_input_trigger",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_input_trigger",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_codex_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_cancel_turn",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_new_thread",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_approval",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_codex_user_input",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/talk_ai_proxy_names",
       "wait_for_init": false,
       "immediate": false
@@ -3375,6 +3445,10 @@
       "endpoint": "/run/talk_ai_status"
     },
     {
+      "name": "talk_ai_codex_status",
+      "endpoint": "/run/talk_ai_codex_status"
+    },
+    {
       "name": "talk_ai_answer",
       "endpoint": "/run/talk_ai_answer"
     },
@@ -3416,7 +3490,10 @@
     "saved_phrases",
     "proxy_names",
     "proxy_transcript",
-    "listening_model"
+    "listening_model",
+    "codex_user_input",
+    "codex_working_dir",
+    "codex_status"
   ],
   "errors": [
     {
@@ -4886,6 +4963,26 @@
       "key": "TALK_AI_CODEX_CONSENT",
       "kind": "saved",
       "default": false
+    },
+    {
+      "key": "TALK_AI_CODEX_WORKDIR",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_CODEX_PERMISSION",
+      "kind": "saved",
+      "default": "read_only"
+    },
+    {
+      "key": "TALK_AI_CODEX_INPUT_TRIGGER",
+      "kind": "saved",
+      "default": "manual"
+    },
+    {
+      "key": "TALK_AI_CODEX_MODEL",
+      "kind": "saved",
+      "default": ""
     },
     {
       "key": "TALK_AI_VOICE",

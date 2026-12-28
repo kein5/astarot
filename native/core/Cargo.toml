@@ -174,3 +174,11 @@ name = "fake-llama-core"
 path = "../llama-server/tests/fixture/fake_llama.rs"
 test = false
 doc = false
+
+# A stand-in for `codex app-server --listen stdio://` that tests/talk_ai_codex.rs starts:
+# the same file as astarot-talk-ai's. Never part of an application build.
+[[bin]]
+name = "fake-codex-core"
+path = "../talk-ai/tests/fixture/fake_codex_app_server.rs"
+test = false
+doc = false

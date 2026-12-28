@@ -206,6 +206,9 @@ pub struct TalkAiPorts {
     /// The OpenAI base proxy conversation's cloud engine posts to (#1563). Tests replace it with a
     /// loopback service.
     pub proxy_url: &'static str,
+    /// How `codex app-server --listen stdio://` is spawned (ADR-043). Tests replace it with the
+    /// local `fake-codex-app-server` binary.
+    pub codex_spawn: Arc<dyn Fn() -> astarot_talk_ai::codex::ChildSpawnConfig + Send + Sync>,
 }
 
 /// The captures of speech recognition for the settings' environment.
@@ -288,6 +291,7 @@ impl Default for Services {
                 cloud_url: talk_ai::OPENAI_URL,
                 gemini_url: astarot_talk_ai::gemini::URL,
                 proxy_url: talk_ai::PROXY_OPENAI_BASE,
+                codex_spawn: Arc::new(astarot_talk_ai::codex::ChildSpawnConfig::codex_stdio),
             },
             voice: Arc::new(voice::NativeVoice),
             software_updates: Arc::new(updates::Disabled),

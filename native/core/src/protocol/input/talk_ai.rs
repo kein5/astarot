@@ -8,7 +8,9 @@ use super::FromRequest;
 use crate::config::talk_ai as talk_ai_rules;
 use crate::controller::talk_ai::chatgpt_plan::MAX_TURN_CHARS;
 use crate::controller::talk_ai::proxy::NOTICE_VERSION as PROXY_NOTICE_VERSION;
+use astarot_talk_ai::codex::{RequestId, SingleUseDecision};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// A request targeting an open Talk AI or proxy session (`{"session_id": u64}`).
@@ -21,13 +23,21 @@ impl FromRequest for TalkSessionId {
     }
 }
 
+/// Per-start Codex confirmation payload carried inside `consent.codex` (ADR-043, Decisions 2 & 7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkCodexStartConsent {
+    pub working_dir: String,
+    pub permission: String,
+}
+
 /// `/set/enable/talk_ai`: provider, destination, explicit audio consent, optional answer-routing
-/// consent, and indicator visibility.
+/// consent, optional Codex working-folder/permission consent, and indicator visibility.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TalkAiStartRequest {
     pub provider: Value,
     pub destination: Value,
     pub consent_audio: bool,
+    pub codex_consent: Option<TalkCodexStartConsent>,
     pub has_answers: bool,
     pub answers_is_object: bool,
     pub reviewed_microphone: bool,
@@ -38,10 +48,17 @@ pub(crate) struct TalkAiStartRequest {
 impl FromRequest for TalkAiStartRequest {
     fn from_request(data: &Value) -> Self {
         let answers = data["consent"].get("answers");
+        let codex_consent = data["consent"].get("codex").and_then(|v| {
+            Some(TalkCodexStartConsent {
+                working_dir: v.get("working_dir")?.as_str()?.to_owned(),
+                permission: v.get("permission")?.as_str()?.to_owned(),
+            })
+        });
         Self {
             provider: data["provider"].clone(),
             destination: data["destination"].clone(),
             consent_audio: data["consent"]["audio"].as_bool() == Some(true),
+            codex_consent,
             has_answers: answers.is_some(),
             answers_is_object: answers.is_some_and(Value::is_object),
             reviewed_microphone: answers.and_then(|v| v.get("microphone")).is_some(),
@@ -170,8 +187,140 @@ impl FromRequest for Option<TalkAiProviderInput> {
             "vllm_omni" => Some(TalkAiProviderInput("vllm_omni")),
             "gemini" => Some(TalkAiProviderInput("gemini")),
             "chatgpt_plan" => Some(TalkAiProviderInput("chatgpt_plan")),
+            "codex" => Some(TalkAiProviderInput("codex")),
             _ => None,
         }
+    }
+}
+
+/// `/set/data/talk_ai_codex_working_dir`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiCodexWorkdirInput(pub String);
+
+impl FromRequest for Option<TalkAiCodexWorkdirInput> {
+    fn from_request(data: &Value) -> Self {
+        data.as_str()
+            .filter(|dir| talk_ai_rules::valid_codex_working_dir(dir))
+            .map(|dir| TalkAiCodexWorkdirInput(dir.to_owned()))
+    }
+}
+
+/// `/set/data/talk_ai_codex_permission`: `"read_only"` (Level 0) or `"workspace_write"` (Level 1).
+/// Full-access and auto-approve profiles are rejected at the IPC boundary (ADR-043, Decision 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiCodexPermissionInput(pub &'static str);
+
+impl FromRequest for Option<TalkAiCodexPermissionInput> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_str()? {
+            "read_only" => Some(TalkAiCodexPermissionInput("read_only")),
+            "workspace_write" => Some(TalkAiCodexPermissionInput("workspace_write")),
+            _ => None,
+        }
+    }
+}
+
+/// `/set/data/talk_ai_codex_input_trigger`: `"manual"` (PTT / explicit send, default) or
+/// `"open_mic"` (explicit opt-in auto-dispatch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiCodexInputTriggerInput(pub &'static str);
+
+impl FromRequest for Option<TalkAiCodexInputTriggerInput> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_str()? {
+            "manual" => Some(TalkAiCodexInputTriggerInput("manual")),
+            "open_mic" => Some(TalkAiCodexInputTriggerInput("open_mic")),
+            _ => None,
+        }
+    }
+}
+
+/// `/set/data/talk_ai_codex_approval`: explicit on-screen single-use approval response (ADR-043,
+/// Decision 3). Session-wide grants (`acceptForSession`) are rejected at the IPC boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TalkAiCodexApprovalRequest {
+    pub session_id: u64,
+    pub request_id: RequestId,
+    pub decision: SingleUseDecision,
+}
+
+impl FromRequest for Option<TalkAiCodexApprovalRequest> {
+    fn from_request(data: &Value) -> Self {
+        let session_id = data["session_id"].as_u64()?;
+        let request_id = match &data["request_id"] {
+            Value::Number(n) => RequestId::Number(n.as_i64()?),
+            Value::String(s) if !s.is_empty() && s.len() <= 256 => RequestId::String(s.clone()),
+            _ => return None,
+        };
+        let decision = match data["decision"].as_str()? {
+            "accept" => SingleUseDecision::Accept,
+            "decline" => SingleUseDecision::Decline,
+            "cancel" => SingleUseDecision::Cancel,
+            _ => return None,
+        };
+        Some(TalkAiCodexApprovalRequest {
+            session_id,
+            request_id,
+            decision,
+        })
+    }
+}
+
+/// `/set/data/talk_ai_codex_user_input`: explicit on-screen response to `item/tool/requestUserInput`.
+/// Never prints answer values in `Debug` because questions may be marked `isSecret: true`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TalkAiCodexUserInputRequest {
+    pub session_id: u64,
+    pub request_id: RequestId,
+    pub answers: BTreeMap<String, Vec<String>>,
+}
+
+impl fmt::Debug for TalkAiCodexUserInputRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TalkAiCodexUserInputRequest")
+            .field("session_id", &self.session_id)
+            .field("request_id", &self.request_id)
+            .field("answers", &"<redacted>")
+            .finish()
+    }
+}
+
+impl FromRequest for Option<TalkAiCodexUserInputRequest> {
+    fn from_request(data: &Value) -> Self {
+        let session_id = data["session_id"].as_u64()?;
+        let request_id = match &data["request_id"] {
+            Value::Number(n) => RequestId::Number(n.as_i64()?),
+            Value::String(s) if !s.is_empty() && s.len() <= 256 => RequestId::String(s.clone()),
+            _ => return None,
+        };
+        let obj = data["answers"].as_object()?;
+        if obj.len() > 32 {
+            return None;
+        }
+        let mut answers = BTreeMap::new();
+        for (q_id, raw_list) in obj {
+            if q_id.is_empty() || q_id.len() > 256 {
+                return None;
+            }
+            let arr = raw_list.as_array()?;
+            if arr.len() > 16 {
+                return None;
+            }
+            let mut values = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item.as_str()?;
+                if s.chars().count() > MAX_TURN_CHARS || s.chars().any(|c| c.is_control() && c != '\n') {
+                    return None;
+                }
+                values.push(s.to_owned());
+            }
+            answers.insert(q_id.clone(), values);
+        }
+        Some(TalkAiCodexUserInputRequest {
+            session_id,
+            request_id,
+            answers,
+        })
     }
 }
 
@@ -288,12 +437,22 @@ impl FromRequest for Option<TalkAiAvatarSizeInput> {
     }
 }
 
+/// Input source for `/set/data/talk_ai_turn`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TalkAiTurnSource {
+    /// Typed text or explicit UI send (default when `"source"` is omitted).
+    Text,
+    /// Push-to-talk voice utterance (enforces voice safety rules on approvals and secrets).
+    Ptt,
+}
+
 /// `/set/data/talk_ai_turn`: trimmed non-empty turn text (up to [`MAX_TURN_CHARS`], newlines
-/// allowed, other control characters refused) and optional `session_id`.
+/// allowed, other control characters refused), optional `session_id`, and optional `source`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TalkAiTurnRequest {
     pub session_id: Option<u64>,
     pub text: String,
+    pub source: TalkAiTurnSource,
 }
 
 impl FromRequest for Option<TalkAiTurnRequest> {
@@ -305,9 +464,16 @@ impl FromRequest for Option<TalkAiTurnRequest> {
         {
             return None;
         }
+        let source = match data.get("source") {
+            None | Some(Value::Null) => TalkAiTurnSource::Text,
+            Some(Value::String(s)) if s == "text" => TalkAiTurnSource::Text,
+            Some(Value::String(s)) if s == "ptt" => TalkAiTurnSource::Ptt,
+            _ => return None,
+        };
         Some(TalkAiTurnRequest {
             session_id: data["session_id"].as_u64(),
             text: text.to_owned(),
+            source,
         })
     }
 }
@@ -505,11 +671,54 @@ mod tests {
 
     #[test]
     fn talk_ai_settings_and_key_inputs_validate_at_boundary() {
-        for p in ["openai", "vllm_omni", "gemini", "chatgpt_plan"] {
+        for p in ["openai", "vllm_omni", "gemini", "chatgpt_plan", "codex"] {
             assert_eq!(Option::<TalkAiProviderInput>::from_request(&json!(p)), Some(TalkAiProviderInput(p)));
         }
         assert_eq!(Option::<TalkAiProviderInput>::from_request(&json!("unknown")), None);
         assert_eq!(Option::<TalkAiProviderInput>::from_request(&json!(1)), None);
+
+        assert_eq!(
+            Option::<TalkAiCodexPermissionInput>::from_request(&json!("read_only")),
+            Some(TalkAiCodexPermissionInput("read_only"))
+        );
+        assert_eq!(
+            Option::<TalkAiCodexPermissionInput>::from_request(&json!("workspace_write")),
+            Some(TalkAiCodexPermissionInput("workspace_write"))
+        );
+        for bad in [json!("danger-full-access"), json!("full_access"), json!("never"), json!(1)] {
+            assert_eq!(Option::<TalkAiCodexPermissionInput>::from_request(&bad), None, "{bad}");
+        }
+
+        assert_eq!(
+            Option::<TalkAiCodexInputTriggerInput>::from_request(&json!("manual")),
+            Some(TalkAiCodexInputTriggerInput("manual"))
+        );
+        assert_eq!(
+            Option::<TalkAiCodexInputTriggerInput>::from_request(&json!("open_mic")),
+            Some(TalkAiCodexInputTriggerInput("open_mic"))
+        );
+        assert_eq!(Option::<TalkAiCodexInputTriggerInput>::from_request(&json!("always")), None);
+
+        assert_eq!(
+            Option::<TalkAiCodexApprovalRequest>::from_request(&json!({"session_id": 1, "request_id": 42, "decision": "accept"})),
+            Some(TalkAiCodexApprovalRequest {
+                session_id: 1,
+                request_id: RequestId::Number(42),
+                decision: SingleUseDecision::Accept,
+            })
+        );
+        assert_eq!(
+            Option::<TalkAiCodexApprovalRequest>::from_request(&json!({"session_id": 1, "request_id": 42, "decision": "acceptForSession"})),
+            None,
+            "session-wide approval grant must be rejected at the IPC boundary"
+        );
+        let secret_input = Option::<TalkAiCodexUserInputRequest>::from_request(&json!({
+            "session_id": 1,
+            "request_id": "req-1",
+            "answers": { "q1": ["top-secret-passphrase"] }
+        }))
+        .unwrap();
+        assert!(!format!("{secret_input:?}").contains("top-secret-passphrase"));
 
         assert_eq!(Option::<TalkAiModelInput>::from_request(&json!("models/gemini-2.5")), Some(TalkAiModelInput("models/gemini-2.5".into())));
         assert_eq!(Option::<TalkAiModelInput>::from_request(&json!("")), Some(TalkAiModelInput(String::new())));
@@ -549,7 +758,10 @@ mod tests {
         }
 
         let turn = Option::<TalkAiTurnRequest>::from_request(&json!({"session_id": 5, "text": "  hello\nworld  "})).unwrap();
-        assert_eq!(turn, TalkAiTurnRequest { session_id: Some(5), text: "hello\nworld".into() });
+        assert_eq!(turn, TalkAiTurnRequest { session_id: Some(5), text: "hello\nworld".into(), source: TalkAiTurnSource::Text });
+        let ptt = Option::<TalkAiTurnRequest>::from_request(&json!({"session_id": 5, "text": "check status", "source": "ptt"})).unwrap();
+        assert_eq!(ptt.source, TalkAiTurnSource::Ptt);
+        assert_eq!(Option::<TalkAiTurnRequest>::from_request(&json!({"text": "hi", "source": "speaker"})), None);
         let no_sid = Option::<TalkAiTurnRequest>::from_request(&json!({"text": "hi"})).unwrap();
         assert_eq!(no_sid.session_id, None);
         for bad in [json!({}), json!({"text": "   "}), json!({"text": "a\x00b"}), json!({"text": "a".repeat(MAX_TURN_CHARS + 1)}), json!({"text": 1})] {

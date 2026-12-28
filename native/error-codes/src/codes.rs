@@ -550,6 +550,30 @@ codes! {
     TalkChatgptPlanRateLimited = "talk_chatgpt_plan_rate_limited" => refusal(Conflict),
     /// ChatGPT Plan is temporarily unavailable (HTTP 503); credentials are preserved.
     TalkChatgptPlanUnavailable = "talk_chatgpt_plan_unavailable" => refusal(Conflict),
+    /// Codex Talk AI experimental flag (`talk_ai_codex` or `talk_ai_conversation`) is off.
+    TalkCodexDisabled = "talk_codex_disabled" => refusal(Conflict),
+    /// Persistent Codex Talk AI consent (`TALK_AI_CODEX_CONSENT`) has not been granted.
+    TalkCodexConsentRequired = "talk_codex_consent_required" => refusal(Conflict),
+    /// Selected Codex working folder is missing or is not an existing directory.
+    TalkCodexWorkdirInvalid = "talk_codex_workdir_invalid" => refusal(Conflict),
+    /// `codex` CLI binary was not found on the host PATH.
+    TalkCodexNotInstalled = "talk_codex_not_installed" => refusal(Conflict),
+    /// Codex CLI is not signed into a ChatGPT subscription account.
+    TalkCodexAuthRequired = "talk_codex_auth_required" => refusal(Conflict),
+    /// Codex CLI reported API key or unsupported non-subscription billing; refused to prevent pay-per-token charges.
+    TalkCodexApiKeyRejected = "talk_codex_api_key_rejected" => refusal(Conflict),
+    /// Codex subscription usage or rate limit reached; stopped with zero retries and zero paid fallback.
+    TalkCodexRateLimited = "talk_codex_rate_limited" => refusal(Conflict),
+    /// `codex app-server` failed to start, returned an incompatible protocol response, or failed a turn.
+    TalkCodexUnavailable = "talk_codex_unavailable" => refusal(Conflict),
+    /// `codex app-server` child process exited or closed stdio unexpectedly.
+    TalkCodexDisconnected = "talk_codex_disconnected" => refusal(Conflict),
+    /// A pending Codex approval request must be resolved on screen before sending another turn.
+    TalkCodexApprovalPending = "talk_codex_approval_pending" => refusal(Conflict),
+    /// Approving (`accept`) a Codex action requires an explicit on-screen operation, never voice.
+    TalkCodexApprovalUiOnly = "talk_codex_approval_ui_only" => refusal(BadRequest),
+    /// Secret Codex user-input prompts (`isSecret: true`) require on-screen entry, never voice.
+    TalkCodexSecretUiOnly = "talk_codex_secret_ui_only" => refusal(BadRequest),
     /// Another Talk AI turn is still in progress.
     TalkTurnBusy = "talk_turn_busy" => refusal(Conflict),
     /// The secret store could not be read now: the key may well be there.
