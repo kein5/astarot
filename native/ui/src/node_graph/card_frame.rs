@@ -42,6 +42,8 @@ pub enum CardIconGlyph {
     VirtualMic,
     SpeakerOut,
     File,
+    FileAppend,
+    OscSend,
     Plugin,
 }
 
@@ -565,6 +567,29 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .line_to(cx + 3.2, cy)
                 .move_to(cx - 3.0, cy + 3.2)
                 .line_to(cx + 2.2, cy + 3.2);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::FileAppend => {
+            // Document outline with plus sign for local append.
+            path.move_to(cx - 5.5, cy - 7.5)
+                .line_to(cx + 2.0, cy - 7.5)
+                .line_to(cx + 6.0, cy - 3.5)
+                .line_to(cx + 6.0, cy + 7.5)
+                .line_to(cx - 5.5, cy + 7.5)
+                .close()
+                .move_to(cx - 2.5, cy + 2.0)
+                .line_to(cx + 2.5, cy + 2.0)
+                .move_to(cx, cy - 0.5)
+                .line_to(cx, cy + 4.5);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::OscSend => {
+            // Local UDP packet / signal arrow.
+            path.move_to(cx - 6.5, cy + 2.0)
+                .line_to(cx + 5.5, cy - 4.0)
+                .line_to(cx + 1.0, cy + 6.0)
+                .line_to(cx - 1.0, cy + 1.5)
+                .close();
             p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::Plugin => {
