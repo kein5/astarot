@@ -134,15 +134,13 @@ You can use models you trained, models published elsewhere, and models you bough
 
 See [Use your own models](./custom-models).
 
-## Run speech and translation on another PC on your LAN (beta)
-
-> **Beta:** Connecting speech recognition, text to speech, external Japanese synthesis engines, and keyless OpenAI-compatible translation servers across a LAN is available in the 0.10.0 beta. The stable version does not have it yet.
+## Run speech and translation on another PC on your LAN
 
 <Needs>You need: a second PC on the same local network running the server you want to use</Needs>
 
 ASTAROT can connect to speech and translation servers running on another PC on your local network while keeping your microphone, virtual microphone, voice changer (RVC), and VRChat chatbox on your VR PC.
 
-To use ASTAROT on both PCs, prepare the models on the server PC first. In Advanced settings, enter its LAN address and a free port, such as `192.168.1.20:8080`. Choose **Start server**. Use a trusted network only. Anyone who can observe traffic can read the API key, audio and text.
+To use ASTAROT on both PCs, prepare the models on the server PC first. Under "LAN inference server (beta)" in Advanced settings, enter its LAN address and a free port, such as `192.168.1.20:8080`. Choose **Start server**. Use a trusted network only. Anyone who can observe traffic can read the API key, audio and text.
 
 Copy the base URL and API key. On the VR PC, add the path below to the URL and enter the same key for each service you want to use.
 
@@ -161,7 +159,7 @@ For other servers, follow these steps.
 
 When you use plain `http://` or `ws://` to another PC on your LAN, Settings shows a warning that voice and text are sent unencrypted across the local network. Addresses in `100.64.0.0/10` (such as Tailscale) require `https://` or `wss://` and are refused over plain HTTP/WebSocket.
 
-See [Privacy](./privacy#servers-on-another-pc-on-your-lan-beta) for what is sent to LAN servers.
+See [Privacy](./privacy#servers-on-another-pc-on-your-lan) for what is sent to LAN servers.
 
 ## Check where your voice and text go right now
 

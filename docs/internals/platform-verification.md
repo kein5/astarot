@@ -4,11 +4,11 @@
 
 This is the list of records behind the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)). Every cell of the matrix rests on one of the records in this list. A cell with no record says "Not verified".
 
-This matrix covers ASTAROT 0.10.0. The dates and versions below identify the builds tested. A result for an earlier build does not verify 0.10.0.
+This matrix covers ASTAROT 0.11.0. The dates and versions below identify the builds tested. A result for an earlier build does not verify 0.11.0.
 
 Wayland hotkey tests use a private D-Bus desktop to check partial grants, changes and reconnection. Key delivery with another app in front and permission persistence across logins still need checks on KWin and Mutter.
 
-The [CPUI source review](../records/cpui-feature-gaps-2026-12-15.md) records an earlier plan. In 0.10.0, check the desktop “Log” page in the sidebar and switch saved workflows from the wrist launcher in SteamVR. A test of the old VR routes window does not cover the launcher. Sharing a native Wayland window for chat reading remains a [known limitation](../spec/external-interfaces.md#window-sharing-linux).
+The [CPUI source review](../records/cpui-feature-gaps-2026-12-15.md) records an earlier plan. In 0.11.0, check the desktop “Log” page in the sidebar and switch saved workflows from the wrist launcher in SteamVR. A test of the old VR routes window does not cover the launcher. Sharing a native Wayland window for chat reading remains a [known limitation](../spec/external-interfaces.md#window-sharing-linux).
 
 0.7.0 (published on 2026-11-28) was skipped by the decision of 2026-12-03, and the list below includes the pre-release records for both 0.7.0 and 0.8.0. Where the OS version or package format was not recorded in a pre-release note, or where a real-PC check was not run, the corresponding matrix cell keeps its earlier verified version or says "Not verified".
 
@@ -74,6 +74,10 @@ List every package, including the installer and ZIP separately. Repeat the envir
 
 ## Records on real PCs
 
+### 0.11 series
+
+The [0.11.0 release](https://github.com/kein5/astarot/releases/tag/v0.11.0) lists the Windows installer and ZIP and the four Linux packages. [PR #2901](https://github.com/kein5/astarot/pull/2901) changed the public Windows names after the build. Neither that PR nor [PR #2949](https://github.com/kein5/astarot/pull/2949) records a real-PC acceptance run for the final packages. No earlier result counts as a check on 0.11.0.
+
 ### 0.9 series
 
 | Record | Version | OS and package | What was checked | What was not checked |
@@ -137,11 +141,11 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）の根拠にした記録の一覧です。マトリクスのどの欄もこの一覧のどれかの記録に基づきます。記録がない欄は「未検証」と書きます。
 
-この表の対象はASTAROT 0.10.0です。下の記録には実際に確認した日付と版を載せています。以前の版での結果は0.10.0の確認には含めません。
+この表の対象はASTAROT 0.11.0です。下の記録には実際に確認した日付と版を載せています。以前の版での結果は0.11.0の確認には含めません。
 
 Waylandのホットキーは専用の模擬D-Busで一部の許可、割り当ての変更、再接続を確認した。ほかのアプリを操作中にキーが届くか、再ログイン後も許可が残るかはKWinとMutterで実機確認が必要である。
 
-[CPUIのソースの確認記録](../records/cpui-feature-gaps-2026-12-15.md)は当時の計画です。0.10.0ではデスクトップのサイドバーで「ログ」を開き、SteamVRでは手首のランチャーから保存したワークフローを切り替えて確認します。以前のVRの経路画面の試験ではランチャーの動作を確認できません。
+[CPUIのソースの確認記録](../records/cpui-feature-gaps-2026-12-15.md)は当時の計画です。0.11.0ではデスクトップのサイドバーで「ログ」を開き、SteamVRでは手首のランチャーから保存したワークフローを切り替えて確認します。以前のVRの経路画面の試験ではランチャーの動作を確認できません。
 
 チャット読み取りでWaylandネイティブのウィンドウを共有できない点は[既知の制限](../spec/external-interfaces.md#ウィンドウの共有linux)です。
 
@@ -208,6 +212,10 @@ Waylandのホットキーは専用の模擬D-Busで一部の許可、割り当�
 配布物はすべて列挙し、インストーラーとZIPも別の行に書きます。環境ごとに条件と結果を分けます。各項目の結果は合格、不合格、未確認、対象外のいずれかです。根拠がなければ未確認とし、項目ごとに影響と対応方針を書きます。[公開の条件](release-candidates.md#公開の条件)に従って判断します。
 
 ## 実機の記録
+
+### 0.11 系
+
+[0.11.0の公開ページ](https://github.com/kein5/astarot/releases/tag/v0.11.0)にはWindowsのインストーラーとZIP、Linuxの4形式があります。[PR #2901](https://github.com/kein5/astarot/pull/2901)でWindowsのビルド後に公開用の名前を付けるようになりました。このPRにも[PR #2949](https://github.com/kein5/astarot/pull/2949)にも最終配布物の実機での受け入れ記録はありません。以前の結果は0.11.0の確認には含めません。
 
 ### 0.9 系
 

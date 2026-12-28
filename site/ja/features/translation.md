@@ -44,7 +44,7 @@ NLLBのモデルは商用目的では使えません。選ぶときや取得す�
 
 ### 外部の翻訳APIを使う
 
-DeepL、PLaMo、Gemini、OpenAI、Groq、OpenRouter、Google Cloud Translation、Papago Translation（NAVER Cloud Platform）を使えます。「API（クラウドや自分のサーバー）」で使うサービスの認証情報（PapagoはクライアントIDとクライアントシークレット）を登録してから、ページの先頭の「翻訳で使用するエンジン」か、メイン画面の「翻訳エンジン」で選びます。
+DeepL・PLaMo・Gemini・OpenAI・Groq・OpenRouter・Google Cloud Translation・Papago Translation（NAVER Cloud Platform）を使えます。「API（クラウドや自分のサーバー）」で使うサービスの認証情報（PapagoはクライアントIDとクライアントシークレット）を登録してから、ページの先頭の「翻訳で使用するエンジン」で選びます。
 
 - 翻訳する文章は選んだサービスへ送られます。
 - LLMのエンジン（Gemini、OpenAI、Groq、OpenRouter、ローカルLLMなど）には、翻訳する文のほかに、直近の会話を最大5件、言った時刻を付けて送り、ゲーム音声で話した人を見分けているときは話者の記号（`voice A`など。付けた名前は送りません）も添えます。用語辞書の語のうち文に出てくるものも、名前として伝えます。

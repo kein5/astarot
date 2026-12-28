@@ -1,8 +1,8 @@
 # Platform support
 
-This page lists the systems ASTAROT 0.10.0 supports.
+This page lists the systems ASTAROT 0.11.0 supports.
 
-Each version in the tables identifies the build tested. A check on an older version does not verify 0.10.0.
+Each version in the tables identifies the build tested. A check on an older version does not verify 0.11.0.
 
 Passing automated tests does not mean a feature has been seen working on a real PC. This page keeps the level of support apart from how it was checked, and says "not verified" wherever there is no record. Memory, GPU and disk space are on [System requirements](requirements).
 
@@ -28,10 +28,12 @@ How it was checked:
 
 ## Systems and packages
 
+For [0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0), the Windows installer is `ASTAROT-0.11.0-windows-x64-setup.exe` and the ZIP archive is `ASTAROT-0.11.0-windows-x64.zip`.
+
 | System | Package | Level | CI | Real PC |
 |---|---|---|---|---|
-| Windows 11 (x64) | Installer (`ASTAROT_setup.exe`) | Supported | Contents checked. Install, update and rollback tested with a small stand-in payload | 0.5.1: update from 0.5.0 and start after the update. A fresh install is not verified |
-| Windows 11 (x64) | ZIP (`ASTAROT.zip`) | Supported | Contents checked | 0.5.1: unpacked and started |
+| Windows 11 (x64) | Installer (0.7–0.10: `ASTAROT_setup.exe`) | Supported | Contents checked. Install, update and rollback tested with a small stand-in payload | 0.5.1: update from 0.5.0 and start after the update. A fresh install is not verified |
+| Windows 11 (x64) | ZIP (0.7–0.10: `ASTAROT.zip`) | Supported | Contents checked | 0.5.1: unpacked and started |
 | Windows 11 (x64) | CUDA ZIP (releases up to 0.5 only) | Ended with 0.5 | None | Since 0.5.0 it holds the same files as the ZIP. 0.6.0 no longer makes it; every PC uses the ZIP or the installer above |
 | Windows 10 (x64) | The installer and the ZIP | Best effort | None | Not verified |
 | Ubuntu 24.04, Debian 13 (x64) | deb | Supported | Installed on a clean system: the libraries resolve, the bundled speech engine starts, removal leaves nothing. The window is not opened | Not verified |
@@ -78,7 +80,7 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 | Saved phrases and avatar parameter link | Not verified on a real PC (avatar link in VRChat not verified) | Not verified | Core and OSC adapter tests |
 | Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. ASTAROT cannot open the native Wayland screen picker | Tests without models only |
 | Sending messages to VRChat (OSC) | 0.6.0-beta.1: used with real VRChat without a Windows Firewall prompt | Not verified | Tests without devices, and an integration test with a stand-in OSC receiver (both systems) |
-| Desktop log | Not verified on 0.10.0 | Not verified on 0.10.0 | Open "Log" in the sidebar and select a row to check the text and timing |
+| Desktop log | Not verified on 0.11.0 | Not verified on 0.11.0 | Open "Log" in the sidebar and select a row to check the text and timing |
 | Launcher on your wrist in VR | Not verified with a real headset | Not verified with a real headset | Tests with a fake SteamVR, from a controller to the core and back |
 | VR captions and earlier VR controls | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
 | Desktop caption overlay | Not verified since 0.5. Before 0.5, shown on top of VRChat | Not verified | Linux X11 window test |
