@@ -3,7 +3,7 @@
 //! See `cargo run --example items` for the confirmation and persistence boundary.
 use crate::point_menu::{PointMenu, PointMenuItem, PointMenuResult};
 use crate::state_mark::{ItemMark, mark_turn, paint_item_mark};
-use crate::{SegalPalette, SegalTheme, SwitchOptions, danger_theme, scaled_switch};
+use crate::{SegalPalette, SegalTheme, SwitchOptions, scaled_switch};
 use cpui::{Color, Font, IconName, Key, Painter, Rect, Sizing, Ui, accesskit::Role};
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -41,17 +41,6 @@ pub(crate) fn selected_ground(palette: &SegalPalette) -> Color {
 
 fn row_height(scale: f32) -> f32 {
     (TITLE_HEIGHT + DETAIL_HEIGHT) * scale + 2. * ROW_INSET_Y
-}
-
-/// Width in logical pixels at 100% scaling, given the available application width.
-pub fn item_sidebar_width(width: f32) -> f32 {
-    if width < 680. {
-        70.
-    } else if width < 960. {
-        230.
-    } else {
-        270.
-    }
 }
 
 /// Use distinct, stable IDs. The switch always reflects the committed value.
@@ -865,92 +854,6 @@ fn paint_name(p: &mut Painter<'_>, theme: &SegalTheme, i: usize, name: &str, fac
     } else if let Some(text) = detail {
         let line = crate::sentence_prefix(text, width, |v| p.measure(small, v));
         p.text(small, (x, second), line, c.secondary_text);
-    }
-}
-
-/// One labeled fact, or the fallback for an empty or unknown snapshot.
-#[derive(Clone, Copy)]
-pub struct StatusLine<'a, Icon> {
-    pub icon: Icon,
-    pub text: &'a str,
-}
-
-/// The caller provides up to four facts in priority order. With no facts,
-/// supply an explicit empty or unknown message in `fallback`. For recovery
-/// use `alert`, an explanation and a replacement action.
-pub struct StatusCard<'a, Id, Icon = IconName> {
-    pub title: &'a str,
-    pub lines: &'a [StatusLine<'a, Icon>],
-    pub fallback: StatusLine<'a, Icon>,
-    pub alert: bool,
-    pub action: Id,
-    pub label: &'a str,
-    pub action_icon: IconName,
-    pub destructive: bool,
-}
-
-impl<Id: Copy, Icon: Copy> StatusCard<'_, Id, Icon> {
-    /// Returns the action ID only on activation. Keep this outside the scroll area.
-    /// Give each card a stable parent with `ui.key` if siblings change or repeat.
-    pub fn show(
-        &self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        compact: bool,
-        mut draw_icon: impl FnMut(&mut Painter<'_>, Icon, Rect, Color),
-    ) -> Option<Id> {
-        let s = scale(theme);
-        let c = theme.palette;
-        ui.column()
-            .w_fill()
-            .p(if compact { 5. } else { 10. } * s)
-            .gap(6. * s)
-            .bg(c.surface)
-            .border(1., if self.alert { c.state_failed } else { c.border })
-            .rounded(theme.radii.group)
-            .children(|ui| {
-                if !compact {
-                    ui.text(self.title).font_semibold().aria_role(Role::Heading).w_fill();
-                }
-                let lines = if self.lines.is_empty() { std::slice::from_ref(&self.fallback) } else { self.lines };
-                for line in lines.iter().take(4) {
-                    ui.row().w_fill().items_center().justify_center().gap(6. * s).children(|ui| {
-                        let mut icon = ui.canvas(20. * s, 20. * s);
-                        let hint = format!("{}\n{}", self.title, line.text);
-                        if compact {
-                            icon = icon
-                                .focusable()
-                                .aria_role(Role::Image)
-                                .aria_label(line.text)
-                                .aria_description(self.title);
-                        }
-                        let r = icon
-                            .paint(|p| draw_icon(p, line.icon, Rect::new(s, s, 18. * s, 18. * s), c.secondary_text));
-                        if compact {
-                            ui.tooltip(&r, &hint);
-                        } else {
-                            ui.text(line.text).w_fill().text_size(13. * s).text_color(c.secondary_text);
-                        }
-                    });
-                }
-                let mut t = ui.theme();
-                t.control_height = 44. * s;
-                if self.destructive {
-                    t = danger_theme(&t, theme);
-                }
-                ui.key("segal.status.action", |ui| {
-                    ui.with_theme(t, |ui| {
-                        let button = ui
-                            .button(if compact { "" } else { self.label })
-                            .icon(self.action_icon)
-                            .aria_label(self.label)
-                            .when(self.destructive, |b| b.outline())
-                            .when(compact, |b| b.tooltip(self.label))
-                            .w_fill();
-                        button.clicked().then_some(self.action)
-                    })
-                })
-            })
     }
 }
 

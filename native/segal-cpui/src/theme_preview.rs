@@ -10,9 +10,9 @@ use crate::components::RowDescription;
 use crate::tokens::{SegalPalette, SegalTheme};
 
 /// Preview card outer width at 100% UI scaling (fits 4 cards cleanly across an 800 px column).
-pub const THEME_CARD_WIDTH_BASE: f32 = 172.0;
+const THEME_CARD_WIDTH_BASE: f32 = 172.0;
 /// Inner miniature UI preview height at 100% UI scaling.
-pub const THEME_PREVIEW_HEIGHT_BASE: f32 = 92.0;
+const THEME_PREVIEW_HEIGHT_BASE: f32 = 92.0;
 
 /// Options for rendering one [`theme_preview_card`].
 pub struct ThemePreviewCard<'a> {
@@ -40,7 +40,7 @@ pub struct ThemeCardResponse {
 /// Paints a miniature app interface inside `bounds` strictly from `preview`.
 ///
 /// The label carries the host selection check, leaving the preview colors unchanged.
-pub fn paint_theme_preview(
+fn paint_theme_preview(
     painter: &mut Painter<'_>,
     bounds: Rect,
     preview: SegalPalette,

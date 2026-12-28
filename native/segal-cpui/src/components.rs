@@ -3,7 +3,7 @@
 //! Following the two-tier split from the UI framework PoC report:
 //! - Complex interactive/IME/accessibility controls (`TextInput`, `Switch`, `Slider`, `Select`,
 //!   `Button`, `List`, `Dialog`) use CPUI's built-in widgets styled through [`SegalTheme::to_cpui_theme`].
-//! - Domain layout shells (`setting_group`, `setting_row`, `status_readout`, `section_header`)
+//! - Domain layout shells (`setting_group`, `setting_row_with_focus`, `status_readout`, `section_header`)
 //!   live here so ASTAROT's spacing, borders, and narrow-width stacking rules stay consistent.
 
 
@@ -13,13 +13,13 @@ use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side
 
 use crate::tokens::SegalTheme;
 
-/// Width threshold (logical px) below which [`setting_row`] stacks the control beneath its label
+/// Width threshold (logical px) below which [`setting_row_with_focus`] stacks the control beneath its label
 /// (`DESIGN.md`: "Field labels stack below 700px").
-pub const NARROW_BREAKPOINT: f32 = 700.0;
+const NARROW_BREAKPOINT: f32 = 700.0;
 
 /// Maximum width (logical px at 100% UI scaling) of a settings page body column so labels and
 /// controls stay close and scannable even on wide or maximized windows.
-pub const SETTING_CONTENT_MAX_WIDTH_BASE: f32 = 800.0;
+const SETTING_CONTENT_MAX_WIDTH_BASE: f32 = 800.0;
 
 /// Computes the readable maximum width (logical px) of a settings page body column at `theme`'s
 /// UI scaling.
@@ -72,18 +72,6 @@ fn compact_row_fits_side_by_side(available_width: f32, theme: &SegalTheme) -> bo
     available_width >= min_label + theme.spacing.medium + compact_control_slot_width(theme)
 }
 
-/// Computes the label column width (logical px) for a two-column [`setting_row`], or returns
-/// `None` when the row should stack vertically.
-///
-/// Stacks whenever `available_width` is below [`NARROW_BREAKPOINT`] or cannot fit both a scaled
-/// label column and a usable control column side by side.
-pub fn setting_row_label_width(available_width: f32, theme: &SegalTheme) -> Option<f32> {
-    if available_width < NARROW_BREAKPOINT {
-        return None;
-    }
-    two_column_label_width(available_width, theme)
-}
-
 /// The label column's width for a row that has `available_width` in a window `window_width`
 /// wide, or `None` when the row stacks: in a window under [`NARROW_BREAKPOINT`], or where the row
 /// cannot hold two columns. The window decides, not the row's own width: beside a navigation
@@ -124,7 +112,7 @@ fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f3
 ///
 /// Unlike two-column field rows, trailing rows do not force the label box to fill this width:
 /// short labels keep their natural width so shrinking a window never locks a card wide.
-pub fn trailing_row_label_width(
+fn trailing_row_label_width(
     window_width: f32,
     available_width: f32,
     kind: TrailingControl,
@@ -467,36 +455,6 @@ impl<W: Widget> RowDescription for cpui::Element<'_, '_, W> {
     }
 }
 
-/// One settings row with a label, optional tooltip description, and right-aligned control.
-///
-/// The optional `description` is exposed via CPUI's `.tooltip(...)` on pointer hover, via a
-/// focusable info mark for keyboard users, and in AccessKit before hover. `control` gives its
-/// controls the same words ([`RowDescription::row_description`]). Callers that want
-/// focusing the row's own control to reveal the tooltip without adding an extra Tab stop on the
-/// info mark can use [`setting_row_with_focus`]. Automatically stacks the control under the label
-/// when the available width is narrower than [`NARROW_BREAKPOINT`] or too tight for a scaled
-/// two-column layout.
-pub fn setting_row(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    label: &str,
-    description: Option<&str>,
-    control: impl FnOnce(&mut Ui<'_>),
-) {
-    render_setting_row(
-        ui,
-        theme,
-        RowWords::Label { label, description },
-        RowMode::Standard,
-        true,
-        |ui| {
-            control(ui);
-            false
-        },
-        |_| {},
-    );
-}
-
 /// One settings row whose optional tooltip description opens on pointer hover over the label AND
 /// while any control rendered by `control` reports keyboard focus (`Response::focused()`).
 ///
@@ -516,38 +474,6 @@ pub fn setting_row_with_focus(
         ui,
         theme,
         RowWords::Label { label, description },
-        RowMode::Standard,
-        false,
-        control,
-        |_| {},
-    );
-}
-
-/// One settings row whose name is followed by a sentence that stays on screen, with the row's
-/// `details` as the hint after that sentence.
-///
-/// For what leaves the PC, or what a switch changes beyond itself (`DESIGN.md`: said in one
-/// sentence that stays on screen; its details are the hint after that sentence, not after the
-/// label). The `lead` sentence goes under the name in the description's look, and the info mark
-/// follows its last line; the name has no mark. The details open in a tooltip under the
-/// sentence, so that it stays in view beside them, while the pointer is on the sentence and while
-/// a control rendered by `control` reports keyboard focus. In the stacked layout that tooltip
-/// opens above the sentence, as a row's does above its label, so that it does not cover the
-/// control. Each control whose focus `control` reports carries [`lead_description`] as its
-/// accessible description, and the info mark is left out of the AccessKit tree, as in
-/// [`setting_row_with_focus`].
-pub fn setting_row_with_lead(
-    ui: &mut Ui<'_>,
-    theme: &SegalTheme,
-    label: &str,
-    lead: &str,
-    details: &str,
-    control: impl FnOnce(&mut Ui<'_>) -> bool,
-) {
-    render_setting_row(
-        ui,
-        theme,
-        RowWords::Lead { label, lead, details },
         RowMode::Standard,
         false,
         control,
@@ -661,7 +587,8 @@ enum RowMode {
     Trailing(TrailingControl),
 }
 
-/// The accessible description of a control of a [`setting_row_with_lead`]: the sentence, then the
+/// The accessible description of a control in a lead-sentence row (such as
+/// [`setting_row_trailing_with_lead`] or [`setting_toggle_row_with_lead`]): the sentence, then the
 /// details (`DESIGN.md`: "The control is described by the sentence, then the details").
 pub fn lead_description(lead: &str, details: &str) -> String {
     format!("{lead} {details}")
@@ -1087,8 +1014,8 @@ mod tests {
             ui.column().fill().p(16.0).gap(12.0).children(|ui| {
                 section_header(ui, &self.theme, "見出し", Some("補足説明"));
                 setting_group(ui, &self.theme, "グループ", |ui| {
-                    setting_row(ui, &self.theme, "スイッチ項目", Some("説明文"), |ui| {
-                        ui.switch(&mut self.checked, "オン").row_description(Some("説明文"));
+                    setting_row_with_focus(ui, &self.theme, "スイッチ項目", Some("説明文"), |ui| {
+                        ui.switch(&mut self.checked, "オン").row_description(Some("説明文")).response().focused()
                     });
                 });
                 status_readout(ui, &self.theme, ReadoutTone::Active, "設定を読み込みました");
@@ -1251,31 +1178,29 @@ mod tests {
         let large = SegalTheme::lilac().with_ui_scaling(200);
         assert_eq!(row_label_width(1280.0, 900.0, &large), None);
         assert!(row_label_width(1280.0, 1000.0, &large).is_some());
-        // A row as wide as its window is judged as before.
-        assert_eq!(row_label_width(860.0, 802.0, &theme), setting_row_label_width(802.0, &theme));
     }
 
     #[test]
-    fn setting_row_label_width_scales_and_stacks_cleanly() {
+    fn row_label_width_scales_and_stacks_cleanly() {
         let normal = SegalTheme::lilac();
-        assert_eq!(setting_row_label_width(480.0, &normal), None);
-        assert_eq!(setting_row_label_width(699.0, &normal), None);
+        assert_eq!(row_label_width(480.0, 480.0, &normal), None);
+        assert_eq!(row_label_width(699.0, 699.0, &normal), None);
         // 860 logical px window (1077 physical px at 125% DPI) has ~802 px inside the group card.
         // The label takes what the control column leaves of a settings page's 800 px.
         let beside_the_control = 800.0 - normal.spacing.medium - CONTROL_COLUMN_WIDTH_AT_100;
-        assert_eq!(setting_row_label_width(802.0, &normal), Some(beside_the_control));
+        assert_eq!(row_label_width(860.0, 802.0, &normal), Some(beside_the_control));
         // A wider row gives it a share of the width and not all of it: the width is the last
         // frame's, and a label that took every pixel of it could widen the page on every frame.
-        assert_eq!(setting_row_label_width(1400.0, &normal), Some((1400.0 * LABEL_WIDTH_RATIO).round()));
+        assert_eq!(row_label_width(1400.0, 1400.0, &normal), Some((1400.0 * LABEL_WIDTH_RATIO).round()));
         // At a small UI size the words are cut no smaller than they are readable, and the
         // control column keeps the room for them.
         let small = SegalTheme::lilac().with_ui_scaling(40);
-        let label = setting_row_label_width(701.0, &small).expect("two columns");
+        let label = row_label_width(701.0, 701.0, &small).expect("two columns");
         assert!(label < 0.5 * 701.0, "{label}");
         // High UI scaling on a compact window stacks rather than crushing label/control.
         let high_scale = SegalTheme::lilac().with_ui_scaling(150);
-        assert_eq!(setting_row_label_width(720.0, &high_scale), None);
-        assert!(setting_row_label_width(1280.0, &high_scale).is_some());
+        assert_eq!(row_label_width(720.0, 720.0, &high_scale), None);
+        assert!(row_label_width(1280.0, 1280.0, &high_scale).is_some());
         // Trailing switch rows stay two-column on narrow windows where label + switch comfortably
         // fit, and stack only when width is genuinely too tight.
         assert_eq!(trailing_row_label_width(640.0, 520.0, TrailingControl::Switch, &normal), Some(448.0));
@@ -1563,9 +1488,9 @@ mod tests {
                 ui.column().fill().p(12.0).gap(6.0).children(|ui| {
                     setting_group(ui, &self.theme, "利用状況の送信", |ui| {
                         let described = lead_description(LEAD, DETAILS);
-                        setting_row_with_lead(ui, &self.theme, NAME, LEAD, DETAILS, |ui| {
+                        setting_row_trailing_with_lead(ui, &self.theme, NAME, LEAD, DETAILS, TrailingControl::Button, |ui| {
                             ui.switch(&mut self.on, "").aria_label(NAME).row_description(Some(&described)).response().focused()
-                        });
+                        }, |_| {});
                     });
                 });
             }
@@ -1813,7 +1738,7 @@ mod tests {
                         let font = Font::ui(self.theme.typography.body).weight(FontWeight::MEDIUM);
                         self.natural_width = ui.font_system().measure(font, self.label);
                         let (_, r) = ui.column().w_fill().children_with_response(|ui| {
-                            setting_row(
+                            setting_row_with_focus(
                                 ui,
                                 &self.theme,
                                 self.label,
@@ -1824,6 +1749,7 @@ mod tests {
                                         .w_fill()
                                         .response();
                                     self.control_rect = resp.rect();
+                                    resp.focused()
                                 },
                             );
                         });
@@ -1885,12 +1811,6 @@ mod tests {
                         .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label))
                         .and_then(|(_, n)| n.bounds())
                         .expect("label text bounds");
-                    let icon_bounds = tree
-                        .nodes
-                        .iter()
-                        .find(|(_, n)| n.label() == Some(label) && n.description() == Some(desc))
-                        .and_then(|(_, n)| n.bounds())
-                        .expect("info icon bounds");
 
                     let expected_label_w = row_label_width(width, app.row_available, &theme);
                     match expected_label_w {
@@ -1899,13 +1819,6 @@ mod tests {
                             assert!(
                                 label_bounds.x1 <= label_col_right + 1.0,
                                 "label text overflowed column at width={width} dpi={dpi} scale={scale}: text_x1={}, col_right={label_col_right}",
-                                label_bounds.x1
-                            );
-                            assert!(
-                                icon_bounds.x0 >= label_bounds.x1 - 1.0
-                                    && icon_bounds.x1 <= label_col_right + 1.0
-                                    && (icon_bounds.x1 - icon_bounds.x0) >= 11.5,
-                                "info icon clipped or pushed outside label column at width={width} dpi={dpi} scale={scale}: icon={icon_bounds:?}, text_x1={}, col_right={label_col_right}",
                                 label_bounds.x1
                             );
                             if expect_wrap_in_two_col {
@@ -1966,12 +1879,12 @@ mod tests {
                             }
                         }
                         None => {
-                            // Stacked layout: both label and info icon stay inside row width,
+                            // Stacked layout: label stays inside row width,
                             // and control fills the row width underneath the label.
                             let row_right = f64::from(app.row_rect.x + app.row_rect.w);
                             assert!(
-                                icon_bounds.x1 <= row_right + 1.0,
-                                "stacked info icon overflowed row width at width={width} scale={scale}: icon={icon_bounds:?}, row_right={row_right}"
+                                label_bounds.x1 <= row_right + 1.0,
+                                "stacked label overflowed row width at width={width} scale={scale}: label={label_bounds:?}, row_right={row_right}"
                             );
                             assert!(
                                 (app.control_rect.x - app.row_rect.x).abs() <= 1.0,

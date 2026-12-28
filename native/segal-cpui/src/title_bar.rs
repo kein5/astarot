@@ -22,9 +22,9 @@ use cpui::{Align, Color, Font, FontWeight, Key, Motion, Painter, Place, Rect, Si
 use crate::tokens::SegalTheme;
 
 /// Title bar height in logical px at 100% UI scaling (Tauri: `--title_bar_height: 3.4rem`).
-pub const TITLE_BAR_HEIGHT_BASE: f32 = 34.0;
+const TITLE_BAR_HEIGHT_BASE: f32 = 34.0;
 /// Window button width in logical px at 100% UI scaling (Tauri: `4.4rem`).
-pub const TITLE_BAR_BUTTON_WIDTH_BASE: f32 = 44.0;
+const TITLE_BAR_BUTTON_WIDTH_BASE: f32 = 44.0;
 /// Width of the window and tooltip borders, in logical px.
 const HAIRLINE: f32 = 1.0;
 /// Side of the window button icons, in logical px, as the system's caption glyphs are.

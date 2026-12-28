@@ -65,7 +65,7 @@ pub fn sentence_prefix(text: &str, width: f32, mut measure: impl FnMut(&str) -> 
 /// A factor guessed for one font leaves the text low or high in the next, so ask the
 /// fonts the window draws with. Take them from [`cpui::Ui::font_system`] before the
 /// canvas borrows the `Ui`. The baseline still snaps to a device pixel.
-pub fn centered_line_top(fonts: &cpui::FontSystem, font: cpui::Font, center_y: f32) -> f32 {
+pub(crate) fn centered_line_top(fonts: &cpui::FontSystem, font: cpui::Font, center_y: f32) -> f32 {
     let metrics = fonts.metrics(font);
     center_y - (metrics.ascent + metrics.descent) / 2.
 }

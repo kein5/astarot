@@ -8,7 +8,8 @@
 use cpui::accesskit::Role;
 use cpui::{Color, Font, LineCap, Painter, Path, Rect, Response, Sizing, StrokeStyle, Ui};
 
-use crate::{SegalPalette, SegalTheme, Step, centered_line_top, contrast_ratio, sentence_prefix};
+use crate::compact_text::centered_line_top;
+use crate::{SegalPalette, SegalTheme, Step, contrast_ratio, sentence_prefix};
 
 /// The narrowest the bars may be beside the names at 100% scaling. Below it the names go above.
 const BESIDE: f32 = 180.;
