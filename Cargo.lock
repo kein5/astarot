@@ -554,6 +554,7 @@ version = "0.0.0"
 name = "astarot-net-transport"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "httparse",
  "libc",
  "proptest",
@@ -725,6 +726,7 @@ dependencies = [
  "astarot-ops",
  "astarot-test-fakes",
  "astarot-translation",
+ "base64 0.23.1",
  "ort",
  "serde_json",
  "tungstenite",

@@ -9,6 +9,7 @@ publish = false
 # The versions come from the workspace (the root Cargo.toml), the ones the crates that used
 # their own transport had.
 [dependencies]
+base64 = { workspace = true }
 httparse = { workspace = true }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 # The Mozilla roots of every TLS connection. Only this crate uses them, so the version is pinned
