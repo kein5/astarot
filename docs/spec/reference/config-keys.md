@@ -140,7 +140,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `AUTO_DOWNLOAD_MODELS` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SAFE_MODE` | `bool` | bool | `true` | batched after 2 seconds | A main switch whose predicted memory passes the budget line cannot be turned on (#1971). On by default. |
 | `RESOURCE_BUDGET_DEDUCTION_GIB` | `i64` | int (0 to MAX_BUDGET_DEDUCTION_GIB) | `4` | batched after 2 seconds | What the budget line leaves from each memory's size, in GiB (#1925). |
-| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `Value` | dict, custom validation | `{}` | immediately | The consents to the downloads of the models of earlier versions, by model. |
+| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `LegacyModelConsents` | dict, custom validation | `{}` | immediately | The consents to the downloads of the models of earlier versions, by model. |
 | `SELECTED_TAB_NO` | `String` | str (one of `SELECTABLE_TAB_NO_LIST`) | `"1"` | batched after 2 seconds | One of `SELECTABLE_TAB_NO_LIST`. |
 | `SELECTED_TRANSCRIPTION_ENGINE` | `Option<String>` | str or null, custom validation | `null` | batched after 2 seconds | One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen. |
 | `SELECTED_RELEASE_CHANNEL` | `String` | str (one of `SELECTABLE_RELEASE_CHANNEL_LIST`) | `"stable"` | batched after 2 seconds | One of `SELECTABLE_RELEASE_CHANNEL_LIST`. |
@@ -251,9 +251,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_OCR_CAPTURE` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | not saved |  |
-| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | not saved | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
-| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | not saved |  |
+| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `AvailabilityMap` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | not saved | Which built-in weights are downloaded. |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | not saved |  |
+| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | not saved |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
@@ -267,7 +267,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_OPENAI_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_CUSTOM_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
 | `SELECTABLE_DEEPGRAM_MODEL_LIST` | `Vec<Value>` | list | `[]` | not saved |  |
-| `DEEPGRAM_MODEL_LANGUAGES` | `Value` | dict | `{}` | not saved | The languages of each Deepgram model. |
+| `DEEPGRAM_MODEL_LANGUAGES` | `ModelLanguages` | dict | `{}` | not saved | The languages of each Deepgram model. |
 
 ---
 
@@ -409,7 +409,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `AUTO_DOWNLOAD_MODELS` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SAFE_MODE` | `bool` | bool | `true` | 2秒後にまとめて | A main switch whose predicted memory passes the budget line cannot be turned on (#1971). On by default. |
 | `RESOURCE_BUDGET_DEDUCTION_GIB` | `i64` | int（0〜MAX_BUDGET_DEDUCTION_GIB） | `4` | 2秒後にまとめて | What the budget line leaves from each memory's size, in GiB (#1925). |
-| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `Value` | dict、独自の検証 | `{}` | 即時 | The consents to the downloads of the models of earlier versions, by model. |
+| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `LegacyModelConsents` | dict、独自の検証 | `{}` | 即時 | The consents to the downloads of the models of earlier versions, by model. |
 | `SELECTED_TAB_NO` | `String` | str（`SELECTABLE_TAB_NO_LIST`のどれか） | `"1"` | 2秒後にまとめて | One of `SELECTABLE_TAB_NO_LIST`. |
 | `SELECTED_TRANSCRIPTION_ENGINE` | `Option<String>` | str か null、独自の検証 | `null` | 2秒後にまとめて | One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen. |
 | `SELECTED_RELEASE_CHANNEL` | `String` | str（`SELECTABLE_RELEASE_CHANNEL_LIST`のどれか） | `"stable"` | 2秒後にまとめて | One of `SELECTABLE_RELEASE_CHANNEL_LIST`. |
@@ -520,9 +520,9 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_OCR_CAPTURE` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_CHECK_ENERGY_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_CHECK_ENERGY_RECEIVE` | `bool` | bool | `false` | 保存しない |  |
-| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `Value` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | 保存しない | Which built-in weights are downloaded. |
-| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `Value` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
-| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `Value` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | 保存しない |  |
+| `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT` | `AvailabilityMap` | dict | `{"m2m100_418M-ct2-int8": false, "m2m100_1.2B-ct2-int8": false, "nllb-200-distilled-600M-ct2-int8": false, "nllb-200-distilled-1.3B-ct2-int8": false}` | 保存しない | Which built-in weights are downloaded. |
+| `SELECTABLE_TRANSLATION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"DeepL_API": false, "Google_Cloud_API": false, "Papago_API": false, "CTranslate2": false, "Plamo_API": false, "Gemini_API": false, "OpenAI_API": false, "ChatGPT_Plan": false, "External_CLI": false, "LMStudio": false, "OpenAI_Compatible": false, "Ollama": false, "Groq_API": false, "OpenRouter_API": false}` | 保存しない |  |
+| `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS` | `AvailabilityMap` | dict | `{"SpeechCpp": false, "Groq_Whisper": false, "OpenAI_Whisper": false, "Custom_Whisper": false, "Deepgram": false}` | 保存しない |  |
 | `SELECTABLE_PLAMO_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_GEMINI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_OPENAI_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
@@ -536,4 +536,4 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTABLE_OPENAI_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_CUSTOM_WHISPER_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
 | `SELECTABLE_DEEPGRAM_MODEL_LIST` | `Vec<Value>` | list | `[]` | 保存しない |  |
-| `DEEPGRAM_MODEL_LANGUAGES` | `Value` | dict | `{}` | 保存しない | The languages of each Deepgram model. |
+| `DEEPGRAM_MODEL_LANGUAGES` | `ModelLanguages` | dict | `{}` | 保存しない | The languages of each Deepgram model. |

@@ -2620,7 +2620,7 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     // A model with a non-commercial license is used only after its license was agreed to.
     let config = run.link.backend().core().config();
     config
-        .write(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, serde_json::json!({ "m2m100_418M-ct2-int8": true, "nllb-200-distilled-600M-ct2-int8": true }))
+        .write_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, serde_json::json!({ "m2m100_418M-ct2-int8": true, "nllb-200-distilled-600M-ct2-int8": true }))
         .expect("the models on this PC are set");
     let model = "Translation model";
     stage.frames_until("the model can be chosen", |stage| !stage.node(Role::ComboBox, model).is_disabled());
@@ -2771,7 +2771,7 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     let config = run.link.backend().core().config();
     assert_eq!(config.transcription().engine, None, "none is chosen in a new profile");
     assert!(stage.says("Groq Whisper: Register its API key"));
-    config.write(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
+    config.write_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
     assert!(stage.app.frame.open_setting("transcription.engine"));
     stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
     stage.key(Key::Down);

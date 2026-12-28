@@ -161,7 +161,7 @@ impl Core {
     /// threads and the checks each write their own engine's entry, some under the credential lock
     /// and some under none: a map read, changed and stored back put another engine's entry
     /// written meanwhile back to what it was (`docs/spec/atomicity.md`, AR-04, RV-04).
-    pub(crate) fn set_status_entry(&self, status_key: Setting<Value>, engine: &str, available: bool) {
+    pub(crate) fn set_status_entry(&self, status_key: Setting<crate::config::AvailabilityMap>, engine: &str, available: bool) {
         self.config().update(status_key.name(), |status| match status {
             Value::Object(map) => {
                 let mut map = map.clone();
@@ -174,7 +174,7 @@ impl Core {
     }
 
     /// Marks an engine unavailable in one of the status maps.
-    fn mark_unavailable(&self, status_key: Setting<Value>, engine: &str) {
+    fn mark_unavailable(&self, status_key: Setting<crate::config::AvailabilityMap>, engine: &str) {
         self.set_status_entry(status_key, engine, false);
     }
 

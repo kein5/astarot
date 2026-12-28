@@ -15,6 +15,130 @@ use super::{Config, keys};
 use astarot_tts::settings::{ENGINES, EngineVoice, IRODORI_CPU, SPEECHCPP, VoiceSettings};
 use serde_json::{Map, Number, Value, json};
 
+/// `LEGACY_MODEL_DOWNLOAD_CONSENTS` (#1477): consent timestamps or markers for downloads from
+/// earlier versions, by model id, preserving entry order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LegacyModelConsents {
+    entries: Vec<(String, String)>,
+}
+
+impl LegacyModelConsents {
+    pub fn get(&self, model: &str) -> Option<&str> {
+        self.entries.iter().find(|(id, _)| id == model).map(|(_, consent)| consent.as_str())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries.iter().map(|(id, consent)| (id.as_str(), consent.as_str()))
+    }
+}
+
+impl SettingValue for LegacyModelConsents {
+    fn from_stored(value: &Value) -> Self {
+        let entries = value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+            .collect();
+        Self { entries }
+    }
+
+    fn to_stored(&self) -> Value {
+        let map: Map<String, Value> = self.entries.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        Value::Object(map)
+    }
+
+    fn holds(value: &Value) -> bool {
+        value.as_object().is_some_and(|object| object.values().all(Value::is_string))
+    }
+}
+
+/// Live availability map (`SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT`,
+/// `SELECTABLE_TRANSLATION_ENGINE_STATUS`, `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS`, #1477),
+/// preserving entry order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AvailabilityMap {
+    entries: Vec<(String, bool)>,
+}
+
+impl AvailabilityMap {
+    pub fn get(&self, name: &str) -> Option<bool> {
+        self.entries.iter().find(|(id, _)| id == name).map(|(_, available)| *available)
+    }
+
+    pub fn is_available(&self, name: &str) -> bool {
+        self.get(name) == Some(true)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.entries.iter().map(|(id, available)| (id.as_str(), *available))
+    }
+}
+
+impl SettingValue for AvailabilityMap {
+    fn from_stored(value: &Value) -> Self {
+        let entries = value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.as_bool().unwrap_or(false)))
+            .collect();
+        Self { entries }
+    }
+
+    fn to_stored(&self) -> Value {
+        let map: Map<String, Value> = self.entries.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect();
+        Value::Object(map)
+    }
+
+    fn holds(value: &Value) -> bool {
+        value.as_object().is_some_and(|object| object.values().all(Value::is_boolean))
+    }
+}
+
+/// `DEEPGRAM_MODEL_LANGUAGES` (#1477): supported language codes per Deepgram model, preserving
+/// entry order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelLanguages {
+    entries: Vec<(String, Vec<String>)>,
+}
+
+impl ModelLanguages {
+    pub fn get(&self, model: &str) -> Option<&[String]> {
+        self.entries.iter().find(|(id, _)| id == model).map(|(_, langs)| langs.as_slice())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.entries.iter().map(|(id, langs)| (id.as_str(), langs.as_slice()))
+    }
+}
+
+impl SettingValue for ModelLanguages {
+    fn from_stored(value: &Value) -> Self {
+        let entries = value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| {
+                let langs = v.as_array()?.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                Some((k.clone(), langs))
+            })
+            .collect();
+        Self { entries }
+    }
+
+    fn to_stored(&self) -> Value {
+        let map: Map<String, Value> = self.entries.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        Value::Object(map)
+    }
+
+    fn holds(value: &Value) -> bool {
+        value
+            .as_object()
+            .is_some_and(|object| object.values().all(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_string))))
+    }
+}
+
 /// A window's saved place and size (`MAIN_WINDOW_GEOMETRY` and `SETTINGS_WINDOW_GEOMETRY`, #1477):
 /// four whole numbers (`x_pos`, `y_pos`, `width`, `height`), defaulting to the built-in size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
