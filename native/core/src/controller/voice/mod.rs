@@ -2464,17 +2464,26 @@ impl Voice {
         Some(Ok(()))
     }
 
-    /// A chat message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
+    /// A chat or TRIMASEL input message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
     fn spoken(&self, event: &SpokenMessage) -> Result<(), ()> {
-        if event.kind != "chat" {
+        if event.kind != "chat" && event.kind != "trimasel_input" {
             // The microphone speaks only realtime finals: `Core::publish_mic_voice`.
             return Ok(());
         }
         let settings = self.bus.settings();
-        let speaks = matches!((event.stage, settings.mode.as_str()), (SpeechStage::Original, "original") | (SpeechStage::Translated, "translated"));
+        let speaks = if event.kind == "trimasel_input" {
+            settings.mode != "off"
+        } else {
+            matches!((event.stage, settings.mode.as_str()), (SpeechStage::Original, "original") | (SpeechStage::Translated, "translated"))
+        };
         if !speaks {
             return Ok(());
         }
+        let mode_original = if event.kind == "trimasel_input" {
+            event.stage == SpeechStage::Original
+        } else {
+            settings.mode == "original"
+        };
         // A saved phrase with audio plays it in place of its words (#1746), whatever the
         // translation gave.
         let slot = event.id.as_deref().and_then(|id| self.saved_phrases.lock().unwrap().get(id).copied());
@@ -2484,7 +2493,7 @@ impl Voice {
         let _settings = self.settings_lock.lock().unwrap();
         let generation = event.voice_generation.unwrap_or_else(|| self.bus.generation());
         if let Some(core) = self.core.upgrade()
-            && let Some(result) = core.synthesize_chat(&event.message, generation, settings.mode == "original")
+            && let Some(result) = core.synthesize_chat(&event.message, generation, mode_original)
         {
             return result;
         }
@@ -2503,11 +2512,15 @@ impl Voice {
             &event.target_slots,
             &settings.target_slot,
         );
+        if event.kind == "trimasel_input" && mode_original && settings.mode == "translated" {
+            message.translated_text = Some(message.original_text.clone());
+            message.target_language = message.source_language.clone();
+        }
         message.file_run = event.file_run;
         if let Some(core) = self.core.upgrade() {
             super::terms::read_terms(&mut message, &core.term_dictionary());
         }
-        let queued = (settings.mode == "original" || message.translated_text.is_some()) && self.bus.publish(message, Some(generation), None);
+        let queued = (mode_original || message.translated_text.is_some()) && self.bus.publish(message, Some(generation), None);
         if let Some(trace) = event.id.as_deref().and_then(|id| self.traces.get(id)) {
             trace.speech_queued(queued);
         }

@@ -808,7 +808,7 @@ impl Project {
             } else {
                 node.consent_confirmed()
             };
-            if (reset && node.kind == "core.trimasel")
+            if (reset && node.kind == free_graph::TRIMASEL_INPUT_KIND)
                 || (free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed)) {
                 node.settings.remove("consentConfirmed");
                 node.settings.remove("consentVersion");
@@ -1444,6 +1444,7 @@ impl Core {
         if let Some(active) = self.active_project() {
             self.start_resident_plugins(&active);
             self.start_interval_triggers(&active);
+            self.sync_trimasel_receiver(&active);
             self.emit_core_plugin_event(
                 "workflow.applied",
                 json!({ "plan": active.id, "name": active.name }),
@@ -1715,6 +1716,7 @@ impl Core {
         }
         self.start_resident_plugins(&committed_project);
         self.start_interval_triggers(&committed_project);
+        self.sync_trimasel_receiver(&committed_project);
         self.emit_core_plugin_event("workflow.applied", json!({
             "plan": committed_project.id, "name": committed_project.name,
         }));

@@ -497,9 +497,13 @@ struct ConnectionGuard {
 
 impl ConnectionGuard {
     fn try_acquire(counter: &Arc<AtomicUsize>) -> Option<Self> {
+        Self::try_acquire_limit(counter, MAX_LIVE_CONNECTIONS)
+    }
+
+    pub(super) fn try_acquire_limit(counter: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
         let mut current = counter.load(Ordering::Acquire);
         loop {
-            if current >= MAX_LIVE_CONNECTIONS {
+            if current >= limit {
                 return None;
             }
             match counter.compare_exchange_weak(

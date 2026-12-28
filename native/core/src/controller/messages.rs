@@ -217,6 +217,17 @@ pub const CHAT: Spec = Spec {
     ..MIC
 };
 
+/// Confirmed text received from TRIMASEL over local IPC (ADR-044).
+/// Treated as the user's own outgoing text input, word-filtered, and routed strictly along
+/// enabled graph paths from the active `core.trimasel_input` node.
+pub const TRIMASEL_INPUT: Spec = Spec {
+    kind: "trimasel_input",
+    word_filter: true,
+    log_prefix: "[TRIMASEL]",
+    payload_source: Some("trimasel_input"),
+    ..CHAT
+};
+
 impl Spec {
     /// The route switch (#1077, `ROUTE_SWITCHES`) of this direction's own chatbox: the user's voice
     /// and typed chat. The other party's speech sent on has none (`SEND_RECEIVED_MESSAGE_TO_VRC`).
@@ -774,6 +785,8 @@ pub(crate) struct Messages {
     /// against rewire/disable of the exact branch that produced the transformed caption.
     realtime_caption_branches: Mutex<std::collections::HashMap<String, Arc<Branch>>>,
     utilities: utility::UtilityRuntime,
+    trimasel_receiver: Mutex<Option<super::live::transport::trimasel::TrimaselInputServer>>,
+    trimasel_seq: AtomicU64,
     self_ref: OnceLock<Weak<Core>>,
     screen_region_hook: RwLock<Option<Arc<dyn Fn((u64, u64, u64, u64)) -> Option<String> + Send + Sync>>>,
     screen_region_image_hook: RwLock<Option<ScreenRegionImageHook>>,
@@ -1177,9 +1190,109 @@ impl Core {
 
     pub(crate) fn stop_utilities(&self) {
         self.messages().utilities.reset();
+        self.stop_trimasel_receiver();
         if let Some(voice) = self.voice() {
             voice.reset_live_mixer();
         }
+    }
+
+    pub(crate) fn stop_trimasel_receiver(&self) {
+        if let Some(server) = self.messages().trimasel_receiver.lock().unwrap().take() {
+            server.stop();
+        }
+    }
+
+    /// Synchronizes the TRIMASEL local IPC input receiver (ADR-044) with `project`.
+    /// Binds only while an applied workflow contains an enabled `core.trimasel_input` node.
+    pub(crate) fn sync_trimasel_receiver(&self, project: &plan::Project) {
+        if self.shutdown_requested() || !project.graph.has_enabled_trimasel_input() {
+            self.stop_trimasel_receiver();
+            return;
+        }
+        let mut slot = self.messages().trimasel_receiver.lock().unwrap();
+        if slot.is_some() {
+            return;
+        }
+        let Some(owner) = self.messages().self_ref.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let weak = Arc::downgrade(&owner);
+        let handler: super::live::transport::trimasel::InputHandler = Arc::new(move |text| {
+            if let Some(core) = weak.upgrade() {
+                let _ = core.deliver_trimasel_input(&text);
+            }
+        });
+        match super::live::transport::trimasel::TrimaselInputServer::start_default(handler) {
+            Ok(server) => {
+                *slot = Some(server);
+            }
+            Err(err) => {
+                self.step(&format!(
+                    "[trimasel] local IPC input receiver unavailable ({})",
+                    err.kind()
+                ));
+            }
+        }
+    }
+
+    /// Returns whether the TRIMASEL local IPC input receiver is currently listening.
+    pub fn trimasel_receiver_active(&self) -> bool {
+        self.messages().trimasel_receiver.lock().unwrap().is_some()
+    }
+
+    /// Delivers confirmed text received from TRIMASEL into all enabled `core.trimasel_input`
+    /// nodes of the active workflow (ADR-044).
+    pub fn deliver_trimasel_input(self: &Arc<Self>, text: &str) -> bool {
+        if self.shutdown_requested() || text.trim().is_empty() || text.contains('\0') {
+            return false;
+        }
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let node_ids = project.graph.enabled_trimasel_input_ids();
+        if node_ids.is_empty() {
+            return false;
+        }
+        self.proxy_user_typed();
+        let epoch = self.delivery_epoch();
+        let mut delivered = false;
+        for node_id in node_ids {
+            if self.shutdown_requested() || !self.delivery.current(epoch) {
+                break;
+            }
+            let seq = self.messages().trimasel_seq.fetch_add(1, Ordering::Relaxed) + 1;
+            let owner = Arc::clone(self);
+            let guard: Guard =
+                Arc::new(move || !owner.shutdown_requested() && owner.delivery.current(epoch));
+            let admitted = Admitted {
+                plugin_input: Some(format!("trimasel_input:{node_id}")),
+                snapshot: Arc::new(Snapshot::capture(self, &TRIMASEL_INPUT, None)),
+                sequence: Some(self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1),
+                plan: None,
+                admitted_at: Instant::now(),
+                interval: None,
+            };
+            if let Some(payload) = self.process_message_stamped(
+                &TRIMASEL_INPUT,
+                text,
+                None,
+                Some(format!("trimasel-input-{node_id}-{seq}")),
+                Upstream::Unknown,
+                Some(Arc::clone(&guard)),
+                None,
+                Some(admitted),
+                None,
+                None,
+                None,
+                None,
+            ) {
+                delivered = true;
+                if payload.get("desktop_caption") != Some(&json!(false)) && guard() {
+                    self.run(200, "/run/send_message_box", payload);
+                }
+            }
+        }
+        delivered
     }
 
     /// Returns the live audio mixer bus topology compiled from the active workflow for
@@ -1946,7 +2059,10 @@ impl Core {
         let Admitted { plugin_input, snapshot, sequence, plan, admitted_at, interval } =
             admitted.unwrap_or_else(|| self.admit_message(spec, language, true));
         let route_key = plugin_input.as_ref().map(|id| {
-            if id.starts_with("phrase_source:") || id.starts_with("screen_region:") {
+            if id.starts_with("phrase_source:")
+                || id.starts_with("screen_region:")
+                || id.starts_with("trimasel_input:")
+            {
                 id.clone()
             } else {
                 format!("plugin_input:{id}")
@@ -2062,8 +2178,42 @@ impl Core {
         let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream);
         let voice = (voice_generation, started_ns, file_run);
         let slots = snapshot.target_slots();
-        let speaks = plan.map_or_else(|| matches!(spec.kind, "chat" | "mic"), |p| p.speech);
-        let translate = plan.map_or(snapshot.translation_enabled, |p| p.translate);
+        let trimasel_node_id = source.strip_prefix("trimasel_input:");
+        let trimasel_speech_stage = trimasel_node_id.map(|node_id| {
+            active_project
+                .as_ref()
+                .and_then(|p| {
+                    p.graph
+                        .node_in_use(plan::runtimes::SPEECH)
+                        .map(|tts| p.graph.speech_input_for_node(node_id, &tts.id))
+                })
+                .unwrap_or("off")
+        });
+        let speaks = match trimasel_speech_stage {
+            Some(stage) => stage != "off",
+            None => plan.map_or_else(|| matches!(spec.kind, "chat" | "mic"), |p| p.speech),
+        };
+        let speaks_original = match trimasel_speech_stage {
+            Some(stage) => stage == "original",
+            None => speaks,
+        };
+        let speaks_translated = match trimasel_speech_stage {
+            Some(stage) => stage == "translated",
+            None => speaks,
+        };
+        let translate = match trimasel_node_id {
+            Some(node_id) => {
+                snapshot.translation_enabled
+                    && active_project.as_ref().is_some_and(|p| {
+                        p.graph.nodes.iter().any(|n| {
+                            n.kind == "core.translate"
+                                && p.graph.node_is_enabled_in_graph(&n.id)
+                                && p.graph.has_enabled_path_in_graph(node_id, &n.id)
+                        })
+                    })
+            }
+            None => plan.map_or(snapshot.translation_enabled, |p| p.translate),
+        };
         let mic_original = mic_voice.filter(|mic| mic.snapshot.speaks_original());
         let tts_plugin = active_project
             .as_ref()
@@ -2132,13 +2282,13 @@ impl Core {
                                 &current,
                             );
                         }
-                        if speaks {
+                        if speaks_original {
                             self.speak(SpeechStage::Original, spec, &snapshot, id.as_ref(), &text, &[], voice, &current, &mut failures);
                         }
                     }
                 }
                 utility::UtilityOutcome::Delayed(items) => {
-                    if speaks {
+                    if speaks_original {
                         for (delay_ms, text) in items {
                             self.schedule_delayed_tts(
                                 std::time::Duration::from_millis(delay_ms),
@@ -2523,20 +2673,23 @@ impl Core {
         if feature_enabled {
             let destination = plan.map_or(spec.chatbox, |p| p.chatbox);
             if let (Some(gate), Some(sequence)) = (destination, sequence) {
-                let route = if let Some(phrase_id) = source.strip_prefix("phrase_source:") {
+                let graph_source_id = source
+                    .strip_prefix("phrase_source:")
+                    .or_else(|| source.strip_prefix("trimasel_input:"));
+                let route = if let Some(node_id) = graph_source_id {
                     let wired_chatbox = active_project.as_ref().is_some_and(|p| {
                         p.graph.nodes.iter().any(|n| {
                             n.kind == "core.chatbox"
                                 && n.consent_confirmed()
                                 && p.graph.node_is_enabled_in_graph(&n.id)
-                                && p.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                                && p.graph.has_enabled_path_in_graph(node_id, &n.id)
                         })
                     });
                     let via_tx = active_project.as_ref().is_some_and(|p| {
                         p.graph.nodes.iter().any(|n| {
                             n.kind == "core.translate"
                                 && p.graph.node_is_enabled_in_graph(&n.id)
-                                && p.graph.has_enabled_path_in_graph(phrase_id, &n.id)
+                                && p.graph.has_enabled_path_in_graph(node_id, &n.id)
                         })
                     });
                     crate::config::RouteSwitch { on: wired_chatbox, translate: via_tx }
@@ -2605,7 +2758,7 @@ impl Core {
                                         message,
                                         &text,
                                         translated,
-                                        source.strip_prefix("phrase_source:"),
+                                        graph_source_id,
                                         &current,
                                     );
                                 } else {
@@ -2621,7 +2774,7 @@ impl Core {
                                         message.to_owned(),
                                         text,
                                         translated,
-                                        source.strip_prefix("phrase_source:").map(str::to_owned),
+                                        graph_source_id.map(str::to_owned),
                                     );
                                 }
                             }
@@ -2650,7 +2803,7 @@ impl Core {
                                         message,
                                         &text,
                                         translated,
-                                        source.strip_prefix("phrase_source:"),
+                                        graph_source_id,
                                         &current,
                                     );
                                 }
@@ -2664,7 +2817,11 @@ impl Core {
         // Caption plugin (Tier 2, ADR-032): starts concurrently with chatbox and other outputs
         // so slow caption plugins never block chatbox, TTS, WebSocket or files.
         let caption_wired = plugin_input.as_ref().is_none_or(|id| {
-            if let Some(node_id) = id.strip_prefix("phrase_source:").or_else(|| id.strip_prefix("screen_region:")) {
+            if let Some(node_id) = id
+                .strip_prefix("phrase_source:")
+                .or_else(|| id.strip_prefix("screen_region:"))
+                .or_else(|| id.strip_prefix("trimasel_input:"))
+            {
                 active_project.as_ref().is_some_and(|p| {
                     p.graph.nodes.iter().any(|n| {
                         n.kind == "core.caption" && p.graph.has_enabled_path_in_graph(node_id, &n.id)
@@ -2838,7 +2995,7 @@ impl Core {
                 .flatten()
                 .unwrap_or_default();
             if post_tts_chain.is_empty() {
-                if speaks {
+                if speaks_translated {
                     let outcome: Vec<_> = outcomes.clone();
                     self.speak_translated(spec, &snapshot, id.as_ref(), message, &outcome, voice, &current, &mut failures);
                 }
@@ -2858,7 +3015,7 @@ impl Core {
                         &current,
                     );
                 }
-            } else if speaks && !outcomes.is_empty() {
+            } else if speaks_translated && !outcomes.is_empty() {
                 let joined = outcomes
                     .iter()
                     .filter(|o| o.success && !o.text.trim().is_empty())
@@ -3287,14 +3444,6 @@ impl Core {
             };
             push_row(&payload);
         }
-        if let Some(project) = &active_project
-            && project.graph.sends_to_trimasel(spec.kind)
-            && current()
-            && !super::live::transport::trimasel::deliver(message, &current)
-            && current()
-        {
-            self.output_failed("trimasel", spec, id.as_ref(), &current, &mut failures);
-        }
         for task in pre_sink_tasks.into_iter().chain(post_sink_tasks) {
             if task.finish().is_err() && current() {
                 self.output_failed("plugin_sink", spec, id.as_ref(), &current, &mut failures);
@@ -3696,12 +3845,14 @@ impl Core {
                         &text,
                         &joined,
                         true,
-                        source.strip_prefix("phrase_source:"),
+                        source
+                            .strip_prefix("phrase_source:")
+                            .or_else(|| source.strip_prefix("trimasel_input:")),
                         &still,
                     );
                 }
             }
-            if matches!(spec.kind, "chat" | "mic") {
+            if matches!(spec.kind, "chat" | "mic" | "trimasel_input") {
                 let voice = (voice_generation, astarot_tts::clock::monotonic_ns(), None);
                 let mut failures = Vec::new();
                 core.speak_translated(&spec, &snapshot, id.as_ref(), &text, &outcomes, voice, &still, &mut failures);

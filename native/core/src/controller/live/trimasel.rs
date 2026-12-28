@@ -1,56 +1,63 @@
-//! One local delivery for review, independent of live CLI acceptance (ADR-041).
-use super::{PlatformStream, constant_time_eq, platform, read_ndjson_line, write_ndjson_line};
+//! OS-native local IPC input receiver for TRIMASEL confirmed text (ADR-044).
+//!
+//! Reverses the abolished ADR-041 output direction: ASTAROT hosts the local IPC receiver
+//! only while an applied workflow contains an enabled `core.trimasel_input` node, and
+//! TRIMASEL connects as a same-user sender to submit confirmed Japanese text.
+//!
+//! Protocol 2 (LF-terminated UTF-8 JSON; limits exclude LF):
+//! 1. Receiver (ASTAROT) speaks first (<= 1,024 bytes):
+//!    - Linux: `{"protocol":2,"ready":true}`
+//!    - Windows: `{"protocol":2,"ready":true,"nonce":"<32 lowercase hex chars>"}`
+//! 2. Sender (TRIMASEL) sends `{"kind":"input","text":"..."}` (<= 256 KiB including escaping).
+//! 3. Receiver validates, enqueues for FIFO workflow delivery, replies `{"ok":true}` or
+//!    `{"ok":false,"reason":"..."}` (<= 1,024 bytes), and closes the connection.
+
+use super::{
+    ConnectionGuard, FrameError, PlatformStream, platform, read_ndjson_line, write_ndjson_line,
+};
+#[cfg(windows)]
+use super::{constant_time_eq, random_hex};
 use serde::Deserialize;
 use std::{
     io::{self, BufReader, Read, Write},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, SyncSender, TrySendError},
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-const LIMIT: Duration = Duration::from_secs(1);
+/// Wire protocol version for TRIMASEL -> ASTAROT input (distinct from abolished ADR-041 Protocol 1).
+pub const PROTOCOL_VERSION: u32 = 2;
 
+/// Total deadline per connection exchange, including partial frames.
+const EXCHANGE_LIMIT: Duration = Duration::from_secs(1);
+
+/// Maximum incoming submit frame size in bytes (excluding trailing LF).
+const MAX_INPUT_BYTES: usize = 256 * 1024;
+
+/// Maximum concurrent client connections accepted by the TRIMASEL input receiver.
+const MAX_CONCURRENT_CONNECTIONS: usize = 8;
+
+/// Maximum buffered lines waiting for sequential delivery into the active workflow.
+const MAX_QUEUED_MESSAGES: usize = 32;
+
+/// Relative Linux socket path under `$XDG_RUNTIME_DIR`.
 #[cfg(target_os = "linux")]
-fn connect() -> io::Result<(platform::Stream, Option<String>)> {
-    let root = std::env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
-    let root = std::path::PathBuf::from(root);
-    if !root.is_absolute() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    Ok((
-        platform::connect_trimasel(&root.join("trimasel/astarot.sock"))?,
-        None,
-    ))
-}
+pub const LINUX_SOCKET_REL_PATH: &str = "astarot/trimasel-input.sock";
 
+/// Nonce folder and filename under `%LOCALAPPDATA%` on Windows.
 #[cfg(windows)]
-fn connect() -> io::Result<(platform::Stream, Option<String>)> {
-    use std::path::{Component, PathBuf, Prefix};
-    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?);
-    if !root.is_absolute()
-        || !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let mut nonce = String::new();
-    std::fs::File::open(root.join("TRIMASEL/astarot.nonce"))?
-        .take(33)
-        .read_to_string(&mut nonce)?;
-    if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let pipe = format!(
-        r"\\.\pipe\trimasel-astarot-{}",
-        platform::current_user_sid_string()?
-    );
-    Ok((platform::connect_trimasel(&pipe, LIMIT)?, Some(nonce)))
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn connect() -> io::Result<(platform::Stream, Option<String>)> {
-    Err(io::ErrorKind::Unsupported.into())
-}
+pub const WINDOWS_NONCE_DIR: &str = "ASTAROT";
+#[cfg(windows)]
+pub const WINDOWS_NONCE_FILE: &str = "trimasel-input.nonce";
 
 // Limit the whole exchange, including a peer that trickles partial frames.
 struct Channel(platform::Stream, Instant);
+
 impl Channel {
     fn remaining(&self) -> io::Result<Duration> {
         self.1
@@ -59,17 +66,20 @@ impl Channel {
             .ok_or(io::ErrorKind::TimedOut.into())
     }
 }
+
 impl Read for Channel {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.set_read_timeout(Some(self.remaining()?))?;
         self.0.read(buf)
     }
 }
+
 impl Write for Channel {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.0.set_write_timeout(Some(self.remaining()?))?;
         self.0.write(buf)
     }
+
     fn flush(&mut self) -> io::Result<()> {
         // Both transports write directly. Never wait on Windows FlushFileBuffers.
         Ok(())
@@ -77,106 +87,398 @@ impl Write for Channel {
 }
 
 #[derive(Deserialize)]
-struct Ready {
-    protocol: u32,
-    ready: bool,
-    nonce: Option<String>,
+struct InputFrame {
+    kind: String,
+    text: String,
 }
 
-/// A positive reply means the receiver took the text for review.
-pub fn deliver(text: &str, current: impl Fn() -> bool) -> bool {
-    let Ok((stream, nonce)) = connect() else {
-        return false;
+/// Callback invoked sequentially on the receiver's delivery worker for each accepted line.
+pub type InputHandler = Arc<dyn Fn(String) + Send + Sync>;
+
+/// Running local OS-native IPC receiver accepting confirmed text from TRIMASEL (ADR-044).
+pub struct TrimaselInputServer {
+    endpoint: String,
+    nonce_cleanup: Option<(PathBuf, String)>,
+    stopped: Arc<AtomicBool>,
+    sender: Mutex<Option<SyncSender<String>>>,
+    accept_thread: Mutex<Option<JoinHandle<()>>>,
+    delivery_thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl TrimaselInputServer {
+    /// Binds the platform-standard TRIMASEL input endpoint and starts accepting connections.
+    pub fn start_default(on_text: InputHandler) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            let root = std::env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
+            let root = PathBuf::from(root);
+            if !root.is_absolute() {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            Self::start_at_path(&root.join(LINUX_SOCKET_REL_PATH), on_text)
+        }
+        #[cfg(windows)]
+        {
+            use std::path::{Component, Prefix};
+            let root =
+                PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?);
+            if !root.is_absolute()
+                || !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+            {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let nonce_dir = root.join(WINDOWS_NONCE_DIR);
+            std::fs::create_dir_all(&nonce_dir)?;
+            platform::protect_directory(&nonce_dir)?;
+            let pipe = format!(
+                r"\\.\pipe\astarot-trimasel-input-{}",
+                platform::current_user_sid_string()?
+            );
+            let listener = platform::Listener::bind_named(pipe)?;
+            let nonce = random_hex(16)?;
+            if let Err(err) =
+                platform::write_private_atomic(&nonce_dir, WINDOWS_NONCE_FILE, nonce.as_bytes())
+            {
+                listener.cleanup();
+                return Err(err);
+            }
+            let nonce_path = nonce_dir.join(WINDOWS_NONCE_FILE);
+            Self::start_with_listener(listener, Some((nonce_path, nonce)), on_text)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = on_text;
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// Binds an explicit Unix domain socket path (used by Linux runtime and hermetic tests).
+    #[cfg(unix)]
+    pub fn start_at_path(socket_path: &std::path::Path, on_text: InputHandler) -> io::Result<Self> {
+        let listener = platform::Listener::bind_path(socket_path)?;
+        Self::start_with_listener(listener, None, on_text)
+    }
+
+    fn start_with_listener(
+        listener: platform::Listener,
+        nonce_cleanup: Option<(PathBuf, String)>,
+        on_text: InputHandler,
+    ) -> io::Result<Self> {
+        let endpoint = listener.endpoint().to_owned();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::sync_channel::<String>(MAX_QUEUED_MESSAGES);
+
+        let stopped_delivery = Arc::clone(&stopped);
+        let delivery_thread = thread::Builder::new()
+            .name("astarot-trimasel-delivery".into())
+            .spawn(move || {
+                while let Ok(text) = rx.recv() {
+                    if stopped_delivery.load(Ordering::Acquire) {
+                        break;
+                    }
+                    on_text(text);
+                }
+            })?;
+
+        let stopped_accept = Arc::clone(&stopped);
+        let active_connections = Arc::new(AtomicUsize::new(0));
+        let nonce_bg = nonce_cleanup.as_ref().map(|(_, n)| n.clone());
+        let tx_accept = tx.clone();
+        let accept_thread = thread::Builder::new()
+            .name("astarot-trimasel-ipc".into())
+            .spawn(move || {
+                accept_loop(
+                    listener,
+                    nonce_bg,
+                    tx_accept,
+                    stopped_accept,
+                    active_connections,
+                );
+            })?;
+
+        Ok(Self {
+            endpoint,
+            nonce_cleanup,
+            stopped,
+            sender: Mutex::new(Some(tx)),
+            accept_thread: Mutex::new(Some(accept_thread)),
+            delivery_thread: Mutex::new(Some(delivery_thread)),
+        })
+    }
+
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// Stops accepting connections, drains and joins background threads, and cleans up the
+    /// endpoint (and Windows nonce file if it still matches this instance).
+    pub fn stop(&self) {
+        if self.stopped.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Drop the main sender copy; once the accept thread exits its sender copy drops too,
+        // closing the channel so the delivery worker exits promptly.
+        let _ = self.sender.lock().unwrap().take();
+        platform::wake_listener(&self.endpoint);
+        if let Some(handle) = self.accept_thread.lock().unwrap().take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.delivery_thread.lock().unwrap().take() {
+            let _ = handle.join();
+        }
+        platform::cleanup_endpoint(&self.endpoint);
+        if let Some((path, expected_nonce)) = &self.nonce_cleanup {
+            remove_nonce_if_matching(path, expected_nonce);
+        }
+    }
+}
+
+impl Drop for TrimaselInputServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn remove_nonce_if_matching(path: &std::path::Path, expected_nonce: &str) {
+    let Ok(existing) = std::fs::read_to_string(path) else {
+        return;
     };
-    exchange(stream, nonce.as_deref(), text, current)
+    #[cfg(windows)]
+    let matches = constant_time_eq(existing.as_bytes(), expected_nonce.as_bytes());
+    #[cfg(not(windows))]
+    let matches = existing == expected_nonce;
+    if matches {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
-fn exchange(
+fn accept_loop(
+    listener: platform::Listener,
+    nonce: Option<String>,
+    tx: SyncSender<String>,
+    stopped: Arc<AtomicBool>,
+    active_connections: Arc<AtomicUsize>,
+) {
+    while !stopped.load(Ordering::Acquire) {
+        match listener.accept(&stopped) {
+            Ok(Some(stream)) => {
+                if stopped.load(Ordering::Acquire) {
+                    drop(stream);
+                    break;
+                }
+                let Some(guard) =
+                    ConnectionGuard::try_acquire_limit(&active_connections, MAX_CONCURRENT_CONNECTIONS)
+                else {
+                    drop(stream);
+                    continue;
+                };
+                let nonce_c = nonce.clone();
+                let tx_c = tx.clone();
+                let stopped_c = Arc::clone(&stopped);
+                let _ = thread::Builder::new()
+                    .name("astarot-trimasel-conn".into())
+                    .spawn(move || {
+                        let _guard = guard;
+                        handle_connection(stream, nonce_c.as_deref(), &tx_c, &stopped_c);
+                    });
+            }
+            Ok(None) => continue,
+            Err(_) => {
+                if stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    listener.cleanup();
+}
+
+fn handle_connection(
     stream: platform::Stream,
     nonce: Option<&str>,
-    text: &str,
-    current: impl Fn() -> bool,
-) -> bool {
-    let mut reader = BufReader::new(Channel(stream, Instant::now() + LIMIT));
-    let Ok(Some(line)) = read_ndjson_line(&mut reader, 1024) else {
-        return false;
+    tx: &SyncSender<String>,
+    stopped: &AtomicBool,
+) {
+    let mut reader = BufReader::new(Channel(stream, Instant::now() + EXCHANGE_LIMIT));
+    let greeting = match nonce {
+        Some(n) => serde_json::json!({ "protocol": PROTOCOL_VERSION, "ready": true, "nonce": n }),
+        None => serde_json::json!({ "protocol": PROTOCOL_VERSION, "ready": true }),
     };
-    let Ok(ready) = serde_json::from_str::<Ready>(&line) else {
-        return false;
-    };
-    if ready.protocol != 1
-        || !ready.ready
-        || nonce.is_some_and(|n| {
-            !constant_time_eq(
-                n.as_bytes(),
-                ready.nonce.as_deref().unwrap_or_default().as_bytes(),
-            )
-        })
-        || !reader.buffer().is_empty()
-        || !current()
-    {
-        return false;
+    if write_ndjson_line(reader.get_mut(), &greeting).is_err() {
+        return;
     }
-    let request = serde_json::json!({"kind":"review","text":text});
-    if write_ndjson_line(reader.get_mut(), &request).is_err() {
-        return false;
-    }
-    let Ok(Some(reply)) = read_ndjson_line(&mut reader, 1024) else {
-        return false;
+
+    let line = match read_ndjson_line(&mut reader, MAX_INPUT_BYTES) {
+        Ok(Some(line)) => line,
+        Ok(None) => return,
+        Err(FrameError::SizeLimitExceeded) => {
+            let _ = write_ndjson_line(
+                reader.get_mut(),
+                &serde_json::json!({ "ok": false, "reason": "too_large" }),
+            );
+            return;
+        }
+        Err(_) => return,
     };
-    serde_json::from_str::<serde_json::Value>(&reply).is_ok_and(|v| v["ok"] == true)
+
+    if !reader.buffer().is_empty() {
+        let _ = write_ndjson_line(
+            reader.get_mut(),
+            &serde_json::json!({ "ok": false, "reason": "invalid_request" }),
+        );
+        return;
+    }
+
+    let Ok(frame) = serde_json::from_str::<InputFrame>(&line) else {
+        let _ = write_ndjson_line(
+            reader.get_mut(),
+            &serde_json::json!({ "ok": false, "reason": "invalid_request" }),
+        );
+        return;
+    };
+
+    if frame.kind != "input" {
+        let _ = write_ndjson_line(
+            reader.get_mut(),
+            &serde_json::json!({ "ok": false, "reason": "invalid_kind" }),
+        );
+        return;
+    }
+
+    if frame.text.contains('\0') {
+        let _ = write_ndjson_line(
+            reader.get_mut(),
+            &serde_json::json!({ "ok": false, "reason": "invalid_text" }),
+        );
+        return;
+    }
+
+    if frame.text.trim().is_empty() {
+        let _ = write_ndjson_line(
+            reader.get_mut(),
+            &serde_json::json!({ "ok": false, "reason": "empty_text" }),
+        );
+        return;
+    }
+
+    if stopped.load(Ordering::Acquire) {
+        let _ = write_ndjson_line(
+            reader.get_mut(),
+            &serde_json::json!({ "ok": false, "reason": "inactive" }),
+        );
+        return;
+    }
+
+    match tx.try_send(frame.text) {
+        Ok(()) => {
+            let _ = write_ndjson_line(reader.get_mut(), &serde_json::json!({ "ok": true }));
+        }
+        Err(TrySendError::Full(_)) => {
+            let _ = write_ndjson_line(
+                reader.get_mut(),
+                &serde_json::json!({ "ok": false, "reason": "busy" }),
+            );
+        }
+        Err(TrySendError::Disconnected(_)) => {
+            let _ = write_ndjson_line(
+                reader.get_mut(),
+                &serde_json::json!({ "ok": false, "reason": "inactive" }),
+            );
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::fs::PermissionsExt;
 
-    fn attempt(hello: &str, ack: &str, current: bool) -> (bool, String) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("receiver");
-        assert!(platform::connect_trimasel(&path).is_err());
-        let socket = UnixListener::bind(&path).unwrap();
-        let client = platform::connect_trimasel(&path).unwrap();
-        let (mut stream, _) = socket.accept().unwrap();
-        // Queue the full greeting first. An oversized payload lets exchange close
-        // the socket before a separate write of the newline.
-        writeln!(stream, "{hello}").unwrap();
-        std::thread::scope(|s| {
-            let receiver = s.spawn(move || {
-                let line = read_ndjson_line(&mut BufReader::new(&stream), 262144)
-                    .unwrap()
-                    .unwrap_or_default();
-                if !line.is_empty() {
-                    writeln!(stream, "{ack}").unwrap();
-                }
-                line
-            });
-            let ok = exchange(client, Some("test"), "例\n二", || current);
-            (ok, receiver.join().unwrap())
-        })
+    fn send_raw(path: &std::path::Path, payload: &str) -> (serde_json::Value, serde_json::Value) {
+        let stream = platform::connect_verified(path, Duration::from_secs(2)).unwrap();
+        let mut reader = BufReader::new(stream);
+        let ready_line = read_ndjson_line(&mut reader, 1024).unwrap().unwrap();
+        let ready: serde_json::Value = serde_json::from_str(&ready_line).unwrap();
+        reader.get_mut().write_all(payload.as_bytes()).unwrap();
+        reader.get_mut().flush().unwrap();
+        let reply_line = read_ndjson_line(&mut reader, 1024).unwrap().unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&reply_line).unwrap();
+        (ready, reply)
     }
 
     #[test]
-    fn trimasel_reviews_exact_text_and_requires_ack() {
-        let hello = r#"{"protocol":1,"ready":true,"nonce":"test"}"#;
-        let (ok, line) = attempt(hello, r#"{"ok":true}"#, true);
-        assert!(ok);
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&line).unwrap(),
-            serde_json::json!({"kind":"review","text":"例\n二"})
+    fn trimasel_input_server_receives_exact_text_rejects_invalid_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket_path = dir.path().join("astarot/trimasel-input.sock");
+        let (tx, rx) = mpsc::channel::<String>();
+        let server = TrimaselInputServer::start_at_path(
+            &socket_path,
+            Arc::new(move |text| {
+                let _ = tx.send(text);
+            }),
+        )
+        .unwrap();
+
+        let dir_mode = std::fs::metadata(socket_path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        let sock_mode = std::fs::metadata(&socket_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(sock_mode, 0o600);
+
+        // 1. Valid multi-line UTF-8 text is accepted and delivered verbatim in FIFO order.
+        let (ready, reply) = send_raw(
+            &socket_path,
+            &format!("{}\n", serde_json::json!({"kind": "input", "text": "例\n二"})),
         );
-        for ack in [r#"{"ok":false}"#, "bad", ""] {
-            assert!(!attempt(hello, ack, true).0);
-        }
-        assert_eq!(attempt(hello, "", false), (false, String::new()));
-        for invalid in [
-            hello.replace("test", "other"),
-            hello.replace('1', "2"),
-            hello.replace("true", "false"),
-            "x".repeat(1025),
+        assert_eq!(ready, serde_json::json!({"protocol": 2, "ready": true}));
+        assert_eq!(reply, serde_json::json!({"ok": true}));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "例\n二");
+
+        // 2. Rejects empty/whitespace text, wrong kind, NUL bytes, malformed JSON, and pipelined frames.
+        for (payload, expected_reason) in [
+            (
+                format!("{}\n", serde_json::json!({"kind": "input", "text": "   \t\n"})),
+                "empty_text",
+            ),
+            (
+                format!("{}\n", serde_json::json!({"kind": "review", "text": "old"})),
+                "invalid_kind",
+            ),
+            (
+                format!("{}\n", serde_json::json!({"kind": "input", "text": "a\0b"})),
+                "invalid_text",
+            ),
+            ("not-json\n".to_owned(), "invalid_request"),
+            (
+                format!(
+                    "{}\n{}\n",
+                    serde_json::json!({"kind": "input", "text": "first"}),
+                    serde_json::json!({"kind": "input", "text": "smuggled"})
+                ),
+                "invalid_request",
+            ),
         ] {
-            assert_eq!(attempt(&invalid, "", true), (false, String::new()));
+            let (_, reply) = send_raw(&socket_path, &payload);
+            assert_eq!(reply["ok"], false, "payload={payload:?} reply={reply}");
+            assert_eq!(reply["reason"], expected_reason, "payload={payload:?} reply={reply}");
         }
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+        // 3. Rejects oversized frame (> 256 KiB).
+        let huge = format!("{{\"kind\":\"input\",\"text\":\"{}\"}}\n", "あ".repeat(90_000));
+        let (_, reply) = send_raw(&socket_path, &huge);
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["reason"], "too_large");
+
+        // 4. Stopping the server removes the socket file.
+        server.stop();
+        assert!(!socket_path.exists());
     }
 }

@@ -1,13 +1,17 @@
 ---
 date: 2026-12-27
-status: accepted
+status: superseded
 era: rust-core
-validity: current
+validity: replaced
+validity_note: "Replaced on 2026-12-28 (Issue #3047): integration direction reversed to TRIMASEL -> ASTAROT input under ADR-044, and the ASTAROT -> TRIMASEL output node was removed."
+superseded_by:
+  - ADR-044
 implementation_status: partial
-implementation_note: "Linux socket tests cover the client. Windows and the separate receiver still need interoperability checks."
-implementation_checked: 2026-12-27
+implementation_note: "Replaced by ADR-044; the output client described here was removed and replaced by the local IPC input receiver."
+implementation_checked: 2026-12-28
 evidence:
   - docs/adr/adr-041-trimasel.md
+  - docs/adr/adr-044-trimasel-input.md
   - native/core/src/controller/live/trimasel.rs
 ---
 # ADR-041: Send text to TRIMASEL for review over local IPC
@@ -15,6 +19,8 @@ evidence:
 [日本語版](#adr-041-ローカルipcでtrimaselに確認用の文を渡す日本語版)
 
 Related: [Live CLI](adr-029-live-graph-cli-and-shipping-contract.md), [Chatbox](adr-025-chatbox-sending-starts-off.md)
+
+> **Status note (2026-12-28, Issue #3047)**: Superseded by [ADR-044](adr-044-trimasel-input.md). The maintainers reversed the TRIMASEL integration direction to one-way TRIMASEL -> ASTAROT text input and removed the ASTAROT -> TRIMASEL output node described below.
 
 ## 1. Context
 
@@ -68,6 +74,8 @@ Confirm interoperability with the independently released receiver on both system
 # ADR-041: ローカルIPCでTRIMASELに確認用の文を渡す（日本語版）
 
 関連文書は[ライブCLI](adr-029-live-graph-cli-and-shipping-contract.md)と[チャット欄](adr-025-chatbox-sending-starts-off.md)です。
+
+> **状態の注記（2026-12-28、Issue #3047）**：[ADR-044](adr-044-trimasel-input.md) で置き換えました。保守担当者の決定により、TRIMASEL 連携は TRIMASEL → ASTAROT の片方向テキスト入力へ反転し、以下の出力ノードは廃止しました。
 
 ## 1. Context（背景）
 

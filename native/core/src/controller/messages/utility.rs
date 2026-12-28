@@ -19,7 +19,7 @@ use super::plan::free_graph::{
     AUDIO_DELAY_KIND, AUDIO_GAIN_KIND, CAPTION_DELAY_KIND, COUNTER_KIND, DEBOUNCE_KIND, FreeGraph,
     GraphNode, LANGUAGE_DETECT_KIND, PHRASE_SOURCE_KIND, RANDOM_CHOICE_KIND, RATE_LIMIT_KIND,
     SCREEN_REGION_KIND, SLEEP_KIND, SWITCH_KIND, TEXT_REPLACE_KIND, TEXT_SPLIT_KIND,
-    TEXT_TEMPLATE_KIND, TOGGLE_GATE_KIND, is_text_utility_kind,
+    TEXT_TEMPLATE_KIND, TOGGLE_GATE_KIND, TRIMASEL_INPUT_KIND, is_text_utility_kind,
 };
 use super::plan::runtimes;
 
@@ -1161,6 +1161,8 @@ fn matches_source_node(node: &GraphNode, source: &str) -> bool {
         node.id == plugin_id && node.kind == "core.plugin"
     } else if let Some(phrase_id) = source.strip_prefix("phrase_source:") {
         node.id == phrase_id && node.kind == PHRASE_SOURCE_KIND
+    } else if let Some(trimasel_id) = source.strip_prefix("trimasel_input:") {
+        node.id == trimasel_id && node.kind == TRIMASEL_INPUT_KIND
     } else if let Some(region_id) = source.strip_prefix("screen_region:") {
         node.id == region_id && node.kind == SCREEN_REGION_KIND
     } else {

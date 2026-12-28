@@ -28,11 +28,43 @@ impl Listener {
     pub(super) fn bind(state_dir: &Path, pid: u32) -> io::Result<Self> {
         let hash16 = state_dir_hash16(state_dir);
         let socket_path = select_socket_path(&hash16, pid)?;
-        if socket_path.exists() {
-            let _ = fs::remove_file(&socket_path);
+        Self::bind_socket(&socket_path)
+    }
+
+    pub(super) fn bind_path(socket_path: &Path) -> io::Result<Self> {
+        let Some(parent) = socket_path.parent() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unix socket path must have a parent directory",
+            ));
+        };
+        let uid = unsafe { libc::geteuid() };
+        ensure_private_dir(parent, uid)?;
+        if socket_path.as_os_str().as_encoded_bytes().len() >= MAX_UNIX_SOCKET_PATH_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unix socket path exceeds safe sun_path limit",
+            ));
         }
-        let inner = UnixListener::bind(&socket_path)?;
-        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+        Self::bind_socket(socket_path)
+    }
+
+    fn bind_socket(socket_path: &Path) -> io::Result<Self> {
+        match fs::symlink_metadata(socket_path) {
+            Ok(meta) if meta.file_type().is_dir() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "unix socket path is a directory",
+                ));
+            }
+            Ok(_) => {
+                let _ = fs::remove_file(socket_path);
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        let inner = UnixListener::bind(socket_path)?;
+        fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600))?;
         inner.set_nonblocking(true)?;
         Ok(Self {
             inner,
@@ -248,31 +280,12 @@ fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
     Ok(())
 }
 
-/// Fail immediately on a full receiver backlog, before starting the exchange.
-#[cfg(target_os = "linux")]
-pub(super) fn connect_trimasel(path: &Path) -> io::Result<Stream> {
-    use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
-    let bytes = path.as_os_str().as_bytes();
-    // SAFETY: a zero-filled sockaddr_un has a terminated, initially empty path.
-    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    if bytes.len() >= address.sun_path.len() || bytes.contains(&0) {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    address.sun_family = libc::AF_UNIX as _;
-    for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
-        *slot = *byte as _;
-    }
-    // SAFETY: the stream takes sole ownership of the new descriptor on success.
-    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let stream = unsafe { UnixStream::from_raw_fd(fd) };
-    // SAFETY: the address and descriptor remain valid for this call.
-    if unsafe { libc::connect(fd, (&raw const address).cast(), std::mem::size_of_val(&address) as _) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+/// Connects to a local Unix domain socket and verifies the server's peer UID.
+#[cfg(test)]
+pub(super) fn connect_verified(path: &Path, timeout: Duration) -> io::Result<Stream> {
+    let stream = UnixStream::connect(path)?;
     verify_peer_uid(&stream)?;
-    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
     Ok(Stream(stream))
 }

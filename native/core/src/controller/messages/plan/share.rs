@@ -275,19 +275,23 @@ mod tests {
     }
 
     #[test]
-    fn trimasel_wiring_survives_sharing_but_the_switch_stays_off() {
+    fn trimasel_input_wiring_survives_sharing_but_the_switch_stays_off() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let mut project = core.default_project().duplicate("Review".into());
-        let id = project.graph.add_node("core.trimasel", [0, 0]).unwrap();
-        project.graph.connect_ports("in.chat", "text", &id, "text").unwrap();
+        let mut project = core.default_project().duplicate("TRIMASEL Input".into());
+        let id = project.graph.add_node(free_graph::TRIMASEL_INPUT_KIND, [0, 0]).unwrap();
+        let tts = project.graph.add_node("core.tts.speechcpp", [240, 0]).unwrap();
+        project.graph.connect_ports(&id, "text", &tts, "text").unwrap();
         project.graph.set_node_enabled(&id, true).unwrap();
         let saved = core.save_project(project).unwrap();
-        assert!(saved.graph.sends_to_trimasel("chat"));
+        assert!(saved.graph.has_enabled_trimasel_input());
+        assert_eq!(saved.graph.speech_input_for_node(&id, &tts), "original");
         let mut imported = read(&core, &core.shared_plan(&saved).unwrap()).unwrap();
-        assert!(!imported.graph.sends_to_trimasel("chat"));
+        assert!(!imported.graph.has_enabled_trimasel_input());
+        assert_eq!(imported.graph.speech_input_for_node(&id, &tts), "off");
         imported.graph.set_node_enabled(&id, true).unwrap();
-        assert!(imported.graph.sends_to_trimasel("chat"));
+        assert!(imported.graph.has_enabled_trimasel_input());
+        assert_eq!(imported.graph.speech_input_for_node(&id, &tts), "original");
     }
 
     #[test]

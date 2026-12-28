@@ -201,7 +201,10 @@ pub(super) struct Listener {
 impl Listener {
     pub(super) fn bind(state_dir: &Path, pid: u32) -> io::Result<Self> {
         let suffix = random_hex(4)?;
-        let endpoint = windows_pipe_name(state_dir, pid, &suffix);
+        Self::bind_named(windows_pipe_name(state_dir, pid, &suffix))
+    }
+
+    pub(super) fn bind_named(endpoint: String) -> io::Result<Self> {
         let wide_name = encode_wide(&endpoint);
         let user_sid = current_user_sid_string()?;
         let sddl = build_windows_pipe_sddl(&user_sid)
@@ -511,7 +514,8 @@ pub(super) fn connect(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
     connect_with_flags(endpoint, timeout, 0)
 }
 
-pub(super) fn connect_trimasel(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
+#[cfg(test)]
+pub(super) fn connect_verified(endpoint: &str, timeout: Duration) -> io::Result<Stream> {
     use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
     connect_with_flags(endpoint, timeout, SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT)
 }
