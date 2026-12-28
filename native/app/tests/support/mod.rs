@@ -310,7 +310,7 @@ impl Run {
     /// The answer to a read of `name`, waited for.
     pub fn read(&self, name: &str) -> Value {
         use astarot_core::config::keys;
-        use astarot_core::dispatch::CoreCommand;
+        use astarot_core::dispatch::{CoreCommand, TalkAiKeySlot};
         let command = match name {
             "first_run_setup_auto_open" => CoreCommand::GetFirstRunSetupAutoOpen,
             "first_run_setup" => CoreCommand::GetFirstRunSetup,
@@ -326,6 +326,8 @@ impl Run {
             "model_download_catalog" => CoreCommand::GetModelDownloadCatalog,
             "vc_runtime_catalog" => CoreCommand::GetVcRuntimeCatalog,
             "realtime_asr_state" => CoreCommand::GetRealtimeAsrState,
+            "talk_ai_auth_key" => CoreCommand::GetTalkAiAuthKey(TalkAiKeySlot::OpenAi),
+            "talk_ai_gemini_auth_key" => CoreCommand::GetTalkAiAuthKey(TalkAiKeySlot::Gemini),
             "talk_ai_local_url" => return self.link.backend().core().config().read_json(keys::TALK_AI_LOCAL_URL),
             "talk_ai_voice" => return self.link.backend().core().config().read_json(keys::TALK_AI_VOICE),
             "talk_ai_instructions" => return self.link.backend().core().config().read_json(keys::TALK_AI_INSTRUCTIONS),
