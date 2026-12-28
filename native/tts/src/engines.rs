@@ -141,55 +141,32 @@ fn split_after<'a>(text: &'a str, marks: &[char]) -> Vec<&'a str> {
 
 /// 16-bit PCM from a WAV in memory: `(pcm, rate, channels)`.
 pub fn read_wav(data: &[u8]) -> Result<(Vec<u8>, u32, u16), SpeechError> {
-    let invalid = || SpeechError::new(Code::InvalidWav);
-    if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WAVE" {
-        return Err(invalid());
+    let mut reader = hound::WavReader::new(std::io::Cursor::new(data)).map_err(|error| match error {
+        hound::Error::Unsupported => SpeechError::new(Code::UnsupportedWav),
+        _ => SpeechError::new(Code::InvalidWav),
+    })?;
+    let spec = reader.spec();
+    if spec.sample_format != hound::SampleFormat::Int
+        || spec.bits_per_sample != 16
+        || !matches!(spec.channels, 1 | 2)
+    {
+        return Err(SpeechError::new(Code::UnsupportedWav));
     }
-    let mut position = 12;
-    let mut format: Option<(u16, u16, u32, u16)> = None;
-    while position + 8 <= data.len() {
-        let id = &data[position..position + 4];
-        let size = u32::from_le_bytes(data[position + 4..position + 8].try_into().expect("four bytes")) as usize;
-        let body = position + 8;
-        match id {
-            b"fmt " => {
-                let chunk = data.get(body..body + size).ok_or_else(invalid)?;
-                if chunk.len() < 16 {
-                    return Err(invalid());
-                }
-                let word = |at: usize| u16::from_le_bytes([chunk[at], chunk[at + 1]]);
-                let mut tag = word(0);
-                if tag == 0xFFFE && chunk.len() >= 26 {
-                    // WAVE_FORMAT_EXTENSIBLE: the sub-format's first two bytes are its tag.
-                    tag = word(24);
-                }
-                if tag != 1 {
-                    return Err(SpeechError::new(Code::UnsupportedWav));
-                }
-                let rate = u32::from_le_bytes(chunk[4..8].try_into().expect("four bytes"));
-                format = Some((tag, word(2), rate, word(14)));
-            }
-            b"data" => {
-                let (_, channels, rate, bits) = format.ok_or_else(invalid)?;
-                if bits != 16 || !matches!(channels, 1 | 2) {
-                    return Err(SpeechError::new(Code::UnsupportedWav));
-                }
-                if !valid_rate(rate) {
-                    return Err(SpeechError::new(Code::InvalidSampleRate));
-                }
-                // A data chunk longer than the file is read to the end, as `wave` does.
-                let end = body.saturating_add(size).min(data.len());
-                let frame = 2 * channels as usize;
-                let pcm = &data[body..end];
-                let whole = pcm.len() / frame * frame;
-                return Ok((pcm[..whole].to_vec(), rate, channels));
-            }
-            _ => {}
+    if !valid_rate(spec.sample_rate) {
+        return Err(SpeechError::new(Code::InvalidSampleRate));
+    }
+    let mut pcm = Vec::new();
+    for sample in reader.samples::<i16>() {
+        match sample {
+            Ok(value) => pcm.extend_from_slice(&value.to_le_bytes()),
+            // A data chunk longer than the file is read to the end, as `wave` does.
+            Err(hound::Error::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(_) => return Err(SpeechError::new(Code::InvalidWav)),
         }
-        // Chunks are padded to an even size.
-        position = body.saturating_add(size).saturating_add(size % 2);
     }
-    Err(invalid())
+    let frame = 2 * spec.channels as usize;
+    pcm.truncate(pcm.len() / frame * frame);
+    Ok((pcm, spec.sample_rate, spec.channels))
 }
 
 /// The frames of about 0.2 s of a WAV. `budget` is the samples still allowed for the

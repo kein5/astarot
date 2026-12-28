@@ -213,54 +213,25 @@ fn warm_subtitle_fonts(vr: &VrOverlay) {
     });
 }
 
-/// One message for the logs, as the message pipeline has it (what Python's `small_overlay` and
-/// `large_overlay` sinks passed to `createOverlayImage*`).
-// Shown by the message pipeline, which is wired separately.
-#[allow(dead_code)]
-#[derive(Clone, Debug, Default)]
-pub(crate) struct OverlayMessage {
-    pub redraw_until: Option<std::time::Instant>,
-    /// Shown on the right (sent: microphone, chat) or the left (received: speaker, OCR).
-    pub received: bool,
-    /// Whether the message may go to the small log too (`overlay_small_log`: the speaker only).
-    pub small_log: bool,
-    pub message: String,
-    /// The original's language (`snapshot.source_language`).
-    pub source_language: Option<String>,
-    pub translations: Vec<String>,
-    /// The enabled target languages, in order (`language_payload(destinations)` read as a list).
-    pub target_languages: Vec<String>,
-    /// The original's readings: a list of `{"orig", "hira", "hepburn"}`.
-    pub transliteration_message: Value,
-    /// Each translation's readings: a list of such lists.
-    pub transliteration_translation: Value,
-    /// Who spoke a realtime caption of the game audio, by the speech server's labels (#447).
-    pub speakers: Vec<String>,
-    /// The realtime session the labels belong to: the small log writes the names the user gave
-    /// its voices. The large log has the session in the caption's id.
-    pub session: Option<String>,
-    /// Only the translations are shown (`OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` in the snapshot
-    /// the message or the caption's utterance was admitted with; decision 80).
-    pub only_translated: bool,
-}
+use super::messages::{OverlayLog, OverlayMessage};
 
-#[allow(dead_code)]
 impl OverlayMessage {
     /// What the logs show. Only the translations when [`Self::only_translated`].
     fn subtitle(&self) -> Subtitle {
         let only_translated = self.only_translated;
-        let readings = |i: usize| self.transliteration_translation.get(i).map(Reading::list).unwrap_or_default();
+        let readings = |i: usize| self.transliteration_translations.get(i).map(Reading::list).unwrap_or_default();
+        let target_languages = self.enabled_target_languages();
         Subtitle {
             redraw_until: self.redraw_until,
-            original: (!only_translated).then(|| self.message.clone()),
+            original: (!only_translated).then(|| self.message.clone().unwrap_or_default()),
             language: if only_translated { None } else { self.source_language.clone() },
             readings: Reading::list(&self.transliteration_message),
             translations: self
                 .translations
                 .iter()
-                .zip(&self.target_languages)
+                .zip(target_languages)
                 .enumerate()
-                .map(|(i, (text, language))| Translation { text: text.clone(), language: language.clone(), readings: readings(i) })
+                .map(|(i, (text, language))| Translation { text: text.clone(), language, readings: readings(i) })
                 .collect(),
             speakers: self.speakers.clone(),
         }
@@ -499,7 +470,7 @@ impl Core {
         }
         let mut failed = false;
         let subtitle = message.subtitle();
-        if small && message.small_log && config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {
+        if small && message.log == OverlayLog::Small && config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Small);
             match vr.subtitles.small_log(&subtitle, message.session.as_deref()) {
                 Ok(picture) => {
@@ -516,7 +487,7 @@ impl Core {
             }
         }
         if large && config.read(keys::OVERLAY_LARGE_LOG) && vr.engine.initialized() && current() {
-            let direction = if message.received { Direction::Receive } else { Direction::Send };
+            let direction = if message.direction == "receive" { Direction::Receive } else { Direction::Send };
             let mut restore = None;
             let published = vr.subtitles.publish_message(direction, subtitle, &mut |picture| {
                 let token = vr.engine.publication_token(Surface::Large);
@@ -631,7 +602,7 @@ impl Core {
     }
 
     pub(crate) fn show_plugin_caption(&self, namespace: &str, item: &str, text: String, state: &str, revision: u64, current: &dyn Fn() -> bool) {
-        let message = OverlayMessage { received: true, message: text, ..Default::default() };
+        let message = OverlayMessage { direction: "receive", message: Some(text), ..Default::default() };
         let _ = self.show_overlay_caption("plugin", namespace, item, state, revision, &message, current);
     }
 
@@ -724,18 +695,18 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::OverlayMessage;
+    use super::{OverlayLog, OverlayMessage};
     use serde_json::json;
 
     #[test]
     fn a_message_pairs_translations_with_their_languages_and_readings() {
         let message = OverlayMessage {
-            message: "こんにちは".into(),
+            message: Some("こんにちは".into()),
             source_language: Some("Japanese".into()),
             translations: vec!["Hello".into(), "Hola".into()],
             target_languages: vec!["English".into()],
             transliteration_message: json!([{"orig": "こんにちは", "hira": "こんにちは", "hepburn": "konnichiha"}]),
-            transliteration_translation: json!([[{"orig": "Hello", "hira": "", "hepburn": ""}]]),
+            transliteration_translations: json!([[{"orig": "Hello", "hira": "", "hepburn": ""}]]),
             ..OverlayMessage::default()
         };
         let all = message.subtitle();
@@ -769,7 +740,7 @@ mod tests {
         fake.with(|s| s.slow_pictures = Some(std::time::Duration::from_millis(200)));
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                let message = OverlayMessage { message: "partial".into(), ..Default::default() };
+                let message = OverlayMessage { message: Some("partial".into()), ..Default::default() };
                 core.show_overlay_caption("speaker", "n", "i", "partial", 1, &message, &|| true).unwrap();
             });
             while !fake.with(|s| s.captions.iter().any(|&(handle, _, h)| handle == large && h > 1)) {
@@ -829,13 +800,18 @@ mod tests {
         // A previous partial of this utterance is already visible when the
         // next revision expires. Neither revision should survive the redraw.
         if caption == Some("partial") {
-            let first = OverlayMessage { message: "earlier".into(), received: true, ..Default::default() };
+            let first = OverlayMessage { message: Some("earlier".into()), direction: "receive", ..Default::default() };
             core.show_overlay_caption("speaker", "n", "i", "partial", 1, &first, &|| true).unwrap();
             assert!(!fake.calls_on(handle, "raw").last().unwrap().ends_with(" 1x1"));
         }
         let before = fake.calls_on(handle, "raw").len();
         let current = || fake.calls_on(handle, "raw").len() == before;
-        let message = OverlayMessage { message: "final".into(), small_log: small, received: true, ..Default::default() };
+        let message = OverlayMessage {
+            message: Some("final".into()),
+            log: if small { OverlayLog::Small } else { OverlayLog::Large },
+            direction: "receive",
+            ..Default::default()
+        };
         if let Some(state) = caption {
             core.show_overlay_caption("speaker", "n", "i", state, 2, &message, &current).unwrap();
         } else {

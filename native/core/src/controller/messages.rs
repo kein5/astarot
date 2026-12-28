@@ -293,15 +293,16 @@ pub type Guard = Arc<dyn Fn() -> bool + Send + Sync>;
 // ------------------------------------------------------------------------- hooks
 
 /// The log of the VR overlay a message goes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverlayLog {
     Small,
+    #[default]
     Large,
 }
 
 /// A message for the VR overlay (`createOverlayImageSmallLog`, `publishMessageOverlayLargeLog`).
 /// The overlay area decides whether it can show it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct OverlayMessage {
     pub log: OverlayLog,
     pub kind: &'static str,
@@ -322,6 +323,10 @@ pub struct OverlayMessage {
     pub speakers: Vec<String>,
     /// The realtime session the labels belong to, whose names the user gave.
     pub session: Option<String>,
+    /// Optional deadline for redrawing a partial realtime caption before it expires.
+    pub(crate) redraw_until: Option<std::time::Instant>,
+    /// Explicit target language list for realtime captions (when `languages` is not populated).
+    pub(crate) target_languages: Vec<String>,
 }
 
 impl OverlayMessage {
@@ -343,12 +348,13 @@ impl OverlayMessage {
         Some(self)
     }
 
-
-    /// What the VR overlay area draws (`createOverlayImage*` reads the enabled destination
-    /// languages as a list, in slot order).
-    pub(crate) fn for_overlay(&self) -> super::overlay::OverlayMessage {
-        let target_languages = self
-            .languages
+    /// Enabled destination languages in slot order: uses `target_languages` when set, otherwise
+    /// reads the enabled entries from `languages` (`language_payload`).
+    pub(crate) fn enabled_target_languages(&self) -> Vec<String> {
+        if !self.target_languages.is_empty() {
+            return self.target_languages.clone();
+        }
+        self.languages
             .as_object()
             .map(|slots| {
                 slots
@@ -357,21 +363,7 @@ impl OverlayMessage {
                     .filter_map(|slot| slot["language"].as_str().map(str::to_string))
                     .collect()
             })
-            .unwrap_or_default();
-        super::overlay::OverlayMessage {
-            redraw_until: None,
-            received: self.direction == "receive",
-            small_log: self.log == OverlayLog::Small,
-            message: self.message.clone().unwrap_or_default(),
-            source_language: self.source_language.clone(),
-            translations: self.translations.clone(),
-            target_languages,
-            transliteration_message: self.transliteration_message.clone(),
-            transliteration_translation: self.transliteration_translations.clone(),
-            speakers: self.speakers.clone(),
-            session: self.session.clone(),
-            only_translated: self.only_translated,
-        }
+            .unwrap_or_default()
     }
 }
 
@@ -2606,6 +2598,8 @@ impl Core {
                     only_translated: snapshot.overlay_only_translated,
                     speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                     session: voices.map(|v| v.session.clone()),
+                    redraw_until: None,
+                    target_languages: Vec::new(),
                 };
                 let current = session_current.clone();
                 let guard_branch = guard_branch.clone();
@@ -2631,7 +2625,7 @@ impl Core {
                     }
                     let result = match custom {
                         Some(hook) => hook(&event),
-                        None => core.show_overlay_log(log == OverlayLog::Small, &event.for_overlay(), &still),
+                        None => core.show_overlay_log(log == OverlayLog::Small, &event, &still),
                     };
                     if result.is_err() {
                         let output = if log == OverlayLog::Small { "overlay_small" } else { "overlay_large" };
@@ -3233,6 +3227,8 @@ impl Core {
                 only_translated: snapshot.overlay_only_translated,
                 speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                 session: voices.map(|v| v.session.clone()),
+                redraw_until: None,
+                target_languages: Vec::new(),
             };
             let Some(event) = event.for_route(self.output_route(route), snapshot.translation_enabled) else {
                 continue;
@@ -3243,7 +3239,7 @@ impl Core {
             }
             let _ = match &custom {
                 Some(hook) => hook(&event),
-                None => self.show_overlay_log(log == OverlayLog::Small, &event.for_overlay(), &check),
+                None => self.show_overlay_log(log == OverlayLog::Small, &event, &check),
             };
         }
     }

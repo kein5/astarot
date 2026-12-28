@@ -2528,9 +2528,9 @@ impl Core {
                     // A cue is never an utterance. Keep it out of translation, chat, TTS and the conversation log.
                     core.run(200, "/run/sound_event", json!({ "text": text }));
                     if core.config().read(keys::OVERLAY_LARGE_LOG) {
-                        let message = super::overlay::OverlayMessage {
-                            message: text.to_owned(), received: true, transliteration_message: json!([]),
-                            transliteration_translation: json!([]), ..Default::default()
+                        let message = super::messages::OverlayMessage {
+                            message: Some(text.to_owned()), direction: "receive", transliteration_message: json!([]),
+                            transliteration_translations: json!([]), ..Default::default()
                         };
                         let _ = core.show_overlay_log(false, &message, &|| valid() && core.config().read(keys::OVERLAY_LARGE_LOG));
                     }
@@ -2948,7 +2948,7 @@ impl CaptionView {
 /// language, the names of the translations and "only the translations" come from the snapshot
 /// the caption's update arrived with, not from the settings when it is drawn (decision 80).
 /// The destinations are the targets for the microphone and the own languages for the speaker.
-fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, translate: bool) -> super::overlay::OverlayMessage {
+fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, translate: bool) -> super::messages::OverlayMessage {
     // The other party's subtitles without their route's translation show the original alone (#1077).
     let translated = !snapshot.translation_enabled || translate;
     let rows = if translated {
@@ -2979,20 +2979,20 @@ fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, tran
         let expires = payload["expires_ns"].as_u64().unwrap_or(0);
         now + Duration::from_nanos(expires.saturating_sub(elapsed))
     });
-    super::overlay::OverlayMessage {
-        redraw_until,
-        received: source == Source::Speaker,
-        small_log: false,
-        message: if payload["streaming"] == true && payload["state"] == "partial" {
+    super::messages::OverlayMessage {
+        log: super::messages::OverlayLog::Large,
+        kind: "",
+        direction: if source == Source::Speaker { "receive" } else { "send" },
+        message: Some(if payload["streaming"] == true && payload["state"] == "partial" {
             format!("… {}", original["message"].as_str().unwrap_or(""))
         } else {
             original["message"].as_str().unwrap_or("").to_string()
-        },
+        }),
         source_language: snapshot.source_language.clone(),
         translations: rows.iter().map(|row| row["message"].as_str().unwrap_or("").to_string()).collect(),
-        target_languages: snapshot.target_languages.clone(),
+        languages: Value::Null,
         transliteration_message: original["transliteration"].clone(),
-        transliteration_translation: Value::Array(rows.iter().map(|row| row["transliteration"].clone()).collect()),
+        transliteration_translations: Value::Array(rows.iter().map(|row| row["transliteration"].clone()).collect()),
         // The labels of a final and of its translation (#447); a partial has none.
         speakers: payload["speakers"]
             .as_array()
@@ -3000,6 +3000,8 @@ fn caption_message(source: Source, payload: &Value, snapshot: &CaptionView, tran
             .unwrap_or_default(),
         session: payload["namespace"].as_str().map(str::to_string),
         only_translated: snapshot.overlay_only_translated && translated,
+        redraw_until,
+        target_languages: snapshot.target_languages.clone(),
     }
 }
 
@@ -3489,19 +3491,19 @@ mod tests {
         });
         let mic = caption_message(Source::Mic, &translated, &CaptionView::from(&arrived_with(true, false), true), true);
         assert_eq!(mic.target_languages, ["English", "German"]);
-        assert_eq!((mic.source_language.as_deref(), mic.only_translated, mic.received), (Some("Japanese"), false, false));
+        assert_eq!((mic.source_language.as_deref(), mic.only_translated, mic.direction), (Some("Japanese"), false, "send"));
         assert_eq!(mic.translations, ["Hello", "Hallo"]);
 
         // The speaker's destinations are the own languages; "only the translations" is the one
         // the utterance arrived with.
         let speaker = caption_message(Source::Speaker, &translated, &CaptionView::from(&arrived_with(false, true), true), true);
         assert_eq!(speaker.target_languages, ["Japanese", "French"]);
-        assert!(speaker.only_translated && speaker.received);
+        assert!(speaker.only_translated && speaker.direction == "receive");
 
         // A final shown before its translation has the recognised text only.
         let final_ = json!({ "state": "final", "text": "こんにちは", "translations": [] });
         let shown = caption_message(Source::Mic, &final_, &CaptionView::from(&arrived_with(true, false), true), true);
-        assert_eq!((shown.message.as_str(), shown.translations.len()), ("こんにちは", 0));
+        assert_eq!((shown.message.as_deref(), shown.translations.len()), (Some("こんにちは"), 0));
     }
 
     // #1154: the launch starts what the switches would start now, each server once, Mic input's

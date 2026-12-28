@@ -16,17 +16,6 @@ use std::{
 
 const SCHEMA_VERSION: &str = "astarot-cli-1";
 
-fn parse_lang_tag(raw: &str) -> Option<&'static str> {
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower == "en" || lower.starts_with("en_") || lower.starts_with("en-") {
-        Some("en")
-    } else if lower == "ja" || lower.starts_with("ja_") || lower.starts_with("ja-") {
-        Some("ja")
-    } else {
-        None
-    }
-}
-
 fn parse_explicit_lang(raw: &str) -> Result<&'static str> {
     match raw {
         "en" => Ok("en"),
@@ -36,13 +25,14 @@ fn parse_explicit_lang(raw: &str) -> Result<&'static str> {
 }
 
 fn detect_system_language() -> &'static str {
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(val) = env::var(var)
-            && !val.trim().is_empty()
-            && let Some(lang) = parse_lang_tag(&val)
-        {
-            return lang;
-        }
+    let lc_all = env::var("LC_ALL").ok().filter(|v| !v.trim().is_empty());
+    let lc_messages = env::var("LC_MESSAGES").ok().filter(|v| !v.trim().is_empty());
+    let lang = env::var("LANG").ok().filter(|v| !v.trim().is_empty());
+    if lc_all.is_some() || lc_messages.is_some() || lang.is_some() {
+        return astarot_core::config::infer_linux_ui_language(
+            lc_all.as_deref().or(lc_messages.as_deref()),
+            lang.as_deref(),
+        );
     }
     #[cfg(windows)]
     {
@@ -1179,9 +1169,9 @@ fn run_live(
     let mut client = LiveClient::connect(directory)?;
     if a.lang.is_none()
         && let Some(ui_lang) = client.handshake().ui_language.as_deref()
-        && let Some(resolved) = parse_lang_tag(ui_lang)
+        && !ui_lang.trim().is_empty()
     {
-        *active_lang = resolved;
+        *active_lang = astarot_core::config::infer_linux_ui_language(Some(ui_lang), None);
     }
 
     if matches!(cmd, LiveCommandKind::Watch) {
