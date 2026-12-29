@@ -27,7 +27,7 @@ use astarot_i18n::tr;
 use astarot_platform::hotkey::ShortcutStatus;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 use cpui::{IconName, Key, KeyCode, Shortcut, Sizing, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_group, setting_row_trailing, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_row_trailing, status_readout};
 use serde_json::{Value, json};
 
 use astarot_core::dispatch::CoreCommand;
@@ -347,7 +347,9 @@ fn bind_with_workflow(
 
 pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, hotkeys: &dyn HotkeyService) {
     let Some(desktop) = hotkeys.desktop() else { return };
-    status_readout(ui, theme, ReadoutTone::Info, &own_text::DESKTOP_HINT.to_string());
+    segal_cpui::view!(ui, theme, {
+        <status_readout tone={ReadoutTone::Info} message={&own_text::DESKTOP_HINT.to_string()} />
+    });
     match desktop.status() {
         ShortcutStatus::Empty => {}
         ShortcutStatus::Pending => status_readout(ui, theme, ReadoutTone::Info, &own_text::DESKTOP_PENDING.to_string()),
@@ -363,7 +365,9 @@ pub(crate) fn desktop_controls(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut P
                 ShortcutStatus::RegistrationFailed => own_text::DESKTOP_ID_FAILED.to_string(),
                 _ => own_text::DESKTOP_FAILED.to_string(),
             };
-            status_readout(ui, theme, ReadoutTone::Warning, &words);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&words} />
+            });
             let retry = ui.button(own_text::DESKTOP_RETRY.to_string()).small().outline().response();
             page.tab_stop(&retry);
             if retry.clicked() { desktop.retry(); }
@@ -600,61 +604,65 @@ impl HotkeysPage {
         let mut pressed: Option<cpui::Response> = None;
         let mut cleared = false;
 
-        ui.row().gap(2.0).items_center().children(|ui| {
-            let field = if !recording && keys.is_none() {
-                let mut s = ui.theme();
-                let side = s.control_height_sm;
-                s.spacing = 0.0;
-                ui.with_theme(s, |ui| {
-                    ui.button("")
-                        .w(side)
-                        .icon(IconName::Keyboard)
-                        .small()
-                        .ghost()
-                        .disabled(disabled)
-                        .aria_label(&said)
-                        .tooltip(&said)
-                        .response()
-                })
-            } else {
-                let face = if recording {
-                    HotkeyFace::Waiting(&words)
-                } else {
-                    HotkeyFace::Keys(keys.as_deref().unwrap_or(&[]))
-                };
-                let factor = theme.ui_scaling_percent as f32 / 100.0;
-                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
-                drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
-                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).tooltip(&said).response()
-                })
-            };
-            land(ui, page, id, &field, disabled);
-            if saved.get(action).is_some_and(|keys| !keys.is_null()) {
-                let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                let mut s = ui.theme();
-                let side = (s.control_height_sm - 4.0).max(20.0);
-                s.control_height_sm = side;
-                s.spacing = 0.0;
-                let clear = ui.with_theme(s, |ui| {
-                    ui.button("")
-                        .w(side)
-                        .icon(IconName::Close)
-                        .small()
-                        .ghost()
-                        .disabled(disabled)
-                        .aria_label(&clear_words)
-                        .tooltip(&clear_words)
-                        .response()
-                });
-                if !disabled {
-                    page.tab_stop(&clear);
+        segal_cpui::view!(ui, theme, {
+            <row class="gap-[2.0] items-center">
+                {
+                    let field = if !recording && keys.is_none() {
+                        let mut s = ui.theme();
+                        let side = s.control_height_sm;
+                        s.spacing = 0.0;
+                        ui.with_theme(s, |ui| {
+                            ui.button("")
+                                .w(side)
+                                .icon(IconName::Keyboard)
+                                .small()
+                                .ghost()
+                                .disabled(disabled)
+                                .aria_label(&said)
+                                .tooltip(&said)
+                                .response()
+                        })
+                    } else {
+                        let face = if recording {
+                            HotkeyFace::Waiting(&words)
+                        } else {
+                            HotkeyFace::Keys(keys.as_deref().unwrap_or(&[]))
+                        };
+                        let factor = theme.ui_scaling_percent as f32 / 100.0;
+                        let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
+                        drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
+                            ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).tooltip(&said).response()
+                        })
+                    };
+                    land(ui, page, id, &field, disabled);
+                    if saved.get(action).is_some_and(|keys| !keys.is_null()) {
+                        let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
+                        let mut s = ui.theme();
+                        let side = (s.control_height_sm - 4.0).max(20.0);
+                        s.control_height_sm = side;
+                        s.spacing = 0.0;
+                        let clear = ui.with_theme(s, |ui| {
+                            ui.button("")
+                                .w(side)
+                                .icon(IconName::Close)
+                                .small()
+                                .ghost()
+                                .disabled(disabled)
+                                .aria_label(&clear_words)
+                                .tooltip(&clear_words)
+                                .response()
+                        });
+                        if !disabled {
+                            page.tab_stop(&clear);
+                        }
+                        if clear.clicked() && !disabled {
+                            cleared = true;
+                            page.hand_over(ui, &field);
+                        }
+                    }
+                    pressed = Some(field);
                 }
-                if clear.clicked() && !disabled {
-                    cleared = true;
-                    page.hand_over(ui, &field);
-                }
-            }
-            pressed = Some(field);
+            </row>
         });
 
         self.finish_hotkey_press(ui, action, pressed, cleared, recording, disabled, config, link, hotkeys);
@@ -706,22 +714,32 @@ impl HotkeysPage {
         if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
             if let Some(actual) = assigned.get(action) {
                 let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
-                status_readout(ui, theme, ReadoutTone::Info, &words);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&words} />
+                });
             } else if keys.is_some() {
-                status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&own_text::DESKTOP_UNASSIGNED.to_string()} />
+                });
             }
         }
         if self.recording == Some(action) {
-            status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&own_text::RECORDING_HINT.to_string()} />
+            });
         }
         if let Some((said_for, Said::Refused(words))) = &self.said
             && *said_for == action
         {
-            status_readout(ui, theme, ReadoutTone::Warning, words);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={words} />
+            });
         }
         said_under(ui, theme, None, self.writes.refusal(id));
         if let Some(item) = self.unbound.iter().find(|item| item.action == action) {
-            status_readout(ui, theme, ReadoutTone::Warning, &item.words());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&item.words()} />
+            });
         }
     }
 
@@ -792,55 +810,71 @@ impl HotkeysPage {
         let busy = SERVED.iter().any(|action| self.writes.is_pending(row_id(action)));
 
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
-            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                // Keep the rows under the pointer when the window regains focus.
-                ui.row().w_fill().justify_end().children(|ui| {
-                    ui.text(text::FOCUS_NOTICE.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                });
-                if hotkeys.desktop().is_some() || !hotkeys.is_supported() {
-                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
-                        desktop_controls(ui, theme, page, hotkeys);
-                        if !hotkeys.is_supported() {
-                            status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-md">
+                    {
+                        // Keep the rows under the pointer when the window regains focus.
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full justify-end">
+                                <text class="text-description text-secondary">{text::FOCUS_NOTICE.to_string()}</text>
+                            </row>
+                        });
+                        if hotkeys.desktop().is_some() || !hotkeys.is_supported() {
+                            segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                                desktop_controls(ui, theme, page, hotkeys);
+                                if !hotkeys.is_supported() {
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Warning} message={&own_text::UNSUPPORTED.to_string()} />
+                                    });
+                                }
+                            });
                         }
-                    });
-                }
-                setting_group(ui, theme, &text::SECTION_LABEL_STOP.to_string(), |ui| {
-                    for action in STOP {
-                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
+                        segal_cpui::view!(ui, theme, {
+                            <setting_group title={&text::SECTION_LABEL_STOP.to_string()}>
+                                {
+                                    for action in STOP {
+                                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
+                                    }
+                                }
+                            </setting_group>
+                        });
                     }
-                });
+                </col>
             });
         });
         page.section(ui, sections::HOTKEYS_QUICK_CHAT, |ui, page| {
-            setting_group(ui, theme, &text::SECTION_LABEL_QUICK_CHAT.to_string(), |ui| {
-                self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
-                // The window opens from here too, with or without a key: as its hotkey
-                // opens it, while the hotkeys are paused for this page.
-                let open_label = quick_chat::OPEN.to_string();
-                let mut open_clicked = false;
-                setting_row_trailing(ui, theme, &open_label, None, TrailingControl::Button, |ui| {
-                    let mut s = ui.theme();
-                    let side = s.control_height_sm;
-                    s.spacing = 0.0;
-                    let open = ui.with_theme(s, |ui| {
-                        ui.button("")
-                            .w(side)
-                            .icon(cpui::IconName::ExternalLink)
-                            .icon_only()
-                            .small()
-                            .outline()
-                            .aria_label(&open_label)
-                            .tooltip(&open_label)
-                            .response()
-                    });
-                    page.tab_stop(&open);
-                    open_clicked = open.clicked();
-                    open.focused()
-                }, |_| {});
-                if open_clicked {
-                    self.open_quick_chat = true;
-                }
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&text::SECTION_LABEL_QUICK_CHAT.to_string()}>
+                    {
+                        self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
+                        // The window opens from here too, with or without a key: as its hotkey
+                        // opens it, while the hotkeys are paused for this page.
+                        let open_label = quick_chat::OPEN.to_string();
+                        let mut open_clicked = false;
+                        setting_row_trailing(ui, theme, &open_label, None, TrailingControl::Button, |ui| {
+                            let mut s = ui.theme();
+                            let side = s.control_height_sm;
+                            s.spacing = 0.0;
+                            let open = ui.with_theme(s, |ui| {
+                                ui.button("")
+                                    .w(side)
+                                    .icon(cpui::IconName::ExternalLink)
+                                    .icon_only()
+                                    .small()
+                                    .outline()
+                                    .aria_label(&open_label)
+                                    .tooltip(&open_label)
+                                    .response()
+                            });
+                            page.tab_stop(&open);
+                            open_clicked = open.clicked();
+                            open.focused()
+                        }, |_| {});
+                        if open_clicked {
+                            self.open_quick_chat = true;
+                        }
+                    }
+                </setting_group>
             });
         });
         page.advanced(ui, |ui, page| {
@@ -848,26 +882,34 @@ impl HotkeysPage {
             if features.talk_ai_enabled() {
                 page.section(ui, sections::HOTKEYS_TALK, |ui, page| {
                     let title = astarot_i18n::keys::config_page::side_menu_labels::TALK_AI.to_string();
-                    setting_group(ui, theme, &title, |ui| {
-                        for action in TALK_AI_HOTKEYS {
-                            if action == "talk_ai_resume" {
-                                if features.talk_ai_proxy_enabled() {
-                                    page.section(ui, sections::HOTKEYS_PROXY, |ui, page| {
+                    segal_cpui::view!(ui, theme, {
+                        <setting_group title={&title}>
+                            {
+                                for action in TALK_AI_HOTKEYS {
+                                    if action == "talk_ai_resume" {
+                                        if features.talk_ai_proxy_enabled() {
+                                            page.section(ui, sections::HOTKEYS_PROXY, |ui, page| {
+                                                self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
+                                            });
+                                        }
+                                    } else {
                                         self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
-                                    });
+                                    }
                                 }
-                            } else {
-                                self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
                             }
-                        }
+                        </setting_group>
                     });
                 });
             }
             page.section(ui, sections::HOTKEYS_TOGGLES, |ui, page| {
-                setting_group(ui, theme, &text::SECTION_LABEL_TOGGLES.to_string(), |ui| {
-                    for action in TOGGLES {
-                        self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&text::SECTION_LABEL_TOGGLES.to_string()}>
+                        {
+                            for action in TOGGLES {
+                                self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
+                            }
+                        }
+                    </setting_group>
                 });
             });
         });
@@ -907,77 +949,93 @@ impl HotkeysPage {
         let conflict = self.unbound.iter().any(|item| item.action == action && item.other_app);
         let mut control = |ui: &mut Ui<'_>| {
             let mut focused = false;
-            ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                let words = if recording {
-                    text::INPUT_PLACEHOLDER.to_string()
-                } else {
-                    keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
-                };
-                let said = [label.as_str(), words.as_str()].join(": ");
-                let face = match keys.as_deref() {
-                    _ if recording => HotkeyFace::Waiting(&words),
-                    Some(keys) => HotkeyFace::Keys(keys),
-                    None => HotkeyFace::Unassigned(&words),
-                };
-                let factor = theme.ui_scaling_percent as f32 / 100.0;
-                if !recording && keys.is_none() {
-                    segal_cpui::components::state_chip(ui, theme, &words, ReadoutTone::Info);
-                } else {
-                    let width = face.width(ui, theme, factor);
-                    ui.row().rounded(theme.radii.small).when(conflict, |row| row.border(1., theme.palette.state_failed)).children(|ui| {
-                        ui.canvas(width, ui.theme().control_height_sm).paint(|painter| face.paint(painter, theme, factor, disabled));
-                    });
-                }
-                let verb = if keys.is_some() { text::CHANGE_KEY } else { text::ASSIGN_KEY };
-                let field = ui.button(verb.to_string()).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
-                if let Some(hint) = &description { ui.tooltip(&field, hint); }
-                land(ui, page, id, &field, disabled);
-                focused |= field.focused();
-                pressed.set(Some(field));
-                // A saved value this screen cannot read is still keys to clear. With none saved
-                // there is nothing to clear and nothing to press: the words end the row.
-                if saved.get(action).is_some_and(|keys| !keys.is_null()) {
-                    let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                    let clear = ui
-                        .button("")
-                        .icon(IconName::Close)
-                        .icon_only()
-                        .small()
-                        .ghost()
-                        .disabled(cannot_clear)
-                        .aria_label(&clear_words)
-                        .row_description(description.as_deref())
-                        .tooltip(&clear_words)
-                        .response();
-                    if !cannot_clear {
-                        page.tab_stop(&clear);
+            segal_cpui::view!(ui, theme, {
+                <row class="gap-xs items-center">
+                    {
+                        let words = if recording {
+                            text::INPUT_PLACEHOLDER.to_string()
+                        } else {
+                            keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
+                        };
+                        let said = [label.as_str(), words.as_str()].join(": ");
+                        let face = match keys.as_deref() {
+                            _ if recording => HotkeyFace::Waiting(&words),
+                            Some(keys) => HotkeyFace::Keys(keys),
+                            None => HotkeyFace::Unassigned(&words),
+                        };
+                        let factor = theme.ui_scaling_percent as f32 / 100.0;
+                        if !recording && keys.is_none() {
+                            segal_cpui::components::state_chip(ui, theme, &words, ReadoutTone::Info);
+                        } else {
+                            let width = face.width(ui, theme, factor);
+                            ui.row().rounded(theme.radii.small).when(conflict, |row| row.border(1., theme.palette.state_failed)).children(|ui| {
+                                ui.canvas(width, ui.theme().control_height_sm).paint(|painter| face.paint(painter, theme, factor, disabled));
+                            });
+                        }
+                        let verb = if keys.is_some() { text::CHANGE_KEY } else { text::ASSIGN_KEY };
+                        let field = ui.button(verb.to_string()).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+                        if let Some(hint) = &description { ui.tooltip(&field, hint); }
+                        land(ui, page, id, &field, disabled);
+                        focused |= field.focused();
+                        pressed.set(Some(field));
+                        // A saved value this screen cannot read is still keys to clear. With none saved
+                        // there is nothing to clear and nothing to press: the words end the row.
+                        if saved.get(action).is_some_and(|keys| !keys.is_null()) {
+                            let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
+                            let clear = ui
+                                .button("")
+                                .icon(IconName::Close)
+                                .icon_only()
+                                .small()
+                                .ghost()
+                                .disabled(cannot_clear)
+                                .aria_label(&clear_words)
+                                .row_description(description.as_deref())
+                                .tooltip(&clear_words)
+                                .response();
+                            if !cannot_clear {
+                                page.tab_stop(&clear);
+                            }
+                            focused |= clear.focused();
+                            if clear.clicked() && !cannot_clear {
+                                cleared.set(true);
+                                // The ✕ goes away with the keys.
+                                page.hand_over(ui, &field);
+                            }
+                        }
                     }
-                    focused |= clear.focused();
-                    if clear.clicked() && !cannot_clear {
-                        cleared.set(true);
-                        // The ✕ goes away with the keys.
-                        page.hand_over(ui, &field);
-                    }
-                }
+                </row>
             });
             focused
         };
         ui.row().w_fill().min_h(44. * theme.ui_scaling_percent as f32 / 100.).flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                ui.text(&label);
-                if conflict {
-                    segal_cpui::components::state_chip(ui, theme, &text::APP_CONFLICT.to_string(), ReadoutTone::Failed);
-                }
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full items-center gap-sm">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text>{&label}</text>
+                        });
+                        if conflict {
+                            segal_cpui::components::state_chip(ui, theme, &text::APP_CONFLICT.to_string(), ReadoutTone::Failed);
+                        }
+                    }
+                </row>
             });
             control(ui);
         });
-        ui.column().w_fill().children(|ui| {
-            self.finish_hotkey_press(ui, action, pressed.take(), cleared.get(), recording, disabled, config, link, hotkeys);
-            self.action_notices(ui, theme, action, config, hotkeys);
-            if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
-                let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
-                status_readout(ui, theme, ReadoutTone::Info, &words);
-            }
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full">
+                {
+                    self.finish_hotkey_press(ui, action, pressed.take(), cleared.get(), recording, disabled, config, link, hotkeys);
+                    self.action_notices(ui, theme, action, config, hotkeys);
+                    if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
+                        let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&words} />
+                        });
+                    }
+                }
+            </col>
         });
     }
 
