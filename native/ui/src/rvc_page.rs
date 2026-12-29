@@ -34,7 +34,7 @@ use astarot_i18n::keys::cpui::settings::rvc as own_text;
 use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
-use cpui::Ui;
+use cpui::{IconName, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group_with_hint, setting_row_with_focus, setting_toggle_row, status_readout};
 use serde_json::{Value, json};
 
@@ -622,25 +622,27 @@ impl RvcPage {
                     });
                 }
                 if !route_ready && self.state.get("observation_id").is_some() {
-                    let words = if to_device { voice::INPUT_REQUIRES_OUTPUT } else { voice::INPUT_REQUIRES_MANAGED };
-                    ui.text(words.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
+                    let words = (if to_device { voice::INPUT_REQUIRES_OUTPUT } else { voice::INPUT_REQUIRES_MANAGED }).to_string();
                     if to_device {
                         let tts = side_menu_labels::TTS.to_string();
-                        if page_pointer(ui, theme, page, &voice_ui::OUTPUT_UNREADY.to_string(), None, &tts) {
+                        if page_pointer(ui, theme, page, &voice_ui::OUTPUT_UNREADY.to_string(), Some(&words), &tts) {
                             open = Some(PageId::Tts);
                         }
                     } else {
-                        let prepare = ui.button(voice::PREPARE_MICROPHONE.to_string()).small().outline().disabled(locked).response();
-                        if !locked { page.tab_stop(&prepare); }
+                        setting_row_with_focus(ui, theme, &voice_ui::MIC_UNREADY.to_string(), Some(&words), |ui| {
+                            let prepare = ui.button(voice::PREPARE_MICROPHONE.to_string()).small().outline().disabled(locked).aria_description(&words).tooltip(&words).response();
+                            if !locked { page.tab_stop(&prepare); }
+                            if prepare.clicked()
+                                && !locked
+                                && let Some(link) = link
+                            {
+                                // Only the routing: the core keeps the other saved fields as they are.
+                                Routing::Managed.write(link, &mut self.writes, "rvc.route");
+                            }
+                            prepare.focused()
+                        });
                         if busy {
                             status_readout(ui, theme, ReadoutTone::Info, &feedback::STOP_CONVERSION.to_string());
-                        }
-                        if prepare.clicked()
-                            && !locked
-                            && let Some(link) = link
-                        {
-                            // Only the routing: the core keeps the other saved fields as they are.
-                            Routing::Managed.write(link, &mut self.writes, "rvc.route");
                         }
                         said_under(ui, theme, None, self.writes.refusal("rvc.route"));
                     }
@@ -661,12 +663,25 @@ impl RvcPage {
                     page.row(ui, id, 0.0, |ui, page| {
                         segal_cpui::components::compact_field_row(ui, theme, &label, None, |ui| {
                             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
                                     let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
                                     (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                                     let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
                                     let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
-                                    let pick = ui.button(&words).small().outline().disabled(pick_off).aria_label([label.as_str(), words.as_str()].join(": ")).response();
+                                    let mut style = ui.theme();
+                                    let side = style.control_height;
+                                    style.spacing = 0.0;
+                                    let pick = ui.with_theme(style, |ui| {
+                                        ui.button("")
+                                            .w(side)
+                                            .icon(IconName::Folder)
+                                            .icon_only()
+                                            .outline()
+                                            .disabled(pick_off)
+                                            .aria_label([label.as_str(), words.as_str()].join(": "))
+                                            .tooltip(&words)
+                                            .response()
+                                    });
                                     if !pick_off {
                                         page.tab_stop(&pick);
                                     }

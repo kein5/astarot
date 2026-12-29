@@ -40,10 +40,10 @@ use astarot_i18n::keys::cpui::settings::advanced as own_text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::tr;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest, UrlOpener};
-use cpui::Ui;
+use cpui::{IconName, Ui};
 use segal_cpui::{
     ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch,
-    setting_group, setting_row_trailing, setting_row_with_focus, status_readout,
+    setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout,
 };
 use serde_json::Value;
 
@@ -622,25 +622,38 @@ impl AdvancedPage {
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &label, None, |ui| {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let spec = TextSpec { blocked: None, range: None, id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
-                        (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
                         let disabled = !ready || log_pending;
-                        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                            // Each button says what it does; its name adds what it does it to.
-                            let mut button = |ui: &mut Ui<'_>, words: String, disabled: bool| {
+                        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                            let spec = TextSpec { blocked: None, range: None, id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
+                            (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
+                            // Compact icon-only buttons inline beside the path field keep the row single-line.
+                            let mut style = ui.theme();
+                            let side = style.control_height;
+                            style.spacing = 0.0;
+                            let mut icon_btn = |ui: &mut Ui<'_>, icon: IconName, words: String, disabled: bool| {
                                 let said = [label.as_str(), words.as_str()].join(": ");
-                                let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+                                let response = ui.with_theme(style, |ui| {
+                                    ui.button("")
+                                        .w(side)
+                                        .icon(icon)
+                                        .icon_only()
+                                        .outline()
+                                        .disabled(disabled)
+                                        .aria_label(&said)
+                                        .tooltip(&words)
+                                        .response()
+                                });
                                 if !disabled {
                                     page.tab_stop(&response);
                                 }
                                 focused |= response.focused();
                                 response.clicked() && !disabled
                             };
-                            choose = button(ui, log_text::CHOOSE_FOLDER.to_string(), disabled || !dialogs.is_available());
-                            reset = button(ui, log_text::RESET_FOLDER.to_string(), disabled);
+                            choose = icon_btn(ui, IconName::Folder, log_text::CHOOSE_FOLDER.to_string(), disabled || !dialogs.is_available());
+                            reset = icon_btn(ui, IconName::RotateCcw, log_text::RESET_FOLDER.to_string(), disabled);
                             // Not while a change of the folder waits: the core would open the
                             // folder from before it.
-                            open_logs = button(ui, log_text::OPEN_FOLDER.to_string(), !ready || log_pending || self.writes.is_pending(OPEN_LOG_FOLDER));
+                            open_logs = icon_btn(ui, IconName::ExternalLink, log_text::OPEN_FOLDER.to_string(), !ready || log_pending || self.writes.is_pending(OPEN_LOG_FOLDER));
                         });
                         // What was typed and not sent, before what the core said.
                         let interrupted = self.folder_interrupted.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string());
@@ -722,17 +735,34 @@ impl AdvancedPage {
                 setting_row_with_focus(ui, theme, &label, None, |ui| {
                     let mut focused = false;
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        if !config_path.is_empty() {
-                            // i18n-exempt: a path of this PC
-                            // Keep the original string selectable. An unbroken Windows path would
-                            // otherwise set the minimum width of the entire settings page.
-                            ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
-                        }
-                        let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
-                        let response = ui.button(tr!(text::open_config_filepath::OPEN_FOLDER)).small().outline().disabled(disabled).response();
-                        land(ui, page, rows::CONFIG_FILE, &response, disabled);
-                        open_config = response.clicked() && !disabled;
-                        focused = response.focused();
+                        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+                            if !config_path.is_empty() {
+                                // i18n-exempt: a path of this PC
+                                // Keep the original string selectable. An unbroken Windows path would
+                                // otherwise set the minimum width of the entire settings page.
+                                ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
+                            }
+                            let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
+                            let open_words = tr!(text::open_config_filepath::OPEN_FOLDER).to_string();
+                            let mut style = ui.theme();
+                            let side = style.control_height_sm;
+                            style.spacing = 0.0;
+                            let response = ui.with_theme(style, |ui| {
+                                ui.button("")
+                                    .w(side)
+                                    .icon(IconName::ExternalLink)
+                                    .icon_only()
+                                    .small()
+                                    .outline()
+                                    .disabled(disabled)
+                                    .aria_label(&open_words)
+                                    .tooltip(&open_words)
+                                    .response()
+                            });
+                            land(ui, page, rows::CONFIG_FILE, &response, disabled);
+                            open_config = response.clicked() && !disabled;
+                            focused = response.focused();
+                        });
                         said_under(ui, theme, None, self.writes.refusal(rows::CONFIG_FILE));
                         self.show_opened(ui, theme, rows::CONFIG_FILE);
                     });
@@ -748,7 +778,13 @@ impl AdvancedPage {
         }
 
         page.section(ui, sections::ADVANCED_GPU_CHECK, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_GPU_CHECK).to_string(), |ui| {
+            let gpu_hint = [
+                text::gpu_check::WHAT.to_string(),
+                text::gpu_check::PRIVACY.to_string(),
+                text::gpu_check::BEFORE.to_string(),
+            ]
+            .join("\n");
+            setting_group_with_hint(ui, theme, &tr!(text::SECTION_LABEL_GPU_CHECK).to_string(), Some(&gpu_hint), |ui| {
                 self.gpu.show(ui, theme, page, link, urls);
             });
         });

@@ -626,6 +626,7 @@ mod walkthrough {
 
         // 5. Return -> Device -> confirm microphone list and switch to Mic B via core endpoint.
         stage.click(Role::Button, &safeguard::RETURN_SETUP.to_string());
+        stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         stage.click(Role::Button, "Open the Device page");
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Device);
         let _ = realtime.link().request_command(astarot_core::dispatch::CoreCommand::SetSwitch {
@@ -642,6 +643,9 @@ mod walkthrough {
 
         // 6. Return -> VRChat -> verify VRChat page reachable, then bridge to Captions and VR.
         stage.click(Role::Button, &safeguard::RETURN_SETUP.to_string());
+        if stage.find(Role::Button, "Open the VRChat page").is_none() {
+            stage.click(Role::Button, &own_text::STEP_VRCHAT.to_string());
+        }
         stage.click(Role::Button, "Open the VRChat page");
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Vrchat);
         stage.frames(3);
@@ -652,8 +656,12 @@ mod walkthrough {
 
         // 7. Turn on desktop captions -> Captions step becomes Ready -> open control panel.
         realtime.set_caption_overlay_enabled(true);
-        stage.until("desktop captions enabled and Captions step Ready", |s| {
+        // The core can report Ready before the page redraws. The link can move
+        // below the caption controls, so take its click coordinates from the updated page.
+        let desktop = astarot_i18n::keys::config_page::vr::desktop_overlay::LABEL.to_string();
+        stage.until("desktop captions shown as enabled and Captions step Ready", |s| {
             s.app.setup_progress().step(SetupStepId::Captions).status == StepStatus::Ready
+                && s.find(Role::Switch, &desktop).and_then(|node| node.toggled()) == Some(cpui::accesskit::Toggled::True)
         });
         stage.click(Role::Button, &own_text::OPEN_CONTROL_PANEL.to_string());
         let drained = commands.drain();
@@ -756,7 +764,9 @@ mod walkthrough {
         });
 
         assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, StepStatus::NeedsSetup);
+        stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         assert!(stage.find(Role::Button, "Open the Device page").is_some());
+        stage.click(Role::Button, &own_text::STEP_MODELS.to_string());
 
         // Navigating to Speech recognition also keeps a direct bridge to Device while mic is missing.
         stage.click(Role::Button, "Open the Speech recognition (ASR) page");
@@ -809,8 +819,11 @@ mod walkthrough {
         stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         stage.click(Role::Button, &text::uses::NEXT.to_string());
+        assert!(stage.says(&own_text::MIC_ABSENT.to_string()));
+        stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         assert!(stage.says(&text::found::MIC_MISSING.to_string()));
         assert!(!stage.says("Mic C"));
+        stage.click(Role::Button, &own_text::STEP_MODELS.to_string());
 
         stage.click(Role::Button, "Open the Speech recognition (ASR) page");
         stage.frames(3);
@@ -831,6 +844,9 @@ mod walkthrough {
             let status = stage.app.setup_progress().step(SetupStepId::Device).status;
             stage.app.first_run_mut().open_checklist();
             stage.frames(3);
+            if stage.find(Role::Button, "Open the Device page").is_none() {
+                stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
+            }
             let said = ["Speaker: Speaker A", "Speaker: Headset", "Speaker: None found. Connect speakers or headphones. You can also choose them in Settings → Device."]
                 .map(|words| stage.says(words));
             realtime.shutdown();
@@ -906,6 +922,9 @@ mod walkthrough {
             let warned = stage.says(&own_text::BRIDGE_MIC_MISSING.to_string());
             stage.app.first_run_mut().open_checklist();
             stage.frames(3);
+            if stage.find(Role::Button, "Open the Device page").is_none() {
+                stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
+            }
             let said = ["Microphone: Mic A".to_owned(), format!("Microphone: {}", text::found::MIC_MISSING)].map(|words| stage.says(&words));
             realtime.shutdown();
             (said, warned)

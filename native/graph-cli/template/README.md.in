@@ -1,0 +1,20 @@
+# Dictionary transform (protocol 2)
+
+Review all source and dependencies before building or testing. Native code runs
+with your account's permissions. The CLI neither runs nor approves a plugin.
+The SDK source and its MIT license are in sdk/. Use Rust 2024 and Cargo.
+Fetch the locked crates once with `cargo fetch --locked` if they are not cached.
+
+    cargo test --workspace --locked --offline
+    cargo build --release --locked --offline --target-dir target
+    cargo run --example stage --locked --offline
+    astarot-cli plugin validate package
+    astarot-cli plugin pack package dictionary.astarot-plugin
+    astarot-cli plugin validate dictionary.astarot-plugin
+
+Edit data/dict.tsv (UTF-8, one tab between source and replacement). Rules run
+in order. The prefix defaults to [TAG] followed by a space. Set prefix to an
+empty string for dictionary replacement alone. Change the example id in
+plugin.json.example before distribution. Stage creates a fresh package/ and
+pins both hashes. Move the old folder and archive aside before repeating.
+Registration and capability consent take place in Settings > Plugins.

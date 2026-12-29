@@ -214,11 +214,16 @@ impl SettingsApp {
         }
         let now = ui.input().time.unwrap_or_else(Instant::now);
         let armed_at = *asked.armed_at.get_or_insert(now);
-        let Some(progress) = armed_progress(now, armed_at, theme.motion.reduced) else {
+        let continuous = theme.motion.continuous_enabled(ui);
+        let Some(progress) = armed_progress(now, armed_at, !continuous) else {
             ui.request_repaint();
             return (None, false);
         };
-        ui.request_repaint_after(progress.next_repaint);
+        if continuous {
+            ui.request_repaint();
+        } else {
+            ui.request_repaint_after(progress.next_repaint);
+        }
 
         let core = self.realtime.as_ref().map(|controller| Arc::clone(controller.backend().core()));
         if let Some(idle) = core.as_ref().and_then(|core| core.workflow_downloads_idle()) {

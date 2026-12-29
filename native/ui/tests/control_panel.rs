@@ -320,19 +320,26 @@ fn unmuting_cannot_be_pressed_until_the_route_has_confirmed_the_mute() {
 }
 
 #[test]
-fn before_the_core_is_ready_only_the_foot_can_be_pressed() {
+fn recovery_commands_are_available_only_after_the_engine_ends() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = with_switches(six());
     stage.app.ready = false;
     stage.frames(3);
     assert!(stage.says(&companion::STATE_STARTING.to_string()));
+    assert!(stage.find(Role::Button, "Restart ASTAROT").is_none());
+    stage.click(Role::Button, &name(Feature::MicInput));
+    assert_eq!(stage.take_asked(), [], "nothing is sent to a core that is not ready");
+
     // A core that ended is not said to be starting.
     stage.app.ended = true;
     stage.frames(3);
     assert!(stage.says("Engine disconnected") && !stage.says(&companion::STATE_STARTING.to_string()));
     assert!(stage.node(Role::Button, &mute_name()).is_disabled());
-    stage.click(Role::Button, &name(Feature::MicInput));
-    assert_eq!(stage.take_asked(), [], "nothing is sent to a core that is not ready");
+    assert!(stage.find(Role::Button, &name(Feature::MicInput)).is_none());
+    assert!(stage.take_asked().is_empty());
+    stage.click(Role::Button, "Open startup log folder");
+    stage.click(Role::Button, "Restart ASTAROT");
+    assert_eq!(stage.take_asked(), [PanelAction::OpenStartupLogs, PanelAction::Restart]);
 
     stage.click(Role::Button, &companion::OPEN_SETTINGS.to_string());
     stage.click(Role::Button, &companion::QUIT.to_string());

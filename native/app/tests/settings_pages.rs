@@ -1607,9 +1607,9 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     stage.frames_until("the page has read both lists and the host", |stage| {
         stage.app.device.devices(Source::Speaker).len() == 2
             && stage.app.device.devices(Source::Mic).len() == 2
-            && stage.node(Role::ComboBox, "Microphone device: Host/driver").value() == Some(support::AUDIO_SYSTEM)
+            && stage.says("Speaker A")
     });
-    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
+    assert!(stage.find(Role::ComboBox, "Microphone device: Host/driver").is_none());
     let reads_before_refresh = run.received();
     stage.tab_to(Role::Button, "Microphone device: Refresh devices");
     stage.key(Key::Space);
@@ -1622,15 +1622,15 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     }
     // While the core chooses, the choice takes no change.
     assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
-    assert!(stage.node(Role::ComboBox, device).is_disabled());
-    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    assert!(stage.find(Role::ComboBox, device).is_none());
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
 
     // Auto select off, with the keyboard: the speaker can be chosen, the microphone still not.
     stage.tab_to(Role::Switch, auto);
     stage.key(Key::Space);
     stage.frames_until("the core saves it", |stage| !stage.app.config().read(keys::AUTO_SPEAKER_SELECT));
     stage.frames_until("the choice takes a change", |stage| !stage.node(Role::ComboBox, device).is_disabled());
-    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
     stage.tab_to(Role::ComboBox, device);
     stage.key(Key::Down);
     stage.frames_until("the core saves the speaker", |stage| stage.app.config().read(keys::SELECTED_SPEAKER_DEVICE) == "Speaker B");
@@ -2501,6 +2501,32 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.click(Role::Button, "Use the whole window");
     stage.frames_until("the core saves the whole window", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
 
+    // The preview and sliders describe the same crop. Dragging previews both axes locally,
+    // then sends the window crop on release without changing the headset crop.
+    stage.frames(4);
+    let headset = stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION);
+    let bounds = stage.node(Role::Image, "Desktop window reading area").bounds().unwrap();
+    let (x, y) = (bounds.x0 as f32 + 5., bounds.y0 as f32 + 5.);
+    stage.ctx.input.pointer = Some((x, y));
+    stage.frames(1);
+    stage.ctx.input.pressed = true;
+    stage.ctx.input.down = true;
+    stage.frames(1);
+    stage.ctx.input.pressed = false;
+    stage.ctx.input.pointer = Some((x + (bounds.width() as f32 - 10.) * 0.25, y + (bounds.height() as f32 - 10.) * 0.5));
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Image, "Desktop window reading area").value(), Some("75% × 50%"));
+    assert_eq!(stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64(), Some(0.));
+    stage.ctx.input.down = false;
+    stage.ctx.input.released = true;
+    stage.frames(1);
+    stage.ctx.input.pointer = None;
+    stage.ctx.input.released = false;
+    stage.frames_until("the core saves the dragged corner", |stage| {
+        stage.app.config().read(keys::OCR_CAPTURE_REGION).coordinates() == Some([0.25, 0.5, 0.75, 0.5])
+    });
+    assert_eq!(stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION), headset);
+
     // Another page chosen while a name is typed and not saved: it is saved as the page goes.
     stage.click(Role::TextInput, name);
     clear_field(&mut stage, name);
@@ -2606,7 +2632,7 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     assert!(!stage.says("too-short"), "what was typed is not shown");
     // The field itself is empty: a masked draft would not show either.
     assert_eq!(stage.node(Role::PasswordInput, key).value().unwrap_or_default(), "", "what was typed is not kept");
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Not saved"));
 
     // An address without http:// is not sent, and Escape puts the saved one back.
     let url = "LM Studio URL";
@@ -2787,18 +2813,26 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.key(Key::Enter);
     stage.frames_until("the core saves the address", |stage| stage.app.config().transcription().custom_url == "http://127.0.0.1:8000/v1");
 
-    // The engine is chosen among the ones the core says it can use; the others are listed with
-    // what they need.
+    // The engine is chosen among the ones the core says it can use; the others are listed in the
+    // engine section's info hint with what they need.
     let config = run.link.backend().core().config();
     assert_eq!(config.transcription().engine, None, "none is chosen in a new profile");
-    assert!(stage.says("Groq Whisper: Register its API key"));
+    let has_hint = |stage: &Stage<Host>, needle: &str| {
+        stage
+            .ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.description().is_some_and(|d| d.contains(needle)))
+    };
+    assert!(has_hint(&stage, "Groq Whisper: Register its API key"));
     config.write_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
     assert!(stage.app.frame.open_setting("transcription.engine"));
     stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
     stage.key(Key::Down);
     stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
     assert!(!stage.app.transcription.engine_not_chosen());
-    assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
+    assert!(!has_hint(&stage, "Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
     drop(stage);
     let restarted = run.restart();
     let saved = restarted.link.backend().core().config().transcription();

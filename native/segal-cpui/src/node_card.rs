@@ -71,7 +71,7 @@ pub const TITLE_H: f32 = CARD_HEADER_HEIGHT - 2.0 * TITLE_Y;
 pub const DRAWER_HANDLE_WIDTH: f32 = 56.0;
 const DRAWER_HANDLE_END: f32 = 4.0;
 /// How long the settings of a card take to open and to close, in seconds.
-pub const DRAWER_SECONDS: f32 = 0.2;
+pub const DRAWER_SECONDS: f32 = crate::tokens::SegalMotion::default_motion().normal;
 
 /// Card outer corner radius.
 pub const CARD_RADIUS: f32 = 12.0;
@@ -446,8 +446,15 @@ pub fn paint_card_frame(
         paint_level_meter(p, ox + width - 12.0 - handle - 26.0, foot_y - 6.5, level.clamp(0.0, 1.0), STATUS_ACTIVE_GREEN, palette.border);
     }
 
-    if spec.hovered || spec.focused || spec.selected {
-        p.rounded(Rect::new(ox + width - 5., 7., 3., 26.), 1.5, palette.focus);
+    let grip_alpha = if spec.focused {
+        1.0
+    } else if p.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+        hover.max(selection)
+    } else {
+        f32::from(spec.hovered || spec.selected)
+    };
+    if grip_alpha > 0.0 {
+        p.rounded(Rect::new(ox + width - 5., 7., 3., 26.), 1.5, palette.focus.alpha(palette.focus.a * grip_alpha));
     }
 
     // The ports: inputs on the left edge, outputs on the right one.
@@ -520,6 +527,8 @@ pub fn port_label_room(width: f32, opposite: bool) -> f32 {
 /// keyboard or assistive technology.
 pub fn card_drawer_handle(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, grown: f32, name: &str, detail: bool, keyboard: bool) -> (Response, bool) {
     let palette = theme.palette;
+    let prev_lit = ui.local("card-drawer-lit", || false);
+    let lit_t = ui.animate("card-drawer-lit", f32::from(prev_lit));
     let mut response = None;
     ui.row().w(card_width - DRAWER_HANDLE_END).h(CARD_FOOT_HEIGHT).justify_end().children(|ui| {
         let mut canvas = ui.canvas(DRAWER_HANDLE_WIDTH, CARD_FOOT_HEIGHT).aria_role(Role::Button).aria_label(name).rounded(theme.radii.small);
@@ -527,11 +536,20 @@ pub fn card_drawer_handle(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, 
             canvas = canvas.keys(&[Key::Enter, Key::Space]);
         }
         response = Some(canvas.paint(|p| {
-            let lit = p.response().hovered() || p.response().focused();
+            let lit_now = p.response().hovered() || p.response().focused();
+            let t = if p.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+                if p.response().focused() { 1.0 } else { lit_t }
+            } else {
+                f32::from(lit_now)
+            };
             // The chevron ends where the switch above it does.
             let middle = (DRAWER_HANDLE_WIDTH + DRAWER_HANDLE_END - 12.0 - 6.5, CARD_FOOT_HEIGHT * 0.5);
-            if lit && detail {
-                p.rounded(Rect::new(middle.0 - 13.0, middle.1 - 11.0, 26.0, 22.0), theme.radii.small, palette.surface_elevated);
+            if t > 0.0 && detail {
+                p.rounded(
+                    Rect::new(middle.0 - 13.0, middle.1 - 11.0, 26.0, 22.0),
+                    theme.radii.small,
+                    palette.surface_elevated.alpha(palette.surface_elevated.a * t),
+                );
             }
             // Few pixels are left of it at a small zoom: a larger and heavier mark stays a chevron.
             let (reach, half, stroke) = if detail { (2.4, 4.8, 1.7) } else { (4.0, 7.5, 3.4) };
@@ -539,10 +557,19 @@ pub fn card_drawer_handle(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, 
             let depth = reach * (1.0 - 2.0 * grown);
             let mut mark = Path::new();
             mark.move_to(middle.0 - half, middle.1 - depth).line_to(middle.0, middle.1 + depth).line_to(middle.0 + half, middle.1 - depth);
-            p.stroke_path(&mark, StrokeStyle::new(stroke).cap(LineCap::Round).join(LineJoin::Round), if lit { palette.text } else { palette.description_text });
+            p.stroke_path(
+                &mark,
+                StrokeStyle::new(stroke).cap(LineCap::Round).join(LineJoin::Round),
+                palette.description_text.mix(palette.text, t),
+            );
         }));
     });
     let response = response.expect("the handle is drawn");
+    let lit_now = response.hovered() || response.focused();
+    let prev = ui.local_mut("card-drawer-lit", || false, |old| std::mem::replace(old, lit_now));
+    if prev != lit_now && ui.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+        ui.request_repaint();
+    }
     if response.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
@@ -557,6 +584,8 @@ pub fn card_drawer_handle(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, 
 /// Answers its response and whether it was pressed.
 #[allow(clippy::too_many_arguments)]
 pub fn card_status_way(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, settings: bool, mark: ItemMark, words: &str, name: &str, detail: bool, keyboard: bool) -> (Response, bool) {
+    let prev_lit = ui.local("card-status-lit", || false);
+    let lit_t = ui.animate("card-status-lit", f32::from(prev_lit));
     let mut response = None;
     // From the left of the mark, which belongs to the words.
     let start = STATUS_MARK_X - STATUS_MARK_SIZE;
@@ -567,10 +596,16 @@ pub fn card_status_way(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, set
         if keyboard {
             canvas = canvas.keys(&[Key::Enter, Key::Space]);
         }
-        let (font, color, lit_color) = (status_font(theme, detail), status_color(theme, mark), theme.palette.text);
+        let (font, base_color, lit_color) = (status_font(theme, detail), status_color(theme, mark), theme.palette.text);
         response = Some(canvas.paint(|p| {
             let (left, middle) = (STATUS_TEXT_X - start, CARD_FOOT_HEIGHT * 0.5);
-            let color = if p.response().hovered() || p.response().focused() { lit_color } else { color };
+            let lit_now = p.response().hovered() || p.response().focused();
+            let t = if p.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+                if p.response().focused() { 1.0 } else { lit_t }
+            } else {
+                f32::from(lit_now)
+            };
+            let color = base_color.mix(lit_color, t);
             let words = fit_text_width(p, font, &words, room - STATUS_ARROW_WIDTH);
             p.text(font, (left, text_top(middle, font)), &words, color);
             let end = left + p.measure(font, &words) + 6.0;
@@ -580,6 +615,11 @@ pub fn card_status_way(ui: &mut Ui<'_>, theme: &SegalTheme, card_width: f32, set
         }));
     });
     let response = response.expect("the button is drawn");
+    let lit_now = response.hovered() || response.focused();
+    let prev = ui.local_mut("card-status-lit", || false, |old| std::mem::replace(old, lit_now));
+    if prev != lit_now && ui.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+        ui.request_repaint();
+    }
     if response.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
@@ -1003,5 +1043,58 @@ mod tests {
         assert!((sw as i32 - sh as i32).abs() <= 1, "single port is a circle: {sw}x{sh}");
         assert!(mh > mw + 3, "multi-input port is a taller vertical capsule: {mw}x{mh}");
         assert!(mh > sh, "multi-input capsule stands taller than single circle: single={sh}, multi={mh}");
+    }
+
+    #[test]
+    fn drawer_handle_hover_eases_with_feedback_motion_and_snaps_when_reduced() {
+        use cpui::{App, Context, Offscreen};
+        use std::time::{Duration, Instant};
+
+        struct HandleApp {
+            theme: SegalTheme,
+        }
+        impl App for HandleApp {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().bg(self.theme.palette.surface).children(|ui| {
+                    let _ = card_drawer_handle(ui, &self.theme, CARD_WIDTH, 0.0, "Settings", true, true);
+                });
+            }
+        }
+
+        assert_eq!(DRAWER_SECONDS, crate::tokens::SegalMotion::default_motion().normal);
+
+        for reduced in [false, true] {
+            let theme = SegalTheme::lilac().with_reduced_motion(reduced);
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(CARD_WIDTH, CARD_FOOT_HEIGHT, 1.0).unwrap();
+            let mut app = HandleApp { theme };
+            let start = Instant::now();
+            ctx.input.time = Some(start);
+            let _ = ctx.frame(&mut target, &mut app);
+            let rest = target.snapshot().pixels.to_vec();
+
+            ctx.input.pointer = Some((CARD_WIDTH - 20.0, CARD_FOOT_HEIGHT * 0.5));
+            ctx.input.time = Some(start + Duration::from_millis(16));
+            let first = ctx.frame(&mut target, &mut app);
+            assert_eq!(first.repaint, !reduced, "reduced={reduced}");
+            if reduced {
+                assert_ne!(target.snapshot().pixels.as_slice(), rest.as_slice(), "snaps on first frame");
+            } else {
+                ctx.input.time = Some(start + Duration::from_millis(48));
+                let mid = ctx.frame(&mut target, &mut app);
+                assert!(mid.repaint, "still easing mid-transition");
+                let mid_px = target.snapshot().pixels.to_vec();
+                // CPUI clamps each frame's dt to 1/15 s, so step across the 120 ms transition.
+                for ms in [96, 144, 192] {
+                    ctx.input.time = Some(start + Duration::from_millis(ms));
+                    let _ = ctx.frame(&mut target, &mut app);
+                }
+                ctx.input.time = Some(start + Duration::from_millis(240));
+                let done = ctx.frame(&mut target, &mut app);
+                assert!(!done.repaint, "settles at rest");
+                assert_ne!(mid_px, target.snapshot().pixels.as_slice());
+            }
+        }
     }
 }

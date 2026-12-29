@@ -1,5 +1,6 @@
 //! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-2`).
 mod mcp;
+mod scaffold;
 
 use astarot_core::controller::live::{
     CliErrorDetails, CliErrorEnvelope, CliSuccessEnvelope, CliWarning, LiveFeature, LiveRequest,
@@ -659,6 +660,29 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
     }
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["plugin", "init", directory] => {
+            scaffold::init(Path::new(directory))?;
+            if json_mode {
+                let data = astarot_core::controller::live::PluginInitResponse {
+                    directory: (*directory).to_owned(),
+                };
+                println!("{}", serde_json::to_string(&CliSuccessEnvelope::v2(data, vec![]))
+                    .map_err(|_| PlanError::Io)?);
+            } else {
+                println!("Created dictionary plugin in {directory}");
+            }
+            Ok(())
+        }
+        ["plugin", "doctor"] => {
+            let data = scaffold::doctor();
+            if json_mode {
+                println!("{}", serde_json::to_string(&CliSuccessEnvelope::v2(data, vec![]))
+                    .map_err(|_| PlanError::Io)?);
+            } else {
+                println!("{}/{} cargo found: {}, rustc found: {}", data.os, data.arch, data.cargo_found, data.rustc_found);
+            }
+            Ok(())
+        }
         ["plugin", "validate", target] => {
             let candidate = astarot_core::plugin::Candidate::validate_path(Path::new(target))
                 .map_err(|err| PlanError::ValidationFailed(vec![err.to_string()]))?;
