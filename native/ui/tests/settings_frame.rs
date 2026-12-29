@@ -476,7 +476,7 @@ fn the_pages_of_each_use_match_the_saved_presets() {
 // ---- The search ----
 
 #[test]
-fn speech_search_groups_the_first_six_results_in_the_default_panel() {
+fn speech_search_groups_the_first_eight_results_in_the_default_panel() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new();
     stage.app.absent_sections.clear();
@@ -486,7 +486,7 @@ fn speech_search_groups_the_first_six_results_in_the_default_panel() {
     let rows = stage.ctx.accessibility().nodes.into_iter()
         .filter(|(_, n)| n.role() == Role::ListBoxOption)
         .filter_map(|(_, n)| n.bounds()).collect::<Vec<_>>();
-    assert!(rows.iter().filter(|b| b.y0 >= panel.y as f64 && b.y1 <= (panel.y + panel.h) as f64 + 0.5).count() >= 6, "{panel:?} {rows:?}");
+    assert!(rows.iter().filter(|b| b.y0 >= panel.y as f64 && b.y1 <= (panel.y + panel.h) as f64 + 0.5).count() >= 8, "{panel:?} {rows:?}");
     assert!(stage.says("マイク") && stage.says("スピーカー"));
 }
 

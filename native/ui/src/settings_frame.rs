@@ -1796,6 +1796,12 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: 
         };
         let parent = required.or_else(|| entry.parent());
         let warning = parent.is_some() || entry.id == "transcription.server";
+        // Keep a match that would otherwise disappear, and never hide prerequisites or stop warnings.
+        let matches = |words: &str| search::highlight_parts(words, query).iter().any(|(_, hit)| *hit);
+        let explained_by_heading = matches(&label) || matches(&entry.page.label().to_string());
+        if !warning && entry.id != "transcription.engine" && (explained_by_heading || !matches(&full)) {
+            return;
+        }
         let words = if let Some(parent) = parent {
             tr!(search_text::REQUIRES, name = parent.label_text()).to_string()
         } else if warning {
