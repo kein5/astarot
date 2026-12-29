@@ -13,7 +13,7 @@ const USER_MODEL_PATH_LIMIT: usize = 4096;
 
 /// `/run/refresh_model_download_hardware`: accepts only `null` or `{}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HardwareRefreshRequest;
+pub struct HardwareRefreshRequest;
 
 impl FromRequest for Option<HardwareRefreshRequest> {
     fn from_request(data: &Value) -> Self {
@@ -35,7 +35,7 @@ fn parse_acknowledged(value: &Value) -> Option<Vec<&'static str>> {
 
 /// `/run/start_model_download`: `{id, consent: true, catalog_version, acknowledged?}`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct StartModelDownloadRequest {
+pub struct StartModelDownloadRequest {
     pub raw: Value,
 }
 
@@ -58,7 +58,7 @@ impl FromRequest for Result<StartModelDownloadRequest, &'static str> {
 
 /// `/run/check_model_download` and `/run/verify_model_download`: `{id, catalog_version}`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ModelCatalogRequest {
+pub struct ModelCatalogRequest {
     pub raw: Value,
 }
 
@@ -71,7 +71,7 @@ impl FromRequest for Option<ModelCatalogRequest> {
 
 /// `/run/cancel_model_download`: `{id, job_id}`, both non-empty strings.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CancelModelDownloadRequest {
+pub struct CancelModelDownloadRequest {
     pub id: String,
     pub job_id: String,
 }
@@ -87,7 +87,7 @@ impl FromRequest for Option<CancelModelDownloadRequest> {
 /// `/run/apply_model_download`: `{id, job_id, expected}` with optional `"source": "speaker"` and
 /// optional `"select_if_empty": true`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ApplyModelDownloadRequest {
+pub struct ApplyModelDownloadRequest {
     pub id: String,
     pub job_id: String,
     pub expected: Value,
@@ -127,7 +127,7 @@ impl FromRequest for Option<ApplyModelDownloadRequest> {
 
 /// `/run/register_user_model`: `{target, name, paths: {role: path}}`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RegisterUserModelRequest {
+pub struct RegisterUserModelRequest {
     pub raw: Value,
 }
 
@@ -157,7 +157,7 @@ impl FromRequest for Result<RegisterUserModelRequest, &'static str> {
 
 /// `/run/remove_user_model`: `{id}` where `id` is a string.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RemoveUserModelRequest {
+pub struct RemoveUserModelRequest {
     pub raw: Value,
 }
 
@@ -171,7 +171,7 @@ impl FromRequest for Option<RemoveUserModelRequest> {
 
 /// `/run/apply_user_model`: `{id, expected}` where `id` is a non-empty string.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ApplyUserModelRequest {
+pub struct ApplyUserModelRequest {
     pub id: String,
     pub expected: Value,
 }

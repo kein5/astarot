@@ -11,7 +11,13 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
-use astarot_core::dispatch::Dispatcher;
+use astarot_core::dispatch::{CoreCommand, CoreSwitch, Dispatcher};
+use astarot_core::protocol::ReplyTo;
+use astarot_core::protocol::input::{
+    DeviceIdInput, DeviceNameInput, RealtimeSource, SendMessageBoxRequest, TranscriptionOff,
+    TranscriptionOn, TtsOn,
+};
+use astarot_core::ui_snapshot::UiLine;
 use astarot_core::{Backend, Options};
 use astarot_i18n::keys::common_error::window;
 use astarot_i18n::keys::cpui::realtime as text;
@@ -257,11 +263,11 @@ pub struct RealtimeSnapshot {
     pub backend_exit_code: Option<i32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum PendingMicOp {
     AutoEnable,
     AutoDisable,
-    ManualSelect(&'static str, Value),
+    ManualSelect(CoreCommand),
 }
 
 mod order;
@@ -1119,9 +1125,10 @@ impl RealtimeController {
         let exit_shutting_down = Arc::clone(&shutting_down);
 
         let hooks = Hooks {
-            line: Some(Arc::new(move |raw: &str| {
-                handle_backend_line(
-                    raw,
+            line: None,
+            ui_line: Some(Arc::new(move |line: &UiLine| {
+                handle_backend_ui_line(
+                    line,
                     &line_state,
                     &line_overlay,
                     &line_shutting_down,
@@ -1174,7 +1181,7 @@ impl RealtimeController {
                     return;
                 }
                 if let Some(dispatcher) = weak_dispatcher.upgrade() {
-                    let reply = dispatcher.call(Some("/get/data/voice_status"), &Value::Null);
+                    let reply = dispatcher.call_command(&CoreCommand::GetVoiceStatus);
                     if reply.status == 200 {
                         let waker = {
                             let mut guard =
@@ -1339,7 +1346,9 @@ impl RealtimeController {
             } else {
                 guard.pending_start = false;
                 guard.in_flight_starts += 1;
-                self.link.send("/set/enable/transcription_send", None);
+                self.link.send_command(CoreCommand::EnableTranscriptionSend(
+                    TranscriptionOn::plain(),
+                ));
             }
             guard.waker.clone()
         };
@@ -1375,10 +1384,13 @@ impl RealtimeController {
                 let req_id = format!("cpui-stop-{}", guard.stop_request_seq);
                 guard.pending_stop_request_id = Some(req_id.clone());
                 guard.snapshot.phase = RealtimePhase::Stopping;
-                // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
+                // Enqueue `DisableTranscriptionSend` under `self.state` so it is strictly
                 // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
-                // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
-                self.link.send_with_id("/set/disable/transcription_send", None, &req_id);
+                // reply. Non-immediate commands only stamp + enqueue without invoking `Hooks`.
+                self.link.send_command_with_id(
+                    CoreCommand::DisableTranscriptionSend(TranscriptionOff::default()),
+                    &req_id,
+                );
                 (stop_epoch, guard.waker.clone(), false)
             }
         };
@@ -1389,8 +1401,7 @@ impl RealtimeController {
         // 2. Dispatch immediate stop endpoints strictly BEFORE any bounded wait on the overlay
         //    worker so a stalled Wayland/X11 compositor can never delay microphone teardown.
         if !ended {
-            let mic_source = json!({ "source": "mic" });
-            self.link.send("/run/stop_realtime_asr", Some(&mic_source));
+            self.link.send_command(CoreCommand::StopRealtimeAsr(RealtimeSource(Source::Mic)));
             self.link.stop_speech();
         }
         // 3. Wait at most `op_timeout` for Hide to finish: responsive backends complete
@@ -1414,7 +1425,6 @@ impl RealtimeController {
         if trimmed.is_empty() {
             return;
         }
-        let val = json!(trimmed);
         let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let has_id_match = guard
@@ -1422,23 +1432,26 @@ impl RealtimeController {
                 .mic_options
                 .iter()
                 .any(|opt| opt.id == trimmed && !opt.id.is_empty());
-            let select_endpoint = if has_id_match {
-                "/set/data/selected_mic_device_id"
+            let select_command = if has_id_match {
+                CoreCommand::SetSelectedMicDeviceId(Some(DeviceIdInput(trimmed.to_owned())))
             } else {
-                "/set/data/selected_mic_device"
+                CoreCommand::SetSelectedMicDevice(Some(DeviceNameInput(trimmed.to_owned())))
             };
             if guard.mic_op_in_flight {
                 // Keep only the latest pending intent; it will run once the currently in-flight
                 // auto-enable, auto-disable, or device-selection reply arrives.
-                guard.pending_mic_op = Some(PendingMicOp::ManualSelect(select_endpoint, val));
+                guard.pending_mic_op = Some(PendingMicOp::ManualSelect(select_command));
             } else {
                 guard.mic_op_in_flight = true;
                 if guard.snapshot.auto_mic_select {
-                    guard.pending_mic_op = Some(PendingMicOp::ManualSelect(select_endpoint, val));
-                    self.link.send("/set/disable/auto_mic_select", None);
+                    guard.pending_mic_op = Some(PendingMicOp::ManualSelect(select_command));
+                    self.link.send_command(CoreCommand::SetSwitch {
+                        switch: CoreSwitch::AutoMicSelect,
+                        enabled: false,
+                    });
                 } else {
                     guard.pending_mic_op = None;
-                    self.link.send(select_endpoint, Some(&val));
+                    self.link.send_command(select_command);
                 }
             }
             guard.sync_mic_selection_pending();
@@ -1464,12 +1477,10 @@ impl RealtimeController {
             } else {
                 guard.mic_op_in_flight = true;
                 guard.pending_mic_op = None;
-                let endpoint = if enabled {
-                    "/set/enable/auto_mic_select"
-                } else {
-                    "/set/disable/auto_mic_select"
-                };
-                self.link.send(endpoint, None);
+                self.link.send_command(CoreCommand::SetSwitch {
+                    switch: CoreSwitch::AutoMicSelect,
+                    enabled,
+                });
             }
             guard.sync_mic_selection_pending();
             guard.waker.clone()
@@ -1534,29 +1545,31 @@ impl RealtimeController {
             }
             format!("{TRANSLATION_REQUEST_PREFIX}{seq}")
         };
-        let endpoint = if enabled {
-            "/set/enable/translation"
+        let command = if enabled {
+            CoreCommand::EnableTranslation
         } else {
-            "/set/disable/translation"
+            CoreCommand::DisableTranslation
         };
-        self.link.send_with_id(endpoint, None, &req_id);
+        self.link.send_command_with_id(command, &req_id);
     }
 
     /// Sends a text message through core's standard chat pipeline (`/run/send_message_box`:
     /// translation, VRChat Chatbox OSC, and TTS when enabled).
     pub fn send_chat_message(&self, id: &str, message: &str) {
-        let payload = json!({ "id": id, "message": message });
-        self.link.send("/run/send_message_box", Some(&payload));
+        self.link.send_command(CoreCommand::SendMessageBox(SendMessageBoxRequest::Text {
+            id: json!(id),
+            message: message.to_owned(),
+            voice_generation: None,
+            saved_phrase: None,
+        }));
     }
 
     /// Toggles VRChat OSC chatbox delivery (`SEND_MESSAGE_TO_VRC`).
     pub fn set_send_to_chatbox(&self, enabled: bool) {
-        let endpoint = if enabled {
-            "/set/enable/send_message_to_vrc"
-        } else {
-            "/set/disable/send_message_to_vrc"
-        };
-        self.link.send(endpoint, None);
+        self.link.send_command(CoreCommand::SetSwitch {
+            switch: CoreSwitch::SendMessageToVrc,
+            enabled,
+        });
     }
 
     /// Independently enables or disables TTS output via `astarot-core`'s voice controller.
@@ -1571,12 +1584,12 @@ impl RealtimeController {
             }
             (format!("{TTS_REQUEST_PREFIX}{seq}"), guard.snapshot.tts_generation)
         };
-        if enabled {
-            let payload = json!({ "generation": generation });
-            self.link.send_with_id("/run/enable_tts", Some(&payload), &req_id);
+        let command = if enabled {
+            CoreCommand::EnableTts(TtsOn { generation })
         } else {
-            self.link.send_with_id("/run/disable_tts", None, &req_id);
-        }
+            CoreCommand::DisableTts
+        };
+        self.link.send_command_with_id(command, &req_id);
     }
 
     /// Enables or disables forwarding recognized/translated captions to `astarot-overlay`,
@@ -1594,7 +1607,13 @@ impl RealtimeController {
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 guard.caption_overlay_pref_dirty = true;
-                self.link.send_with_id("/set/enable/overlay_desktop", None, &req_id);
+                self.link.send_command_with_id(
+                    CoreCommand::SetSwitch {
+                        switch: CoreSwitch::OverlayDesktop,
+                        enabled: true,
+                    },
+                    &req_id,
+                );
                 (req_seq, guard.accepting_speech, guard.session_epoch)
             };
             let applied = {
@@ -1637,7 +1656,13 @@ impl RealtimeController {
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 guard.caption_overlay_pref_dirty = true;
-                self.link.send_with_id("/set/disable/overlay_desktop", None, &req_id);
+                self.link.send_command_with_id(
+                    CoreCommand::SetSwitch {
+                        switch: CoreSwitch::OverlayDesktop,
+                        enabled: false,
+                    },
+                    &req_id,
+                );
                 req_seq
             };
             let hide_rx = {
@@ -1719,8 +1744,8 @@ impl RealtimeController {
         }
     }
 
-    pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
-        self.link.send(endpoint, data);
+    pub fn send_command(&self, command: CoreCommand) {
+        self.link.send_command(command);
     }
 
     /// Stops the core backend and closes any open Caption overlay cleanly.
@@ -1910,8 +1935,7 @@ fn is_realtime_stale_start(result: &Value) -> bool {
 fn dispatch_non_immediate(
     sink_dispatcher: &OnceLock<Weak<Dispatcher>>,
     shutting_down: &AtomicBool,
-    endpoint: &str,
-    data: Option<&Value>,
+    command: CoreCommand,
 ) -> bool {
     if shutting_down.load(Ordering::SeqCst) {
         return false;
@@ -1919,7 +1943,7 @@ fn dispatch_non_immediate(
     let Some(dispatcher) = sink_dispatcher.get().and_then(Weak::upgrade) else {
         return false;
     };
-    dispatcher.receive_line(&astarot_core::protocol::request_line(endpoint, data));
+    dispatcher.receive_command(command, ReplyTo::default());
     true
 }
 
@@ -1939,8 +1963,10 @@ fn advance_mic_op_queue(
             dispatch_non_immediate(
                 sink_dispatcher,
                 shutting_down,
-                "/set/enable/auto_mic_select",
-                None,
+                CoreCommand::SetSwitch {
+                    switch: CoreSwitch::AutoMicSelect,
+                    enabled: true,
+                },
             );
         }
         Some(PendingMicOp::AutoDisable) => {
@@ -1948,25 +1974,29 @@ fn advance_mic_op_queue(
             dispatch_non_immediate(
                 sink_dispatcher,
                 shutting_down,
-                "/set/disable/auto_mic_select",
-                None,
+                CoreCommand::SetSwitch {
+                    switch: CoreSwitch::AutoMicSelect,
+                    enabled: false,
+                },
             );
         }
-        Some(PendingMicOp::ManualSelect(next_ep, next_val)) => {
+        Some(PendingMicOp::ManualSelect(next_cmd)) => {
             guard.mic_op_in_flight = true;
             if guard.snapshot.auto_mic_select {
                 // Auto-select is currently enabled (for example, an in-flight AutoEnable just
                 // finished): disable auto-select first before saving the manual device so
                 // realtime `capture_endpoint` never falls back to the OS default.
-                guard.pending_mic_op = Some(PendingMicOp::ManualSelect(next_ep, next_val));
+                guard.pending_mic_op = Some(PendingMicOp::ManualSelect(next_cmd));
                 dispatch_non_immediate(
                     sink_dispatcher,
                     shutting_down,
-                    "/set/disable/auto_mic_select",
-                    None,
+                    CoreCommand::SetSwitch {
+                        switch: CoreSwitch::AutoMicSelect,
+                        enabled: false,
+                    },
                 );
             } else {
-                dispatch_non_immediate(sink_dispatcher, shutting_down, next_ep, Some(&next_val));
+                dispatch_non_immediate(sink_dispatcher, shutting_down, next_cmd);
             }
         }
         None => {
@@ -1976,8 +2006,7 @@ fn advance_mic_op_queue(
                 if dispatch_non_immediate(
                     sink_dispatcher,
                     shutting_down,
-                    "/set/enable/transcription_send",
-                    None,
+                    CoreCommand::EnableTranscriptionSend(TranscriptionOn::plain()),
                 ) {
                     guard.in_flight_starts += 1;
                 }
@@ -2082,6 +2111,7 @@ fn push_caption(
     }
 }
 
+#[cfg(test)]
 fn handle_backend_line(
     raw: &str,
     state: &Arc<Mutex<SharedState>>,
@@ -2092,12 +2122,30 @@ fn handle_backend_line(
     let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
         return;
     };
-    let status = parsed.get("status").and_then(Value::as_u64).unwrap_or(200) as u16;
-    let Some(endpoint) = parsed.get("endpoint").and_then(Value::as_str) else {
+    let line = UiLine {
+        text: raw.to_owned(),
+        status: parsed.get("status").and_then(Value::as_u64).unwrap_or(200) as u16,
+        endpoint: parsed.get("endpoint").and_then(Value::as_str).map(str::to_owned),
+        origin: parsed.get("origin").and_then(Value::as_str).map(str::to_owned),
+        request_id: parsed.get("request_id").and_then(Value::as_str).map(str::to_owned),
+        result: parsed.get("result").cloned().unwrap_or(Value::Null),
+    };
+    handle_backend_ui_line(&line, state, caption_overlay, shutting_down, sink_dispatcher);
+}
+
+fn handle_backend_ui_line(
+    line: &UiLine,
+    state: &Arc<Mutex<SharedState>>,
+    caption_overlay: &CaptionOverlaySlot,
+    shutting_down: &AtomicBool,
+    sink_dispatcher: &OnceLock<Weak<Dispatcher>>,
+) {
+    let status = line.status;
+    let Some(endpoint) = line.endpoint.as_deref() else {
         return;
     };
-    let result = parsed.get("result").unwrap_or(&Value::Null);
-    let request_id = parsed.get("request_id").and_then(Value::as_str);
+    let result = &line.result;
+    let request_id = line.request_id.as_deref();
 
     // When a new mic session starts, query core's authoritative realtime mic generation before
     // locking `state` so late captions from an earlier core generation are rejected even after a
@@ -2108,7 +2156,7 @@ fn handle_backend_line(
                 .get()
                 .and_then(Weak::upgrade)
                 .and_then(|dispatcher| {
-                    let reply = dispatcher.call(Some("/get/data/realtime_asr_state"), &Value::Null);
+                    let reply = dispatcher.call_command(&CoreCommand::GetRealtimeAsrState);
                     (reply.status == 200)
                         .then(|| extract_core_mic_generation(&reply.result))
                         .flatten()
@@ -3816,8 +3864,7 @@ mod tests {
             guard.snapshot.auto_mic_select = true;
             guard.mic_op_in_flight = true;
             guard.pending_mic_op = Some(PendingMicOp::ManualSelect(
-                "/set/data/selected_mic_device_id",
-                json!("mic:b"),
+                CoreCommand::SetSelectedMicDeviceId(Some(DeviceIdInput("mic:b".into()))),
             ));
             guard.pending_start = true;
         }
@@ -3888,8 +3935,7 @@ mod tests {
             guard.snapshot.auto_mic_select = false;
             guard.mic_op_in_flight = true;
             guard.pending_mic_op = Some(PendingMicOp::ManualSelect(
-                "/set/data/selected_mic_device_id",
-                json!("mic:c"),
+                CoreCommand::SetSelectedMicDeviceId(Some(DeviceIdInput("mic:c".into()))),
             ));
         }
 
@@ -3914,8 +3960,7 @@ mod tests {
             assert_eq!(
                 guard.pending_mic_op,
                 Some(PendingMicOp::ManualSelect(
-                    "/set/data/selected_mic_device_id",
-                    json!("mic:c")
+                    CoreCommand::SetSelectedMicDeviceId(Some(DeviceIdInput("mic:c".into()))),
                 ))
             );
             assert_eq!(

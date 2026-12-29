@@ -1545,7 +1545,7 @@ impl Core {
         }
         if let Some(active) = self.active_project() {
             self.start_resident_plugins(&active);
-            self.start_interval_triggers(&active);
+            self.start_workflow_triggers(&active);
             self.sync_trimasel_receiver_for(&active, epoch.wrapping_add(1));
             self.emit_core_plugin_event(
                 "workflow.applied",
@@ -1818,7 +1818,7 @@ impl Core {
             voice.apply_nodes();
         }
         self.start_resident_plugins(&committed_project);
-        self.start_interval_triggers(&committed_project);
+        self.start_workflow_triggers(&committed_project);
         self.sync_trimasel_receiver_for(&committed_project, epoch.wrapping_add(1));
         self.emit_core_plugin_event("workflow.applied", json!({
             "plan": committed_project.id, "name": committed_project.name,

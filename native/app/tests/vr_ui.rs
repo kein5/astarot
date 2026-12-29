@@ -219,23 +219,25 @@ fn a_workflow_is_turned_on_and_off_from_inside_vr_and_the_desktop_is_followed() 
 
 #[test]
 fn turning_the_launcher_off_takes_both_pages_away() {
+    use astarot_core::dispatch::{CoreCommand, CoreSwitch};
     let headset = Headset::put_on(&[]);
     headset.open_panel();
-    headset.controller.send_request("/set/disable/vr_launcher", None);
+    headset.controller.send_command(CoreCommand::SetSwitch { switch: CoreSwitch::VrLauncher, enabled: false });
     wait("both are gone", || !headset.shows(Pane::Launcher) && !headset.shows(Pane::Panel));
-    headset.controller.send_request("/set/enable/vr_launcher", None);
+    headset.controller.send_command(CoreCommand::SetSwitch { switch: CoreSwitch::VrLauncher, enabled: true });
     wait("the launcher is back", || headset.shows(Pane::Launcher) && headset.picture(Pane::Launcher).is_some());
     assert!(!headset.shows(Pane::Panel));
 }
 
 #[test]
 fn the_captions_are_hidden_and_shown_from_the_wrist() {
+    use astarot_core::dispatch::{CoreCommand, CoreSwitch};
     let headset = Headset::put_on(&[]);
     let alpha = |key: &str| {
         let handle = headset.vr.handle(key).expect("made");
         headset.vr.with(|s| s.alphas.get(&handle).copied()).unwrap_or(1.0)
     };
-    headset.controller.send_request("/set/enable/overlay_small_log", None);
+    headset.controller.send_command(CoreCommand::SetSwitch { switch: CoreSwitch::OverlaySmallLog, enabled: true });
     wait("the captions are on", || headset.controller.config().read(astarot_core::config::keys::OVERLAY_SMALL_LOG));
     let captions = headset.on(Pane::Launcher, CAPTIONS);
     headset.press_until(Pane::Launcher, captions, "they are out of sight", || alpha("ASTAROT0") == 0.0);

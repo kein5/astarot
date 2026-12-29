@@ -11,7 +11,11 @@ use super::settings::{
 use super::{Core, languages, ok, ok_true};
 use crate::config::Setting;
 use crate::errors::UiErrorCode;
-use crate::dispatch::{CommandHooks, CoreCommand, Routes};
+use crate::dispatch::{
+    CommandHooks, CoreCommand, CoreSwitch, CredentialProvider, LocalServer, MessageFormatKind,
+    OverlayLogKind, ProviderModelTarget, ProviderUrlTarget, RemoteSecretTarget, Routes,
+    TranscriptionCountField, WhisperThresholdField,
+};
 use crate::protocol::Reply;
 use crate::protocol::input::settings_objects::{
     AvatarParametersChange, ComputeDeviceChoice, ExperimentalFeaturesChange, HotkeysChange, HotkeysExtraChange,
@@ -677,6 +681,19 @@ impl Core {
                     start.generation = generation;
                 }
             }
+            CoreCommand::SendMessageBox(
+                crate::protocol::input::SendMessageBoxRequest::Text { voice_generation, .. }
+                | crate::protocol::input::SendMessageBoxRequest::AvatarPhrase { voice_generation, .. },
+            ) => {
+                if let Some(generation) = self.voice_bus_generation() {
+                    *voice_generation = Some(generation);
+                }
+            }
+            CoreCommand::PlaySavedPhrasesAudio(Some(request)) => {
+                if let Some(generation) = self.voice_bus_generation() {
+                    request.voice_generation = Some(generation);
+                }
+            }
             _ => {}
         }
     }
@@ -685,6 +702,11 @@ impl Core {
     /// through JSON request decoding.
     pub fn execute_command(self: &Arc<Self>, command: &CoreCommand) -> Reply {
         use astarot_audio_routing::selection::Source;
+        use astarot_vr_overlay::engine::Surface;
+        let with_adapters = |f: &dyn Fn(&Arc<super::adapters::Adapters>) -> Reply| match self.adapters() {
+            Some(adapters) => f(adapters),
+            None => Reply::status(500, "Internal error"),
+        };
         match command {
             CoreCommand::EnableTranslation => self.enable_translation(),
             CoreCommand::DisableTranslation => self.disable_translation(),
@@ -697,6 +719,536 @@ impl Core {
             CoreCommand::EnableTts(on) => self.enable_tts_command(*on),
             CoreCommand::StartDirectVoice(start) => self.start_direct_voice_command(start.clone()),
             CoreCommand::StartRealtimeAsr(start) => self.start_realtime(Some(*start)),
+            CoreCommand::DisableTalkAi => {
+                self.stop_talk_ai();
+                ok(self.talk_ai_status())
+            }
+            CoreCommand::SetSwitch { switch, enabled } => self.execute_switch(*switch, *enabled),
+            CoreCommand::SetCredential { provider, key } => {
+                let raw = key.0.as_deref().unwrap_or("");
+                match provider {
+                    CredentialProvider::GroqWhisper
+                    | CredentialProvider::OpenAiWhisper
+                    | CredentialProvider::CustomWhisper
+                    | CredentialProvider::Deepgram => {
+                        self.set_transcription_credential_command(*provider, raw)
+                    }
+                    _ => self.set_translation_credential_command(*provider, raw),
+                }
+            }
+            CoreCommand::SetCredentialWithUrl { provider, input } => match provider {
+                CredentialProvider::OpenAiCompatible => self.set_compatible_key_and_url(input.clone()),
+                CredentialProvider::CustomWhisper => self.set_custom_whisper_key_and_url_command(input.clone()),
+                _ => Reply::status(404, "Not found"),
+            },
+            CoreCommand::DeleteCredential(provider) => self.delete_credential_command(*provider),
+            CoreCommand::GetRemoteSecretStatus(target) => self.remote_secret_status_command(*target),
+            CoreCommand::SetRemoteSecret { target, request } => match target {
+                RemoteSecretTarget::RealtimeAsr => self.set_realtime_auth_key(request.clone()),
+                RemoteSecretTarget::TtsJapanese => self.set_tts_auth_key_command("japanese", request.clone()),
+                RemoteSecretTarget::TtsMultilingual => self.set_tts_auth_key_command("multilingual", request.clone()),
+            },
+            CoreCommand::DeleteRemoteSecret(target) => match target {
+                RemoteSecretTarget::RealtimeAsr => self.delete_realtime_auth_key(),
+                RemoteSecretTarget::TtsJapanese => self.set_tts_auth_key_command(
+                    "japanese",
+                    Ok(crate::protocol::input::SpeechRemoteAuthKey::KeyOnly(None)),
+                ),
+                RemoteSecretTarget::TtsMultilingual => self.set_tts_auth_key_command(
+                    "multilingual",
+                    Ok(crate::protocol::input::SpeechRemoteAuthKey::KeyOnly(None)),
+                ),
+            },
+            CoreCommand::SetVoiceSettings(change) => self.set_voice_settings_command(change.clone()),
+            CoreCommand::SetSelectedMicDeviceId(id) => {
+                self.audio_devices().set_device_by_id(Source::Mic, id.clone())
+            }
+            CoreCommand::SetSelectedMicDevice(name) => {
+                self.audio_devices().set_device_by_name(Source::Mic, name.clone())
+            }
+            CoreCommand::SetSelectedSpeakerDeviceId(id) => {
+                self.audio_devices().set_device_by_id(Source::Speaker, id.clone())
+            }
+            CoreCommand::SetSelectedMicHost(host) => self.audio_devices().set_mic_host(host.clone()),
+            CoreCommand::SetMicThreshold(value) => set_integer(
+                self,
+                keys::MIC_THRESHOLD,
+                UiErrorCode::ValidationMicThreshold,
+                *value,
+                |v, c| v >= 0 && v <= c.config().read_json(keys::MAX_MIC_THRESHOLD).as_i64().unwrap_or(0),
+            ),
+            CoreCommand::SetSpeakerThreshold(value) => set_integer(
+                self,
+                keys::SPEAKER_THRESHOLD,
+                UiErrorCode::ValidationSpeakerThreshold,
+                *value,
+                |v, c| v >= 0 && v <= c.config().read_json(keys::MAX_SPEAKER_THRESHOLD).as_i64().unwrap_or(0),
+            ),
+            CoreCommand::SetRealtimeAsrSettings(settings) => self.set_realtime_settings(settings.clone()),
+            CoreCommand::SendMessageBox(request) => self.send_message_box(request.clone()),
+            CoreCommand::RunVirtualMicTest(request) => {
+                self.audio_devices().virtual_mic_test(request.clone())
+            }
+            CoreCommand::SetTheme(theme) => store_typed(
+                self,
+                keys::THEME,
+                UiErrorCode::ValidationConfigValueInvalid,
+                theme.as_ref().map(|t| t.to_value()),
+            ),
+            CoreCommand::SetUiLanguage(lang) => store_typed(
+                self,
+                keys::UI_LANGUAGE,
+                UiErrorCode::ValidationConfigValueInvalid,
+                lang.as_ref().map(|UiLanguageInput(code)| json!(code)),
+            ),
+            CoreCommand::SetUiScaling(value) => {
+                set_integer_or_message(self, keys::UI_SCALING, "UI scaling must be a number", *value)
+            }
+            CoreCommand::SetSendMessageButtonType(button) => store_typed(
+                self,
+                keys::SEND_MESSAGE_BUTTON_TYPE,
+                UiErrorCode::ValidationConfigValueInvalid,
+                button.as_ref().map(|SendMessageButtonTypeInput(kind)| json!(kind)),
+            ),
+            CoreCommand::SetOverlayFontFamily(family) => self.set_overlay_font_family(family.clone()),
+            CoreCommand::SendTextOverlay(sample) => self.send_text_overlay(sample.clone()),
+            CoreCommand::SetOverlayLogSettings { kind, settings } => match kind {
+                OverlayLogKind::Small => {
+                    self.set_log_settings(keys::OVERLAY_SMALL_LOG_SETTINGS, Surface::Small, settings.clone())
+                }
+                OverlayLogKind::Large => {
+                    self.set_log_settings(keys::OVERLAY_LARGE_LOG_SETTINGS, Surface::Large, settings.clone())
+                }
+            },
+            CoreCommand::SetOverlayDesktopSettings(settings) => {
+                store_object(self, keys::OVERLAY_DESKTOP_SETTINGS, settings.clone())
+            }
+            CoreCommand::SetOcrWindowTitle(title) => self.set_ocr_window_title(title.clone()),
+            CoreCommand::SetOcrSourceLanguage(lang) => self.set_ocr_source_language_command(lang.clone()),
+            CoreCommand::SetOcrCaptureRegion(region) => self.set_ocr_capture_region(false, region.clone()),
+            CoreCommand::SetOcrVrCaptureRegion(region) => self.set_ocr_capture_region(true, region.clone()),
+            CoreCommand::SetOcrPollIntervalMs(ms) => self.set_ocr_poll_interval_ms(ms.clone()),
+            CoreCommand::SetOcrMinConfidence(conf) => self.set_ocr_min_confidence(conf.clone()),
+            CoreCommand::SetOcrBubbleMinTextLength(len) => self.set_ocr_bubble_min_text_length(len.clone()),
+            CoreCommand::SetHotkeys(change) => store_typed(
+                self,
+                keys::HOTKEYS,
+                UiErrorCode::ValidationConfigValueInvalid,
+                change.as_ref().map(|c| c.to_value()),
+            ),
+            CoreCommand::SetHotkeysExtra(change) => store_typed(
+                self,
+                keys::HOTKEYS_EXTRA,
+                UiErrorCode::ValidationConfigValueInvalid,
+                change.as_ref().map(|c| c.to_value()),
+            ),
+            CoreCommand::SetReleaseChannel(Text(channel)) => {
+                let channel = json!(channel);
+                let config = self.config();
+                let before = config.read_json(keys::SELECTED_RELEASE_CHANNEL);
+                match config.set_many(&[
+                    (keys::SELECTED_RELEASE_CHANNEL.name(), channel),
+                    (keys::RELEASE_CHANNEL_CHOSEN.name(), json!(true)),
+                ]) {
+                    Ok(()) => {
+                        let now = config.read_json(keys::SELECTED_RELEASE_CHANNEL);
+                        if now != before {
+                            self.release_channel_set();
+                        }
+                        ok(now)
+                    }
+                    Err(_) => super::error(
+                        UiErrorCode::ValidationConfigValueInvalid,
+                        config.read_json(keys::SELECTED_RELEASE_CHANNEL),
+                    ),
+                }
+            }
+            CoreCommand::SetAvatarParameters(change) => store_typed(
+                self,
+                keys::AVATAR_PARAMETERS,
+                UiErrorCode::ValidationConfigValueInvalid,
+                change.as_ref().map(|c| c.to_value()),
+            ),
+            CoreCommand::SetExperimentalFeatures(change) => {
+                let current = self.config().read(keys::EXPERIMENTAL_FEATURES);
+                let changing = change
+                    .as_ref()
+                    .and_then(ExperimentalFeaturesChange::own_voice)
+                    .is_some_and(|next| next != current.is_on("own_voice"));
+                let pause = changing.then(|| self.microphone.pause_recognition());
+                if changing {
+                    self.stop_for_own_voice_change();
+                }
+                let reply = store_typed(
+                    self,
+                    keys::EXPERIMENTAL_FEATURES,
+                    UiErrorCode::ValidationConfigValueInvalid,
+                    change.as_ref().map(|c| c.to_value()),
+                );
+                if current.is_on("sound_events")
+                    != self.config().read(keys::EXPERIMENTAL_FEATURES).is_on("sound_events")
+                {
+                    self.transcription().revoke_sounds();
+                }
+                drop(pause);
+                if self.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_enabled() {
+                    self.stop_talk_proxy_unless_enabled();
+                    self.stop_talk_ai_codex_unless_enabled();
+                } else {
+                    self.stop_talk_ai();
+                }
+                self.sync_external_cli_availability();
+                reply
+            }
+            CoreCommand::SetWebSocketTls(files) => with_adapters(&|a| a.set_websocket_tls(files.clone())),
+            CoreCommand::SetWebSocketHost(host) => with_adapters(&|a| a.set_websocket_host(host.clone())),
+            CoreCommand::SetWebSocketPort(port) => with_adapters(&|a| a.set_websocket_port(*port)),
+            CoreCommand::SetObsBrowserSourcePort(port) => with_adapters(&|a| a.set_obs_port(*port)),
+            CoreCommand::SetObsNumeric { field, value } => {
+                with_adapters(&|a| a.set_obs_numeric_field(*field, value.clone()))
+            }
+            CoreCommand::SetObsColor { field, color } => {
+                with_adapters(&|a| a.set_obs_color_field(*field, color))
+            }
+            CoreCommand::RegenerateWebSocketAuthToken => with_adapters(&|a| a.regenerate_token()),
+            CoreCommand::SetTelemetryNotice(answer) => self.set_telemetry_notice(answer.clone()),
+            CoreCommand::StartGpuCheck => self.start_gpu_check_reply(),
+            CoreCommand::StopGpuCheck => self.stop_gpu_check_reply(),
+            CoreCommand::SetMessageFormatParts { kind, format } => {
+                let key = match kind {
+                    MessageFormatKind::Send => keys::SEND_MESSAGE_FORMAT_PARTS,
+                    MessageFormatKind::Received => keys::RECEIVED_MESSAGE_FORMAT_PARTS,
+                };
+                store_typed(
+                    self,
+                    key,
+                    UiErrorCode::ValidationConfigValueInvalid,
+                    format.as_ref().map(|f| f.to_value()),
+                )
+            }
+            CoreCommand::SetSpeakerNames(request) => super::speakers::set_names(self, request.clone()),
+            CoreCommand::SetChatgptPlanConsent(consent) => self.set_chatgpt_plan_consent(*consent),
+            CoreCommand::SetChatgptPlanModel(model) => self.set_chatgpt_plan_model(model.clone()),
+            CoreCommand::ChatgptPlanSignIn => self.chatgpt_plan_sign_in(),
+            CoreCommand::ChatgptPlanSignOut => self.chatgpt_plan_sign_out(),
+            CoreCommand::SetExternalCliTranslation(request) => {
+                self.set_external_cli_translation(request.clone())
+            }
+            CoreCommand::TestExternalCliTranslation => self.test_external_cli_translation(),
+            CoreCommand::SetCtranslate2WeightType(choice) => self.set_weight_type(choice.clone()),
+            CoreCommand::SetLlmTranslationTemperature(temp) => store_typed(
+                self,
+                keys::LLM_TRANSLATION_TEMPERATURE,
+                UiErrorCode::ValidationConfigValueInvalid,
+                temp.as_ref().map(|LlmTemperatureInput(t)| json!(t)),
+            ),
+            CoreCommand::SetPapagoClientId(id) => self.set_papago_client_id(id.clone()),
+            CoreCommand::CheckProviderConnection(target) => self.check_provider_connection(*target),
+            CoreCommand::SetProviderUrl { target, url } => match target {
+                ProviderUrlTarget::LmStudio => self.set_local_server_url(LocalServer::LmStudio, url.clone()),
+                ProviderUrlTarget::Ollama => self.set_local_server_url(LocalServer::Ollama, url.clone()),
+                ProviderUrlTarget::OpenAiCompatible => self.set_openai_compatible_url(url.clone()),
+                ProviderUrlTarget::CustomWhisper => self.set_custom_whisper_url(url.clone()),
+            },
+            CoreCommand::SetProviderModel { target, model } => match target {
+                ProviderModelTarget::GroqWhisper => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_GROQ_WHISPER_MODEL_LIST,
+                    keys::SELECTED_GROQ_WHISPER_MODEL,
+                    model.clone(),
+                ),
+                ProviderModelTarget::OpenAiWhisper => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_OPENAI_WHISPER_MODEL_LIST,
+                    keys::SELECTED_OPENAI_WHISPER_MODEL,
+                    model.clone(),
+                ),
+                ProviderModelTarget::CustomWhisper => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST,
+                    keys::SELECTED_CUSTOM_WHISPER_MODEL,
+                    model.clone(),
+                ),
+                ProviderModelTarget::Deepgram => set_transcription_model(
+                    self,
+                    keys::SELECTABLE_DEEPGRAM_MODEL_LIST,
+                    keys::SELECTED_DEEPGRAM_MODEL,
+                    model.clone(),
+                ),
+                other => self.set_translation_provider_model(*other, model.clone()),
+            },
+            CoreCommand::SetSelectedTabNo(tab) => languages::set_tab(self, *tab),
+            CoreCommand::SetSelectedYourLanguages(own) => {
+                languages::set_languages(self, keys::SELECTED_YOUR_LANGUAGES, own.clone())
+            }
+            CoreCommand::SetSelectedTargetLanguages(targets) => {
+                languages::set_languages(self, keys::SELECTED_TARGET_LANGUAGES, targets.clone())
+            }
+            CoreCommand::SetSelectedTranslationEngines(engines) => {
+                languages::set_engines(self, engines.clone())
+            }
+            CoreCommand::SwapYourLanguageAndTargetLanguage => languages::swap_languages(self),
+            CoreCommand::SetSpeechServerSettings(change) => {
+                super::speech::set_settings(self, change.clone())
+            }
+            CoreCommand::SetSelectedTranscriptionEngine(Text(engine)) => {
+                let listed = self.config().read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_LIST);
+                if !listed.as_array().is_some_and(|engines| engines.contains(&json!(engine))) {
+                    return super::error(
+                        UiErrorCode::ValidationConfigValueInvalid,
+                        self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
+                    );
+                }
+                if !self.ensure_transcription_engine(engine) {
+                    return ok(self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE));
+                }
+                self.update_transcription_engine(Some(json!(engine)));
+                ok(self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE))
+            }
+            CoreCommand::SetWhisperThreshold { field, value } => match field {
+                WhisperThresholdField::MicAvgLogprob => set_threshold(
+                    self,
+                    keys::MIC_AVG_LOGPROB,
+                    "Mic average logprob must be finite and between -2 and 0",
+                    *value,
+                ),
+                WhisperThresholdField::MicNoSpeechProb => set_threshold(
+                    self,
+                    keys::MIC_NO_SPEECH_PROB,
+                    "Mic no-speech probability must be finite and between 0 and 1",
+                    *value,
+                ),
+                WhisperThresholdField::SpeakerAvgLogprob => set_threshold(
+                    self,
+                    keys::SPEAKER_AVG_LOGPROB,
+                    "Speaker average logprob must be finite and between -2 and 0",
+                    *value,
+                ),
+                WhisperThresholdField::SpeakerNoSpeechProb => set_threshold(
+                    self,
+                    keys::SPEAKER_NO_SPEECH_PROB,
+                    "Speaker no-speech probability must be finite and between 0 and 1",
+                    *value,
+                ),
+            },
+            CoreCommand::SetMicWordFilter(words) => match words
+                .as_ref()
+                .and_then(|WordFilterList(words)| self.config().write(keys::MIC_WORD_FILTER, words.clone()).ok())
+            {
+                Some(words) => ok(json!(words)),
+                None => Reply::status(500, "Internal error"),
+            },
+            CoreCommand::SetTranscriptionCount { field, value } => match field {
+                TranscriptionCountField::MicRecordTimeout => set_integer(
+                    self,
+                    keys::MIC_RECORD_TIMEOUT,
+                    UiErrorCode::ValidationMicRecordTimeout,
+                    *value,
+                    |v, c| v >= 0 && v <= c.config().read_json(keys::MIC_PHRASE_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::MicPhraseTimeout => set_integer(
+                    self,
+                    keys::MIC_PHRASE_TIMEOUT,
+                    UiErrorCode::ValidationMicPhraseTimeout,
+                    *value,
+                    |v, c| v >= 0 && v >= c.config().read_json(keys::MIC_RECORD_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::MicMaxPhrases => set_integer(
+                    self,
+                    keys::MIC_MAX_PHRASES,
+                    UiErrorCode::ValidationMicMaxPhrases,
+                    *value,
+                    |v, _| v >= 0,
+                ),
+                TranscriptionCountField::SpeakerRecordTimeout => set_integer(
+                    self,
+                    keys::SPEAKER_RECORD_TIMEOUT,
+                    UiErrorCode::ValidationSpeakerRecordTimeout,
+                    *value,
+                    |v, c| v >= 0 && v <= c.config().read_json(keys::SPEAKER_PHRASE_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::SpeakerPhraseTimeout => set_integer(
+                    self,
+                    keys::SPEAKER_PHRASE_TIMEOUT,
+                    UiErrorCode::ValidationSpeakerPhraseTimeout,
+                    *value,
+                    |v, c| v >= 0 && v >= c.config().read_json(keys::SPEAKER_RECORD_TIMEOUT).as_i64().unwrap_or(0),
+                ),
+                TranscriptionCountField::SpeakerMaxPhrases => set_integer(
+                    self,
+                    keys::SPEAKER_MAX_PHRASES,
+                    UiErrorCode::ValidationSpeakerMaxPhrases,
+                    *value,
+                    |v, _| v >= 0,
+                ),
+            },
+            CoreCommand::FetchVocabulary(request) => self.fetch_vocabulary(request.clone()),
+            CoreCommand::SetDirectVoiceSettings(settings) => {
+                self.set_direct_voice_settings_reply(settings.clone())
+            }
+            CoreCommand::RefreshModelDownloadHardware(request) => {
+                self.refresh_model_download_hardware_reply(*request)
+            }
+            CoreCommand::StartModelDownload(request) => self.start_model_download_reply(request.clone()),
+            CoreCommand::CheckModelDownload(request) => self.check_model_download_reply(request.clone()),
+            CoreCommand::CancelModelDownload(request) => self.cancel_model_download_reply(request.clone()),
+            CoreCommand::ApplyModelDownload(request) => self.apply_model_download_reply(request.clone()),
+            CoreCommand::StartVcRuntimeSetup(request) => self.start_vc_runtime_setup_reply(request.clone()),
+            CoreCommand::CancelVcRuntimeSetup(cancel) => self.cancel_vc_runtime_setup_reply(cancel.clone()),
+            CoreCommand::RegisterUserModel(request) => self.register_user_model_reply(request.clone()),
+            CoreCommand::RemoveUserModel(request) => self.remove_user_model_reply(request.clone()),
+            CoreCommand::ApplyUserModel(request) => self.apply_user_model_reply(request.clone()),
+            CoreCommand::SetSavedPhrases(change) => store_typed(
+                self,
+                keys::SAVED_PHRASES,
+                UiErrorCode::ValidationConfigValueInvalid,
+                change.as_ref().map(|c| c.to_value()),
+            ),
+            CoreCommand::RecordSavedPhrasesAudio(request) => self.record_saved_phrase_audio(*request),
+            CoreCommand::ImportSavedPhrasesAudio(request) => {
+                self.import_saved_phrase_audio(request.clone())
+            }
+            CoreCommand::RemoveSavedPhrasesAudio(request) => self.remove_saved_phrase_audio(*request),
+            CoreCommand::PlaySavedPhrasesAudio(request) => self.play_saved_phrase_audio(*request),
+            CoreCommand::TypingMessageBox => with_adapters(&|a| a.typing()),
+            CoreCommand::StopTypingMessageBox => with_adapters(&|a| a.stop_typing()),
+            CoreCommand::OpenFilepathLogs => self.open_folder_reply(&self.conversation_log_directory()),
+            CoreCommand::OpenFilepathConfigFile => {
+                self.open_folder_reply(&self.config().environment().state_dir)
+            }
+            CoreCommand::SetOscIpAddress(input) => {
+                with_adapters(&|a| a.set_osc_ip_address(input.clone()))
+            }
+            CoreCommand::SetOscPort(port) => with_adapters(&|a| a.set_osc_port(*port)),
+            CoreCommand::SetPathLogs(dir) => self.set_log_directory(dir.clone()),
+            CoreCommand::SetResourceBudgetDeductionGib(value) => set_integer(
+                self,
+                keys::RESOURCE_BUDGET_DEDUCTION_GIB,
+                UiErrorCode::ValidationConfigValueInvalid,
+                *value,
+                |v, _| (0..=crate::config::schema::MAX_BUDGET_DEDUCTION_GIB).contains(&v),
+            ),
+            CoreCommand::SetRvcBlockMs(value) => {
+                let reply = set_integer(
+                    self,
+                    keys::RVC_BLOCK_MS,
+                    UiErrorCode::ValidationRvcBlockMs,
+                    *value,
+                    |v, _| u32::try_from(v).is_ok_and(crate::config::schema::is_valid_rvc_block),
+                );
+                let automatic = json!(astarot_voice_conversion::worker::AUTO_BLOCK_MS);
+                if value.0 == Some(0) && self.config().read_json(keys::RVC_BLOCK_MS) == automatic {
+                    let runtimes = self
+                        .config()
+                        .environment()
+                        .state_dir
+                        .join(crate::shipped_libraries::RUNTIMES_FOLDER);
+                    let _ = astarot_voice_conversion::worker::ask_block_timing(&runtimes);
+                }
+                reply
+            }
+            CoreCommand::SetTtsOutputVolume(value) => set_integer(
+                self,
+                keys::TTS_OUTPUT_VOLUME,
+                UiErrorCode::ValidationConfigValueInvalid,
+                *value,
+                |v, _| u16::try_from(v).is_ok_and(|v| crate::config::schema::OUTPUT_VOLUMES.contains(&v)),
+            ),
+            CoreCommand::SwapTranslationLanguages(expected) => {
+                languages::language_hotkey(self, false, expected.clone())
+            }
+            CoreCommand::NextLanguagePreset(expected) => {
+                languages::language_hotkey(self, true, expected.clone())
+            }
+            CoreCommand::TriggerScreenRegionCaptureOnce { node_id } => {
+                self.trigger_screen_region_capture_once(node_id.as_deref())
+            }
+            CoreCommand::EnableTalkAi(request) => self.enable_talk_ai_reply(request.clone()),
+            CoreCommand::EnableTalkAiAudio(request) => self.enable_talk_ai_audio_reply(request.clone()),
+            CoreCommand::EnableTalkAiScreen(request) => {
+                self.enable_talk_ai_screen_reply(request.clone())
+            }
+            CoreCommand::DisableTalkAiScreen(session_id) => {
+                self.disable_talk_ai_screen_reply(*session_id)
+            }
+            CoreCommand::CaptureTalkAiScreenOnce(request) => {
+                self.capture_talk_ai_screen_once_reply(request.clone())
+            }
+            CoreCommand::CheckTalkAiLocalServer => self.check_talk_ai_local_server_reply(),
+            CoreCommand::InterruptTalkAi(session_id) => self.interrupt_talk_ai_reply(*session_id),
+            CoreCommand::EndTalkAiTurn(session_id) => self.end_talk_ai_turn_reply(*session_id),
+            CoreCommand::SetTalkAiProvider(provider) => self.set_talk_ai_provider_reply(*provider),
+            CoreCommand::SetTalkAiLocalUrl(url) => self.set_talk_ai_local_url_reply(url.clone()),
+            CoreCommand::SetTalkAiGeminiModel(model) => {
+                self.set_talk_ai_gemini_model_reply(model.clone())
+            }
+            CoreCommand::SetTalkAiVoice(voice) => self.set_talk_ai_voice_reply(voice.clone()),
+            CoreCommand::SetTalkAiInstructions(text) => {
+                self.set_talk_ai_instructions_reply(text.clone())
+            }
+            CoreCommand::SetTalkAiAuthKey { slot, input } => {
+                self.set_talk_ai_auth_key_reply(*slot, input.clone())
+            }
+            CoreCommand::SetTalkAiScreenIntervalMs(ms) => {
+                self.set_talk_ai_screen_interval_ms_reply(*ms)
+            }
+            CoreCommand::SetTalkAiScreenLongEdge(edge) => {
+                self.set_talk_ai_screen_long_edge_reply(*edge)
+            }
+            CoreCommand::SetTalkAiScreenDetail(detail) => {
+                self.set_talk_ai_screen_detail_reply(*detail)
+            }
+            CoreCommand::SetTalkAiAvatarModel(model) => {
+                self.set_talk_ai_avatar_model_reply(model.clone())
+            }
+            CoreCommand::SetTalkAiAvatarCorner(corner) => {
+                self.set_talk_ai_avatar_corner_reply(*corner)
+            }
+            CoreCommand::SetTalkAiAvatarSize(size) => self.set_talk_ai_avatar_size_reply(*size),
+            CoreCommand::SendTalkAiTurn(request) => self.send_talk_ai_turn_reply(request.clone()),
+            CoreCommand::SetTalkAiChatgptPlanConsent(consent) => {
+                self.set_talk_ai_chatgpt_plan_consent_reply(*consent)
+            }
+            CoreCommand::SetTalkAiChatgptPlanModel(model) => {
+                self.set_talk_ai_chatgpt_plan_model_reply(model.clone())
+            }
+            CoreCommand::TalkAiChatgptPlanSignIn => self.talk_ai_chatgpt_plan_sign_in_reply(),
+            CoreCommand::TalkAiChatgptPlanSignOut => self.talk_ai_chatgpt_plan_sign_out_reply(),
+            CoreCommand::TalkAiChatgptPlanResetLimit => {
+                self.talk_ai_chatgpt_plan_reset_limit_reply()
+            }
+            CoreCommand::EnableTalkAiProxy(request) => {
+                self.enable_talk_ai_proxy_reply(request.clone())
+            }
+            CoreCommand::DisableTalkAiProxy => self.disable_talk_ai_proxy_reply(),
+            CoreCommand::StopTalkAiProxyAnswer(session_id) => {
+                self.stop_talk_ai_proxy_answer_reply(*session_id)
+            }
+            CoreCommand::ResumeTalkAiProxy(session_id) => {
+                self.resume_talk_ai_proxy_reply(*session_id)
+            }
+            CoreCommand::ClearTalkAiProxyTranscript => self.clear_talk_ai_proxy_transcript_reply(),
+            CoreCommand::SetTalkAiProxyNames(names) => {
+                self.set_talk_ai_proxy_names_reply(names.clone())
+            }
+            CoreCommand::SetTalkAiProxyOptions(options) => {
+                self.set_talk_ai_proxy_options_reply(options.clone())
+            }
+            CoreCommand::SetTalkAiProxyInstructions(note) => {
+                self.set_talk_ai_proxy_instructions_reply(note.clone())
+            }
+            CoreCommand::SetTalkAiProxyBackend(backend) => {
+                self.set_talk_ai_proxy_backend_reply(*backend)
+            }
+            CoreCommand::SetTalkAiProxyModel(model) => {
+                self.set_talk_ai_proxy_model_reply(model.clone())
+            }
+            CoreCommand::SetTalkAiProxyLocalUrl(url) => {
+                self.set_talk_ai_proxy_local_url_reply(url.clone())
+            }
+            CoreCommand::SetTalkAiProxyNoticeAck(ack) => {
+                self.set_talk_ai_proxy_notice_ack_reply(*ack)
+            }
             CoreCommand::StopVoice => self.stop_voice_command(),
             CoreCommand::DisableTts => self.disable_tts_command(),
             CoreCommand::MuteVoice => self.mute_voice_command(),
@@ -707,10 +1259,206 @@ impl Core {
             CoreCommand::StopVoiceAudition => self.stop_voice_audition_command(),
             CoreCommand::StopSavedPhrasesRecording => self.stop_saved_phrases_recording(),
             CoreCommand::GetVoiceStatus => self.voice_status_reply(),
+            CoreCommand::GetVoiceAuditionState => self.voice_audition_state_reply(),
             CoreCommand::GetVoiceRoute => self.voice_route_reply(),
             CoreCommand::GetDirectVoiceSources => self.direct_voice_sources_reply(),
             CoreCommand::GetDirectVoiceState => self.direct_voice_state_reply(),
             CoreCommand::GetRealtimeAsrState => ok(self.realtime_state()),
+            CoreCommand::GetFeatureReadiness => ok(self.feature_readiness()),
+            CoreCommand::GetRecorderLevel => {
+                let area = &self.transcription;
+                ok(json!({
+                    "mic": area.recorder_level(Source::Mic),
+                    "speaker": area.recorder_level(Source::Speaker),
+                }))
+            }
+            CoreCommand::GetVirtualMicStatus => ok(self.audio_devices().virtual_mic_status()),
+            CoreCommand::GetOverlayFontMissingLanguages => ok(self.overlay_font_missing_languages()),
+            CoreCommand::GetSelectableMicHostList => ok(json!(self.audio_devices().host_list())),
+            CoreCommand::GetSelectableMicDeviceOptions => ok(self.audio_devices().options(Source::Mic)),
+            CoreCommand::GetSelectableSpeakerDeviceOptions => ok(self.audio_devices().options(Source::Speaker)),
+            CoreCommand::GetVadAvailable => ok(json!(self.vad_available())),
+            CoreCommand::GetRealtimeAsrEndpoints(source) => self.realtime_endpoints(*source),
+            CoreCommand::GetVrchatOscPresence => with_adapters(&|a| ok(a.vrchat_presence())),
+            CoreCommand::GetSteamvrAutoLaunchSupported => ok(json!(self.steamvr_install().is_some())),
+            CoreCommand::GetSteamvrAutoLaunch => ok(self.steamvr_auto_launch()),
+            CoreCommand::GetOcrReadiness => ok(self.ocr_readiness()),
+            CoreCommand::GetOcrCaptureStatus => ok(self.ocr_capture_status()),
+            CoreCommand::GetFirstRunSetup => ok(self.config().read_json(keys::FIRST_RUN_SETUP_PENDING)),
+            CoreCommand::GetFirstRunSetupAutoOpen => {
+                ok(self.config().read_json(keys::FIRST_RUN_SETUP_AUTO_OPEN))
+            }
+            CoreCommand::GetTelemetryNotice => ok(self.telemetry_notice()),
+            CoreCommand::GetTelemetryPreview => self.telemetry_preview_reply(),
+            CoreCommand::GetGpuCheckState => self.gpu_check_state_reply(),
+            CoreCommand::GetTranslationCatalog => self.translation_catalog_reply(),
+            CoreCommand::GetChatgptPlanStatus => self.chatgpt_plan_status(),
+            CoreCommand::GetLocalServerConnected(server) => ok(json!(self.local_server_connected(*server))),
+            CoreCommand::GetSelectedTabNo => ok(self.config().read_json(keys::SELECTED_TAB_NO)),
+            CoreCommand::GetSelectedYourLanguages => {
+                ok(self.config().read_json(keys::SELECTED_YOUR_LANGUAGES))
+            }
+            CoreCommand::GetSelectedTargetLanguages => {
+                ok(self.config().read_json(keys::SELECTED_TARGET_LANGUAGES))
+            }
+            CoreCommand::GetSelectedTranslationEngines => {
+                ok(self.config().read_json(keys::SELECTED_TRANSLATION_ENGINES))
+            }
+            CoreCommand::GetSelectableTranslationEngines => {
+                ok(json!(self.selectable_translation_engines()))
+            }
+            CoreCommand::GetSelectableLanguageList => ok(json!(self.language_and_country_list())),
+            CoreCommand::GetRealtimeAsrModels(source) => self.realtime_models(*source),
+            CoreCommand::GetSpeechServerState => ok(self.speech.state()),
+            CoreCommand::GetVoiceOutputDevices(query) => self.voice_output_devices_reply(*query),
+            CoreCommand::GetTtsModelOptions(query) => self.tts_model_options_reply(query.clone()),
+            CoreCommand::GetTtsEngineVoices(query) => self.tts_engine_voices_reply(query.clone()),
+            CoreCommand::GetModelDownloadCatalog => self.model_download_catalog_reply(),
+            CoreCommand::GetModelDownloadState => self.model_download_state_reply(),
+            CoreCommand::GetModelDownloadHardware => self.model_download_hardware_reply(),
+            CoreCommand::GetVcRuntimeCatalog => self.vc_runtime_catalog_reply(),
+            CoreCommand::GetVcRuntimeState => self.vc_runtime_state_reply(),
+            CoreCommand::GetUserModels => self.user_models_reply(),
+            CoreCommand::GetSavedPhrasesRecording => self.saved_phrases_recording_reply(),
+            CoreCommand::GetResourceUsage => ok(self.resource_usage()),
+            CoreCommand::GetSelectableSpeakerAppOptions => self.selectable_speaker_app_options(),
+            CoreCommand::GetTalkAiStatus => ok(self.talk_ai_status()),
+            CoreCommand::GetTalkAiCatalog => self.talk_ai_catalog_reply(),
+            CoreCommand::GetTalkAiScreenSources => self.talk_ai_screen_sources_reply(),
+            CoreCommand::GetTalkAiAuthKey(slot) => self.talk_ai_auth_key_reply(*slot),
+            CoreCommand::GetTalkAiChatgptPlanStatus => self.talk_ai_chatgpt_plan_status_reply(),
+            CoreCommand::GetTalkAiProxyReadiness => self.talk_ai_proxy_readiness_reply(),
+            CoreCommand::GetTalkAiProxyTranscript => self.talk_ai_proxy_transcript_reply(),
+            CoreCommand::GetUiLanguage => ok(self.config().read_json(keys::UI_LANGUAGE)),
+            CoreCommand::GetUiScaling => ok(self.config().read_json(keys::UI_SCALING)),
+        }
+    }
+
+    fn execute_switch(self: &Arc<Self>, switch: CoreSwitch, enabled: bool) -> Reply {
+        use astarot_audio_routing::selection::Source;
+        use astarot_vr_overlay::engine::Surface;
+        let with_adapters = |f: &dyn Fn(&Arc<super::adapters::Adapters>) -> Reply| match self.adapters() {
+            Some(adapters) => f(adapters),
+            None => Reply::status(500, "Internal error"),
+        };
+        match switch {
+            CoreSwitch::AutoMicSelect => self.audio_devices().set_auto(Source::Mic, enabled),
+            CoreSwitch::AutoSpeakerSelect => self.audio_devices().set_auto(Source::Speaker, enabled),
+            CoreSwitch::SendMessageToVrc => with_adapters(&|a| a.set_send_message_to_vrc(enabled)),
+            CoreSwitch::SendOnlyTranslatedMessages => {
+                super::settings::set_switch(self, keys::SEND_ONLY_TRANSLATED_MESSAGES, enabled)
+            }
+            CoreSwitch::SendReceivedMessageToVrc => {
+                super::settings::set_switch(self, keys::SEND_RECEIVED_MESSAGE_TO_VRC, enabled)
+            }
+            CoreSwitch::NotificationVrcSfx => {
+                super::settings::set_switch(self, keys::NOTIFICATION_VRC_SFX, enabled)
+            }
+            CoreSwitch::VrcMicMuteSync => with_adapters(&|a| {
+                if enabled { a.enable_mute_sync() } else { a.disable_mute_sync() }
+            }),
+            CoreSwitch::VrchatPresenceCheck => {
+                super::settings::set_switch(self, keys::VRCHAT_PRESENCE_CHECK, enabled)
+            }
+            CoreSwitch::OverlayDesktop => {
+                super::settings::set_switch(self, keys::OVERLAY_DESKTOP, enabled)
+            }
+            CoreSwitch::OverlaySmallLog => {
+                if enabled {
+                    self.enable_in_vr(keys::OVERLAY_SMALL_LOG)
+                } else {
+                    self.disable_log(keys::OVERLAY_SMALL_LOG, Surface::Small)
+                }
+            }
+            CoreSwitch::OverlayLargeLog => {
+                if enabled {
+                    self.enable_in_vr(keys::OVERLAY_LARGE_LOG)
+                } else {
+                    self.disable_log(keys::OVERLAY_LARGE_LOG, Surface::Large)
+                }
+            }
+            CoreSwitch::OverlayShowOnlyTranslatedMessages => {
+                super::settings::set_switch(self, keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES, enabled)
+            }
+            CoreSwitch::VrLauncher => {
+                if enabled { self.enable_in_vr(keys::VR_LAUNCHER) } else { self.disable_launcher() }
+            }
+            CoreSwitch::SteamvrAutoLaunch => self.set_steamvr_auto_launch(enabled),
+            CoreSwitch::Clipboard => super::settings::set_switch(self, keys::ENABLE_CLIPBOARD, enabled),
+            CoreSwitch::CheckMicThreshold => {
+                if enabled { self.set_enable_check(Source::Mic) } else { self.set_disable_check(Source::Mic) }
+            }
+            CoreSwitch::CheckSpeakerThreshold => {
+                if enabled { self.set_enable_check(Source::Speaker) } else { self.set_disable_check(Source::Speaker) }
+            }
+            CoreSwitch::MicAutomaticThreshold => {
+                super::settings::set_switch(self, keys::MIC_AUTOMATIC_THRESHOLD, enabled)
+            }
+            CoreSwitch::SpeakerAutomaticThreshold => {
+                super::settings::set_switch(self, keys::SPEAKER_AUTOMATIC_THRESHOLD, enabled)
+            }
+            CoreSwitch::MicVadFilter => {
+                super::settings::set_vad_switch(self, keys::MIC_ENABLE_VAD, enabled)
+            }
+            CoreSwitch::SpeakerVadFilter => {
+                super::settings::set_vad_switch(self, keys::SPEAKER_ENABLE_VAD, enabled)
+            }
+            CoreSwitch::MicConfirmBeforeSend => {
+                super::settings::set_switch(self, keys::MIC_CONFIRM_BEFORE_SEND, enabled)
+            }
+            CoreSwitch::ManagedRouteRenameNotice => {
+                if enabled { Reply::status(404, "Not found") } else { self.close_rename_notice_command() }
+            }
+            CoreSwitch::ConvertMessageToHiragana => {
+                super::settings::set_switch(self, keys::CONVERT_MESSAGE_TO_HIRAGANA, enabled)
+            }
+            CoreSwitch::ConvertMessageToRomaji => {
+                super::settings::set_switch(self, keys::CONVERT_MESSAGE_TO_ROMAJI, enabled)
+            }
+            CoreSwitch::OcrChatboxFilter => self.set_ocr_switch(keys::OCR_CHATBOX_FILTER, enabled),
+            CoreSwitch::OcrUseChatboxDetector => {
+                self.set_ocr_switch(keys::OCR_USE_CHATBOX_DETECTOR, enabled)
+            }
+            CoreSwitch::WebSocketServer => with_adapters(&|a| {
+                if enabled { a.enable_websocket_server() } else { a.disable_websocket_server() }
+            }),
+            CoreSwitch::WebSocketSpeakerNames => {
+                super::settings::set_switch(self, keys::WEBSOCKET_SPEAKER_NAMES, enabled)
+            }
+            CoreSwitch::ObsBrowserSource => with_adapters(&|a| {
+                if enabled { a.enable_obs() } else { a.disable_obs() }
+            }),
+            CoreSwitch::CheckSoftwareUpdates => {
+                super::settings::set_switch(self, keys::CHECK_SOFTWARE_UPDATES, enabled)
+            }
+            CoreSwitch::FirstRunSetup => {
+                if enabled {
+                    Reply::status(404, "Not found")
+                } else {
+                    let _ = self.config().write(keys::FIRST_RUN_SETUP_PENDING, false);
+                    ok(self.config().read_json(keys::FIRST_RUN_SETUP_PENDING))
+                }
+            }
+            CoreSwitch::FirstRunSetupAutoOpen => {
+                if enabled {
+                    Reply::status(404, "Not found")
+                } else {
+                    let _ = self.config().write(keys::FIRST_RUN_SETUP_AUTO_OPEN, false);
+                    ok(self.config().read_json(keys::FIRST_RUN_SETUP_AUTO_OPEN))
+                }
+            }
+            CoreSwitch::Telemetry => self.set_telemetry_enabled(enabled),
+            CoreSwitch::StartSpeechServersAtLaunch => {
+                super::settings::set_switch(self, super::speech::START_AT_LAUNCH, enabled)
+            }
+            CoreSwitch::TalkAiLocalVision => self.set_talk_ai_local_vision_command(enabled),
+            CoreSwitch::TalkAiAvatarOverlay => self.set_talk_ai_avatar_overlay_command(enabled),
+            CoreSwitch::LoggerFeature => self.set_logger(enabled),
+            CoreSwitch::OscQuery => with_adapters(&|a| a.set_osc_query(enabled)),
+            CoreSwitch::SafeMode => super::settings::set_switch(self, keys::SAFE_MODE, enabled),
+            CoreSwitch::AutoClearMessageBox => {
+                super::settings::set_switch(self, keys::AUTO_CLEAR_MESSAGE_BOX, enabled)
+            }
         }
     }
 

@@ -48,10 +48,21 @@ impl Desk {
 
     /// Changes the languages of a preset in the settings, as the control panel does.
     fn set_languages(&mut self, tab: &str, yours: (&str, &str), theirs: (&str, &str)) {
-        for (key, (language, country)) in [("selected_your_languages", yours), ("selected_target_languages", theirs)] {
+        use astarot_core::dispatch::CoreCommand;
+        use astarot_core::protocol::input::{FromRequest, TargetLanguagesChoice, YourLanguagesChoice};
+        for (yours_side, key, (language, country)) in [
+            (true, "selected_your_languages", yours),
+            (false, "selected_target_languages", theirs),
+        ] {
             let setting = key.to_uppercase();
             let slot = json!({ "language": language, "country": country, "enable": true });
-            self.run.realtime.send_request(&format!("/set/data/{key}"), Some(&json!({ tab: { "1": slot } })));
+            let payload = json!({ tab: { "1": slot } });
+            let command = if yours_side {
+                CoreCommand::SetSelectedYourLanguages(Option::<YourLanguagesChoice>::from_request(&payload))
+            } else {
+                CoreCommand::SetSelectedTargetLanguages(Option::<TargetLanguagesChoice>::from_request(&payload))
+            };
+            self.run.realtime.send_command(command);
             self.until("the settings have the language", |desk| desk.config(&setting)[tab]["1"]["language"] == language);
         }
         self.frames(4);
@@ -464,7 +475,8 @@ fn the_bar_tells_the_local_translator_the_core_chose_from_a_change_of_the_users(
     };
     assert_eq!(said(&mut desk), [false, false]);
 
-    desk.run.realtime.send_request("/set/data/selected_translation_engines", Some(&json!({ "1": LOCAL_ENGINE })));
+    let engines = <Option<astarot_core::protocol::input::EnginesChoice> as astarot_core::protocol::input::FromRequest>::from_request(&json!({ "1": LOCAL_ENGINE }));
+    desk.run.realtime.send_command(astarot_core::dispatch::CoreCommand::SetSelectedTranslationEngines(engines));
     desk.until("the user's change", |_| config.read(ENGINES).engine("1") == LOCAL_ENGINE);
     assert_eq!(said(&mut desk), [true, false]);
 

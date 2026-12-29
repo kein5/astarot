@@ -914,7 +914,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             PageId::Vr,
             sections::VR_LOOK,
             config_page::vr::SECTION_LABEL_OVERLAY_LOOK,
-            Some(config_page::vr::position_rotation::DESC),
+            Some(config_page::vr::PREVIEW_HINT),
             &[
                 config_page::vr::SINGLE_LINE,
                 config_page::vr::MULTI_LINES,

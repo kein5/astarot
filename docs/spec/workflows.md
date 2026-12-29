@@ -116,6 +116,10 @@ The panel saves no workflow, and it has no language, device or model settings. A
 
 ## Creating a workflow
 
+The applied workflow registers enabled hotkey triggers after saved shortcuts. A queued press belongs to the delivery epoch in which the shortcut was bound. A change of workflow invalidates it.
+
+Audio level triggers use the RMS level of unmuted microphone or speaker blocks during recognition. The threshold is in dBFS relative to 32768. A meter alone supplies no events. Automatic triggers cannot start screen capture.
+
 "+" in the sidebar opens the templates (`WorkflowTemplate` in `free_graph.rs`), including an empty one. The name starts as the name of the template, with a number when another workflow has that name ("Captions only 2"). The user can change it, and presses "Create (starts off)". A name has up to 64 characters, no control characters, and is not the name of another workflow. Renaming a workflow has the same rules (`workflow_name.rs`).
 
 - Every node of the new workflow is off.
@@ -494,6 +498,12 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 パネルではワークフローを保存しない。言語、機器、モデルの設定も置かない。保存したワークフローは自分の言語を持ち、グラフで変える。既定のワークフローと、新しいワークフローの初めの言語と翻訳エンジンは、「翻訳」のページの一番上の「既定のワークフローの言語」で変える。定型文、メッセージの入力欄、おしゃべりAIの帯は、ワークフローによって変わらない。
 
 ## ワークフローの作成
+
+適用したワークフローで有効なホットキーは保存済みのショートカットの後に登録する。キーを押してから処理を始めるまでに配信の世代が変わった場合はその操作を破棄する。
+
+音量トリガには音声認識中のマイクかスピーカーの実効値を使う。しきい値は32768を基準とするdBFSで指定する。ミュート中の音や音量計だけを動かしたときの音は使わない。
+
+自動で動くトリガから画面の取り込みは始められない。
 
 サイドバーの「+」でテンプレート（`free_graph.rs`の`WorkflowTemplate`）を選ぶ。空のワークフローも選べる。名前の欄には、テンプレートの名前が初めから入っている。ほかのワークフローが同じ名前を使っていれば、「字幕だけ 2」のように番号が付く。名前は変えられる。「オフで作成」を押すと作られる。名前は64文字以内で、制御文字と、ほかのワークフローと同じ名前は使えない。名前を変えるときの決まりも同じである（`workflow_name.rs`）。
 

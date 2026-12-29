@@ -4,7 +4,6 @@ use super::*;
 use crate::core_link::talk_ai::Mode;
 use text::proxy::transcript as words;
 
-const GET: &str = "/get/data/talk_ai_proxy_transcript";
 pub(crate) const CLEAR: &str = "/set/data/talk_ai_proxy_clear_transcript";
 
 #[derive(Default)]
@@ -70,7 +69,7 @@ impl Transcript {
             self.revision = None;
         }
         if !self.clear.is_pending() && self.revision != Some(current) {
-            self.read.request(link, GET);
+            self.read.request(link, CoreCommand::GetTalkAiProxyTranscript);
             self.revision = Some(current);
         }
         self.read.poll(link);
@@ -87,7 +86,7 @@ impl Transcript {
         let lines: Vec<_> = entries.iter().map(line).collect();
         if actions(ui, theme, &lines, silent, |button| page.tab_stop(button)) && !self.clear.is_pending() {
             self.read = Read::default();
-            self.clear.send(link, CLEAR, None);
+            self.clear.send_command(link, CoreCommand::ClearTalkAiProxyTranscript);
             return;
         }
         if silent > 0 {

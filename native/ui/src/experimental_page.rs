@@ -32,7 +32,9 @@ use segal_cpui::{
 };
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{AvatarParametersChange, ExperimentalFeaturesChange, FromRequest};
+use crate::core_link::CoreLink;
 use crate::setting_rows::{TextRow, Texts, Writes, land, page_pointer, said_under, text_row};
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -280,7 +282,12 @@ impl ExperimentalPage {
             return;
         }
         let Some(link) = link else { return };
-        if self.writes.send(link, id, &endpoint::set_data("avatar_parameters"), Some(&json!({ "names": one(part, json!(typed)) }))) {
+        let payload = json!({ "names": one(part, json!(typed)) });
+        if self.writes.send_command(
+            link,
+            id,
+            CoreCommand::SetAvatarParameters(Option::<AvatarParametersChange>::from_request(&payload)),
+        ) {
             self.texts.sent(id);
         }
     }
@@ -303,7 +310,14 @@ impl ExperimentalPage {
                     let row = feature_row_id(id);
                     if let Some(on) = self.switch(ui, theme, page, row, label, description, Some(lead), on, ready) {
                         if let Some(link) = link {
-                            self.writes.send(link, row, &endpoint::set_data("experimental_features"), Some(&one(id, json!(on))));
+                            let payload = one(id, json!(on));
+                            self.writes.send_command(
+                                link,
+                                row,
+                                CoreCommand::SetExperimentalFeatures(
+                                    Option::<ExperimentalFeaturesChange>::from_request(&payload),
+                                ),
+                            );
                         }
                         ui.request_repaint();
                     }
@@ -389,7 +403,12 @@ impl ExperimentalPage {
             let row = avatar_switch_row_id(part);
             if let Some(on) = self.switch(ui, theme, page, row, label, description, None, on, ready) {
                 if let Some(link) = link {
-                    self.writes.send(link, row, &endpoint::set_data("avatar_parameters"), Some(&one(part, json!(on))));
+                    let payload = one(part, json!(on));
+                    self.writes.send_command(
+                        link,
+                        row,
+                        CoreCommand::SetAvatarParameters(Option::<AvatarParametersChange>::from_request(&payload)),
+                    );
                 }
                 ui.request_repaint();
             }

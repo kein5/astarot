@@ -17,7 +17,7 @@
 use std::time::Duration;
 
 use cpui::accesskit::Role;
-use cpui::{Align, Color, Font, FontWeight, Key, Motion, Painter, Place, Rect, Side, Ui};
+use cpui::{Align, Color, Font, FontWeight, Key, MotionEffect, Painter, Place, Rect, Side, Ui};
 
 use crate::tokens::SegalTheme;
 
@@ -246,7 +246,6 @@ fn title_bar(
     let resting = if window_focused { p.secondary_text } else { p.field_border };
     let scale = theme.ui_scaling_percent as f32 / 100.0;
     let title_size = (theme.typography.description.max(12.0 * scale)).round().clamp(11.0, 16.0);
-    let fade = Motion::new(theme.motion.effective_fast());
 
     let height = metrics.bar_height + config.workspace_top_padding;
     let mut buttons = [ButtonResult::default(); 3];
@@ -280,7 +279,7 @@ fn title_bar(
             for button in TitleBarButton::ALL {
                 let i = button.index();
                 let target = if state.hovered[i] { 1.0 } else { 0.0 };
-                let hover = ui.animate_with(("segal-title-bar", i), target, fade);
+                let hover = ui.animate(("segal-title-bar", i), target);
                 buttons[i] = window_button(
                     ui,
                     theme,
@@ -417,16 +416,19 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
                     Some(pointer) => (pointer.hovered == Some(button), pointer.pressed == Some(button)),
                     None => (r.hovered(), r.pressed()),
                 };
-                // A press answers at once; hover eases in.
+                // A press answers at once; hover eases in when feedback motion is enabled,
+                // and snaps on the first frame when reduced motion or Feedback is off.
+                let feedback_motion = painter.theme().motion_enabled(MotionEffect::Feedback);
+                let effective_hover = if feedback_motion { hover } else { f32::from(hovered) };
                 let (fill, strength) = match (pressed, close) {
                     (true, true) => (p.danger_active, 1.0),
                     (true, false) => (p.surface_elevated, 1.0),
-                    (false, true) => (p.danger, hover),
-                    (false, false) => (p.secondary_hover, hover),
+                    (false, true) => (p.danger, effective_hover),
+                    (false, false) => (p.secondary_hover, effective_hover),
                 };
                 // The pointer is on it this frame and the fill starts next frame: no flash of
                 // bright ink on the bar's own color in between.
-                let strength = if hovered && !pressed { strength.max(0.001) } else { strength };
+                let strength = if hovered && !pressed && feedback_motion { strength.max(0.001) } else { strength };
                 // Only the paint is round. Keep the canvas flush with the window edges for
                 // pointer input, the native snap menu, keyboard focus and accessibility.
                 let disc = Rect::new((w - diameter) * 0.5, (h - diameter) * 0.5, diameter, diameter);
@@ -495,7 +497,10 @@ fn show_tooltip(
         let rested = state.hover_since.is_some_and(|(_, since)| now >= since + TOOLTIP_DELAY);
         let warm = state.shown_at.is_some_and(|shown| now < shown + TOOLTIP_WARM);
         if !rested && !warm {
-            ui.request_repaint();
+            if let Some((_, since)) = state.hover_since {
+                let left = (since + TOOLTIP_DELAY).saturating_sub(now);
+                ui.request_repaint_after(left);
+            }
             return;
         }
     }
@@ -1130,5 +1135,33 @@ mod tests {
         stage.frames(3);
         assert_eq!(stage.pixel(859, 0), rgb(p.rail), "the disc leaves the corner unpainted");
         assert_eq!(stage.pixel(828, 17), rgb(p.danger), "the corner still targets Close");
+    }
+
+    #[test]
+    fn tooltip_delay_uses_timer_wake_instead_of_per_frame_repaint() {
+        let mut stage = Stage::new(860.0, 640.0);
+        stage.ctx.input.pointer = Some(middle(TitleBarButton::Close));
+        // First frame observes hover and schedules the 1-frame state sync.
+        stage.ms += 16;
+        stage.ctx.input.time = Some(stage.start + Duration::from_millis(stage.ms));
+        let _ = stage.ctx.frame(&mut stage.target, &mut stage.app);
+        // Second frame is still inside TOOLTIP_DELAY (100 ms): must sleep via `wake`, not spin `repaint`.
+        stage.ms += 16;
+        let now = stage.start + Duration::from_millis(stage.ms);
+        stage.ctx.input.time = Some(now);
+        let out = stage.ctx.frame(&mut stage.target, &mut stage.app);
+        assert!(!out.repaint, "waiting for tooltip delay must not spin every frame");
+        let delay = out.wake.map(|at| at.saturating_duration_since(now));
+        assert_eq!(delay, Some(TOOLTIP_DELAY - Duration::from_millis(16)));
+        assert_eq!(stage.app.state.tooltip(), None);
+    }
+
+    #[test]
+    fn reduced_motion_button_hover_highlights_on_first_frame() {
+        let mut stage = Stage::new(860.0, 640.0);
+        let p = stage.app.theme.palette;
+        stage.ctx.input.pointer = Some(middle(TitleBarButton::Close));
+        stage.frames(1);
+        assert_eq!(stage.pixel(828, 17), rgb(p.danger), "hover snaps immediately without a 1-frame unlit flash");
     }
 }

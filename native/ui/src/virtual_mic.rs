@@ -20,15 +20,17 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::VirtualMicTestRequest;
 use astarot_i18n::keys::{model_downloads, virtual_mic as text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::accesskit::Role;
 use cpui::{FontWeight, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, progress, status_readout};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, Push, RequestSlot};
 
 /// The line the core sends for each block of sound while a test runs.
 const LEVEL_LINE: &str = "/run/virtual_mic_level";
@@ -277,7 +279,7 @@ impl VirtualMic {
         };
         if due && !self.status_read.is_pending() {
             self.asked = Some(now);
-            self.status_read.send(link, &endpoint::get_data("virtual_mic_status"), None);
+            self.status_read.send_command(link, CoreCommand::GetVirtualMicStatus);
         }
         if self.is_checking() {
             // The test's answer and its level lines wake the screen; a frame now and then
@@ -339,7 +341,10 @@ impl VirtualMic {
         // the test's answer is about this one.
         self.chosen = Some(playback.clone());
         self.checked = Some(playback.clone());
-        self.check_request.send(link, &endpoint::run("virtual_mic_test"), Some(&json!({ "playback": playback })));
+        self.check_request.send_command(
+            link,
+            CoreCommand::RunVirtualMicTest(VirtualMicTestRequest { playback: Some(playback) }),
+        );
         true
     }
 
@@ -408,28 +413,54 @@ impl VirtualMic {
         let check = self.shown_check();
         let live_level = self.live_level();
         let link_failed = self.link_failed;
-        let title = tr!(text::TITLE).to_string();
+        let title = if cable.is_none() { text::install::GUIDE_TITLE } else { text::TITLE }.to_string();
         dialog(ui, theme, GUIDE_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(tr!(text::PURPOSE));
+                ui.text(tr!(text::PURPOSE)).w_fill().text_size(small);
                 ui.text(tr!(text::NOT_NEEDED)).text_size(small);
                 let Some(cable) = &cable else {
-                    // No cable yet: how to get one, and that the guide keeps looking.
-                    ui.heading(tr!(text::install::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-                    ui.text(tr!(text::install::DOWNLOAD)).text_size(small);
-                    ui.text(tr!(text::install::SETUP)).text_size(small);
-                    ui.text(tr!(text::install::RESTART)).text_size(small);
-                    ui.text(tr!(text::install::THIRD_PARTY)).text_size(small).text_color(quiet);
-                    let looking = if status.list_failed { text::install::LIST_ERROR } else { text::install::SEARCHING };
-                    status_readout(ui, theme, ReadoutTone::Info, &looking.to_string());
+                    use cpui::IconName;
+                    use text::install as guide;
+                    let p = theme.palette;
+                    let gap = theme.spacing.small;
+                    let looking = if status.list_failed { guide::LIST_ERROR } else { guide::SEARCHING };
+                    let ink = if status.list_failed { p.state_warning } else { p.primary };
+                    ui.row().w_fill().items_center().gap(gap).p(gap).rounded(theme.radii.control)
+                        .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.45)).children(|ui| {
+                            ui.icon(if status.list_failed { IconName::Warning } else { IconName::Locate }).size(small).text_color(ink);
+                            ui.text(looking.to_string()).w_fill().text_size(small).text_color(ink).aria_role(Role::Status);
+                        });
+                    let wide = ui.available_width() >= 438. * theme.ui_scaling_percent as f32 / 100.;
+                    let steps = if wide { ui.row().items_stretch() } else { ui.column() };
+                    steps.w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        for (icon, color, title, literal, detail) in [
+                            (IconName::ArrowDown, p.primary, guide::ZIP_TITLE, "", guide::ZIP_DETAIL),
+                            (IconName::ShieldCheck, p.state_warning, guide::ADMIN_TITLE, "VBCABLE_Setup_x64.exe", guide::ADMIN_DETAIL),
+                            (IconName::Refresh, p.success, guide::DRIVER_TITLE, "Install Driver", guide::DRIVER_DETAIL),
+                        ] {
+                            if !literal.is_empty() && wide {
+                                ui.column().justify_center().children(|ui| { ui.icon(IconName::ChevronRight).size(small).text_color(quiet); });
+                            }
+                            ui.column().w_fill().items_center().p(theme.spacing.xsmall).gap(theme.spacing.xsmall)
+                                .bg(p.surface).rounded(theme.radii.control).border(1., p.border).children(|ui| {
+                                    ui.icon(icon).size(theme.typography.title).text_color(color);
+                                    ui.text(title.to_string()).w_fill().text_align(cpui::Align::Center).text_size(small).font_weight(FontWeight::SEMIBOLD);
+                                    if !literal.is_empty() {
+                                        ui.text(literal).mono().w_fill().text_align(cpui::Align::Center).text_size(small * 0.9).selectable();
+                                    }
+                                    ui.text(detail.to_string()).w_fill().text_size(small).text_align(cpui::Align::Center);
+                                });
+                        }
+                    });
+                    ui.text(format!("{} {}", guide::THIRD_PARTY, guide::EARLY)).w_fill().text_size(small).text_color(quiet);
                     if link_failed {
                         status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_downloads::LINK_ERROR).to_string());
                         // i18n-exempt: a URL to copy
                         ui.text(VB_CABLE_URL).mono().text_size(small).selectable();
                     }
-                    ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
+                    ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
                         close = ui.button(tr!(text::CLOSE)).outline().clicked();
-                        let page = ui.button(tr!(text::install::OPEN_PAGE)).primary().response();
+                        let page = ui.button(tr!(text::install::OPEN_PAGE)).icon(IconName::ExternalLink).primary().response();
                         focus_when_shown(ui, &page);
                         open_page = page.clicked();
                     });
@@ -437,35 +468,43 @@ impl VirtualMic {
                 };
                 let (playback, recording) = (&cable.playback_label, &cable.recording_label);
 
-                ui.heading(tr!(text::found::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+                let p = theme.palette;
+                let gap = theme.spacing.small;
+                let on_cable = status.output_is(cable);
+                let adjust = !on_cable && self.offers_output_setting;
                 if status.cables.len() > 1 {
                     let options: Vec<(String, String)> =
                         status.cables.iter().map(|cable| (cable.playback.clone(), cable.playback_label.clone())).collect();
                     ui.select(&mut chosen, &options).w_fill().disabled(running).aria_label(tr!(text::found::CHOOSE));
                 }
-                let ends = [(text::found::PLAYBACK, playback), (text::found::RECORDING, recording)];
-                for (name, value) in ends {
-                    let line = [name.to_string(), value.clone()].join(": ");
-                    ui.text(line).text_size(small);
-                }
-                let on_cable = status.output_is(cable);
-                let output = if on_cable {
-                    tr!(text::found::OUTPUT_SET, playback = playback).to_string()
-                } else {
-                    tr!(text::found::OUTPUT_UNSET, playback = playback).to_string()
-                };
-                ui.text(output).text_size(small);
-                if !on_cable && self.offers_output_setting {
-                    open_tts = ui.button(tr!(text::found::OPEN_TTS)).small().outline().disabled(running).clicked();
-                }
+                signal_path(ui, theme, playback, recording, on_cable);
+                ui.column().w_fill().p(gap).gap(theme.spacing.xsmall).rounded(theme.radii.control)
+                    .bg(segal_cpui::tint_over(p.primary.alpha(0.08), p.surface)).border(1., p.primary.alpha(0.4)).children(|ui| {
+                    step(ui, theme, 1, text::found::ROUTE_SETUP);
+                    let output = if on_cable {
+                        tr!(text::found::OUTPUT_SET, playback = playback).to_string()
+                    } else {
+                        tr!(text::found::OUTPUT_UNSET, playback = playback).to_string()
+                    };
+                    ui.text(output).w_fill().text_size(small);
+                    if adjust {
+                        let open = ui.button(tr!(text::found::OPEN_TTS)).small().primary().disabled(running).response();
+                        focus_when_shown(ui, &open);
+                        open_tts = open.clicked();
+                    }
+                });
 
-                ui.heading(tr!(text::test::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-                ui.text(tr!(text::test::WHAT, playback = playback, recording = recording)).text_size(small);
-                ui.text(tr!(text::test::HEARD_BY_OTHERS)).text_size(small).text_color(quiet);
+                step(ui, theme, 2, text::test::HEADING);
+                ui.row().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    ui.icon(cpui::IconName::Warning).size(small).text_color(p.state_warning);
+                    ui.text(tr!(text::test::HEARD_BY_OTHERS)).w_fill().text_size(small).text_color(p.state_warning);
+                });
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                     let words = if running { text::test::RUNNING } else { text::test::START };
-                    let play = ui.button(words.to_string()).primary().disabled(running).response();
-                    focus_when_shown(ui, &play);
+                    let play = ui.button(words.to_string()).icon(cpui::IconName::Play).small()
+                        .when(on_cable, |b| b.primary()).when(!on_cable, |b| b.outline())
+                        .tooltip(tr!(text::test::WHAT, playback = playback, recording = recording).to_string()).disabled(running).response();
+                    if !adjust { focus_when_shown(ui, &play); }
                     start = play.clicked();
                     let meter = tr!(text::test::METER, recording = recording).to_string();
                     match &check {
@@ -479,10 +518,13 @@ impl VirtualMic {
                         Check::Done(result) => level_meter(ui, theme, &meter, result.level()),
                         _ => level_meter(ui, theme, &meter, 0.0),
                     }
+                    if matches!(check, Check::Idle) {
+                        ui.text(text::found::ROUTE_IDLE.to_string()).text_size(small).text_color(quiet);
+                    }
                 });
                 check_outcome(ui, theme, &check, playback, recording);
 
-                ui.heading(tr!(text::vrchat::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+                step(ui, theme, 3, text::vrchat::HEADING);
                 ui.text(tr!(text::vrchat::SELECT, recording = recording)).text_size(small);
                 ui.text(tr!(text::vrchat::CONFIRM)).text_size(small);
                 ui.row().w_fill().justify_end().children(|ui| {
@@ -530,6 +572,55 @@ impl VirtualMic {
     }
 }
 
+fn step(ui: &mut Ui<'_>, theme: &SegalTheme, number: u8, label: Key) {
+    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+        ui.row().px(5).rounded(theme.typography.body).border(1., theme.palette.border).children(|ui| {
+            ui.text(number.to_string()).text_size(theme.typography.description);
+        });
+        ui.heading(label.to_string()).w_fill().text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
+    });
+}
+
+fn signal_path(ui: &mut Ui<'_>, theme: &SegalTheme, playback: &str, recording: &str, matched: bool) {
+    use text::found as route;
+    let p = theme.palette;
+    let small = theme.typography.description;
+    let wide = ui.available_width() >= 430. * theme.ui_scaling_percent as f32 / 100.;
+    ui.column().w_fill().p(theme.spacing.small).gap(4).rounded(theme.radii.control).bg(p.canvas).children(|ui| {
+        ui.flow().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
+            if !matched { ui.text(route::ROUTE_MISMATCH.to_string()).text_color(p.state_warning).text_size(small); }
+            ui.text(route::ROUTE_CABLE.to_string()).text_color(p.success).text_size(small);
+        });
+        let path = if wide { ui.row().items_center() } else { ui.column().items_center() };
+        path.w_fill().gap(3).children(|ui| {
+            for (index, (name, value)) in [
+                ("ASTAROT".to_string(), route::ROUTE_OUT.to_string()),
+                (route::PLAYBACK.to_string(), playback.to_owned()),
+                (route::RECORDING.to_string(), recording.to_owned()),
+                ("VRChat".to_string(), route::ROUTE_IN.to_string()),
+            ].into_iter().enumerate() {
+                if index == 1 && !matched {
+                    ui.canvas(32., 16.).paint(|draw| {
+                        for x in [0., 5., 24., 29.] {
+                            draw.line((x,8.),(x+3.,8.),1.5,p.state_warning);
+                        }
+                        draw.line((12.,4.),(20.,12.),1.5,p.state_warning);
+                        draw.line((12.,12.),(20.,4.),1.5,p.state_warning);
+                    });
+                } else if index > 0 {
+                    ui.icon(if wide { cpui::IconName::ChevronRight } else { cpui::IconName::ArrowDown }).size(small).text_color(p.secondary_text);
+                }
+                let cable = index == 1 || index == 2;
+                ui.column().w_fill().p(4).rounded(theme.radii.small).bg(p.surface)
+                    .border(1., if cable { p.success.alpha(0.45) } else { p.border }).children(|ui| {
+                        ui.text(&name).w_fill().text_align(cpui::Align::Center).text_color(p.secondary_text).text_size(small);
+                        ui.text(&value).w_fill().text_align(cpui::Align::Center).text_size(small).font_weight(FontWeight::SEMIBOLD);
+                    });
+            }
+        });
+    });
+}
+
 /// What the test found, in words: that it reached the recording end, that it did not and what
 /// to check, that it was stopped, or why it could not run.
 fn check_outcome(ui: &mut Ui<'_>, theme: &SegalTheme, check: &Check, playback: &str, recording: &str) {
@@ -571,10 +662,10 @@ fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, level: f32) {
         .aria_range(f64::from((level * 100.0).round()), 0.0, 100.0)
         .paint(|painter| {
             let (width, _) = painter.size();
-            painter.rounded(Rect::new(0.0, 0.0, width, HEIGHT), HEIGHT / 2.0, track);
-            let lit = (width * level).round();
-            if lit > 0.0 {
-                painter.rounded(Rect::new(0.0, 0.0, lit, HEIGHT), HEIGHT / 2.0, fill);
+            let pitch = width / 18.;
+            for i in 0..18 {
+                let color = if (i as f32) < level * 18. { fill } else { track };
+                painter.rounded(Rect::new(i as f32 * pitch, 0., (pitch * 0.8).max(0.), HEIGHT), 2., color);
             }
         });
 }
@@ -582,6 +673,7 @@ fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, level: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn cable(playback: &str) -> Value {
         json!({ "playback": playback, "recording": "CABLE Output", "playback_label": playback, "recording_label": "CABLE Output" })

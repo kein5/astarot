@@ -648,6 +648,11 @@ impl SearchPanel {
                                 .aria_label(tr!(ng::SEARCH_LIST));
                             if inline { field.small() } else { field }.response()
                         });
+                        if !self.query.is_empty() && ui.button(tr!(ng::CLEAR_SEARCH)).small().ghost().response().clicked() {
+                            self.query.clear();
+                            self.highlight = 0;
+                            ui.focus(&field);
+                        }
                         if inline && !condensed { count(ui); }
                         if inline {
                             let button = close(ui);
@@ -745,7 +750,17 @@ impl SearchPanel {
                                         format!("{} → {}", meta.title, meta.destination)
                                     };
                                     let number_str = format!("{:02}", meta.number);
+                                    let state_word = match meta.card_state {
+                                        NodeCardState::Failed => ng::stage2::STATUS_PREFIX_FAILED.to_string(),
+                                        NodeCardState::ConsentRequired => ng::REVIEW_NEEDED.to_string(),
+                                        _ if meta.attention.is_some() => meta.face().1,
+                                        _ if !meta.enabled => state_word,
+                                        _ => String::new(),
+                                    };
                                     let aria = format!("{number_str}  {full_title} ({state_word})");
+                                    let detail = is_selected || is_highlighted;
+                                    let selected = if is_selected { ng::SEARCH_SELECTED.to_string() } else { String::new() };
+                                    let detail_h = if detail { theme.typography.description + 8. } else { 0. };
                                     let display_title = if separate { format!("{} → {short}", meta.title) } else { meta.title.clone() };
                                     let palette = theme.palette;
                                     let body_sz = theme.typography.body;
@@ -754,7 +769,7 @@ impl SearchPanel {
 
                                     let resp = ui.key(("ng-search-row", meta.id.as_str()), |ui| {
                                         let r = ui
-                                            .canvas(Sizing::FILL, row_height)
+                                            .canvas(Sizing::FILL, row_height + detail_h)
                                             .keys(&ROW_KEYS)
                                             .aria_role(Role::Button)
                                             .aria_label(&aria)
@@ -781,11 +796,23 @@ impl SearchPanel {
                                                 });
                                                 let state_font = Font::ui(desc_sz);
 
+                                                if detail {
+                                                    segal_cpui::item_list::list_detail(p, state_font, &full_title, row_height - 2., palette.secondary_text);
+                                                }
+                                                let h = row_height;
+                                                let selected_w = p.measure(state_font, &selected);
+                                                if is_selected {
+                                                    p.text(state_font, (w - selected_w - 8., (h - desc_sz) * 0.5), &selected, palette.secondary_text);
+                                                }
+                                                let state_word = fit_single_line(p, state_font, &state_word, (w * 0.32).max(20.));
                                                 let state_w = p.measure(state_font, &state_word).ceil();
                                                 let pill_w = state_w + 14.0;
                                                 let pill_h = 20.0 * scale.max(1.);
-                                                let pill_x = (w - 10.0 - pill_w).max(80.0);
+                                                let pill_x = (w - selected_w - 10.0 - pill_w).max(80.0);
                                                 let pill_y = (h - pill_h) * 0.5;
+                                                if !state_word.is_empty() {
+                                                    p.rounded(cpui::Rect::new(pill_x, pill_y, pill_w, pill_h), pill_h / 2., palette.secondary_hover);
+                                                }
                                                 let pill_fg = if enabled {
                                                     palette.text
                                                 } else {
@@ -826,11 +853,7 @@ impl SearchPanel {
                                             });
                                         r
                                     });
-                                    if is_highlighted || is_selected || resp.focused() {
-                                        ui.text(&full_title).w_fill().text_size(desc_sz).text_color(palette.secondary_text);
-                                    } else {
-                                        ui.tooltip(&resp, &aria);
-                                    }
+                                    ui.tooltip(&resp, &aria);
                                     if resp.focused() {
                                         focused_row = Some(resp);
                                     }
@@ -876,6 +899,15 @@ impl SearchPanel {
 
                 // Resolve Enter after edits, navigation and explicit row/Close actions.
                 let pending = self.pending_jump.take();
+                if rect.h >= 250. * scale {
+                    ui.column().w_fill().h(1.).bg(theme.palette.border).children(|_| {});
+                    ui.row().w_fill().gap(theme.spacing.xsmall).items_center().flex_wrap().children(|ui| {
+                        for (key, label) in [("↑↓", ng::SEARCH_MOVE), ("Enter", ng::OPEN_ACTION), ("Esc", ng::INSPECTOR_CLOSE)] {
+                            ui.kbd(key);
+                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        }
+                    });
+                }
                 if action.is_none() && ui.input().preedit.is_empty()
                     && let Some(target) = matches.get(self.highlight)
                 {

@@ -26,6 +26,11 @@
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{
+    FromRequest, ImportSavedPhraseAudioRequest, PlaySavedPhraseAudioRequest, SavedPhraseSlotRequest,
+    SavedPhrasesChange, SendMessageBoxRequest,
+};
 use astarot_i18n::keys::config_page::{hotkeys as hotkeys_text, saved_phrases as text};
 use astarot_i18n::keys::cpui::settings::{hotkeys, placeholders as placeholder_text, saved_phrases as own_text};
 use astarot_i18n::keys::path_picker;
@@ -35,7 +40,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::hotkeys_page::HotkeysPage;
 use crate::message_box::CHATBOX_MAX_LENGTH;
 use crate::notices::{Notice, NoticeTone};
@@ -301,7 +306,10 @@ impl SavedPhrasesPage {
             match dialogs.take_outcome(&picker(slot)) {
                 Some(DialogOutcome::Picked(paths)) => {
                     if let Some(path) = paths.first() {
-                        self.change_audio(link, slot, "import_saved_phrases_audio", json!({ "slot": slot, "path": path.to_string_lossy() }));
+                        let req = Option::<ImportSavedPhraseAudioRequest>::from_request(
+                            &json!({ "slot": slot, "path": path.to_string_lossy() }),
+                        );
+                        self.change_audio(link, slot, CoreCommand::ImportSavedPhrasesAudio(req));
                     }
                 }
                 Some(DialogOutcome::Unavailable) => self.picker_missing = true,
@@ -338,7 +346,7 @@ impl SavedPhrasesPage {
         let due = self.status_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= RECORDING_EVERY);
         if due && !self.status_read.is_pending() {
             self.status_asked = Some(now);
-            self.status_read.send(link, &endpoint::get_data("saved_phrases_recording"), None);
+            self.status_read.send_command(link, CoreCommand::GetSavedPhrasesRecording);
         }
         Some(RECORDING_EVERY)
     }
@@ -441,7 +449,8 @@ impl SavedPhrasesPage {
         let Some(link) = link else { return };
         let mut change = serde_json::Map::new();
         change.insert(id.to_owned(), json!({ "text": typed }));
-        if self.writes.send(link, id, &endpoint::set_data("saved_phrases"), Some(&Value::Object(change))) {
+        let parsed = Option::<SavedPhrasesChange>::from_request(&Value::Object(change));
+        if self.writes.send_command(link, id, CoreCommand::SetSavedPhrases(parsed)) {
             self.texts.sent(id);
         }
     }
@@ -451,16 +460,19 @@ impl SavedPhrasesPage {
         self.audio_problem = None;
         self.recording.slot = Some(slot);
         self.recording.stage = None;
-        self.record.send(link, &endpoint::run("record_saved_phrases_audio"), Some(&json!({ "slot": slot })));
+        self.record.send_command(
+            link,
+            CoreCommand::RecordSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot })),
+        );
     }
 
-    fn change_audio(&mut self, link: &CoreLink, slot: &'static str, name: &str, data: Value) {
+    fn change_audio(&mut self, link: &CoreLink, slot: &'static str, command: CoreCommand) {
         if self.audio_change.is_some() || !link.is_ready() {
             return;
         }
         self.audio_problem = None;
         let mut change = RequestSlot::new();
-        change.send(link, &endpoint::run(name), Some(&data));
+        change.send_command(link, command);
         self.audio_change = Some((slot, change));
     }
 
@@ -631,7 +643,7 @@ impl SavedPhrasesPage {
                                 // Not started yet: it is only taken back.
                                 self.record_after_save = None;
                             } else if let Some(link) = link {
-                                link.send(&endpoint::run("stop_saved_phrases_recording"), None);
+                                link.send_command(CoreCommand::StopSavedPhrasesRecording);
                             }
                         }
                     } else {
@@ -681,7 +693,11 @@ impl SavedPhrasesPage {
                             && !locked
                             && let Some(link) = link
                         {
-                            self.change_audio(link, id, "remove_saved_phrases_audio", json!({ "slot": id }));
+                            self.change_audio(
+                                link,
+                                id,
+                                CoreCommand::RemoveSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot: id })),
+                            );
                             // The button goes away with the audio.
                             page.hand_over(ui, &choose);
                         }
@@ -724,16 +740,24 @@ impl PhraseSender {
             }
             self.count += 1;
             let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            let mut request = json!({ "id": format!("cpui-phrase-{}-{}", since_epoch.as_millis(), self.count), "message": slot.text });
-            if slot.audio.is_some() {
-                request["saved_phrase"] = json!(slot_id);
-            }
-            link.send(&endpoint::run("send_message_box"), Some(&request));
+            let id = format!("cpui-phrase-{}-{}", since_epoch.as_millis(), self.count);
+            link.send_command(CoreCommand::SendMessageBox(SendMessageBoxRequest::Text {
+                id: json!(id),
+                message: slot.text,
+                voice_generation: None,
+                saved_phrase: slot.audio.is_some().then_some(slot_id),
+            }));
             return true;
         }
         if slot.audio.is_some() {
             let mut play = RequestSlot::new();
-            play.send(link, &endpoint::run("play_saved_phrases_audio"), Some(&json!({ "slot": slot_id })));
+            play.send_command(
+                link,
+                CoreCommand::PlaySavedPhrasesAudio(Some(PlaySavedPhraseAudioRequest {
+                    slot: slot_id,
+                    voice_generation: None,
+                })),
+            );
             self.plays.push((slot_id, play));
             return true;
         }

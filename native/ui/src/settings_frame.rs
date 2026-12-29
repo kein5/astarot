@@ -501,9 +501,10 @@ impl SettingsFrame {
 
         // Neither the window nor the host's scroll area holds the pane to its width: a row that
         // was measured in a wider window would keep it that wide.
-        let pane = ui.column().w(cx.width);
-        let pane = if cx.in_scroll { pane } else { pane.h_fill() };
-        let (_, pane) = pane.bg(theme.palette.canvas).rounded(theme.radii.group).children_with_response(|ui| {
+        let (_, pane) = ui.with_theme(theme.to_settings_cpui_theme(), |ui| {
+            let pane = ui.column().w(cx.width);
+            let pane = if cx.in_scroll { pane } else { pane.h_fill() };
+            pane.bg(theme.palette.canvas).rounded(theme.radii.group).children_with_response(|ui| {
             // The search and the page each have one parent in both layouts: a control's id comes from
             // its parent, and its focus from its id.
             let body = if narrow { ui.column() } else { ui.row().items_start() };
@@ -528,7 +529,7 @@ impl SettingsFrame {
                         let column = if narrow {
                             ui.column().w(field_width)
                         } else {
-                            ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).pb(gap).gap(theme.spacing.medium)
+                            ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).gap(theme.spacing.medium)
                         };
                         column.children(|ui| {
                             if !narrow {
@@ -549,11 +550,14 @@ impl SettingsFrame {
                     layout.menu = open_menu;
                 }
             });
+        })
         });
         layout.pane = pane.rect();
         // The results are declared last, so they lie over the menu and the page.
         match results {
-            Some(results) => self.search_results(ui, cx, layout.search, &results),
+            Some(results) => ui.with_theme(theme.to_settings_cpui_theme(), |ui| {
+                self.search_results(ui, cx, layout.search, &results);
+            }),
             None => {
                 self.results_rect = Rect::default();
                 self.results_hovered = None;
@@ -824,7 +828,12 @@ impl SettingsFrame {
         let column = ui.column().w_fill();
         let column = if cx.in_scroll { column } else { column.h_fill() };
         let (focused, response) = column.children_with_response(|ui| {
-            let items = if cx.in_scroll { ui.column().w_fill() } else { ui.scroll().fill().pb(gap) };
+            // Top hairline mirrors the bottom hairline so scrolled items clip cleanly below a
+            // defined edge instead of colliding raw with the search field.
+            if !cx.in_scroll {
+                separator(ui, theme);
+            }
+            let items = if cx.in_scroll { ui.column().w_fill() } else { ui.scroll().fill().pt(gap).pb(gap) };
             let focused = items.px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
             // The line says that the rows above it scroll on.
             separator(ui, theme);
@@ -1142,7 +1151,7 @@ impl SettingsFrame {
         let mut on_name = if self.moved && self.on_name == OnName::Yes { OnName::Coming } else { self.on_name };
         // The page's name stays in place over what scrolls, with the host's controls at its end.
         let mut head = |ui: &mut Ui<'_>| {
-            let height = ui.theme().control_height_sm;
+            let height = ui.theme().control_height.max((theme.typography.title * 1.4).ceil());
             let row = ui.row().w_fill().min_h(height).gap(theme.spacing.small).items_center();
             // Without room for both, the controls go under the name rather than out of the window.
             // The controls keep their size at a UI scaling under 100%.

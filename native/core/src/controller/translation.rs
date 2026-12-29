@@ -835,6 +835,32 @@ impl Core {
     }
 
     /// `setDeeplAuthKey`.
+    pub(crate) fn set_translation_credential_command(
+        &self,
+        provider: crate::dispatch::CredentialProvider,
+        raw: &str,
+    ) -> Reply {
+        use crate::dispatch::CredentialProvider;
+        match provider {
+            CredentialProvider::DeepL => self.set_deepl_key(Text(raw.to_owned())),
+            CredentialProvider::GoogleCloud => self.set_google_cloud_key(Trimmed(raw.trim().to_owned())),
+            CredentialProvider::Papago => self.set_papago_key(Trimmed(raw.trim().to_owned())),
+            CredentialProvider::OpenAiCompatible => self.set_compatible_key(Trimmed(raw.trim().to_owned())),
+            CredentialProvider::Plamo
+            | CredentialProvider::Gemini
+            | CredentialProvider::OpenAi
+            | CredentialProvider::Groq
+            | CredentialProvider::OpenRouter => {
+                let spec = KEY_PROVIDERS
+                    .iter()
+                    .find(|spec| spec.name == provider.as_str())
+                    .expect("registry key provider");
+                self.set_registry_key(spec, Text(raw.to_owned()))
+            }
+            _ => Reply::status(404, "Not found"),
+        }
+    }
+
     fn set_deepl_key(&self, Text(key): Text) -> Reply {
         let engine = "DeepL_API";
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
@@ -879,7 +905,7 @@ impl Core {
 
     /// Papago's Client ID (core only). Like the URL of the OpenAI-compatible endpoint, it
     /// changes only while no secret is saved: the secret is checked with the ID.
-    fn set_papago_client_id(&self, id: Option<PapagoClientIdInput>) -> Reply {
+    pub(crate) fn set_papago_client_id(&self, id: Option<PapagoClientIdInput>) -> Reply {
         let current = || self.config().read_json(keys::PAPAGO_CLIENT_ID);
         let Some(PapagoClientIdInput(id)) = id else {
             return error(UiErrorCode::AuthPapagoInvalid, current());
@@ -1480,6 +1506,47 @@ impl Core {
 
     /// `setCtranslate2WeightType`: a weight under a non-commercial licence needs the user's
     /// confirmation, unless it is already the selected one.
+    pub(crate) fn local_server_connected(&self, server: crate::dispatch::LocalServer) -> bool {
+        match server {
+            crate::dispatch::LocalServer::LmStudio => self.translation.lmstudio_connected.load(Ordering::SeqCst),
+            crate::dispatch::LocalServer::Ollama => self.translation.ollama_connected.load(Ordering::SeqCst),
+        }
+    }
+
+    pub(crate) fn check_provider_connection(&self, target: crate::dispatch::ProviderConnectionTarget) -> Reply {
+        match target {
+            crate::dispatch::ProviderConnectionTarget::LmStudio => self.check_local_server(Provider::LmStudio),
+            crate::dispatch::ProviderConnectionTarget::Ollama => self.check_local_server(Provider::Ollama),
+            crate::dispatch::ProviderConnectionTarget::OpenAiCompatible => self.check_compatible_server(),
+        }
+    }
+
+    pub(crate) fn set_local_server_url(&self, server: crate::dispatch::LocalServer, url: Option<ApiUrlInput>) -> Reply {
+        match server {
+            crate::dispatch::LocalServer::LmStudio => self.set_server_url(Provider::LmStudio, url),
+            crate::dispatch::LocalServer::Ollama => self.set_server_url(Provider::Ollama, url),
+        }
+    }
+
+    pub(crate) fn set_translation_provider_model(
+        &self,
+        target: crate::dispatch::ProviderModelTarget,
+        model: Text,
+    ) -> Reply {
+        let provider = match target {
+            crate::dispatch::ProviderModelTarget::Plamo => Provider::Plamo,
+            crate::dispatch::ProviderModelTarget::Gemini => Provider::Gemini,
+            crate::dispatch::ProviderModelTarget::OpenAi => Provider::OpenAi,
+            crate::dispatch::ProviderModelTarget::Groq => Provider::Groq,
+            crate::dispatch::ProviderModelTarget::OpenRouter => Provider::OpenRouter,
+            crate::dispatch::ProviderModelTarget::LmStudio => Provider::LmStudio,
+            crate::dispatch::ProviderModelTarget::Ollama => Provider::Ollama,
+            crate::dispatch::ProviderModelTarget::OpenAiCompatible => Provider::OpenAiCompatible,
+            _ => return Reply::status(404, "Invalid endpoint"),
+        };
+        self.set_model(provider, model)
+    }
+
     pub(super) fn set_weight_type(&self, WeightChoice { weight, accepted }: WeightChoice) -> Reply {
         let config = self.config();
         let selected = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);

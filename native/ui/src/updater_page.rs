@@ -38,9 +38,11 @@ use astarot_i18n::{Key, tr};
 use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService, UrlOpener};
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, progress, setting_group, status_readout};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::Text;
+use crate::core_link::CoreLink;
 use crate::setting_rows::{ChoiceRow, LeadSwitchRow, Writes, choice_row, switch_row_with_lead};
 use crate::settings_frame::{PageUi, sections};
 
@@ -429,7 +431,7 @@ impl UpdaterPage {
             && asked_on == channel
         {
             self.answered_on = Some(asked_on);
-            if let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE)) {
+            if let Some(said) = link.and_then(|link| link.latest_event(crate::core_link::LatestPush::SoftwareUpdateInfo)) {
                 self.info_seq = said.seq;
             }
         }
@@ -578,7 +580,7 @@ impl UpdaterPage {
         if self.is_busy() || self.restart_waits {
             return;
         }
-        let Some(said) = link.latest_push(UPDATE_INFO_LINE).filter(|said| said.seq > self.info_seq) else { return };
+        let Some(said) = link.latest_event(crate::core_link::LatestPush::SoftwareUpdateInfo).filter(|said| said.seq > self.info_seq) else { return };
         self.info_seq = said.seq;
         if said.status != 200 || said.result.get("is_update_available").and_then(Value::as_bool) != Some(true) {
             return;
@@ -659,7 +661,11 @@ impl UpdaterPage {
                     let beta = semver_is_beta(version);
                     // i18n-exempt: the app's name with its version
                     let running = if beta { format!("ASTAROT {version} {}", app_update::BETA_CHANNEL) } else { format!("ASTAROT {version}") };
-                    ui.text(running).text_size(theme.typography.subheading);
+                    let heading = match &offered {
+                        Some(update) if status == UpdateStatus::Available => format!("{running} → {}", update.version),
+                        _ => running,
+                    };
+                    ui.text(heading).w_fill().text_size(theme.typography.subheading);
 
                     // What is known of a newer version.
                     let version_of = |offered: &Option<Offered>| offered.as_ref().map(|offered| offered.version.clone()).unwrap_or_default();
@@ -680,6 +686,12 @@ impl UpdaterPage {
                                 Some(percent) => tr!(app_update::status::DOWNLOADING_PERCENT, percent = percent).to_string(),
                                 None => tr!(app_update::status::DOWNLOADING).to_string(),
                             };
+                            let words = if let Some(update) = &offered { format!("{} · {words}", update.version) } else { words };
+                            if let Some(data) = fetched && let Some(total) = data.total.filter(|n| *n > 0) {
+                                let amount = crate::model_downloads::size_of(data.received, total);
+                                let received = amount.split_whitespace().next().unwrap_or_default();
+                                ui.text(format!("{received} / {}", crate::model_downloads::file_size(total))).text_color(quiet).text_size(small);
+                            }
                             let fraction = fetched.and_then(percent).map(|percent| percent as f64 / 100.0);
                             progress(ui, theme, ReadoutTone::Info, &words, fraction);
                         }
@@ -723,9 +735,9 @@ impl UpdaterPage {
 
                     // The buttons are a part of their own: the search leads to the check only
                     // on a copy that has it.
-                    if looks {
+                    {
                         page.section(ui, sections::UPDATER_CHECK, |ui, page| {
-                            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                            ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                                 if mode == UpdateMode::Install && status == UpdateStatus::Verified && self.restart_needed.is_none() {
                                     // The version whose file was verified is the one installed.
                                     let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
@@ -753,9 +765,17 @@ impl UpdaterPage {
                                         fetch = button.clicked() && !held;
                                     }
                                 }
-                                if looks {
+                                // The release notes of the version found, or else every release.
+                                let notes = match &offered {
+                                    Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
+                                    None => fork_distribution::RELEASES.to_string(),
+                                };
+                                let button = ui.button(&notes).small().outline().response();
+                                page.reveal_target(ui, "updater.releases", &button);
+                                open_notes = button.clicked();
+                                if looks && status != UpdateStatus::Fetching {
                                     let held = busy || restart_waits;
-                                    let button = ui.button(tr!(app_update::CHECK)).outline().disabled(held).response();
+                                    let button = ui.button(tr!(app_update::CHECK)).ghost().disabled(held).response();
                                     if !held {
                                         page.reveal_target(ui, "updater.check", &button);
                                     }
@@ -765,14 +785,6 @@ impl UpdaterPage {
                         });
                     }
 
-                    // The release notes of the version found, or else every release.
-                    let notes = match &offered {
-                        Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
-                        None => fork_distribution::RELEASES.to_string(),
-                    };
-                    let button = ui.button(&notes).small().outline().response();
-                    page.reveal_target(ui, "updater.releases", &button);
-                    open_notes = button.clicked();
                     if let Some(url) = &link_failed {
                         status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
                         // i18n-exempt: a URL to copy
@@ -831,7 +843,7 @@ impl UpdaterPage {
         }
 
         if let (Some(chosen), Some(link)) = (channel_chosen, link) {
-            self.writes.send(link, CHANNEL_SETTING, &endpoint::set_data("release_channel"), Some(&json!(chosen)));
+            self.writes.send_command(link, CHANNEL_SETTING, CoreCommand::SetReleaseChannel(Text(chosen)));
             ui.request_repaint();
         }
         if check {

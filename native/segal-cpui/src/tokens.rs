@@ -413,7 +413,11 @@ impl SegalTypography {
     }
 }
 
-/// Motion timings in seconds (`DESIGN.md` / `variables.css`).
+/// Motion timings in seconds (`DESIGN.md` / CPUI built-in transitions).
+///
+/// `fast` (0.12 s) governs control feedback (hover, focus, switches), matching `cpui::Theme::motion`.
+/// `normal` (0.20 s) governs panel, drawer, and reveal transitions, matching CPUI's built-in
+/// reveal factor (`5/3 * 0.12`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegalMotion {
     pub fast: f32,
@@ -425,14 +429,38 @@ impl SegalMotion {
     pub const fn default_motion() -> Self {
         Self {
             fast: 0.12,
-            normal: 0.22,
+            normal: 0.20,
             reduced: false,
         }
     }
 
-    /// Effective transition duration in seconds (`0.0` when reduced motion is active).
+    /// Effective fast transition duration in seconds (`0.0` when reduced motion is active).
     pub const fn effective_fast(self) -> f32 {
         if self.reduced { 0.0 } else { self.fast }
+    }
+
+    /// Effective reveal/panel transition duration in seconds (`0.0` when reduced motion is active).
+    pub const fn effective_normal(self) -> f32 {
+        if self.reduced { 0.0 } else { self.normal }
+    }
+
+    /// Standard ease-out [`cpui::Motion`] for fast control feedback transitions.
+    pub fn fast_motion(self) -> cpui::Motion {
+        cpui::Motion::new(self.effective_fast())
+    }
+
+    /// Standard ease-out [`cpui::Motion`] for reveal, drawer, and panel transitions.
+    pub fn normal_motion(self) -> cpui::Motion {
+        cpui::Motion::new(self.effective_normal())
+    }
+
+    /// Whether continuous foreground motion (indeterminate progress, spinners, active flow)
+    /// should advance and request display-refresh frames.
+    ///
+    /// Pauses under reduced motion, when feedback motion is disabled in the active CPUI theme,
+    /// or while the window is not focused.
+    pub fn continuous_enabled(self, ui: &cpui::Ui<'_>) -> bool {
+        !self.reduced && ui.theme().motion_enabled(cpui::MotionEffect::Feedback) && ui.window_focused()
     }
 }
 
@@ -572,6 +600,21 @@ impl SegalTheme {
             disabled_opacity: 0.5,
         }
     }
+
+    /// Projects this theme onto a [`cpui::Theme`] with tightened control heights for dense
+    /// settings pages: 30 px fields and primary buttons, 26 px compact controls and rows
+    /// (scaled evenly with UI scaling).
+    pub fn to_settings_cpui_theme(&self) -> cpui::Theme {
+        let scale = (self.ui_scaling_percent as f32 / 100.0).max(0.4);
+        let even = |base: f32| ((base * scale).max(20.0) / 2.0).round() * 2.0;
+        cpui::Theme {
+            control_height_sm: even(26.0),
+            control_height: even(30.0),
+            control_height_lg: even(30.0),
+            row_height: even(26.0),
+            ..self.to_cpui_theme()
+        }
+    }
 }
 
 /// Computes the WCAG 2.x contrast ratio (`1.0..=21.0`) between two opaque sRGB colors.
@@ -656,10 +699,69 @@ mod tests {
     }
 
     #[test]
+    fn settings_theme_tightens_controls_for_dense_settings_pages() {
+        let at = |percent: i64| SegalTheme::lilac().with_ui_scaling(percent).to_settings_cpui_theme();
+        let normal = at(100);
+        assert_eq!((normal.control_height_sm, normal.control_height, normal.control_height_lg), (26.0, 30.0, 30.0));
+        assert_eq!(normal.row_height, 26.0);
+        assert_eq!((at(200).control_height_sm, at(200).control_height), (52.0, 60.0));
+        for percent in [40, 70, 90, 110, 125, 150, 175, 200] {
+            let t = at(percent);
+            for height in [t.control_height_sm, t.control_height, t.control_height_lg, t.row_height] {
+                assert!(height >= 20.0 && height % 2.0 == 0.0, "{height} at {percent}%");
+            }
+            assert!(t.control_height_sm <= t.control_height && t.control_height <= t.control_height_lg);
+        }
+    }
+
+    #[test]
     fn ui_scaling_clamps_to_safe_bounds() {
         let low = SegalTheme::lilac().with_ui_scaling(5);
         assert_eq!(low.ui_scaling_percent, UI_SCALING_MIN);
         let high = SegalTheme::lilac().with_ui_scaling(999);
         assert_eq!(high.ui_scaling_percent, UI_SCALING_MAX);
+    }
+
+    #[test]
+    fn motion_tokens_provide_consistent_durations_and_continuous_gate() {
+        let normal = SegalMotion::default_motion();
+        assert_eq!(normal.effective_fast(), 0.12);
+        assert_eq!(normal.effective_normal(), 0.20);
+        assert_eq!(normal.fast_motion(), cpui::Motion::new(0.12));
+        assert_eq!(normal.normal_motion(), cpui::Motion::new(0.20));
+
+        let reduced = SegalMotion { reduced: true, ..normal };
+        assert_eq!(reduced.effective_fast(), 0.0);
+        assert_eq!(reduced.effective_normal(), 0.0);
+        assert_eq!(reduced.fast_motion(), cpui::Motion::new(0.0));
+        assert_eq!(reduced.normal_motion(), cpui::Motion::new(0.0));
+
+        struct Probe {
+            theme: SegalTheme,
+            enabled: bool,
+        }
+        impl cpui::App for Probe {
+            fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+                self.enabled = self.theme.motion.continuous_enabled(ui);
+            }
+        }
+        let check = |theme: SegalTheme, cpui_theme: cpui::Theme, focused: bool| {
+            let mut ctx = cpui::Context::new(cpui_theme);
+            ctx.set_window_focused(focused);
+            let mut target = cpui::Offscreen::new(64.0, 32.0, 1.0).unwrap();
+            let mut app = Probe { theme, enabled: false };
+            let _ = ctx.frame(&mut target, &mut app);
+            app.enabled
+        };
+
+        let base = SegalTheme::lilac();
+        assert!(check(base, base.to_cpui_theme(), true));
+        assert!(!check(base, base.to_cpui_theme(), false));
+        assert!(!check(base.with_reduced_motion(true), base.with_reduced_motion(true).to_cpui_theme(), true));
+        assert!(!check(
+            base,
+            base.to_cpui_theme().with_motion_effect(cpui::MotionEffect::Feedback, false),
+            true,
+        ));
     }
 }

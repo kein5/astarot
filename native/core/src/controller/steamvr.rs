@@ -140,7 +140,7 @@ fn look(seen: Seen, running: bool, kept: bool) -> Look {
 }
 
 impl Core {
-    fn steamvr_install(&self) -> Option<&Install> {
+    pub(crate) fn steamvr_install(&self) -> Option<&Install> {
         self.services().vr.steamvr_install.as_ref()
     }
 
@@ -158,7 +158,7 @@ impl Core {
     }
 
     /// `/get/data/steamvr_auto_launch`.
-    fn steamvr_auto_launch(&self) -> Value {
+    pub(crate) fn steamvr_auto_launch(&self) -> Value {
         match self.ask_steamvr(None) {
             Ok(state) => state.to_json(),
             Err((unasked, state)) => {
@@ -169,7 +169,7 @@ impl Core {
     }
 
     /// `/set/enable/steamvr_auto_launch` and `/set/disable/steamvr_auto_launch`.
-    fn set_steamvr_auto_launch(&self, on: bool) -> Reply {
+    pub(crate) fn set_steamvr_auto_launch(&self, on: bool) -> Reply {
         match self.ask_steamvr(Some(Want::AutoLaunch(on))) {
             Ok(AutoLaunch::Unsupported) => error(UiErrorCode::SteamvrAutoLaunchUnavailable, AutoLaunch::Unsupported.to_json()),
             Ok(state) => {

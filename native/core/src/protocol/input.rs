@@ -36,14 +36,54 @@
 //! boolean, keeps the saved slot, and the setting's check keeps the saved engine of a tab whose
 //! engine cannot be selected now.
 
-pub(crate) mod actions;
+pub mod actions;
 pub(crate) mod catalog;
-pub(crate) mod connections;
-pub(crate) mod controls;
-pub(crate) mod downloads;
-pub(crate) mod settings_objects;
-pub(crate) mod settings_scalars;
-pub(crate) mod talk_ai;
+pub mod connections;
+pub mod controls;
+pub mod downloads;
+pub mod settings_objects;
+pub mod settings_scalars;
+pub mod talk_ai;
+
+pub use actions::{
+    ImportSavedPhraseAudioRequest, LanguageHotkeyRequest, PlaySavedPhraseAudioRequest,
+    SavedPhraseSlotRequest, SendMessageBoxRequest, SpeakerNamesRequest, VirtualMicTestRequest,
+    VocabularyFetchRequest,
+};
+pub use astarot_voice_conversion::runtime::SetupRequest;
+pub use connections::{
+    ApiUrlInput, KeyAndUrl, KeyAndUrlError, PapagoClientIdInput, SpeechRemoteAuthKey,
+    SpeechRemoteAuthKeyError, VoiceOutputDevicesQuery, WebSocketTlsFiles,
+};
+pub use controls::{
+    CaptureRegionInput, DeviceIdInput, DeviceNameInput, MicHostInput, ObsNumericInput,
+    OscIpAddressInput, OverlayFontFamily, OverlaySampleText, PortNumber, TabNoChoice,
+    WebSocketHostInput,
+};
+pub use downloads::{
+    ApplyModelDownloadRequest, ApplyUserModelRequest, CancelModelDownloadRequest,
+    HardwareRefreshRequest, ModelCatalogRequest, RegisterUserModelRequest,
+    RemoveUserModelRequest, StartModelDownloadRequest,
+};
+pub use settings_objects::{
+    AvatarParametersChange, ExperimentalFeaturesChange, ExternalCliTranslationChange,
+    ExternalCliTranslationRequest, HotkeysChange, HotkeysExtraChange, MessageFormatInput,
+    ProxyNamesInput, ProxyOptionsChange, SavedPhrasesChange, ThemeInput, WordFilterList,
+};
+pub use settings_scalars::{
+    LlmTemperatureInput, LogDirectoryInput, OcrBubbleMinTextLengthInput, OcrMinConfidenceInput,
+    OcrPollIntervalMsInput, SendMessageButtonTypeInput, UiLanguageInput,
+};
+pub use talk_ai::{
+    TalkAiAudioStartRequest, TalkAiAvatarCornerInput, TalkAiAvatarModelInput,
+    TalkAiAvatarSizeInput, TalkAiInstructionsInput, TalkAiKeyInput, TalkAiLocalUrlInput,
+    TalkAiModelInput, TalkAiProviderInput, TalkAiProxyBackendInput,
+    TalkAiProxyInstructionsInput, TalkAiProxyLocalUrlInput, TalkAiProxyModelInput,
+    TalkAiProxyNoticeAckInput, TalkAiProxyStartRequest, TalkAiScreenDetailInput,
+    TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest,
+    TalkAiStartRequest, TalkAiTurnRequest, TalkAiTurnSource, TalkAiVoiceInput, TalkAudioOutput,
+    TalkCodexStartConsent, TalkScreenReviewGrant, TalkSessionId,
+};
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
@@ -54,7 +94,6 @@ use astarot_audio_routing::selection::Source;
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::{Settings as SpeechServerSettings, normalize_settings};
 use astarot_tts::settings::{VOICEVOX_CORE, VoiceSettings};
-use astarot_voice_conversion::runtime::SetupRequest;
 use serde_json::{Map, Number, Value, json};
 use std::marker::PhantomData;
 
@@ -265,6 +304,23 @@ impl LogWindow {
         "x_pos", "y_pos", "z_pos", "x_rotation", "y_rotation", "z_rotation", "display_duration", "fadeout_duration", "opacity",
         "ui_scaling", "tracker",
     ];
+
+    /// Serializes this partial log window patch into a JSON object (preserving `None` as `null`).
+    pub fn to_value(&self) -> Value {
+        let mut map = Map::new();
+        map.insert("tracker".into(), self.tracker.map_or(Value::Null, |t| json!(t.name())));
+        map.insert("x_pos".into(), self.x_pos.map_or(Value::Null, |n| json!(n)));
+        map.insert("y_pos".into(), self.y_pos.map_or(Value::Null, |n| json!(n)));
+        map.insert("z_pos".into(), self.z_pos.map_or(Value::Null, |n| json!(n)));
+        map.insert("x_rotation".into(), self.x_rotation.map_or(Value::Null, |n| json!(n)));
+        map.insert("y_rotation".into(), self.y_rotation.map_or(Value::Null, |n| json!(n)));
+        map.insert("z_rotation".into(), self.z_rotation.map_or(Value::Null, |n| json!(n)));
+        map.insert("opacity".into(), self.opacity.map_or(Value::Null, |n| json!(n)));
+        map.insert("ui_scaling".into(), self.ui_scaling.map_or(Value::Null, |n| json!(n)));
+        map.insert("display_duration".into(), self.display_duration.clone().map_or(Value::Null, Value::Number));
+        map.insert("fadeout_duration".into(), self.fadeout_duration.clone().map_or(Value::Null, Value::Number));
+        Value::Object(map)
+    }
 }
 
 impl FromRequest for Option<LogWindow> {
@@ -506,6 +562,25 @@ impl SpeechServerSettingsChange {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoiceSettingsChange(Map<String, Value>);
 
+impl VoiceSettingsChange {
+    /// Builds a validated patch from partial voice settings fields.
+    pub fn from_value(data: &Value) -> Option<Self> {
+        Option::<Self>::from_request(data)
+    }
+
+    /// Returns the validated field map as a JSON object value.
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.0.clone())
+    }
+
+    /// Merges fields from an earlier queued patch that are not overwritten by `self`.
+    pub fn fill_missing_from(&mut self, earlier: &Self) {
+        for (key, value) in &earlier.0 {
+            self.0.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+}
+
 impl FromRequest for Option<VoiceSettingsChange> {
     fn from_request(data: &Value) -> Self {
         // Validate only the supplied fields, including any language assignments.
@@ -568,6 +643,11 @@ impl ObjectSetting for DirectVoiceChange {
 }
 
 impl DirectVoiceChange {
+    /// Returns the validated field map as a JSON object value.
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.0.clone())
+    }
+
     /// The settings the change makes of the saved ones, as [`normalize_direct`] keeps them: `None`
     /// when they are refused, which the boundary's check leaves only to a saved value of another
     /// shape.
@@ -641,6 +721,11 @@ impl RealtimeSettingsChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RealtimeSource(pub Source);
 
+impl RealtimeSource {
+    pub const MIC: Self = Self(Source::Mic);
+    pub const SPEAKER: Self = Self(Source::Speaker);
+}
+
 impl FromRequest for Option<RealtimeSource> {
     fn from_request(data: &Value) -> Self {
         match data.as_object()?.get("source")?.as_str()? {
@@ -656,6 +741,11 @@ impl FromRequest for Option<RealtimeSource> {
 /// a null one). A `source` that names neither is `None`, which the endpoint refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelsSource(pub Source);
+
+impl ModelsSource {
+    pub const MIC: Self = Self(Source::Mic);
+    pub const SPEAKER: Self = Self(Source::Speaker);
+}
 
 impl FromRequest for Option<ModelsSource> {
     fn from_request(data: &Value) -> Self {
@@ -923,6 +1013,14 @@ pub struct DirectStart {
 }
 
 impl DirectStart {
+    /// Builds a validated direct-voice start request from a source endpoint JSON value and mode
+    /// options; the dispatcher stamps `generation` before queuing.
+    pub fn new(source: &Value, mode: DirectMode, options: &Value) -> Option<Self> {
+        let source = parse_source(source).ok()?;
+        let options = Self::options(mode, options)?;
+        Some(Self { source, generation: 0, mode, options })
+    }
+
     /// The options of a start in `mode`, or `None` when they do not fit it.
     fn options(mode: DirectMode, options: &Value) -> Option<Value> {
         if mode == DirectMode::Passthrough {

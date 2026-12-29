@@ -22,6 +22,10 @@
 use std::net::Ipv4Addr;
 
 use astarot_core::config::{Config, Setting, keys};
+use astarot_core::dispatch::{CoreCommand, ObsColorField, ObsNumericField};
+use astarot_core::protocol::input::{
+    ObsNumericInput, PortNumber, Trimmed, WebSocketHostInput, WebSocketTlsFiles,
+};
 use astarot_i18n::keys::backend_errors;
 use astarot_i18n::keys::config_page::advanced_settings as text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
@@ -30,9 +34,8 @@ use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest};
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, setting_row_with_focus, status_readout};
-use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, endpoint};
+use crate::core_link::CoreLink;
 use crate::fetch_flow::review_buttons;
 use crate::gpu_report::encode_component;
 use crate::setting_rows::{SwitchRow, TextRow, TextSpec, Texts, Writes, example_placeholder, land, range_placeholder, said_under, switch_row, text_field, text_row};
@@ -72,11 +75,18 @@ const TOKEN_SHOWN: &str = "••••••••";
 /// i18n-exempt: the name of a protocol
 const WEBSOCKET_TITLE: &str = "WebSocket";
 
+/// Target command for a numeric field on this page.
+#[derive(Clone, Copy)]
+enum NumberTarget {
+    WebSocketPort,
+    ObsPort,
+    ObsNumeric(ObsNumericField),
+}
+
 /// A whole number of the settings with its range: a port, or a number of the OBS page.
 struct Number {
     id: &'static str,
-    /// The setting's name in its endpoint (`/set/data/<name>`).
-    name: &'static str,
+    target: NumberTarget,
     key: Setting<i64>,
     label: Key,
     description: Option<Key>,
@@ -88,7 +98,7 @@ struct Number {
 
 static PORT: Number = Number {
     id: rows::PORT,
-    name: "websocket_port",
+    target: NumberTarget::WebSocketPort,
     key: keys::WEBSOCKET_PORT,
     label: text::websocket_port::LABEL,
     description: None,
@@ -99,7 +109,7 @@ static PORT: Number = Number {
 
 static OBS_PORT: Number = Number {
     id: rows::OBS_PORT,
-    name: "obs_browser_source_port",
+    target: NumberTarget::ObsPort,
     key: keys::OBS_BROWSER_SOURCE_PORT,
     label: text::obs_browser_source_port::LABEL,
     description: None,
@@ -112,7 +122,7 @@ static OBS_PORT: Number = Number {
 static OBS_NUMBERS: [Number; 4] = [
     Number {
         id: rows::OBS_MAX_MESSAGES,
-        name: "obs_browser_source_max_messages",
+        target: NumberTarget::ObsNumeric(ObsNumericField::MaxMessages),
         key: keys::OBS_BROWSER_SOURCE_MAX_MESSAGES,
         label: text::obs_browser_source_max_messages::LABEL,
         description: Some(text::obs_browser_source_max_messages::DESC),
@@ -122,7 +132,7 @@ static OBS_NUMBERS: [Number; 4] = [
     },
     Number {
         id: rows::OBS_DISPLAY_DURATION,
-        name: "obs_browser_source_display_duration",
+        target: NumberTarget::ObsNumeric(ObsNumericField::DisplayDuration),
         key: keys::OBS_BROWSER_SOURCE_DISPLAY_DURATION,
         label: text::obs_browser_source_display_duration::LABEL,
         description: Some(text::obs_browser_source_display_duration::DESC),
@@ -132,7 +142,7 @@ static OBS_NUMBERS: [Number; 4] = [
     },
     Number {
         id: rows::OBS_FADEOUT_DURATION,
-        name: "obs_browser_source_fadeout_duration",
+        target: NumberTarget::ObsNumeric(ObsNumericField::FadeoutDuration),
         key: keys::OBS_BROWSER_SOURCE_FADEOUT_DURATION,
         label: text::obs_browser_source_fadeout_duration::LABEL,
         description: Some(text::obs_browser_source_fadeout_duration::DESC),
@@ -142,7 +152,7 @@ static OBS_NUMBERS: [Number; 4] = [
     },
     Number {
         id: rows::OBS_FONT_SIZE,
-        name: "obs_browser_source_font_size",
+        target: NumberTarget::ObsNumeric(ObsNumericField::FontSize),
         key: keys::OBS_BROWSER_SOURCE_FONT_SIZE,
         label: text::obs_browser_source_font_size::LABEL,
         description: Some(text::obs_browser_source_font_size::DESC),
@@ -154,7 +164,7 @@ static OBS_NUMBERS: [Number; 4] = [
 
 static OBS_OUTLINE_THICKNESS: Number = Number {
     id: rows::OBS_OUTLINE_THICKNESS,
-    name: "obs_browser_source_font_outline_thickness",
+    target: NumberTarget::ObsNumeric(ObsNumericField::FontOutlineThickness),
     key: keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS,
     label: text::obs_browser_source_font_outline_thickness::LABEL,
     description: Some(text::obs_browser_source_font_outline_thickness::DESC),
@@ -166,7 +176,7 @@ static OBS_OUTLINE_THICKNESS: Number = Number {
 /// A color of the OBS page: `#` and six hexadecimal digits.
 struct Color {
     id: &'static str,
-    name: &'static str,
+    field: ObsColorField,
     key: Setting<String>,
     label: Key,
     problem: Key,
@@ -174,7 +184,7 @@ struct Color {
 
 static OBS_FONT_COLOR: Color = Color {
     id: rows::OBS_FONT_COLOR,
-    name: "obs_browser_source_font_color",
+    field: ObsColorField::FontColor,
     key: keys::OBS_BROWSER_SOURCE_FONT_COLOR,
     label: text::obs_browser_source_font_color::LABEL,
     problem: backend_errors::OBS_BROWSER_SOURCE_FONT_COLOR_INVALID,
@@ -182,7 +192,7 @@ static OBS_FONT_COLOR: Color = Color {
 
 static OBS_OUTLINE_COLOR: Color = Color {
     id: rows::OBS_OUTLINE_COLOR,
-    name: "obs_browser_source_font_outline_color",
+    field: ObsColorField::FontOutlineColor,
     key: keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR,
     label: text::obs_browser_source_font_outline_color::LABEL,
     problem: backend_errors::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID,
@@ -372,9 +382,9 @@ impl StreamServers {
             return;
         }
         self.texts.set_problem(rows::TLS_KEY, None);
-        let pair = json!({ "cert_file": cert.trim(), "key_file": key.trim() });
+        let pair = WebSocketTlsFiles { cert_file: cert.trim().to_owned(), key_file: key.trim().to_owned() };
         if let Some(link) = link
-            && self.writes.send(link, TLS_PAIR, &endpoint::set_data("websocket_tls"), Some(&pair))
+            && self.writes.send_command(link, TLS_PAIR, CoreCommand::SetWebSocketTls(Some(pair)))
         {
             self.texts.sent(rows::TLS_CERT);
             self.texts.sent(rows::TLS_KEY);
@@ -383,20 +393,26 @@ impl StreamServers {
 
     /// Checks a text that was typed into the field `id`, and sends it or says why it is not sent.
     fn commit(&mut self, id: &'static str, typed: String, link: Option<&CoreLink>) {
-        let (name, value, problem): (&str, Option<Value>, Key) = if id == rows::HOST {
-            ("websocket_host", is_websocket_host(&typed).then(|| json!(typed)), text::websocket_host::errors::INVALID)
+        let (command, problem): (Option<CoreCommand>, Key) = if id == rows::HOST {
+            (is_websocket_host(&typed).then(|| CoreCommand::SetWebSocketHost(Some(WebSocketHostInput(typed)))), text::websocket_host::errors::INVALID)
         } else if let Some(number) = numbers().find(|number| number.id == id) {
-            (number.name, whole_number(&typed, number.min, number.max).map(|value| json!(value)), number.problem)
+            let cmd = whole_number(&typed, number.min, number.max).and_then(|value| match number.target {
+                NumberTarget::WebSocketPort => u16::try_from(value).ok().map(|p| CoreCommand::SetWebSocketPort(Some(PortNumber(p)))),
+                NumberTarget::ObsPort => u16::try_from(value).ok().map(|p| CoreCommand::SetObsBrowserSourcePort(Some(PortNumber(p)))),
+                NumberTarget::ObsNumeric(field) => Some(CoreCommand::SetObsNumeric { field, value: ObsNumericInput::Int(value) }),
+            });
+            (cmd, number.problem)
         } else if let Some(color) = [&OBS_FONT_COLOR, &OBS_OUTLINE_COLOR].into_iter().find(|color| color.id == id) {
-            (color.name, is_hex_color(&typed).then(|| json!(typed.trim())), color.problem)
+            let cmd = is_hex_color(&typed).then(|| CoreCommand::SetObsColor { field: color.field, color: Trimmed(typed.trim().to_owned()) });
+            (cmd, color.problem)
         } else {
             return;
         };
-        match value {
+        match command {
             None => self.texts.set_problem(id, Some(problem.to_string())),
-            Some(value) => {
+            Some(command) => {
                 if let Some(link) = link
-                    && self.writes.send(link, id, &endpoint::set_data(name), Some(&value))
+                    && self.writes.send_command(link, id, command)
                 {
                     self.texts.sent(id);
                 }
@@ -635,7 +651,7 @@ impl StreamServers {
             ui.close_dialog(TOKEN_DIALOG);
         }
         if make && let Some(link) = link {
-            self.writes.send(link, rows::TOKEN, &endpoint::run("regenerate_websocket_auth_token"), None);
+            self.writes.send_command(link, rows::TOKEN, CoreCommand::RegenerateWebSocketAuthToken);
             ui.request_repaint();
         }
         if let Some((id, url)) = copy {
