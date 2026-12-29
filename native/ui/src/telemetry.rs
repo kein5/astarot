@@ -21,7 +21,7 @@ use astarot_core::protocol::input::TelemetryAnswer;
 use astarot_i18n::keys::config_page::advanced_settings as setting_text;
 use astarot_i18n::keys::{telemetry_contents as contents_text, telemetry_notice as text};
 use astarot_i18n::{Key, tr};
-use cpui::Ui;
+use cpui::{FontWeight, IconName, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, dialog, focus_when_shown, fold, scaled_switch, status_readout};
 use serde_json::Value;
 
@@ -180,6 +180,47 @@ pub struct Telemetry {
     was_ready: bool,
 }
 
+fn comparison(ui: &mut Ui<'_>, theme: &SegalTheme) {
+    let p = theme.palette;
+    let small = theme.typography.description;
+    let gap = theme.spacing.small;
+    let columns = [
+        (text::SENT, [text::EVENTS, text::SOFTWARE, text::HARDWARE], text::RECEIVER),
+        (text::NOT_SENT, [text::CONVERSATIONS, text::DEVICES, text::USERS], text::NOT_STORED),
+    ];
+    let layout = if ui.available_width() < 30.0 * small { ui.column() } else { ui.row().items_stretch() };
+    layout.w_fill().gap(gap).children(|ui| {
+        for (heading, items, note) in columns {
+            let private = heading == text::NOT_SENT;
+            let card = ui.column().w_fill().rounded(theme.radii.small).p(gap).gap(theme.spacing.xsmall);
+            let card = if private {
+                card.bg(segal_cpui::tint_over(p.highlight_tint, p.surface)).border(1, p.field_border)
+            } else {
+                card.bg(p.surface)
+            };
+            card.children(|ui| {
+                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                    let side = theme.typography.subheading;
+                    ui.canvas(side, side).paint(move |painter| {
+                        if private {
+                            painter.icon(IconName::Shield, Rect::new(0.0, 0.0, side, side), p.primary);
+                            painter.icon(IconName::Close, Rect::new(side * 0.25, side * 0.22, side * 0.5, side * 0.5), p.primary);
+                        } else {
+                            painter.circle((side * 0.5, side * 0.5), side * 0.43, 1.0, p.success);
+                            painter.icon(IconName::Check, Rect::new(side * 0.15, side * 0.15, side * 0.7, side * 0.7), p.success);
+                        }
+                    });
+                    ui.text(heading.to_string()).text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(if private { p.text } else { p.success });
+                });
+                for item in items {
+                    ui.text(format!("• {item}")).text_size(small).text_color(p.secondary_text);
+                }
+                ui.text(note.to_string()).text_size(small).text_color(p.secondary_text);
+            });
+        }
+    });
+}
+
 impl Telemetry {
     pub fn new() -> Self {
         Self::default()
@@ -309,6 +350,9 @@ impl Telemetry {
         let title = tr!(contents_text::SHOW).to_string();
         let preview = self.preview.clone();
         fold(ui, theme, &title, &mut open, |ui| {
+            if !with_sent {
+                ui.text(tr!(text::PURPOSE)).text_size(theme.typography.description);
+            }
             let quiet = theme.palette.secondary_text;
             let small = theme.typography.description;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| match &preview {
@@ -386,31 +430,29 @@ impl Telemetry {
         let title = tr!(text::TITLE).to_string();
         dialog(ui, theme, NOTICE_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                // Why it is asked comes first; then what is sent, what is not, and how to change it.
-                ui.text(tr!(text::PURPOSE));
-                ui.text(tr!(text::WHAT)).text_size(theme.typography.description);
-                ui.text(tr!(text::NOT_SENT)).text_size(theme.typography.description);
-                ui.text(tr!(text::CHANGE)).text_size(theme.typography.description);
+                ui.text(tr!(text::CHANGE)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                comparison(ui, theme);
                 self.show_contents(ui, theme, link, false);
                 if let Some(code) = &refusal {
                     let words = astarot_i18n::keys::common_error::UNEXPECTED_ERROR.message().arg("code", code.clone()).to_string();
                     status_readout(ui, theme, ReadoutTone::Failed, &words);
                 }
-                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                    if ui.button(tr!(text::SEND)).outline().disabled(answering).clicked() {
-                        pressed = Some(NoticeAnswer::Send);
+                let actions = ui.row().items_center().flex_wrap();
+                actions.w_fill().gap(theme.spacing.small).children(|ui| {
+                    // Enter must defer the decision when the dialog opens.
+                    let later = ui.button(tr!(text::LATER)).small().ghost().disabled(answering).response();
+                    focus_when_shown(ui, &later);
+                    if later.clicked() {
+                        pressed = Some(NoticeAnswer::Later);
                     }
-                    if ui.button(tr!(text::DONT_SEND)).outline().disabled(answering).clicked() {
+                    ui.column().w_fill().children(|_| {});
+                    if ui.button(tr!(text::DONT_SEND)).small().outline().disabled(answering).clicked() {
                         pressed = Some(NoticeAnswer::DontSend);
                     }
+                    if ui.button(tr!(text::SEND)).small().primary().disabled(answering).clicked() {
+                        pressed = Some(NoticeAnswer::Send);
+                    }
                 });
-                // The way out that is not an answer, on its own line. It has the keyboard when
-                // the notice opens, so that Enter answers nothing.
-                let later = ui.button(tr!(text::LATER)).ghost().disabled(answering).response();
-                focus_when_shown(ui, &later);
-                if later.clicked() {
-                    pressed = Some(NoticeAnswer::Later);
-                }
             });
         });
         if let Some(answer) = pressed {
