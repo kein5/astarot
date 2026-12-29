@@ -257,6 +257,7 @@ pub(crate) struct UnboundHotkey {
     pub action: String,
     keys: String,
     keymap_conflict: bool,
+    other_app: bool,
 }
 
 impl UnboundHotkey {
@@ -432,7 +433,7 @@ impl HotkeysPage {
         if !Chord::from_keys(&names).is_ok_and(|chord| chord.accelerator() == binding.accelerator) {
             return;
         }
-        let failed = UnboundHotkey { action, keys: shown_keys(&names), keymap_conflict: true };
+        let failed = UnboundHotkey { action, keys: shown_keys(&names), keymap_conflict: true, other_app: false };
         if conflicted {
             if !self.unbound.contains(&failed) {
                 self.newly_unbound.push(failed.clone());
@@ -536,7 +537,7 @@ impl HotkeysPage {
                 .map(|binding| binding.accelerator.clone())
                 .or_else(|| saved_keys(&saved, &action).map(|names| shown_keys(&names))).unwrap_or_default();
             let keymap_conflict = matches!(error, HotkeyError::KeymapConflict(_));
-            let failed = UnboundHotkey { action, keys, keymap_conflict };
+            let failed = UnboundHotkey { action, keys, keymap_conflict, other_app: matches!(error, HotkeyError::AlreadyRegistered(_)) };
             if (keymap_conflict || matches!(error, HotkeyError::AlreadyRegistered(_))) && !self.unbound.contains(&failed) {
                 self.newly_unbound.push(failed.clone());
             }
@@ -793,10 +794,16 @@ impl HotkeysPage {
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
             ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                 // Keep the rows under the pointer when the window regains focus.
-                status_readout(ui, theme, ReadoutTone::Info, &text::FOCUS_NOTICE.to_string());
-                desktop_controls(ui, theme, page, hotkeys);
-                if !hotkeys.is_supported() {
-                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
+                ui.row().w_fill().justify_end().children(|ui| {
+                    ui.text(text::FOCUS_NOTICE.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                });
+                if hotkeys.desktop().is_some() || !hotkeys.is_supported() {
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                        desktop_controls(ui, theme, page, hotkeys);
+                        if !hotkeys.is_supported() {
+                            status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
+                        }
+                    });
                 }
                 setting_group(ui, theme, &text::SECTION_LABEL_STOP.to_string(), |ui| {
                     for action in STOP {
@@ -897,7 +904,8 @@ impl HotkeysPage {
         // The button of the keys, and whether the ✕ beside it was pressed.
         let pressed: Cell<Option<cpui::Response>> = Cell::new(None);
         let cleared = Cell::new(false);
-        let control = |ui: &mut Ui<'_>| {
+        let conflict = self.unbound.iter().any(|item| item.action == action && item.other_app);
+        let mut control = |ui: &mut Ui<'_>| {
             let mut focused = false;
             ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
                 let words = if recording {
@@ -912,10 +920,17 @@ impl HotkeysPage {
                     None => HotkeyFace::Unassigned(&words),
                 };
                 let factor = theme.ui_scaling_percent as f32 / 100.0;
-                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
-                let field = drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
-                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response()
-                });
+                if !recording && keys.is_none() {
+                    segal_cpui::components::state_chip(ui, theme, &words, ReadoutTone::Info);
+                } else {
+                    let width = face.width(ui, theme, factor);
+                    ui.row().rounded(theme.radii.small).when(conflict, |row| row.border(1., theme.palette.state_failed)).children(|ui| {
+                        ui.canvas(width, ui.theme().control_height_sm).paint(|painter| face.paint(painter, theme, factor, disabled));
+                    });
+                }
+                let verb = if keys.is_some() { text::CHANGE_KEY } else { text::ASSIGN_KEY };
+                let field = ui.button(verb.to_string()).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+                if let Some(hint) = &description { ui.tooltip(&field, hint); }
                 land(ui, page, id, &field, disabled);
                 focused |= field.focused();
                 pressed.set(Some(field));
@@ -947,7 +962,16 @@ impl HotkeysPage {
             });
             focused
         };
-        setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Button, control, |ui| {
+        ui.row().w_fill().min_h(44. * theme.ui_scaling_percent as f32 / 100.).flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                ui.text(&label);
+                if conflict {
+                    segal_cpui::components::state_chip(ui, theme, &text::APP_CONFLICT.to_string(), ReadoutTone::Failed);
+                }
+            });
+            control(ui);
+        });
+        ui.column().w_fill().children(|ui| {
             self.finish_hotkey_press(ui, action, pressed.take(), cleared.get(), recording, disabled, config, link, hotkeys);
             self.action_notices(ui, theme, action, config, hotkeys);
             if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
