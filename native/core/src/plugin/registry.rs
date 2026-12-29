@@ -54,6 +54,7 @@ const ACTIONS_FILE: &str = "actions.json";
 pub(crate) const FILES_DIR: &str = "files";
 
 /// Explicit capability declared by a `protocol: 3` plugin manifest (ADR-034).
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginCapability {
@@ -95,6 +96,7 @@ impl PluginCapability {
 }
 
 /// One bounded, parameterless safe action declared by a `protocol: 3` resident plugin (ADR-034, Issue #2793).
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredAction {
@@ -107,6 +109,7 @@ pub struct DeclaredAction {
 }
 
 /// One bundled data file declared by a `protocol: 2` plugin manifest.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredFile {
@@ -186,6 +189,7 @@ impl From<PackageError> for io::Error {
 }
 
 /// Where a declared plugin node appears in the "Add a node" catalog.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeCategoryTag {
@@ -197,6 +201,7 @@ pub enum NodeCategoryTag {
 }
 
 /// One node declared by a `protocol: 2` or `protocol: 3` plugin manifest.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredNode {
@@ -208,6 +213,7 @@ pub struct DeclaredNode {
     pub category: NodeCategoryTag,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, schemars(with = "Vec<super::params::ParamSpecWire>"))]
     pub params: Vec<ParamSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<String>,
@@ -249,6 +255,7 @@ impl DeclaredNode {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -823,22 +830,29 @@ fn read_bundled_file(
     Ok(bytes)
 }
 
+#[cfg(test)]
+mod schema;
+
+const V1_KINDS: &[&str] = &["text.final"];
+const V2_KINDS: &[&str] = &["text.final", "text.sink"];
+const V3_NODES: &[&str] = &["text.final", "text.sink", "text.input", "event.source", "event.sink"];
+const TEXT_CAPABILITIES: &[PluginCapability] = &[
+    PluginCapability::Network,
+    PluginCapability::Resident,
+    PluginCapability::Input,
+    PluginCapability::Event,
+    PluginCapability::Actions,
+];
+const V3_SPECIAL: &[&str] = &["resident", "media"];
+
 impl Manifest {
     /// Checks the 8 base fields shared by protocol 1, 2 and 3.
     fn check_base(&self) -> io::Result<()> {
+        let kind = self.kind.as_str();
         let valid_kind = match self.protocol {
-            1 => self.kind == "text.final",
-            2 => matches!(self.kind.as_str(), "text.final" | "text.sink"),
-            3 => matches!(
-                self.kind.as_str(),
-                "media" |
-                "text.final"
-                    | "text.sink"
-                    | "text.input"
-                    | "event.source"
-                    | "event.sink"
-                    | "resident"
-            ),
+            1 => V1_KINDS.contains(&kind),
+            2 => V2_KINDS.contains(&kind),
+            3 => V3_NODES.contains(&kind) || V3_SPECIAL.contains(&kind),
             _ => false,
         };
         if ![&self.id, &self.version, &self.program, &self.license]
@@ -923,7 +937,7 @@ impl Manifest {
                     {
                         return Err(PackageError::InvalidManifest("invalid media grants".into()));
                     }
-                } else if seen_caps.iter().any(|c| !matches!(c, PluginCapability::Network | PluginCapability::Resident | PluginCapability::Input | PluginCapability::Event | PluginCapability::Actions)) {
+                } else if seen_caps.iter().any(|c| !TEXT_CAPABILITIES.contains(c)) {
                     return Err(PackageError::InvalidManifest("media capability on text plugin".into()));
                 }
                 let has_resident = seen_caps.contains(&PluginCapability::Resident);
@@ -942,12 +956,9 @@ impl Manifest {
                     let valid_node_kind = if media {
                         super::stream::capability(&node.kind).is_some()
                     } else if self.protocol == 2 {
-                        matches!(node.kind.as_str(), "text.final" | "text.sink")
+                        V2_KINDS.contains(&node.kind.as_str())
                     } else {
-                        matches!(
-                            node.kind.as_str(),
-                            "text.final" | "text.sink" | "text.input" | "event.source" | "event.sink"
-                        )
+                        V3_NODES.contains(&node.kind.as_str())
                     };
                     if !token(&node.id)
                         || !seen.insert(node.id.as_str())
