@@ -2312,17 +2312,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         // One above the other in one column, with the list open as in the rail, and above the
         // bottom bar.
-        let pages = [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
+        let pages = [ng::sidebar::LOG, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
         for pair in pages.windows(2) {
             assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
-        }
-        let shortcut = button(&PageId::Hotkeys.label().to_string());
-        assert_eq!(shortcut.width(), pages[0].height(), "{shot}");
-        for pair in [pages[0], shortcut, pages[1], pages[2]].windows(2) {
             assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
-        assert!(pages[2].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
+        assert!(pages[3].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
         let pages_top = pages[0].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
@@ -3913,7 +3909,7 @@ fn sidebar_shortcut_opens_hotkeys_above_resources() {
         let shortcut = button(&name);
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         assert!(shortcut.y1 <= resources.y0);
-        assert_eq!(shortcut.x1 - shortcut.x0, resources.y1 - resources.y0);
+        assert_eq!((shortcut.width(), shortcut.height()), (resources.width(), resources.height()));
         save_offscreen_png(&target, &format!("hotkeys-{width}.png"));
         click_access_node(&mut ctx, &mut target, &mut app, &name);
         assert!(!app.is_graph_workspace());
@@ -4198,9 +4194,9 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
             for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
                 let at = format!("{percent}%, {screen:?}, {fold}");
                 let toggle = button(&ctx, fold).unwrap_or_else(|| panic!("{at}: no fold button"));
-                let [resources, settings] = [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
-                assert!(settings.y0 >= resources.y1, "{at}: {resources:?} {settings:?}");
-                for page in [resources, settings] {
+                let pages = [PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
+                assert!(pages.windows(2).all(|pair| pair[1].y0 >= pair[0].y1), "{at}: {pages:?}");
+                for page in pages {
                     if fold == ng::sidebar::COLLAPSE {
                         // With its name beside the icon, as wide as the rows of the workflows.
                         let row = row(&ctx);
@@ -4211,10 +4207,10 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
                         assert!((page.x0 + page.x1 - toggle.x0 - toggle.x1).abs() <= 1., "{at}: {page:?} is not under {toggle:?}");
                     }
                 }
-                places.push([resources, settings].map(|page| (page.y0, page.y1)));
+                places.push(pages.map(|page| (page.y0, page.y1)));
                 click_access_node(&mut ctx, &mut target, &mut app, &fold.to_string());
             }
-            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves neither");
+            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves a button");
         }
     }
     run.shutdown();
@@ -5307,7 +5303,7 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 8), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 7), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();

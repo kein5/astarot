@@ -674,24 +674,14 @@ impl NodeGraphViewState {
                 self.sidebar.page = Page::Log;
                 self.sidebar.log.opened();
             }
-            // This shortcut goes to a settings page, so it stays icon-only even in the open list.
-            let mut shortcut = |ui: &mut Ui<'_>| {
-                let name = PageId::Hotkeys.label().to_string();
-                let say = Words { name: &name, description: "", hint: &name };
-                let hotkeys = icon_button(ui, theme, column, IconName::Keyboard, say, false, !blocked);
-                returns(ui, &hotkeys, &mut self.sidebar.return_hotkeys);
-                self.sidebar.note(&hotkeys);
-                if hotkeys.clicked() && !blocked {
-                    if !in_settings {
-                        self.sidebar.return_hotkeys = true;
-                    }
-                    actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Hotkeys)));
+            let hotkeys = page(ui, IconName::Keyboard, PageId::Hotkeys.label(), false);
+            returns(ui, &hotkeys, &mut self.sidebar.return_hotkeys);
+            self.sidebar.note(&hotkeys);
+            if hotkeys.clicked() && !blocked {
+                if !in_settings {
+                    self.sidebar.return_hotkeys = true;
                 }
-            };
-            if compact {
-                shortcut(ui);
-            } else {
-                column.show(ui, shortcut);
+                actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Hotkeys)));
             }
             let in_resources = self.sidebar.page == Page::Resources;
             let resources = page(ui, IconName::Layers, words::RESOURCES, in_resources);
