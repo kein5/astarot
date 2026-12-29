@@ -968,9 +968,8 @@
 
 .pluginTrust {
   margin-top: 18px;
-  padding: 12px 18px;
+  padding: 14px 18px;
   border: 1px solid var(--h-border);
-  border-left: 3px solid var(--h-accent);
   border-radius: var(--a-radius-control);
   background: var(--h-surface);
   display: flex;

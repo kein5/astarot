@@ -217,6 +217,15 @@ body {
   cursor: pointer;
 }
 
+/* Keep Markdown blockquotes in the same quiet bordered-surface style, without a left-edge bar. */
+.rp-doc :not(:where(.rp-not-doc, .rp-not-doc *)):where(blockquote) {
+  padding: 12px 16px;
+  border: 1px solid var(--a-border);
+  border-radius: var(--a-radius-control);
+  background: var(--a-surface);
+  color: var(--rp-c-text-2);
+}
+
 /* 「必要なもの」 before a task's steps, on the app's raised surface (Needs.tsx). */
 .rp-doc .needs {
   margin: 12px 0 16px;
