@@ -74,7 +74,7 @@ What ASTAROT transcribes from game audio is never sent to your chatbox or played
 
 ### Only my voice (experimental)
 
-In Settings, open Experimental features and turn on "Only my voice". Changing the switch stops Mic input. Stop Listening too before you enroll. Choose local Haas-ja v1.5 and set up [speaker diarization](#tell-speakers-apart) on a GPU. Read the notice and select "I agree. Record my voice". When recording starts, speak alone into the selected microphone. Recording stops after 10 seconds. You can cancel registration or leave the page to discard the recording. Start Mic input when you are ready.
+Open Settings → "Experimental" and turn on "Only my voice (experimental)". Changing the switch stops Mic input. Stop Listening too before you enroll. Choose local Haas-ja v1.5 and set up [speaker diarization](#tell-speakers-apart) on a GPU. Read the notice and select "I agree. Record my voice". When recording starts, speak alone into the selected microphone. Recording stops after 10 seconds. You can cancel registration or leave the page to discard the recording. Start Mic input when you are ready.
 
 ASTAROT keeps 192 numbers on your PC. They can identify your voice in another recording. ASTAROT keeps no copy of the recording. Shared settings exclude the numbers, but a folder backup can include them. You can delete the data on the same page.
 
@@ -116,7 +116,7 @@ The engines are grouped into local and API options. The selector lists them unde
 - "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under "On your PC (speech.cpp)", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
 - "API (cloud or your own server)": Groq Whisper, OpenAI Whisper, Deepgram and Custom Whisper server. Audio is sent to that service or server to be turned into text. An engine can be chosen once you open its line and register its API key. Custom Whisper server is a Whisper server you provide yourself, marked "Your server" ([Use your own models](../guide/custom-models#whisper-server)). At start the app contacts only the engine you have selected and servers running on your PC; any other engine has its key checked when you select it.
 
-From 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow, and for a workflow made with an earlier version that you have not saved again ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
+From 0.10.0, a saved workflow recognizes with the engine of its card. The choice here is for the default workflow and for older workflows that still use the default engine ([Choose the engine for speech recognition and speech](./io-flow#choose-the-engine-for-speech-recognition-and-speech)).
 
 The app never switches from the engine you chose to another one on its own. Switching between "Local (speech.cpp)" and another engine turns "Mic input" and "Listening" off if they were on. Turn them on again to start with the new engine.
 
@@ -126,7 +126,17 @@ Local (speech.cpp) transcribes the languages its recognition model supports (30 
 
 On Linux, "Mic input" and "Listening" always run realtime captions, whatever engine is chosen.
 
+## When a line ends
+
+By default, realtime recognition ends a line after 350 ms of silence. If you set a different interval, ASTAROT uses yours.
+
+## Show sounds in captions
+
+Turn on "Sound captions" in Experimental and start Listening. CED-Tiny identifies sounds such as applause and laughter offline. It may miss or misidentify a sound.
+
 ## Term dictionary
+
+Remove control characters from terms and readings. ASTAROT strips C1 controls and treats a single UTF-8 BOM at the start of a file as a header.
 
 In Speech recognition settings, search for "Term dictionary". Enter a term with its readings, such as `猫=ねこ`, and press Add. Search by spelling or reading to edit or remove a term. To import a dictionary, enter its HTTPS URL and preview the terms. Applying the preview replaces your terms and turns off the built-in terms. Cancel to keep your dictionary.
 

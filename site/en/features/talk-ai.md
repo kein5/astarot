@@ -6,14 +6,14 @@ route: talk-ai
 
 Open Settings → Experimental and turn on Talk AI. If Experimental is missing, select More pages. This adds the Talk AI page and a separate switch for proxy conversation. Neither switch starts a conversation. Turning Talk AI off ends either kind of conversation.
 
-- **Direct conversation.** ASTAROT sends your microphone audio and instructions to the service you choose. Sharing screen images requires separate consent.
+- **Direct conversation.** ChatGPT Plan receives your words as text. Other services receive microphone audio and instructions. Sharing screen images requires separate consent.
 - **Proxy conversation.** ASTAROT sends the service a transcript of recent speech around you, along with the names you answer to and your note. It sends no microphone audio or screen images.
 
 Charges depend on your plan with the service.
 
 ## Start a conversation
 
-1. Open Settings → Talk AI. Under "AI service", choose a service and enter the API key or server address it requires. For Gemini Live, enter the model name too.
+1. Open Settings → Talk AI. Under "AI service", choose a service. For ChatGPT Plan, sign in as described below. Otherwise, enter the API key or server address. For Gemini Live, enter the model name too.
 2. Under "Conversation use", select "Game", "Stream" or "Game and stream".
 3. Choose a device under "Game output" or "Stream output". If you selected both uses, choose a device for each. Both default to "System output".
 4. Select "Start conversation". Check the service address and each device. Other people may hear answers through a virtual microphone. ASTAROT also asks for confirmation when it cannot verify that an output is local. This includes all Windows outputs. In either case, screen sharing is unavailable. If you agree, select "Allow others to hear answers through these outputs".
@@ -21,11 +21,19 @@ Charges depend on your plan with the service.
 
 On Linux, if the output changes before you connect, check the new device and confirm again. If ASTAROT cannot identify the output, it will not connect. Check your audio settings, then leave the Talk AI page and reopen it.
 
+### Use your ChatGPT plan
+
+Under "AI service", choose ChatGPT Plan and select "Sign in with ChatGPT". Sign in through your browser and select "Allow ChatGPT Plan in Talk AI". You do not need an API key.
+
+Once connected, speak or enter text in "Message to Talk AI" and select "Send". To include one image with your next message, select "Attach one screen image" and confirm the capture. If you reach your plan limit, the conversation stops. ASTAROT never switches to a paid API automatically.
+
 ### Show the AI's avatar
 
 Before starting the conversation, go to "The AI's avatar" and select "Choose a VRM file". Choose a model you have permission to use and turn on "Show the AI's avatar during a conversation".
 
 ### Share your screen
+
+These steps are for continuous sharing. ChatGPT Plan accepts only one image per request, as described above.
 
 1. Choose a service that accepts images and use local outputs for all answers. For vLLM-Omni, turn on "Allow screen sharing with this server" if the model accepts images.
 2. Before starting the conversation, go to "Screen sharing" and choose the type of screen under "Screen to show". You can also change this choice while connected, before sharing starts.

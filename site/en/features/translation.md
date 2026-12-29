@@ -18,6 +18,8 @@ For local translation, choose and prepare a model. To use an external API, prepa
 
 ### Translate on your PC
 
+Local translation reuses calculations and compares possible translations in parallel. How long you wait depends on the model and your hardware.
+
 Translation runs on your PC, so your text is not sent anywhere. Open "Model and device" under "On your PC" and choose a model under "Translation model". The engine is "AI translation (local)".
 
 The list shows the models you have downloaded, the ones you can download and the ones you added. For a model you do not have yet, press "Review download". A screen shows the source, license and size; the download starts after you agree. [First-run setup](../guide/first-setup) can also choose and download the translation model.
@@ -43,6 +45,8 @@ Some models cannot translate some languages. For example, M2M100 does not suppor
 "Processing device for AI translation" chooses whether translation runs on the CPU or the GPU. To translate on the GPU, download the CUDA build or the DirectML build (Windows) under "ONNX Runtime for translating on the GPU" beside it; the one that suits your GPU is marked "For your GPU". Before the download you check the source, license and size and agree. Then choose it as the processing device and restart ASTAROT. A model that cannot run on the GPU runs on the CPU.
 
 ### Use an external translation API
+
+Check the key status beside each provider before entering credentials.
 
 You can use DeepL, PLaMo, Gemini, OpenAI, Groq, OpenRouter, Google Cloud Translation and Papago Translation (NAVER Cloud Platform). Register the credentials for your service (for Papago, the client ID and client secret) under "API (cloud or your own server)", then choose it under "Engine used for translation" at the top of the page.
 

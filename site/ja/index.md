@@ -1,8 +1,8 @@
 ---
 pageType: home
 titleSuffix: ノードベースの音声・翻訳・プラグイン対応アプリ
-releasePill: ASTAROT 0.11.0 正式版 · Windows / Linux
-releaseNote: 正式版はASTAROT 0.11.0です。
+releasePill: ASTAROT 0.12.0 正式版 · Windows / Linux
+releaseNote: 正式版はASTAROT 0.12.0です。
 installLink: インストール方法
 description: 音声認識・翻訳・テキスト読み上げ・声の変換・チャット読み取りをノードグラフでつなぎ、プラグインで広げられるデスクトップアプリASTAROTの使い方
 hero:
@@ -22,7 +22,7 @@ hero:
       title: MITライセンス
       sub: VRCT非公式派生
   windowTitle: ASTAROT — 既定のワークフロー
-  windowVersion: "0.11.0"
+  windowVersion: "0.12.0"
   shot:
     src: /screenshots/ja/io-flow.webp
     alt: ASTAROTのノードグラフとインスペクター画面
@@ -36,7 +36,7 @@ flow:
   subtitle: 自分の声や入力文を相手へ届ける経路と、相手の声や画面の文字を字幕にする経路を1つの画面で組みます。
   linkText: 声と文字の流れを見る
   link: /ja/guide/how-it-works
-  diagramTitle: 既定ワークフローの構成図（0.11.0）
+  diagramTitle: 既定ワークフローの構成図（0.12.0）
   legendVoice: 声（音声）
   legendText: 文字（テキスト）
   legendSpeech: 読み上げ音声

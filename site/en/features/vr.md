@@ -16,6 +16,8 @@ Use the table above to check what you need for the display you want to use.
 
 ### Show captions in VR (caption overlay)
 
+Preview the position and depth before checking in your headset. For both small and large captions, enter whole seconds of zero or more for display and fade times. A negative value leaves the previous setting in place. Check highlighted fields if a change does not take effect.
+
 Open Settings → "Captions and VR" to adjust the VR overlay. Send sample text to check its position in your headset.
 
 ![Settings → Captions and VR](/screenshots/en/vr.webp)
@@ -42,6 +44,8 @@ This example connects Text input directly to Text (original) on the Caption over
 - They do not appear above an app in exclusive full screen (a mode in which the app takes over the whole display). VRChat's full screen is a borderless window, so they do appear there.
 
 ### Use the launcher on your wrist
+
+Check the distance label when positioning a panel. If the caption overlay fails to start, you can retry as soon as the error appears.
 
 We have not verified the launcher with a real headset.
 
