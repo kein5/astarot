@@ -12,7 +12,7 @@ This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal
 
 ## Three layers
 
-1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the theme Lilac the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In any other theme, the default Graphite too, they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps.
+1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the theme Lilac the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In the other dark themes, including the default Graphite, they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps. Light palettes use the light end for surfaces and the dark end for text. The role table below describes dark themes.
 2. The roles of `SegalPalette`. A role names what a color is for, and takes one step of a scale, whole or at a fixed alpha. Only the colors that keep their meaning in every theme are outside the scales: warning, failed, the destructive fill, success and the four speakers.
 3. The projection, `SegalTheme::to_cpui_theme`. Every color of CPUI's theme takes a role. A theme scoped to one widget in `widgets.rs` narrows a color where CPUI uses one color for several jobs.
 
@@ -100,7 +100,7 @@ The themes scoped to one widget:
 
 ## The ten rules and their checks
 
-The tests are in [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) unless another file is named. Each runs over the six presets and over the sweep of the user's own colors (33 × 33 pairs, the Vitest sweep of `themes.test.ts`), and a failure lists every theme and pair that falls short.
+The tests are in [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) unless another file is named. Each runs over the nine presets and over the sweep of the user's own colors (33 × 33 pairs, the Vitest sweep of `themes.test.ts`), and a failure lists every theme and pair that falls short.
 
 | Rule | How Segal keeps it | Test |
 |---|---|---|
@@ -109,8 +109,8 @@ The tests are in [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) unles
 | 3. Ten steps from 50 to 900, no color made on the spot | Every scale gets darker step by step. Every role is a step or a kept color, every color of CPUI's theme is a role, and the kit's widgets write no color: outside the tokens, a color is blended only between two roles while a hover eases in | `every_scale_has_ten_steps_from_light_to_dark`, `every_role_is_a_step_of_a_scale_or_a_kept_color`, `every_color_cpui_draws_is_a_role`, `the_widgets_make_no_color_of_their_own` |
 | 4. Names say the role, not the look | No role is named for a color or a lightness | `every_role_is_named_for_what_it_does` |
 | 5. One color is clicked | The accent fills only what is pressed. The brand also marks the selected page, the active state and its readout (`DESIGN.md` "Colors"), which the test lists as the whole of its other uses. A destructive action is red words on no fill, never a red fill | Rule 1's test; `stop_is_red_words_on_no_fill_while_there_is_something_to_stop` (`native/ui/tests/control_panel.rs`); `a_question_starts_on_cancel_and_answers_from_the_keyboard` (`widgets.rs`) |
-| 6. Every state is designed | The primary fill lightens under the pointer and darkens when pressed. The grounds, the raised fill (a toggle that is on) and the fill under the pointer are four looks. The focus ring is not the fill. Disabled is half strength | `every_state_has_its_own_look` |
-| 7. Dark is not the light theme turned over | Every theme is dark. A layer nearer the user is lighter (rail, canvas, surface, raised), and the shadow is darker than every ground. The canvas is not black, and the presets' text is not pure white | `every_theme_is_dark_and_its_layers_rise_toward_the_light` |
+| 6. Every state is designed | The primary fill lightens under the pointer and darkens when pressed. The grounds, the raised fill (a toggle that is on) and the fill under the pointer are four looks. The focus ring is not the fill. Disabled controls use 50% opacity, or 82% in light settings panels to keep labels readable | `every_state_has_its_own_look` |
+| 7. Light and dark layers | Both modes get lighter from rail to canvas to surface to raised surface. Text and focus use the opposite end of the scale from the background. CPUI reports the selected mode | `every_theme_reports_its_mode_and_separates_its_layers` |
 | 8. Body text reaches 4.5:1 | Every pair of text and ground that CPUI and the kit draw, the tinted readouts and the red words included | `text_reaches_4_5_on_every_ground_it_stands_on`; the palette's own contrasts in `themes.rs` and `tokens.rs` |
 | 9. Color is never the only sign | Edges, marks, the focus ring and a progress bar's value reach 3:1 on what is beside them. The screens say a state in words or a shape as well: a readout has words, a toast in a tone has the tone's icon, the restart offer's badge says what it means, a switch moves its knob, and mute says its state to assistive technology | `edges_marks_and_the_focus_reach_3_on_what_is_beside_them`; `mute_shows_the_reported_mute_and_asks_for_the_toggle` (`control_panel.rs`) |
 | 10. Greys and shadows carry the brand's hue | The neutral scale has the base color's hue, the shadow and the scrim are neutral 900 rather than black, and a preset's base color is within 20 degrees of its accent's hue | `the_greys_and_the_shadows_carry_the_base_hue` |
@@ -168,7 +168,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 3つの層
 
-1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。テーマ「Lilac」では、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。既定の Graphite を含むほかのテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。
+1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。テーマ「Lilac」では、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。既定の Graphite を含むほかのダークテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。ライトでは明るい側の段を面に、暗い側の段を文字に使います。下の役割の表はダークの配色です。
 2. `SegalPalette` の役割です。役割は色を何に使うかを名前にし、階調の1つの段を、そのままか決まった透明度で取ります。階調の外にあるのは、どのテーマでも意味を変えない色だけです。警告、失敗、破壊的な操作の塗り、成功、4人の話者の色がそれにあたります。
 3. 投影（`SegalTheme::to_cpui_theme`）です。CPUI のテーマの色は、どれも1つの役割を取ります。CPUI が1つの色をいくつもの仕事に使うところは、`widgets.rs` で1つの部品に絞ったテーマが色を狭めます。
 
@@ -256,7 +256,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 10の決まりとその確かめ方
 
-ほかのファイルの名前を書いていない試験は [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) にあります。どの試験も、6つのプリセットと、利用者の色の掃引（33 × 33 の組。`themes.test.ts` の Vitest の掃引と同じ）で流します。落ちたときは、届かなかったテーマと組をすべて挙げます。
+ほかのファイルの名前を書いていない試験は [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) にあります。どの試験も、9つのプリセットと、利用者の色の掃引（33 × 33 の組。`themes.test.ts` の Vitest の掃引と同じ）で流します。落ちたときは、届かなかったテーマと組をすべて挙げます。
 
 | 決まり | Segal の守り方 | 試験 |
 |---|---|---|
@@ -265,8 +265,8 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | 3. 50〜900 の10段の階調。その場で色を作らない | どの階調も段ごとに暗くなります。どの役割も段か固定の色で、CPUI のテーマの色はどれも役割です。キットの部品は色を書きません。トークンの外で色を混ぜるのは、ポインターが乗ったときの変化の途中で2つの役割の間をつなぐときだけです | `every_scale_has_ten_steps_from_light_to_dark`、`every_role_is_a_step_of_a_scale_or_a_kept_color`、`every_color_cpui_draws_is_a_role`、`the_widgets_make_no_color_of_their_own` |
 | 4. 名前は見た目ではなく役割で付ける | 色の名前や明るさで名付けた役割はありません | `every_role_is_named_for_what_it_does` |
 | 5. クリックできる色は1つ | アクセントで塗るのは押すものだけです。brand は、選んでいるページ、作業中の状態、その表示欄にも使います（`DESIGN.md` の「Colors」）。試験は、これをほかの使い道のすべてとして挙げます。破壊的な操作は塗りのない赤い文字で、赤い塗りにはしません | 決まり1の試験、`stop_is_red_words_on_no_fill_while_there_is_something_to_stop`（`native/ui/tests/control_panel.rs`）、`a_question_starts_on_cancel_and_answers_from_the_keyboard`（`widgets.rs`） |
-| 6. 状態は全部設計する | 主な塗りは、ポインターの下で明るく、押すと暗くなります。地、一段上げた塗り（オンのトグル）、ポインターの下の塗りは4つの見た目に分かれます。フォーカスの輪は塗りとは別の色です。使えない状態は半分の濃さです | `every_state_has_its_own_look` |
-| 7. ダークモードは反転ではない | どのテーマも暗い色です。利用者に近い層ほど明るく（レール、地、面、一段上げた面の順）、影はどの地よりも暗くなります。地は黒ではなく、プリセットの文字は純粋な白ではありません | `every_theme_is_dark_and_its_layers_rise_toward_the_light` |
+| 6. 状態は全部設計する | 主な塗りは、ポインターの下で明るく、押すと暗くなります。地、一段上げた塗り（オンのトグル）、ポインターの下の塗りは4つの見た目に分かれます。フォーカスの輪は塗りとは別の色です。使えない操作は通常50%の濃さで描きます。ライトの設定画面では文字が読めるよう82%にします | `every_state_has_its_own_look` |
+| 7. ライトとダークの階層 | どちらもレール、地、面、一段上げた面の順に明るくなります。文字とフォーカスには背景と反対側の段を使います。CPUI は選択したモードを返します | `every_theme_reports_its_mode_and_separates_its_layers` |
 | 8. 本文の文字はコントラスト 4.5:1 以上 | CPUI とキットが描く文字と地のすべての組。色を敷いた表示欄と赤い文字も含みます | `text_reaches_4_5_on_every_ground_it_stands_on`、`themes.rs` と `tokens.rs` のパレットのコントラストの試験 |
 | 9. 色だけで伝えない | 縁、印、フォーカスの輪、進捗バーの値は、隣の色に対して 3:1 に届きます。画面は状態を言葉か形でも伝えます。表示欄には言葉があり、状態の付いた通知にはその状態のアイコンがあり、再起動の案内のバッジは意味を言葉で言い、スイッチはつまみが動き、ミュートは状態を支援技術に伝えます | `edges_marks_and_the_focus_reach_3_on_what_is_beside_them`、`mute_shows_the_reported_mute_and_asks_for_the_toggle`（`control_panel.rs`） |
 | 10. グレーと影にはブランドの色味を含める | neutral の階調はベース色の色相を持ちます。影と暗幕は黒ではなく neutral 900 です。プリセットのベース色の色相は、アクセントの色相から 20 度以内です | `the_greys_and_the_shadows_carry_the_base_hue` |

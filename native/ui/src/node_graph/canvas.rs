@@ -2557,11 +2557,11 @@ fn build_painted_edges(
             let mut color = if is_active {
                 base_color
             } else if !flowing {
-                base_color.alpha(0.28)
+                base_color.alpha(if theme.palette.is_light() { 0.9 } else { 0.28 })
             } else if highlighted {
                 base_color
             } else {
-                base_color.alpha(0.84)
+                base_color.alpha(if theme.palette.is_light() { 0.95 } else { 0.84 })
             };
             // Slightly dim sibling/other wires whenever one specific wire is hovered or selected.
             if active_edge.is_some() && !is_active && !will_replace {

@@ -151,11 +151,11 @@ The palette of Lilac comes from the three ASTAROT brand colors (`docs/brand/asta
 
 ### Steps and themes
 
-The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. There is no light theme.
+The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The theme picker groups the six dark presets and custom colors under Dark, and Diurnal, Tabloid and Papyrus under Light. Diurnal keeps the saved ID `paper`.
 
 The front matter holds the values of the theme Lilac, which are also those of the user guide. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
-Use the canvas for the graph and the settings, the deeper rail for navigation, and raised surfaces for fields and groups. Do not build heavy cards. Labels and the switch's position also say whether something is on.
+Use the outermost neutral step for the graph and the canvas for settings, the deeper rail for navigation, and raised surfaces for fields and groups. Do not build heavy cards. Labels and the switch's position also say whether something is on.
 
 ### Colors with a meaning of their own
 
@@ -616,13 +616,13 @@ Lilacの配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から�
 
 アプリの色は10段の目盛り2本から取ります。1本はテーマのアクセントの色から、もう1本はベースの色から作り、どの役割も1つの段を使います。テーマ「Lilac」では、この2色がLilacとDark Plumです。
 
-Graphiteを含むほかのプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
+Graphiteを含むほかのダークプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
 
-段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。明るいテーマはありません。
+段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。テーマ選択ではダークに6種類とカスタムを、ライトに Diurnal、Tabloid、Papyrus を並べます。Diurnal の保存用 ID は従来の `paper` です。
 
 front matterの値はテーマ「Lilac」のもので、利用者向けマニュアルの配色も同じ値です。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 
-グラフと設定の地には`canvas`、移動のための列には濃い`rail`、欄と群には持ち上げた`surface`を使います。重いカードは作りません。オンかどうかはラベルとスイッチの位置でも示します。
+グラフの地には中立色の端の段、設定の地には`canvas`、移動のための列には濃い`rail`、欄と群には持ち上げた`surface`を使います。重いカードは作りません。オンかどうかはラベルとスイッチの位置でも示します。
 
 ### 固有の意味を持つ色
 

@@ -36,7 +36,13 @@ impl ItemMark {
             Self::Off => c.secondary_text.alpha(INACTIVE_OPACITY),
             Self::Stopped | Self::Attention => c.state_warning,
             Self::Starting => c.state_active,
-            Self::Running => STATUS_ACTIVE_GREEN,
+            Self::Running => {
+                if theme.to_cpui_theme().is_dark() {
+                    STATUS_ACTIVE_GREEN
+                } else {
+                    c.success
+                }
+            }
             Self::Failed => c.state_failed,
         }
     }

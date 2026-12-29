@@ -76,7 +76,7 @@ pub const DRAWER_SECONDS: f32 = crate::tokens::SegalMotion::default_motion().nor
 /// Card outer corner radius.
 pub const CARD_RADIUS: f32 = 12.0;
 
-/// Content opacity when a node is stopped or turned off (52%).
+/// Dark theme content opacity when a node is stopped or turned off (52%).
 pub const INACTIVE_OPACITY: f32 = 0.52;
 /// Port opacity for incompatible ports while dragging a wire (25%).
 pub const INCOMPATIBLE_PORT_OPACITY: f32 = 0.25;
@@ -120,7 +120,7 @@ pub struct CardFrameSpec<'a> {
     /// shield over the corner of the icon says so.
     pub confirmed: Option<bool>,
     pub toggle_on: bool,
-    /// Renders card contents at 52% opacity when the node is stopped or off.
+    /// Dims card contents when the node is stopped or off.
     pub inactive_dimmed: bool,
     pub selected: bool,
     pub multi_selected: bool,
@@ -366,7 +366,12 @@ pub fn paint_card_frame(
     let open = spec.settings.is_some_and(|rows| rows > 0.0);
     let ox = PORT_OVERHANG;
     let card_rect = Rect::new(ox, 0.0, width, h);
-    let content_alpha = if spec.inactive_dimmed { INACTIVE_OPACITY } else { 1.0 };
+    // Dark ink blended into a pale surface loses contrast faster than light ink on dark.
+    let content_alpha = match (spec.inactive_dimmed, palette.is_light()) {
+        (false, _) => 1.0,
+        (true, true) => crate::tokens::LIGHT_INACTIVE_OPACITY,
+        (true, false) => INACTIVE_OPACITY,
+    };
 
     // Focus, the resize grip and the switch colors always reflect the current state.
     let hover = if p.theme().motion_enabled(cpui::MotionEffect::Feedback) {

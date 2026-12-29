@@ -1110,6 +1110,12 @@ impl Config {
     fn apply_saved(&self, mut data: Map<String, Value>, linux_locale_language: Option<&'static str>) {
         let saved = data.clone();
         self.state.lock().unwrap().file.saved = data.clone();
+        // Normalize the old display name before the lowercase preset ID check.
+        if let Some(id) = data.get_mut("THEME").and_then(|theme| theme.get_mut("preset"))
+            && matches!(id.as_str(), Some("Paper" | "Diurnal"))
+        {
+            *id = json!("paper");
+        }
         if let Some(voice) = data.get_mut("VOICE_SETTINGS").and_then(Value::as_object_mut) {
             voice.retain(|key, _| !Self::sampling_override(key));
         }

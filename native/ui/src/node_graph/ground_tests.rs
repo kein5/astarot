@@ -1,6 +1,7 @@
 //! Tests of the ground the graph stands on and of the line around it.
 
-use segal_cpui::node_card::{PORT_AUDIO_COLOR, PORT_IMAGE_COLOR, PORT_TEXT_COLOR};
+use astarot_core::controller::messages::plan::free_graph::PortKind;
+use super::{catalog::port_kind_color, graph_border};
 use segal_cpui::{PRESETS, SegalTheme, contrast_ratio, tint_over};
 use astarot_i18n::keys::node_graph::{self as ng, sidebar as words};
 use cpui::accesskit::Role;
@@ -32,7 +33,7 @@ fn bare(shown: &Shown, graph: Rect) -> (f32, f32) {
 }
 
 #[test]
-fn the_graph_stands_on_the_darkest_ground_with_a_line_around_it() {
+fn the_graph_stands_on_a_contrasting_ground_with_a_line_around_it() {
     let _language = astarot_i18n::testing::use_language("en");
     for preset in PRESETS {
         // The canvas, and the list a narrow window has in its place.
@@ -45,12 +46,12 @@ fn the_graph_stands_on_the_darkest_ground_with_a_line_around_it() {
             let (left, right, bottom) = (graph.x.round(), (graph.x + graph.w).round(), (graph.y + graph.h).round());
             let (x, y) = bare(&shown, graph);
 
-            assert!(near(shown.pixel(left - 1., y), palette.border), "{at}: {:x?} at the left", shown.pixel(left - 1., y));
+            assert!(near(shown.pixel(left - 1., y), graph_border(&theme)), "{at}: {:x?} at the left", shown.pixel(left - 1., y));
             assert!(near(shown.pixel(left - 2., y), palette.rail), "{at}: {:x?} outside", shown.pixel(left - 2., y));
-            assert!(near(shown.pixel(right, y), palette.border), "{at}: {:x?} at the right", shown.pixel(right, y));
+            assert!(near(shown.pixel(right, y), graph_border(&theme)), "{at}: {:x?} at the right", shown.pixel(right, y));
             let middle = ((left + right) / 2.).floor();
-            assert!(near(shown.pixel(middle, 0.), palette.border), "{at}: {:x?} at the top", shown.pixel(middle, 0.));
-            assert!(near(shown.pixel(middle, bottom), palette.border), "{at}: {:x?} at the bottom", shown.pixel(middle, bottom));
+            assert!(near(shown.pixel(middle, 0.), graph_border(&theme)), "{at}: {:x?} at the top", shown.pixel(middle, 0.));
+            assert!(near(shown.pixel(middle, bottom), graph_border(&theme)), "{at}: {:x?} at the bottom", shown.pixel(middle, bottom));
             // The tools over the graph stand on the same ground.
             assert!(near(shown.pixel(left + 1., 20.), ground), "{at}: {:x?} beside the tools", shown.pixel(left + 1., 20.));
 
@@ -101,14 +102,14 @@ fn what_is_drawn_on_the_graphs_ground_can_be_read() {
             ("active", p.state_active), ("warning", p.state_warning), ("failed", p.state_failed)] {
             check(what, ink, ground, 4.5);
         }
-        for (what, ink) in [("audio wires", PORT_AUDIO_COLOR), ("text wires", PORT_TEXT_COLOR), ("event wires", p.speaker_c), ("image wires", PORT_IMAGE_COLOR),
+        for (what, ink) in [("audio wires", port_kind_color(PortKind::Audio, &theme)), ("text wires", port_kind_color(PortKind::Text, &theme)), ("event wires", port_kind_color(PortKind::Event, &theme)), ("image wires", port_kind_color(PortKind::Image, &theme)),
             ("a field's edge", p.field_border), ("the focus ring", tint_over(theme.to_cpui_theme().ring, ground))] {
             check(what, ink, ground, 3.);
         }
-        // The line is seen from both sides, and the graph is darker than what surrounds it.
-        assert!(contrast_ratio(p.text, ground) > contrast_ratio(p.text, p.rail), "{}: the graph is not the darkest", preset.id);
-        check("the line on the graph", p.border, ground, 1.5);
-        check("the line on the rail", p.border, p.rail, 1.3);
+        // The line is seen from both sides, and the graph gives text more contrast than the surrounding rail.
+        assert!(contrast_ratio(p.text, ground) > contrast_ratio(p.text, p.rail), "{}: the graph lacks contrast", preset.id);
+        check("the line on the graph", graph_border(&theme), ground, 1.5);
+        check("the line on the rail", graph_border(&theme), p.rail, 1.3);
         check("the ground beside the rail", p.rail, ground, 1.05);
     }
 }
