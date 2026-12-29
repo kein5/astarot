@@ -9,7 +9,7 @@ The requests from the UI to the core and the notifications from the core to the 
 What the columns mean:
 
 - Before initialization: "waits" marks a request that is locked until initialization finishes (the core retries it for up to about 30 seconds, then returns 423 if the lock has not opened). "accepted" marks a request that the core accepts right after startup.
-- CPUI returns an empty release list for `/get/data/available_releases`. The core delegates `/run/update_software` to the host.
+- CPUI returns an empty release list for `/get/data/available_releases`. In CPUI, `/run/update_software` reports a download failure. Use the update page to install an update.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
 ## Requests (603: get 263, set 160, delete 16, enable 48, disable 51, run 65)
@@ -766,7 +766,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 列の意味:
 
 - 初期化前: 「待つ」は初期化が終わるまでロックされる要求（中核が約30秒まで入れ直し、解けなければ423を返す）。「可」は起動直後から受け付ける。
-- CPUIでは`/get/data/available_releases`は空の一覧を返す。中核は`/run/update_software`の処理をホストに任せる。
+- CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`は取得失敗を返す。更新にはアプリの更新画面を使う。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
 ## 要求（603件: 取得 263、設定 160、削除 16、有効化 48、無効化 51、実行 65）

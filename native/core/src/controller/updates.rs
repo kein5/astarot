@@ -3,8 +3,8 @@
 //!
 //! The updater itself belongs to the host: the core receives
 //! one from [`super::Services::software_updates`]. The app (`native/app/src/update.rs`)
-//! gives the same updater its own update page uses: GitHub releases of the project, the
-//! channel of the running version, signed downloads. Without a host the updater is
+//! uses that service for update checks. Its IPC install method reports a download failure.
+//! Only the app update page installs signed downloads. Without a host the updater is
 //! [`Disabled`], which answers as Python shipped it (`BUILTIN_UPDATER_ENABLED = False`): no
 //! release is listed, the start-up check reports no update, and asking to update fails with
 //! `UPDATE_SOFTWARE_DOWNLOAD`.
