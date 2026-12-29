@@ -847,8 +847,17 @@ impl SettingsFrame {
             if !cx.in_scroll {
                 separator(ui, theme);
             }
-            let items = if cx.in_scroll { ui.column().w_fill() } else { ui.scroll().fill().pt(gap).pb(gap) };
-            let focused = items.px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false));
+            let focused = if cx.in_scroll {
+                ui.column().w_fill().px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false))
+            } else {
+                ui.stack().fill().children(|ui| {
+                    let ((focus, rows), area) = ui.scroll().fill().pt(gap).pb(gap).px(MENU_SIDE).children_with_response(|ui| {
+                        ui.column().w_fill().children_with_response(|ui| self.menu_items(ui, cx, usage, false))
+                    });
+                    segal_cpui::setting_surface::scroll_edges(ui, theme.palette.rail, &area, &rows);
+                    focus
+                })
+            };
             // The line says that the rows above it scroll on.
             separator(ui, theme);
             focused | ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme))

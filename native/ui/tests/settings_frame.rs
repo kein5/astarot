@@ -1134,7 +1134,7 @@ fn a_row_of_the_menu_says_what_its_page_is_set_to_now() {
     let mut stage = Stage::tall();
     let said = |stage: &Stage, page: PageId| stage.node(Role::Link, &label(page)).description().unwrap_or_default().to_owned();
     assert_eq!(said(&stage, PageId::Appearance), "Graphite, English, 100%");
-    assert_eq!(stage.rect(Role::Link, &label(PageId::Appearance)).h, 52.0);
+    assert_eq!(stage.rect(Role::Link, &label(PageId::Appearance)).h, 36.0);
     stage.app.config.write(keys::UI_SCALING, 125).expect("scaling");
     stage.frames(2);
     assert_eq!(said(&stage, PageId::Appearance), "Graphite, English, 125%");
