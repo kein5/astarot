@@ -113,7 +113,7 @@ def cells(line):
     return [cell.strip() for cell in CELL_SPLIT.split(line.strip()[1:-1])]
 
 
-def tests_columns(text, headers):
+def _tests_columns(text, headers):
     """(line number, cell) for the header and each row of every table whose column header starts
     with one of `headers`, in that column."""
     found = []
@@ -181,12 +181,12 @@ class SpecNamedTestsTests(unittest.TestCase):
     def test_the_tables_name_tests_and_files_that_exist(self):
         for document, headers in COLUMNS.items():
             text = (ROOT / document).read_text(encoding="utf-8")
-            columns = tests_columns(text, headers)
+            columns = _tests_columns(text, headers)
             with self.subTest(document=document):
                 # Each header names a table, and every table that names tests is read: a header
                 # renamed would leave its table unread. A table added with such a column changes TABLES.
                 for header in headers:
-                    self.assertTrue(tests_columns(text, (header,)), f"{document}: no column starting with {header}")
+                    self.assertTrue(_tests_columns(text, (header,)), f"{document}: no column starting with {header}")
                 tables = sum(1 for _, cell in columns if cell.startswith(headers))
                 self.assertEqual(tables, TABLES[document], f"{document}: tables read with a column starting with {headers}")
                 missing = [f"{document}:{line}: {problem}" for line, cell in columns
@@ -248,10 +248,10 @@ class SpecNamedTestsTests(unittest.TestCase):
             "|---|---|",
             "| two | `a_test_that_was_never_written` |",
         ))
-        self.assertEqual(tests_columns(text, ("Pinned by",)),
+        self.assertEqual(_tests_columns(text, ("Pinned by",)),
                          [(1, "Pinned by"), (3, "`a_test_that_was_never_written` (`dispatch.rs`)")])
         with self.assertRaises(AssertionError):
-            tests_columns("| A | Pinned by |\n|---|---|\n| one | `x` | extra |", ("Pinned by",))
+            _tests_columns("| A | Pinned by |\n|---|---|\n| one | `x` | extra |", ("Pinned by",))
 
 
 if __name__ == "__main__":

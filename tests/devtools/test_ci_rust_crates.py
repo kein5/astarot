@@ -15,7 +15,7 @@ import dev  # noqa: E402
 COMMAND = re.compile(r"cargo (?:test|nextest run) (?P<options>[^\n']*?--manifest-path (?P<crate>[\w/-]+)/Cargo\.toml[^\n']*)")
 
 
-def tested_crates():
+def _tested_crates():
     """The crates whose default tests a command of voice-tests.yml runs: a cargo test or nextest
     run that picks no single test file and runs more than the ignored tests."""
     text = (ROOT / ".github/workflows/voice-tests.yml").read_text(encoding="utf-8")
@@ -30,7 +30,7 @@ def tested_crates():
 
 class CiRustCrateTests(unittest.TestCase):
     def test_the_main_ci_runs_the_tests_of_every_native_crate(self):
-        missing = sorted(set(dev.NATIVE_CRATES) - tested_crates())
+        missing = sorted(set(dev.NATIVE_CRATES) - _tested_crates())
         self.assertEqual(missing, [], "add a cargo test of these crates to voice-tests.yml")
 
 

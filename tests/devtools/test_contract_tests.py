@@ -67,7 +67,7 @@ def disagreements(cell, naming, files):
         f"{span} is listed and names it in no comment" for span in sorted(unnamed)]
 
 
-def test_part(name, text):
+def _test_part(name, text):
     """The part of a file that holds tests: all of a test file, the part of another Rust file
     after its first #[cfg(test)], and nothing of any other file."""
     path = PurePosixPath(name)
@@ -93,7 +93,7 @@ def named_by_tests():
             text = (ROOT / name).read_text(encoding="utf-8")
         except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
             continue
-        part = test_part(name, text)
+        part = _test_part(name, text)
         if part and (not name.endswith(".rs") or RUST_TEST.search(part)):
             files.add(name)
         for identifier in CITED.findall(part):
@@ -138,12 +138,12 @@ class ContractTestsTests(unittest.TestCase):
                      "tests/integration/autoSave.spec.ts", "tools/text-gates/src/tests.rs",
                      "tests/voice/test_ocr_distribution.py"):
             with self.subTest(name=name):
-                self.assertEqual(CITED.findall(test_part(name, cited)), ["CT-01"])
+                self.assertEqual(CITED.findall(_test_part(name, cited)), ["CT-01"])
         source = "// CT-02: the code.\nfn a() {}\n#[cfg(test)]\nmod tests {\n    // CT-03: its test.\n}\n"
-        self.assertEqual(CITED.findall(test_part("native/talk-ai/src/proxy/trust.rs", source)), ["CT-03"])
+        self.assertEqual(CITED.findall(_test_part("native/talk-ai/src/proxy/trust.rs", source)), ["CT-03"])
         for name in ("native/core/src/log.rs", "src-ui/logics/a.ts", "tools/dev.py", "docs/spec/contracts.md"):
             with self.subTest(name=name):
-                self.assertEqual(test_part(name, cited), "")
+                self.assertEqual(_test_part(name, cited), "")
 
 
 if __name__ == "__main__":
