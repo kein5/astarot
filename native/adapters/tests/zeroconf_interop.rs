@@ -1,7 +1,6 @@
 //! Interoperation with python-zeroconf, which the Python implementation used and which
 //! stands in for VRChat's own mDNS here. Runs only when `ASTAROT_ZEROCONF_PYTHON` names a
-//! Python with `zeroconf` installed (for example the backend venv); otherwise it passes
-//! without doing anything.
+//! Python with `zeroconf` installed and the test runner receives `--ignored`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::Ipv4Addr;
@@ -11,8 +10,9 @@ use std::time::{Duration, Instant};
 use astarot_adapters::osc::mdns::{Mdns, ServiceSpec};
 use astarot_adapters::osc::query::OSCJSON_TYPE;
 
-fn python() -> Option<String> {
+fn python() -> String {
     std::env::var("ASTAROT_ZEROCONF_PYTHON").ok().filter(|p| !p.is_empty())
+        .expect("set ASTAROT_ZEROCONF_PYTHON to a Python with zeroconf installed")
 }
 
 const BROWSE: &str = r#"
@@ -54,8 +54,9 @@ zc.close()
 "#;
 
 #[test]
+#[ignore = "requires ASTAROT_ZEROCONF_PYTHON with zeroconf and multicast"]
 fn python_zeroconf_finds_this_advertisement() {
-    let Some(python) = python() else { return };
+    let python = python();
     let name = format!("VRCT:interop{}", std::process::id());
     let mdns = Mdns::start().unwrap();
     mdns.register(ServiceSpec {
@@ -73,8 +74,9 @@ fn python_zeroconf_finds_this_advertisement() {
 }
 
 #[test]
+#[ignore = "requires ASTAROT_ZEROCONF_PYTHON with zeroconf and multicast"]
 fn this_browser_finds_a_python_zeroconf_advertisement() {
-    let Some(python) = python() else { return };
+    let python = python();
     let name = format!("VRChat-Client-PY{}", std::process::id());
     let mut child = Command::new(python)
         .args(["-I", "-c", ADVERTISE, &name, "45679"])

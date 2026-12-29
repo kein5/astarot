@@ -70,19 +70,14 @@ fn the_page_says_who_spoke() {
 /// Runs a fixture script under Node with the page on its input.
 fn run_page_script(name: &str) {
     let script = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    if !std::path::Path::new(&script).exists() {
-        return;
-    }
-    let Ok(mut node) = std::process::Command::new("node")
+    assert!(std::path::Path::new(&script).is_file(), "missing OBS fixture: {script}");
+    let mut node = std::process::Command::new("node")
         .arg(&script)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-    else {
-        eprintln!("Node is required to execute the generated OBS page; skipped");
-        return;
-    };
+        .unwrap_or_else(|error| panic!("cannot run node {script}: {error}"));
     let page = build_overlay_html(&ObsPageSettings { websocket_port: 2231, ..Default::default() }, "test-token");
     node.stdin.take().unwrap().write_all(page.as_bytes()).unwrap();
     let output = node.wait_with_output().unwrap();
