@@ -4,9 +4,9 @@ mod common;
 
 use astarot_core::config::{Platform, keys};
 use astarot_core::controller::live::{
-    LIVE_PROTOCOL_VERSION, LiveRequest, MAX_LIVE_CONNECTIONS, MAX_LIVE_FRAME_BYTES,
+    LIVE_PROTOCOL_VERSION, LiveRequest,
     transport::{
-        ENDPOINT_FILE_NAME, EndpointRecord, LiveClient, LiveIpcHost, ServerFrame,
+        ClientFrame, ENDPOINT_FILE_NAME, EndpointRecord, LiveClient, LiveIpcHost, ServerFrame,
         read_endpoint_record, remove_endpoint_record_if_matching,
     },
 };
@@ -214,26 +214,37 @@ fn enforces_256_kib_frame_limit_and_max_8_connections() {
     let host = LiveIpcHost::new(Arc::clone(&core), "0.11.0-test");
     assert!(host.sync().unwrap());
 
-    // Oversized frame (> 256 KiB) is rejected with SizeLimitExceeded without crashing server.
-    {
-        let mut client = LiveClient::connect(&state_dir).unwrap();
-        let mut raw = vec![b'x'; MAX_LIVE_FRAME_BYTES + 128];
-        raw.push(b'\n');
-        let resp = client.send_raw_line_for_test(&raw).unwrap();
-        match resp {
-            ServerFrame::Response {
-                ok: false, error, ..
-            } => {
-                assert_eq!(error, Some(PlanError::SizeLimitExceeded));
-            }
-            other => panic!("expected SizeLimitExceeded response, got {other:?}"),
-        }
-    }
+    // ADR-029 limits the payload, excluding the newline. Keep the test independent
+    // of the server's constants. Whitespace makes both inputs valid status requests.
+    let mut raw = serde_json::to_vec(&ClientFrame::Request { id: 7, request: LiveRequest::Status }).unwrap();
+    raw.resize(256 * 1024, b' ');
+    raw.push(b'\n');
+    let mut client = LiveClient::connect(&state_dir).unwrap();
+    let reply = client.send_raw_line_for_test(&raw).unwrap();
+    assert!(matches!(reply, ServerFrame::Response { id: 7, ok: true, .. }), "{reply:?}");
+    raw.insert(0, b' ');
+    let reply = client.send_raw_line_for_test(&raw).unwrap();
+    assert!(matches!(reply, ServerFrame::Response {
+        ok: false, error: Some(PlanError::SizeLimitExceeded), ..
+    }), "{reply:?}");
+    drop(client);
 
-    // Hold MAX_LIVE_CONNECTIONS (8) concurrent connections; the 9th must be refused.
+    // The server releases a slot asynchronously, including the oversized sender's.
+    let connect_when_free = || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match LiveClient::connect(&state_dir) {
+                Ok(client) => return client,
+                Err(PlanError::LiveUnavailable) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("connection slot not released: {error:?}"),
+            }
+        }
+    };
     let mut held = Vec::new();
-    for _ in 0..MAX_LIVE_CONNECTIONS {
-        let mut c = LiveClient::connect(&state_dir).unwrap();
+    for _ in 0..8 {
+        let mut c = connect_when_free();
         assert!(c.request(LiveRequest::Status).is_ok());
         held.push(c);
     }
@@ -244,8 +255,7 @@ fn enforces_256_kib_frame_limit_and_max_8_connections() {
 
     // Dropping one connection frees a slot so a new client can connect.
     held.pop();
-    std::thread::sleep(Duration::from_millis(100));
-    let mut ninth = LiveClient::connect(&state_dir).unwrap();
+    let mut ninth = connect_when_free();
     assert!(ninth.request(LiveRequest::Status).is_ok());
 
     drop(held);
