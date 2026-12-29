@@ -2315,6 +2315,10 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         let pages = [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
         for pair in pages.windows(2) {
             assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
+        }
+        let shortcut = button(&PageId::Hotkeys.label().to_string());
+        assert_eq!(shortcut.width(), pages[0].height(), "{shot}");
+        for pair in [pages[0], shortcut, pages[1], pages[2]].windows(2) {
             assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
@@ -3892,6 +3896,33 @@ fn stop_report_lists_all_five_results() {
 }
 
 #[test]
+fn sidebar_shortcut_opens_hotkeys_above_resources() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let name = PageId::Hotkeys.label().to_string();
+    for (width, height) in [(870., 654.), (640., 480.)] {
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, height, 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        let tree = ctx.accessibility();
+        let button = |label: &str| tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten()
+        }).unwrap();
+        let shortcut = button(&name);
+        let resources = button(&ng::sidebar::RESOURCES.to_string());
+        assert!(shortcut.y1 <= resources.y0);
+        assert_eq!(shortcut.x1 - shortcut.x0, resources.y1 - resources.y0);
+        save_offscreen_png(&target, &format!("hotkeys-{width}.png"));
+        click_access_node(&mut ctx, &mut target, &mut app, &name);
+        assert!(!app.is_graph_workspace());
+        assert_eq!(app.settings_frame().page(), PageId::Hotkeys);
+    }
+    run.shutdown();
+}
+
+#[test]
 fn narrow_sidebar_reaches_settings_search_and_the_engine() {
     let _lang=astarot_i18n::testing::use_language("ja");
     let run=TestRealtime::start();
@@ -4085,6 +4116,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             step_frames(&mut ctx, &mut target, &mut app, 4);
         }
         let both = [
+            (PageId::Hotkeys.label(), IconName::Keyboard, side),
             (ng::sidebar::RESOURCES, IconName::Layers, side),
             (ng::sidebar::SETTINGS, IconName::Settings, side),
             (ng::NOTIFICATIONS, IconName::Bell, bar),

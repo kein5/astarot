@@ -119,6 +119,7 @@ pub(super) struct Sidebar {
     return_plus: bool,
     return_resources: bool,
     return_settings: bool,
+    return_hotkeys: bool,
     return_log: bool,
     log: super::log_page::LogPage,
     pub(super) setup: Option<crate::setup_progress::SetupProgress>,
@@ -357,6 +358,7 @@ impl NodeGraphViewState {
         if left {
             // The keyboard is where the user picked the other screen.
             self.sidebar.return_settings = false;
+            self.sidebar.return_hotkeys = false;
             self.sidebar.return_resources = false;
             ui.request_repaint();
         }
@@ -399,7 +401,7 @@ impl NodeGraphViewState {
         let column = Column::new(t, padding);
         // Leave space for a complete row, including its controls, and for the page buttons under
         // the first.
-        let reserved = 280. + setup;
+        let reserved = 280. + column.side + rail::GAP + setup;
         let tight = cx.height < reserved * scale;
         // Too low a window for the page buttons and a row: they scroll with the rest.
         let low = cx.height < rail::PAGES * column.side + (rail::PAGES - 1.) * rail::GAP + 100.;
@@ -671,6 +673,25 @@ impl NodeGraphViewState {
             if log.clicked() && !blocked && !in_log {
                 self.sidebar.page = Page::Log;
                 self.sidebar.log.opened();
+            }
+            // This shortcut goes to a settings page, so it stays icon-only even in the open list.
+            let mut shortcut = |ui: &mut Ui<'_>| {
+                let name = PageId::Hotkeys.label().to_string();
+                let say = Words { name: &name, description: "", hint: &name };
+                let hotkeys = icon_button(ui, theme, column, IconName::Keyboard, say, false, !blocked);
+                returns(ui, &hotkeys, &mut self.sidebar.return_hotkeys);
+                self.sidebar.note(&hotkeys);
+                if hotkeys.clicked() && !blocked {
+                    if !in_settings {
+                        self.sidebar.return_hotkeys = true;
+                    }
+                    actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Hotkeys)));
+                }
+            };
+            if compact {
+                shortcut(ui);
+            } else {
+                column.show(ui, shortcut);
             }
             let in_resources = self.sidebar.page == Page::Resources;
             let resources = page(ui, IconName::Layers, words::RESOURCES, in_resources);
