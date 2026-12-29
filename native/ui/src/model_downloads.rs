@@ -2174,7 +2174,8 @@ impl ModelDownloads {
                 job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded"))
             });
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall);
-            let style = if list {
+            let single_ocr = model.target == "ocr" && only.is_some_and(|ids| ids.len() == 1);
+            let style = if list || single_ocr {
                 style.py(theme.spacing.small)
             } else {
                 style.p(theme.spacing.medium).border(1.0, theme.palette.border).rounded(theme.radii.group).bg(theme.palette.surface)

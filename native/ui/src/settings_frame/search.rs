@@ -2218,7 +2218,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     entry("ocr.models", PageId::Ocr, sections::OCR_MODELS, config_page::ocr::models::TITLE, Some(config_page::ocr::models::DESC), &[config_page::ocr::models::REQUIRED]),
     SettingEntry {
-        advanced: true,
+        advanced: false,
         ..entry(
             "ocr.detector",
             PageId::Ocr,
@@ -2229,7 +2229,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         )
     },
     SettingEntry {
-        advanced: true,
+        advanced: false,
         ..entry(
             "ocr.region",
             PageId::Ocr,
@@ -2240,7 +2240,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         )
     },
     SettingEntry {
-        advanced: true,
+        advanced: false,
         ..entry(
             ocr_rows::VR_REGION,
             PageId::Ocr,
@@ -2251,7 +2251,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         )
     },
     SettingEntry {
-        advanced: true,
+        advanced: false,
         ..entry(
             "ocr.chatbox_filter",
             PageId::Ocr,
