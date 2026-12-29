@@ -108,6 +108,7 @@ pub enum QuickChatState<'a> {
     Sending,
     /// A message has waited longer than [`UNCONFIRMED_AFTER`].
     Unconfirmed,
+    Review(&'a str, bool),
     /// Why the core did not take the last message, in words.
     Refused(&'a str),
     /// The core took the last message, but an output did not get it: which and why.
@@ -125,7 +126,7 @@ pub struct QuickChatContext<'a> {
 
 impl QuickChatContext<'_> {
     fn sending(&self) -> bool {
-        matches!(self.state, QuickChatState::Sending | QuickChatState::Unconfirmed)
+        matches!(self.state, QuickChatState::Sending | QuickChatState::Unconfirmed | QuickChatState::Review(..))
     }
 
     fn can_send(&self) -> bool {
@@ -423,7 +424,7 @@ impl QuickChat {
                                 <row>
                                     {
                                         ui.key("edit", |ui| {
-                                            if cx.state == QuickChatState::Unconfirmed {
+                                            if matches!(cx.state, QuickChatState::Unconfirmed | QuickChatState::Review(_, true)) {
                                                 let name = astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string();
                                                 let (button, anchor) = tool(ui, theme, scale, TOOL_SIDE, theme.palette.state_active, |ui, side| {
                                                     ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
@@ -459,6 +460,7 @@ impl QuickChat {
         match cx.state {
             QuickChatState::NotReady => Some(Said::new(Tone::Waiting, own_text::NOT_READY.to_string())),
             QuickChatState::WaitingForLogs => Some(Said::new(Tone::Waiting, astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string())),
+            QuickChatState::Review(words, _) => Some(Said::new(Tone::Warning, words)),
             QuickChatState::Unconfirmed => Some(Said::new(Tone::Warning, text::QUICK_CHAT_UNCONFIRMED.to_string())),
             QuickChatState::Refused(words) => Some(Said::new(Tone::Failed, words)),
             QuickChatState::NotDelivered(output) => {

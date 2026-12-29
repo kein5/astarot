@@ -167,6 +167,11 @@ impl SettingsApp {
         if !crate::saved_phrases_page::is_on(&self.config) || !link.is_ready() {
             return;
         }
+        self.message.observe_link(link);
+        if self.message.needs_review() {
+            self.platform.commands.send(AppCommand::OpenControlPanel);
+            return;
+        }
         if let Some(hold) = self.saved_phrases.send_hold(&self.config, link, slot) {
             if let Some(notice) = SavedPhrasesPage::hold_notice(slot, &hold) {
                 self.notices.add(notice);

@@ -18,6 +18,7 @@ use segal_cpui::SegalTheme;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
+    Review,
     Idle,
     NotReady,
     WaitingForLogs,
@@ -47,6 +48,7 @@ impl App for Host {
             Shown::WaitingForLogs => QuickChatState::WaitingForLogs,
             Shown::NotReady => QuickChatState::NotReady,
             Shown::Sending => QuickChatState::Sending,
+            Shown::Review => QuickChatState::Review("Check destinations", true),
             Shown::Unconfirmed => QuickChatState::Unconfirmed,
             Shown::Refused => QuickChatState::Refused(REFUSAL),
             Shown::NotDelivered => QuickChatState::NotDelivered(&self.undelivered),
@@ -537,6 +539,19 @@ fn a_press_beside_the_controls_leaves_the_keyboard_with_the_field() {
     assert_eq!(stage.focused(), Some(text::SEND.to_string()));
     stage.press_at(4.0, 4.0);
     assert_eq!(stage.focused(), Some(field_name()));
+}
+
+#[test]
+fn reconnecting_requires_review_and_never_submits_the_draft() {
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("draft");
+    stage.app.shown = Shown::Review;
+    stage.frames(3);
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    stage.click(&astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string());
+    assert_eq!(stage.take_asked(), [QuickChatAction::Edit]);
+    assert_eq!(stage.app.draft, "draft");
 }
 
 #[test]

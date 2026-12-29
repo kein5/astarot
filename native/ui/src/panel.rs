@@ -87,6 +87,7 @@ pub enum PanelAction {
     /// Send what is typed in the message box: Enter or the send button.
     SendMessage,
     OpenHeld,
+    ResumeDraft,
     /// The message box's text was edited.
     MessageEdited,
     /// Send a saved phrase, by its slot.
@@ -187,6 +188,7 @@ pub struct ControlPanel {
     correction_targets: Option<String>,
     pub(crate) held_count: usize,
     pub(crate) overflow: bool,
+    pub(crate) recovery: Option<String>,
     /// The panel's controls, so that Tab goes through them also where they scroll.
     stops: TabStops,
     /// Whether the message box had the keyboard in the last frame.
@@ -220,6 +222,7 @@ impl ControlPanel {
             correction_targets: None,
             held_count: 0,
             overflow: false,
+            recovery: None,
             stops: TabStops::new().closed(),
             message_focused: false,
             composing: false,
@@ -293,6 +296,10 @@ impl ControlPanel {
                         }
                     </col>
                 });
+                if !draft.is_empty() {
+                    let copy = ui.text_input(draft).read_only().w_fill().aria_label(tr!(studio::MESSAGE_INPUT)).response();
+                    self.stops.add(&copy);
+                }
                 self.footer(ui, cx, margin, &mut actions);
                 return;
             }
@@ -496,6 +503,14 @@ impl ControlPanel {
                             ui.text(astarot_i18n::keys::message_outputs::REMOVE.to_string()).w_fill().text_size(theme.typography.description);
                         }
                     }
+                    if let Some(reason) = &self.recovery {
+                        status_readout(ui, theme, ReadoutTone::Warning, reason);
+                        if cx.ready {
+                            let resume = ui.button(astarot_i18n::keys::message_outputs::RESUME.to_string()).small().outline().response();
+                            self.stops.add(&resume);
+                            if resume.clicked() { actions.push(PanelAction::ResumeDraft); }
+                        }
+                    }
                     if self.overflow {
                         status_readout(ui, theme, ReadoutTone::Warning, &astarot_i18n::keys::message_outputs::OVERFLOW.to_string());
                     }
@@ -556,6 +571,7 @@ impl ControlPanel {
                         let field = ui
                             .text_input(draft)
                             .placeholder(tr!(studio::MESSAGE_PLACEHOLDER))
+                            .when(message.sending, |field| field.read_only())
                             .w_fill()
                             .disabled(!cx.ready)
                             .aria_label(tr!(studio::MESSAGE_INPUT))
@@ -585,14 +601,14 @@ impl ControlPanel {
                                 .primary()
                                 .aria_label(tr!(studio::SEND_MESSAGE))
                                 .when(narrow, |button| button.w_fill())
-                                .disabled(!can_send)
+                                .disabled(!can_send || self.recovery.is_some())
                                 .response());
                             if can_send {
                                 self.stops.add(&button);
                             }
                             send |= button.clicked();
                         }
-                        if send && can_send {
+                        if send && can_send && self.recovery.is_none() {
                             actions.push(PanelAction::SendMessage);
                         }
                     });
@@ -629,7 +645,7 @@ impl ControlPanel {
                         // Keyed by its slot: a slot that comes or goes before it does not move the
                         // keyboard to another phrase.
                         ui.key(phrase.slot, |ui| {
-                            let enabled = cx.ready && !phrase.waiting_for_logs;
+                            let enabled = cx.ready && self.recovery.is_none() && !phrase.waiting_for_logs;
                             let button = button_row(ui, theme, &number.to_string(), &phrase.label, &name, enabled);
                             if enabled {
                                 self.stops.add(&button);
