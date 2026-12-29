@@ -121,6 +121,8 @@ pub struct MessageBox {
     send: RequestSlot,
     /// The message on its way, to put back if the core refuses it.
     sent: Option<String>,
+    target_at_send: Option<(Instant, String)>,
+    accepted: Option<(Instant, String, String)>,
     /// Whether VRChat shows the typing indicator now.
     typing: bool,
     /// When the typing indicator was last asked for. Kept when the indicator goes, so that
@@ -137,20 +139,15 @@ impl MessageBox {
         Self::default()
     }
 
-    /// Append recognized lines without taking focus, signalling typing or submitting.
-    /// Only the main panel receives these, never Quick Chat.
+    /// Move one held final into an empty box only on request.
     pub fn receive_held(&mut self, link: &CoreLink) {
-        // A failed send needs the empty draft back before held lines can be appended.
-        if self.is_sending() {
-            return;
+        if !self.is_sending() && self.text.is_empty() && let Some(line) = link.take_held_mic() {
+            self.text = line;
         }
-        let held = link.take_held_mic();
-        if !held.is_empty() {
-            if !self.text.is_empty() {
-                self.text.push(' ');
-            }
-            self.text.push_str(&held);
-        }
+    }
+
+    pub(crate) fn take_accepted(&mut self) -> Option<(Instant, String, String)> {
+        self.accepted.take()
     }
 
     /// Whether a message waits for the core's answer.
@@ -198,8 +195,9 @@ impl MessageBox {
             }
         };
         // Not lost: back in the box, unless something else was typed meanwhile.
-        if !handled
-            && self.text.is_empty()
+        if handled {
+            self.accepted = sent.zip(self.target_at_send.take()).map(|(words, (at, targets))| (at, words, targets));
+        } else if self.text.is_empty()
             && let Some(sent) = sent
         {
             self.text = sent;
@@ -224,6 +222,7 @@ impl MessageBox {
         // Unique among the messages of every run: the time of day and this run's count.
         let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let id = format!("cpui-message-{}-{}", since_epoch.as_millis(), self.count);
+        self.target_at_send = Some((Instant::now(), destinations(link)));
         self.send.send_command(
             link,
             CoreCommand::SendMessageBox(SendMessageBoxRequest::Text {

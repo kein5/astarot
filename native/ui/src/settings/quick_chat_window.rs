@@ -62,6 +62,9 @@ impl SettingsApp {
             && let Some(handled) = self.quick_message.poll(link)
         {
             self.quick_sent_at = None;
+            if let Some(last) = self.quick_message.take_accepted() {
+                self.panel.remember(last);
+            }
             if handled && rules.clear_on_send {
                 self.quick_message.text.clear();
             }

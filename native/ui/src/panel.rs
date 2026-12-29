@@ -86,6 +86,7 @@ pub enum PanelAction {
     OpenFiles,
     /// Send what is typed in the message box: Enter or the send button.
     SendMessage,
+    OpenHeld,
     /// The message box's text was edited.
     MessageEdited,
     /// Send a saved phrase, by its slot.
@@ -181,6 +182,10 @@ pub struct MessageView<'a> {
 pub struct ControlPanel {
     pub(crate) destinations: String,
     details: bool,
+    previous: Option<(std::time::Instant, String, String)>,
+    correction_targets: Option<String>,
+    pub(crate) held_count: usize,
+    pub(crate) overflow: bool,
     /// The panel's controls, so that Tab goes through them also where they scroll.
     stops: TabStops,
     /// Whether the message box had the keyboard in the last frame.
@@ -198,11 +203,21 @@ impl Default for ControlPanel {
 }
 
 impl ControlPanel {
+    pub(crate) fn remember(&mut self, last: (std::time::Instant, String, String)) {
+        if self.previous.as_ref().is_none_or(|old| old.0 < last.0) {
+            self.previous = Some(last);
+        }
+    }
+
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
         Self {
             destinations: String::new(),
             details: false,
+            previous: None,
+            correction_targets: None,
+            held_count: 0,
+            overflow: false,
             stops: TabStops::new().closed(),
             message_focused: false,
             chat_told: false,
@@ -476,6 +491,38 @@ impl ControlPanel {
                         if targets.clicked() { self.details = !self.details; }
                         if self.details {
                             ui.text(astarot_i18n::keys::message_outputs::REMOVE.to_string()).w_fill().text_size(theme.typography.description);
+                        }
+                    }
+                    if self.overflow {
+                        status_readout(ui, theme, ReadoutTone::Warning, &astarot_i18n::keys::message_outputs::OVERFLOW.to_string());
+                    }
+                    if self.previous.is_some() || self.held_count > 0 {
+                        use astarot_i18n::keys::message_outputs as words;
+                        let locked = !draft.is_empty() || message.sending || !cx.ready;
+                        ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                            if let Some((_, text, targets)) = &self.previous {
+                                let hint = if locked { words::CLEAR_FIRST.to_string() } else { format!("{} · {targets}", words::PREVIOUS) };
+                                let edit = ui.button(words::CORRECT.to_string()).small().outline()
+                                    .disabled(locked).aria_description(&hint).tooltip(&hint).response();
+                                if !locked { self.stops.add(&edit); }
+                                if edit.clicked() && !locked {
+                                    *draft = format!("{}{text}", words::CORRECTION);
+                                    self.correction_targets = Some(targets.clone());
+                                }
+                            }
+                            if self.held_count > 0 {
+                                let name = format!("{} ({})", words::HELD, self.held_count);
+                                let open = ui.button(&name).small().outline().disabled(locked)
+                                    .when(locked, |b| b.tooltip(words::CLEAR_FIRST.to_string())).response();
+                                if !locked { self.stops.add(&open); }
+                                if open.clicked() && !locked { actions.push(PanelAction::OpenHeld); }
+                            }
+                        });
+                        if draft.is_empty() {
+                            self.correction_targets = None;
+                        }
+                        if let Some(targets) = &self.correction_targets {
+                            ui.text(format!("{} · {targets}", words::PREVIOUS)).w_fill().text_size(theme.typography.description);
                         }
                     }
                     if is_too_long(draft) {

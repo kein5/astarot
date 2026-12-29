@@ -2763,6 +2763,12 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    correction: "訂正です。"
+    correct: "前の文を訂正"
+    previous: "前回の送信先"
+    held: "保留中の文を開く"
+    overflow: "保留枠がいっぱいです。新しい文は残っていません。"
+    clear_first: "下書きを空にしてから開いてください。"
     targets: "送信先"
     none_active: "確認できた送信先なし"
     recording_now: "ファイルに記録中"
