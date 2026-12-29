@@ -2286,6 +2286,9 @@ model_downloads:
     # A recognition model's review that takes the VAD with it (#1266).
     check_vad: "Silero VAD is already on your PC. Its files will be checked and selected for speech recognition."
     apply_after_download: "The model will be selected after verification. This will not start the server."
+    review_size: "Download"
+    review_license: "License"
+    review_host: "Source"
     with_vad: "The bundled ASR server needs a VAD model too, so it is downloaded together with this one."
     # #517: the VAD taken with a recognition model could not be started; its reason comes from model_downloads.errors.
     superseded_start: "A new request for {{name}} interrupted the original setup. Check which models are in use and select any missing ones."

@@ -1939,3 +1939,10 @@ mod tests {
         bench.tab_to(Role::Button, CLOSE);
     }
 }
+
+/// Keep the label legible on a disabled primary fill while retaining CPUI's disabled semantics.
+pub fn primary_action(ui: &mut Ui<'_>, label: &str, disabled: bool) -> Response {
+    let base = ui.theme();
+    let colors = cpui::Theme { disabled_opacity: 0.8, ..base };
+    ui.with_theme(colors, |ui| ui.button(label).primary().disabled(disabled).response())
+}
