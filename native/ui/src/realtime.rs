@@ -548,6 +548,16 @@ struct ShowRequest {
     reply: mpsc::SyncSender<()>,
 }
 
+impl ShowRequest {
+    fn apply_style(&mut self) {
+        let mut style = self.look.style();
+        if let Some(previous) = self.spec.caption_style.take() {
+            style.prefix_colors = previous.prefix_colors;
+        }
+        self.spec.caption_style = Some(style);
+    }
+}
+
 struct HideRequest {
     /// The captions it takes down. A stop leaves a newer one, and one of the other side, on screen.
     down: Down,
@@ -771,7 +781,7 @@ impl CaptionOverlayHandle {
                                     if let Some(epoch) = shown_epoch {
                                         show.spec.bounds = show.look.bounds(mgr.work_area());
                                         show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
-                                        show.spec.caption_style = Some(show.look.style());
+                                        show.apply_style();
                                         let res = mgr.show(&show.spec);
                                         if res.is_ok() && !show.restyle {
                                             // Shown anew or changed: it stays for its display time.
@@ -797,7 +807,7 @@ impl CaptionOverlayHandle {
                                             show.look = look;
                                             show.spec.bounds = show.look.bounds(mgr.work_area());
                                             show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
-                                            show.spec.caption_style = Some(show.look.style());
+                                            show.apply_style();
                                             if mgr.show(&show.spec).is_err() {
                                                 break;
                                             }
@@ -2046,25 +2056,26 @@ fn push_caption_to_overlay(
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
 ) {
-    push_caption(Side::Microphone, caption, expected_epoch, None, caption_overlay, shutting_down, true, false);
+    push_caption(Side::Microphone, &[], caption, expected_epoch, None, caption_overlay, shutting_down, true, false);
 }
 
 #[cfg(test)]
 fn push_own(caption: &str, epoch: Option<u64>, seq: Option<u64>, overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool) {
-    push_caption(Side::Microphone, caption, epoch, seq, overlay, shutting_down, true, false);
+    push_caption(Side::Microphone, &[], caption, epoch, seq, overlay, shutting_down, true, false);
 }
 
 impl Push {
     /// `restyle` draws the caption on screen again in the look the settings name now, without
     /// giving it a new display time; nothing when it is no longer on screen.
     fn send(&self, caption_overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool, wait_for_completion: bool, restyle: bool) {
-        push_caption(self.side, &self.text, Some(self.epoch), Some(self.seq), caption_overlay, shutting_down, wait_for_completion, restyle);
+        push_caption(self.side, &self.prefix_colors, &self.text, Some(self.epoch), Some(self.seq), caption_overlay, shutting_down, wait_for_completion, restyle);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn push_caption(
     side: Side,
+    prefix_colors: &[Option<[u8; 4]>],
     caption: &str,
     expected_epoch: Option<u64>,
     caption_seq: Option<u64>,
@@ -2083,6 +2094,7 @@ fn push_caption(
         truncate_chars(caption, MAX_CAPTION_TITLE_CHARS)
     );
     spec.caption_text = Some(caption.trim().to_string());
+    spec.caption_style = Some(CaptionStyle { prefix_colors: prefix_colors.to_vec(), ..CaptionStyle::default() });
     let look;
 
     // Fast pre-check under the non-blocking gate so disabled/stopped/stale captions never even
@@ -5402,14 +5414,14 @@ mod tests {
         thread::sleep(Duration::from_millis(250));
         overlay.gate.lock().unwrap().look.opacity = 0.2;
         let before = shown.lock().unwrap().len();
-        push_caption(Side::Microphone, "字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
+        push_caption(Side::Microphone, &[], "字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
         assert_eq!(shown.lock().unwrap().len(), before + 1, "drawn again in the new look");
         // Its time ends 400 ms after it was shown, not after the new look.
         closed.recv_timeout(Duration::from_millis(300)).expect("taken away at the time it was given");
 
         // Once it went away, a new look does not bring it back.
         let before = shown.lock().unwrap().len();
-        push_caption(Side::Microphone, "字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
+        push_caption(Side::Microphone, &[], "字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
         assert_eq!(shown.lock().unwrap().len(), before, "a caption whose time ran out is not drawn again");
         assert!(closed.recv_timeout(Duration::from_millis(600)).is_err(), "nothing was shown to take away");
     }

@@ -37,9 +37,9 @@ omission line along with the remaining text.
 The ordinary font sizes, colors, horizontal alignment, small subtitle padding
 and per-token ruby order (romaji, hiragana, original) remain.
 
-A received realtime caption whose voices the speech server told apart names
+A finalized realtime Listening caption whose voices the speech server told apart names
 them in its large-log header, after "Receive": each voice's name if the user
-gave it one for that session, else its label, joined by `·` ("Mika·B"), cut to
+gave it one for that session, else its localized label, joined by `·` ("Mika·Speaker B"), cut to
 48 characters with `…` (#447, `Subtitles::set_speaker_names`). The header stays
 one row in the default font at the header size; naming a voice redraws the log
 when it shows a caption of that session. In the large-log header, "Receive" uses the received purple made lighter at the
@@ -144,7 +144,7 @@ listed above. A separate test simulates `regex` failing to import at module load
 
 通常の文字の大きさ、色、横の揃え方、小さい字幕の余白、トークンごとのルビの順（ローマ字、ひらがな、原文）はそのまま残す。
 
-受信したリアルタイムの字幕のうち、音声サーバーが声を聞き分けたものは、大きいログの見出しの「Receive」の後ろにその声を挙げる。利用者がそのセッションで声に名前を付けていればその名前を、なければラベルを使い、`·`でつなぎ（「Mika·B」）、48文字を超える分は`…`で切る（#447、`Subtitles::set_speaker_names`）。見出しは既定のフォントの見出しの大きさで1行のままにする。声に名前を付けると、そのセッションの字幕を出しているログを描き直す。大きいログの見出しでは、「Receive」は受信の紫を同じ色相のまま明るくした色（198, 152, 206）、「Send」は送信の青を同じ色相のまま明るくした色（131, 174, 196）、時刻は中間の灰色（168, 168, 168）を使う。背景（41, 42, 45）に対して3色とも6.0:1（WCAG 2.x）で、小さい文字に要る4.5:1を上回る（置き換える前は（168, 97, 180）が3.4:1、（97, 151, 180）が4.5:1、（120, 120, 120）が3.25:1だった）。小さいログは話者の行をメッセージの上の独立した行に書く（`Subtitles::small_log`）。中央揃えで、同じ受信の紫（198, 152, 206）を使い、既定のフォントの60px（本文の92pxの3分の2）で描く。この行は話者のないメッセージが持つ上の余白を使い、メッセージは行の高さの分だけ下へ移る。小さいログが画像を出している間に付けた名前では描き直さない。名前は次の画像から入る。行の高さは結合文字と代替の絵文字も含めて、実際に描く部分が収まるまで伸ばす。使える行より幅の広いルビのトークンは、書記素を壊さない断片に分け、読みはそれぞれ独立して折り返す。この断片は言語として文字と読みが対応することを保証しない。ルビのトークンにない原文は、空白と改行も含めてルビなしで描く。
+聞き取りで確定したリアルタイムの字幕のうち、音声サーバーが声を聞き分けたものは、大きいログの見出しの「Receive」の後ろにその声を挙げる。利用者がそのセッションで声に名前を付けていればその名前を、なければラベルを使い、`·`でつなぎ（「Mika·B」）、48文字を超える分は`…`で切る（#447、`Subtitles::set_speaker_names`）。見出しは既定のフォントの見出しの大きさで1行のままにする。声に名前を付けると、そのセッションの字幕を出しているログを描き直す。大きいログの見出しでは、「Receive」は受信の紫を同じ色相のまま明るくした色（198, 152, 206）、「Send」は送信の青を同じ色相のまま明るくした色（131, 174, 196）、時刻は中間の灰色（168, 168, 168）を使う。背景（41, 42, 45）に対して3色とも6.0:1（WCAG 2.x）で、小さい文字に要る4.5:1を上回る（置き換える前は（168, 97, 180）が3.4:1、（97, 151, 180）が4.5:1、（120, 120, 120）が3.25:1だった）。小さいログは話者の行をメッセージの上の独立した行に書く（`Subtitles::small_log`）。中央揃えで、同じ受信の紫（198, 152, 206）を使い、既定のフォントの60px（本文の92pxの3分の2）で描く。この行は話者のないメッセージが持つ上の余白を使い、メッセージは行の高さの分だけ下へ移る。小さいログが画像を出している間に付けた名前では描き直さない。名前は次の画像から入る。行の高さは結合文字と代替の絵文字も含めて、実際に描く部分が収まるまで伸ばす。使える行より幅の広いルビのトークンは、書記素を壊さない断片に分け、読みはそれぞれ独立して折り返す。この断片は言語として文字と読みが対応することを保証しない。ルビのトークンにない原文は、空白と改行も含めてルビなしで描く。
 
 上限は文字のブロック、連結、背景、外側の余白、最後のテクスチャに、**メモリを確保する前に**かける。
 
