@@ -34,6 +34,9 @@ def test_plugins_page_registers_and_removes_bundled_example(tmp_path):
 
         xdo('windowfocus', window, 'windowsize', window, *size)
         click(label('Later', 'setup'))
+        click(label('Settings', 'workflow'))
+        # At this width the current page name opens the list of settings pages.
+        click(label('Appearance', 'selector'))
         click(label('Plugins', 'menu'))
         click(label('Register', 'example'))
 
@@ -52,7 +55,9 @@ def test_plugins_page_registers_and_removes_bundled_example(tmp_path):
             click((size[0] // 2 - 190, y))
             time.sleep(0.1)
 
-        click(label('Allow', 'confirm'))
+        # The dialog title also says Allow. Tab from the last checkbox past Don't allow to Allow.
+        assert not registry.exists()
+        xdo('key', 'Tab', 'Tab', 'Return')
 
         deadline = time.monotonic() + 10
         while not registry.is_file():
