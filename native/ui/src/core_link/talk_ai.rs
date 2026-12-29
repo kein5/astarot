@@ -120,6 +120,7 @@ impl Snapshot {
 /// user acknowledges virtual microphone output. Only Command::Band proves visibility.
 pub enum Consent<'a> {
     Planned {
+        codex: Option<&'a astarot_core::protocol::input::TalkCodexStartConsent>,
         provider: &'a str,
         destination: &'a str,
         game: Option<&'a str>,
@@ -397,7 +398,7 @@ impl State {
             return false;
         }
         let (mode, provider, pending, destination_str) = match consent {
-            Consent::Planned { provider, destination, game, stream, confirmed, local, bindings, microphone, epoch }
+            Consent::Planned { codex, provider, destination, game, stream, confirmed, local, bindings, microphone, epoch }
                 if (game.is_some() || stream.is_some()) && game.into_iter().chain(stream)
                     .filter(|id| astarot_core::controller::messages::plan::conversation::shared_device(id, local))
                     .eq(confirmed.iter().copied()) => {
@@ -405,9 +406,13 @@ impl State {
                 if !bindings.is_empty() {
                     answers["bindings"] = json!(bindings);
                 }
+                let mut grant = json!({"audio": true, "answers": answers});
+                if provider == "codex" {
+                    let Some(reviewed) = codex else { return false };
+                    grant["codex"] = json!({"working_dir": reviewed.working_dir, "permission": reviewed.permission});
+                }
                 (Mode::Direct, provider, PendingConsent::Direct(
-                    json!({"provider": provider, "destination": destination, "consent": {"audio": true, "answers": answers}})),
-                    destination.to_owned())
+                    json!({"provider": provider, "destination": destination, "consent": grant})), destination.to_owned())
             }
             Consent::Audio { provider, destination } => (
                 Mode::Direct,
@@ -710,6 +715,33 @@ mod tests {
         fn reply(&self, id: RequestId, value: Value) {
             self.receive(Some(id), 200, value);
         }
+    }
+
+    #[test]
+    fn codex_requires_the_reviewed_folder_and_reports_a_signed_out_account() {
+        use astarot_core::protocol::input::TalkCodexStartConsent;
+        let run = Run::ready();
+        let mic = ("host".into(), "mic".into());
+        let local = ["Speakers".into()];
+        let plan = |codex| Consent::Planned {
+            codex, provider: "codex", destination: "stdio://codex-app-server",
+            game: Some("Speakers"), stream: None, confirmed: vec![], bindings: &[],
+            microphone: &mic, local: &local, epoch: 0,
+        };
+        assert!(!run.confirm(plan(None)));
+        let grant = TalkCodexStartConsent { working_dir: "/project".into(), permission: "read_only".into() };
+        let (id, CoreCommand::EnableTalkAi(start)) = run.begin(plan(Some(&grant))).unwrap() else {
+            panic!("expected the reviewed start request");
+        };
+        assert_eq!(start.codex_consent.as_ref(), Some(&grant));
+        assert!(start.indicator_visible && start.reviewed_microphone);
+        run.reply(id, json!({"mode":"direct","provider_id":"codex","session_id":1,"phase":"connecting"}));
+        run.push(json!({"mode":"direct","provider_id":"codex","session_id":1,"phase":"failed","error":"talk_codex_auth_required"}));
+        let view = run.view();
+        assert_eq!(view.phase, Phase::Failed);
+        assert_eq!(view.provider_id.as_deref(), Some("codex"));
+        assert_eq!(view.error.as_deref(), Some("talk_codex_auth_required"));
+        assert!(!view.sending_audio && !view.sending_screen);
     }
 
     fn direct() -> Consent<'static> {

@@ -1355,6 +1355,10 @@ config_page:
                 label: "Talk AI"
                 lead: "Talk with an AI by voice. Sends microphone audio once started."
                 desc: "Adds the Talk AI page and hotkeys. You confirm the service (OpenAI Realtime, Gemini Live or your vLLM-Omni server) and what to send before each conversation. Screen images go out only while sharing, and charges depend on your plan with the service. Turning this on starts no recording or connection."
+            talk_ai_codex:
+                label: "Codex in Talk AI"
+                lead: "Adds Codex to AI services."
+                desc: "Send tasks to Codex CLI on this PC. Sign in with ChatGPT in the CLI. You confirm the folder and permissions each time you start."
             talk_ai_proxy:
                 label: "Talk AI proxy conversation"
                 lead: "Lets Talk AI answer for you when someone calls your name."
@@ -3199,7 +3203,7 @@ talk_ai:
     locked: "During a conversation, the service and the screen settings cannot be changed. End the conversation to change them."
     providers:
         title: "Who you talk with"
-        intro: "Choose whom to talk with. Local connects to a server you run on your PC or in your LAN. API connects to an internet service with your API key."
+        intro: "Choose whom to talk with. Local connects to a server you run on your PC or in your LAN. API connects to an internet service with your API key. To add Codex, turn on Codex in Talk AI under Experimental."
         loading: "Loading the list of services…"
         group:
             api: "API (cloud)"
@@ -3382,6 +3386,21 @@ talk_ai:
     start_needs_chatgpt_plan: "Sign in with ChatGPT before starting a ChatGPT Plan conversation."
     start_needs_chatgpt_plan_scope: "The signed-in ChatGPT account did not grant direct plan permission."
     start_chatgpt_plan_rate_limited: "ChatGPT Plan usage limit reached. Check your ChatGPT usage settings. ASTAROT never switches to a paid API automatically."
+    codex:
+        title: "Codex CLI"
+        desc: "Codex uses your ChatGPT subscription. Your instructions and relevant file contents may be sent to OpenAI. The task runs without network access. API keys are not supported."
+        copy: "Copy Codex sign-in command"
+        login: "Sign in with ChatGPT using codex login in a terminal. ASTAROT checks the account when you start."
+        signed_out: "Codex is not signed in. Run codex login in a terminal and sign in with ChatGPT."
+        consent: "Allow Talk AI to send tasks to Codex"
+        folder: "Working folder"
+        folder_hint: "Enter the full path to an existing folder on this PC. Codex starts here."
+        read_only: "Read only"
+        write: "Allow changes in this folder"
+        manual: "Send each task manually"
+        open_mic: "Send recognized microphone speech automatically"
+        review: "Codex may send your instructions and relevant file contents to OpenAI under your ChatGPT plan."
+        screen: "Only one image is attached to the next message, after you confirm."
     chatgpt_plan:
         title: "ChatGPT Plan (Sign in with ChatGPT)"
         desc: "Use your ChatGPT subscription without an API key. Sign-in opens your browser and tokens stay in your OS credential store only. Screen images are sent one frame at a time on explicit action only."
@@ -5648,6 +5667,7 @@ node_graph:
         summary_talk_ai_openai: "OpenAI Realtime"
         summary_talk_ai_gemini: "Gemini Live"
         summary_talk_ai_local: "Local server"
+        summary_talk_ai_codex: "Codex"
         summary_talk_ai_chatgpt_plan: "ChatGPT Plan"
         summary_voice_unset: "No voice selected"
         summary_key_unset: "No API key"

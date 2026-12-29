@@ -2218,8 +2218,9 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
     use astarot_i18n::keys::app_update;
     use astarot_i18n::keys::config_page::experimental_features::items;
     use astarot_i18n::keys::cpui::settings::experimental_features as cpui_experimental;
-    let rows: [LeadRow; 7] = [
+    let rows: [LeadRow; 8] = [
         ("experimental_features.talk_ai_conversation", items::talk_ai_conversation::LABEL, items::talk_ai_conversation::LEAD, items::talk_ai_conversation::DESC),
+        ("experimental_features.talk_ai_codex", items::talk_ai_codex::LABEL, items::talk_ai_codex::LEAD, items::talk_ai_codex::DESC),
         ("experimental_features.talk_ai_proxy", items::talk_ai_proxy::LABEL, items::talk_ai_proxy::LEAD, items::talk_ai_proxy::DESC),
         ("experimental_features.saved_phrases", items::saved_phrases::LABEL, items::saved_phrases::LEAD, cpui_experimental::SAVED_PHRASES_DESC),
         ("experimental_features.avatar_parameters", items::avatar_parameters::LABEL, items::avatar_parameters::LEAD, items::avatar_parameters::DESC),
@@ -2231,6 +2232,23 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
         for row in rows {
             check_lead_and_hint(language, 1040.0, row);
         }
+    }
+}
+
+#[test]
+fn codex_search_leads_to_the_first_missing_switch_without_enabling_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (talk, target) in [(false, "experimental_features.talk_ai_conversation"), (true, "experimental_features.talk_ai_codex")] {
+        let mut stage = Stage::new();
+        stage.app.absent_sections.clear();
+        stage.app.config.write_json(keys::EXPERIMENTAL_FEATURES, json!({"talk_ai_conversation":talk,"talk_ai_codex":false})).unwrap();
+        let saved = stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES);
+        stage.frames(3);
+        stage.click(Role::TextInput, "Search settings");
+        stage.type_text("Codex");
+        stage.click(Role::ListBoxOption, "Codex in Talk AI");
+        assert_eq!(stage.frame().revealed_setting().unwrap().id, target);
+        assert_eq!(stage.app.config.read_json(keys::EXPERIMENTAL_FEATURES), saved);
     }
 }
 
