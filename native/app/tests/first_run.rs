@@ -21,12 +21,13 @@ use segal_cpui::SegalTheme;
 use serde_json::json;
 use support::{Run, Stage, eventually};
 
-/// Polls as the settings window does, frame after frame, for a while.
-fn poll_for_a_while(first_run: &mut FirstRun, link: &CoreLink, notice_settled: bool) {
-    for _ in 0..30 {
+fn poll_until_loaded(first_run: &mut FirstRun, link: &CoreLink, notice_settled: bool) {
+    eventually("the setup applies both startup flags and finishes any write", || {
         first_run.poll(link, notice_settled);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+        first_run.startup_flags_loaded()
+    });
+    // Give the next frame a chance to act on the loaded flags.
+    first_run.poll(link, notice_settled);
 }
 
 #[test]
@@ -38,7 +39,7 @@ fn on_a_new_profile_it_opens_once_after_the_notice_and_stops_opening_by_itself()
 
     let mut first_run = FirstRun::new();
     // While the usage data notice waits for its answer, it does not open.
-    poll_for_a_while(&mut first_run, &run.link, false);
+    poll_until_loaded(&mut first_run, &run.link, false);
     assert!(!first_run.is_open());
     assert_eq!(run.read("first_run_setup_auto_open"), json!(true), "nothing was written");
 
@@ -54,10 +55,11 @@ fn on_a_new_profile_it_opens_once_after_the_notice_and_stops_opening_by_itself()
 
     // Closed, it does not open again by itself, here or with the next window's state.
     first_run.close();
-    poll_for_a_while(&mut first_run, &run.link, true);
+    assert!(!first_run.is_open());
+    poll_until_loaded(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
     let mut next = FirstRun::new();
-    poll_for_a_while(&mut next, &run.link, true);
+    poll_until_loaded(&mut next, &run.link, true);
     assert!(!next.is_open());
     assert!(run.link.shutdown(support::TIMEOUT));
 }
@@ -69,14 +71,15 @@ fn opened_by_hand_first_it_does_not_open_by_itself_after_later() {
     let mut first_run = FirstRun::new();
     // Opened from its line before the notice is settled, and closed with "Later".
     first_run.open();
-    poll_for_a_while(&mut first_run, &run.link, false);
+    poll_until_loaded(&mut first_run, &run.link, false);
     eventually("the core stops it opening by itself", || {
         first_run.poll(&run.link, false);
         run.read("first_run_setup_auto_open") == json!(false)
     });
     first_run.close();
+    assert!(!first_run.is_open());
     // Once the notice is settled, it does not open again by itself.
-    poll_for_a_while(&mut first_run, &run.link, true);
+    poll_until_loaded(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
     assert!(run.link.shutdown(support::TIMEOUT));
 }
@@ -88,7 +91,7 @@ fn over_saved_settings_it_never_opens_by_itself() {
     run.ready();
     assert_eq!(run.read("first_run_setup_auto_open"), json!(false));
     let mut first_run = FirstRun::new();
-    poll_for_a_while(&mut first_run, &run.link, true);
+    poll_until_loaded(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
     assert!(run.link.shutdown(support::TIMEOUT));
 }
