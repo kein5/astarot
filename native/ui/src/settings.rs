@@ -3631,6 +3631,10 @@ impl SettingsApp {
                     ui.request_repaint();
                 }
                 // The app's turn between frames carries these out, as it does for the tray.
+                PanelAction::Restart => self.platform.commands.send(AppCommand::Restart),
+                PanelAction::OpenStartupLogs => {
+                    self.panel.logs_failed = astarot_platform::opener::open_startup_logs(&self.config.environment().state_dir).is_err();
+                }
                 PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
                 PanelAction::Quit => {
                     if self.ask_to_quit(AskedIn::Panel) != CommandEffect::OpenControlPanel {

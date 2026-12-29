@@ -700,6 +700,20 @@ pub struct PluginValidateResponse {
     pub max_package_bytes: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginInitResponse {
+    pub directory: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDoctorResponse {
+    pub os: String,
+    pub arch: String,
+    pub cargo_found: bool,
+    pub rustc_found: bool,
+}
+
 /// Response payload for offline `plugin pack --json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

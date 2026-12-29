@@ -219,7 +219,7 @@ fn review_cancel_and_consent_wait_for_a_painted_band() {
     stage.key(Key::Enter);
     stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
     assert!(stage.says("Game"));
-    assert!(stage.says("Microphone · Mic A"));
+    assert!(stage.says("Microphone") && stage.says("Mic A"));
     assert!(stage.focused().is_some_and(|(role, name)| role == Role::Button && name == "Cancel"));
     stage.click(Role::Button, "Cancel");
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);
@@ -241,7 +241,7 @@ fn changing_the_address_while_reviewing_revokes_the_confirmation() {
     let mut stage = mount(&run, 720.);
     stage.click(Role::Button, "Start conversation");
     stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
-    assert!(stage.says("Microphone · Mic A"));
+    assert!(stage.says("Microphone") && stage.says("Mic A"));
     run.link.backend().core().config().write(keys::TALK_AI_LOCAL_URL, "ws://127.0.0.1:19347/v1/realtime".to_owned()).unwrap();
     stage.frames_until("revoked", |s| s.find(Role::Button, "Agree and start").is_none());
     assert_eq!(run.link.talk_ai().phase, Phase::Idle);

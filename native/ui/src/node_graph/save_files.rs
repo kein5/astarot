@@ -36,23 +36,42 @@ impl SaveFiles {
         let applied = projects.active.as_ref().filter(|project| project.has_files() && projects.saving.is_none());
         let answer = dialog(ui, theme, key, &words::STOP_FILES.to_string(), |ui| {
             let mut act = |action| actions.push(NodeGraphAction::Files(action));
-            if projects.saving.is_some() {
-                status_readout(ui, theme, ReadoutTone::Info, &words::FILE_LIVE.to_string());
-                ui.text(ng::save_files::ENDS.to_string()).w_fill().text_color(quiet);
-            }
-            for line in projects.file_updates.iter().chain(projects.file_finished.iter().filter(|_| projects.saving.is_none() && !projects.incomplete)) {
-                status_readout(ui, theme, ReadoutTone::Info, line);
-            }
-            for line in &projects.file_problems {
-                status_readout(ui, theme, ReadoutTone::Warning, line);
-            }
-            if !projects.warning_ids.is_empty()
-                && ui.key(("file-warnings", &projects.warning_ids), |ui| ui.button(words::FILE_ACK.to_string()).small().outline().self_start().clicked())
-            {
-                act(FileAction::Acknowledge(projects.warning_ids.clone()));
+            let mut updates = projects.file_updates.iter().chain(projects.file_finished.iter().filter(|_| projects.saving.is_none() && !projects.incomplete)).peekable();
+            if projects.saving.is_some() || updates.peek().is_some() {
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                    if projects.saving.is_some() {
+                        status_readout(ui, theme, ReadoutTone::Info, &words::FILE_LIVE.to_string());
+                        ui.text(ng::save_files::ENDS.to_string()).w_fill().text_color(quiet);
+                    }
+                    for line in updates {
+                        ui.text(line).w_fill();
+                    }
+                });
             }
             if let Some(notice) = projects.saving_notice {
-                status_readout(ui, theme, if is_failure(notice) { ReadoutTone::Failed } else { ReadoutTone::Info }, &notice.to_string());
+                let background = if is_failure(notice) {
+                    segal_cpui::tint_over(theme.palette.failed_tint, theme.palette.surface)
+                } else {
+                    theme.palette.surface
+                };
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(background).rounded(theme.radii.control).children(|ui| {
+                    status_readout(ui, theme, if is_failure(notice) { ReadoutTone::Failed } else { ReadoutTone::Info }, &notice.to_string());
+                });
+            }
+            if !projects.file_problems.is_empty() || !projects.warning_ids.is_empty() {
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
+                    ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+                        ui.text(format!("{} ({})", words::FILE_WARNINGS, projects.file_problems.len())).w_fill();
+                        if !projects.warning_ids.is_empty()
+                            && ui.key(("file-warnings", &projects.warning_ids), |ui| ui.button(words::FILE_ACK.to_string()).small().outline().clicked())
+                        {
+                            act(FileAction::Acknowledge(projects.warning_ids.clone()));
+                        }
+                    });
+                    for line in &projects.file_problems {
+                        ui.text(line).w_fill();
+                    }
+                });
             }
             let nothing_shown = projects.saving.is_none()
                 && projects.file_updates.is_empty()
@@ -61,13 +80,18 @@ impl SaveFiles {
                 && projects.saving_notice.is_none();
             let mut start = None;
             if let Some(project) = applied {
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    for file in saved_files(project) {
-                        ui.text(file).w_fill();
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                    for (source, formats) in saved_files(project) {
+                        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+                            ui.text(&source).text_size(theme.typography.body);
+                            for format in formats {
+                                segal_cpui::components::state_chip(ui, theme, &format, ReadoutTone::Info);
+                            }
+                        });
                     }
                     // A saved chat answer is no part of the recording.
                     if project.files[1] & WAV != 0 {
-                        ui.text(words::FILE_CHAT_SCOPE).w_fill().text_color(quiet);
+                        ui.text(words::FILE_CHAT_SCOPE).text_size(theme.typography.description).w_fill().text_color(quiet);
                     }
                 });
                 let field = self.folder.show(ui, None, words::FILE_FOLDER, words::PICK_FOLDER, PickKind::Folder, free);
@@ -81,10 +105,13 @@ impl SaveFiles {
             let checked = projects.prepared.as_ref().filter(|(pending, ..)| start.as_ref() == Some(pending));
             if let Some((_, path, _)) = checked {
                 let shown_path = crate::path_picker::display_path(path);
-                ui.text(tr!(words::FILE_DESTINATION, path = shown_path.as_ref())).w_fill();
+                ui.column().w_fill().p(theme.spacing.small).rounded(theme.radii.control).bg(theme.palette.surface_elevated).children(|ui| {
+                    ui.text(tr!(words::FILE_DESTINATION, path = shown_path.as_ref())).mono().w_fill();
+                });
             }
+            ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
             if applied.is_some()
-                && ui.button(words::FILE_RECOVER.to_string()).small().ghost().self_start().disabled(!ready).clicked()
+                && ui.button(words::FILE_RECOVER.to_string()).small().link().disabled(!ready).clicked() && ready
             {
                 act(FileAction::Recover(self.folder.path.clone()));
             }
@@ -98,7 +125,7 @@ impl SaveFiles {
                         Some((.., id)) => (words::FILE_START, FileAction::Confirm(*id)),
                         None => (words::FILE_CHECK, start),
                     };
-                    if ui.button(label.to_string()).outline().disabled(!ready).clicked() {
+                    if ui.button(label.to_string()).primary().disabled(!ready).clicked() {
                         act(action);
                     }
                 }
@@ -106,6 +133,7 @@ impl SaveFiles {
                     act(FileAction::CancelDestination);
                 }
                 close.clicked()
+            })
             })
         });
         answer == Some(true) || !ui.is_dialog_open(key)

@@ -27,7 +27,7 @@ use astarot_i18n::tr;
 use astarot_platform::hotkey::ShortcutStatus;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 use cpui::{IconName, Key, KeyCode, Shortcut, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_group, setting_row_trailing, status_readout};
 use serde_json::{Value, json};
 
 use astarot_core::dispatch::CoreCommand;
@@ -660,9 +660,28 @@ impl HotkeysPage {
                 self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
                 // The window opens from here too, with or without a key: as its hotkey
                 // opens it, while the hotkeys are paused for this page.
-                let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
-                page.tab_stop(&open);
-                if open.clicked() {
+                let open_label = quick_chat::OPEN.to_string();
+                let mut open_clicked = false;
+                setting_row_trailing(ui, theme, &open_label, None, TrailingControl::Button, |ui| {
+                    let mut s = ui.theme();
+                    let side = s.control_height_sm;
+                    s.spacing = 0.0;
+                    let open = ui.with_theme(s, |ui| {
+                        ui.button("")
+                            .w(side)
+                            .icon(cpui::IconName::ExternalLink)
+                            .icon_only()
+                            .small()
+                            .outline()
+                            .aria_label(&open_label)
+                            .tooltip(&open_label)
+                            .response()
+                    });
+                    page.tab_stop(&open);
+                    open_clicked = open.clicked();
+                    open.focused()
+                }, |_| {});
+                if open_clicked {
                     self.open_quick_chat = true;
                 }
             });
