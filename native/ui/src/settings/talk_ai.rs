@@ -157,7 +157,9 @@ fn draw(ui: &mut Ui<'_>, theme: &SegalTheme, s: &Snapshot, avatar_error: Option<
                             }
                         }
                     }
-                    ui.text(&heading).text_size(theme.typography.description);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="text-description">{&heading}</text>
+                    });
                 });
             ui.text(sound)
                 .text_size(theme.typography.description)
@@ -171,10 +173,14 @@ fn draw(ui: &mut Ui<'_>, theme: &SegalTheme, s: &Snapshot, avatar_error: Option<
                 .text_size(theme.typography.description)
                 .w_fill();
             if let Some(reason) = control_error(s) {
-                ui.text(reason).text_size(theme.typography.description).text_color(theme.palette.state_warning).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description text-state-warning w-full">{reason}</text>
+                });
             }
             if !proxy && let Some(error) = avatar_error {
-                ui.text(error.to_string()).text_size(theme.typography.description).text_color(theme.palette.state_warning).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description text-state-warning w-full">{error.to_string()}</text>
+                });
             }
         });
     pressed

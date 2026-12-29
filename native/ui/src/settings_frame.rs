@@ -89,7 +89,7 @@ use astarot_i18n::keys::cpui::settings::frame as frame_text;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Color, Font, FontWeight, IconName, Key, Place, Rect, Response, Sizing, Style, Theme, Ui, Widget};
-use segal_cpui::{ReadoutTone, SegalTheme, fold, middle_ellipsis, separator, setting_content_max_width, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, fold, middle_ellipsis, setting_content_max_width, status_readout};
 
 use crate::core_link::{CoreLink, Watch};
 use crate::scroll_anchor::{AnchorKind, ScrollAnchor};
@@ -589,7 +589,7 @@ impl SettingsFrame {
     /// settings found, for [`Self::search_results`] to list under it.
     fn search_field(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage) -> (Rect, Option<Vec<SearchResult>>) {
         let label = tr!(search_text::LABEL).to_string();
-        let (response, region) = block(ui, Style::column().w_fill(), Role::Search, &label, |ui| {
+        let (response, region) = block(ui, segal_cpui::style!(cx.theme, "w-full"), Role::Search, &label, |ui| {
             ui.text_input(&mut self.query)
                 .placeholder(tr!(search_text::PLACEHOLDER))
                 .icon(IconName::Search)
@@ -714,23 +714,33 @@ impl SettingsFrame {
             .children_with_response(|ui| {
                 if results.is_empty() {
                     let words = tr!(search_text::NO_RESULTS).to_string();
-                    block(ui, Style::column().w_fill().p(theme.spacing.medium), Role::Status, &words, |ui| {
-                        ui.text(&words).text_color(theme.palette.secondary_text).w_fill();
+                    block(ui, segal_cpui::style!(theme, "w-full p-md"), Role::Status, &words, |ui| {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-secondary w-full">{&words}</text>
+                        });
                     });
                     return;
                 }
                 let name = tr!(search_text::RESULTS).to_string();
-                block(ui, Style::column().w_fill(), Role::ListBox, &name, |ui| {
+                block(ui, segal_cpui::style!(theme, "w-full"), Role::ListBox, &name, |ui| {
                     ui.scroll().w_fill().max_h(limit).p(theme.spacing.xsmall).children(|ui| {
                         let mut previous = None;
                         for entry in results {
                             if let SearchResult::Setting { entry: setting, .. } = entry {
                                 if previous != Some(setting.page) {
-                                    ui.row().w_fill().px(theme.spacing.small).py(3).items_center().children(|ui| {
-                                        ui.text(setting.page.label()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                                        if previous.is_none() {
-                                            ui.text(tr!(search_text::MATCH_COUNT, count = results.len())).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                                        }
+                                    segal_cpui::view!(ui, theme, {
+                                        <row class="w-full px-sm py-[3] items-center">
+                                            {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="w-full text-description text-secondary">{setting.page.label()}</text>
+                                                });
+                                                if previous.is_none() {
+                                                    segal_cpui::view!(ui, theme, {
+                                                        <text class="text-description text-secondary">{tr!(search_text::MATCH_COUNT, count = results.len())}</text>
+                                                    });
+                                                }
+                                            }
+                                        </row>
                                     });
                                     previous = Some(setting.page);
                                 }
@@ -845,7 +855,9 @@ impl SettingsFrame {
             // Top hairline mirrors the bottom hairline so scrolled items clip cleanly below a
             // defined edge instead of colliding raw with the search field.
             if !cx.in_scroll {
-                separator(ui, theme);
+                segal_cpui::view!(ui, theme, {
+                    <separator />
+                });
             }
             let focused = if cx.in_scroll {
                 ui.column().w_fill().px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false))
@@ -859,7 +871,9 @@ impl SettingsFrame {
                 })
             };
             // The line says that the rows above it scroll on.
-            separator(ui, theme);
+            segal_cpui::view!(ui, theme, {
+                <separator />
+            });
             focused | ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme))
         });
         self.menu_area.keys |= focused;
@@ -874,7 +888,9 @@ impl SettingsFrame {
         let card = ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.small).bg(theme.palette.surface);
         let (_, response) = card.rounded(theme.radii.group).children_with_response(|ui| {
             focused = self.menu_items(ui, cx, usage, columns);
-            separator(ui, theme);
+            segal_cpui::view!(ui, theme, {
+                <separator />
+            });
             focused |= self.setup_entry(ui, theme);
         });
         self.menu_area.keys |= focused;
@@ -1067,7 +1083,7 @@ impl SettingsFrame {
         // Where the app is used: one of three, above what it is used for.
         let mut environment = usage.environment;
         let title = tr!(usage_presets::ENVIRONMENT_TITLE).to_string();
-        block(ui, Style::column().w_fill().gap(theme.spacing.xsmall), Role::RadioGroup, &title, |ui| {
+        block(ui, segal_cpui::style!(theme, "w-full gap-xs"), Role::RadioGroup, &title, |ui| {
             list_title(ui, theme, &title);
             for choice in Environment::ALL {
                 let words = choice.label().to_string();
@@ -1076,7 +1092,9 @@ impl SettingsFrame {
                     let button = ui.radio(&mut environment, choice, "").aria_label(&words);
                     let response = button.tooltip(choice.description()).response();
                     stops.push(response);
-                    ui.text(&words).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{&words}</text>
+                    });
                     response
                 });
                 if row.clicked() && !response.clicked() {
@@ -1095,7 +1113,7 @@ impl SettingsFrame {
 
         let mut toggled: Option<Purpose> = None;
         let title = tr!(usage_presets::PURPOSE_TITLE).to_string();
-        block(ui, Style::column().w_fill().gap(theme.spacing.xsmall), Role::Group, &title, |ui| {
+        block(ui, segal_cpui::style!(theme, "w-full gap-xs"), Role::Group, &title, |ui| {
             list_title(ui, theme, &title);
             for purpose in Purpose::ALL {
                 let mut checked = picked.contains(&purpose);
@@ -1784,13 +1802,17 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: 
             sections::TRANSCRIPTION_SPEAKER => Some(search_text::SOURCE_SPEAKER),
             _ => None,
         };
-        ui.row().w_fill().gap(4).items_center().children(|ui| {
-            marked_text(ui, theme, &label, query, theme.typography.body, p.text);
-            if let Some(scope) = scope {
-                ui.row().px(5).rounded(small).border(1., p.border).children(|ui| {
-                    ui.text(scope.to_string()).text_size(small).text_color(p.secondary_text);
-                });
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full gap-[4] items-center">
+                {
+                    marked_text(ui, theme, &label, query, theme.typography.body, p.text);
+                    if let Some(scope) = scope {
+                        ui.row().px(5).rounded(small).border(1., p.border).children(|ui| {
+                            ui.text(scope.to_string()).text_size(small).text_color(p.secondary_text);
+                        });
+                    }
+                }
+            </row>
         });
         let full = entry.description.or_else(|| entry.texts.iter().copied().find(|key| {
             search::highlight_parts(&key.to_string(), query).iter().any(|(_, hit)| *hit)
@@ -1822,9 +1844,13 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: 
         } else {
             excerpt(&full, query)
         };
-        ui.row().w_fill().items_center().gap(4).children(|ui| {
-            if warning { ui.icon(IconName::Warning).size(small).text_color(p.state_warning); }
-            marked_text(ui, theme, &words, query, small, if warning { p.state_warning } else { p.description_text });
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full items-center gap-[4]">
+                {
+                    if warning { ui.icon(IconName::Warning).size(small).text_color(p.state_warning); }
+                    marked_text(ui, theme, &words, query, small, if warning { p.state_warning } else { p.description_text });
+                }
+            </row>
         });
     });
     response
