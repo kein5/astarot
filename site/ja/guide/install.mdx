@@ -8,7 +8,7 @@ Windowsはこのすぐ下、Linuxは[Linuxの節](#linux)にあります。
 
 ## Windows
 
-1. [GitHub Releases](https://github.com/kein5/astarot/releases)で「Latest」の印が付いた版の「Assets」から、`ASTAROT-0.11.0-windows-x64-setup.exe`をダウンロードします。
+1. [GitHub Releases](https://github.com/kein5/astarot/releases)で「Latest」が付いたリリースの「Assets」から、`ASTAROT-0.11.0-windows-x64-setup.exe`をダウンロードします。
 2. ダウンロードしたファイルを開きます。SmartScreenの警告が出たときは、下の注意のとおりに進めます。
 3. ASTAROTを起動し、設定画面で[最初の設定](./first-setup)に進みます。
 
@@ -16,7 +16,7 @@ Windowsはこのすぐ下、Linuxは[Linuxの節](#linux)にあります。
 Windows版はコード署名をしていません。「WindowsによってPCが保護されました」と出たら、「詳細情報」を押してから「実行」を押します。
 :::
 
-Windowsの配布物はどのPCでも同じです。読み上げ、音声認識、リアルタイム字幕（アプリに入っているspeech.cpp）は、NVIDIA、AMD、IntelのGPUを使えます。0.5まではCPU版とGPU版（CUDA版）を選べましたが、0.5.0から2つの中身は同じだったので、0.6.0から1つにしました。0.5までのGPU版から更新しても、そのまま新しい版になります。
+Windowsの配布物はどのPCでも同じです。読み上げ、音声認識、リアルタイム字幕（アプリに入っているspeech.cpp）は、NVIDIA、AMD、IntelのGPUを使えます。0.5まではCPU版とGPU版（CUDA版）を選べましたが、0.5.0から2つの中身は同じだったので、0.6.0から1つにしました。0.5までのGPU版から更新しても、そのまま新しいバージョンになります。
 
 VRChatへ声を届けるには、仮想ケーブルも必要です（[Windowsの音声経路](./windows-audio)）。
 
@@ -32,7 +32,7 @@ VRChatへ声を届けるには、仮想ケーブルも必要です（[Windowsの
 | インストーラー | 0.5.1以降の新規インストールでは既定で <CopyText>%LOCALAPPDATA%\ASTAROT</CopyText> |
 | ZIP | 展開したフォルダー |
 
-0.7.0以降のインストーラーは更新後に、以前の既定のフォルダー`%LOCALAPPDATA%\VRCT-VOX`の名前を`%LOCALAPPDATA%\ASTAROT`に変更します。名前を変更できなかった場合は、元のフォルダーを確認してください。自分で選んだインストール先は変わりません。
+0.7.0以降のインストーラーは更新後、以前の既定フォルダー`%LOCALAPPDATA%\VRCT-VOX`の名前を`%LOCALAPPDATA%\ASTAROT`へ変更しようとします。名前を変更できなかった場合は、元のフォルダーを確認してください。自分で選んだインストール先は変わりません。
 :::
 
 ## Linux
@@ -55,7 +55,7 @@ sudo dnf install ./ASTAROT-<バージョン>-linux-x64-release.rpm
 
 入る場所と起動のしかたはdebと同じです。消すときは`sudo dnf remove astarot`を実行します。
 
-debとrpmは、Ubuntu 24.04、Debian 13、Fedora 44で、入れられることと、必要なライブラリがそろうことを確かめています。PipeWireのツールとVulkanのドライバーは推奨のパッケージとして入ります。
+debとrpmはUbuntu 24.04、Debian 13、Fedora 44でインストールできることと必要なライブラリがそろうことを確かめています。PipeWireのツールとVulkanのドライバーは推奨パッケージとして入ります。
 
 ### AppImage
 
@@ -83,7 +83,7 @@ tar -xzf ASTAROT-<バージョン>-linux-x64-release.tar.gz
 
 `$XDG_CONFIG_HOME`や`$XDG_DATA_HOME`に絶対パスを指定すると、通常はその下の`astarot`フォルダーを使います。`ASTAROT_CONFIG_DIR`や`ASTAROT_DATA_DIR`でフォルダーを直接指定した場合は、そちらを優先します。deb、rpm、AppImage、tar.gzのどれで起動しても、同じ場所を使います。
 
-0.5.xから0.6.0にすると、最初の起動で`vrct-vox`のフォルダーを中身ごと`astarot`の名前に移します。古い名前は新しいフォルダーへのリンクとして残るので、古い場所を開いても同じファイルが見えます。ほかのASTAROTが動いているときなど、移せないときは古いフォルダーのまま使い、次の起動でまた移します。
+0.5.xから0.6.0へ更新すると、最初の起動で`vrct-vox`フォルダーの中身をそのままに名前を`astarot`へ変更します。古い名前は新しいフォルダーへのリンクとして残るため、古い場所を開いても同じファイルが見えます。ほかのASTAROTが動いているときなど変更できなかった場合は古いフォルダーのまま使い、次の起動時に再試行します。
 :::
 
 ## ダウンロードを確かめる
@@ -92,7 +92,7 @@ tar -xzf ASTAROT-<バージョン>-linux-x64-release.tar.gz
 
 どのファイルをコード署名に出し、誰が署名を承認するかは、[コード署名のポリシー](./code-signing)にあります。
 
-Windowsのインストーラーは取得したZIPを自分で確かめます。0.3.0からは、同じリリースのZIPのSHA-256がインストーラーに入っていて、リリースのページのファイルが差し替えられても、違うZIPは展開しません。
+Windowsのインストーラーは取得したZIPを自分で検証します。0.3.0からは同じリリースのZIPのSHA-256がインストーラーに入っており、リリースのページのファイルが差し替えられても別のZIPは展開しません。
 
 Linuxでは、ダウンロードしたファイルと同じフォルダーに`SHA256SUMS-linux`も置いて、次を実行します。
 
@@ -109,7 +109,7 @@ sha256sum -c --ignore-missing SHA256SUMS-linux
 gh attestation verify ASTAROT-0.11.0-windows-x64-setup.exe --repo kein5/astarot
 ```
 
-0.5.0までのファイルは、リポジトリの名前を`kein5/astarot`に変える前に作ったので、来歴には古い名前の`kein5/VRCT-VOX`が書かれています。0.5.0以前のファイルを確かめるときは、`gh attestation verify ファイル名 --owner kein5 --signer-repo kein5/VRCT-VOX`を実行します。
+0.5.0までのファイルはリポジトリの名前を`kein5/astarot`に変える前に作ったため、来歴には古い名前の`kein5/VRCT-VOX`が書かれています。0.5.0以前のファイルを確かめるときは、`gh attestation verify ファイル名 --owner kein5 --signer-repo kein5/VRCT-VOX`を実行します。
 
 「Verification succeeded!」と出れば、そのファイルはこのリポジトリのワークフローで作られています。失敗した場合は、そのファイルを使わずにIssueで知らせてください。
 :::

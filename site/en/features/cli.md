@@ -37,7 +37,7 @@ Live control is off by default. While it is off, ASTAROT opens no socket or pipe
 Even after you mute output yourself, an external tool can unmute it and let others hear your voice. Turn on "Allow unmuting voice output" only when you intend to allow external tools to unmute output.
 :::
 
-### Temporary enablement for one launch
+### Enable for one launch only
 
 Starting the desktop app with `--enable-live-cli` turns on live connections for that launch only without saving the change to settings. Individual permissions stay limited to what was already turned on in settings at startup. Turning off "Allow live CLI connections" in Settings ends the connection immediately.
 

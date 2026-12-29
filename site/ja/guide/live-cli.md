@@ -1,8 +1,6 @@
 # ライブCLIの使い方
 
-**既定では、ASTAROTはライブCLI接続を受け付けません。**
-
-0.11.0からは、同じPCの端末やスクリプトから`astarot-cli`で実行中のASTAROTを操作できます。
+**既定ではASTAROTはライブCLI接続を受け付けません。** 0.11.0からは、同じPCの端末やスクリプトから`astarot-cli`で実行中のASTAROTを操作できます。
 
 ## 接続して状態を確認する
 
@@ -33,7 +31,7 @@ astarot-cli --mode live --json live watch
 astarot-cli --mode live --json plan save default --name Alpha
 ```
 
-保存したワークフローに切り替えるには「待機中のワークフロー切り替えを許可」をオンにします。例の`1`は、`plan list`で確認した切り替え先の`id`に置き換えます。切り替えただけではマイク入力もリスニングも始まりません。
+保存したワークフローに切り替えるには「待機中のワークフロー切り替えを許可」をオンにします。例の`1`は`plan list`で確認した切り替え先の`id`に置き換えます。切り替えただけではマイク入力も聞き取りも始まりません。
 
 ```sh
 astarot-cli --mode live --json plan apply id:1
@@ -52,9 +50,9 @@ astarot-cli --mode live --json plan apply id:1
 astarot-cli --mode live --json live start translation
 ```
 
-同じスイッチでリスニング（`listening`）とチャット読み取り（`ocr`）の開始も許可します。マイク入力（`mic`）と音声出力（`tts`、`rvc`）の開始は別々に許可します。マイクを使う声質変換には両方の許可が必要です。
+同じスイッチで聞き取り（`listening`）とチャット読み取り（`ocr`）の開始も許可します。マイク入力（`mic`）と音声出力（`tts`、`rvc`）の開始は別々に許可します。マイクを使うボイスチェンジャーには両方の許可が必要です。
 
-VRChatのチャットボックスへの送信、おしゃべりAI、プラグインの利用にはアプリで同意します。CLIでは同意できません。機能の停止やアプリの終了もアプリ側で行います。
+VRChatのチャットボックスへの送信、おしゃべりAI、プラグインの利用にはアプリで同意します。CLIでは同意できません。機能の停止やアプリの終了もアプリ側で操作します。
 
 ## 音声出力をミュートする・解除する
 
@@ -68,9 +66,7 @@ astarot-cli --mode live --json live voice mute
 「音声出力のミュート解除を許可」をオンにすると、自分でミュートした後でも外部ツールが解除できます。相手に声が届くことがあります。
 :::
 
-解除するには、もう一度`live status`を実行します。`TOKEN`を結果の`data.voice.observationToken`の値に置き換えます。
-
-値が変わっていると解除できません。状態を確認し直してから解除するかどうかを決めます。
+解除するにはもう一度`live status`を実行し、`TOKEN`を結果の`data.voice.observationToken`の値に置き換えます。値が変わっているとASTAROTが解除を拒否するため、状態を確認し直してから解除するかどうかを決めます。
 
 ```sh
 astarot-cli --mode live --json live status

@@ -21,7 +21,7 @@
 | `tts_engine_not_ready` | 外部のエンジン（VOICEVOX、COEIROINK、AivisSpeech、SHAREVOX）が応答しません | エンジンを起動して起動が終わるまで待ち、「設定」→「テキスト読み上げ（TTS）」→「外部のサーバーとエンジン」で「エンジンのURL」を確かめて「再確認」を押します |
 | `tts_engine_voice_unset`、`tts_engine_voice_missing` | 外部のエンジンの声が未選択か、保存した声がエンジンに見つかりません | エンジンを起動して「設定」→「テキスト読み上げ（TTS）」（またはワークフローのカードの詳細）で「再確認」を押してから声を選び直します |
 | `tts_engine_query_failed`、`tts_engine_synthesis_failed` | 外部のエンジンが文を受け付けなかったか、声を作れませんでした | 外部のエンジンを起動し直してからもう一度文を送ります |
-| `tts_engine_url_invalid` | 「エンジンのURL」に使える`http://`または`https://`のアドレスではありません | クエリを付けず、お使いのPCやLAN内の`http://`アドレス（例: `http://127.0.0.1:ポート番号`）または`https://`アドレスを入れます |
+| `tts_engine_url_invalid` | 「エンジンのURL」に使える`http://`または`https://`のアドレスではありません | クエリを付けず、お使いのPCやLAN内の`http://`アドレス（例：`http://127.0.0.1:ポート番号`）または`https://`アドレスを入れます |
 
 ### 一部の文が読み上げられない {#skipped}
 
@@ -35,7 +35,7 @@
 
 | コード | 出る文 | 対処 |
 |---|---|---|
-| `realtime_asr_timeout` | 音声認識サーバーから結果が時間内に返りませんでした。 | スイッチをオフにしてからもう一度オンにします。自動ではつなぎ直しません。続くときは、GPUを使うほかのアプリを閉じます。 |
+| `realtime_asr_timeout` | 音声認識サーバーから結果が時間内に返りませんでした。 | スイッチをオフにしてからもう一度オンにします。自動ではつなぎ直しません。続くときは、GPUを使うほかのアプリを閉じます |
 | `asr_capture_stream_create_failed` | マイクを開けませんでした。 | [マイクが開けない（Windows）](./troubleshooting#マイクが開けないwindows)を見てください |
 | `asr_capture_start_timeout` | マイクから音が届きません。 | [マイクが開けない（Windows）](./troubleshooting#マイクが開けないwindows)を見てください |
 | `realtime_capture_failed` | 音声の取り込みが止まりました。 | デバイスが外れていないか、変わっていないかを確かめてからもう一度オンにします |
@@ -50,11 +50,11 @@ ASTAROTに入っているサーバー（speech.cpp）は、テキスト読み上
 
 | コード | 出る文 | 対処 |
 |---|---|---|
-| `speech_server_vulkan_missing` | Vulkanのライブラリが見つかりません。 | GPUドライバーを入れるか更新します。Linuxでは、Vulkanローダー（`libvulkan1`か`vulkan-loader`）も入れます。 |
-| `speech_server_device_failed` | 選んだ推論デバイスではモデルを動かせませんでした。 | GPUドライバーを更新します。 |
+| `speech_server_vulkan_missing` | Vulkanのライブラリが見つかりません。 | GPUドライバーを入れるか更新します。Linuxでは、Vulkanローダー（`libvulkan1`か`vulkan-loader`）も入れます |
+| `speech_server_device_failed` | 選んだ推論デバイスではモデルを動かせませんでした。 | GPUドライバーを更新します |
 | `speech_server_model_unreadable` | サーバーがモデルファイルを読めませんでした。 | ファイルが壊れているか、途中までしかないか、GGUFではありません。ASTAROTで取得したモデルはカードに「読み込み失敗」と出るので、そこから取得し直します。自分で用意したファイルなら、別のファイルを選びます |
 | `speech_server_model_too_new` | モデルファイルには、新しい版のASTAROTが必要です。 | ファイルは壊れていないので、取得し直しても使えるようになりません。「設定」→「アップデート」でASTAROTを更新するか、別のファイルを選びます |
-| `speech_server_model_unsupported` | モデルファイルは、この版のASTAROTでは使えない種類のモデルです。 | 別のファイルを選びます。speech.cpp向けのモデルなら、あとの版で使えるようになることがあります。ほかのプログラム向けのファイルは、どの版でも使えません |
+| `speech_server_model_unsupported` | モデルファイルは、この版のASTAROTでは使えない種類のモデルです。 | 別のファイルを選びます。speech.cpp向けのモデルなら、あとのバージョンで使えるようになることがあります。ほかのプログラム向けのファイルはどのバージョンでも使えません |
 | `speech_bundle_missing_or_invalid` | 同梱のspeech.cppが見つからないか壊れています。 | ASTAROTを入れ直します |
 
 ## ボイスチェンジャー（RVC） {#rvc}
@@ -84,6 +84,6 @@ ASTAROTに入っているサーバー（speech.cpp）は、テキスト読み上
 | コード | 出る文 | 対処 |
 |---|---|---|
 | `managed_setup_tools_missing` | 自動準備にはpw-loopbackとsystemctlが必要です。 | PipeWireのツールを入れます。systemdを使わない環境では、[仮想マイクを手作業で用意します](./linux-audio#manual-setup) |
-| `managed_setup_conflict` | 既存の仮想マイク設定と競合しています。 | 同じ名前のサービスかデバイスがあります。ASTAROTが作ったものではないか、あとから内容が変わったものです。ASTAROTは手を付けません。自分で取り除いてから、仮想マイクをもう一度準備します |
+| `managed_setup_conflict` | 既存の仮想マイク設定と競合しています。 | 同じ名前のサービスかデバイスがあります。ASTAROTが作ったものではないか、あとから内容が変わったものです。ASTAROTは既存のサービスを変更しないため、自分で取り除いてから仮想マイクをもう一度準備します |
 | `managed_setup_manual_config_pending` | 以前の手動PipeWire設定がまだ有効になっていません。 | PipeWireを再起動して置いたファイルを読み込ませるか、そのファイルを取り除きます |
 | `mute_state_unavailable`、`invalid_mute_state` | （コードだけが出ます） | 設定フォルダーの`voice_mute_state.json`を読み書きできないため、ミュートしたままになっています。ディスクの空きとフォルダーの権限を確かめて「ミュートする」を押し、続けて「ミュートを解除」を押します |

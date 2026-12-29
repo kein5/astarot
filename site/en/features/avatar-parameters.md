@@ -40,4 +40,4 @@ With the link on, read a short text aloud and look at your avatar's parameters i
 ## Troubleshooting
 
 - If the avatar's toggles do nothing, check that VRChat runs on the same PC and that OSCQuery is on under Settings → "Advanced".
-- If a language toggle does nothing, check that its name ends with a language tag ASTAROT knows, such as `ja-JP` or `en-US`.
+- If a language toggle does nothing, check that its name ends with a language tag supported by ASTAROT, such as `ja-JP` or `en-US`.

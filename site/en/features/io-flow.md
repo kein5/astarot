@@ -59,7 +59,7 @@ You make, change and save workflows in the graph only. If you open another workf
 
 ### Trigger an action with a hotkey or audio level
 
-Apply the workflow to register its hotkeys. For example, connect a Hotkey trigger to a phrase and set the shortcut to `Ctrl+F9`. Choose a different shortcut if a saved action already uses it. ASTAROT pauses the shortcuts while you record a new one.
+Apply the workflow to register its hotkeys. For example, connect a Hotkey trigger to a phrase and set the hotkey to `Ctrl+F9`. Choose a different key if a saved action already uses it. ASTAROT pauses hotkeys while you record a new one.
 
 Connect a microphone or speaker to an Audio level trigger and set the threshold in dBFS. The trigger listens only during speech recognition. While the level stays at or above the threshold, it can fire again after each cooldown. It cannot start a screen capture.
 
@@ -89,7 +89,7 @@ The ASTAROT icon in the system tray has a small mark at its lower right for the 
 | Green ring with a gap | Starting |
 | Green dot | Running |
 | Orange ring | On, but nothing runs |
-| Orange "!" | Something needs you. Hover over the icon to see what |
+| Orange "!" | Action needed. Hover over the icon to see details |
 | Red "×" | Something could not start or stopped with an error. The control panel says why |
 
 The menu of the icon (right mouse button) has the name of the workflow that is on. Choose the name or **Stop all** to stop everything. ASTAROT asks first. While a microphone card of that workflow is on, the menu also has **Mic input**, which turns only the microphone on or off. To change to another workflow, use the sidebar or the control panel.
@@ -104,15 +104,15 @@ Save the workflow and turn it on. Press the file icon on the control panel, and 
 
 Choose a drive that supports hard links. Otherwise, files keep their .part suffix and the app reports them as incomplete. After you press **Stop all**, wait for the save to finish before closing the app or disconnecting the drive. The app still needs to write the last data and finish the files.
 
-**Saving to files** shows the numbers of saves still in progress and recent saves that finished. Check the number before disconnecting the drive. Note any missing data times and file locations there before choosing **Dismiss reviewed warnings for completed saves**. Starting another save keeps these warnings. Closing the app clears them.
+**Saving to files** shows the sequence numbers of saves still in progress and recent completed saves. Check the number before disconnecting the drive. Note any missing data times and file locations there before choosing **Dismiss reviewed warnings for completed saves**. Starting another save keeps these warnings. Closing the app clears them.
 
 Keep the folder in place until saving finishes. If the folder moves while the app finishes a file, check **Saving to files** for the last known path or file name. If only the name appears, search for it in your file manager. The app does not track files moved after the check.
 
 Before adding file outputs to a workflow you use with an older version, duplicate it and edit the copy. If you already changed the original, clear all file outputs and save the workflow again in this version. This restores the format older versions can read.
 
-If the folder fills up, check the file name and the time of the gap. To find unfinished files after a restart, apply the workflow again, enter the folder and press **Find unfinished files in this folder**. On Linux, the app keeps temporary files in a private subfolder named `.astarot-parts-<UID>`, where `<UID>` is your user number. It also looks for older files directly in the selected folder if it can list that folder. If the app cannot check the private subfolder, it warns you and still lists any older files it finds. Keep a copy of the .part file before trying to recover it.
+If the folder fills up, check the file name and the time of the gap. To find unfinished files after a restart, apply the workflow again, enter the folder and press **Find unfinished files in this folder**. On Linux, the app keeps temporary files in a private subfolder named `.astarot-parts-<UID>`, where `<UID>` is your user ID. It also looks for older files directly in the selected folder if it can list that folder. If the app cannot check the private subfolder, it warns you and still lists any older files it finds. Keep a copy of the `.part` file before trying to recover it.
 
-If someone renames the private subfolder, the search misses its files. Even if the search finds nothing, ask whoever renamed the folder for its new location. Enter that folder as the destination and run the search again to find its `.part` files.
+If the private subfolder was renamed, the search misses its files. Enter the renamed folder as the destination and run the search again to find its `.part` files.
 
 The search lists up to 64 files in total. On Linux, it checks the private subfolder first. If it finds 64 files there, it skips the selected folder without a warning. To check both locations yourself, show hidden files in your file manager. Look for names starting with `astarot-` and ending in `.part` in both `.astarot-parts-<UID>` and the selected folder itself. On Windows, check the selected folder directly.
 
@@ -120,7 +120,7 @@ The search lists up to 64 files in total. On Linux, it checks the private subfol
 
 Open the menu of the workflow in the sidebar with the right mouse button or Shift+F10, and choose **Export to a file**. The menu beside the name of the open workflow has it too. Review what the file will hold, enter the full path to a new .json file and press **Check destination folder**. Check the resolved path before you press **Export**. The file holds the cards with their places, connections, names and settings, and the languages and translators of the language presets. The dialog shows the names that you gave to cards before you export. The file leaves out the workflow name, devices, reference recordings, chosen plugins, what you agreed to, folder, keys and conversations. Unsaved changes are not in it either. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
 
-To receive a workflow, open the menu of the heading "Workflows" in the sidebar with the right mouse button and choose **Import from a file**. Enter the path to the shared file and press **Import**. The workflow opens in the graph as a new one, with its cards in the same places. If you have unsaved changes, it is only added to the list. Importing starts nothing. Sending to VRChat and Talk AI stay off until you agree to them. Check the devices and models on this computer before you turn it on. You can also import a file from an earlier version, but its cards take the standard places.
+To receive a workflow, open the menu of the heading "Workflows" in the sidebar with the right mouse button and choose **Import from a file**. Enter the path to the shared file and press **Import**. The workflow opens in the graph as a new one, with its cards in the same places. If you have unsaved changes, it is only added to the list. Importing starts nothing. Sending to VRChat and Talk AI stay off until you agree to them. Check the devices and models on your PC before you turn it on. You can also import a file from an earlier version, but its cards take the standard places.
 
 ## Connect more than one input
 

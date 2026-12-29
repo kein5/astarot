@@ -4,7 +4,7 @@ The load figures on this page were measured by running ASTAROT 0.8.0. They show 
 
 ## Operating systems
 
-ASTAROT uses CPUI and Segal. It runs without WebView2, GTK or WebKitGTK.
+ASTAROT uses a native desktop interface and runs without WebView2, GTK or WebKitGTK.
 
 | OS | Requirements |
 |---|---|
@@ -17,7 +17,7 @@ On Linux, the audio route the app manages needs Linux 6.9 or later, PipeWire and
 
 ### Linux libraries for the tar.gz package
 
-For the tar.gz package, install the packages for your distribution before starting ASTAROT. The deb and rpm declare these dependencies for your package manager. CPUI loads the Wayland and X11 libraries and fontconfig at runtime.
+For the tar.gz package, install the packages for your distribution before starting ASTAROT. The deb and rpm packages declare these dependencies for your package manager. ASTAROT loads the Wayland and X11 libraries and fontconfig at runtime.
 
 | Distribution | PipeWire library | Display, keyboard and fonts |
 |---|---|---|
@@ -116,7 +116,7 @@ Because of how the microphone is used, Talk AI and ordinary speech recognition c
 
 ## The whole PC
 
-Even in the heaviest setup measured, ASTAROT alone used 4.0 GiB of VRAM and 1.6 GiB of RAM. VRChat itself also needs VRAM and RAM. What VRChat, SteamVR and Windows take up was not measured this time.
+Even in the heaviest setup measured, ASTAROT alone used 4.0 GiB of VRAM and 1.6 GiB of RAM. VRChat itself also needs VRAM and RAM; what VRChat, SteamVR and Windows use is not included in these measurements.
 
 The table below is an estimate that puts VRChat's side at about 5 GiB of VRAM and about 10 GiB of RAM. In practice, this varies widely with the world you are in and the avatars around you.
 
@@ -151,9 +151,9 @@ Open Settings → "Resources" to compare current GPU and main memory use with th
 
 What is in use now is the memory of the features that are on. It can also include in-app VOICEVOX after it stops. When you turn off text to speech, for example, its program can take a while to end, and its memory counts as in use until it does, even with every feature off.
 
-Safe mode is under Settings → "Resources". It starts on and blocks a feature from starting if the estimated memory use exceeds the limit. The estimate excludes models with no measurements.
+Safe mode is under Settings → "Resources". It starts on and blocks a feature from starting if the estimated memory use exceeds the limit.
 
-In "Memory to leave for VRChat and the rest of the PC", choose how much to leave, from 0 to 8 GB in steps of 1 GB. With 8 GB of VRAM and 16 GB of RAM, leaving 4 GB sets the limits at 4 GB and 12 GB. If you close VRChat and leave just 2 GB, the limits rise to 6 GB and 14 GB. The native app shows both limits below the setting. Changes apply without a restart and leave running features on.
+In "Memory to leave for VRChat and the rest of the PC", choose how much to leave, from 0 to 8 GB in steps of 1 GB. With 8 GB of VRAM and 16 GB of RAM, leaving 4 GB sets the limits at 4 GB and 12 GB. If you close VRChat and leave just 2 GB, the limits rise to 6 GB and 14 GB. Both limits appear below the setting, and changes apply without a restart while running features keep going.
 
 ## Free disk space
 
