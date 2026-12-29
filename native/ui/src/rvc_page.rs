@@ -579,7 +579,9 @@ impl RvcPage {
             let group_hint = format!("{}\n{}", voice::VC_RVC_HINT, voice_ui::RVC_LATENCY_HINT);
             setting_group_with_hint(ui, theme, &own_text::PREPARATION.to_string(), Some(&group_hint), |ui| {
                 if self.state.get("notice").and_then(Value::as_str) == Some("seed_vc_moved_to_rvc") {
-                    status_readout(ui, theme, ReadoutTone::Info, &voice_ui::SEED_VC_MOVED_TO_RVC.to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Info} message={&voice_ui::SEED_VC_MOVED_TO_RVC.to_string()} />
+                    });
                 }
                 // Choosing RVC is its own press: saving another field never switches the mode.
                 let runtime_set = !saved["rvc_runtime"].as_str().unwrap_or_default().is_empty();
@@ -597,18 +599,26 @@ impl RvcPage {
                     (!route_ready, route_words),
                 ];
                 let count = missing.iter().filter(|(needed, _)| *needed).count();
-                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-                    if status != Status::Failed {
-                        status_readout(ui, theme, status.tone(), &status.words());
-                    }
-                    for (needed, key) in missing {
-                        if needed {
-                            segal_cpui::components::state_chip(ui, theme, &key.to_string(), ReadoutTone::Warning);
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full flex-wrap gap-sm items-center">
+                        {
+                            if status != Status::Failed {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={status.tone()} message={&status.words()} />
+                                });
+                            }
+                            for (needed, key) in missing {
+                                if needed {
+                                    segal_cpui::components::state_chip(ui, theme, &key.to_string(), ReadoutTone::Warning);
+                                }
+                            }
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full items-end">
+                                    <text class="text-description">{tr!(own_text::REMAINING, count = count)}</text>
+                                </col>
+                            });
                         }
-                    }
-                    ui.column().w_fill().items_end().children(|ui| {
-                        ui.text(tr!(own_text::REMAINING, count = count)).text_size(theme.typography.description);
-                    });
+                    </row>
                 });
                 if let Some(error) = self.state.get("error").and_then(Value::as_str).filter(|error| !error.is_empty()) {
                     let words = astarot_i18n::errors::notice_key(error)
@@ -618,7 +628,9 @@ impl RvcPage {
                             _ => voice::INPUT_FAILED.to_string(),
                         }, |key| key.to_string());
                     segal_cpui::components::status_banner(ui, theme, ReadoutTone::Failed, |ui| {
-                        status_readout(ui, theme, ReadoutTone::Failed, &format!("{}: {words}", voice::INPUT_ERROR));
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&format!("{}: {words}", voice::INPUT_ERROR)} />
+                        });
                     });
                 }
                 if !route_ready && self.state.get("observation_id").is_some() {
@@ -642,181 +654,217 @@ impl RvcPage {
                             prepare.focused()
                         });
                         if busy {
-                            status_readout(ui, theme, ReadoutTone::Info, &feedback::STOP_CONVERSION.to_string());
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Info} message={&feedback::STOP_CONVERSION.to_string()} />
+                            });
                         }
                         said_under(ui, theme, None, self.writes.refusal("rvc.route"));
                     }
                 }
                 // One's own model and runtime: the paths, typed or picked.
             });
-            segal_cpui::setting_group(ui, theme, &own_text::MODEL_RUNTIME.to_string(), |ui| {
-                ui.row().w_fill().justify_end().children(|ui| {
-                    let link = segal_cpui::text_link_if(ui, theme, &side_menu_labels::ADVANCED_SETTINGS.to_string(), Some(&own_text::SETUP_POINTER.to_string()), true);
-                    page.tab_stop(&link);
-                    if link.clicked() { open = Some(PageId::AdvancedSettings); }
-                });
-                for (name, id, label, extension, placeholder) in PATHS {
-                    let placeholder = placeholder.to_string();
-                    let label = label.to_string();
-                    let saved_path = saved[name].as_str().unwrap_or_default().to_owned();
-                    let (mut focused, mut submitted) = (false, false);
-                    page.row(ui, id, 0.0, |ui, page| {
-                        segal_cpui::components::compact_field_row(ui, theme, &label, None, |ui| {
-                            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                                ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                                    let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
-                                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                                    let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
-                                    let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
-                                    let mut style = ui.theme();
-                                    let side = style.control_height;
-                                    style.spacing = 0.0;
-                                    let pick = ui.with_theme(style, |ui| {
-                                        ui.button("")
-                                            .w(side)
-                                            .icon(IconName::Folder)
-                                            .icon_only()
-                                            .outline()
-                                            .disabled(pick_off)
-                                            .aria_label([label.as_str(), words.as_str()].join(": "))
-                                            .tooltip(&words)
-                                            .response()
-                                    });
-                                    if !pick_off {
-                                        page.tab_stop(&pick);
-                                    }
-                                    focused |= pick.focused();
-                                    if pick.clicked() && !pick_off {
-                                        let request = match extension {
-                                            Some(extension) => PickRequest::new(PickKind::File).title(words.clone()).filter(FileFilter::new(extension, &[extension])),
-                                            None => PickRequest::new(PickKind::Folder).title(words.clone()),
-                                        };
-                                        if dialogs.request(picker(name), request).is_err() && !dialogs.is_pending(&picker(name)) {
-                                            self.picker_missing = true;
-                                        }
-                                    }
-                                });
-                                said_under(ui, theme, None, self.texts.problem(id));
-                            });
-                            focused
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&own_text::MODEL_RUNTIME.to_string()}>
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full justify-end">
+                                {
+                                    let link = segal_cpui::text_link_if(ui, theme, &side_menu_labels::ADVANCED_SETTINGS.to_string(), Some(&own_text::SETUP_POINTER.to_string()), true);
+                                    page.tab_stop(&link);
+                                    if link.clicked() { open = Some(PageId::AdvancedSettings); }
+                                }
+                            </row>
                         });
-                    });
-                    if let Some(typed) = self.texts.settle(id, &saved_path, focused, submitted)
-                        && let Some(link) = link
-                    {
-                        self.save_typed(config, link, id, &typed);
-                    }
-                }
-                if self.picker_missing {
-                    status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
-                }
-                if !numbers_valid(&saved) {
-                    status_readout(ui, theme, ReadoutTone::Failed, &voice_ui::INVALID_RVC_NUMBERS.to_string());
-                }
-                if saved["rvc_index_rate"].as_f64().unwrap_or(0.0) > 0.0 && saved["rvc_index"].as_str().unwrap_or_default().is_empty() {
-                    status_readout(ui, theme, ReadoutTone::Failed, &voice_ui::RVC_INDEX_REQUIRED.to_string());
-                }
-                // The input it converts.
-                let mut options: Vec<(String, String)> = vec![(String::new(), voice::SELECT_INPUT.to_string())];
-                if let Some(key) = &chosen
-                    && source.is_none()
-                {
-                    options.push((key.clone(), voice::DISCONNECTED.to_string()));
-                }
-                options.extend(self.sources.iter().map(|source| (source.key(), source.label.clone())));
-                let hint = if to_device { voice::INPUT_SELECTION_HINT_DEVICE } else { voice::INPUT_SELECTION_HINT };
-                let value = chosen.clone().unwrap_or_default();
-                let (picked, refresh) = listed_choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
-                    Again { words: voice::REFRESH_INPUTS, disabled: !ready || self.sources_read.is_pending() },
-                );
-                if let Some(picked) = picked {
-                    self.choose(picked);
-                }
-                if refresh
-                    && let Some(link) = link
-                {
-                    self.sources_read.send_command(link, CoreCommand::GetDirectVoiceSources);
-                }
-                // Start and Stop, and what Start waits for.
-                if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
-                    ui.text(voice_ui::RVC_CPU_LOAD_WARNING.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                }
-            });
-            segal_cpui::setting_group(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), |ui| {
-                let why = blocked(StartInputs {
-                    to_device,
-                    route_ready,
-                    input_chosen: source.is_some(),
-                    complete: complete(&saved),
-                    needs_selection: needs_selection(&saved),
-                    invalid: self.texts_invalid(),
-                    saving: saving || self.texts_changed() || !self.held.is_empty(),
-                    state_known: status != Status::Unknown,
-                    inputs_failed: self.sources_failed.is_some(),
-                    busy,
-                });
-                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-                    let start_off = !ready || why.is_some();
-                    let start = segal_cpui::widgets::named_primary(ui, &voice::INPUT_START.to_string(), &voice::INPUT_START.to_string(), start_off, true);
-                    if !start_off {
-                        page.tab_stop(&start);
-                    }
-                    if start.clicked()
-                        && !start_off
-                        && let (Some(link), Some(source)) = (link, &source)
-                    {
-                        self.refusal = None;
-                        if let Some(start) = DirectStart::new(&source.id, DirectMode::Converted, &start_options(&saved)) {
-                            self.start.send_command(link, CoreCommand::StartDirectVoice(start));
-                        }
-                    }
-                    // Stop stops the voice changer only: input forwarding, which another page
-                    // starts, is left running.
-                    let converted = self.state.get("mode").and_then(Value::as_str) == Some("converted");
-                    let running = self.state.get("active").and_then(Value::as_bool) == Some(true);
-                    let stop_off = !ready || !(self.start.is_pending() || (converted && (busy || running)));
-                    let stop = ui.button(voice::INPUT_STOP.to_string()).small().outline().disabled(stop_off).response();
-                    if !stop_off {
-                        page.tab_stop(&stop);
-                    }
-                    if stop.clicked()
-                        && !stop_off
-                        && let Some(link) = link
-                    {
-                        self.refusal = None;
-                        self.start.send_command(link, CoreCommand::StopDirectVoice);
-                    }
-                    if needs_selection(&saved) {
-                        let description = if busy { feedback::STOP_CONVERSION } else { voice_ui::SELECT_RVC_PENDING }.to_string();
-                            let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
-                            land(ui, page, rows::SELECT, &button, locked);
-                            if button.clicked()
-                                && !locked
+                        for (name, id, label, extension, placeholder) in PATHS {
+                            let placeholder = placeholder.to_string();
+                            let label = label.to_string();
+                            let saved_path = saved[name].as_str().unwrap_or_default().to_owned();
+                            let (mut focused, mut submitted) = (false, false);
+                            page.row(ui, id, 0.0, |ui, page| {
+                                segal_cpui::components::compact_field_row(ui, theme, &label, None, |ui| {
+                                    segal_cpui::view!(ui, theme, {
+                                        <col class="w-full gap-xs">
+                                            {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <row class="w-full gap-xs items-center">
+                                                        {
+                                                            let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
+                                                            (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                                            let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
+                                                            let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
+                                                            let mut style = ui.theme();
+                                                            let side = style.control_height;
+                                                            style.spacing = 0.0;
+                                                            let pick = ui.with_theme(style, |ui| {
+                                                                ui.button("")
+                                                                    .w(side)
+                                                                    .icon(IconName::Folder)
+                                                                    .icon_only()
+                                                                    .outline()
+                                                                    .disabled(pick_off)
+                                                                    .aria_label([label.as_str(), words.as_str()].join(": "))
+                                                                    .tooltip(&words)
+                                                                    .response()
+                                                            });
+                                                            if !pick_off {
+                                                                page.tab_stop(&pick);
+                                                            }
+                                                            focused |= pick.focused();
+                                                            if pick.clicked() && !pick_off {
+                                                                let request = match extension {
+                                                                    Some(extension) => PickRequest::new(PickKind::File).title(words.clone()).filter(FileFilter::new(extension, &[extension])),
+                                                                    None => PickRequest::new(PickKind::Folder).title(words.clone()),
+                                                                };
+                                                                if dialogs.request(picker(name), request).is_err() && !dialogs.is_pending(&picker(name)) {
+                                                                    self.picker_missing = true;
+                                                                }
+                                                            }
+                                                        }
+                                                    </row>
+                                                });
+                                                said_under(ui, theme, None, self.texts.problem(id));
+                                            }
+                                        </col>
+                                    });
+                                    focused
+                                });
+                            });
+                            if let Some(typed) = self.texts.settle(id, &saved_path, focused, submitted)
                                 && let Some(link) = link
                             {
-                                let mut selection = saved.clone();
-                                selection["mode"] = json!("converted");
-                                selection["engine"] = json!("rvc");
-                                let parsed = Option::<DirectVoiceSettings>::from_request(&selection);
-                                self.writes.send_command(link, SETTINGS_ROW, CoreCommand::SetDirectVoiceSettings(parsed));
+                                self.save_typed(config, link, id, &typed);
                             }
+                        }
+                        if self.picker_missing {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Warning} message={&path_picker::FILE_PICKER_UNAVAILABLE.to_string()} />
+                            });
+                        }
+                        if !numbers_valid(&saved) {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&voice_ui::INVALID_RVC_NUMBERS.to_string()} />
+                            });
+                        }
+                        if saved["rvc_index_rate"].as_f64().unwrap_or(0.0) > 0.0 && saved["rvc_index"].as_str().unwrap_or_default().is_empty() {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&voice_ui::RVC_INDEX_REQUIRED.to_string()} />
+                            });
+                        }
+                        // The input it converts.
+                        let mut options: Vec<(String, String)> = vec![(String::new(), voice::SELECT_INPUT.to_string())];
+                        if let Some(key) = &chosen
+                            && source.is_none()
+                        {
+                            options.push((key.clone(), voice::DISCONNECTED.to_string()));
+                        }
+                        options.extend(self.sources.iter().map(|source| (source.key(), source.label.clone())));
+                        let hint = if to_device { voice::INPUT_SELECTION_HINT_DEVICE } else { voice::INPUT_SELECTION_HINT };
+                        let value = chosen.clone().unwrap_or_default();
+                        let (picked, refresh) = listed_choice_row(
+                            ui,
+                            theme,
+                            page,
+                            ChoiceRow { blocked: busy.then_some(feedback::STOP_CONVERSION), id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
+                            Again { words: voice::REFRESH_INPUTS, disabled: !ready || self.sources_read.is_pending() },
+                        );
+                        if let Some(picked) = picked {
+                            self.choose(picked);
+                        }
+                        if refresh
+                            && let Some(link) = link
+                        {
+                            self.sources_read.send_command(link, CoreCommand::GetDirectVoiceSources);
+                        }
+                        // Start and Stop, and what Start waits for.
+                        if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="w-full text-description text-secondary">{voice_ui::RVC_CPU_LOAD_WARNING.to_string()}</text>
+                            });
+                        }
                     }
-                    // What the conversion cannot run without, and where it is set up.
-                });
-                if let Some(why) = why.filter(|_| !busy) {
-                    ui.text(why.words()).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                }
-                said_under(ui, theme, None, self.refusal.as_deref().or(self.writes.refusal(SETTINGS_ROW)));
+                </setting_group>
+                <setting_group title={&astarot_i18n::keys::cpui::RVC_GROUP.to_string()}>
+                    {
+                        let why = blocked(StartInputs {
+                            to_device,
+                            route_ready,
+                            input_chosen: source.is_some(),
+                            complete: complete(&saved),
+                            needs_selection: needs_selection(&saved),
+                            invalid: self.texts_invalid(),
+                            saving: saving || self.texts_changed() || !self.held.is_empty(),
+                            state_known: status != Status::Unknown,
+                            inputs_failed: self.sources_failed.is_some(),
+                            busy,
+                        });
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full flex-wrap gap-sm items-center">
+                                {
+                                    let start_off = !ready || why.is_some();
+                                    let start = segal_cpui::widgets::named_primary(ui, &voice::INPUT_START.to_string(), &voice::INPUT_START.to_string(), start_off, true);
+                                    if !start_off {
+                                        page.tab_stop(&start);
+                                    }
+                                    if start.clicked()
+                                        && !start_off
+                                        && let (Some(link), Some(source)) = (link, &source)
+                                    {
+                                        self.refusal = None;
+                                        if let Some(start) = DirectStart::new(&source.id, DirectMode::Converted, &start_options(&saved)) {
+                                            self.start.send_command(link, CoreCommand::StartDirectVoice(start));
+                                        }
+                                    }
+                                    // Stop stops the voice changer only: input forwarding, which another page
+                                    // starts, is left running.
+                                    let converted = self.state.get("mode").and_then(Value::as_str) == Some("converted");
+                                    let running = self.state.get("active").and_then(Value::as_bool) == Some(true);
+                                    let stop_off = !ready || !(self.start.is_pending() || (converted && (busy || running)));
+                                    let stop = ui.button(voice::INPUT_STOP.to_string()).small().outline().disabled(stop_off).response();
+                                    if !stop_off {
+                                        page.tab_stop(&stop);
+                                    }
+                                    if stop.clicked()
+                                        && !stop_off
+                                        && let Some(link) = link
+                                    {
+                                        self.refusal = None;
+                                        self.start.send_command(link, CoreCommand::StopDirectVoice);
+                                    }
+                                    if needs_selection(&saved) {
+                                        let description = if busy { feedback::STOP_CONVERSION } else { voice_ui::SELECT_RVC_PENDING }.to_string();
+                                            let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
+                                            land(ui, page, rows::SELECT, &button, locked);
+                                            if button.clicked()
+                                                && !locked
+                                                && let Some(link) = link
+                                            {
+                                                let mut selection = saved.clone();
+                                                selection["mode"] = json!("converted");
+                                                selection["engine"] = json!("rvc");
+                                                let parsed = Option::<DirectVoiceSettings>::from_request(&selection);
+                                                self.writes.send_command(link, SETTINGS_ROW, CoreCommand::SetDirectVoiceSettings(parsed));
+                                            }
+                                    }
+                                    // What the conversion cannot run without, and where it is set up.
+                                }
+                            </row>
+                        });
+                        if let Some(why) = why.filter(|_| !busy) {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description text-muted">{why.words()}</text>
+                            });
+                        }
+                        said_under(ui, theme, None, self.refusal.as_deref().or(self.writes.refusal(SETTINGS_ROW)));
+                    }
+                </setting_group>
             });
         });
         if saved["rvc_pitch"].as_f64().unwrap_or_default() != 0.0 || saved["rvc_index_rate"].as_f64().unwrap_or_default() != 0.0 {
             let words = tr!(astarot_i18n::keys::config_page::common::RVC_VALUES,
                 pitch = saved["rvc_pitch"].to_string(), rate = saved["rvc_index_rate"].to_string()).to_string();
-            ui.text(words).w_fill().text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full text-secondary">{words}</text>
+            });
         }
         // How the worker converts: read at Start, tuned rarely.
         page.advanced(ui, |ui, page| {
@@ -864,7 +912,9 @@ impl RvcPage {
                     let mut switch_resp = None;
                     let reason = busy.then(|| feedback::STOP_CONVERSION.to_string());
                     if let Some(words) = &reason {
-                        status_readout(ui, theme, ReadoutTone::Info, words);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={words} />
+                        });
                     }
                     let interaction = setting_toggle_row(ui, theme, &label, reason.as_deref(), |ui| {
                         let mut shown = on;
@@ -926,11 +976,15 @@ impl RvcPage {
         };
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { blocked: self.busy().then_some(feedback::STOP_CONVERSION), range: Some(limits(id)), id, name: &label, description: None, saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
-                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                if id == rows::THREADS { ui.text(feedback::AUTOMATIC).text_color(theme.palette.secondary_text); }
-                said_under(ui, theme, None, self.texts.problem(id));
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let spec = TextSpec { blocked: self.busy().then_some(feedback::STOP_CONVERSION), range: Some(limits(id)), id, name: &label, description: None, saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
+                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                        if id == rows::THREADS { ui.text(feedback::AUTOMATIC).text_color(theme.palette.secondary_text); }
+                        said_under(ui, theme, None, self.texts.problem(id));
+                    }
+                </col>
             });
             focused
         });
