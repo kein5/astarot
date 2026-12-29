@@ -74,7 +74,7 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 
 | Feature | Windows | Linux | Checked in CI |
 |---|---|---|---|
-| Start, main screen, settings | 0.8.0: first-run setup, "Update channel" on "Updater", tray menu stop/mute and hexagram focus. Package and OS version not recorded on 0.8.0 (0.5.1 checked with installer and ZIP) | 0.5.2: start, main screen and settings of the AppImage. 0.9.0 not verified on a Linux PC | Linux tar.gz and AppImage startup and drawing, CPUI unit tests |
+| Start, main screen, settings | 0.8.0: first-run setup, "Update channel" on "Updater", tray menu stop/mute and focus handling. Package and OS version not recorded on 0.8.0 (0.5.1 checked with installer and ZIP) | 0.5.2: start, main screen and settings of the AppImage. 0.9.0 not verified on a Linux PC | Linux tar.gz and AppImage startup and drawing, UI unit tests |
 | Microphone input, speaker output | 0.7.0: Mic input with a Steam Frame headset's microphone. Mic input's level meter with a cloud ASR engine is not verified | Not verified | Tests without devices only |
 | Virtual microphone | Not verified on 0.5–0.9. The app cannot create one, so install a virtual cable | Not verified on 0.5–0.9. Before 0.5, the voice reached VRChat's microphone. The app creates the virtual microphone with PipeWire | Linux: the audio helpers on a test PipeWire. Windows: none |
 | Translation | Not verified. From 0.6.0, local translation models (M2M100, NLLB-200) can be downloaded in the app | Not verified. Same as Windows | Tests without devices or network only |
@@ -86,10 +86,10 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 | Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. Chat reading cannot use the Wayland screen picker that Talk AI uses | Tests without models only |
 | Sending messages to VRChat (OSC) | 0.6.0-beta.1: used with real VRChat without a Windows Firewall prompt | Not verified | Tests without devices, and an integration test with a stand-in OSC receiver (both systems) |
 | Desktop log | Not verified on 0.11.0 | Not verified on 0.11.0 | Open "Log" in the sidebar and select a row to check the text and timing |
-| Launcher on your wrist in VR | Not verified with a real headset | Not verified with a real headset | Tests with a fake SteamVR, from a controller to the core and back |
-| VR captions and earlier VR controls | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a fake SteamVR |
+| Launcher on your wrist in VR | Not verified with a real headset | Not verified with a real headset | Tests with a mock SteamVR, from a controller to the app core and back |
+| VR captions and earlier VR controls | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a mock SteamVR |
 | Desktop caption overlay | Not verified since 0.5. Before 0.5, shown on top of VRChat | Not verified | Linux X11 window test |
-| Hotkeys | Not verified since 0.5. Checked before 0.5 with keys sent by a program | 0.11.0: on KDE and GNOME, all four Talk AI shortcuts worked with another app in front. Permissions survived an app restart and a simulated login | CPUI hotkey tests |
+| Hotkeys | Not verified since 0.5. Checked before 0.5 with keys sent by a program | 0.11.0: on KDE and GNOME, all four Talk AI shortcuts worked with another app in front. Permissions survived an app restart and a simulated login | UI hotkey tests |
 | In-app update | 0.5.1: updating the installer version from 0.5.0 | AppImage not verified. deb and rpm update through the package manager | Windows installer update and rollback with a small stand-in payload |
 
 How you update depends on the package. You can update the installer version, a writable AppImage and a replaceable tar.gz folder from inside the app. The ZIP and a read-only AppImage only tell you a new version is out. The deb and rpm do not check for updates ([Install](install#updates)).

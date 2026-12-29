@@ -7,11 +7,11 @@ ASTAROT packages contain no models for text to speech, speech recognition, trans
 1. On the settings page of the feature, press "Review download" on the model you want. It is under "On your PC (speech.cpp)" on "Speech recognition (ASR)" and "Text to speech (TTS)", and in "Translation model" under "On your PC" on "Translation".
 2. Check the model name, license and size. Open "Breakdown" for the provider, the links to the terms, where it will be saved and each file's exact size.
 3. Tick the agreement and press "Agree and download". You can cancel while it downloads.
-4. When the download and check finish, the model is put in the settings by itself. If it is not, see [When the model is not applied by itself](#not-applied).
+4. When the download and check finish, the model is applied automatically. If it is not, see [When the model is not applied automatically](#not-applied).
 
 To use a model that is already on your PC, press "Use this model". Its files are checked, and nothing is downloaded.
 
-Speech recognition models are chosen for each input instead, under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)". Their cards download them and say which input uses each ("In use (Mic input)", "In use (Listening)"). You can also choose with "Use for Mic input" and "Use for Listening" on the card. Some models recognize one language only, so if the other person speaks another language, download a second model for listening. A downloaded speech recognition model is put in the settings by itself only while Mic input has none; it then becomes Mic input's model, and speech.cpp is selected as the speech recognition engine if none was.
+For speech recognition, models are chosen per input under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)". Their cards let you download models and show which input uses each ("In use (Mic input)", "In use (Listening)"), and also provide "Use for Mic input" and "Use for Listening" buttons. Some models recognize one language only, so download a second model for listening if the other person speaks another language. A downloaded speech recognition model is applied automatically only while Mic input has none; it then becomes Mic input's model, and speech.cpp is selected as the speech recognition engine if none was chosen.
 
 Under "Speech recognition (ASR)", choose "Mic input fallback model" and "Listening fallback model" separately. Choose a downloaded model, or leave the choice at "None". ASTAROT uses the fallback only when the main model cannot recognize the selected language and the fallback can. While recognition runs, open the ASR node to see which model it uses.
 
@@ -23,9 +23,9 @@ Downloading or applying does not start a server, speech or the microphone.
 Downloaded files are checked by size and SHA-256 before use. They come only from Hugging Face repositories and official GitHub releases chosen in advance, at a fixed version of each.
 :::
 
-### When the model is not applied by itself {#not-applied}
+### When the model is not applied automatically {#not-applied}
 
-A finished download is not put in the settings in these cases:
+A finished download is not applied automatically in these cases:
 
 - The server or feature that uses it is running.
 - The field for the model's path has an edit you have not finished.
@@ -79,7 +79,7 @@ For speech recognition, choose from the models listed in the app. Some models su
 
 Translation models are downloaded under Settings → "Translation" (see [Translation](../features/translation)). The list there shows the models you can download, and "Review download" opens a screen showing the source, license and size. Nothing is downloaded until you tick the consent box.
 
-The Whisper models of earlier versions can no longer be downloaded. Speech recognition that runs on your PC uses the speech recognition models and Silero VAD in the table above ([If you used Whisper in an earlier version](../features/transcription#whisper)). Old Whisper models left on your PC (`weights/whisper`) are not removed by the app; delete the folder by hand to free the space.
+The Whisper models of earlier versions can no longer be downloaded. Speech recognition that runs on your PC uses the speech recognition models and Silero VAD in the table above ([If you used Whisper in an earlier version](../features/transcription#whisper)). Old Whisper models left on your PC (`weights/whisper`) are not removed by the app; delete the folder manually to free the space.
 
 ## GPU and memory guidance
 

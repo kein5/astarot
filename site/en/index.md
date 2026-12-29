@@ -53,7 +53,7 @@ flow:
       sub: Switch them from the sidebar or the SteamVR wrist launcher
 pillars:
   kicker: Core workflows
-  title: Three axes you combine as needed
+  title: Main capabilities you can combine as needed
   subtitle: Use only the nodes your setup needs.
   linkText: Find what you want to do
   link: /en/guide/tasks
