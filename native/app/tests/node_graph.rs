@@ -469,6 +469,16 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(app.node_graph().metrics.right_drawer);
     assert!((app.node_graph().metrics.canvas_w - canvas_w_before).abs() < 0.5, "overlay must not push canvas");
     assert!((app.node_graph().metrics.drawer_w - 398.0).abs() < 1.0);
+    let tree = ctx.accessibility();
+    let visible = |key: astarot_i18n::Key| tree.nodes.iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some(&key.to_string()));
+    assert!(visible(ng::settings::TRANSLATION_DEFAULTS));
+    assert!(visible(ng::settings::INSTRUCTIONS_SAFETY));
+    assert!(!visible(ng::DUPLICATE_ROW_TITLE) && !visible(ng::settings::COMMON_OF_DEFAULT));
+    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.description() == Some(&ng::EDIT_NEEDS_DUPLICATE.to_string())));
+    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.description().is_some_and(|d| d.contains(&ng::settings::COMMON_OF_DEFAULT.to_string())
+            && d.contains(&ng::settings::TRANSLATION_INSTRUCTIONS_INHERIT_HINT.to_string()))));
     save_offscreen_png(&target, "03-panel-open-right-1280x720.png");
 
     // 3. Wheel zoom alone zooms around cursor (Decision 366 Q2) and keeps emergency stop visible.
@@ -2259,7 +2269,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             eprintln!("short search {panel:?} {field:?} {first:?}");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 54. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), if scale == 200 { 38. } else { 32. });
@@ -2368,7 +2378,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0, "{shot} {field:?}");
             assert!(first.y1 <= (panel.y + panel.h) as f64, "{shot} {first:?}");
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 26. }, "{shot}");
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 46. }, "{shot}");
             click_graph_control(&mut ctx, &mut target, &mut host, field);
             assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
             ctx.input.push_key(Key::Down);
@@ -3455,6 +3465,16 @@ fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation(
     run.shutdown();
 }
 
+fn asks_to_switch(ctx: &Context, before: &str, after: &str) -> bool {
+    let tree = ctx.accessibility();
+    let title = flow_text::SWITCH_TITLE.to_string();
+    let labels: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Label)
+        .filter_map(|(_, n)| n.label().or(n.value())).collect();
+    let pair = |key: astarot_i18n::Key, name: &str| labels.windows(2).any(|w| w == [key.to_string().as_str(), name]);
+    tree.nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&title))
+        && pair(flow_text::SWITCH_STOP, before) && pair(flow_text::SWITCH_START, after)
+}
+
 #[test]
 fn workflow_keyboard_order_collapse_and_cancel_start() {
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -3546,7 +3566,7 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     assert_eq!(focused_label(&ctx),"字幕B");
     press!(Space);
     save_offscreen_png(&target,"switch.png");
-    assert!(ctx.accessibility().nodes.iter().any(|(_,n)| n.label().is_some_and(|s|s.contains("字幕A") && s.contains("字幕B"))));
+    assert!(asks_to_switch(&ctx, &a.name, &b.name));
     press!(Escape);
     assert_eq!(core.running_workflow().unwrap().id,a.id);
     assert_eq!(focused_label(&ctx),"字幕B");
@@ -4293,7 +4313,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     let (x, y) = middle(switch);
     click_at(&mut ctx, &mut target, &mut app, x, y);
     let asks = |ctx: &Context| {
-        ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains("字幕A") && label.contains("字幕B")))
+        asks_to_switch(ctx, &other.name, &saved.name)
     };
     assert!(asks(&ctx), "the question names both workflows");
     ctx.input.push_key(cpui::Key::Escape);

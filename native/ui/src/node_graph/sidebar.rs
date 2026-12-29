@@ -1514,23 +1514,17 @@ impl NodeGraphViewState {
 
     fn ask_for_name(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, id: u64, mut name: String) {
         let mut done = false;
-        ui.dialog(DIALOG).children(|ui| {
-            ui.column().w_fill().gap(cx.theme.spacing.small).children(|ui| {
-                ui.text_input(&mut name)
-                    .aria_label(tr!(words::RENAME))
-                    .w_fill()
-                    .response();
-                let taken = workflow_name::is_taken(&name, &cx.projects.saved, self.session.as_ref(), Some(id));
-                let refusal = workflow_name::refusal(&name, taken);
-                if let Some(refusal) = refusal {
-                    ui.text(refusal.to_string());
-                }
-                done = ui.button(tr!(words::CANCEL)).ghost().clicked();
-                if ui
-                    .button(tr!(words::RENAME))
-                    .disabled(refusal.is_some())
-                    .clicked()
-                {
+        segal_cpui::dialog(ui, cx.theme, DIALOG, &words::RENAME_WORKFLOW.to_string(), |ui| {
+            let input = ui.text_input(&mut name).aria_label(tr!(words::RENAME)).w_fill().response();
+            segal_cpui::focus_when_shown(ui, &input);
+            let taken = workflow_name::is_taken(&name, &cx.projects.saved, self.session.as_ref(), Some(id));
+            let refusal = workflow_name::refusal(&name, taken);
+            if let Some(refusal) = refusal {
+                ui.text(refusal.to_string()).w_fill();
+            }
+            crate::confirm::answers(ui, cx.theme, |ui| {
+                done = ui.button(tr!(words::CANCEL)).outline().clicked();
+                if ui.button(tr!(words::RENAME)).primary().disabled(refusal.is_some()).clicked() {
                     let name = name.trim().to_owned();
                     if id == self.current_plan_id() {
                         self.rename_current_plan(name);

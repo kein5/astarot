@@ -141,7 +141,7 @@ const DIRECTML: &str = "ONNX Runtime (DirectML)";
 fn the_list_names_each_runtime_with_its_license_and_sizes_and_starts_nothing() {
     let _language = astarot_i18n::testing::use_language("en");
     let stage = Stage::new(json!({}));
-    assert!(stage.says("ONNX Runtime (DirectML) runtime") && stage.says("VOICEVOX runtime"), "{:?}", stage.names());
+    assert!(stage.says("ONNX Runtime (DirectML)") && stage.says("VOICEVOX runtime"), "{:?}", stage.names());
     assert!(stage.says("MIT") && stage.says("Download about 30.0 MiB") && stage.says("Free space needed about 0.08 GiB"), "{:?}", stage.names());
     // One review for each runtime, each named for its runtime.
     assert!(stage.named(Role::Button, &review_name(DIRECTML)).len() == 1 && stage.named(Role::Button, &review_name("VOICEVOX")).len() == 1);
@@ -156,10 +156,15 @@ fn the_review_says_what_is_fetched_and_cannot_start_before_the_consent() {
     stage.review(DIRECTML);
     assert_eq!(stage.app.downloads.reviewed(), Some("onnxruntime-directml"));
     for words in [
-        "Runtime download and license terms",
-        "This fetches ONNX Runtime (DirectML build 1.24.4)",
-        "Download about 30.0 MiB · Free space needed about 0.08 GiB",
-        "This connects to NuGet's download servers.",
+        "Get ONNX Runtime (DirectML)",
+        "ONNX Runtime 1.24.4",
+        "DirectML 1.15.4",
+        "About 30.0 MiB",
+        "About 0.08 GiB",
+        "Windows only",
+        "directly from NuGet",
+        "send it to Microsoft",
+        "only integrated graphics",
         "Fetching does not change the processing device translation uses.",
         "https://example.test/onnx-license",
         "vc_runtimes/onnxruntime-directml",
@@ -222,11 +227,9 @@ fn a_setup_that_ended_says_how_and_goes_on_through_a_new_review() {
         "voicevox": { "job_id": "j2", "phase": "ready", "step": 4, "steps": 4, "warning_code": "voicevox_gpu_unusable" },
     } });
     let mut stage = Stage::new(ended);
-    assert!(stage.says("Setup failed. Resuming skips the steps already done"), "{:?}", stage.names());
-    assert!(stage.says("Not enough free space. Free some on the destination drive and start again."));
-    // Set up with a warning: it is ready, and says what to look at.
-    assert!(stage.says("Setup is complete"));
-    assert!(stage.says("It is set up, but VOICEVOX could not start on the GPU through DirectML."), "{:?}", stage.names());
+    for key in [text::STATUS_SPACE, text::SPACE_ACTION, text::STATUS_READY, text::STATUS_GPU, text::GPU_ACTION] {
+        assert!(stage.says(&key.to_string()), "{key:?}: {:?}", stage.names());
+    }
     assert!(stage.named(Role::Button, &review_name("VOICEVOX")).is_empty(), "nothing to fetch for a runtime that is ready");
     // The failed one goes on through a review, which asks for the consent again.
     let resume = [text::RESUME.to_string(), format!("{DIRECTML} runtime")].join(" · ");

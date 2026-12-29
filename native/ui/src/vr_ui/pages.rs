@@ -131,21 +131,31 @@ impl PanelPage {
             for act in actions {
                 ui.key(("vr-plugin-action", act.generation, &act.node_id, &act.action_id), |ui| {
                     let desc = act.description.trim();
-                    let button = ui
-                        .button(&act.label)
-                        .w_fill()
-                        .outline()
-                        .disabled(!enabled)
-                        .aria_label(&act.label)
-                        .when(!desc.is_empty(), |b| b.aria_description(desc))
-                        .response();
-                    if !desc.is_empty() {
-                        ui.text(desc)
-                            .w_fill()
-                            .text_size(12.)
-                            .text_color(p.secondary_text);
-                    }
-                    if button.clicked() && enabled {
+                    let mut hit = None;
+                    ui.stack().w_fill().children(|ui| {
+                        ui.row().w_fill().items_center().p(10.).gap(8.)
+                            .rounded(self.theme.radii.control).bg(p.surface).border(1., p.border)
+                            .when(enabled, |r| r.hover(|s| s.bg(p.surface_elevated)))
+                            .disabled(!enabled)
+                            .children(|ui| {
+                                ui.column().w_fill().gap(4.).children(|ui| {
+                                    ui.row().w_fill().items_center().gap(8.).children(|ui| {
+                                        ui.text(&act.label).w_fill().font_weight(cpui::FontWeight::SEMIBOLD);
+                                        ui.text(&act.plugin_name).text_size(12.).text_color(p.secondary_text);
+                                    });
+                                    if !desc.is_empty() {
+                                        ui.text(desc).w_fill().text_size(12.).text_color(p.secondary_text);
+                                    }
+                                });
+                                ui.icon(IconName::Play).size(20.).text_color(p.primary);
+                            });
+                        if enabled {
+                            hit = Some(ui.canvas(cpui::Sizing::FILL, cpui::Sizing::FILL).keys(&[cpui::Key::Enter, cpui::Key::Space]).aria_role(cpui::accesskit::Role::Button)
+                                .aria_label(&act.label).aria_description(desc).paint(|_| {}));
+                        }
+                    });
+                    if enabled && hit.is_some_and(|button| button.clicked() ||
+                        (button.focused() && (ui.take_key(cpui::Key::Enter) || ui.take_key(cpui::Key::Space)))) {
                         self.pressed = Some(Press::PluginAction(act.clone()));
                     }
                 });
