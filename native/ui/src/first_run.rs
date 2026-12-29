@@ -589,7 +589,9 @@ impl FirstRun {
             .fold(92. * scale, f32::max);
         let mut checklist = Checklist { theme, progress, title_width, disclosure: &mut self.disclosure };
         let header = checklist.row(ui, models, own_text::STEP_MODELS, |ui| {
-            let primary = progress.features.iter().position(|item| item.status == StepStatus::NeedsSetup);
+            let mut missing = progress.features.iter().enumerate()
+                .filter_map(|(index, item)| (item.status == StepStatus::NeedsSetup).then_some(index));
+            let primary = missing.next().filter(|_| missing.next().is_none());
             for (index, item) in progress.features.iter().enumerate() {
                 if index > 0 { separator(ui, theme); }
                 show_feature_row(ui, theme, item, primary == Some(index), outcome);
