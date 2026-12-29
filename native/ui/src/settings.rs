@@ -3530,6 +3530,7 @@ impl SettingsApp {
         };
         let (armed_panel, escape_consumed) = self.prepare_armed_confirm(ui, &theme, AskedIn::Panel);
         let mut draft = std::mem::take(&mut self.message.text);
+        self.panel.destinations = link.as_deref().map(crate::message_box::destinations).unwrap_or_default();
         let actions = self.panel.show(
             ui,
             &PanelContext {

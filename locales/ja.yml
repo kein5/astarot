@@ -2769,6 +2769,16 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    targets: "送信先"
+    none_active: "確認できた送信先なし"
+    recording_now: "ファイルに記録中"
+    logging_now: "会話ログに記録中"
+    mic_target: "仮想マイク"
+    speakers: "スピーカー"
+    captions: "字幕"
+    files: "ワークフローのファイル"
+    translator: "翻訳"
+    remove: "記録を止めてからファイルを削除します。会話ログは高度な設定の保存先、字幕や音声はワークフローで選んだフォルダーにあります。外部に届いた文はここでは消せません。"
     osc: "VRChatのチャットボックス"
     overlay_small: "字幕（一行）"
     overlay_large: "字幕（複数行）"

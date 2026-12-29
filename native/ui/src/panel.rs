@@ -180,6 +180,8 @@ pub struct MessageView<'a> {
 /// The control panel's screen.
 #[derive(Debug)]
 pub struct ControlPanel {
+    pub(crate) destinations: String,
+    details: bool,
     /// The panel's controls, so that Tab goes through them also where they scroll.
     stops: TabStops,
     /// Whether the message box had the keyboard in the last frame.
@@ -201,6 +203,8 @@ impl ControlPanel {
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
         Self {
+            destinations: String::new(),
+            details: false,
             stops: TabStops::new().closed(),
             message_focused: false,
             composing: false,
@@ -467,6 +471,16 @@ impl ControlPanel {
         segal_cpui::view!(ui, theme, {
             <col class="w-full gap-xs">
                 {
+                    if !self.destinations.is_empty() {
+                        let hint = format!("{}\n{}", self.destinations, astarot_i18n::keys::message_outputs::REMOVE);
+                        let targets = ui.button(&self.destinations).small().ghost().w_fill()
+                            .aria_label(&self.destinations).aria_description(&astarot_i18n::keys::message_outputs::REMOVE.to_string()).tooltip(&hint).response();
+                        self.stops.add(&targets);
+                        if targets.clicked() { self.details = !self.details; }
+                        if self.details {
+                            ui.text(astarot_i18n::keys::message_outputs::REMOVE.to_string()).w_fill().text_size(theme.typography.description);
+                        }
+                    }
                     if is_too_long(draft) {
                         // Said above the box; it does not hold the send back.
                         segal_cpui::view!(ui, theme, {

@@ -169,6 +169,7 @@ impl Said {
 /// The Quick Chat screen.
 #[derive(Debug, Default)]
 pub struct QuickChat {
+    pub(crate) destinations: String,
     /// The field takes the keyboard in the next frame: the window has just opened, or was
     /// brought to the front.
     focus_next: bool,
@@ -487,7 +488,11 @@ impl QuickChat {
         let theme = cx.theme;
         let scale = cx.scale();
         let can_press = cx.can_send() && !draft.trim().is_empty();
-        let hint = cx.keys_hint();
+        let mut hint = cx.keys_hint();
+        if !self.destinations.is_empty() {
+            hint.push('\n');
+            hint.push_str(&self.destinations);
+        }
         let description = if can_press { &hint } else { said.map_or(&hint, |said| &said.words) };
         let sent = self.sent_at.is_some();
         if let Some(at) = self.sent_at {
@@ -534,6 +539,9 @@ impl QuickChat {
         let (side, align) = if said.is_some() || narrow { (Side::Top, Align::End) } else { (Side::Left, Align::Center) };
         ui.tooltip_with(&anchor, &hint).focus_trigger(&button).side(side).align(align).children(|ui| {
             enter_keys(ui, theme, cx.enter_sends);
+            if !self.destinations.is_empty() {
+                ui.text(&self.destinations).w(240.0 * scale).text_size(theme.typography.description);
+            }
         });
         self.controls.push(anchor.rect());
         self.has_keyboard |= button.focused();
