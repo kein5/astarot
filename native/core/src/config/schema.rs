@@ -224,7 +224,7 @@ pub(super) fn normalize_theme(value: &Value) -> Option<Value> {
     if value.len() != 2 {
         return None;
     }
-    let preset = value.get("preset")?.as_str()?;
+    let preset = super::Theme::preset_id(value.get("preset")?.as_str()?);
     let id = preset.len() <= 32
         && preset.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
         && preset.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');

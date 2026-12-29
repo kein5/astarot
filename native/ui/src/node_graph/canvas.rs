@@ -25,7 +25,7 @@ use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
     CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, PORT_OVERHANG, PORT_RADIUS, PORT_RADIUS_COMPATIBLE, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
     card_drawer_handle, card_height, card_settings_top, card_status_way,
-    hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
+    hit_test_at, paint_compact_card_frame, paint_compact_ghost_card, port_center_at,
 };
 use super::catalog::{
     LinkReleaseFilter, NodeCardState, display_kind_name, kind_visual, port_display_label,
@@ -1217,7 +1217,7 @@ impl GraphCanvas {
                         ui.stack().absolute().left(lx - pad).top(ly - pad).w(w).h(h).children(|ui| {
                             ui.canvas(w, h).pointer_events_none().paint(|p| {
                                 let size = camera.zoom * if camera.zoom >= LOD_DETAIL_THRESHOLD { 1.1 } else { 1.5 };
-                                paint_ghost_card(
+                                paint_compact_ghost_card(
                                     p,
                                     &ghost_theme,
                                     (pad, pad),
@@ -1831,7 +1831,10 @@ impl GraphCanvas {
                                 preview: None,
                             });
                         }
-                        CardHitZone::Body | CardHitZone::Port { .. } | CardHitZone::Toggle => {
+                        CardHitZone::Resize
+                        | CardHitZone::Body
+                        | CardHitZone::Port { .. }
+                        | CardHitZone::Toggle => {
                             self.drag = Some(DragGesture::Node {
                                 id: id.clone(),
                                 start_pointer: ptr,
@@ -2233,7 +2236,7 @@ fn render_node_widget(
             && let Some(cand) = kw.current()
         {
             if dir == PortDirection::In && cand.to_node == node.id && cand.to_port == port_id {
-                return PortVisualState::Target;
+                return PortVisualState::KeyboardTarget;
             }
             if dir == PortDirection::In && node.id != kw.from_node && pkind == cand.port_kind {
                 return PortVisualState::Compatible;
@@ -2252,7 +2255,7 @@ fn render_node_widget(
                 PortDirection::In => target.to_node == node.id && target.to_port == port_id,
                 PortDirection::Out => target.from_node == node.id && target.from_port == port_id,
             }) {
-                return PortVisualState::Target;
+                return PortVisualState::KeyboardTarget;
             }
             let opposite_dir = w.from_dir != dir;
             if node.id != w.from_node && opposite_dir && pkind == w.port_kind {
@@ -2398,6 +2401,7 @@ fn render_node_widget(
                     toggle_on,
                     // What has to be put right stays as clear as what runs.
                     inactive_dimmed: mark == ItemMark::Off,
+                    resize_active: false,
                     selected,
                     multi_selected,
                     hovered,
@@ -2413,7 +2417,7 @@ fn render_node_widget(
                 };
                 // Drawn small, the glyph fills the header, so that the kind can still be told.
                 let glyph = if show_detail { 1.1 } else { 1.5 };
-                paint_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
+                paint_compact_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
                     super::card_frame::draw_kind_icon_zoomed(p, icon_glyph, center, glyph, color);
                 });
             });

@@ -555,7 +555,14 @@ impl NodeGraphViewState {
         self.sidebar.notice_rect = None;
         let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
         let bell = ui.with_theme(icons, |ui| {
-            segal_cpui::notification_button(ui, t, &label, self.sidebar.unread, self.sidebar.notifications_open, blocked)
+            segal_cpui::compact_controls::compact_notification_button(
+                ui,
+                t,
+                &label,
+                self.sidebar.unread,
+                self.sidebar.notifications_open,
+                blocked,
+            )
         });
         if !blocked && std::mem::take(&mut self.sidebar.focus_bell) {
             ui.focus(&bell);

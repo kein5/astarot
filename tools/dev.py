@@ -64,7 +64,7 @@ OSV_CONFIG = "osv-scanner.toml"
 C_HELPERS = ("native/screen-capture/", "native/source-bridge/", "native/voice-gate/")
 # The files outside native/ that the crates and their tests read, so a change to one is a change to
 # them. tests/devtools/test_dev_changed.py fails when a path in the Rust sources is missing here.
-RUST_READS = ("LICENSE", "NOTICE.md", "config/pipewire/", "distribution/icons/", "distribution/nsis/", "distribution/product.json",
+RUST_READS = ("DESIGN.md", "LICENSE", "NOTICE.md", "config/pipewire/", "distribution/icons/", "distribution/nsis/", "distribution/product.json",
               "distribution/steamvr/", "docs/brand/astarot/", "docs/internals/plugin-templates/",
               "docs/internals/plugin.schema.json", "docs/internals/plugin-compatibility.json",
               "docs/records/core-integration.md",

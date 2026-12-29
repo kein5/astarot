@@ -48,7 +48,7 @@ pub fn check(ex: &Exceptions, scan: &mut Scan) -> Result<usize> {
         scan,
     )?;
     let mut files_to_scan = vec![];
-    for dir in ["app", "i18n", "overlay", "platform", "segal-cpui", "ui"] {
+    for dir in ["app", "i18n", "overlay", "platform", "ui"] {
         files(
             Path::new(&format!("native/{dir}/src")),
             ex,

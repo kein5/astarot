@@ -132,7 +132,7 @@ Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wire
 
 ### The card of a node
 
-A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-12-24). `native/segal-cpui/src/node_card.rs` draws them.
+A card has the same parts on every kind of node (decided on 2026-12-23 and 2026-12-24). `segal_cpui::node_card` draws them.
 
 - **Header.** A darker band holds the icon of the kind of node, its name and its switch at the right.
 - **Icon.** The icon and its color say what the node does. Nodes that do the same share them, whichever engine or runtime they have, and the name says which that is (decided on 2026-12-24). `kind_glyph` in `native/ui/src/node_graph/catalog.rs` gives each role its icon. Every place that stands for a role has the same one: "Add node", the details, the rows of the workflows, the bar at the foot, the VR panel, the menu of the settings and the log.
@@ -517,7 +517,7 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ### ノードのカード
 
-カードの構成は、どの種類のノードでも同じである（2026-12-23と2026-12-24の決定）。描くのは`native/segal-cpui/src/node_card.rs`である。
+カードの構成は、どの種類のノードでも同じである（2026-12-23と2026-12-24の決定）。描くのは`segal_cpui::node_card`である。
 
 - **見出し。** 暗い帯に、左からノードの種類のアイコンと名前を、右端にスイッチを置く。
 - **アイコン。** アイコンとその色は、ノードが何をするかを表す。同じことをするノードは、エンジンやランタイムが違っても同じアイコンと色にし、違いは名前で表す（2026-12-24の決定）。役割ごとのアイコンは、`native/ui/src/node_graph/catalog.rs`の`kind_glyph`が決める。「ノードを追加」、ノードの詳細、ワークフローの行、下部バー、VRのパネル、設定のメニュー、ログのどこでも、同じ役割には同じアイコンを使う。

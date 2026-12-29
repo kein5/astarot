@@ -806,6 +806,7 @@ dependencies = [
  "trimasel-mozc",
  "trimasel-platform",
  "unicode-normalization",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -6073,12 +6074,20 @@ dependencies = [
 
 [[package]]
 name = "segal-cpui"
-version = "0.0.0"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1e8dc9c0edbb4cbe675b43f124c0665fc33d6a11aa04ac512cd315fc45b473a"
 dependencies = [
  "cpui",
- "tempfile",
+ "segal-cpui-macros",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "segal-cpui-macros"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7f80cc1715a35d2ad8d07a36f7313fe51dac9a62ba0f7e0e5d3ef40f4ffca17"
 
 [[package]]
 name = "self_cell"

@@ -250,7 +250,6 @@ jobs:
       - run: cargo test --locked --manifest-path native/platform/Cargo.toml
       # The CPUI text: every text of locales/*.yml converted to Fluent and shown as i18next shows it.
       - run: cargo test --locked --manifest-path native/i18n/Cargo.toml
-      - run: cargo test --locked --manifest-path native/segal-cpui/Cargo.toml
       # The language is one for a process, so under cargo test the tests of these two crates that use
       # it take turns (native/i18n/src/testing.rs). cargo-nextest runs each in a process of its own,
       # side by side, and leaves the doctests to cargo test.

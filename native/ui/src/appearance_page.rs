@@ -16,7 +16,7 @@
 //! Showing the rows writes nothing. The languages no font can show are read when the captions'
 //! page is shown.
 
-use astarot_core::config::{Config, keys};
+use astarot_core::config::{Config, Theme, keys};
 use astarot_i18n::keys::companion::LIST_SEPARATOR;
 use astarot_i18n::keys::config_page::vr::overlay_font_family as font_text;
 use astarot_i18n::keys::config_page::{appearance as text, others};
@@ -69,8 +69,15 @@ pub fn color_of(typed: &str) -> Option<String> {
 /// The preset a saved theme names, as one of the choices: one this version does not know shows
 /// as the default.
 pub fn preset_choice(saved: &str) -> &str {
-    let saved = segal_cpui::themes::canonical_preset(saved);
-    if saved == CUSTOM_PRESET || PRESETS.iter().any(|preset| preset.id == saved) { saved } else { DEFAULT_PRESET }
+    if saved == CUSTOM_PRESET
+        || PRESETS
+            .iter()
+            .any(|preset| Theme::preset_id(preset.id) == saved)
+    {
+        saved
+    } else {
+        DEFAULT_PRESET
+    }
 }
 
 /// The theme to save for a choice of `preset`: the user's own two colors go with it, whichever
@@ -301,9 +308,10 @@ impl AppearancePage {
                             ui.text(heading.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                             ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().pb(theme.spacing.small).children(|ui| {
                                 for item in PRESETS.iter().filter(|item| item.colors.is_light() == light) {
-                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
-                                        .map_or_else(|| item.id.to_owned(), |key| key.to_string());
-                                    let selected = active_preset == item.id;
+                                    let id = Theme::preset_id(item.id);
+                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{id}"))
+                                        .map_or_else(|| id.to_owned(), |key| key.to_string());
+                                    let selected = active_preset == id;
                                     let card = theme_preview_card(
                                         ui,
                                         theme,
@@ -319,7 +327,7 @@ impl AppearancePage {
                                         page.tab_stop(&card.button);
                                     }
                                     if card.activated && !selected {
-                                        chosen = Some(item.id.to_owned());
+                                        chosen = Some(id.to_owned());
                                     }
                                 }
 
@@ -506,9 +514,7 @@ mod tests {
         // A preset this version does not know shows as the default one; the user's own stays.
         assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
         assert_eq!(preset_choice("rose"), "rose");
-        for name in ["paper", "Paper", "diurnal", "Diurnal"] {
-            assert_eq!(preset_choice(name), "paper");
-        }
+        assert_eq!(preset_choice("diurnal"), "diurnal");
         // Lilac's id is the one it had as the default, so a theme saved then is still a choice.
         assert_eq!(preset_choice("dark_plum"), "dark_plum");
         assert_eq!(preset_choice(CUSTOM_PRESET), CUSTOM_PRESET);

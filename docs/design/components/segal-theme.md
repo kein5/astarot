@@ -2,17 +2,17 @@
 
 [日本語版](#cpui-版-segal-のテーマ日本語版)
 
-> The kit that ASTAROT builds is the crate [`native/segal-cpui`](../../../native/segal-cpui/) in this repository. Where this document and that source differ, the source is right. Local React paths refer to the archived 0.8.x design.
+> ASTAROT uses [`segal-cpui`](https://crates.io/crates/segal-cpui) from crates.io. Where this document and that source differ, the source is right. Local React paths refer to the archived 0.8.x design.
 
-This document describes how Segal for CPUI ([`segal-cpui`](../../../native/segal-cpui/)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md), which is now a record. The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
+This document describes how Segal for CPUI ([`segal-cpui`](https://crates.io/crates/segal-cpui)) gives a theme its colors: two scales of ten steps, the roles that each take one step, and the projection of the roles onto CPUI's theme. It is stage 2 of the plan to grow Segal into a shadcn/ui for CPUI, the completion of the theme projection. Stage 1 is the [component inventory](segal-inventory.md), which is now a record. The document also says how each of the ten rules of color that the stage follows is checked, and what CPUI does not let Segal set.
 
 - Checked against: `main` at `f3522f1c8` (2026-12-11), with `cpui` pinned to `=0.2.0`, and the change that added this document
-- Code: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs) (the scales, the roles and the projection), `themes.rs` (the scales of the presets and of the user's own colors), `widgets.rs` (themes scoped to one widget), `rules.rs` (the tests of the ten rules)
+- Code: [`src/tokens.rs`](https://github.com/kein5/segal/blob/v0.5.1/src/tokens.rs) (the scales, the roles and the projection), `themes.rs` (the scales of the presets and of the user's own colors), `widgets.rs` (themes scoped to one widget), `rules.rs` (the tests of the ten rules)
 - Related documents: `DESIGN.md` "Colors", [ADR-021](../../adr/adr-021-native-ui-on-cpui.md), [component inventory](segal-inventory.md)
 
 ## Three layers
 
-1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the theme Lilac the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In the other dark themes, including the default Graphite, they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt)), so the two apps have the same steps. Light palettes use the light end for surfaces and the dark end for text. The role table below describes dark themes.
+1. Two scales of ten steps, from 50 (the lightest) to 900 (the darkest). The brand scale comes from the theme's accent color, and the neutral scale from its base color, which gives the grounds, the greys, the text and the shadows their hue. In the theme Lilac the steps are the stylesheet's tokens (`src-ui/views/app/_index_css/variables.css`). In the other dark themes, including the default Graphite, they are the tokens the theme derivation gives, which is the Tauri app's derivation (`themes.rs`, tested against [`tests/data/theme_tokens.txt`](https://github.com/kein5/segal/blob/v0.5.1/tests/data/theme_tokens.txt)), so the two apps have the same steps. Light palettes use the light end for surfaces and the dark end for text. The role table below describes dark themes.
 2. The roles of `SegalPalette`. A role names what a color is for, and takes one step of a scale, whole or at a fixed alpha. Only the colors that keep their meaning in every theme are outside the scales: warning, failed, the destructive fill, success and the four speakers.
 3. The projection, `SegalTheme::to_cpui_theme`. Every color of CPUI's theme takes a role. A theme scoped to one widget in `widgets.rs` narrows a color where CPUI uses one color for several jobs.
 
@@ -100,7 +100,7 @@ The themes scoped to one widget:
 
 ## The ten rules and their checks
 
-The tests are in [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) unless another file is named. Each runs over the nine presets and over the sweep of the user's own colors (33 × 33 pairs, the Vitest sweep of `themes.test.ts`), and a failure lists every theme and pair that falls short.
+The tests are in [`src/rules.rs`](https://github.com/kein5/segal/blob/v0.5.1/src/rules.rs) unless another file is named. Each runs over the nine presets and over the sweep of the user's own colors (33 × 33 pairs, the Vitest sweep of `themes.test.ts`), and a failure lists every theme and pair that falls short.
 
 | Rule | How Segal keeps it | Test |
 |---|---|---|
@@ -158,17 +158,17 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 # CPUI 版 Segal のテーマ（日本語版）
 
-> ASTAROT がビルドするキットは、このリポジトリのクレート [`native/segal-cpui`](../../../native/segal-cpui/) です。この文書とソースが食い違うときは、ソースが正しいものとします。React のパスは 0.8.x の設計記録です。
+> ASTAROT がビルドするキットは、crates.io の [`segal-cpui`](https://crates.io/crates/segal-cpui) です。この文書とソースが食い違うときは、ソースが正しいものとします。React のパスは 0.8.x の設計記録です。
 
-この文書は、CPUI 版の Segal（[`segal-cpui`](../../../native/segal-cpui/)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)で、いまは記録です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
+この文書は、CPUI 版の Segal（[`segal-cpui`](https://crates.io/crates/segal-cpui)）がテーマに色を与えるしくみを説明します。しくみは、10段の階調が2つ、それぞれが1つの段を取る役割、そして役割から CPUI のテーマへの投影からなります。Segal を CPUI 向けの shadcn/ui に育てる計画の第2段、テーマ投影の完成にあたります。第1段は[部品の棚卸し](segal-inventory.md)で、いまは記録です。この段が従う10の色の決まりをそれぞれどう確かめるか、CPUI が Segal に決めさせない部分も、この文書に書きます。
 
 - 照合した版: `main` の `f3522f1c8`（2026-12-11）、`cpui` は `=0.2.0` に固定。この文書を足した変更を含む
-- コード: [`src/tokens.rs`](../../../native/segal-cpui/src/tokens.rs)（階調、役割、投影）、`themes.rs`（プリセットと利用者の色の階調）、`widgets.rs`（1つの部品に絞ったテーマ）、`rules.rs`（10の決まりの試験）
+- コード: [`src/tokens.rs`](https://github.com/kein5/segal/blob/v0.5.1/src/tokens.rs)（階調、役割、投影）、`themes.rs`（プリセットと利用者の色の階調）、`widgets.rs`（1つの部品に絞ったテーマ）、`rules.rs`（10の決まりの試験）
 - 関連する文書: `DESIGN.md` の「Colors」、[ADR-021](../../adr/adr-021-native-ui-on-cpui.md)、[部品の棚卸し](segal-inventory.md)
 
 ## 3つの層
 
-1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。テーマ「Lilac」では、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。既定の Graphite を含むほかのダークテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](../../../native/segal-cpui/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。ライトでは明るい側の段を面に、暗い側の段を文字に使います。下の役割の表はダークの配色です。
+1. 10段の階調が2つあります。段は 50（いちばん明るい）から 900（いちばん暗い）までです。brand の階調はテーマのアクセント色から、neutral の階調はベース色から作ります。地、灰色、文字、影の色相はベース色から来ます。テーマ「Lilac」では、段はスタイルシートのトークン（`src-ui/views/app/_index_css/variables.css`）そのものです。既定の Graphite を含むほかのダークテーマでは、テーマの導出が出すトークンを使います。この導出は Tauri 版のアプリと同じもので（`themes.rs`、[`tests/data/theme_tokens.txt`](https://github.com/kein5/segal/blob/v0.5.1/tests/data/theme_tokens.txt) と照合）、2つのアプリの段は同じになります。ライトでは明るい側の段を面に、暗い側の段を文字に使います。下の役割の表はダークの配色です。
 2. `SegalPalette` の役割です。役割は色を何に使うかを名前にし、階調の1つの段を、そのままか決まった透明度で取ります。階調の外にあるのは、どのテーマでも意味を変えない色だけです。警告、失敗、破壊的な操作の塗り、成功、4人の話者の色がそれにあたります。
 3. 投影（`SegalTheme::to_cpui_theme`）です。CPUI のテーマの色は、どれも1つの役割を取ります。CPUI が1つの色をいくつもの仕事に使うところは、`widgets.rs` で1つの部品に絞ったテーマが色を狭めます。
 
@@ -256,7 +256,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 
 ## 10の決まりとその確かめ方
 
-ほかのファイルの名前を書いていない試験は [`src/rules.rs`](../../../native/segal-cpui/src/rules.rs) にあります。どの試験も、9つのプリセットと、利用者の色の掃引（33 × 33 の組。`themes.test.ts` の Vitest の掃引と同じ）で流します。落ちたときは、届かなかったテーマと組をすべて挙げます。
+ほかのファイルの名前を書いていない試験は [`src/rules.rs`](https://github.com/kein5/segal/blob/v0.5.1/src/rules.rs) にあります。どの試験も、9つのプリセットと、利用者の色の掃引（33 × 33 の組。`themes.test.ts` の Vitest の掃引と同じ）で流します。落ちたときは、届かなかったテーマと組をすべて挙げます。
 
 | 決まり | Segal の守り方 | 試験 |
 |---|---|---|

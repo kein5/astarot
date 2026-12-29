@@ -83,7 +83,7 @@ components:
 
 [日本語版](#astarotのデザイン日本語版)
 
-> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app` and `native/ui`, and their kit in `native/segal-cpui`. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
+> The code and the maintainer's latest decisions come first, and this document follows them (decided on 2026-12-22). When a screen and this text differ, check both and correct this text. A rule marked "decided on" with a date can be ahead of the code until the change that builds it is merged. It covers the CPUI screens in `native/app` and `native/ui`, and their UI kit `segal-cpui` from crates.io. The screens of 0.8.x are in the [archived source](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9).
 
 ## Overview
 
@@ -151,7 +151,7 @@ The palette of Lilac comes from the three ASTAROT brand colors (`docs/brand/asta
 
 ### Steps and themes
 
-The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The theme picker groups the six dark presets and custom colors under Dark, and Diurnal, Tabloid and Papyrus under Light. Diurnal keeps the saved ID `paper`.
+The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The theme picker groups the six dark presets and custom colors under Dark, and Diurnal, Tabloid and Papyrus under Light. ASTAROT saves Diurnal as `diurnal` and migrates the old ID `paper` when it loads settings.
 
 The front matter holds the values of the theme Lilac, which are also those of the user guide. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
@@ -435,7 +435,7 @@ Controls have gently curved edges. Corners take the `rounded` steps (2, 4, 8 and
 
 ## Components
 
-The parts of the screens come from the bundled Segal in `native/segal-cpui`. Use a part it has before writing one. Copy code from another project only after its license is checked and recorded (`docs/internals/licensing.md`).
+The parts of the screens come from `segal-cpui` on crates.io. Use a part it has before writing one. Copy code from another project only after its license is checked and recorded (`docs/internals/licensing.md`).
 
 ### Controls
 
@@ -496,7 +496,7 @@ Each question and each step of the guide has a box of its own, with its number a
 
 ### Motion
 
-Motion uses `SegalMotion` in `native/segal-cpui/src/tokens.rs`: `fast` is 0.12 seconds and `normal` is 0.22 seconds. It shows where something comes from, that an action worked, or where to act next. It is not used as decoration.
+Motion uses `SegalMotion` in `segal_cpui::tokens`: `fast` is 0.12 seconds and `normal` is 0.20 seconds. It shows where something comes from, that an action worked, or where to act next. It is not used as decoration.
 
 A pressed control changes color at once. An action that waits on the core shows its pending state as soon as it is pressed and ignores repeat presses until it settles. With reduced motion (`reduced`) nothing moves, and what motion told is told without it. The flow drawn along the graph's wires stops too.
 
@@ -534,7 +534,7 @@ The guide is a reading surface in the same Dark Studio direction (chosen on 2026
 
 # ASTAROTのデザイン（日本語版）
 
-> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`と`native/ui`にあるCPUIの画面と、`native/segal-cpui`にある部品のキットです。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
+> 正しいのは実物のコードと保守担当者の最新の決定です。この文書はそれに合わせます（2026-12-22の決定）。画面と文章が食い違うときは両方を確かめてから文章を直します。日付の付いた決定は、その実装が入るまでコードより先に書かれていることがあります。対象は`native/app`と`native/ui`にあるCPUIの画面と、crates.ioの部品キット`segal-cpui`です。0.8.xの画面は[保存されたソース](https://github.com/kein5/astarot/tree/24c0f2a1a577655115b1660f3467e58bf420b2f9)にあります。
 
 ## デザインの方向
 
@@ -618,7 +618,7 @@ Lilacの配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から�
 
 Graphiteを含むほかのダークプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
 
-段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。テーマ選択ではダークに6種類とカスタムを、ライトに Diurnal、Tabloid、Papyrus を並べます。Diurnal の保存用 ID は従来の `paper` です。
+段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。テーマ選択ではダークに6種類とカスタムを、ライトに Diurnal、Tabloid、Papyrus を並べます。Diurnal は `diurnal` として保存します。設定を読み込むときに旧 ID の `paper` を `diurnal` に移行します。
 
 front matterの値はテーマ「Lilac」のもので、利用者向けマニュアルの配色も同じ値です。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 
@@ -948,7 +948,7 @@ Quick Chatは5秒たっても応答がなければ、編集に戻れることを
 
 ## 部品
 
-画面の部品は`native/segal-cpui`に同梱したSegalから使います。新しく作る前に、使える部品がないかを確かめます。ほかのプロジェクトのコードはライセンスを確かめて記録してから写します（`docs/internals/licensing.md`）。
+画面の部品はcrates.ioの`segal-cpui`から使います。新しく作る前に、使える部品がないかを確かめます。ほかのプロジェクトのコードはライセンスを確かめて記録してから写します（`docs/internals/licensing.md`）。
 
 ### 操作部品
 
@@ -1013,7 +1013,7 @@ PCにあるモデルはカードから使えます。PCにないモデルは取�
 
 ### 動き
 
-動きには`native/segal-cpui/src/tokens.rs`の`SegalMotion`を使います。`fast`は0.12秒、`normal`は0.22秒です。
+動きには`segal_cpui::tokens`の`SegalMotion`を使います。`fast`は0.12秒、`normal`は0.20秒です。
 
 動きで示すのは、どこから出てきたかと操作が効いたかと次にどこを操作するかです。飾りには使いません。
 

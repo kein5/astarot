@@ -44,6 +44,7 @@ class ScopesOfAPath(unittest.TestCase):
             ".github/dependabot.yml": {"workflows"},
             "mise.toml": {"ui", "rust", "rustdoc", "workflows", "crates", "hooks"},
             "NOTICE.md": {"rust"},
+            "DESIGN.md": {"rust"},
             "native/core/README.md": set(),
             "hk.pkl": {"hooks"},
             "site/ja/index.mdx": set(),
@@ -73,7 +74,7 @@ class ChangedFiles(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.git("init", "--quiet", "--initial-branch", "main")
-        self.write("native/core/src/old.rs", "DESIGN.md", "tools/a.py")
+        self.write("native/core/src/old.rs", "README.md", "tools/a.py")
         self.commit("base")
         self.git("branch", "base")
 
@@ -119,7 +120,7 @@ class ChangedFiles(unittest.TestCase):
         self.write("tools/b.py")
         self.commit("feat: b")
         (self.root / "native/core/src/old.rs").unlink()
-        (self.root / "DESIGN.md").write_text("changed\n", encoding="utf-8")
+        (self.root / "README.md").write_text("changed\n", encoding="utf-8")
         self.write("hk.pkl")
         output = self.plan()
         self.assertIn("4 changed files since base", output)

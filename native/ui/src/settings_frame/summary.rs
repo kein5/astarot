@@ -10,7 +10,6 @@ use astarot_i18n::keys::node_graph::stage2 as node_text;
 use astarot_i18n::tr;
 use astarot_platform::UpdateChannel;
 use segal_cpui::themes::CUSTOM_PRESET;
-use serde_json::Value;
 
 use super::pages::PageId;
 use crate::{appearance_page, hotkeys_page, language_settings, saved_phrases_page, transcription_page, tts_page, updater_page};

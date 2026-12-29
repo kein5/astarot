@@ -6339,7 +6339,7 @@ fn light_presets_follow_the_window_between_settings_and_graph() {
     let mut target = offscreen_with_jp_fonts(1280., 900., 1.);
     step_frames(&mut ctx, &mut target, &mut app, 5);
     assert!(app.theme().to_cpui_theme().is_dark());
-    for id in ["paper", "tabloid", "papyrus", "graphite"] {
+    for id in ["diurnal", "tabloid", "papyrus", "graphite"] {
         let mut saved = run.realtime.config().read(keys::THEME);
         saved.preset = id.into();
         run.realtime.config().write(keys::THEME, saved).unwrap();
@@ -6351,14 +6351,23 @@ fn light_presets_follow_the_window_between_settings_and_graph() {
         app.open_common_settings();
         app.settings_frame_mut().open_page(PageId::Appearance);
         step_frames(&mut ctx, &mut target, &mut app, 6);
-        let name = segal_cpui::PRESETS.iter().find(|p| p.id == id).unwrap().name();
-        if !ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(name)) {
+        let name = segal_cpui::PRESETS
+            .iter()
+            .find(|p| astarot_core::config::Theme::preset_id(p.id) == id)
+            .unwrap()
+            .name();
+        if !ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(name))
+        {
             click_access_node(&mut ctx, &mut target, &mut app, &format!("  {name}"));
         }
         ctx.input.pointer = None;
         step_frames(&mut ctx, &mut target, &mut app, 8);
         save_offscreen_png(&target, &format!("{id}-settings.png"));
-        if id == "paper" {
+        if id == "diurnal" {
             let mut small = offscreen_with_jp_fonts(870., 654., 1.);
             step_frames(&mut ctx, &mut small, &mut app, 6);
             save_offscreen_png(&small, "diurnal-870.png");

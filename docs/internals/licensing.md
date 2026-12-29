@@ -983,7 +983,9 @@ From 0.9.0-beta.1 the release packages carry the CPUI app (`native/app`, the Car
 
 From this date, the native app took [segal-cpui](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f) from the Git revision in `Cargo.toml` and `Cargo.lock`. Its MIT license retains the original notices. The crate used the same CPUI 0.2.0 as the app. The font stays in ASTAROT.
 
-On 2026-12-15 ASTAROT copied that revision's source, test data and MIT license into `native/segal-cpui`. Its manifest inherits the workspace license and CPUI dependency. The license collector includes Segal's own license even though Cargo now resolves it by path. CPUI, cpui-icons and cpui-render 0.3.0 retain Apache-2.0.
+On 2026-12-15 ASTAROT copied that revision's source, test data and MIT license into the workspace. The license collector included Segal's own license for the path dependency. CPUI, cpui-icons and cpui-render 0.3.0 retained Apache-2.0.
+
+Starting with Segal 0.5.1, ASTAROT uses `segal-cpui` and `segal-cpui-macros` from crates.io. The macros archive omits the MIT license text. Both crates come from the same commit, so `licenses/rust/supplements.json` records its license for the macros crate.
 
 On 2026-12-18 ASTAROT updated cpui, cpui-icons and cpui-render to 0.4.0. All three still use Apache-2.0. The renderer now also uses x11rb 0.13.2, already in the lockfile.
 
@@ -1997,7 +1999,9 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 
 この日から、ネイティブ版は`Cargo.toml`と`Cargo.lock`に記したGitのコミットの[segal-cpui](https://github.com/kein5/segal/tree/0ad916d69937f0c2c7a8d56dc9629dc8cf12629f)を取得していました。MITライセンスには元の著作権表示を残しています。使っていたのはアプリと同じCPUI 0.2.0です。フォントはASTAROTに残ります。
 
-2026-12-15に同じ版のソース、テストデータ、MITライセンスを`native/segal-cpui`に取り込みました。ライセンスとCPUIの依存指定はワークスペースから引き継ぎます。パスで参照するようになっても配布物にSegalのライセンスを同梱します。CPUI、cpui-icons、cpui-renderの0.3.0は引き続きApache-2.0です。
+2026-12-15に同じ版のソース、テストデータ、MITライセンスをワークスペースに取り込みました。パスで参照していた間も配布物にSegalのライセンスを同梱しました。CPUI、cpui-icons、cpui-renderの0.3.0は引き続きApache-2.0でした。
+
+Segal 0.5.1からはcrates.ioの`segal-cpui`と`segal-cpui-macros`を使います。マクロの配布物にはMITライセンスの本文がありません。両クレートは同じコミットから公開されたため、そのコミットのライセンスをマクロ用に`licenses/rust/supplements.json`に登録しています。
 
 2026-12-18にcpui、cpui-icons、cpui-renderを0.4.0に更新しました。3つとも引き続きApache-2.0です。描画を担うcpui-renderも、すでにロックファイルにあるx11rb 0.13.2を使うようになりました。
 
