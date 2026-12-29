@@ -22,7 +22,8 @@ flowchart TD
     release -->|"After checking telemetry<br>set version to X.Y.Z via PR"| stableBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     stableBuild --> stableDraft["Prepare the draft<br>Release: verified draft"]
     stableDraft --> stablePublish["A person checks and publishes<br>stable release vX.Y.Z"]
-    stablePublish --> matrix["Update the support matrix, records and README<br>PR into main"]
+    stablePublish --> syncRelease["Immediately open a PR into main<br>Version bump, changelog section and release notes"]
+    syncRelease --> matrix["Update the support matrix, records and README<br>PR into main"]
     matrix --> main
 ```
 
@@ -72,7 +73,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
-7. After publishing, update the user guide and the support matrix, and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
+7. Immediately after publishing the patch, [open a pull request into `main`](#check-after-publishing) with the version bump, the patch's changelog section and the release notes. Then update the user guide and the support matrix.
 
 ## Build the candidates
 
@@ -324,7 +325,13 @@ The exception applied only to the 0.9.0 beta during the transition from Tauri. K
 
 ## Check after publishing
 
-After publishing, check these four points.
+Immediately after publishing a stable release or patch, open a pull request into `main` with the version bump, the new `CHANGELOG.md` section and `docs/release-notes/X.Y.Z.md` from `release/X.Y`. Skip this pull request for betas.
+
+1. On a branch from `main`, set the version in `native/app/Cargo.toml` to the one at the published tag `vX.Y.Z`. Run `python tools/update_version.py` to update the other files that carry the version.
+2. Copy the release notes and insert only the published section into `CHANGELOG.md` in descending version order. Preserve the other sections on `main`. You can include the support matrix update in this pull request.
+3. After the merge, check that `main` has the published version, exactly one matching changelog section and the same release notes as the tag.
+
+For every release, including betas, check these four points as soon as it goes live, without waiting for a merge.
 
 1. The tag's commit is the commit the candidates were built from.
 
@@ -399,7 +406,6 @@ Because releases ship from `release/X.Y` branches under trunk-based development 
 
 - Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
 - Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no more patches are planned for it.
-- After a stable or patch release is published, bring `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` written on `release/X.Y` back to `main` in a pull request (betas have neither; this can be combined with updating the support matrix above, Decision D4 in Issue #1792).
 
 ## Stop delivery when a problem is found
 
@@ -513,7 +519,8 @@ flowchart TD
     release -->|"テレメトリ確認後に<br>版を X.Y.Z へ PR"| stableBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     stableBuild --> stableDraft["下書きを準備<br>Release: verified draft"]
     stableDraft --> stablePublish["人が確かめて公開<br>正式版 vX.Y.Z"]
-    stablePublish --> matrix["対応環境の表、検証の記録、READMEを更新<br>main への PR"]
+    stablePublish --> syncRelease["すぐに main への PR を開く<br>版上げ、変更履歴の該当する節、リリースノート"]
+    syncRelease --> matrix["対応環境の表、検証の記録、READMEを更新<br>main への PR"]
     matrix --> main
 ```
 
@@ -563,7 +570,7 @@ flowchart TD
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
 6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
-7. 公開後に利用者ガイドと対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
+7. パッチ版を公開したら、すぐに版上げの変更と変更履歴の該当する節、リリースノートを [`main` へ戻す PR](#公開してから確かめる) を開きます。続いて利用者ガイドと対応環境の表を更新します。
 
 ## 候補を作る
 
@@ -815,7 +822,13 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ## 公開してから確かめる
 
-公開したら、次の4つを確かめます。
+正式版またはパッチ版を公開したら、すぐに `release/X.Y` から版上げの変更と `CHANGELOG.md` の該当する節、`docs/release-notes/X.Y.Z.md` を `main` へ戻す PR を開きます。ベータ版ではこの PR は不要です。
+
+1. `main` から作業ブランチを切り、`native/app/Cargo.toml` の版を公開タグ `vX.Y.Z` の版に合わせます。`python tools/update_version.py` でほかのファイルの版も更新します。
+2. リリースノートをコピーします。`CHANGELOG.md` は `main` の既存の節を残し、公開した版の節だけを新しい順に並ぶ位置に挿入します。対応環境の表の更新を同じ PR に含めてもかまいません。
+3. マージ後に `main` の版とリリースノートが公開タグの内容と一致し、同じ変更履歴の節が1つだけあることを確かめます。
+
+ベータ版を含むすべての版で、公開直後に次の4点を確かめます。PR のマージを待つ必要はありません。
 
 1. タグのコミットが候補を作ったコミットと同じこと。
 
@@ -890,7 +903,6 @@ GitHubは`main`のREADMEをリポジトリの入口に表示します。正式�
 
 - `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）を出せるよう`release/X.Y`を保持します。
 - 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
-- 正式版またはパッチ版の公開後に、`release/X.Y`で書いた`CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`をPRで`main`へ取り込みます（ベータ版にはどちらも作りません。上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
 
 ## 問題が見つかったときに配信を止める
 
