@@ -270,6 +270,7 @@ pub fn detector_status(readiness: &Value, capture: Option<&Value>, preferred: bo
 #[derive(Default)]
 pub struct OcrPage {
     edit_vr: bool,
+    crop_drag: Option<CropDrag>,
     writes: Writes,
     texts: Texts,
     sliders: Sliders,
@@ -419,6 +420,7 @@ impl OcrPage {
         if self.texts.problem(rows::WINDOW_TITLE).is_some() {
             self.texts.forget(rows::WINDOW_TITLE);
         }
+        self.crop_drag = None;
         self.sliders.clear();
         self.asked = false;
         self.capture_asked = None;
@@ -662,6 +664,7 @@ impl OcrPage {
         let description = description.to_string();
         let mut changed = None;
         let mut put_back = false;
+        let mut shown = saved;
         page.row(ui, row, 0.0, |ui, page| {
             let info = crate::resources_page::quiet_line_with_hint(ui, theme, &label, &description);
             page.reveal_target(ui, row, &info);
@@ -677,7 +680,17 @@ impl OcrPage {
                             preview = region_with(saved, edge, percent);
                         }
                     }
-                    region_preview(ui, theme, preview, width);
+                    let enabled = ready && !pending && preview == saved;
+                    let drag = &mut self.crop_drag;
+                    if !enabled || drag.is_some_and(|d| d.vr != vr || d.start != saved) {
+                        *drag = None;
+                    }
+                    shown = drag.map_or(preview, |d| d.current);
+                    let canvas = region_preview(ui, theme, shown, width, &label);
+                    if enabled {
+                        changed = drag_corner(ui, canvas, saved, vr, drag);
+                        shown = changed.or_else(|| drag.map(|d| d.current)).unwrap_or(saved);
+                    }
                     ui.flow().gap(theme.spacing.xsmall).children(|ui| {
                         let off = !ready || pending || saved.is_whole();
                         let response = ui.button(text::region::WHOLE.to_string()).small().outline().aria_label(reset.to_string()).disabled(off).aria_description(&description).response();
@@ -705,7 +718,7 @@ impl OcrPage {
                                 id: slider_id,
                                 name: &said_name,
                                 description: Some(&description),
-                                value: percent_of(saved, edge),
+                                value: percent_of(shown, edge),
                                 min: edge.min(),
                                 max: 100,
                                 step: 1,
@@ -775,36 +788,129 @@ impl OcrPage {
     }
 }
 
-/// A schematic only. No screen or headset capture is needed to adjust the crop.
-fn region_preview(ui: &mut Ui<'_>, theme: &SegalTheme, region: Region, width: f32) {
+#[derive(Debug, Clone, Copy)]
+struct CropDrag {
+    vr: bool,
+    start: Region,
+    current: Region,
+    pointer: (f32, f32),
+    left: bool,
+    top: bool,
+}
+
+impl CropDrag {
+    // Use the displacement from the press so the handle never jumps under the pointer.
+    fn moved(self, dx: f64, dy: f64) -> Region {
+        let axis = |start: f64, size: f64, delta: f64, near: bool| {
+            let end = (start + size).min(1.);
+            if near {
+                let next = (start + delta).clamp(0., (end - MIN_SIDE).max(0.));
+                (next, end - next)
+            } else {
+                let next = (end + delta).clamp((start + MIN_SIDE).min(1.), 1.);
+                (start, next - start)
+            }
+        };
+        let (x, width) = axis(self.start.x, self.start.width, dx, self.left);
+        let (y, height) = axis(self.start.y, self.start.height, dy, self.top);
+        Region { x: round4(x), y: round4(y), width: round4(width), height: round4(height) }
+    }
+}
+
+const INSET: f32 = 5.;
+
+fn drag_corner(ui: &mut Ui<'_>, canvas: cpui::Response, saved: Region, vr: bool, drag: &mut Option<CropDrag>) -> Option<Region> {
+    let rect = canvas.rect();
+    let (w, h) = (rect.w - 2. * INSET, rect.h - 2. * INSET);
+    if w <= 0. || h <= 0. || ui.input().cancel || (drag.is_some() && ui.take_key(cpui::Key::Escape)) {
+        *drag = None;
+        return None;
+    }
+    let Some(pointer) = ui.pointer() else {
+        *drag = None;
+        return None;
+    };
+    if drag.is_none() && (canvas.hovered() || canvas.pressed()) {
+        let x = pointer.0 - rect.x - INSET - saved.x as f32 * w;
+        let y = pointer.1 - rect.y - INSET - saved.y as f32 * h;
+        let right = saved.width as f32 * w - x;
+        let bottom = saved.height as f32 * h - y;
+        // For tiny crops the hit areas overlap. Pick the nearest corner.
+        if x.abs().min(right.abs()) <= 10. && y.abs().min(bottom.abs()) <= 10. {
+            let left = x.abs() <= right.abs();
+            let top = y.abs() <= bottom.abs();
+            ui.set_cursor(if left == top { cpui::CursorIcon::ResizeNwse } else { cpui::CursorIcon::ResizeNesw });
+            if canvas.pressed() && ui.input().pressed {
+                *drag = Some(CropDrag { vr, start: saved, current: saved, pointer, left, top });
+            }
+        }
+    }
+    let held = drag.as_mut()?;
+    if !canvas.pressed() && !canvas.released() {
+        *drag = None;
+        return None;
+    }
+    ui.set_cursor(if held.left == held.top { cpui::CursorIcon::ResizeNwse } else { cpui::CursorIcon::ResizeNesw });
+    let dx = (pointer.0 - held.pointer.0) / w;
+    let dy = (pointer.1 - held.pointer.1) / h;
+    let next = if dx == 0. && dy == 0. { saved } else { held.moved(dx.into(), dy.into()) };
+    if next != held.current {
+        held.current = next;
+        ui.request_repaint();
+    }
+    if canvas.released() {
+        *drag = None;
+        return Some(next);
+    }
+    None
+}
+
+/// No window or headset capture is needed to adjust the crop.
+fn region_preview(ui: &mut Ui<'_>, theme: &SegalTheme, region: Region, width: f32, label: &str) -> cpui::Response {
     use cpui::{Font, Rect};
     let p = theme.palette;
     let words = format!("{}% × {}%", percent_of(region, Edge::Width), percent_of(region, Edge::Height));
-    ui.canvas(width, width * 9. / 16.).pointer_events_none().paint(|draw| {
+    ui.canvas(width, width * 9. / 16.).track_pointer().aria_role(cpui::accesskit::Role::Image).aria_label(label).aria_value(&words).paint(|draw| {
         let (w,h) = draw.size();
         draw.rounded(Rect::new(0.,0.,w,h),5.,p.track);
         draw.rounded(Rect::new(w*0.26,h*0.17,w*0.48,h*0.15),6.,p.secondary_text.alpha(0.26));
         draw.rounded(Rect::new(w*0.45,h*0.40,w*0.1,w*0.1),w*0.05,p.secondary_text.alpha(0.26));
         draw.rounded(Rect::new(w*0.37,h*0.62,w*0.26,h*0.25),10.,p.secondary_text.alpha(0.26));
-        let x = region.x as f32 * (w-6.) + 3.;
-        let y = region.y as f32 * (h-6.) + 3.;
-        let dx = region.width as f32 * (w-6.);
-        let dy = region.height as f32 * (h-6.);
+        let x = region.x as f32 * (w - 2. * INSET) + INSET;
+        let y = region.y as f32 * (h - 2. * INSET) + INSET;
+        let dx = region.width as f32 * (w - 2. * INSET);
+        let dy = region.height as f32 * (h - 2. * INSET);
         draw.rect(Rect::new(x,y,dx,dy),p.primary.alpha(0.16));
         for a in [x,x+dx] {
             draw.line((a,y),(a,y+dy),1.5,p.primary);
-            for b in [y,y+dy] { draw.rounded(Rect::new(a-2.5,b-2.5,5.,5.),2.,p.primary); }
+            for b in [y,y+dy] { draw.rounded(Rect::new(a-4.,b-4.,8.,8.),2.,p.primary); }
         }
         for b in [y,y+dy] { draw.line((x,b),(x+dx,b),1.5,p.primary); }
         let font = Font::ui(theme.typography.description);
         let left = (w-draw.measure(font,&words))*0.5;
         draw.text(font,(left,h*0.5-font.size*0.65),&words,p.text);
-    });
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_corner_keeps_the_opposite_corner_and_stops_at_the_minimum() {
+        let start = Region { x: 0.15, y: 0.12, width: 0.7, height: 0.56 };
+        for left in [true, false] {
+            for top in [true, false] {
+                let drag = CropDrag { start, current: start, vr: false, pointer: (0., 0.), left, top };
+                let dx = if left { 1. } else { -1. };
+                let dy = if top { 1. } else { -1. };
+                let small = drag.moved(dx, dy);
+                assert_eq!(small, Region { x: if left { 0.83 } else { 0.15 }, y: if top { 0.66 } else { 0.12 }, width: 0.02, height: 0.02 });
+                let large = drag.moved(-dx, -dy);
+                assert_eq!(large, Region { x: if left { 0. } else { 0.15 }, y: if top { 0. } else { 0.12 }, width: 0.85, height: if top { 0.68 } else { 0.88 } });
+            }
+        }
+    }
 
     #[test]
     fn an_edge_that_moves_narrows_the_area_first_and_the_area_stays_whole() {
