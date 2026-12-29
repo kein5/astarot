@@ -347,15 +347,37 @@ impl FirstRun {
         }
         let title = tr!(text::TITLE).to_string();
         let mut close = false;
-        // Give each step its own scroll position, including the dialog title.
-        ui.key(("setup-step", self.step == Step::Prepare), |ui| dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
-            // More room between the sections than within them.
-            let gap = if self.step == Step::Prepare { theme.spacing.small } else { 1.5 * theme.spacing.small };
-            ui.column().w_fill().gap(gap).children(|ui| match self.step {
-                Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
-                Step::Prepare => self.show_prepare(ui, theme, config, link, found, progress, &mut outcome, &mut close),
-            });
-        }));
+        // CPUI scrolls the entire dialog if its title, choices and actions exceed the viewport.
+        // Use compact actions and less padding on very short windows without shrinking the text.
+        let scale = theme.ui_scaling_percent as f32 / 100.;
+        let height = ui.window_size().1;
+        let tight = self.step == Step::Uses && height < 32. + 200. * scale;
+        let mut content = ui.theme();
+        let mut panel = content;
+        let gap = if tight {
+            panel.spacing = 2.;
+            content.control_height = theme.to_settings_cpui_theme().control_height_sm;
+            4.
+        } else if self.step == Step::Prepare {
+            theme.spacing.small
+        } else {
+            1.5 * theme.spacing.small
+        };
+        // The panel reserves two 16 px margins, two 1 px borders, 2.5 spacing
+        // units per edge and two more below the title. Only the choices scroll.
+        let choices_height = (height < 640. * scale).then(|| {
+            height - 34. - 7. * panel.spacing - theme.typography.title * 1.5 - gap - content.control_height
+        });
+        ui.key(("setup-step", self.step == Step::Prepare), |ui| {
+            ui.with_theme(panel, |ui| dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
+                ui.with_theme(cpui::Theme { tooltip: ui.theme().tooltip, ..content }, |ui| {
+                    ui.column().w_fill().gap(gap).children(|ui| match self.step {
+                        Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close, choices_height),
+                        Step::Prepare => self.show_prepare(ui, theme, config, link, found, progress, &mut outcome, &mut close),
+                    });
+                });
+            }))
+        });
         let detour = outcome.open_page.is_some() || outcome.open_node.is_some() || outcome.open_virtual_mic_guide;
         if close || outcome.restore_setup_card || detour || outcome.open_control_panel {
             self.returning = detour;
@@ -366,16 +388,10 @@ impl FirstRun {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn show_uses(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, close: &mut bool) {
-        let scale = theme.ui_scaling_percent as f32 / 100.;
-        let height = ui.window_size().1;
-        let compact = height < 640. * scale;
-        let short = compact && !self.back_to_uses;
-        // Keep the actions outside the scrollable choices. Leave space for the
-        // dialog margins, title, padding and one row of buttons.
-        let offers = if compact {
-            let limit = (height - 32. - 136. * scale).max(theme.typography.body * 2.);
-            ui.scroll().w_fill().max_h(limit).scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter().children(|ui| {
+    fn show_uses(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, close: &mut bool, choices_height: Option<f32>) {
+        let short = choices_height.is_some() && !self.back_to_uses;
+        let offers = if let Some(limit) = choices_height {
+            ui.scroll().w_fill().max_h(limit.max(1.)).scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter().children(|ui| {
                 ui.column().w_fill().gap(1.5 * theme.spacing.small).children(|ui| {
                     self.uses_fields(ui, theme, config, link, found, outcome, short)
                 })

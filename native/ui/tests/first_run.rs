@@ -893,19 +893,36 @@ fn the_model_count_survives_folding_and_ready_features_still_open_their_settings
 }
 
 #[test]
-fn both_first_run_actions_are_visible_without_scrolling_at_640_by_480() {
+fn both_first_run_actions_stay_visible_while_scrolling_small_windows() {
     for language in ["en", "ja"] {
         let _language = astarot_i18n::testing::use_language(language);
-        let mut stage = Stage::with_height(Found { desktop_captions: Some(false), ..Found::default() }, 480.);
-        stage.target = Offscreen::new(640., 480., 1.).unwrap();
-        stage.frames(5);
-        let dialog = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::Dialog).unwrap().1.bounds().unwrap();
-        for label in [text::LATER, text::uses::NEXT] {
-            let button = stage.find(Role::Button, &label.to_string()).unwrap().bounds().unwrap();
-            assert!(button.y0 >= dialog.y0 && button.y1 <= dialog.y1.min(480.) && button.y1 > button.y0,
-                "{language}: {label} {button:?} outside {dialog:?}");
+        for (width, height, scale) in [(400., 200., 200), (640., 480., 100), (400., 200., 100), (400., 480., 200)] {
+            let mut stage = Stage::with_height(Found { desktop_captions: Some(false), ..Found::default() }, height);
+            stage.app.theme = stage.app.theme.with_ui_scaling(scale);
+            stage.ctx = Context::new(stage.app.theme.to_cpui_theme());
+            stage.ctx.set_window_focused(true);
+            stage.target = Offscreen::new(width, height, 1.).unwrap();
+            stage.app.first_run.open();
+            stage.frames(6);
+            let dialog = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::Dialog).unwrap().1.bounds().unwrap();
+            let buttons = |s: &Stage| [text::LATER, text::uses::NEXT].map(|label| {
+                let b = s.find(Role::Button, &label.to_string()).unwrap().bounds().unwrap();
+                assert!(b.x0 >= dialog.x0 && b.x1 <= dialog.x1.min(width as f64)
+                    && b.y0 >= dialog.y0 && b.y1 <= dialog.y1.min(height as f64)
+                    && b.y1 > b.y0 && b.x1 > b.x0,
+                    "{language} {width}x{height} at {scale}%: {label} {b:?} outside {dialog:?}");
+                b
+            });
+            let initial = buttons(&stage);
+            let last_y = |s: &Stage| s.find(Role::CheckBox, &text::uses::EVERYTHING.to_string()).unwrap().bounds().unwrap().y0;
+            let before = last_y(&stage);
+            stage.ctx.input.pointer = Some((width / 2., height / 2.));
+            stage.ctx.input.scroll = 2000.;
+            stage.frames(6);
+            assert!(last_y(&stage) < before, "choices did not scroll at {width}x{height} {scale}%");
+            assert_eq!(buttons(&stage), initial);
+            stage.click(Role::Button, &text::uses::NEXT.to_string());
+            assert_eq!(stage.app.first_run.step(), Step::Prepare);
         }
-        stage.click(Role::Button, &text::uses::NEXT.to_string());
-        assert_eq!(stage.app.first_run.step(), Step::Prepare);
     }
 }
