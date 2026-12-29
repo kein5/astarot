@@ -1296,10 +1296,11 @@ impl NodeGraphViewState {
                                                 // those leave too little there, in the middle of what is beside them.
                                                 let beside = strip.map_or(inset, |strip| strip.rect().x + strip.rect().w - free.x + theme.spacing.small);
                                                 let middle = free.w - 2. * beside;
-                                                let room = if middle >= guide.width(ui, theme) { middle } else { (free.w - beside - inset).max(120.) };
+                                                let widths = guide.widths(ui, theme);
+                                                let room = if middle >= widths.stacked { middle } else { (free.w - beside - inset).max(120.) };
                                                 let foot = Rect::new(free.x + beside, free.y + free.h - OVERLAY_BOTTOM_MARGIN + 4., room, 0.);
                                                 let (ended, place) = ui.overlay(Place::Anchored { anchor: foot, side: Side::Top, align: Align::Center })
-                                                    .children_with_response(|ui| guide.show(ui, theme, room));
+                                                    .children_with_response(|ui| guide.show(ui, theme, room, widths));
                                                 self.floating[1] = Some(place.rect());
                                                 if ended {
                                                     self.end_step();
@@ -1428,7 +1429,8 @@ impl NodeGraphViewState {
 
                                     if !floats && !focus_drawer && let Some(guide) = self.guide(&project_snapshot, &catalog) {
                                         let room = (self.canvas.viewport.w - 2. * inset).max(120.);
-                                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room));
+                                        let widths = guide.widths(ui, theme);
+                                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room, widths));
                                         if ended {
                                             self.end_step();
                                         }
