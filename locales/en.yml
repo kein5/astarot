@@ -4965,6 +4965,11 @@ node_graph:
     guard_privacy_notice: "OCR images stay on your PC and are never sent to external services. Missing models and cloud services are never switched to automatically."
     guard_screen_region_notice: "Captures the selected region once only on an explicit action such as a hotkey or capture button. Periodic polling is blocked, and captured images or text stay on the receiver side."
     unresolved_notice: "This workflow contains unsupported nodes ({{kinds}}) and is read-only. The original file has not been modified."
+    switch_default: "Switch to the default workflow"
+    check_plugins: "Check plugin settings"
+    restorable: "Can restore ({{count}})"
+    missing_kinds: "Unsupported nodes make this workflow read-only. The original file is unchanged."
+    held_count: "Held for safety ({{count}})"
     node_aria: "{{number}} {{name}} · {{destination}} · {{state}} · {{selected}}"
     log:
         title: "Log"
