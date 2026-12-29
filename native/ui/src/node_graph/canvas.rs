@@ -23,7 +23,7 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
-    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, DRAWER_SECONDS, PORT_OVERHANG, PORT_RADIUS, PORT_RADIUS_COMPATIBLE, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, PORT_OVERHANG, PORT_RADIUS, PORT_RADIUS_COMPATIBLE, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
     card_drawer_handle, card_height, card_settings_top, card_status_way,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
@@ -68,8 +68,8 @@ const SHIELD: f32 = 24.0;
 /// Magnetic snap radius (graph px) when releasing a dragged wire near a compatible port.
 pub const WIRE_SNAP_RADIUS: f32 = 44.0;
 
-/// Discrete repaint interval (ms) for flowing active edges (~12.5 fps; zero repaints when stopped).
-pub const FLOW_ANIMATION_INTERVAL_MS: u64 = 80;
+/// Continuous dash travel speed (logical px/s) for flowing active edges (matches prior 2.5 px / 80 ms).
+pub const FLOW_SPEED_PX_PER_SEC: f32 = 31.25;
 
 /// Margin around the viewport in screen px for culling off-screen edges and nodes.
 const CULL_MARGIN: f32 = 140.0;
@@ -640,7 +640,7 @@ impl GraphCanvas {
             self.camera = glide.to;
             return false;
         }
-        let eased = if t < 0.5 { 2.0 * t * t } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - t) };
+        let eased = cpui::Easing::EaseInOut.at(t);
         self.camera = glide.from.toward(glide.to, eased, (self.viewport.w * 0.5, self.viewport.h * 0.5));
         glide.shown = self.camera;
         self.glide = Some(glide);
@@ -952,14 +952,13 @@ impl GraphCanvas {
             wires_still,
             theme,
         );
-        let animate_edges = self.animate_active_edges && !theme.motion.reduced;
+        let animate_edges = self.animate_active_edges && theme.motion.continuous_enabled(ui);
         let any_flowing = animate_edges
             && !wires_still
             && edges_snapshot.iter().any(|e| e.flowing);
         let dash_phase = if any_flowing {
-            ui.request_repaint_after(Duration::from_millis(FLOW_ANIMATION_INTERVAL_MS));
-            let step = (ui.elapsed().as_millis() / u128::from(FLOW_ANIMATION_INTERVAL_MS)) as f32;
-            (step * 2.5) % 16.0
+            ui.request_repaint();
+            (ui.elapsed().as_secs_f32() * FLOW_SPEED_PX_PER_SEC) % 16.0
         } else {
             0.0
         };
@@ -1410,15 +1409,18 @@ impl GraphCanvas {
             Some((cand.to_node.clone(), port_label))
         });
         let mut row_resps: Vec<(String, Response)> = Vec::with_capacity(catalog.len());
-        let (_, area) = ui
-            .scroll()
+        let area = ui
+            .column()
             .fill()
-            .px(theme.spacing.small - super::GRAPH_LINE)
-            .py(theme.spacing.small)
             .bg(super::graph_ground(theme))
             .rounded(theme.radii.control)
-            .children_with_response(|ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+            .children(|ui| {
+                ui.scroll()
+                    .fill()
+                    .px(theme.spacing.small - super::GRAPH_LINE)
+                    .py(theme.spacing.small)
+                    .children_with_response(|ui| {
+                        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     for (lane, heading_key) in lanes {
                         let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
                         if lane_nodes.is_empty() {
@@ -1497,7 +1499,9 @@ impl GraphCanvas {
                             row_resps.push((meta.id.clone(), resp));
                         }
                     }
-                });
+                        });
+                    })
+                    .1
             });
         let any_row_focused = row_resps.iter().any(|(_, r)| r.focused());
         let kw_consumed = self.handle_keyboard_wire_input(ui, can_edit_graph, any_row_focused, events);
@@ -2298,7 +2302,7 @@ fn render_node_widget(
     let open = has_settings && settings.state.is_open(&meta.id);
     // The settings take a moment to open and to close. Where the cards stand, and what a fit shows,
     // goes by their full height at once.
-    let grown = ui.animate_with("card-drawer", f32::from(open), cpui::Motion::new(DRAWER_SECONDS));
+    let grown = ui.animate_with("card-drawer", f32::from(open), theme.motion.normal_motion());
     let rows = if grown > 0.0 { settings.state.of(meta, project, settings.can_edit, settings.unlocked) } else { Vec::new() };
     let layout = CardSettingsLayout::new(theme);
     let problem = if open { settings.state.first_problem(&rows) } else { None };
@@ -3704,5 +3708,52 @@ mod tests {
         let asr_to_tx = edges.iter().find(|e| e.key.from_node == "asr.mic" && e.key.to_node == "tx.send").unwrap();
         assert!(chat_to_tx.flowing, "active upstream branch must flow");
         assert!(!asr_to_tx.flowing, "idle upstream branch must stay still");
+    }
+
+    #[test]
+    fn flowing_edges_sync_to_display_refresh_only_while_focused_and_motion_enabled() {
+        use cpui::{App, Context, Offscreen};
+        use super::super::node_settings::NodeSettings;
+
+        struct Host {
+            canvas: GraphCanvas,
+            theme: SegalTheme,
+            project: Project,
+            catalog: Vec<NodeMeta>,
+            settings: NodeSettings,
+        }
+        impl App for Host {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let settings = CardSettings { state: &mut self.settings, can_edit: true, unlocked: true };
+                let _ = self.canvas.show(ui, &self.theme, &self.project, &self.catalog, None, true, true, false, false, settings);
+            }
+        }
+
+        let project = sample_project();
+        let live = std::collections::BTreeSet::from(["in.chat".to_owned(), "tx.send".to_owned(), "out.chatbox".to_owned()]);
+        let catalog = super::super::search::build_node_catalog_with_state(
+            &project,
+            &project.config_summary,
+            false,
+            &std::collections::BTreeSet::new(),
+            &live,
+        );
+        let start = Instant::now();
+        let mut target = Offscreen::new(1200.0, 700.0, 1.0).unwrap();
+
+        for (reduced, focused, expect_repaint) in [(false, true, true), (false, false, false), (true, true, false)] {
+            let theme = SegalTheme::lilac().with_reduced_motion(reduced);
+            let mut canvas = GraphCanvas { animate_active_edges: true, ..GraphCanvas::default() };
+            canvas.camera = Camera { zoom: 1.0, pan_x: 0.0, pan_y: 0.0 };
+            let mut host = Host { canvas, theme, project: project.clone(), catalog: catalog.clone(), settings: NodeSettings::default() };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(focused);
+            ctx.input.time = Some(start);
+            let _ = ctx.frame(&mut target, &mut host);
+            ctx.input.time = Some(start + Duration::from_millis(16));
+            let out = ctx.frame(&mut target, &mut host);
+            assert_eq!(out.repaint, expect_repaint, "reduced={reduced}, focused={focused}");
+            assert_eq!(out.wake, None, "must not use fixed-interval timer wake");
+        }
     }
 }

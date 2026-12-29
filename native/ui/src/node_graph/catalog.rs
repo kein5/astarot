@@ -1939,12 +1939,15 @@ pub fn show_consent_dialog(
         (ng::stage2::CONSENT_TITLE, ng::stage2::CONSENT_CANCEL, ng::stage2::CONSENT_CONFIRM)
     };
 
-    ui.scroll()
+    ui.column()
         .fill()
         .bg(super::graph_ground(theme).alpha(0.68))
-        .items_center()
-        .p(theme.spacing.large)
         .children(|ui| {
+            ui.scroll()
+                .fill()
+                .items_center()
+                .p(theme.spacing.large)
+                .children(|ui| {
             ui.column()
                 .w_fill()
                 .max_w(480.0)
@@ -2078,6 +2081,7 @@ pub fn show_consent_dialog(
                         });
                     }
                 });
+            });
         });
 
     action

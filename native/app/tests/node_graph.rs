@@ -2288,7 +2288,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             eprintln!("short search {panel:?} {field:?} {first:?}");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 54. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), if scale == 200 { 38. } else { 32. });
@@ -2397,7 +2397,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0, "{shot} {field:?}");
             assert!(first.y1 <= (panel.y + panel.h) as f64, "{shot} {first:?}");
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 26. }, "{shot}");
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 46. }, "{shot}");
             click_graph_control(&mut ctx, &mut target, &mut host, field);
             assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
             ctx.input.push_key(Key::Down);
@@ -2933,13 +2933,16 @@ fn resize_keeps_both_ends_and_commits_once() {
     let bounds = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_,n)| {
         (n.role()==Role::Button && n.label()?.contains(name)).then(||n.bounds()).flatten()
     }).expect("complete node name");
+    // The accessible canvas includes the port rings on both sides. Resize the card body.
+    let overhang = f64::from(segal_cpui::node_card::PORT_OVERHANG);
+    let body_width = |ctx: &Context| bounds(ctx).width() - 2. * overhang;
     let initial = bounds(&ctx);
-    assert_eq!(initial.width(),300.);
+    assert_eq!(body_width(&ctx),284.);
     save_offscreen_png(&target, "width-default100.png");
-    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1-10.) as f32, (r.y0+20.) as f32) };
+    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1 - overhang - 2.) as f32, (r.y0+20.) as f32) };
     let start = grip(&ctx);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0+470.,start.1));
-    assert_eq!(bounds(&ctx).width(),736.);
+    assert_eq!(body_width(&ctx),720.);
     assert_eq!(bounds(&ctx).height(),initial.height());
     save_offscreen_png(&target,"width-max100.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::UNDO.to_string());
@@ -2952,7 +2955,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     ctx.input.pressed=false;
     ctx.input.pointer=Some((start.0+160.,start.1));
     step_frames(&mut ctx,&mut target,&mut app,4);
-    assert_eq!(bounds(&ctx).width(),460.);
+    assert_eq!(body_width(&ctx),444.);
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx,&mut target,&mut app,2);
     (ctx.input.down,ctx.input.released)=(false,true);
@@ -2962,7 +2965,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     step_frames(&mut ctx,&mut target,&mut app,3);
     assert_eq!(bounds(&ctx),initial);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0-120.,start.1));
-    assert_eq!(bounds(&ctx).width(),236.);
+    assert_eq!(body_width(&ctx),220.);
     save_offscreen_png(&target,"width-min100.png");
     app.node_graph_mut().canvas.request_focus_node(id.clone());
     step_frames(&mut ctx,&mut target,&mut app,3);
@@ -2984,10 +2987,10 @@ fn resize_keeps_both_ends_and_commits_once() {
     save_offscreen_png(&target,"width-tooltip100.png");
     assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name) && s.contains(&ng::RESIZE_HINT.to_string()))));
     ctx.input.shift=true;
-    for (key,width) in [(Key::Right,256.),(Key::Left,236.),(Key::Down,300.)] {
+    for (key,width) in [(Key::Right,240.),(Key::Left,220.),(Key::Down,284.)] {
         ctx.input.push_key(key);
         step_frames(&mut ctx,&mut target,&mut app,4);
-        assert_eq!(bounds(&ctx).width(),width);
+        assert_eq!(body_width(&ctx),width);
     }
     run.shutdown();
 }

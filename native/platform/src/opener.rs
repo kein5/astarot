@@ -160,6 +160,15 @@ fn launch_in_browser(_url: &str) -> Result<(), OpenUrlError> {
     Err(OpenUrlError::Unavailable)
 }
 
+/// Ask the desktop to show the fixed startup log directory. Never create it on a read.
+pub fn open_startup_logs(state: &std::path::Path) -> Result<(), OpenUrlError> {
+    let logs = state.join("logs");
+    if !logs.is_absolute() || !logs.is_dir() {
+        return Err(OpenUrlError::Unavailable);
+    }
+    launch_in_browser(logs.to_str().ok_or(OpenUrlError::Unavailable)?)
+}
+
 /// Opens nothing and remembers what it was asked, for headless runs and tests. It checks the
 /// app's scope as the real opener does, so a test sees the same refusals.
 #[cfg(any(test, feature = "test-support"))]
