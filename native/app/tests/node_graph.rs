@@ -2331,13 +2331,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         // One above the other in one column, with the list open as in the rail, and above the
         // bottom bar.
-        let pages = [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
+        let pages = [ng::sidebar::LOG, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
         for pair in pages.windows(2) {
             assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
             assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
-        assert!(pages[2].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
+        assert!(pages[3].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
         let pages_top = pages[0].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
@@ -3918,6 +3918,45 @@ fn stop_report_lists_all_five_results() {
 }
 
 #[test]
+fn sidebar_shortcut_opens_hotkeys_above_resources() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let name = PageId::Hotkeys.label().to_string();
+    // Start from the graph for each click. Probe the center and two pixels inside each edge.
+    for (width, height, fx, fy) in [
+        (870., 654., 0.5, 0.5),
+        (870., 654., 0., 0.5),
+        (870., 654., 1., 0.5),
+        (870., 654., 0.5, 0.),
+        (870., 654., 0.5, 1.),
+        (640., 480., 0.5, 0.5),
+    ] {
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, height, 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        let tree = ctx.accessibility();
+        let button = |label: &str| tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten()
+        }).unwrap();
+        let shortcut = button(&name);
+        let resources = button(&ng::sidebar::RESOURCES.to_string());
+        assert!(shortcut.y1 <= resources.y0);
+        assert_eq!((shortcut.x0, shortcut.x1, shortcut.height()), (resources.x0, resources.x1, resources.height()));
+        if fx == 0.5 && fy == 0.5 {
+            save_offscreen_png(&target, &format!("hotkeys-{width}.png"));
+        }
+        let x = shortcut.x0 + 2. + (shortcut.width() - 4.) * fx;
+        let y = shortcut.y0 + 2. + (shortcut.height() - 4.) * fy;
+        click_at(&mut ctx, &mut target, &mut app, x as f32, y as f32);
+        assert!(!app.is_graph_workspace(), "click at ({x}, {y}) in {shortcut:?}");
+        assert_eq!(app.settings_frame().page(), PageId::Hotkeys);
+    }
+    run.shutdown();
+}
+
+#[test]
 fn narrow_sidebar_reaches_settings_search_and_the_engine() {
     let _lang=astarot_i18n::testing::use_language("ja");
     let run=TestRealtime::start();
@@ -4111,6 +4150,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             step_frames(&mut ctx, &mut target, &mut app, 4);
         }
         let both = [
+            (PageId::Hotkeys.label(), IconName::Keyboard, side),
             (ng::sidebar::RESOURCES, IconName::Layers, side),
             (ng::sidebar::SETTINGS, IconName::Settings, side),
             (ng::NOTIFICATIONS, IconName::Bell, bar),
@@ -4192,9 +4232,9 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
             for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
                 let at = format!("{percent}%, {screen:?}, {fold}");
                 let toggle = button(&ctx, fold).unwrap_or_else(|| panic!("{at}: no fold button"));
-                let [resources, settings] = [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
-                assert!(settings.y0 >= resources.y1, "{at}: {resources:?} {settings:?}");
-                for page in [resources, settings] {
+                let pages = [PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
+                assert!(pages.windows(2).all(|pair| pair[1].y0 >= pair[0].y1), "{at}: {pages:?}");
+                for page in pages {
                     if fold == ng::sidebar::COLLAPSE {
                         // With its name beside the icon, as wide as the rows of the workflows.
                         let row = row(&ctx);
@@ -4205,10 +4245,10 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
                         assert!((page.x0 + page.x1 - toggle.x0 - toggle.x1).abs() <= 1., "{at}: {page:?} is not under {toggle:?}");
                     }
                 }
-                places.push([resources, settings].map(|page| (page.y0, page.y1)));
+                places.push(pages.map(|page| (page.y0, page.y1)));
                 click_access_node(&mut ctx, &mut target, &mut app, &fold.to_string());
             }
-            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves neither");
+            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves a button");
         }
     }
     run.shutdown();
@@ -5301,7 +5341,7 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 8), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 7), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
