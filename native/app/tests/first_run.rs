@@ -806,8 +806,11 @@ mod walkthrough {
         stage.click(Role::Button, &menu_button());
         stage.click(Role::Button, &text::TITLE.to_string());
         stage.click(Role::Button, &text::uses::NEXT.to_string());
+        assert!(stage.says(&own_text::MIC_ABSENT.to_string()));
+        stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         assert!(stage.says(&text::found::MIC_MISSING.to_string()));
         assert!(!stage.says("Mic C"));
+        stage.click(Role::Button, &own_text::STEP_MODELS.to_string());
 
         stage.click(Role::Button, "Open the Speech recognition (ASR) page");
         stage.frames(3);

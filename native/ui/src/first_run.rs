@@ -532,8 +532,13 @@ impl FirstRun {
 
         ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
             let summary = tr!(own_text::PROGRESS, done = progress.completed, total = progress.total).to_string();
-            ui.text(tr!(own_text::REMAINING_STEPS, count = progress.total.saturating_sub(progress.completed)))
-                .w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
+            let count = progress.total.saturating_sub(progress.completed);
+            let words = if count == 0 {
+                tr!(own_text::STEPS_DONE, done = progress.completed, total = progress.total).to_string()
+            } else {
+                tr!(own_text::REMAINING_STEPS, done = progress.completed, total = progress.total, count = count).to_string()
+            };
+            ui.text(words).text_size(small).w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
             if !progress.original_captions {
                 let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).outline().small()
                     .tooltip(astarot_i18n::keys::node_graph::TEMPLATE_HINT.to_string()).response();
@@ -542,6 +547,20 @@ impl FirstRun {
                     outcome.create_workflow = true;
                     *close = true;
                 }
+            }
+        });
+
+        let scale = theme.ui_scaling_percent as f32 / 100.;
+        let next = progress.next_step().map(|step| step.id);
+        ui.row().w_fill().gap(5. * scale).children(|ui| {
+            for step in &progress.steps {
+                let color = match step.status {
+                    _ if !step.needed => theme.palette.border.alpha(0.35),
+                    StepStatus::Ready => theme.palette.success,
+                    _ if Some(step.id) == next => theme.palette.primary,
+                    _ => theme.palette.secondary_text.alpha(0.28),
+                };
+                ui.column().w_fill().h(4. * scale).rounded(2. * scale).bg(color).children(|_| {});
             }
         });
 
@@ -564,11 +583,16 @@ impl FirstRun {
         let sends = progress.step(SetupStepId::Vrchat).needed;
         // Step 1: Models (all features evaluated from core's feature_readiness).
         let models = progress.step(SetupStepId::Models);
-        let mut checklist = Checklist { theme, progress, disclosure: &mut self.disclosure };
+        let font = Font::ui(theme.typography.body).weight(FontWeight::SEMIBOLD);
+        let title_width = [own_text::STEP_MODELS, own_text::STEP_DEVICE, own_text::STEP_VRCHAT, own_text::STEP_CAPTIONS, own_text::STEP_START]
+            .into_iter().map(|key| ui.font_system().measure(font, &key.to_string()).ceil() + 2.)
+            .fold(92. * scale, f32::max);
+        let mut checklist = Checklist { theme, progress, title_width, disclosure: &mut self.disclosure };
         let header = checklist.row(ui, models, own_text::STEP_MODELS, |ui| {
+            let primary = progress.features.iter().position(|item| item.status == StepStatus::NeedsSetup);
             for (index, item) in progress.features.iter().enumerate() {
                 if index > 0 { separator(ui, theme); }
-                show_feature_row(ui, theme, item, outcome);
+                show_feature_row(ui, theme, item, primary == Some(index), outcome);
                 if item.feature == Feature::MicInput
                     && config.transcription().engine.as_deref().is_none_or(|id| id == crate::transcription_page::LOCAL_ENGINE)
                     && config.get("REALTIME_ASR_SETTINGS")["server"] != "external"
@@ -585,7 +609,10 @@ impl FirstRun {
                     crate::resources_page::quiet_line_with_hint(ui, theme, &words, &hint);
                 }
             }
-            ui.text(own_text::PREPARE_LEAD).w_fill().text_size(small).text_color(theme.palette.description_text);
+            ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                ui.icon(cpui::IconName::Info).text_color(theme.palette.description_text);
+                ui.text(own_text::PREPARE_LEAD).w_fill().text_size(small).text_color(theme.palette.description_text);
+            });
         });
         first_focus.get_or_insert(header);
 
@@ -704,7 +731,7 @@ impl FirstRun {
 
         separator(ui, theme);
         ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let back = ui.button(tr!(own_text::BACK)).ghost().small().response();
+            let back = ui.button(tr!(own_text::BACK)).icon(cpui::IconName::ArrowLeft).ghost().small().response();
             if back.clicked() {
                 self.step = Step::Uses;
                 self.back_to_uses = true;
@@ -715,7 +742,7 @@ impl FirstRun {
             if later.clicked() {
                 *close = true;
             }
-            let done = ui.button(tr!(text::DONE)).outline().tooltip(own_text::DONE_HINT.to_string()).response();
+            let done = ui.button(tr!(text::DONE)).small().outline().tooltip(own_text::DONE_HINT.to_string()).response();
             if done.clicked() {
                 // Ends the suggestion; nothing is turned on.
                 if let Some(link) = link.filter(|link| link.is_ready()) {
@@ -763,29 +790,31 @@ enum Disclosure {
 struct Checklist<'a> {
     theme: &'a SegalTheme,
     progress: &'a SetupProgress,
+    title_width: f32,
     disclosure: &'a mut Disclosure,
 }
 
 fn collapsed_summary(step: &SetupStep) -> String {
     match &step.detail {
-        StepDetail::Models { ready, total } => format!("{ready}/{total}"),
+        StepDetail::Models { .. } => String::new(), // The count stays in the status pill.
         StepDetail::Device { mic, mic_required, speaker, virtual_mic, virtual_mic_required } => {
             let mut names = Vec::new();
             if *mic_required && mic.is_none() {
-                names.push(text::found::MIC_MISSING.to_string());
+                names.push(own_text::MIC_ABSENT.to_string());
             } else if let Some(name) = mic {
                 names.push(name.clone());
             }
             match speaker {
                 Speaker::Named(name) => names.push(name.clone()),
-                Speaker::Missing => names.push(text::found::SPEAKER_MISSING.to_string()),
+                Speaker::Missing => names.push(own_text::SPEAKER_ABSENT.to_string()),
                 Speaker::Unknown => {}
             }
             if *virtual_mic_required && *virtual_mic == Some(false) {
-                names.push(text::found::VIRTUAL_MIC_MISSING.to_string());
+                names.push(own_text::VIRTUAL_MIC_ABSENT.to_string());
             }
             names.join(" · ")
         }
+        StepDetail::Vrchat { presence: crate::vrchat_page::Presence::SendingOff } => own_text::SENDING_OFF_SHORT.to_string(),
         StepDetail::Vrchat { presence } => presence.words().to_string(),
         StepDetail::Captions { .. } if !step.needed => own_text::OPEN_CONTROL_PANEL.to_string(),
         StepDetail::Captions { .. } if step.status != StepStatus::Ready => own_text::CAPTION_OFF_SHORT.to_string(),
@@ -817,63 +846,58 @@ impl Checklist<'_> {
             _ if !step.needed => String::new(),
             StepStatus::Ready => own_text::STEP_COMPLETE.to_string(),
             StepStatus::NeedsSetup if current => own_text::STEP_CURRENT.to_string(),
+            StepStatus::NeedsSetup => own_text::STEP_NEEDED.to_string(),
             status => step_status_label(status),
         };
         let color = if ready { p.success } else if current && step.status == StepStatus::NeedsSetup { p.primary } else { step_status_color(theme, step.status) };
-        let side = 28. * scale;
-        let rail = 82. * scale.min(1.35);
-        let width = (ui.available_width() - rail - theme.spacing.small).max(1.);
-        let ((button, pressed), row) = block(ui, Style::row().w_fill().items_stretch().gap(theme.spacing.small), Role::Group, &title, |ui| {
-            ui.column().w(rail).items_center().gap(3).children(|ui| {
+        let state = if let StepDetail::Models { ready, total } = &step.detail {
+            format!("{state} · {ready}/{total}")
+        } else {
+            state
+        };
+        let narrow = ui.available_width() < 406. * scale;
+        let background = if open { segal_cpui::tint_over(p.primary.alpha(0.12), p.surface) } else { p.surface };
+        let style = Style::column().w_fill().px(if narrow { theme.spacing.small } else { 14. * scale })
+            .bg(background).rounded(theme.radii.group).border(1., if open { p.primary.alpha(0.6) } else { p.border });
+        let ((button, pressed), row) = block(ui, style, Role::Group, &title, |ui| {
+            let hint = if open { own_text::STEP_COLLAPSE } else { own_text::STEP_EXPAND }.to_string();
+            let icon = if open { cpui::IconName::ChevronUp } else { cpui::IconName::ChevronDown };
+            let summary = if open { String::new() } else { collapsed_summary(step) };
+            let (button, header) = ui.row().w_fill().items_center().gap(theme.spacing.small).py(9. * scale).children_with_response(|ui| {
+                let side = 24. * scale;
                 ui.canvas(side, side).pointer_events_none().paint(|draw| {
-                    let font = Font::ui(theme.typography.body).weight(FontWeight::SEMIBOLD);
+                    let font = Font::ui(theme.typography.description).weight(FontWeight::SEMIBOLD);
                     let label = number.to_string();
-                    draw.rounded(Rect::new(0., 0., side, side), if current { side * 0.25 } else { side * 0.5 }, color);
+                    draw.rounded(Rect::new(0., 0., side, side), side * 0.5, color);
                     if !current {
-                        draw.rounded(Rect::new(2., 2., side-4., side-4.), side * 0.5, p.surface);
+                        let fill = segal_cpui::tint_over(color.alpha(0.14), background);
+                        draw.rounded(Rect::new(scale, scale, side-2.*scale, side-2.*scale), side * 0.5, fill);
                     }
                     if ready {
-                        draw.line((side*0.26,side*0.5),(side*0.44,side*0.68),2.*scale,color);
-                        draw.line((side*0.44,side*0.68),(side*0.75,side*0.32),2.*scale,color);
+                        draw.line((side*0.26,side*0.5),(side*0.44,side*0.68),1.5*scale,color);
+                        draw.line((side*0.44,side*0.68),(side*0.75,side*0.32),1.5*scale,color);
                     } else {
                         let x = (side-draw.measure(font,&label))*0.5;
-                        draw.text(font,(x,(side-font.size*1.35)*0.5),&label,if current { p.on_primary } else { p.text });
+                        draw.text(font,(x,(side-font.size*1.35)*0.5),&label,if current { p.on_primary } else { color });
                     }
                 });
-                if step.needed {
-                    ui.text(&state).w_fill().text_align(cpui::Align::Center).text_size(theme.typography.description).text_color(color);
-                }
-                if step.id != SetupStepId::Captions {
-                    ui.canvas(2., cpui::Sizing::FILL).pointer_events_none().paint(|draw| {
-                        draw.rect(Rect::new(0.,0.,2.,draw.size().1),p.secondary_text.alpha(0.55));
-                    });
-                }
+                let labels = if narrow { ui.column() } else { ui.row().items_center().gap(theme.spacing.small) };
+                labels.w_fill().children(|ui| {
+                    let heading = ui.text(&title).aria_role(Role::Heading).aria_label(format!("{number}. {title}")).font_weight(FontWeight::SEMIBOLD);
+                    if narrow { heading.w_fill(); } else { heading.w(self.title_width); }
+                    if !summary.is_empty() {
+                        ui.text(&summary).w_fill().truncate().tooltip(&summary).text_color(p.secondary_text).text_size(theme.typography.description);
+                    }
+                    if narrow && step.needed { status_pill(ui, theme, &state, color); }
+                });
+                if !narrow && step.needed { status_pill(ui, theme, &state, color); }
+                ui.button("").small().icon(icon).ghost().aria_label(&title).tooltip(&hint).aria_description(&hint).response()
             });
-            ui.column().w(width).gap(theme.spacing.xsmall).px(theme.spacing.small).py(theme.spacing.small)
-                .bg(if open { segal_cpui::tint_over(p.primary.alpha(0.12), p.surface) } else { p.surface }).rounded(theme.radii.group)
-                .border(1., if open { p.primary } else { p.surface }).children(|ui| {
-                    let hint = if open { own_text::STEP_COLLAPSE } else { own_text::STEP_EXPAND }.to_string();
-                    let icon = if open { cpui::IconName::ChevronUp } else { cpui::IconName::ChevronDown };
-                    let (button, header) = ui.row().w_fill().items_center().gap(theme.spacing.small).children_with_response(|ui| {
-                        let summary = if open { String::new() } else { collapsed_summary(step) };
-                        let font = Font::ui(theme.typography.body).weight(FontWeight::SEMIBOLD);
-                        let words_width = ui.font_system().measure(font, &title)
-                            + ui.font_system().measure(Font::ui(theme.typography.description), &summary);
-                        // Leave room for the chevron and the card padding. Long values get their own line.
-                        let inline = !summary.is_empty() && words_width + 96. * scale <= width;
-                        let labels = if inline { ui.row().items_center().gap(theme.spacing.small) } else { ui.column() };
-                        labels.w_fill().children(|ui| {
-                            let heading = ui.text(&title).aria_role(Role::Heading).aria_label(format!("{number}. {title}")).font_weight(FontWeight::SEMIBOLD);
-                            if inline { heading.response(); } else { heading.w_fill(); }
-                            if !summary.is_empty() {
-                                ui.text(&summary).w_fill().truncate().tooltip(&summary).text_color(p.secondary_text).text_size(theme.typography.description);
-                            }
-                        });
-                        ui.button("").icon(icon).ghost().aria_label(&title).tooltip(&hint).aria_description(&hint).response()
-                    });
-                    if open { body(ui); }
-                    (button, header.clicked() || button.clicked())
-                })
+            if open {
+                separator(ui, theme);
+                ui.column().w_fill().py(theme.spacing.medium).gap(theme.spacing.small).children(body);
+            }
+            (button, header.clicked() || button.clicked())
         });
         // A closed card is one target. Once open, its controls must never trigger a fold.
         if pressed || (!open && row.clicked()) {
@@ -971,14 +995,11 @@ fn found_line(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, words: &st
     }
 }
 
-fn feature_heading(feature: Feature) -> String {
-    match feature {
-        Feature::MicInput | Feature::Listening => tr!(text::recognition::HEADING).to_string(),
-        Feature::Translation => tr!(text::translation::HEADING).to_string(),
-        Feature::Rvc => tr!(text::rvc::HEADING).to_string(),
-        Feature::ChatReading => tr!(text::ocr::HEADING).to_string(),
-        Feature::Tts => tr!(text::speech::HEADING).to_string(),
-    }
+fn status_pill(ui: &mut Ui<'_>, theme: &SegalTheme, state: &str, color: cpui::Color) {
+    ui.row().px(theme.spacing.small).py(2).rounded(theme.typography.body)
+        .bg(color.alpha(0.14)).border(1., color.alpha(0.45)).children(|ui| {
+            ui.text(state).text_size(theme.typography.description).text_color(color);
+        });
 }
 
 fn feature_action_label(feature: Feature) -> Option<String> {
@@ -1015,33 +1036,40 @@ fn short_block_reason(block: &crate::feature_switches::Block) -> String {
     }
 }
 
-fn show_feature_row(ui: &mut Ui<'_>, theme: &SegalTheme, item: &FeatureProgress, outcome: &mut Outcome) {
-    let name = feature_heading(item.feature);
+fn show_feature_row(ui: &mut Ui<'_>, theme: &SegalTheme, item: &FeatureProgress, primary: bool, outcome: &mut Outcome) {
+    let name = item.feature.page().label().to_string();
     let label = if item.feature == Feature::ChatReading {
         text::ocr::ACTION.to_string()
     } else {
         page_button_label(item.target, feature_action_label(item.feature))
     };
-    if item.status == StepStatus::Ready {
-        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            ui.icon(cpui::IconName::Check).text_color(theme.palette.success);
-            ui.text(name).w_fill().text_size(theme.typography.body);
-            ui.text(own_text::STATE_READY).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            if ui.button(own_text::STEP_CHANGE).small().link().aria_label(&label).tooltip(&label).clicked() {
-                outcome.open_page = Some(item.target);
-            }
-        });
-    } else {
-        ui.text(name).w_fill().font_weight(FontWeight::MEDIUM);
-        let reason = feature_status_words(item).unwrap_or_else(|| step_status_label(item.status));
-        ui.text(reason).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-        let room = ui.available_width() - 2. * (1.75 * ui.theme().spacing + 1.);
-        let font = Font::ui(ui.theme().font_size);
-        let shown = segal_cpui::middle_ellipsis(&label, room, |s| ui.font_system().measure(font, s).ceil());
-        if ui.button(&shown).primary().w_fill().aria_label(&label).tooltip(&label).clicked() {
+    let ready = item.status == StepStatus::Ready;
+    let narrow = ui.available_width() < 3.5 * theme.ui_scaling_percent as f32;
+    let row = if narrow { ui.column() } else { ui.row().items_center() };
+    row.w_fill().gap(theme.spacing.small).children(|ui| {
+        if ready {
+            ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+                ui.icon(cpui::IconName::Check).text_color(theme.palette.success);
+                ui.text(name).font_weight(FontWeight::MEDIUM);
+                ui.text(own_text::STATE_READY).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            });
+        } else {
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.text(name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                let reason = feature_status_words(item).unwrap_or_else(|| step_status_label(item.status));
+                ui.text(reason).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            });
+        }
+        let button = if ready {
+            ui.button(own_text::STEP_CHANGE)
+        } else {
+            ui.button(own_text::STEP_SETTINGS).icon_end(cpui::IconName::ArrowRight)
+        };
+        let button = if primary { button.primary() } else { button.outline() };
+        if button.small().aria_label(&label).tooltip(&label).clicked() {
             outcome.open_page = Some(item.target);
         }
-    }
+    });
 }
 
 fn open_page_button(ui: &mut Ui<'_>, page: PageId, action: Option<String>) -> cpui::Response {

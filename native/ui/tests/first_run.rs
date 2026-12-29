@@ -337,8 +337,9 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     let mut stage = Stage::new(Found { virtual_mic: Some(false), ..Found::default() });
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
     stage.click(Role::Button, &text::uses::NEXT.to_string());
-    assert!(stage.says(&text::found::MIC_MISSING.to_string()));
+    assert!(stage.says(&steps::MIC_ABSENT.to_string()));
     stage.expand(steps::STEP_DEVICE);
+    assert!(stage.says(&text::found::MIC_MISSING.to_string()));
     stage.click(Role::Button, &text::found::VIRTUAL_MIC_OPEN.to_string());
     assert!(stage.app.outcomes.last().is_some_and(|outcome| outcome.open_virtual_mic_guide));
 
@@ -796,4 +797,26 @@ fn a_heading_and_its_chevron_toggle_only_the_details() {
     stage.activate(&title);
     assert!(stage.find(Role::Button, page).is_some());
     assert!(stage.app.outcomes.is_empty());
+}
+
+#[test]
+fn the_model_count_survives_folding_and_ready_features_still_open_their_settings() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".to_owned()]).unwrap();
+    stage.app.monitor.set_for_test(ReadinessSource::Loaded(serde_json::json!({
+        "translation": {"ready": true},
+        "transcription_send": {"ready": false, "reason": "asr_models", "action": "transcription"},
+        "transcription_receive": {"ready": true}
+    })), Some("not_found"));
+    stage.app.first_run.open_checklist();
+    stage.frames(4);
+    let pill = format!("{} · 1/2", steps::STEP_CURRENT);
+    assert!(stage.says(&pill));
+    stage.click(Role::Button, &steps::STEP_MODELS.to_string());
+    assert!(stage.says(&pill));
+    assert!(stage.find(Role::Button, "Open the Translation page").is_none());
+    stage.expand(steps::STEP_MODELS);
+    stage.activate("Open the Translation page");
+    assert_eq!(stage.app.outcomes.last().unwrap().open_page, Some(PageId::Translation));
 }
