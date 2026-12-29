@@ -75,7 +75,7 @@ For Japanese speech, v4.1 Small MF is the standard choice: its first audio comes
 
 In tests, v5 Small misreads less than v4.1 Small MF, but its voice starts later and it uses close to 4 GiB of GPU memory while reading. v5 Small MF is v5 Small made to read in 4 steps: its voice starts about as soon as v4.1 Small MF's and it uses about 3 GiB of GPU memory while reading, but it takes no voice description.
 
-For speech recognition, choose from the models listed in the app. Some models supported by speech.cpp, including KLab-ASR, are unavailable for download in ASTAROT. The table gives the size of the file speech.cpp fetches by default. "File type (quantization)" offers the other types (Q4_K and so on). Smaller types take less space and memory but may make a few more mistakes.
+For speech recognition, choose from the models listed in the app. Some models supported by speech.cpp, including KLab-ASR, are unavailable for download in ASTAROT. The table gives the size of the file speech.cpp fetches by default. When several files are available, the model names include their formats, such as Q4_K. Smaller types take less space and memory but may make a few more mistakes.
 
 Translation models are downloaded under Settings → "Translation" (see [Translation](../features/translation)). The list there shows the models you can download, and "Review download" opens a screen showing the source, license and size. Nothing is downloaded until you tick the consent box.
 
@@ -90,7 +90,7 @@ The "Text to speech (TTS)" page shows your GPU's name and its total and free mem
 
 ### Execution checks
 
-How far each speech model and the voice changer's model have been checked. The settings show the same record on each model's card, under "Memory needs and testing" ("Testing" for a model without a memory estimate).
+The tables below show which speech and voice changer models were tested. The memory estimates in the app help you decide which models fit your PC.
 
 | Model | Checked on |
 |---|---|
@@ -134,9 +134,9 @@ Checked on Linux (AppImage): converting a voice and passing it on, and staying s
 | Voice changer (RVC) | NVIDIA with CUDA, or from 0.6.0 on Windows, a dedicated DirectX 12 GPU with DirectML (Automatic never uses integrated graphics). The CPU can also convert if it is fast enough for live audio ([Voice changer](../features/voice-conversion)) |
 | Chat reading | Runs on the CPU |
 
-Under "Models and servers", Automatic selects the dedicated Vulkan GPU with the most memory among those available for computation. It uses the CPU if none is available. You can also select a dedicated GPU by name.
+For the bundled speech.cpp server, automatic selection uses the dedicated Vulkan GPU with the most memory among those available for computation. If none is available, the server uses the CPU.
 
-- If the GPU you saved is no longer there, its name is shown with "(not found)". Choose another device.
+- To check how speech and speech recognition run on your GPU, open Settings → "Advanced" → "GPU report".
 - The bundled server also runs on the CPU, without a GPU or a Vulkan driver, but the results come later. With the GPU hidden on a PC with a Core i7-1255U, realtime captions (Qwen3-ASR 0.6B) came 2.7 seconds after the voice ended (median).
 - Right after a GPU driver update, the first start takes longer, because the driver prepares its cache again. On a PC with an RTX 3060 Ti, turning on text to speech took 41 seconds that time. While it starts, the server makes one short sentence and throws the sound away, so that the driver is ready when you speak.
 

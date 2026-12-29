@@ -115,8 +115,8 @@ RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です
 | --- | --- | --- |
 | Windows | インストーラー | 更新ファイルの署名を確認してから更新します。 |
 | Windows | ZIP | 更新があるとアプリが通知します。 |
-| Linux | AppImage | 更新ファイルの署名を確認してから更新します。 |
-| Linux | tar.gz | アプリから更新できます。 |
+| Linux | AppImage | 保存先のフォルダーに書き込める場合はアプリから更新できます。それ以外の場合は新しいファイルをダウンロードしてください。 |
+| Linux | tar.gz | 展開したフォルダーを置き換えられる場合はアプリから更新できます。 |
 | Linux | deb、rpm | パッケージマネージャーで更新します。 |
 
 Linux版はx64向けで、CPUとVulkanに対応しています。0.5より前の版はCachyOS（KDE Plasma Wayland）で実際のモデルを使ってテストしました。
@@ -125,7 +125,7 @@ Windows版はどのPC向けにも同じインストーラーとzipを配布し�
 
 **[対応環境と検証の範囲](https://kein5.github.io/astarot/ja/guide/support)** には、現在の版で確認した内容を配布形式と機能ごとにまとめています。各項目をCIと実機のどちらで確かめたかも分かります。
 
-`SHA256SUMS-*`には配布ファイルごとのチェックサムを記載しています。WindowsのZIPにはインストーラー用の`.sha256`ファイルも付いています。いずれも電子署名ではありません。
+`SHA256SUMS-*`には配布ファイルごとのチェックサムを記載しています。Windows版のZIPのチェックサムは配布ページの`.zip.sha256`にも記載しています。いずれも電子署名ではありません。
 
 AURでの配布は予定していますが、まだ登録していません。
 
@@ -189,7 +189,7 @@ ASTAROTの画面に使うライブラリを選ぶため、CPUIとTauriで[同じ
 
 - 実行ファイルは`astarot`（Windowsでは`astarot.exe`）です。
 - debとrpmのパッケージ名は`astarot`です。
-- 0.11.0のリリースファイルは`ASTAROT-0.11.0-windows-x64.zip`、`ASTAROT-0.11.0-windows-x64-setup.exe`、`ASTAROT-0.11.0-linux-x64-release.*`です。
+- 0.12.0のリリースファイルは`ASTAROT-0.12.0-windows-x64.zip`、`ASTAROT-0.12.0-windows-x64-setup.exe`、`ASTAROT-0.12.0-linux-x64-release.*`です。
 - アプリIDは`io.github.kein5.astarot`です。
 
 0.6.xまでは`vrct-vox`、`VRCT-VOX`、`io.github.kein5.vrct-vox`でした。0.7.xでは旧名のファイルも一緒に配布していました。0.8.0で旧名での配布を終えました。

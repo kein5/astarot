@@ -8,7 +8,7 @@ Windows comes first below; Linux is in [its own section](#linux).
 
 ## Windows
 
-1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `ASTAROT-0.11.0-windows-x64-setup.exe` from its "Assets".
+1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `ASTAROT-0.12.0-windows-x64-setup.exe` from its "Assets".
 2. Open the file you downloaded. If SmartScreen warns you, continue as the note below says.
 3. Start ASTAROT and follow [First setup](./first-setup) in Settings.
 
@@ -22,7 +22,7 @@ For VRChat to hear your speech, you also need a virtual cable ([Windows audio ro
 
 ### Run it without installing (ZIP)
 
-To run from an unpacked folder without installing, use `ASTAROT-0.11.0-windows-x64.zip` (`VRCT-VOX.zip` up to 0.6.x; the `VRCT-VOX_cuda.zip` of the 0.5 releases holds the same files).
+To run from an unpacked folder without installing, use `ASTAROT-0.12.0-windows-x64.zip` (`VRCT-VOX.zip` up to 0.6.x; the `VRCT-VOX_cuda.zip` of the 0.5 releases holds the same files).
 
 ::: details Where settings and data are stored (Windows)
 The settings (`config.json`), logs and downloaded models are inside the folder the app is in.
@@ -42,7 +42,7 @@ The x64 package includes both CPU and <Term tip="A way for apps to draw and comp
 ### deb (Ubuntu, Debian)
 
 ```sh
-sudo apt install ./ASTAROT-<version>-linux-x64-release.deb
+sudo apt install ./ASTAROT-0.12.0-linux-x64-release.deb
 ```
 
 The app goes to `/opt/astarot` and shows up in your app list as ASTAROT. From a terminal, run `astarot` (`vrct-vox` up to 0.7.x). Install a new version with the same command. To remove it, run `sudo apt remove astarot`.
@@ -50,7 +50,7 @@ The app goes to `/opt/astarot` and shows up in your app list as ASTAROT. From a 
 ### rpm (Fedora)
 
 ```sh
-sudo dnf install ./ASTAROT-<version>-linux-x64-release.rpm
+sudo dnf install ./ASTAROT-0.12.0-linux-x64-release.rpm
 ```
 
 It installs to the same place and starts the same way as the deb. To remove it, run `sudo dnf remove astarot`.
@@ -60,8 +60,8 @@ The deb and rpm are tested on Ubuntu 24.04, Debian 13 and Fedora 44: they instal
 ### AppImage
 
 ```sh
-chmod +x ASTAROT-<version>-linux-x64-release.AppImage
-./ASTAROT-<version>-linux-x64-release.AppImage
+chmod +x ASTAROT-0.12.0-linux-x64-release.AppImage
+./ASTAROT-0.12.0-linux-x64-release.AppImage
 ```
 
 The AppImage normally uses <Term tip="Lets a Linux app provide a file system without changing the kernel. An AppImage uses it to start.">FUSE</Term> to start. If FUSE is not available on your system, start the AppImage with <CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>. This needs extra free disk space while the app is unpacked (about 1.7 GB for the version we tested).
@@ -71,7 +71,7 @@ The AppImage normally uses <Term tip="Lets a Linux app provide a file system wit
 Keep the unpacked `ASTAROT` folder together. ASTAROT runs without GTK or WebKitGTK. Before starting the tar.gz version, install the [Linux libraries for your distribution](requirements#linux-libraries-for-the-targz-package).
 
 ```sh
-tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
+tar -xzf ASTAROT-0.12.0-linux-x64-release.tar.gz
 ./ASTAROT/astarot
 ```
 
@@ -88,7 +88,7 @@ When you update from 0.5.x to 0.6.0, the first start moves each `vrct-vox` folde
 
 ## Check your download
 
-`SHA256SUMS-linux` and `SHA256SUMS-windows` list the SHA-256 of every file (Windows ZIP packages also carry an individual `.sha256` for the installer). These check that a file is intact; they are not signatures.
+`SHA256SUMS-linux` and `SHA256SUMS-windows` list the SHA-256 checksums of the packages. The release page also lists a separate `.zip.sha256` file for the Windows ZIP. Use these checksums to check file integrity. They are not signatures.
 
 Which files are submitted for code signing, and who approves each signing, is in the [Code signing policy](./code-signing).
 
@@ -106,7 +106,7 @@ Every file also has build provenance: a record, signed by GitHub, of which workf
 To check a file, install the [GitHub CLI](https://cli.github.com/) and run this in the folder you downloaded to, with the name of the file you want to check:
 
 ```sh
-gh attestation verify ASTAROT-0.11.0-windows-x64-setup.exe --repo kein5/astarot
+gh attestation verify ASTAROT-0.12.0-windows-x64-setup.exe --repo kein5/astarot
 ```
 
 Files up to 0.5.0 were built before the repository was renamed to `kein5/astarot`, so their provenance names the old `kein5/VRCT-VOX`. To verify a file from 0.5.0 or earlier, run `gh attestation verify <file> --owner kein5 --signer-repo kein5/VRCT-VOX`.
@@ -131,7 +131,7 @@ Open Settings → "Updater" to check for updates. Where available, choose Stable
 
 | Installed with | How to update |
 |---|---|
-| Windows installer, writable AppImage or Linux tar.gz | Download the update in the app. Once ASTAROT verifies its signature, choose to install and restart. |
+| Windows installer, AppImage in a writable folder or Linux tar.gz in a replaceable folder | Download the update in the app. Once ASTAROT verifies its signature, choose to install and restart. |
 | Windows ZIP or read-only AppImage | Download the new file from [GitHub Releases](https://github.com/kein5/astarot/releases). |
 | deb or rpm | Use your package manager. The app does not check for updates. |
 

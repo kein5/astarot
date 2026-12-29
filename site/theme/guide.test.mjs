@@ -49,7 +49,7 @@ for (const lang of ['en', 'ja']) {
     assert.match(html, /<main>[\s\S]*<h1\b[^>]*>[\s\S]*ASTAROT[\s\S]*<\/h1>/)
     assert.match(html, new RegExp(`/astarot/screenshots/${lang}/io-flow\\.webp`))
     assert.match(html, new RegExp(`/astarot/screenshots/${lang}/captions-on-screen\\.webp`))
-    assert.match(html, /0\.11\.0/)
+    assert.match(html, /0\.12\.0/)
     const articles = html.match(/<article\b/g) ?? []
     assert.equal(articles.length, 13, `${lang} home should render 3 pillars + 7 plugin cards + 3 onboarding steps`)
     assert.doesNotMatch(html, /closingBand/, `${lang} home should not render the removed bottom CTA band`)

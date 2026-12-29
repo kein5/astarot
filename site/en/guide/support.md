@@ -1,8 +1,8 @@
 # Platform support
 
-This page lists the systems ASTAROT 0.11.0 supports.
+This page lists the systems ASTAROT 0.12.0 supports.
 
-Each version in the tables identifies the build tested. A check on an older version does not verify 0.11.0.
+Each version in the tables identifies the build tested. A check on an older version does not verify 0.12.0.
 
 Passing automated tests does not mean a feature has been seen working on a real PC. This page keeps the level of support apart from how it was checked, and says "not verified" wherever there is no record. Memory, GPU and disk space are on [System requirements](requirements).
 
@@ -28,7 +28,7 @@ How it was checked:
 
 ## Systems and packages
 
-For [0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0), the Windows installer is `ASTAROT-0.11.0-windows-x64-setup.exe` and the ZIP archive is `ASTAROT-0.11.0-windows-x64.zip`.
+For [0.12.0](https://github.com/kein5/astarot/releases/tag/v0.12.0), the Windows installer is `ASTAROT-0.12.0-windows-x64-setup.exe` and the ZIP archive is `ASTAROT-0.12.0-windows-x64.zip`.
 
 | System | Package | Level | CI | Real PC |
 |---|---|---|---|---|

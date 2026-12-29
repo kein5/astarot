@@ -49,7 +49,7 @@ function connectedTo(active: FlowNodeId | null) {
 
 const FLOW_COPY = {
   ja: {
-    aria: 'ASTAROT 0.11.0 既定ワークフローの構成図',
+    aria: 'ASTAROT 0.12.0 既定ワークフローの構成図',
     outgoing: '自分から相手へ（送信・読み上げ・声の変換）',
     incoming: '相手から自分へ（字幕・翻訳・画面の読み取り）',
     micKicker: '音声入力',
@@ -80,7 +80,7 @@ const FLOW_COPY = {
     subSub: 'VR・デスクトップ・OBS',
   },
   en: {
-    aria: 'ASTAROT 0.11.0 default workflow diagram',
+    aria: 'ASTAROT 0.12.0 default workflow diagram',
     outgoing: 'From you to others (chat, speech and voice conversion)',
     incoming: 'From others to you (captions, translation and chat reading)',
     micKicker: 'Audio input',

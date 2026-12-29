@@ -1,8 +1,8 @@
 ---
 pageType: home
 titleSuffix: Node-based speech, translation and plugins
-releasePill: ASTAROT 0.11.0 stable · Windows / Linux
-releaseNote: ASTAROT 0.11.0 is the stable release.
+releasePill: ASTAROT 0.12.0 stable · Windows / Linux
+releaseNote: ASTAROT 0.12.0 is the stable release.
 installLink: Installation instructions
 description: How to use ASTAROT, a desktop app that connects speech recognition, translation, text to speech, voice conversion and chat reading in a node graph you can extend with plugins.
 hero:
@@ -22,7 +22,7 @@ hero:
       title: MIT License
       sub: Unofficial VRCT derivative
   windowTitle: ASTAROT — Default workflow
-  windowVersion: "0.11.0"
+  windowVersion: "0.12.0"
   shot:
     src: /screenshots/en/io-flow.webp
     alt: ASTAROT node graph and node inspector showing the default workflow
@@ -36,7 +36,7 @@ flow:
   subtitle: Wire how your voice and typed text reach others, and how other players' speech and screen text become captions, in one canvas.
   linkText: How voice and text flow
   link: /en/guide/how-it-works
-  diagramTitle: Default workflow overview (0.11.0)
+  diagramTitle: Default workflow overview (0.12.0)
   legendVoice: Voice (audio)
   legendText: Text
   legendSpeech: Speech audio

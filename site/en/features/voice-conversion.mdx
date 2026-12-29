@@ -6,7 +6,7 @@ route: voice-conversion
 
 Changes your microphone's voice into another voice and gets it to VRChat through a virtual microphone. RVC conversion is part of ASTAROT; the libraries it runs on and its base models are fetched separately as its runtime. The settings are under Settings → "Voice changer (RVC)".
 
-It is experimental. Before relying on it, check in your own setup how it sounds and how long the changed voice takes to come through.
+Sound quality and delay vary with your setup. Before using RVC in a conversation, listen to your converted voice and check how long it takes to hear it.
 
 Select "Voice changer (RVC)" in [First setup](../guide/first-setup) to show its settings.
 
@@ -119,7 +119,7 @@ Seed-VC was removed in 0.5.0, and RVC is now the only voice changer. Changing yo
 
 Set "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" to On. While the voice changer runs, the speech voice is changed by the voice changer too, before it reaches the virtual microphone.
 
-Together with speaking the translation of what you say ("Speak final translations"), others hear the translation in your changed voice.
+To speak translations in your changed voice, turn on "Realtime microphone speech", connect the translation output to the speech node and apply the workflow.
 
 - While speech plays, the voice changer changes the speech instead of your microphone, and goes back to your microphone when it ends. It cannot change both at once, so this does not work together with mixing direct input and speech.
 - With "Suppress direct input" chosen, your microphone is not heard and only the changed speech is.

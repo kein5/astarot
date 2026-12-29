@@ -49,7 +49,7 @@ Neither comes with the app: download them, or point to files you have ([Model do
 | Nemotron 3.5 Transcribe 30B-A4B | 40 languages (a large model) | 17.69 GiB | OpenMDW-1.1 |
 | Silero VAD v6.2 · F32 | (finds where speech starts and ends) | about 1.2 MB | MIT |
 
-The sizes are those of the file speech.cpp fetches by default. Each recognition model also comes in other file types (quantizations), which you choose when you download it ([Downloading models](../guide/models)).
+The sizes are for the default files in speech.cpp. When several formats are available, check the format in the model name before downloading ([Downloading models](../guide/models)).
 
 With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog below downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that detects the language (Qwen3-ASR 1.7B when the GPU has room, otherwise Qwen3-ASR 0.6B) for Listening.
 
@@ -86,7 +86,7 @@ With regular Mic input, check quiet lines even if your voice matches. Without a 
 
 Listening captions can show who is speaking. ASTAROT tells the voices apart and marks them "Speaker A", "Speaker B" and so on.
 
-To use it, download and apply the diarization model under "On your PC (speech.cpp)" → "Telling speakers apart (optional)". This is the model that tells speakers apart (Nemotron 3 Diarization, about 106 MB, OpenMDW-1.1). It is used from the next time the server starts. To stop using it, clear "Diarization GGUF path (optional)".
+To use it, download and apply the diarization model under "On your PC (speech.cpp)" → "Telling speakers apart (optional)". This is the model that tells speakers apart (Nemotron 3 Diarization, about 106 MB, OpenMDW-1.1). It is used from the next time the server starts.
 
 - The conversation log shows "Speaker A". In the VR caption overlay, "Multiple lines" shows it after "Receive" and "Single line" above the words.
 - The OBS browser source shows the letter above the words, and WebSocket messages carry it too ([OBS and WebSocket](./integrations#who-spoke)).

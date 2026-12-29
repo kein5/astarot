@@ -1,8 +1,8 @@
 # 対応環境と検証の範囲
 
-ASTAROT 0.11.0の対応環境をまとめました。
+ASTAROT 0.12.0の対応環境をまとめました。
 
-表には実際に確認したバージョンを載せています。以前の結果は0.11.0の実機確認には含めていません。
+表には実際に確認したバージョンを載せています。以前の結果は0.12.0の実機確認には含めていません。
 
 自動の試験が通っていても、実際のPCで動くことを確かめたとは限りません。このページでは対応の扱いと確かめ方を分けて書きます。確かめた記録がないものは「未検証」と書きます。必要なメモリ、GPU、空き容量は[動作環境と必要スペック](requirements)にあります。
 
@@ -28,7 +28,7 @@ ASTAROT 0.11.0の対応環境をまとめました。
 
 ## OSと配布形式
 
-[0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0)のWindows版はインストーラーが`ASTAROT-0.11.0-windows-x64-setup.exe`、ZIPファイルが`ASTAROT-0.11.0-windows-x64.zip`です。
+[0.12.0](https://github.com/kein5/astarot/releases/tag/v0.12.0)のWindows版はインストーラーが`ASTAROT-0.12.0-windows-x64-setup.exe`、ZIPファイルが`ASTAROT-0.12.0-windows-x64.zip`です。
 
 | OS | 配布形式 | 扱い | CI | 実機 |
 |---|---|---|---|---|
