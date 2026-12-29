@@ -4947,6 +4947,8 @@ node_graph:
     status_selected: "選択中"
     status_not_selected: "未選択"
     guard_chatbox_notice: "送信前確認と語句フィルターは中核で常に有効です。ノードの編集や削除では迂回できません。"
+    confirm_fixed: "送信前確認は常に有効"
+    filter_fixed: "語句フィルターは常に有効"
     guard_output_virtual_mic_notice: "仮想マイクへ送る音声はVRChat内の他の人に聞こえます。ワークフローを適用してもコントロールパネルで開始するまで出力は停止したままです。"
     guard_privacy_notice: "OCRの画像はPC内だけで処理し外部へ送信しません。未導入モデルやクラウドへの自動切り替えも行いません。"
     guard_screen_region_notice: "ホットキーや撮影ボタンなど明示操作のときだけ指定範囲を1回撮影します。定期実行による常時監視は禁止され、画像と読み取り結果は受信側にのみ留まります。"

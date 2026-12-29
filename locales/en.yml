@@ -4961,6 +4961,8 @@ node_graph:
     status_selected: "Selected"
     status_not_selected: "Not selected"
     guard_chatbox_notice: "Send confirmation and the word filter are enforced by the core and cannot be bypassed by editing or removing nodes."
+    confirm_fixed: "Confirmation always on"
+    filter_fixed: "Word filter always on"
     guard_output_virtual_mic_notice: "Audio routed to a virtual microphone can be heard by others in VRChat. Applying a workflow keeps all outputs stopped until you start them."
     guard_privacy_notice: "OCR images stay on your PC and are never sent to external services. Missing models and cloud services are never switched to automatically."
     guard_screen_region_notice: "Captures the selected region once only on an explicit action such as a hotkey or capture button. Periodic polling is blocked, and captured images or text stay on the receiver side."
