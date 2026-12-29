@@ -5218,7 +5218,10 @@
         "rvc_index_rate": 0.0,
         "rvc_device": "auto",
         "rvc_threads": 0,
-        "rvc_highpass": true
+        "rvc_highpass": true,
+        "rvc_protect": 0.5,
+        "rvc_filter_radius": 0,
+        "rvc_rms_mix_rate": 1.0
       }
     },
     {

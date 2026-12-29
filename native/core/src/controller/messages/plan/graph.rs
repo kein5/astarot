@@ -460,6 +460,12 @@ fn parse_node_value(kind: &str, key: &str, value: &str) -> Result<NodeValue> {
             }
             Ok(NodeValue::Pitch(pitch))
         }
+        "protect" => value.parse::<f64>().ok().filter(|n| (0.0..=0.5).contains(n))
+            .map(NodeValue::Protect).ok_or_else(|| invalid("protect must be in 0..=0.5")),
+        "filterRadius" => value.parse::<u8>().ok().filter(|n| *n <= 7)
+            .map(NodeValue::FilterRadius).ok_or_else(|| invalid("filterRadius must be an integer in 0..=7")),
+        "rmsMixRate" => value.parse::<f64>().ok().filter(|n| (0.0..=1.0).contains(n))
+            .map(NodeValue::RmsMixRate).ok_or_else(|| invalid("rmsMixRate must be in 0..=1")),
         "indexRate" => {
             let rate = value
                 .parse::<f64>()
@@ -687,6 +693,9 @@ fn node_matches_value(node: &GraphNode, value: &NodeValue) -> bool {
         NodeValue::EngineVoice(voice) => node.own_engine_voice().is_some_and(|(_, cur)| &cur == voice),
         NodeValue::Pitch(pitch) => node.own_pitch() == Some(*pitch),
         NodeValue::IndexRate(rate) => node.own_index_rate() == Some(*rate),
+        NodeValue::Protect(x) => node.own_protect() == Some(*x),
+        NodeValue::FilterRadius(x) => node.own_filter_radius() == Some(*x),
+        NodeValue::RmsMixRate(x) => node.own_rms_mix_rate() == Some(*x),
         NodeValue::RateLimitIntervalMs(ms) => node.own_rate_limit_interval_ms() == Some(*ms),
         NodeValue::RateLimitOverflow(mode) => node.own_rate_limit_overflow() == Some(mode.as_str()),
         NodeValue::DebounceWindowMs(ms) => node.own_debounce_window_ms() == Some(*ms),

@@ -250,6 +250,9 @@ struct Arguments {
     session: String,
     pitch: i32,
     index_rate: f32,
+    protect: f32,
+    filter_radius: u8,
+    rms_mix_rate: f32,
     device: Choice,
     threads: Option<usize>,
     highpass: bool,
@@ -282,6 +285,7 @@ fn choice(text: Option<&str>) -> Result<Choice, String> {
 const USAGE: &str = "\
 Usage: astarot-rvc-worker --runtime <dir> --model <voice.pth> --session <32 hex digits>
                        [--index <file.index>] [--pitch <-24..24>] [--index-rate <0..1>]
+                       [--protect <0..0.5>] [--filter-radius <0..7>] [--rms-mix-rate <0..1>]
                        [--device auto|cuda|directml|cpu] [--directml <dir>] [--threads <n>]
                        [--highpass on|off] [--block-ms auto|<20..200, a multiple of 20>] [--block-cache <file>]
        astarot-rvc-worker --runtime <dir> --probe [--device cuda|directml|cpu|auto]
@@ -299,6 +303,12 @@ fn parse(mut values: HashMap<String, String>) -> Result<Arguments, String> {
     let index = take("index").filter(|text| !text.is_empty()).map(PathBuf::from);
     let pitch: i32 = take("pitch").map(|text| text.parse()).transpose().map_err(|_| "`--pitch` is not a whole number")?.unwrap_or(0);
     let index_rate: f32 = take("index-rate").map(|text| text.parse()).transpose().map_err(|_| "`--index-rate` is not a number")?.unwrap_or(0.0);
+    let protect = take("protect").map(|s| s.parse::<f32>()).transpose().map_err(|_| "invalid --protect")?.unwrap_or(0.5);
+    let filter_radius = take("filter-radius").map(|s| s.parse::<u8>()).transpose().map_err(|_| "invalid --filter-radius")?.unwrap_or(0);
+    let rms_mix_rate = take("rms-mix-rate").map(|s| s.parse::<f32>()).transpose().map_err(|_| "invalid --rms-mix-rate")?.unwrap_or(1.0);
+    if !(0.0..=0.5).contains(&protect) || filter_radius > 7 || !(0.0..=1.0).contains(&rms_mix_rate) {
+        return Err("RVC adjustment out of range".into());
+    }
     if !(-24..=24).contains(&pitch) || !index_rate.is_finite() || !(0.0..=1.0).contains(&index_rate) || (index_rate > 0.0 && index.is_none()) {
         return Err("pitch or index rate out of range, or an index rate without an index".into());
     }
@@ -319,7 +329,7 @@ fn parse(mut values: HashMap<String, String>) -> Result<Arguments, String> {
     if let Some(unknown) = values.keys().next() {
         return Err(format!("unknown option `--{unknown}`"));
     }
-    Ok(Arguments { runtime, directml, model, index, session, pitch, index_rate, device, threads, highpass, packets, block_cache })
+    Ok(Arguments { runtime, directml, model, index, session, pitch, index_rate, protect, filter_radius, rms_mix_rate, device, threads, highpass, packets, block_cache })
 }
 
 fn options() -> Result<(HashMap<String, String>, bool), String> {
@@ -558,7 +568,9 @@ fn load(arguments: &Arguments) -> Result<(Stream, Profile), Failure> {
     };
     let converter = networks(index)?;
     let stream_for = |converter: Converter, profile: Profile| {
-        let options = StreamOptions { transpose: arguments.pitch, index_rate: arguments.index_rate, speaker: 0, noise: NoiseMode::Random, layout: profile.layout, highpass: arguments.highpass };
+        let options = StreamOptions { transpose: arguments.pitch, index_rate: arguments.index_rate,
+            protect: arguments.protect, filter_radius: arguments.filter_radius, rms_mix_rate: arguments.rms_mix_rate,
+            speaker: 0, noise: NoiseMode::Random, layout: profile.layout, highpass: arguments.highpass };
         Stream::new(converter, options).map_err(|error| {
             log("stream", &error);
             Failure::IndexFailed
@@ -1480,6 +1492,11 @@ mod tests {
             parse(values)
         };
         assert!(base(&[]).is_ok());
+        assert!(base(&[("protect","0.51")]).is_err());
+        assert!(base(&[("filter-radius","3.5")]).is_err());
+        assert!(base(&[("filter-radius","8")]).is_err());
+        assert!(base(&[("rms-mix-rate","NaN")]).is_err());
+        assert!(base(&[("protect","0"),("filter-radius","7"),("rms-mix-rate","0.25")]).is_ok());
         assert!(base(&[("index-rate", "0.5")]).is_err());
         assert!(base(&[("index-rate", "0.5"), ("index", "/i.index")]).is_ok());
         assert!(base(&[("pitch", "25")]).is_err());

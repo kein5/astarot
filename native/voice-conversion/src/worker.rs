@@ -57,6 +57,9 @@ pub struct RvcOptions {
     pub index: String,
     pub pitch: i64,
     pub index_rate: f64,
+    pub protect: f64,
+    pub filter_radius: u8,
+    pub rms_mix_rate: f64,
     /// `auto`, `cuda`, `directml` or `cpu` (the worker's `--device`).
     pub device: String,
     /// The `lib/` of the app's DirectML runtime (the DirectML build of ONNX Runtime and
@@ -136,6 +139,10 @@ pub fn arguments(options: &RvcOptions, rate_text: &str, session: &str) -> Vec<St
         "--highpass".into(),
         (if options.highpass { "on" } else { "off" }).into(),
     ];
+    // Keep the old command line when the new controls are bypassed.
+    if options.protect != 0.5 { args.extend(["--protect".into(), options.protect.to_string()]); }
+    if options.filter_radius != 0 { args.extend(["--filter-radius".into(), options.filter_radius.to_string()]); }
+    if options.rms_mix_rate != 1.0 { args.extend(["--rms-mix-rate".into(), options.rms_mix_rate.to_string()]); }
     // Without `--threads` the worker picks the count for the device it ends up on.
     if options.threads > 0 {
         args.extend(["--threads".into(), options.threads.to_string()]);
@@ -375,6 +382,30 @@ mod tests {
         let mut missing = base();
         missing.as_object_mut().unwrap().remove("pitch");
         assert!(rvc_options(&missing).is_err());
+    }
+
+    #[test]
+    fn adjustments_keep_the_old_command_until_changed() {
+        let old = base();
+        let (options, rate) = rvc_options(&old).unwrap();
+        let before = arguments(&options, &rate, "s");
+        let mut value = old;
+        for (key, flag, default, changed, bad) in [
+            ("protect", "--protect", json!(0.5), json!(0.33), json!(0.51)),
+            ("filter_radius", "--filter-radius", json!(0), json!(7), json!(2.5)),
+            ("rms_mix_rate", "--rms-mix-rate", json!(1), json!(0.25), json!(-0.1)),
+        ] {
+            assert!(!before.iter().any(|arg| arg == flag));
+            value[key] = bad;
+            assert!(rvc_options(&value).is_err());
+            value[key] = default;
+            let (options, rate) = rvc_options(&value).unwrap();
+            assert_eq!(arguments(&options, &rate, "s"), before);
+            value[key] = changed.clone();
+            let (options, rate) = rvc_options(&value).unwrap();
+            assert!(arguments(&options, &rate, "s").windows(2).any(|p| p[0] == flag && p[1] == changed.to_string()));
+            value.as_object_mut().unwrap().remove(key);
+        }
     }
 
     #[test]

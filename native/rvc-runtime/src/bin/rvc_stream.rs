@@ -16,6 +16,9 @@ Usage: rvc-stream --model <voice.pth> --hubert <hubert.onnx | hubert_base folder
 
 Options:
   --index <file.index>     retrieval index of the voice model
+  --protect <0..0.5>       unvoiced protection (default 0.5, off)
+  --filter-radius <0..7>   three-frame median at 3 or above (default 0)
+  --rms-mix-rate <0..1>    converted volume share (default 1)
   --index-rate <0..1>      share of retrieved features (default 0.75; needs --index)
   --transpose <semitones>  key change (default 0)
   --speaker <n>            speaker number (default 0)
@@ -74,6 +77,9 @@ fn parse() -> Result<Arguments, String> {
     let mut options = StreamOptions {
         transpose: number(&mut values, "transpose", defaults.transpose)?,
         index_rate: number(&mut values, "index-rate", defaults.index_rate)?,
+        protect: number(&mut values, "protect", defaults.protect)?,
+        filter_radius: number(&mut values, "filter-radius", defaults.filter_radius)?,
+        rms_mix_rate: number(&mut values, "rms-mix-rate", defaults.rms_mix_rate)?,
         speaker: number(&mut values, "speaker", defaults.speaker)?,
         layout,
         ..defaults

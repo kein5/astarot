@@ -319,7 +319,7 @@ pub fn rvc_options(options: &Value) -> error::Result<(RvcOptions, String)> {
     let invalid = || Error::new(Code::VcOptionsInvalid);
     let object = options.as_object().ok_or_else(invalid)?;
     const REQUIRED: [&str; 6] = ["engine", "index", "index_rate", "model", "pitch", "runtime"];
-    const OPTIONAL: [&str; 4] = ["device", "threads", "highpass", "block_ms"];
+    const OPTIONAL: [&str; 7] = ["device", "threads", "highpass", "block_ms", "protect", "filter_radius", "rms_mix_rate"];
     if !REQUIRED.iter().all(|key| object.contains_key(*key)) || object.keys().any(|key| !REQUIRED.contains(&key.as_str()) && !OPTIONAL.contains(&key.as_str())) || object["engine"] != "rvc" {
         return Err(invalid());
     }
@@ -352,13 +352,16 @@ pub fn rvc_options(options: &Value) -> error::Result<(RvcOptions, String)> {
     };
     let (runtime, model, index) = (text("runtime")?, text("model")?, text("index")?);
     let pitch = object["pitch"].as_i64().filter(|p| object["pitch"].is_i64() && (-24..=24).contains(p)).ok_or_else(invalid)?;
+    let protect = object.get("protect").map_or(Some(0.5), Value::as_f64).filter(|n| (0.0..=0.5).contains(n)).ok_or_else(invalid)?;
+    let filter_radius = object.get("filter_radius").map_or(Some(0), Value::as_u64).filter(|n| *n <= 7).ok_or_else(invalid)? as u8;
+    let rms_mix_rate = object.get("rms_mix_rate").map_or(Some(1.0), Value::as_f64).filter(|n| (0.0..=1.0).contains(n)).ok_or_else(invalid)?;
     let rate = &object["index_rate"];
     let index_rate = rate.as_f64().filter(|r| rate.is_number() && r.is_finite() && (0.0..=1.0).contains(r)).ok_or_else(invalid)?;
     if runtime.trim().is_empty() || !model.to_lowercase().ends_with(".pth") || (!index.is_empty() && !index.to_lowercase().ends_with(".index")) || (index_rate != 0.0 && index.is_empty()) {
         return Err(invalid());
     }
     let rate = rate_text(index_rate, !rate.is_f64());
-    Ok((RvcOptions { runtime: PathBuf::from(runtime), directml: None, model: PathBuf::from(model), index, pitch, index_rate, device, threads, highpass, block_ms, block_cache: None }, rate))
+    Ok((RvcOptions { runtime: PathBuf::from(runtime), directml: None, model: PathBuf::from(model), index, pitch, index_rate, protect, filter_radius, rms_mix_rate, device, threads, highpass, block_ms, block_cache: None }, rate))
 }
 
 fn resolve(path: &Path) -> Option<PathBuf> {

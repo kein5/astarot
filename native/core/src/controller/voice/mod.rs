@@ -2096,7 +2096,8 @@ impl Voice {
         let index_rate = if direct.rvc_index.is_empty() { json!(0) } else { Value::Number(direct.rvc_index_rate.clone()) };
         let options = json!({
             "engine": "rvc", "runtime": runtime, "model": direct.rvc_model, "index": direct.rvc_index, "pitch": Value::Number(direct.rvc_pitch.clone()),
-            "index_rate": index_rate, "device": direct.rvc_device, "threads": direct.rvc_threads, "highpass": direct.rvc_highpass,
+            "index_rate": index_rate,
+            "protect": direct.rvc_protect, "filter_radius": direct.rvc_filter_radius, "rms_mix_rate": direct.rvc_rms_mix_rate, "device": direct.rvc_device, "threads": direct.rvc_threads, "highpass": direct.rvc_highpass,
         });
         self.prepare_rvc_worker(core, &options)
     }

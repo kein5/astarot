@@ -411,6 +411,7 @@ impl LiveFeatureStarter for DispatcherFeatureStarter {
                     "index": settings.rvc_index,
                     "pitch": settings.rvc_pitch,
                     "index_rate": settings.rvc_index_rate,
+            "protect": settings.rvc_protect, "filter_radius": settings.rvc_filter_radius, "rms_mix_rate": settings.rvc_rms_mix_rate,
                     "device": device,
                     "threads": settings.rvc_threads,
                     "highpass": settings.rvc_highpass,

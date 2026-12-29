@@ -36,6 +36,9 @@ const VOICE: &str = "voice";
 const ENGINE_VOICE: &str = "engineVoice";
 const PITCH: &str = "pitch";
 const INDEX_RATE: &str = "indexRate";
+const PROTECT: &str = "protect";
+const FILTER_RADIUS: &str = "filterRadius";
+const RMS_MIX_RATE: &str = "rmsMixRate";
 const PLUGIN_PARAMS: &str = "pluginParams";
 const RATE_LIMIT_INTERVAL_MS: &str = "intervalMs";
 const RATE_LIMIT_OVERFLOW: &str = "overflow";
@@ -162,6 +165,9 @@ pub enum NodeValue {
     Pitch(i64),
     /// From 0 to 1.
     IndexRate(f64),
+    Protect(f64),
+    FilterRadius(u8),
+    RmsMixRate(f64),
     /// Minimum interval between forwarded messages for `core.rate_limit` (100..=60000 ms).
     RateLimitIntervalMs(u64),
     /// Overflow policy for `core.rate_limit`: `"drop"` or `"queue"`.
@@ -247,6 +253,9 @@ pub struct NodeValues {
     pub engine_voice: Option<(&'static str, EngineVoice)>,
     pub pitch: Option<i64>,
     pub index_rate: Option<f64>,
+    pub protect: Option<f64>,
+    pub filter_radius: Option<u8>,
+    pub rms_mix_rate: Option<f64>,
     /// The recognition engine of the microphone and of the speaker.
     pub recognition: [Option<&'static str>; 2],
     /// The engine that reads Japanese aloud.
@@ -279,7 +288,7 @@ fn keys(kind: &str) -> &'static [&'static str] {
         SPEECH | "core.tts.irodori" => &[VOICE],
         kind if runtime_of(kind).is_some_and(|runtime| matches!(runtime.engine, SPEECHCPP | IRODORI_CPU)) => &[VOICE],
         kind if voices_of(kind).is_some() => &[ENGINE_VOICE],
-        "core.rvc" => &[PITCH, INDEX_RATE],
+        "core.rvc" => &[PITCH, INDEX_RATE, PROTECT, FILTER_RADIUS, RMS_MIX_RATE],
         "core.translate" => &[LANGUAGES, TRANSLATION_INSTRUCTIONS],
         "core.rate_limit" => &[RATE_LIMIT_INTERVAL_MS, RATE_LIMIT_OVERFLOW],
         "core.debounce" => &[DEBOUNCE_WINDOW_MS, DEBOUNCE_MODE],
@@ -331,6 +340,9 @@ impl GraphNode {
             ENGINE_VOICE => self.own_engine_voice().is_some_and(|(engine, voice)| self.settings[ENGINE_VOICE] == stored_voice(engine, &voice)),
             PITCH => self.own_pitch().is_some(),
             INDEX_RATE => self.own_index_rate().is_some(),
+            PROTECT => self.own_protect().is_some(),
+            FILTER_RADIUS => self.own_filter_radius().is_some(),
+            RMS_MIX_RATE => self.own_rms_mix_rate().is_some(),
             RATE_LIMIT_INTERVAL_MS => {
                 self.own_rate_limit_interval_ms().is_some()
                     || self.own_split_interval_ms().is_some()
@@ -437,6 +449,18 @@ impl GraphNode {
 
     pub fn own_pitch(&self) -> Option<i64> {
         self.own(PITCH)?.as_i64().filter(|pitch| PITCHES.contains(pitch))
+    }
+
+    pub fn own_protect(&self) -> Option<f64> {
+        self.own(PROTECT)?.as_f64().filter(|x| (0.0..=0.5).contains(x))
+    }
+
+    pub fn own_filter_radius(&self) -> Option<u8> {
+        self.own(FILTER_RADIUS)?.as_u64().filter(|x| *x <= 7).map(|x| x as u8)
+    }
+
+    pub fn own_rms_mix_rate(&self) -> Option<f64> {
+        self.own(RMS_MIX_RATE)?.as_f64().filter(|x| (0.0..=1.0).contains(x))
     }
 
     pub fn own_index_rate(&self) -> Option<f64> {
@@ -857,6 +881,9 @@ impl GraphNode {
             NodeValue::EngineVoice(voice) => (ENGINE_VOICE, stored_voice(voices_of(&self.kind).unwrap_or_default(), voice)),
             NodeValue::Pitch(pitch) => (PITCH, json!(pitch)),
             NodeValue::IndexRate(rate) => (INDEX_RATE, json!(rate)),
+            NodeValue::Protect(value) => (PROTECT, json!(value)),
+            NodeValue::FilterRadius(value) => (FILTER_RADIUS, json!(value)),
+            NodeValue::RmsMixRate(value) => (RMS_MIX_RATE, json!(value)),
             NodeValue::RateLimitIntervalMs(ms) => (RATE_LIMIT_INTERVAL_MS, json!(ms)),
             NodeValue::RateLimitOverflow(mode) => (RATE_LIMIT_OVERFLOW, json!(mode)),
             NodeValue::DebounceWindowMs(ms) => (DEBOUNCE_WINDOW_MS, json!(ms)),
@@ -911,6 +938,9 @@ impl GraphNode {
             NodeValue::EngineVoice(_) => next.own_engine_voice().is_some(),
             NodeValue::Pitch(_) => next.own_pitch().is_some(),
             NodeValue::IndexRate(_) => next.own_index_rate().is_some(),
+            NodeValue::Protect(_) => next.own_protect().is_some(),
+            NodeValue::FilterRadius(_) => next.own_filter_radius().is_some(),
+            NodeValue::RmsMixRate(_) => next.own_rms_mix_rate().is_some(),
             NodeValue::RateLimitIntervalMs(_) => next.own_rate_limit_interval_ms().is_some(),
             NodeValue::RateLimitOverflow(_) => next.own_rate_limit_overflow().is_some(),
             NodeValue::DebounceWindowMs(_) => next.own_debounce_window_ms().is_some(),
@@ -966,6 +996,9 @@ impl GraphNode {
             || self.own_engine_voice().is_some()
             || self.own_pitch().is_some()
             || self.own_index_rate().is_some()
+            || self.own_protect().is_some()
+            || self.own_filter_radius().is_some()
+            || self.own_rms_mix_rate().is_some()
             || self.own_rate_limit_interval_ms().is_some()
             || self.own_rate_limit_overflow().is_some()
             || self.own_debounce_window_ms().is_some()
@@ -1019,6 +1052,9 @@ impl GraphNode {
         self.own_engine() == other.own_engine() && self.capture_choice() == other.capture_choice() && self.speaker_app() == other.speaker_app() && self.output_choice() == other.output_choice() && self.own_voice() == other.own_voice()
             && self.own_engine_voice() == other.own_engine_voice()
             && self.own_pitch() == other.own_pitch() && self.own_index_rate() == other.own_index_rate()
+            && self.own_protect() == other.own_protect()
+            && self.own_filter_radius() == other.own_filter_radius()
+            && self.own_rms_mix_rate() == other.own_rms_mix_rate()
     }
 }
 
@@ -1206,6 +1242,9 @@ impl Project {
             engine_voice: speech.and_then(GraphNode::own_engine_voice),
             pitch: conversion.and_then(GraphNode::own_pitch),
             index_rate: conversion.and_then(GraphNode::own_index_rate),
+            protect: conversion.and_then(GraphNode::own_protect),
+            filter_radius: conversion.and_then(GraphNode::own_filter_radius),
+            rms_mix_rate: conversion.and_then(GraphNode::own_rms_mix_rate),
             recognition: [heard(TextSource::Mic), heard(TextSource::Speaker)],
             speech: speech.and_then(GraphNode::own_engine),
             speech_inputs: None,
@@ -1273,6 +1312,9 @@ impl NodeValues {
         if let Some(rate) = self.index_rate.and_then(Number::from_f64) {
             settings.rvc_index_rate = rate;
         }
+        if let Some(x) = self.protect.and_then(Number::from_f64) { settings.rvc_protect = x; }
+        if let Some(x) = self.filter_radius { settings.rvc_filter_radius = x; }
+        if let Some(x) = self.rms_mix_rate.and_then(Number::from_f64) { settings.rvc_rms_mix_rate = x; }
         settings
     }
 
@@ -1281,6 +1323,9 @@ impl NodeValues {
         if let Some(options) = options.as_object_mut() {
             options.extend(self.pitch.map(|pitch| ("pitch".to_owned(), json!(pitch))));
             options.extend(self.index_rate.map(|rate| ("index_rate".to_owned(), json!(rate))));
+            options.extend(self.protect.map(|x| ("protect".to_owned(), json!(x))));
+            options.extend(self.filter_radius.map(|x| ("filter_radius".to_owned(), json!(x))));
+            options.extend(self.rms_mix_rate.map(|x| ("rms_mix_rate".to_owned(), json!(x))));
         }
         options
     }
@@ -1523,6 +1568,9 @@ mod tests {
             ("tts.self", NodeValue::Voice("aoi".into())),
             ("rvc.self", NodeValue::Pitch(3)),
             ("rvc.self", NodeValue::IndexRate(0.5)),
+            ("rvc.self", NodeValue::Protect(0.33)),
+            ("rvc.self", NodeValue::FilterRadius(5)),
+            ("rvc.self", NodeValue::RmsMixRate(0.75)),
             (copy.as_str(), NodeValue::Pitch(-5)),
             ("tx.receive", NodeValue::Languages("2".into())),
             ("out.audio", NodeValue::Output { id: "headphones".into(), name: "Headphones".into() }),
@@ -1542,6 +1590,9 @@ mod tests {
             engine_voice: None,
             pitch: Some(3),
             index_rate: Some(0.5),
+            protect: Some(0.33),
+            filter_radius: Some(5),
+            rms_mix_rate: Some(0.75),
             recognition: [Some("SpeechCpp"); 2],
             speech: Some("speechcpp"),
             speech_inputs: None,
@@ -1666,9 +1717,11 @@ mod tests {
         let managed = VoiceSettings { routing: "managed".into(), ..common.clone() };
         assert_eq!(nodes.over_voice(&managed, &EngineVoices::default()), VoiceSettings { japanese_voice: "aoi".into(), ..managed.clone() });
 
+        let nodes = NodeValues { protect: Some(0.33), filter_radius: Some(3), rms_mix_rate: Some(0.75), ..nodes };
         let start = nodes.over_start(json!({ "engine": "rvc", "pitch": 5, "index_rate": 0.25 }));
-        assert_eq!(start, json!({ "engine": "rvc", "pitch": -3, "index_rate": 0.25 }));
+        assert_eq!(start, json!({ "engine": "rvc", "pitch": -3, "index_rate": 0.25, "protect": 0.33, "filter_radius": 3, "rms_mix_rate": 0.75 }));
         let direct = nodes.over_direct(DirectSettings::default());
+        assert_eq!((direct.rvc_protect.as_f64(), direct.rvc_filter_radius, direct.rvc_rms_mix_rate.as_f64()), (Some(0.33), 3, Some(0.75)));
         assert_eq!((direct.rvc_pitch.as_i64(), direct.rvc_index_rate), (Some(-3), DirectSettings::default().rvc_index_rate));
     }
 

@@ -448,7 +448,7 @@ fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() 
         let answer = ui.request(direct, Some(data));
         (answer["status"].as_u64().unwrap_or_default(), answer["result"]["settings"].to_string())
     };
-    let direct_changed = r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"/m/voice.onnx","rvc_index":"","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"cuda","rvc_threads":64,"rvc_highpass":false}"#;
+    let direct_changed = r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"/m/voice.onnx","rvc_index":"","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"cuda","rvc_threads":64,"rvc_highpass":false,"rvc_protect":0.5,"rvc_filter_radius":0,"rvc_rms_mix_rate":1.0}"#;
     let every = json!({
         "rvc_highpass": false, "rvc_pitch": -24, "mode": "converted", "rvc_index_rate": 1, "rvc_threads": 64, "rvc_device": "cuda",
         "rvc_model": "/m/voice.onnx",
@@ -489,7 +489,7 @@ fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() 
     }
     let direct_kept = direct_changed.replace(r#""rvc_pitch":-24"#, r#""rvc_pitch":3"#);
     assert_eq!(direct_settings(json!({ "rvc_pitch": 3 })), taken(&direct_kept));
-    let direct_saved = r#"{"mode":"passthrough","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":3,"rvc_index_rate":0.0,"rvc_device":"auto","rvc_threads":2,"rvc_highpass":true}"#;
+    let direct_saved = r#"{"mode":"passthrough","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":3,"rvc_index_rate":0.0,"rvc_device":"auto","rvc_threads":2,"rvc_highpass":true,"rvc_protect":0.5,"rvc_filter_radius":0,"rvc_rms_mix_rate":1.0}"#;
     let back = json!({ "mode": "passthrough", "rvc_model": "", "rvc_index_rate": 0.0, "rvc_device": "auto", "rvc_threads": 2, "rvc_highpass": true });
     assert_eq!(direct_settings(back), taken(direct_saved));
 
