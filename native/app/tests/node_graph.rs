@@ -3465,6 +3465,16 @@ fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation(
     run.shutdown();
 }
 
+fn asks_to_switch(ctx: &Context, before: &str, after: &str) -> bool {
+    let tree = ctx.accessibility();
+    let title = flow_text::SWITCH_TITLE.to_string();
+    let labels: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Label)
+        .filter_map(|(_, n)| n.label().or(n.value())).collect();
+    let pair = |key: astarot_i18n::Key, name: &str| labels.windows(2).any(|w| w == [key.to_string().as_str(), name]);
+    tree.nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&title))
+        && pair(flow_text::SWITCH_STOP, before) && pair(flow_text::SWITCH_START, after)
+}
+
 #[test]
 fn workflow_keyboard_order_collapse_and_cancel_start() {
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -3556,7 +3566,7 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     assert_eq!(focused_label(&ctx),"字幕B");
     press!(Space);
     save_offscreen_png(&target,"switch.png");
-    assert!(ctx.accessibility().nodes.iter().any(|(_,n)| n.label().is_some_and(|s|s.contains("字幕A") && s.contains("字幕B"))));
+    assert!(asks_to_switch(&ctx, &a.name, &b.name));
     press!(Escape);
     assert_eq!(core.running_workflow().unwrap().id,a.id);
     assert_eq!(focused_label(&ctx),"字幕B");
@@ -4303,7 +4313,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     let (x, y) = middle(switch);
     click_at(&mut ctx, &mut target, &mut app, x, y);
     let asks = |ctx: &Context| {
-        ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains("字幕A") && label.contains("字幕B")))
+        asks_to_switch(ctx, &other.name, &saved.name)
     };
     assert!(asks(&ctx), "the question names both workflows");
     ctx.input.push_key(cpui::Key::Escape);
