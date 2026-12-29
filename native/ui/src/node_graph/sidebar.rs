@@ -577,7 +577,7 @@ impl NodeGraphViewState {
                         over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
                     });
                     lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
-                    self.bell(ui, cx, icons, blocked);
+                    self.bell(ui, cx, icons, blocked, actions);
                     if graph {
                         let enabled = !blocked && cx.voice_ready && !cx.voice.resume_blocked();
                         if mute_button(ui, t, cx.voice, enabled).changed() {
@@ -952,6 +952,9 @@ impl NodeGraphViewState {
             };
             if undo && pressed(ui, tr!(words::UNDO_DELETE).to_string()) {
                 actions.push(NodeGraphAction::UndoDelete);
+            }
+            if self.sidebar.notifications_open {
+                return;
             }
             for problem in &projects.problems {
                 status_readout(ui, t, ReadoutTone::Warning, problem);
