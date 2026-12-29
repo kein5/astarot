@@ -573,16 +573,14 @@ pub fn progress(
 
 fn indeterminate_progress(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, label: &str) -> Response {
     let (track, fill) = (theme.palette.track, progress_fill(theme, tone));
-    // Xwayland can keep delivering frames while minimized. Leave the bar
-    // visible but still while another window has focus.
-    let still = theme.motion.reduced || ui.theme().motion <= 0.0 || !ui.window_focused();
-    // Where the lit part starts, from just outside the left end to just outside the right one.
-    let start = if still {
-        (1.0 - PROGRESS_SEGMENT) / 2.0
-    } else {
+    // Pause while unfocused, under reduced motion, or when feedback motion is disabled;
+    // when moving, request display-refresh frames instead of a fixed timer to keep cadence smooth.
+    let start = if theme.motion.continuous_enabled(ui) {
         let turn = ui.elapsed().as_secs_f32() / PROGRESS_PERIOD;
-        ui.request_repaint_after(std::time::Duration::from_millis(40));
+        ui.request_repaint();
         turn.fract() * (1.0 + PROGRESS_SEGMENT) - PROGRESS_SEGMENT
+    } else {
+        (1.0 - PROGRESS_SEGMENT) / 2.0
     };
     ui.canvas(Sizing::FILL, PROGRESS_HEIGHT)
         .aria_role(Role::ProgressIndicator)
@@ -645,17 +643,24 @@ mod tests {
             let start = Instant::now();
             for tick in 0..=25 {
                 ctx.set_window_focused(tick != 23);
-                let now = start + Duration::from_millis(tick * 40);
+                let now = start + Duration::from_millis(tick * 16);
                 ctx.input.time = Some(now);
                 if tick == 25 {
                     app.0 = None;
                 }
                 let out = ctx.frame(&mut target, &mut app);
-                let delay = out.wake.map(|at| at.saturating_duration_since(now));
-                assert!(!out.repaint);
-                assert_eq!(delay, (!reduced && tick != 23 && tick < 25).then_some(Duration::from_millis(40)));
+                assert_eq!(out.repaint, !reduced && tick != 23 && tick < 25);
+                assert_eq!(out.wake, None);
             }
         }
+        // Feedback motion disabled in CPUI theme also stops repainting.
+        let theme = SegalTheme::lilac();
+        let mut ctx = Context::new(theme.to_cpui_theme().with_motion_effect(cpui::MotionEffect::Feedback, false));
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::new(240., 48., 1.).unwrap();
+        let mut app = Bar(Some(theme));
+        let out = ctx.frame(&mut target, &mut app);
+        assert!(!out.repaint && out.wake.is_none());
     }
 
     /// The six widgets side by side: a rail on the left and a page of the rest.
