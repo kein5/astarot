@@ -97,13 +97,14 @@ impl App for Host {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
                 PageId::Vr => {
-                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now());
+                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
+                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now(), |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
-                    self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
                 }
                 PageId::Appearance => {
                     self.restart |= self.appearance.show_look(ui, &theme, page, &config, None);
@@ -1097,6 +1098,16 @@ fn the_about_page_says_what_the_app_is_and_opens_its_links() {
     assert!(stage.says("Version 0.8.0"));
     assert!(stage.says("an independent fork of VRCT"));
     assert!(stage.says("Original VRCT") && stage.says("VOICEVOX"));
+    use astarot_i18n::keys::config_page::about_vrct as about;
+    let credits = about::VOICE_CREDITS.to_string();
+    let count = credits.lines().count();
+    let summary = astarot_i18n::tr!(about::CREDITS_SUMMARY, count = count).to_string();
+    assert!(!stage.says(credits.lines().last().unwrap()));
+    stage.click(Role::Button, &summary);
+    for credit in credits.lines() {
+        assert!(stage.says(credit), "{credit}");
+    }
+    stage.click(Role::Button, &summary);
     // In English the disclaimer is its own original: no fold repeats it.
     assert!(stage.says("not endorsed by VRChat"));
     assert!(stage.find(Role::Button, "English original").is_none());
@@ -1683,12 +1694,12 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     // The model the language needs, with its license and size; not the models of other features.
     assert!(stage.says("PP-OCRv6 small"));
     assert!(!stage.says("NLLB-200"));
-    assert!(!stage.says("Chatbox detector"), "the detector is under More settings");
+    assert!(stage.says("Chatbox detector"), "the detector is beside the required model");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download (PP-OCRv6 small)").count(), 1);
 
     // The review only opens: nothing is downloaded before its consent.
     stage.click(Role::Button, "Review download (PP-OCRv6 small)");
-    assert!(stage.says("PP-OCRv6 small · Apache-2.0"));
+    assert!(stage.says("PP-OCRv6 small") && stage.says("Apache-2.0"));
     assert!(stage.node(Role::Button, "Agree and download").is_disabled());
     stage.click(Role::Button, "Back");
     assert!(stage.find(Role::Button, "Agree and download").is_none());
@@ -1701,11 +1712,14 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(stage.says("Not downloaded. Chat reading works without it"));
     assert!(stage.says("Chatbox detector") && stage.says("MIT"), "its model, with its license and size");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download (")).count(), 2);
-    // Both reading areas, since the headset can be read: whole, so neither can be put back.
+    // Editing one source leaves the other hidden and unchanged.
     assert!(stage.says("On Windows, chat reading switches automatically"));
     assert_eq!(stage.node(Role::Slider, "Desktop window reading area: Left (%)").value(), Some("0%"));
-    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
     assert!(stage.node(Role::Button, "Use the whole window").is_disabled());
+    assert!(stage.find(Role::Slider, "SteamVR headset reading area: Width (%)").is_none());
+    stage.click(Role::RadioButton, "SteamVR");
+    assert!(stage.find(Role::Slider, "Desktop window reading area: Left (%)").is_none());
+    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
     assert!(stage.node(Role::Button, "Use the whole headset view").is_disabled());
     assert_eq!(stage.node(Role::Switch, "Only read chatbox-style text").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::TextInput, "Window name").value(), Some("VRChat"));

@@ -15,7 +15,6 @@ use astarot_i18n::keys::main_page::feature_settings::OPEN_PAGE;
 use astarot_i18n::keys::voice_ui::{errors, unread};
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
-use astarot_ui::core_link::endpoint;
 use astarot_ui::feature_switches::Feature;
 use astarot_ui::settings::control_panel_window;
 use astarot_ui::{PageId, SettingsApp};
@@ -45,14 +44,23 @@ fn a_message_the_speech_server_did_not_read_is_told() {
     let theme = app.theme().to_cpui_theme();
     let mut stage = Stage::new(app, theme, 1200., 800.);
     eventually("text to speech turns on", || {
-        let generation = run.read("voice_status")["tts_generation"].clone();
-        run.link.request(&endpoint::run("enable_tts"), Some(&json!({ "generation": generation })));
+        let generation = run.read("voice_status")["tts_generation"].as_u64().unwrap_or_default();
+        run.link.request_command(astarot_core::dispatch::CoreCommand::EnableTts(
+            astarot_core::protocol::input::TtsOn { generation },
+        ));
         run.link.backend().dispatcher().wait_idle(support::TIMEOUT);
         run.read("voice_status")["tts_enabled"] == true
     });
 
     server.kill();
-    run.link.request(&endpoint::run("send_message_box"), Some(&json!({ "id": "m-1", "message": "こんにちは" })));
+    run.link.request_command(astarot_core::dispatch::CoreCommand::SendMessageBox(
+        astarot_core::protocol::input::SendMessageBoxRequest::Text {
+            id: json!("m-1"),
+            message: "こんにちは".into(),
+            voice_generation: None,
+            saved_phrase: None,
+        },
+    ));
     eventually("the core reports the failure", || run.read("voice_status")["last_error"] == "transport_error");
     let words = unread::CONNECTION.to_string();
     stage.frames_until("the notice", |stage| stage.says(&words));
@@ -99,7 +107,7 @@ fn text_to_speech_that_a_mute_holds_back_leads_to_the_page_that_unmutes() {
     stage.ctx.set_windows(control_panel_window(), &[Window::MAIN, control_panel_window()]);
 
     let before = realtime.snapshot().tts_generation;
-    realtime.link().request(&endpoint::run("mute_voice"), None);
+    realtime.link().request_command(astarot_core::dispatch::CoreCommand::MuteVoice);
     stage.frames_until("the panel hears of the mute", |_| realtime.snapshot().tts_generation > before);
     let switch = Feature::Tts.label().to_string();
     stage.click(Role::Button, &switch);

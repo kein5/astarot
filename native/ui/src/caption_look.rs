@@ -29,7 +29,7 @@ use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::vr as text;
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
-use segal_cpui::{SegalTheme, setting_group};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -82,14 +82,6 @@ impl Log {
         match self {
             Log::Small => 0,
             Log::Large => 1,
-        }
-    }
-
-    /// The id the choice of the overlay saves nothing under: it is the editor's own.
-    const fn id(self) -> &'static str {
-        match self {
-            Log::Small => "small",
-            Log::Large => "large",
         }
     }
 
@@ -317,26 +309,29 @@ impl CaptionLook {
         page.section(ui, sections::VR_LOOK, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_LABEL_OVERLAY_LOOK).to_string(), |ui| {
                 // Which of the two overlays the rows under it set.
-                let logs: Vec<(String, String)> = Log::ALL.iter().map(|log| (log.id().to_owned(), log.label().to_string())).collect();
-                let chosen = choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow {
-                        blocked: None,
-                        id: "vr.overlay_look",
-                        label: text::SECTION_LABEL_OVERLAY,
-                        description: None,
-                        value: log.id(),
-                        options: &logs,
-                        disabled: false,
-                        refusal: writes.refusal(log.write_id()),
-                    },
-                );
-                edit_other = chosen.and_then(|id| Log::ALL.into_iter().find(|log| log.id() == id));
-
-                ui.text(text::position_rotation::DESC.to_string()).w_fill().text_size(theme.typography.description);
+                let mut selected = log;
+                let mut current = None;
+                ui.segmented(&mut selected).small().aria_label(text::SECTION_LABEL_OVERLAY).children(|group| {
+                    for other in Log::ALL {
+                        let button = group.item(other, other.label()).response();
+                        if other == log { current = Some(button); }
+                    }
+                });
+                if let Some(button) = current { page.reveal_target(ui, "vr.overlay_look", &button); }
+                if selected != log { edit_other = Some(selected); }
+                if let Some(reason) = writes.refusal(log.write_id()) {
+                    status_readout(ui, theme, ReadoutTone::Failed, reason);
+                }
+                let info = crate::resources_page::quiet_line_with_hint(ui, theme, &text::PREVIEW_TITLE.to_string(), &text::PREVIEW_HINT.to_string());
+                page.tab_stop(&info);
+                let mut sample = look.clone();
                 for part in PARTS {
+                    if let Some(held) = sliders.held(part.id) {
+                        sample[part.field] = part.unit.to_saved(held);
+                    }
+                }
+                preview(ui, theme, &sample);
+                let mut draw_part = |ui: &mut Ui<'_>, part: Part| {
                     let said = |shown: i64| part.unit.said(shown);
                     let value = part.unit.of_saved(&look[part.field]);
                     let let_go = slider_row(
@@ -349,7 +344,16 @@ impl CaptionLook {
                     if let Some(shown) = let_go {
                         changed = Some((part.field, part.unit.to_saved(shown)));
                     }
+                };
+                for [a, b] in [[0, 1], [2, 6]] {
+                    let pair = if ui.available_width() >= 4.4 * theme.ui_scaling_percent as f32 { ui.row() } else { ui.column() };
+                    pair.w_fill().gap(theme.spacing.small).children(|ui| {
+                        for index in [a, b] {
+                            ui.column().w_fill().children(|ui| draw_part(ui, PARTS[index]));
+                        }
+                    });
                 }
+                for index in [3, 4, 5, 7, 8, 9] { draw_part(ui, PARTS[index]); }
 
                 let trackers: Vec<(String, String)> = TRACKERS.iter().map(|(id, label)| ((*id).to_owned(), label.to_string())).collect();
                 let tracker = look["tracker"].as_str().unwrap_or_default();
@@ -440,6 +444,52 @@ impl CaptionLook {
             }
         }
     }
+}
+
+/// Schematic front and side views. Drawing this never starts headset sampling.
+fn preview(ui: &mut Ui<'_>, theme: &SegalTheme, look: &Value) {
+    use cpui::{Font, Rect, Sizing};
+    let p = theme.palette;
+    let number = |field: &str| look[field].as_f64().unwrap_or_default() as f32;
+    let (x,y,z) = (number("x_pos"),number("y_pos"),number("z_pos"));
+    let opacity = number("opacity").clamp(0.,1.);
+    let scale = theme.ui_scaling_percent as f32 / 100.;
+    let lines = [text::PREVIEW_ORIGINAL.to_string(),text::PREVIEW_TRANSLATION.to_string()];
+    ui.canvas(Sizing::FILL, 124.*scale).pointer_events_none().paint(|draw| {
+        let (width,h) = draw.size();
+        let w = width*0.72;
+        let mid = h*0.5;
+        draw.rounded(Rect::new(0.,0.,w,h),6.,p.track);
+        draw.rounded(Rect::new(w+5.,0.,width-w-5.,h),6.,p.track);
+        draw.line((0.,mid),(w,mid),1.,p.secondary_text.alpha(0.42));
+        draw.line((w*0.5,0.),(w*0.5,h),1.,p.secondary_text.alpha(0.42));
+        let point = |i: usize| {
+            let angle = std::f32::consts::TAU*i as f32/80.;
+            (w*(0.5+0.45*angle.cos()),h*(0.5+0.43*angle.sin()))
+        };
+        for i in (0..80).step_by(2) { draw.line(point(i),point(i+1),1.,p.secondary_text.alpha(0.45)); }
+        let font = Font::ui((theme.typography.description * number("ui_scaling").clamp(0.7,1.5)).min(w/9.));
+        let bw = lines.iter().map(|line| draw.measure(font,line)).fold(0.,f32::max) + 12.;
+        let bh = font.size*3.2;
+        let left = (w-bw)*(0.5+x).clamp(0.,1.);
+        let top = (h-bh)*(0.5-y/1.6).clamp(0.,1.);
+        draw.rounded(Rect::new(left,top,bw,bh),5.,p.surface.alpha(opacity));
+        for (i,line) in lines.iter().enumerate() {
+            let ink = if i == 0 { p.text } else { p.primary };
+            draw.text(font,(left+(bw-draw.measure(font,line))*0.5,top+font.size*(0.15+1.4*i as f32)),line,ink.alpha(opacity));
+        }
+        let side = width-w;
+        let eye = w+side*0.32;
+        let end = width-side*0.08;
+        for dy in [-0.28,0.28] { draw.line((eye,mid),(end,mid+h*dy),1.,p.secondary_text.alpha(0.42)); }
+        draw.rounded(Rect::new(eye-3.,mid-3.,6.,6.),3.,p.secondary_text);
+        let depth = eye+z.clamp(-0.5,1.5)*(end-eye)/1.5;
+        draw.line((depth,h*0.29),(depth,h*0.71),3.,p.primary);
+        let label = format!("Z {z:.2}");
+        let font = Font::ui(theme.typography.description.min(side/5.));
+        let offset = (side-draw.measure(font,&label))*0.5;
+        draw.text(font,(w+offset,h*0.8),&label,p.text);
+    });
 }
 
 #[cfg(test)]

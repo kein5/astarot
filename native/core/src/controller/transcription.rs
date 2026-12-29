@@ -791,7 +791,16 @@ impl Core {
                 core.on_recorder_event(source, revision, event);
             }
         });
+        let levels = Arc::downgrade(self);
         let hold = Hold {
+            on_level: Some(Arc::new(move |rms, heard_in| {
+                if let Some(core) = levels.upgrade()
+                    && core.transcription.revisions[index(source)].load(Ordering::SeqCst) == revision
+                    && core.transcription.epochs[index(source)].load(Ordering::SeqCst) == heard_in
+                {
+                    core.workflow_audio_level(source, rms);
+                }
+            })),
             sounds: (source == Source::Speaker && new_transcript).then(|| {
                 let area = Arc::downgrade(area);
                 self.sound_observer(Arc::new(move || area.upgrade().is_some_and(|a| {

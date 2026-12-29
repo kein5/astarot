@@ -30,7 +30,7 @@ use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::tts_page::TtsPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
-use astarot_ui::core_link::{CoreLink, endpoint};
+use astarot_ui::core_link::CoreLink;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::vrchat_page::{Presence, VrchatPage};
 use cpui::accesskit::{Role, Toggled};
@@ -215,13 +215,14 @@ impl App for Host {
                     self.vrchat.left(config, Some(&link));
                     let now = Instant::now();
                     self.captions.poll(&link, config, now);
-                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now);
+                    self.appearance.poll(&link, true);
+                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now, |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    self.appearance.poll(&link, true);
-                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
                 PageId::Appearance => {
                     self.appearance.poll(&link, false);
@@ -721,7 +722,6 @@ impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOut {
 #[test]
 fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     use astarot_ui::notices::Notices;
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let _language = astarot_i18n::testing::use_language("en");
     // "Check for updates at start" is on, and the app's updater says that 9.9.9 is out.
@@ -733,7 +733,7 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     let link = &run.link;
     let config = link.backend().core().config();
     // The core checks on a thread of its own, and says what it found by its own line.
-    eventually("the core says what its check found", || link.latest_push(UPDATE_INFO_LINE).is_some());
+    eventually("the core says what its check found", || link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
 
     let mut page = UpdaterPage::new();
     assert_eq!(*page.status(), UpdateStatus::Idle);
@@ -809,7 +809,6 @@ impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutByHand {
 
 #[test]
 fn a_version_the_check_at_start_found_without_a_file_of_this_copy_is_offered_to_get_by_hand() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let run = Run::start_with(|settings, services| {
         settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
@@ -818,7 +817,7 @@ fn a_version_the_check_at_start_found_without_a_file_of_this_copy_is_offered_to_
     run.ready();
     let link = &run.link;
     let config = link.backend().core().config();
-    eventually("the core says what its check found", || link.latest_push(UPDATE_INFO_LINE).is_some());
+    eventually("the core says what its check found", || link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
 
     // As a check of the page's own says it: no download is offered.
     let mut page = UpdaterPage::new();
@@ -866,7 +865,6 @@ impl UpdateService for Answers {
 
 #[test]
 fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages_own_answer() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let start = |on: &'static str| {
         let run = Run::start_with(move |settings, services| {
@@ -874,7 +872,7 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
             services.software_updates = Arc::new(NewerIsOutOn(on));
         });
         run.ready();
-        eventually("the core says what its check found", || run.link.latest_push(UPDATE_INFO_LINE).is_some());
+        eventually("the core says what its check found", || run.link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
         run
     };
     let until_free = |page: &mut UpdaterPage, link: &CoreLink, config: &Config| {
@@ -964,7 +962,6 @@ impl UpdateService for FetchesWhenLetGo {
 
 #[test]
 fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_channel_said() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let run = Run::start_with(|settings, services| {
         settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
@@ -973,7 +970,7 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     run.ready();
     let link = &run.link;
     let config = link.backend().core().config();
-    let said_on = |channel: &str| link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == channel);
+    let said_on = |channel: &str| link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some_and(|said| said.result["channel"] == channel);
     eventually("the core says what its check of the stable channel found", || said_on("stable"));
 
     // The offer of the stable channel is being fetched.
@@ -985,7 +982,7 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     assert!(page.fetch(&updater, UpdateChannel::Stable));
 
     // Meanwhile the beta channel is chosen, and the core says what its check of that one found.
-    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    link.send_command(astarot_core::dispatch::CoreCommand::SetReleaseChannel(astarot_core::protocol::input::Text("beta".into())));
     eventually("the beta channel is saved and checked", || config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && said_on("beta"));
     page.poll(Some(link), config);
     assert!(page.is_busy());
@@ -1034,7 +1031,6 @@ impl UpdateService for InstallsAnother {
 
 #[test]
 fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let run = Run::start_with(|settings, services| {
         settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
@@ -1063,9 +1059,9 @@ fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel
     page.put_off_restart();
 
     // Another channel is chosen meanwhile, and the core finds another version on it.
-    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    link.send_command(astarot_core::dispatch::CoreCommand::SetReleaseChannel(astarot_core::protocol::input::Text("beta".into())));
     eventually("the core checks the beta channel", || {
-        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == "beta")
+        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some_and(|said| said.result["channel"] == "beta")
     });
     page.poll(Some(link), config);
     assert_eq!(*page.status(), UpdateStatus::Verified);
@@ -1095,7 +1091,7 @@ fn with_the_check_at_start_off_nothing_is_asked_and_nothing_is_offered() {
     let run = Run::start_with(move |_, services| services.software_updates = Arc::new(Counting(counted)));
     run.ready();
     let link = &run.link;
-    eventually("the core says that it did not look", || link.latest_push(astarot_ui::updater_page::UPDATE_INFO_LINE).is_some());
+    eventually("the core says that it did not look", || link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "the updater is not asked");
     let mut page = UpdaterPage::new();
     page.poll(Some(link), link.backend().core().config());
@@ -2243,7 +2239,8 @@ fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "saved_phrases": true }));
+    let id = run.link.request_command(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
     eventually("saved phrases feature enabled", || run.link.take_reply(id).is_some());
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     stage.frames(3);
@@ -2437,7 +2434,8 @@ fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
     let mut stage = stage_on(&run, PageId::Hotkeys);
     // Saved before, and held by another program: binding them on leaving fails.
     let config = run.link.backend().core().config();
-    run.link.request(&endpoint::set_data("hotkeys"), Some(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] })));
+    let hotkeys = <Option<astarot_core::protocol::input::HotkeysChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] }));
+    run.link.request_command(astarot_core::dispatch::CoreCommand::SetHotkeys(hotkeys));
     eventually("the core saves the keys", || config.hotkeys().hotkeys.keys("stop_voice") == Some(&["Ctrl".to_owned(), "Alt".to_owned(), "Q".to_owned()][..]));
     stage.app.frame.open_page(PageId::Translation);
     stage.frames(3);
@@ -2502,6 +2500,32 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.frames_until("the area can be put back", |stage| !stage.node(Role::Button, "Use the whole window").is_disabled());
     stage.click(Role::Button, "Use the whole window");
     stage.frames_until("the core saves the whole window", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
+
+    // The preview and sliders describe the same crop. Dragging previews both axes locally,
+    // then sends the window crop on release without changing the headset crop.
+    stage.frames(4);
+    let headset = stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION);
+    let bounds = stage.node(Role::Image, "Desktop window reading area").bounds().unwrap();
+    let (x, y) = (bounds.x0 as f32 + 5., bounds.y0 as f32 + 5.);
+    stage.ctx.input.pointer = Some((x, y));
+    stage.frames(1);
+    stage.ctx.input.pressed = true;
+    stage.ctx.input.down = true;
+    stage.frames(1);
+    stage.ctx.input.pressed = false;
+    stage.ctx.input.pointer = Some((x + (bounds.width() as f32 - 10.) * 0.25, y + (bounds.height() as f32 - 10.) * 0.5));
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Image, "Desktop window reading area").value(), Some("75% × 50%"));
+    assert_eq!(stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64(), Some(0.));
+    stage.ctx.input.down = false;
+    stage.ctx.input.released = true;
+    stage.frames(1);
+    stage.ctx.input.pointer = None;
+    stage.ctx.input.released = false;
+    stage.frames_until("the core saves the dragged corner", |stage| {
+        stage.app.config().read(keys::OCR_CAPTURE_REGION).coordinates() == Some([0.25, 0.5, 0.75, 0.5])
+    });
+    assert_eq!(stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION), headset);
 
     // Another page chosen while a name is typed and not saved: it is saved as the page goes.
     stage.click(Role::TextInput, name);
@@ -3359,7 +3383,8 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     let run = Run::start();
     run.ready();
     let config = run.link.backend().core().config();
-    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "saved_phrases": true }));
+    let id = run.link.request_command(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
     eventually("the feature is on", || run.link.take_reply(id).is_some());
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     let phrases = |stage: &Stage<Host>| stage.app.config().read_json(keys::SAVED_PHRASES);
@@ -3434,7 +3459,8 @@ fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "saved_phrases": true }));
+    let id = run.link.request_command(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
     eventually("the feature is on", || run.link.take_reply(id).is_some());
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     let dir = tempfile::tempdir().expect("tempdir");

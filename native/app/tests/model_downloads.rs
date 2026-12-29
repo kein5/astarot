@@ -903,19 +903,19 @@ fn shared_job_with_mic_check(check: MicCheck) {
     let config = run.link.backend().core().config();
     let mut downloads = read_catalog(&run);
     let id = "test-asr";
-    let request = |endpoint| {
-        let key = run.link.request(endpoint, None);
+    let request = |command: astarot_core::dispatch::CoreCommand| {
+        let key = run.link.request_command(command);
         assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
         run.link.take_reply(key).unwrap().outcome.unwrap()
     };
-    let catalog = request("/get/data/model_download_catalog");
+    let catalog = request(astarot_core::dispatch::CoreCommand::GetModelDownloadCatalog);
     assert!(downloads.prepare_review(id, Some(config)));
     downloads.tick_for_test(true, &[]);
     assert!(downloads.start_reviewed(&run.link, Instant::now()));
     assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
     // A newer snapshot shows a different page's job holding up the mic apply.
     eventually("the mic job is ready", || {
-        let mut state = request("/get/data/model_download_state");
+        let mut state = request(astarot_core::dispatch::CoreCommand::GetModelDownloadState);
         if state["jobs"][id]["phase"] != "ready" { return false; }
         state["jobs"]["other"] = json!({"job_id":"busy","phase":"downloading"});
         downloads.set_for_test(&catalog, &state);
@@ -1000,19 +1000,22 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
     let original = downloads.job("test-asr").unwrap().job_id.clone();
     assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
     // A second screen checks the same model before the first reads its apply reply.
-    let request = |endpoint: &str, data: Option<&Value>| {
-        let id = run.link.request(endpoint, data);
+    let request = |command: astarot_core::dispatch::CoreCommand| {
+        let id = run.link.request_command(command);
         assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
         run.link.take_reply(id).unwrap().outcome.unwrap()
     };
-    let catalog = request("/get/data/model_download_catalog", None);
-    let check = request("/run/check_model_download", Some(&json!({
-        "id":"test-asr", "catalog_version":catalog["catalog_version"]
-    })));
+    let catalog = request(astarot_core::dispatch::CoreCommand::GetModelDownloadCatalog);
+    let check_payload = json!({
+        "id": "test-asr",
+        "catalog_version": catalog["catalog_version"]
+    });
+    let check_req = <Option<astarot_core::protocol::input::ModelCatalogRequest> as astarot_core::protocol::input::FromRequest>::from_request(&check_payload);
+    let check = request(astarot_core::dispatch::CoreCommand::CheckModelDownload(check_req));
     let replacement = check["jobs"]["test-asr"]["job_id"].as_str().unwrap();
     assert_ne!(replacement, original);
     eventually("the second check finishes", || {
-        let state = request("/get/data/model_download_state", None);
+        let state = request(astarot_core::dispatch::CoreCommand::GetModelDownloadState);
         downloads.set_for_test(&catalog, &state);
         state["jobs"]["test-asr"]["phase"] == "ready"
     });
@@ -1183,7 +1186,7 @@ fn late_companion_recheck(case: VadCheck) {
         // Another page observed a newer snapshot before this page read its reply.
         let mut state = Value::Null;
         eventually("the core finished checking the file", || {
-            let id = run.link.request("/get/data/model_download_state", None);
+            let id = run.link.request_command(astarot_core::dispatch::CoreCommand::GetModelDownloadState);
             assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
             state = run.link.take_reply(id).unwrap().outcome.unwrap();
             state["jobs"]["test-vad"]["phase"] == "ready"
@@ -1532,11 +1535,9 @@ fn asr_apply_proposes_bundled_switch_only_when_external_and_updates_readiness() 
     // Start in external server mode with empty model name (exact beta.1 migration state),
     // and ensure a valid VAD file exists so switching to bundled makes readiness ready:true.
     let mut set_ext = astarot_ui::RequestSlot::new();
-    set_ext.send(
-        &run.link,
-        "/set/data/realtime_asr_settings",
-        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
-    );
+    let payload = json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" });
+    let change = <Option<astarot_core::protocol::input::RealtimeSettingsChange> as astarot_core::protocol::input::FromRequest>::from_request(&payload);
+    set_ext.send_command(&run.link, astarot_core::dispatch::CoreCommand::SetRealtimeAsrSettings(change));
     eventually("external server saved", || set_ext.poll(&run.link).is_some());
     assert_eq!(config.get("REALTIME_ASR_SETTINGS")["server"], "external");
 
@@ -1635,11 +1636,9 @@ fn asr_bundled_switch_failure_never_claims_switched_and_allows_retry() {
     // so `expire_caption_permission` refuses switching server with 409 `realtime_settings_invalid`.
     let core = run.link.backend().core();
     let mut slot = astarot_ui::RequestSlot::new();
-    slot.send(
-        &run.link,
-        "/set/data/realtime_asr_settings",
-        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "haas-ja" })),
-    );
+    let payload = json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "haas-ja" });
+    let change = <Option<astarot_core::protocol::input::RealtimeSettingsChange> as astarot_core::protocol::input::FromRequest>::from_request(&payload);
+    slot.send_command(&run.link, astarot_core::dispatch::CoreCommand::SetRealtimeAsrSettings(change));
     eventually("external saved", || slot.poll(&run.link).is_some());
     assert!(core.set_caption_permission(&core.caption_permission(), true));
 
@@ -1693,11 +1692,9 @@ fn user_registered_asr_model_apply_proposes_bundled_switch_only_when_external() 
     let dialogs = astarot_platform::Platform::noop("0.10.0-test", true).dialogs;
 
     let mut set_ext = astarot_ui::RequestSlot::new();
-    set_ext.send(
-        &run.link,
-        "/set/data/realtime_asr_settings",
-        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
-    );
+    let payload = json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" });
+    let change = <Option<astarot_core::protocol::input::RealtimeSettingsChange> as astarot_core::protocol::input::FromRequest>::from_request(&payload);
+    set_ext.send_command(&run.link, astarot_core::dispatch::CoreCommand::SetRealtimeAsrSettings(change));
     eventually("external saved", || set_ext.poll(&run.link).is_some());
 
     let downloads = read_catalog(&run);
@@ -2011,7 +2008,8 @@ fn register_gguf_models(run: &Run, dir: &std::path::Path, target: &str, names: &
         let file = dir.join(format!("{name}.gguf"));
         std::fs::write(&file, b"GGUF").expect("write model file");
         let body = json!({ "target": target, "name": name, "paths": { "model": file.to_string_lossy() } });
-        let id = run.link.request(&astarot_ui::core_link::endpoint::run("register_user_model"), Some(&body));
+        let req = <Result<astarot_core::protocol::input::RegisterUserModelRequest, &'static str> as astarot_core::protocol::input::FromRequest>::from_request(&body);
+        let id = run.link.request_command(astarot_core::dispatch::CoreCommand::RegisterUserModel(req));
         eventually("the model is registered", || run.link.take_reply(id).is_some_and(|reply| reply.outcome.is_ok()));
     }
 }
@@ -2211,11 +2209,9 @@ fn using_a_registered_asr_model_on_external_server_keeps_focus_on_the_bundled_pr
     let _language = astarot_i18n::testing::use_language("en");
     let run = speech_run();
     let mut set_ext = astarot_ui::RequestSlot::new();
-    set_ext.send(
-        &run.link,
-        "/set/data/realtime_asr_settings",
-        Some(&json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" })),
-    );
+    let payload = json!({ "server": "external", "base_url": "http://127.0.0.1:8080", "model": "" });
+    let change = <Option<astarot_core::protocol::input::RealtimeSettingsChange> as astarot_core::protocol::input::FromRequest>::from_request(&payload);
+    set_ext.send_command(&run.link, astarot_core::dispatch::CoreCommand::SetRealtimeAsrSettings(change));
     eventually("external saved", || set_ext.poll(&run.link).is_some());
 
     let dir = tempfile::tempdir().expect("tempdir");

@@ -49,7 +49,7 @@ impl Stage {
         let app = Host { telemetry, theme, pressed: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
-        let target = Offscreen::new(720.0, 900.0, 1.0).expect("offscreen");
+        let target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
         let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0 };
         stage.frames(4);
         stage
@@ -105,19 +105,47 @@ impl Stage {
 const PENDING: NoticeState = NoticeState { pending: true, enabled: true };
 
 #[test]
-fn the_notice_says_why_what_and_what_not_and_offers_both_answers_in_both_languages() {
+fn the_notice_compares_data_and_offers_all_choices_in_both_languages() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         let stage = Stage::new(PENDING);
-        for key in [text::TITLE, text::PURPOSE, text::WHAT, text::NOT_SENT, text::CHANGE] {
+        for key in [
+            text::TITLE, text::CHANGE,
+            text::SENT, text::EVENTS, text::SOFTWARE, text::HARDWARE, text::RECEIVER,
+            text::NOT_SENT, text::CONVERSATIONS, text::DEVICES, text::USERS, text::NOT_STORED,
+        ] {
             assert!(stage.says(&key.to_string()), "{language}: {key:?}");
         }
-        for key in [text::SEND, text::DONT_SEND, text::LATER] {
-            assert!(stage.find(Role::Button, &key.to_string()).is_some(), "{language}: {key:?}");
-        }
+        let [sent, private] = [text::SENT, text::NOT_SENT].map(|key| {
+            let label = key.to_string();
+            stage.nodes().into_iter().find_map(|(_, node)| {
+                (node.label() == Some(&label) || node.value() == Some(&label)).then(|| node.bounds()).flatten()
+            }).expect("comparison heading")
+        });
+        assert!(sent.x1 <= private.x0 && sent.y0 == private.y0, "{language}");
+        let [later, decline, send] = [text::LATER, text::DONT_SEND, text::SEND]
+            .map(|key| stage.find(Role::Button, &key.to_string()).unwrap().bounds().unwrap());
+        assert!(later.x1 <= decline.x0 && decline.x1 <= send.x0 && send.x1 <= 870.0);
+        assert_eq!(later.y0, send.y0);
+        assert_eq!(decline.y0, send.y0);
+        assert!(send.y1 <= 654.0);
         // Neither answer has the keyboard: Enter answers nothing.
         assert_eq!(stage.focused(), Some((Role::Button, text::LATER.to_string())), "{language}");
     }
+}
+
+#[test]
+fn only_an_explicit_choice_answers_the_notice() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (label, answer) in [(text::SEND, NoticeAnswer::Send), (text::DONT_SEND, NoticeAnswer::DontSend)] {
+        let mut stage = Stage::new(PENDING);
+        stage.click(Role::Button, &label.to_string());
+        assert_eq!(stage.app.pressed, [answer]);
+    }
+    let mut stage = Stage::new(PENDING);
+    stage.key(Key::Enter);
+    assert_eq!(stage.app.pressed, [NoticeAnswer::Later]);
+    assert_eq!(stage.app.telemetry.state(), Some(PENDING));
 }
 
 #[test]
@@ -160,6 +188,7 @@ fn see_what_gets_sent_shows_the_event_field_by_field_and_where_it_goes() {
     let show = telemetry_contents::SHOW.to_string();
     let fold = stage.nodes().into_iter().find(|(_, n)| n.label() == Some(show.as_str())).map(|(_, n)| n.role()).expect("the fold");
     stage.click(fold, &show);
+    assert!(stage.says(&text::PURPOSE.to_string()));
     assert!(stage.says("App version: 0.8.0"), "the fold is open");
     assert!(stage.says("Kind of event: The app started"));
     assert!(stage.says("Logical cores: 16"));

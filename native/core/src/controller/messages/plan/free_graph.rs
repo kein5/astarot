@@ -1410,7 +1410,7 @@ impl FreeGraph {
         }
 
         // Screen region capture is restricted to explicit user actions (e.g. hotkey), never periodic polling.
-        if dst.kind == SCREEN_REGION_KIND && src.kind == TRIGGER_INTERVAL_KIND {
+        if dst.kind == SCREEN_REGION_KIND && matches!(src.kind.as_str(), TRIGGER_INTERVAL_KIND | TRIGGER_AUDIO_LEVEL_KIND) {
             return Err(GraphEditError::SafetyGuardBypass(
                 "screen_region_continuous_trigger_refused".into(),
             ));

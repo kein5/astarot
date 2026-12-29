@@ -14,7 +14,7 @@ use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
 use astarot_ui::core_link::CoreLink;
 use astarot_ui::first_run::{FirstRun, Found, Outcome, Step};
-use astarot_ui::setup_progress::{FEATURE_READINESS_ENDPOINT, SetupMonitor};
+use astarot_ui::setup_progress::SetupMonitor;
 use cpui::accesskit::Role;
 use cpui::{App, Ui};
 use segal_cpui::SegalTheme;
@@ -110,9 +110,11 @@ fn a_change_told_before_the_older_answer_is_taken_stays_in_the_checklist() {
     frame(&mut monitor);
     assert!(link.backend().dispatcher().wait_idle(support::TIMEOUT));
     // An engine is chosen, and the core says what is missing now, before that frame too.
-    let _ = link.request("/set/data/selected_transcription_engine", Some(&json!("SpeechCpp")));
+    let _ = link.request_command(astarot_core::dispatch::CoreCommand::SetSelectedTranscriptionEngine(
+        astarot_core::protocol::input::Text("SpeechCpp".into()),
+    ));
     eventually("the core tells of the change", || {
-        link.latest_push(FEATURE_READINESS_ENDPOINT).is_some_and(|told| told.result["transcription_send"]["reason"] == "asr_external_model")
+        link.latest_event(astarot_ui::core_link::LatestPush::FeatureReadiness).is_some_and(|told| told.result["transcription_send"]["reason"] == "asr_external_model")
     });
     assert_eq!(frame(&mut monitor).as_deref(), Some("asr_external_model"));
     assert_eq!(frame(&mut monitor).as_deref(), Some("asr_external_model"), "and in the frames after it");
@@ -594,7 +596,9 @@ mod walkthrough {
             next
         });
         // Trigger core readiness push and wait until core reports transcription_send ready.
-        let _ = realtime.link().request("/set/data/selected_transcription_engine", Some(&json!("SpeechCpp")));
+        let _ = realtime.link().request_command(astarot_core::dispatch::CoreCommand::SetSelectedTranscriptionEngine(
+            astarot_core::protocol::input::Text("SpeechCpp".into()),
+        ));
         stage.until("core readiness marks speech recognition ready", |s| {
             s.app.setup_monitor_mut().readiness().is_ready(astarot_ui::Feature::MicInput) == Some(true)
         });
@@ -614,7 +618,7 @@ mod walkthrough {
             next[&weight] = json!(true);
             next
         });
-        let _ = realtime.link().request("/get/data/feature_readiness", None);
+        let _ = realtime.link().request_command(astarot_core::dispatch::CoreCommand::GetFeatureReadiness);
         stage.app.setup_monitor_mut().retry_readiness(realtime.link());
         stage.until("Models step becomes Ready", |s| {
             s.app.setup_progress().step(SetupStepId::Models).status == StepStatus::Ready
@@ -625,8 +629,13 @@ mod walkthrough {
         stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         stage.click(Role::Button, "Open the Device page");
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Device);
-        let _ = realtime.link().request("/set/disable/auto_mic_select", None);
-        let _ = realtime.link().request("/set/data/selected_mic_device", Some(&json!("Mic B")));
+        let _ = realtime.link().request_command(astarot_core::dispatch::CoreCommand::SetSwitch {
+            switch: astarot_core::dispatch::CoreSwitch::AutoMicSelect,
+            enabled: false,
+        });
+        let _ = realtime.link().request_command(astarot_core::dispatch::CoreCommand::SetSelectedMicDevice(
+            Some(astarot_core::protocol::input::DeviceNameInput("Mic B".into())),
+        ));
         stage.until("Mic B is selected and Device step stays Ready", |s| {
             config.read(keys::SELECTED_MIC_DEVICE) == "Mic B"
                 && s.app.setup_progress().step(SetupStepId::Device).status == StepStatus::Ready

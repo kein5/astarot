@@ -128,6 +128,7 @@ windows = { workspace = true, features = [
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+schemars = "=1.2.3"
 astarot-transcription = { path = "../transcription", features = ["test-worker-slot"] }
 astarot-vr-overlay = { path = "../vr-overlay", features = ["test-support"] }
 # Property-based tests of the pure parts (#550): the normalizers of the saved settings.

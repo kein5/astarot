@@ -256,6 +256,7 @@ impl CaptionsPage {
         link: Option<&CoreLink>,
         desktop: Option<bool>,
         now: Instant,
+        font: impl FnOnce(&mut Ui<'_>, &mut PageUi<'_>),
     ) {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
@@ -273,6 +274,7 @@ impl CaptionsPage {
         {
             self.desktop.show_switch(ui, theme, page, on, ready);
         }
+        font(ui, page);
         page.advanced(ui, |ui, page| {
             if !in_sight {
                 // Used on the desktop alone: what belongs to the headset is kept here.
@@ -339,26 +341,23 @@ impl CaptionsPage {
                 ] {
                     switch_row(ui, theme, page, writes, link, SwitchRow { id, label, description: None, on: config.read(key), name, blocked: None });
                 }
-            });
-        });
-
-        page.section(ui, sections::VR_LAUNCHER, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_LAUNCHER).to_string(), |ui| {
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    link,
-                    SwitchRow {
-                        id: "vr.launcher",
-                        label: text::launcher::LABEL,
-                        description: Some(text::launcher::DESC),
-                        on: config.read(keys::VR_LAUNCHER),
-                        name: "vr_launcher",
-                        blocked: None,
-                    },
-                );
+                page.section(ui, sections::VR_LAUNCHER, |ui, page| {
+                    switch_row(
+                        ui,
+                        theme,
+                        page,
+                        writes,
+                        link,
+                        SwitchRow {
+                            id: "vr.launcher",
+                            label: text::launcher::LABEL,
+                            description: Some(text::launcher::DESC),
+                            on: config.read(keys::VR_LAUNCHER),
+                            name: "vr_launcher",
+                            blocked: None,
+                        },
+                    );
+                });
             });
         });
 

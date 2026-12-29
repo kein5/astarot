@@ -39,6 +39,7 @@ struct Host {
     config: Arc<Config>,
     theme: SegalTheme,
     found: Found,
+    original_captions: bool,
     outcomes: Vec<Outcome>,
 }
 
@@ -49,7 +50,8 @@ impl App for Host {
             self.first_run.return_button(ui);
             ui.button("behind the setup");
         });
-        let progress = self.monitor.evaluate(&self.config, &self.found);
+        let mut progress = self.monitor.evaluate(&self.config, &self.found);
+        progress.original_captions = self.original_captions;
         let outcome = self.first_run.show(ui, &theme, &self.config, None, &self.found, &progress);
         if outcome != Outcome::default() {
             self.outcomes.push(outcome);
@@ -91,7 +93,7 @@ impl Stage {
             })),
             Some("not_found"),
         );
-        let app = Host { first_run, monitor, config, theme, found, outcomes: Vec::new() };
+        let app = Host { first_run, monitor, config, theme, found, original_captions: false, outcomes: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, height, 1.0).expect("offscreen");
@@ -576,6 +578,7 @@ fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
                 config,
                 theme,
                 found: Found { desktop_captions: Some(false), ..Found::default() },
+                original_captions: false,
                 outcomes: Vec::new(),
             };
             let mut ctx = Context::new(theme.to_cpui_theme());
@@ -609,7 +612,7 @@ fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
             }
             // Clicking the wrapped label text of a checkbox toggles it too.
             let voice = astarot_ui::settings_frame::Purpose::from_id("voice_changer").expect("purpose");
-            let words = format!("{} — {}", voice.label(), voice.description());
+            let words = voice.label().to_string();
             let label_bounds = nodes
                 .iter()
                 .find(|(_, n)| n.role() == Role::Label && n.value() == Some(words.as_str()))
@@ -670,6 +673,7 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
             config,
             theme,
             found: Found { virtual_mic: Some(false), desktop_captions: Some(false), ..Found::default() },
+            original_captions: false,
             outcomes: Vec::new(),
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
@@ -722,6 +726,36 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
             "{language}: Models heading {heading:?} scrolled outside dialog {dialog:?}"
         );
     }
+}
+
+#[test]
+fn captions_only_waiting_screen_focuses_the_first_heading() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    stage.app.original_captions = true;
+    stage.app.monitor.set_for_test(ReadinessSource::Waiting, None);
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert_eq!(stage.focused(), Some((Role::Heading, format!("1. {}", steps::STEP_MODELS))));
+}
+
+#[test]
+fn a_download_keeps_the_setup_steps_available() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".to_owned()]).unwrap();
+    stage.app.monitor.set_for_test(ReadinessSource::Loaded(serde_json::json!({
+        "translation": {"ready": false, "reason": "translation_downloading"},
+        "transcription_send": {"ready": true},
+        "transcription_receive": {"ready": true},
+    })), None);
+    stage.app.first_run.open_checklist();
+    stage.frames(4);
+    assert_eq!(stage.app.monitor.evaluate(&stage.app.config, &stage.app.found).readiness_status, StepStatus::Waiting);
+    assert!(!stage.says(&steps::READINESS_WAITING.to_string()));
+    stage.expand(steps::STEP_DEVICE);
+    stage.expand(steps::STEP_CAPTIONS);
+    stage.click(Role::Button, &steps::OPEN_CONTROL_PANEL.to_string());
+    assert!(stage.app.outcomes.last().is_some_and(|o| o.open_control_panel));
 }
 
 #[test]

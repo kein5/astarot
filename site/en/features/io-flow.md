@@ -57,6 +57,12 @@ A card that is not working shows a reason. Press it to open the place where you 
 
 You make, change and save workflows in the graph only. If you open another workflow or the settings, or quit, before you save, ASTAROT asks first. **Keep editing** takes you back with your edits as they were. Edits you discard cannot be brought back.
 
+### Trigger an action with a hotkey or audio level
+
+Apply the workflow to register its hotkeys. For example, connect a Hotkey trigger to a phrase and set the shortcut to `Ctrl+F9`. Choose a different shortcut if a saved action already uses it. ASTAROT pauses the shortcuts while you record a new one.
+
+Connect a microphone or speaker to an Audio level trigger and set the threshold in dBFS. The trigger listens only during speech recognition. While the level stays at or above the threshold, it can fire again after each cooldown. It cannot start a screen capture.
+
 ## Use a workflow from the control panel
 
 The control panel follows the workflow that is on. Its name is at the top, with its switch. Under it is a row of icons: the inputs that its cards use, then translation, then the outputs. The default workflow has all of them.

@@ -310,6 +310,10 @@ struct Steps<'a> {
     own: Vec<Vec<f32>>,
     /// Per layer, key then value of the attention to the source: `1 × heads × length × head`.
     cross: Vec<Vec<f32>>,
+    // Every beam attends to the same source, regardless of its parent.
+    // Keep the expanded tensors for the duration of this translation.
+    expanded: Vec<Tensor<f32>>,
+    expanded_beams: usize,
     past: usize,
     /// The outputs a cached step fetches, made at the first cached step.
     cached_step: Option<RunOptions<HasSelectedOutputs>>,
@@ -330,7 +334,7 @@ fn cached_step_options(layers: usize) -> Result<RunOptions<HasSelectedOutputs>> 
     Ok(RunOptions::new().map_err(failed)?.with_outputs(selector))
 }
 
-type Inputs = Vec<(Cow<'static, str>, SessionInputValue<'static>)>;
+type Inputs<'a> = Vec<(Cow<'static, str>, SessionInputValue<'a>)>;
 
 impl<'a> Steps<'a> {
     /// The steps of one translation, before the first: no cache yet. Set `vocabulary` with
@@ -346,6 +350,8 @@ impl<'a> Steps<'a> {
             vocabulary: 0,
             own: Vec::new(),
             cross: Vec::new(),
+            expanded: Vec::new(),
+            expanded_beams: 0,
             past: 0,
             cached_step: None,
         }
@@ -370,7 +376,13 @@ impl Steps<'_> {
         let first = self.own.is_empty();
         let (heads, head, length, hidden_size) =
             (self.heads, self.head_size, self.length, self.hidden.len() / self.length);
-        let mut inputs: Inputs = vec![
+        if !first && self.expanded_beams != beams {
+            self.expanded = self.cross.iter()
+                .map(|data| Tensor::from_array(([beams, heads, length, head], data.repeat(beams))).map_err(failed))
+                .collect::<Result<_>>()?;
+            self.expanded_beams = beams;
+        }
+        let mut inputs: Inputs<'_> = vec![
             (
                 "input_ids".into(),
                 Tensor::from_array(([beams, 1], tokens.iter().map(|t| *t as i64).collect::<Vec<_>>()))
@@ -403,7 +415,7 @@ impl Steps<'_> {
                 let cross = if first {
                     Self::tensor(vec![beams, heads, 0, head], Vec::new())?
                 } else {
-                    Self::tensor(vec![beams, heads, length, head], self.cross[layer * 2 + index].repeat(beams))?
+                    (&self.expanded[layer * 2 + index]).into()
                 };
                 inputs.push((format!("past_key_values.{layer}.decoder.{kind}").into(), own));
                 inputs.push((format!("past_key_values.{layer}.encoder.{kind}").into(), cross));
