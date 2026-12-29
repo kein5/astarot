@@ -1694,7 +1694,7 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     // The model the language needs, with its license and size; not the models of other features.
     assert!(stage.says("PP-OCRv6 small"));
     assert!(!stage.says("NLLB-200"));
-    assert!(!stage.says("Chatbox detector"), "the detector is under More settings");
+    assert!(stage.says("Chatbox detector"), "the detector is beside the required model");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download (PP-OCRv6 small)").count(), 1);
 
     // The review only opens: nothing is downloaded before its consent.
@@ -1712,11 +1712,14 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(stage.says("Not downloaded. Chat reading works without it"));
     assert!(stage.says("Chatbox detector") && stage.says("MIT"), "its model, with its license and size");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download (")).count(), 2);
-    // Both reading areas, since the headset can be read: whole, so neither can be put back.
+    // Editing one source leaves the other hidden and unchanged.
     assert!(stage.says("On Windows, chat reading switches automatically"));
     assert_eq!(stage.node(Role::Slider, "Desktop window reading area: Left (%)").value(), Some("0%"));
-    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
     assert!(stage.node(Role::Button, "Use the whole window").is_disabled());
+    assert!(stage.find(Role::Slider, "SteamVR headset reading area: Width (%)").is_none());
+    stage.click(Role::RadioButton, "SteamVR");
+    assert!(stage.find(Role::Slider, "Desktop window reading area: Left (%)").is_none());
+    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
     assert!(stage.node(Role::Button, "Use the whole headset view").is_disabled());
     assert_eq!(stage.node(Role::Switch, "Only read chatbox-style text").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::TextInput, "Window name").value(), Some("VRChat"));
@@ -1748,7 +1751,8 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
 
     // A key is typed into a field that hides it; with none saved, the page says so and the
     // service's model waits for one.
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Paste a key and press Enter to save or replace it."));
+    assert!(stage.says("Not saved"));
     assert!(stage.node(Role::PasswordInput, "DeepL API key").is_disabled());
     assert!(stage.find(Role::Button, "DeepL API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "DeepL API key: Open the API key management page").is_some());
@@ -1757,7 +1761,7 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     // A key that is saved is said to be, and is not shown: the field stays empty.
     stage.app.config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret-that-is-never-shown")).unwrap();
     stage.frames(2);
-    assert!(stage.says("A key is saved. To change it, paste the new key and press Enter."));
+    assert!(stage.says("Saved"));
     assert!(stage.find(Role::Button, "Gemini API key: Delete the key").is_some());
     assert!(!stage.says("gemini-secret"), "the saved key is never on the screen");
     // Also not in its field, where it would be hidden from sight but still read back.

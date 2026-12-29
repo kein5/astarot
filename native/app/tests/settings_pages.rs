@@ -2501,6 +2501,32 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.click(Role::Button, "Use the whole window");
     stage.frames_until("the core saves the whole window", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
 
+    // The preview and sliders describe the same crop. Dragging previews both axes locally,
+    // then sends the window crop on release without changing the headset crop.
+    stage.frames(4);
+    let headset = stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION);
+    let bounds = stage.node(Role::Image, "Desktop window reading area").bounds().unwrap();
+    let (x, y) = (bounds.x0 as f32 + 5., bounds.y0 as f32 + 5.);
+    stage.ctx.input.pointer = Some((x, y));
+    stage.frames(1);
+    stage.ctx.input.pressed = true;
+    stage.ctx.input.down = true;
+    stage.frames(1);
+    stage.ctx.input.pressed = false;
+    stage.ctx.input.pointer = Some((x + (bounds.width() as f32 - 10.) * 0.25, y + (bounds.height() as f32 - 10.) * 0.5));
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Image, "Desktop window reading area").value(), Some("75% × 50%"));
+    assert_eq!(stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64(), Some(0.));
+    stage.ctx.input.down = false;
+    stage.ctx.input.released = true;
+    stage.frames(1);
+    stage.ctx.input.pointer = None;
+    stage.ctx.input.released = false;
+    stage.frames_until("the core saves the dragged corner", |stage| {
+        stage.app.config().read(keys::OCR_CAPTURE_REGION).coordinates() == Some([0.25, 0.5, 0.75, 0.5])
+    });
+    assert_eq!(stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION), headset);
+
     // Another page chosen while a name is typed and not saved: it is saved as the page goes.
     stage.click(Role::TextInput, name);
     clear_field(&mut stage, name);
@@ -2606,7 +2632,7 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     assert!(!stage.says("too-short"), "what was typed is not shown");
     // The field itself is empty: a masked draft would not show either.
     assert_eq!(stage.node(Role::PasswordInput, key).value().unwrap_or_default(), "", "what was typed is not kept");
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Not saved"));
 
     // An address without http:// is not sent, and Escape puts the saved one back.
     let url = "LM Studio URL";

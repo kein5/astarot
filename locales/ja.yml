@@ -321,6 +321,10 @@ common_warning:
 
 main_page:
     backend_disconnected: "エンジンとの接続が切れました"
+    engine_ended: "エンジンが終了しました。再接続するにはASTAROTを再起動してください。"
+    restart_panel: "ASTAROTを再起動"
+    open_startup_logs: "起動ログフォルダーを開く"
+    no_startup_logs: "起動ログフォルダーを開けませんでした。"
     translation: "翻訳"
     transcription_send: "マイク入力"
     # ミュート中のマイク入力の下（#1529）。ミュートはASTAROTの声を止めるだけで、認識は続く。
@@ -1129,6 +1133,10 @@ config_page:
             vr: "SteamVRのヘッドセット映像（左目）：{{status}}"
         detection: "読み取る場所"
         region:
+            desktop_tab: "デスクトップ"
+            vr_tab: "SteamVR"
+            whole: "全体"
+            upper: "中央・上部"
             window_label: "デスクトップウィンドウの読み取り範囲"
             vr_label: "SteamVRのヘッドセット映像の読み取り範囲"
             source_switch: "Windowsではウィンドウとヘッドセット映像を自動で切り替えて読み取ります。範囲は別々に保存します。範囲を変えても読み取り元は切り替わりません。"
@@ -1185,7 +1193,7 @@ config_page:
     hotkeys:
         input_placeholder: "キーを押してください…"
         unassigned_placeholder: "未割り当て"
-        focus_notice: "このページが手前にある間はホットキーが止まります。別のウィンドウやページに移ると使えます。"
+        focus_notice: "このページが手前にある間、ホットキーは一時停止します。"
         disabled_notice: "このページを開いている間、ホットキーは一時停止します。"
         section_label_quick_chat: "入力の小窓"
         section_label_toggles: "ウィンドウと機能の切り替え"
@@ -1198,7 +1206,7 @@ config_page:
         next_language_preset:
             label: "次の言語プリセットと翻訳エンジンに切り替える"
         stop_recognition_translation_tts:
-            label: "マイク入力、聞き取り、翻訳、読み上げを止める"
+            label: "認識・翻訳・読み上げを停止"
         hold_mic_input:
             label: "キーを押している間だけマイクの音声を認識する"
         hold_unavailable: "この環境ではキーを押し続けているか確認できません。"
@@ -1216,7 +1224,7 @@ config_page:
         stop_voice:
             label: "読み上げを停止"
         toggle_voice_mute:
-            label: "「ASTAROTの音声出力をミュート」の切り替え"
+            label: "音声出力のミュート切り替え"
         toggle_voice_switch:
             label: "「{{name}}」オン/オフの切り替え"
         talk_ai_stop:
@@ -2284,6 +2292,8 @@ model_downloads:
     back: "戻る"
     cancel: "ダウンロードを取消"
     cancel_named: "ダウンロードを取消（{{name}}）"
+    retry_review: "再取得の内容を確認"
+    settings_unchanged: "設定は変わっていません。"
     progress: "モデルのダウンロード進捗"
     blocked: "対象のサーバーや音声入力を停止してから適用してください。設定の保存中は保存が終わるまでお待ちください。"
     notice_irodori: "speech.cpp 0.9.0用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
@@ -3287,6 +3297,9 @@ talk_ai:
         list_failed: "出力先を確認できませんでした。おしゃべりAIを開き直してください。"
         checking: "出力先を確認しています…"
         permission_step: "手順1/2　応答の共有を許可してください。その後「同意して始める」を押すと接続します。"
+        review_ai: "接続先 AI"
+        review_devices: "出力先"
+        review_outputs: "公開出力先"
         start_step: "手順2/2　共有を許可しました。「同意して始める」を押すと接続します。"
         unavailable: "システムの出力先を使えません。出力する機器を選んでください。"
         shared: "ほかの人にも聞こえる可能性あり"
@@ -4073,6 +4086,9 @@ cpui:
             lmstudio_url: "LM Studio の URL"
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "キーは保存済みです。変えるときは新しいキーを貼り付けて Enter を押します。"
+            key_help: "キーを貼り付けて Enter を押すと保存または更新します。"
+            saved_short: "保存済み"
+            empty_short: "未保存"
             key_none: "キーは保存されていません。キーを貼り付けて Enter を押します。"
             key_restart: "再起動を待つ変更があります。APIキーはEnterで保存します。"
             translated_only: "翻訳文の読み上げを選ぶと変更できます。"
@@ -4303,6 +4319,21 @@ cpui:
         readiness_failed: "準備状態を取得できませんでした。"
         retry: "再確認"
         back: "戻る"
+        remaining_steps: "{{done}} / {{total}} 完了 · あと{{count}}件で準備完了"
+        steps_done: "{{done}} / {{total}} 完了"
+        step_needed: "要設定"
+        sending_off_short: "メッセージ送信はオフ"
+        mic_absent: "マイクなし"
+        speaker_absent: "スピーカーなし"
+        virtual_mic_absent: "仮想ケーブルなし"
+        step_settings: "設定を開く"
+        step_current: "現在"
+        step_complete: "完了"
+        step_expand: "詳細を表示"
+        step_collapse: "詳細を閉じる"
+        step_change: "変更"
+        caption_off_short: "字幕はオフです"
+        multi_captions: "VRの複数行字幕"
         step_models: "モデル取得"
         step_device: "デバイス選択"
         step_vrchat: "VRChat連携"
@@ -4927,10 +4958,17 @@ node_graph:
     status_selected: "選択中"
     status_not_selected: "未選択"
     guard_chatbox_notice: "送信前確認と語句フィルターは中核で常に有効です。ノードの編集や削除では迂回できません。"
+    confirm_fixed: "送信前確認は常に有効"
+    filter_fixed: "語句フィルターは常に有効"
     guard_output_virtual_mic_notice: "仮想マイクへ送る音声はVRChat内の他の人に聞こえます。ワークフローを適用してもコントロールパネルで開始するまで出力は停止したままです。"
     guard_privacy_notice: "OCRの画像はPC内だけで処理し外部へ送信しません。未導入モデルやクラウドへの自動切り替えも行いません。"
     guard_screen_region_notice: "ホットキーや撮影ボタンなど明示操作のときだけ指定範囲を1回撮影します。定期実行による常時監視は禁止され、画像と読み取り結果は受信側にのみ留まります。"
     unresolved_notice: "このワークフローには未対応のノード（{{kinds}}）が含まれるため読み取り専用です。元のファイルは変更していません。"
+    switch_default: "既定のワークフローへ切り替え"
+    check_plugins: "プラグイン設定を確認"
+    restorable: "復帰対象 {{count}}件"
+    missing_kinds: "未対応のノードがあるため読み取り専用です。元のファイルは変更していません。"
+    held_count: "安全保留 {{count}}件"
     node_aria: "{{number}} {{name}}・{{destination}}・{{state}}・{{selected}}"
     log:
         title: "ログ"
@@ -5816,7 +5854,7 @@ node_graph:
 
 # コマンドラインのワークフロー編集・ライブ操作（astarot-cli、ADR-029）。
 cli:
-    help: "astarot-cli [--config-dir DIR] [--mode file|live] [--lang en|ja] [--json] [--dry-run] [--expected-rev N]\n  plan list | show PLAN | validate PLAN_OR_FILE\n  plan save PLAN (--name NAME | --preset FILE.json)\n  plan apply --preset FILE.json [--name NAME]\n  plan apply PLAN [--expected-rev N]（ライブモード専用）\n  plan rm ID --expected-rev REV --confirm-name NAME [--dry-run]（ライブモード専用）\n  plan undo-delete [--token] TOKEN（ライブモード専用）\n  plan reorder ID ... --expected-order ID,...（ライブモード専用）\n  graph json PLAN [--with-ports]\n  graph validate PLAN_OR_STDIN\n  graph add PLAN KIND [--xy X,Y] [--name NAME]\n  graph dup PLAN NODE_ID [--offset DX,DY]\n  graph rm PLAN NODE_ID [--splice]\n  graph connect PLAN FROM:PORT TO:PORT\n  graph disconnect PLAN FROM:PORT TO:PORT\n  graph node enable|disable PLAN NODE_ID\n  graph node set PLAN NODE_ID KEY=VALUE ...\n  graph node clear PLAN NODE_ID\n  graph node rename PLAN NODE_ID NAME\n  graph node mv PLAN NODE_ID X Y\n  graph set PLAN KEY=VALUE ...\n  graph batch PLAN -\n  live status（ライブモード専用）\n  live mcp（ライブモード専用、--jsonは付けないでください）\n  live watch（ライブモード専用）\n  live start translation|listening|ocr|mic|tts|rvc（ライブモード専用）\n  live voice mute（ライブモード専用）\n  live voice unmute --expected-observation TOKEN（ライブモード専用）\n  plugin validate PATH\n  plugin pack FOLDER OUTPUT.astarot-plugin\nPLANにはdefault、ID、または一意の名前を指定します。重複する場合はid:2、name:2、id:0、name:defaultで区別します。\nファイルを明示して検証するときはfile:PATHを使います。標準入力のSchema 3グラフJSONやバッチ操作配列には-を指定します。\n保存したプランを適用する前に、選択中タブの翻訳エンジンをアプリ側と揃えてください。ライブモードからファイルモードへは自動で切り替わりません。\n終了コード: 0 成功、2 引数不正、3 対象なし・検証失敗・ポリシー拒否、4 競合・未保存編集、5 ライブ無効・権限不足・稼働中、6 タイムアウト・I/Oエラー。"
+    help: "astarot-cli [--config-dir DIR] [--mode file|live] [--lang en|ja] [--json] [--dry-run] [--expected-rev N]\n  plan list | show PLAN | validate PLAN_OR_FILE\n  plan save PLAN (--name NAME | --preset FILE.json)\n  plan apply --preset FILE.json [--name NAME]\n  plan apply PLAN [--expected-rev N]（ライブモード専用）\n  plan rm ID --expected-rev REV --confirm-name NAME [--dry-run]（ライブモード専用）\n  plan undo-delete [--token] TOKEN（ライブモード専用）\n  plan reorder ID ... --expected-order ID,...（ライブモード専用）\n  graph json PLAN [--with-ports]\n  graph validate PLAN_OR_STDIN\n  graph add PLAN KIND [--xy X,Y] [--name NAME]\n  graph dup PLAN NODE_ID [--offset DX,DY]\n  graph rm PLAN NODE_ID [--splice]\n  graph connect PLAN FROM:PORT TO:PORT\n  graph disconnect PLAN FROM:PORT TO:PORT\n  graph node enable|disable PLAN NODE_ID\n  graph node set PLAN NODE_ID KEY=VALUE ...\n  graph node clear PLAN NODE_ID\n  graph node rename PLAN NODE_ID NAME\n  graph node mv PLAN NODE_ID X Y\n  graph set PLAN KEY=VALUE ...\n  graph batch PLAN -\n  live status（ライブモード専用）\n  live mcp（ライブモード専用、--jsonは付けないでください）\n  live watch（ライブモード専用）\n  live start translation|listening|ocr|mic|tts|rvc（ライブモード専用）\n  live voice mute（ライブモード専用）\n  live voice unmute --expected-observation TOKEN（ライブモード専用）\n  plugin init DIRECTORY\n  plugin doctor\n  plugin validate PATH\n  plugin pack FOLDER OUTPUT.astarot-plugin\nPLANにはdefault、ID、または一意の名前を指定します。重複する場合はid:2、name:2、id:0、name:defaultで区別します。\nファイルを明示して検証するときはfile:PATHを使います。標準入力のSchema 3グラフJSONやバッチ操作配列には-を指定します。\n保存したプランを適用する前に、選択中タブの翻訳エンジンをアプリ側と揃えてください。ライブモードからファイルモードへは自動で切り替わりません。\n終了コード: 0 成功、2 引数不正、3 対象なし・検証失敗・ポリシー拒否、4 競合・未保存編集、5 ライブ無効・権限不足・稼働中、6 タイムアウト・I/Oエラー。"
     errors:
         usage: "引数が正しくありません。astarot-cli --helpを確認してください。"
         not_found: "指定されたプランが見つかりません。"

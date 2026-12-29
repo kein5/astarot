@@ -98,6 +98,8 @@ pub enum PanelAction {
     /// The keyboard left the message box.
     MessageLeft,
     OpenSettings,
+    Restart,
+    OpenStartupLogs,
     /// Close the panel only: the app goes on.
     Close,
     /// Arm inline Quit confirmation.
@@ -183,6 +185,7 @@ pub struct ControlPanel {
     message_focused: bool,
     /// Whether it says why messages do not go to VRChat.
     chat_told: bool,
+    pub(crate) logs_failed: bool,
     kept: workflows::Kept,
 }
 
@@ -199,6 +202,7 @@ impl ControlPanel {
             stops: TabStops::new().closed(),
             message_focused: false,
             chat_told: false,
+            logs_failed: false,
             kept: workflows::Kept::default(),
         }
     }
@@ -236,6 +240,30 @@ impl ControlPanel {
                 }
             });
             top_bars_height = top.rect().y + top.rect().h;
+            if cx.ended {
+                ui.column().fill().center().children(|ui| {
+                    ui.column().w_fill().max_w(410.).gap(theme.spacing.medium).p(theme.spacing.large)
+                        .rounded(theme.radii.control).bg(theme.palette.surface).border(1., theme.palette.border).items_center().children(|ui| {
+                            status_readout(ui, theme, ReadoutTone::Failed, &main_page::BACKEND_DISCONNECTED.to_string());
+                            ui.text(tr!(main_page::ENGINE_ENDED)).w_fill().text_size(theme.typography.description);
+                            let restart = ui.button(tr!(main_page::RESTART_PANEL)).primary().response();
+                            self.stops.add(&restart);
+                            if restart.clicked() {
+                                actions.push(PanelAction::Restart);
+                            }
+                            let logs = ui.button(tr!(main_page::OPEN_STARTUP_LOGS)).outline().response();
+                            self.stops.add(&logs);
+                            if logs.clicked() {
+                                actions.push(PanelAction::OpenStartupLogs);
+                            }
+                            if self.logs_failed {
+                                status_readout(ui, theme, ReadoutTone::Warning, &main_page::NO_STARTUP_LOGS.to_string());
+                            }
+                        });
+                });
+                self.footer(ui, cx, margin, &mut actions);
+                return;
+            }
             self.startup(ui, cx);
             // The saved phrases scroll with the switches, so that the message box and the foot
             // stay in reach however many there are.
@@ -277,12 +305,7 @@ impl ControlPanel {
         ui.flow().w_fill().gap(theme.spacing.small).items_center().justify_between().children(|ui| {
             // i18n-exempt: the app's name
             ui.heading(PANEL_NAME).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-            let state = if cx.ended {
-                // Not "starting": a core that ended does not come back in this run.
-                Some(main_page::BACKEND_DISCONNECTED)
-            } else {
-                (!cx.ready).then_some(companion::STATE_STARTING)
-            };
+            let state = (!cx.ready && !cx.ended).then_some(companion::STATE_STARTING);
             if let Some(state) = state {
                 ui.text(state.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             }
