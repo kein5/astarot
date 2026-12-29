@@ -24,7 +24,12 @@
 
 mod command;
 
-pub use command::CoreCommand;
+pub use command::{
+    CoreCommand, CoreSwitch, LocalServer, MessageFormatKind, ObsColorField, ObsNumericField,
+    OverlayLogKind, ProviderConnectionTarget, ProviderModelTarget, ProviderUrlTarget,
+    RemoteSecretTarget, SecretKeyInput, TalkAiKeySlot, TranscriptionCountField,
+    WhisperThresholdField,
+};
 
 use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};
 use serde_json::{Value, json};
@@ -178,6 +183,65 @@ impl CredentialProvider {
             Self::Deepgram => "deepgram",
             Self::LmStudio => "lmstudio",
             Self::Ollama => "ollama",
+        }
+    }
+
+    /// Resolves an auth-key endpoint suffix (such as `"deepl_auth_key"`) to its provider.
+    pub fn from_auth_key_endpoint(name: &str) -> Option<Self> {
+        let prefix = name.strip_suffix("_auth_key")?;
+        Self::ALL.into_iter().find(|provider| {
+            !matches!(provider, Self::LmStudio | Self::Ollama) && provider.as_str() == prefix
+        })
+    }
+
+    /// The canonical `/set/data/<provider>_auth_key` endpoint.
+    pub const fn set_auth_key_endpoint(self) -> &'static str {
+        match self {
+            Self::DeepL => "/set/data/deepl_auth_key",
+            Self::GoogleCloud => "/set/data/google_cloud_auth_key",
+            Self::Papago => "/set/data/papago_auth_key",
+            Self::Plamo => "/set/data/plamo_auth_key",
+            Self::Gemini => "/set/data/gemini_auth_key",
+            Self::OpenAi => "/set/data/openai_auth_key",
+            Self::Groq => "/set/data/groq_auth_key",
+            Self::OpenRouter => "/set/data/openrouter_auth_key",
+            Self::OpenAiCompatible => "/set/data/openai_compatible_auth_key",
+            Self::GroqWhisper => "/set/data/groq_whisper_auth_key",
+            Self::OpenAiWhisper => "/set/data/openai_whisper_auth_key",
+            Self::CustomWhisper => "/set/data/custom_whisper_auth_key",
+            Self::Deepgram => "/set/data/deepgram_auth_key",
+            Self::LmStudio => "/set/data/lmstudio_auth_key",
+            Self::Ollama => "/set/data/ollama_auth_key",
+        }
+    }
+
+    /// The canonical `/set/data/<provider>_auth_key_and_url` endpoint for URL-paired providers.
+    pub const fn set_auth_key_and_url_endpoint(self) -> &'static str {
+        match self {
+            Self::OpenAiCompatible => "/set/data/openai_compatible_auth_key_and_url",
+            Self::CustomWhisper => "/set/data/custom_whisper_auth_key_and_url",
+            _ => self.set_auth_key_endpoint(),
+        }
+    }
+
+    /// The canonical `/delete/data/<provider>_auth_key` endpoint.
+    pub const fn delete_auth_key_endpoint(self) -> &'static str {
+        match self {
+            Self::DeepL => "/delete/data/deepl_auth_key",
+            Self::GoogleCloud => "/delete/data/google_cloud_auth_key",
+            Self::Papago => "/delete/data/papago_auth_key",
+            Self::Plamo => "/delete/data/plamo_auth_key",
+            Self::Gemini => "/delete/data/gemini_auth_key",
+            Self::OpenAi => "/delete/data/openai_auth_key",
+            Self::Groq => "/delete/data/groq_auth_key",
+            Self::OpenRouter => "/delete/data/openrouter_auth_key",
+            Self::OpenAiCompatible => "/delete/data/openai_compatible_auth_key",
+            Self::GroqWhisper => "/delete/data/groq_whisper_auth_key",
+            Self::OpenAiWhisper => "/delete/data/openai_whisper_auth_key",
+            Self::CustomWhisper => "/delete/data/custom_whisper_auth_key",
+            Self::Deepgram => "/delete/data/deepgram_auth_key",
+            Self::LmStudio => "/delete/data/lmstudio_auth_key",
+            Self::Ollama => "/delete/data/ollama_auth_key",
         }
     }
 }

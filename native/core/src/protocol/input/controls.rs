@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv6Addr};
 
 /// A TCP/UDP port number (`1..=65535`) supplied as a JSON integer (`is_valid_port`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PortNumber(pub u16);
+pub struct PortNumber(pub u16);
 
 impl FromRequest for Option<PortNumber> {
     fn from_request(data: &Value) -> Self {
@@ -35,7 +35,7 @@ fn valid_ip(text: &str) -> bool {
 /// handler refuses with `VALIDATION_CANNOT_SET_IP`), or any other invalid value
 /// (`VALIDATION_INVALID_IP`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum OscIpAddressInput {
+pub enum OscIpAddressInput {
     Valid(String),
     Numeric,
     Invalid,
@@ -56,7 +56,7 @@ impl FromRequest for OscIpAddressInput {
 
 /// `/set/data/websocket_host`: a validated IPv4 address excluding `0.0.0.0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WebSocketHostInput(pub String);
+pub struct WebSocketHostInput(pub String);
 
 impl FromRequest for Option<WebSocketHostInput> {
     fn from_request(data: &Value) -> Self {
@@ -69,7 +69,7 @@ impl FromRequest for Option<WebSocketHostInput> {
 /// `/set/data/obs_browser_source_{max_messages,display_duration,fadeout_duration,font_size,
 /// font_outline_thickness}`: an integer or decimal text string for `parse_numeric_setting`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ObsNumericInput {
+pub enum ObsNumericInput {
     Int(i64),
     Text(String),
 }
@@ -95,7 +95,7 @@ impl FromRequest for Option<ObsNumericInput> {
 
 /// `/set/data/selected_{mic,speaker}_device`: a device display name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeviceNameInput(pub String);
+pub struct DeviceNameInput(pub String);
 
 impl FromRequest for Option<DeviceNameInput> {
     fn from_request(data: &Value) -> Self {
@@ -105,7 +105,7 @@ impl FromRequest for Option<DeviceNameInput> {
 
 /// `/set/data/selected_{mic,speaker}_device_id`: a non-empty device identifier.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeviceIdInput(pub String);
+pub struct DeviceIdInput(pub String);
 
 impl FromRequest for Option<DeviceIdInput> {
     fn from_request(data: &Value) -> Self {
@@ -118,7 +118,7 @@ impl FromRequest for Option<DeviceIdInput> {
 /// `/set/data/selected_mic_host`: a host name string, an unhashable container (answered with 500),
 /// or any other non-string scalar (rolled back with 400).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum MicHostInput {
+pub enum MicHostInput {
     Name(String),
     Unhashable,
     Invalid,
@@ -137,7 +137,7 @@ impl FromRequest for MicHostInput {
 /// `/run/send_text_overlay`: sample text rendered on active VR subtitle logs, together with the
 /// echoed reply payload.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct OverlaySampleText {
+pub struct OverlaySampleText {
     pub text: String,
     pub echo: Value,
 }
@@ -155,7 +155,7 @@ impl FromRequest for OverlaySampleText {
 
 /// `/set/data/overlay_font_family`: a trimmed valid font family name, or empty for automatic.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OverlayFontFamily(pub String);
+pub struct OverlayFontFamily(pub String);
 
 impl FromRequest for Option<OverlayFontFamily> {
     fn from_request(data: &Value) -> Self {
@@ -169,7 +169,7 @@ impl FromRequest for Option<OverlayFontFamily> {
 
 /// `/set/data/selected_tab_no`: one of [`TABS`] (`"1"`, `"2"`, `"3"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TabNoChoice(pub &'static str);
+pub struct TabNoChoice(pub &'static str);
 
 impl FromRequest for Option<TabNoChoice> {
     fn from_request(data: &Value) -> Self {
@@ -182,7 +182,7 @@ impl FromRequest for Option<TabNoChoice> {
 /// whose floating-point coordinates are rounded to four decimal places while preserving integer vs
 /// decimal JSON numbers.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CaptureRegionInput {
+pub struct CaptureRegionInput {
     pub x: Number,
     pub y: Number,
     pub width: Number,

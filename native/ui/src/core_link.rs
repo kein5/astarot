@@ -7,10 +7,10 @@
 //!   #1352). The link keeps the typed slices of the latest change and its generation, and
 //!   remembers the generation each slice last changed at. A screen keeps a [`Watch`] and asks it
 //!   once a frame which slices changed since it last asked; it reads again only those.
-//! - **The endpoints.** [`CoreLink::request`] sends any endpoint with an id of its own, and the
-//!   answer line that repeats the id comes back as a [`Reply`]: the result of a 200, or what the
-//!   core refused with (the status and its error code). A screen polls for it once a frame
-//!   ([`CoreLink::take_reply`]), usually through a [`RequestSlot`].
+//! - **The commands.** [`CoreLink::request_command`] sends any typed [`CoreCommand`] with an id of
+//!   its own, and the answer line that repeats the id comes back as a [`Reply`]: the result of a
+//!   200, or what the core refused with (the status and its error code). A screen polls for it once
+//!   a frame ([`CoreLink::take_reply`]), usually through a [`RequestSlot`].
 //!
 //! The core also sends lines nobody asked for by id: its notifications, and refusals of what
 //! was sent without one. The link keeps the last of them, numbered, and a screen reads on from
@@ -67,9 +67,10 @@
 //! # A settings page, in a few lines
 //!
 //! ```no_run
+//! use astarot_core::dispatch::CoreCommand;
+//! use astarot_core::protocol::input::Int;
 //! use astarot_core::ui_snapshot::Changed;
-//! use astarot_ui::core_link::{CoreLink, RequestSlot, Watch, endpoint};
-//! use serde_json::json;
+//! use astarot_ui::core_link::{CoreLink, RequestSlot, Watch};
 //!
 //! struct Page {
 //!     watch: Watch,
@@ -84,7 +85,7 @@
 //!     // The user moved the control: send it, and keep showing what they chose.
 //!     if let Some(percent) = chosen {
 //!         page.shown = percent;
-//!         page.scaling.send(link, &endpoint::set_data("ui_scaling"), Some(&json!(percent)));
+//!         page.scaling.send_command(link, CoreCommand::SetUiScaling(Int(Some(percent))));
 //!     }
 //!     // The answer to the latest choice only. A refusal leaves the setting as it was.
 //!     if let Some(reply) = page.scaling.poll(link) {
@@ -116,8 +117,8 @@ use astarot_core::{Backend, Options, Sink};
 use cpui::Waker;
 use serde_json::Value;
 
-/// What the ids of [`CoreLink::request`] start with. `RealtimeController` names its own requests
-/// `cpui-stop-…` and `cpui-overlay-desktop-…`; the link takes neither for one of its own.
+/// What the ids of [`CoreLink::request_command`] start with. `RealtimeController` names its own
+/// requests `cpui-stop-…` and `cpui-overlay-desktop-…`; the link takes neither for one of its own.
 pub const REQUEST_ID_PREFIX: &str = "cpui-req-";
 
 /// The lines of the level meters, sent for every block of sound while a meter runs.
@@ -126,7 +127,7 @@ const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker
 /// The lines of which only the newest matters, and which are not kept in order: the level of a
 /// meter, that the core stopped a volume check by itself, and whether VAD can be used. The last
 /// two are no `/run/…` lines, so they would not be kept at all; the first come too often to
-/// keep. A screen reads the newest of each with [`CoreLink::latest_push`].
+/// keep. A screen reads the newest of each with [`CoreLink::latest_event`].
 const NEWEST_ONLY: [&str; 6] = [
     "/run/check_mic_volume",
     "/run/check_speaker_volume",
@@ -145,6 +146,51 @@ const STATE_LINES: [&str; 3] = [
     "/run/steamvr_auto_launch",
     "/run/software_update_info",
 ];
+
+/// Typed key for unsolicited state / meter lines tracked by [`CoreLink::latest_event`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LatestPush {
+    CheckMicVolume,
+    CheckSpeakerVolume,
+    CheckMicThresholdStopped,
+    CheckSpeakerThresholdStopped,
+    VadAvailable,
+    FeatureReadiness,
+    OscQuery,
+    SteamVrAutoLaunch,
+    SoftwareUpdateInfo,
+}
+
+impl LatestPush {
+    pub const fn endpoint(self) -> &'static str {
+        match self {
+            Self::CheckMicVolume => "/run/check_mic_volume",
+            Self::CheckSpeakerVolume => "/run/check_speaker_volume",
+            Self::CheckMicThresholdStopped => "/set/disable/check_mic_threshold",
+            Self::CheckSpeakerThresholdStopped => "/set/disable/check_speaker_threshold",
+            Self::VadAvailable => "/get/data/vad_available",
+            Self::FeatureReadiness => "/get/data/feature_readiness",
+            Self::OscQuery => "/run/enable_osc_query",
+            Self::SteamVrAutoLaunch => "/run/steamvr_auto_launch",
+            Self::SoftwareUpdateInfo => "/run/software_update_info",
+        }
+    }
+
+    pub fn from_endpoint(endpoint: &str) -> Option<Self> {
+        match endpoint {
+            "/run/check_mic_volume" => Some(Self::CheckMicVolume),
+            "/run/check_speaker_volume" => Some(Self::CheckSpeakerVolume),
+            "/set/disable/check_mic_threshold" => Some(Self::CheckMicThresholdStopped),
+            "/set/disable/check_speaker_threshold" => Some(Self::CheckSpeakerThresholdStopped),
+            "/get/data/vad_available" => Some(Self::VadAvailable),
+            "/get/data/feature_readiness" => Some(Self::FeatureReadiness),
+            "/run/enable_osc_query" => Some(Self::OscQuery),
+            "/run/steamvr_auto_launch" => Some(Self::SteamVrAutoLaunch),
+            "/run/software_update_info" => Some(Self::SoftwareUpdateInfo),
+            _ => None,
+        }
+    }
+}
 
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].
@@ -167,34 +213,7 @@ const SLICES: [Changed; 6] = [
     Changed::SETTINGS,
 ];
 
-/// The names of the endpoints, as `docs/spec/ipc-protocol.md` lists them.
-pub mod endpoint {
-    /// `/get/data/<name>`: reads a setting or a list.
-    pub fn get_data(name: &str) -> String {
-        format!("/get/data/{name}")
-    }
-
-    /// `/set/data/<name>`: writes a setting.
-    pub fn set_data(name: &str) -> String {
-        format!("/set/data/{name}")
-    }
-
-    /// `/set/enable/<name>` or `/set/disable/<name>`: turns a switch on or off.
-    pub fn set_enabled(name: &str, enabled: bool) -> String {
-        if enabled {
-            format!("/set/enable/{name}")
-        } else {
-            format!("/set/disable/{name}")
-        }
-    }
-
-    /// `/run/<name>`: an action.
-    pub fn run(name: &str) -> String {
-        format!("/run/{name}")
-    }
-}
-
-/// The link's name for one request ([`CoreLink::request`]).
+/// The link's name for one request ([`CoreLink::request_command`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RequestId(u64);
 
@@ -332,6 +351,9 @@ pub struct Hooks {
     /// One line, before the link hears the change it carries. Called while the core holds the
     /// order of its lines: the next line waits until this returns.
     pub line: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// One structured [`UiLine`], before the link hears the change it carries. Preferred over
+    /// [`Hooks::line`] for in-process callers so they never re-parse JSON lines.
+    pub ui_line: Option<Arc<dyn Fn(&UiLine) + Send + Sync>>,
     /// The run's end, after its last line and after the link has heard it
     /// ([`CoreLink::exit_code`] is known). The core's stop is not over until this returns, so a
     /// wait for it from here ([`CoreLink::shutdown`]) only runs out.
@@ -854,16 +876,19 @@ impl CoreLink {
     /// own start-up leaves them.
     pub fn start(mut options: Options, hooks: Hooks) -> Arc<Self> {
         let shared = Arc::new(Shared::new(options.first_generation));
+        let Hooks { line, ui_line, exit } = hooks;
         let observed = Arc::clone(&shared);
         let earlier = options.ui_observer.take();
         options.ui_observer = Some(Arc::new(move |change: &UiChange| {
             if let Some(earlier) = &earlier {
                 earlier(change);
             }
+            if let (Some(ui_line), Some(line)) = (&ui_line, &change.line) {
+                ui_line(line);
+            }
             observed.observe(change);
         }));
         let ended = Arc::clone(&shared);
-        let Hooks { line, exit } = hooks;
         let sink = Sink {
             line: Arc::new(move |raw| {
                 if let Some(line) = &line {
@@ -902,13 +927,14 @@ impl CoreLink {
     ///
     /// - for a change or an answer, the core's thread that sent the line, while the core still
     ///   holds the order of its lines (for an endpoint the core answers at once, that is the
-    ///   thread inside [`CoreLink::request`] or [`CoreLink::send`]);
+    ///   thread inside [`CoreLink::request_command`] or [`CoreLink::send_command`]);
     /// - for the end, the thread that ends the run, before the core's stop is over;
     /// - for a request sent after the end, the thread that sent it.
     ///
     /// So it only asks for the next frame, as the waker of a `cpui` window does, and returns. It
-    /// must not call [`CoreLink::snapshot`], send a request ([`CoreLink::request`],
-    /// [`CoreLink::send`], [`CoreLink::send_with_id`], [`RequestSlot::send`]) or wait for the end
+    /// must not call [`CoreLink::snapshot`], send a request ([`CoreLink::request_command`],
+    /// [`CoreLink::send_command`], [`CoreLink::send_command_with_id`], [`RequestSlot::send_command`])
+    /// or wait for the end
     /// ([`CoreLink::shutdown`]): the first two may need the order of the lines, which its thread may
     /// be holding, and would then never return; the last waits for the thread it runs on. Reading what the
     /// link keeps ([`CoreLink::generation`], [`CoreLink::with_slices`], [`CoreLink::take_reply`])
@@ -967,32 +993,6 @@ impl CoreLink {
         self.backend.ui_snapshot(settings)
     }
 
-    /// Sends a request whose answer the caller does not wait for here: it reaches [`Hooks::line`]
-    /// like every line.
-    pub fn send(&self, endpoint: &str, data: Option<&Value>) {
-        self.backend.send_request(endpoint, data);
-    }
-
-    /// [`CoreLink::send`], with the caller's own name for the request, which the answer repeats.
-    /// A name that starts with [`REQUEST_ID_PREFIX`] is the link's to give.
-    pub fn send_with_id(&self, endpoint: &str, data: Option<&Value>, request_id: &str) {
-        self.backend.send_request_with_id(endpoint, data, request_id);
-    }
-
-    /// Sends a request and keeps its answer for [`CoreLink::take_reply`]. Take the answer or
-    /// [`forget`](CoreLink::forget) the request: an answer nobody takes is kept as long as the
-    /// link.
-    pub fn request(&self, endpoint: &str, data: Option<&Value>) -> RequestId {
-        let (id, send) = self.shared.begin(endpoint);
-        if send {
-            // With no lock held: an endpoint that answers at once does so inside this call.
-            self.backend.send_request_with_id(endpoint, data, &id.wire());
-        } else {
-            self.shared.wake();
-        }
-        id
-    }
-
     /// Sends a typed [`CoreCommand`] whose answer the caller does not wait for here.
     pub fn send_command(&self, command: CoreCommand) {
         self.backend.send_command(command);
@@ -1036,14 +1036,10 @@ impl CoreLink {
         self.shared.lock().pushes.iter().filter(|push| push.seq > seq).cloned().collect()
     }
 
-    /// The newest line the core sent of a state it says by itself (`/run/enable_osc_query`), or
-    /// none while it has not said it in this run. Unlike [`Self::pushes_since`] it does not
-    /// depend on how many other lines came since: a screen that was not shown meanwhile still
-    /// reads what holds now. None for an endpoint that is not such a state. The level of a
-    /// volume check, that the core stopped one, and whether VAD can be used are read this way
-    /// too; their lines are numbered among themselves, apart from the lines kept in order.
-    pub fn latest_push(&self, endpoint: &str) -> Option<Push> {
-        self.shared.lock().latest.get(endpoint).cloned()
+    /// The newest unsolicited line for the typed [`LatestPush`] channel, or `None` while the core
+    /// has not emitted it in this run.
+    pub fn latest_event(&self, kind: LatestPush) -> Option<Push> {
+        self.shared.lock().latest.get(kind.endpoint()).cloned()
     }
 
     pub(crate) fn proxy_updates(&self) -> (u64, bool) {
@@ -1179,14 +1175,6 @@ pub struct RequestSlot {
 impl RequestSlot {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Sends a request and gives up the one sent before, answered or not, on the link it went to.
-    pub fn send(&mut self, link: &CoreLink, endpoint: &str, data: Option<&Value>) -> RequestId {
-        self.cancel();
-        let id = link.request(endpoint, data);
-        self.latest = Some((Arc::downgrade(&link.shared), id));
-        id
     }
 
     /// Sends a typed [`CoreCommand`] and gives up the request sent before, answered or not, on
@@ -1535,18 +1523,21 @@ mod tests {
     }
 
     #[test]
-    fn the_endpoints_are_named_as_the_protocol_names_them() {
-        assert_eq!(endpoint::get_data("ui_language"), "/get/data/ui_language");
-        assert_eq!(endpoint::set_data("ui_language"), "/set/data/ui_language");
-        assert_eq!(
-            endpoint::set_enabled("translation", true),
-            "/set/enable/translation"
-        );
-        assert_eq!(
-            endpoint::set_enabled("translation", false),
-            "/set/disable/translation"
-        );
-        assert_eq!(endpoint::run("stop_voice"), "/run/stop_voice");
+    fn latest_push_channels_round_trip_with_canonical_endpoints() {
+        for kind in [
+            LatestPush::CheckMicVolume,
+            LatestPush::CheckSpeakerVolume,
+            LatestPush::CheckMicThresholdStopped,
+            LatestPush::CheckSpeakerThresholdStopped,
+            LatestPush::VadAvailable,
+            LatestPush::FeatureReadiness,
+            LatestPush::OscQuery,
+            LatestPush::SteamVrAutoLaunch,
+            LatestPush::SoftwareUpdateInfo,
+        ] {
+            assert_eq!(LatestPush::from_endpoint(kind.endpoint()), Some(kind));
+        }
+        assert_eq!(LatestPush::from_endpoint("/get/data/unknown"), None);
     }
 
     #[test]

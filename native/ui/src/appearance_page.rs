@@ -30,7 +30,11 @@ use segal_cpui::{
 };
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{
+    FromRequest, OverlayFontFamily, SendMessageButtonTypeInput, ThemeInput, UiLanguageInput,
+};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::drawn_button::drawn_button;
 use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
@@ -180,7 +184,7 @@ impl AppearancePage {
         if captions && (!self.asked || self.read_again) && !self.missing_read.is_pending() {
             self.asked = true;
             self.read_again = false;
-            self.missing_read.send(link, &endpoint::get_data("overlay_font_missing_languages"), None);
+            self.missing_read.send_command(link, CoreCommand::GetOverlayFontMissingLanguages);
         }
     }
 
@@ -212,7 +216,11 @@ impl AppearancePage {
         };
         let theme = theme_with_color(&config.read(keys::THEME), part, &color);
         if let Some(link) = link
-            && self.writes.send(link, id, &endpoint::set_data("theme"), Some(&theme))
+            && self.writes.send_command(
+                link,
+                id,
+                CoreCommand::SetTheme(Option::<ThemeInput>::from_request(&theme)),
+            )
         {
             self.texts.sent(id);
         }
@@ -244,7 +252,11 @@ impl AppearancePage {
                     },
                 );
                 if let (Some(language), Some(link)) = (chosen, link) {
-                    self.writes.send(link, rows::LANGUAGE, &endpoint::set_data("ui_language"), Some(&json!(language)));
+                    self.writes.send_command(
+                        link,
+                        rows::LANGUAGE,
+                        CoreCommand::SetUiLanguage(Option::<UiLanguageInput>::from_request(&json!(language))),
+                    );
                 }
 
                 // The theme: a visual preview grid of every preset plus the user's own two colors.
@@ -334,7 +346,12 @@ impl AppearancePage {
                 });
 
                 if let (Some(preset), Some(link)) = (chosen, link) {
-                    self.writes.send(link, rows::THEME, &endpoint::set_data("theme"), Some(&theme_with_preset(&saved, &preset)));
+                    let next_theme = theme_with_preset(&saved, &preset);
+                    self.writes.send_command(
+                        link,
+                        rows::THEME,
+                        CoreCommand::SetTheme(Option::<ThemeInput>::from_request(&next_theme)),
+                    );
                     ui.request_repaint();
                 }
                 if active_preset != CUSTOM_PRESET {
@@ -395,7 +412,13 @@ impl AppearancePage {
                         },
                     );
                     if let (Some(kind), Some(link)) = (chosen, link) {
-                        self.writes.send(link, rows::SEND_BUTTON, &endpoint::set_data("send_message_button_type"), Some(&json!(kind)));
+                        self.writes.send_command(
+                            link,
+                            rows::SEND_BUTTON,
+                            CoreCommand::SetSendMessageButtonType(
+                                Option::<SendMessageButtonTypeInput>::from_request(&json!(kind)),
+                            ),
+                        );
                         ui.request_repaint();
                     }
                 });
@@ -418,7 +441,7 @@ impl AppearancePage {
     pub fn show_caption_font(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, families: &[(String, String)]) {
         let ready = link.is_some_and(CoreLink::is_ready);
         page.section(ui, sections::VR_FONT, |ui, page| {
-            setting_group(ui, theme, &tr!(font_text::LABEL).to_string(), |ui| {
+            crate::setting_rows::page_rows(ui, theme, |ui| {
                 let saved: String = config.read(keys::OVERLAY_FONT_FAMILY);
                 let options = caption_font_options(&saved, families);
                 let refusal = self.writes.refusal(rows::CAPTION_FONT).map(str::to_owned);
@@ -438,7 +461,11 @@ impl AppearancePage {
                     },
                 );
                 if let (Some(family), Some(link)) = (chosen, link) {
-                    self.writes.send(link, rows::CAPTION_FONT, &endpoint::set_data("overlay_font_family"), Some(&json!(family)));
+                    self.writes.send_command(
+                        link,
+                        rows::CAPTION_FONT,
+                        CoreCommand::SetOverlayFontFamily(Option::<OverlayFontFamily>::from_request(&json!(family))),
+                    );
                     ui.request_repaint();
                 }
                 if !self.missing.is_empty() {

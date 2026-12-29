@@ -284,7 +284,7 @@ impl Core {
 
     /// `/set/data/overlay_font_family`: a family on this system, or "" for automatic. The
     /// subtitles drawn after use it.
-    fn set_overlay_font_family(&self, family: Option<crate::protocol::input::controls::OverlayFontFamily>) -> Reply {
+    pub(crate) fn set_overlay_font_family(&self, family: Option<crate::protocol::input::controls::OverlayFontFamily>) -> Reply {
         let current = || self.config().read_json(keys::OVERLAY_FONT_FAMILY);
         let Some(crate::protocol::input::controls::OverlayFontFamily(family)) = family else {
             return error(UiErrorCode::ValidationConfigValueInvalid, current());
@@ -306,7 +306,7 @@ impl Core {
 
     /// `/get/data/overlay_font_missing_languages`: the languages no font on this system can
     /// draw (their text would be left out of the subtitles), for a notice in the settings.
-    fn overlay_font_missing_languages(&self) -> Value {
+    pub(crate) fn overlay_font_missing_languages(&self) -> Value {
         let missing = self.vr().map(|vr| vr.subtitles.renderer.library().missing_languages()).unwrap_or_default();
         json!(missing)
     }
@@ -342,7 +342,7 @@ impl Core {
     }
 
     /// Turns a log or the launcher on.
-    fn enable_in_vr(&self, key: Setting<bool>) -> Reply {
+    pub(crate) fn enable_in_vr(&self, key: Setting<bool>) -> Reply {
         if !self.config().read(key) {
             let _ = self.config().write(key, true);
         }
@@ -357,7 +357,7 @@ impl Core {
         self.vr().map_or(0, |vr| vr.partial_epoch.load(Ordering::Acquire))
     }
 
-    fn disable_log(&self, key: Setting<bool>, surface: Surface) -> Reply {
+    pub(crate) fn disable_log(&self, key: Setting<bool>, surface: Surface) -> Reply {
         if self.config().read(key) {
             let _ = self.config().write(key, false);
             if let Some(vr) = self.vr() {
@@ -374,7 +374,7 @@ impl Core {
         ok(self.config().read_json(key))
     }
 
-    fn disable_launcher(&self) -> Reply {
+    pub(crate) fn disable_launcher(&self) -> Reply {
         if self.config().read(keys::VR_LAUNCHER) {
             let _ = self.config().write(keys::VR_LAUNCHER, false);
             self.sync_overlay_running();
@@ -394,7 +394,7 @@ impl Core {
     /// A subtitle log's settings from the UI. A field the request leaves to the saved value keeps
     /// it, so the saved settings are read and written under the lock the overlay's own position
     /// updates take (`on_overlay_position`).
-    fn set_log_settings(&self, key: Setting<LogWindow>, surface: Surface, settings: Option<LogWindow>) -> Reply {
+    pub(crate) fn set_log_settings(&self, key: Setting<LogWindow>, surface: Surface, settings: Option<LogWindow>) -> Reply {
         let reply = {
             let _guard = self.vr_window_lock.lock().unwrap();
             store_object(self, key, settings)
@@ -406,7 +406,7 @@ impl Core {
     }
 
     /// `sendTextOverlay`: the settings' sample text on the logs that are on.
-    fn send_text_overlay(&self, sample: crate::protocol::input::controls::OverlaySampleText) -> Reply {
+    pub(crate) fn send_text_overlay(&self, sample: crate::protocol::input::controls::OverlaySampleText) -> Reply {
         let Some(vr) = self.vr() else { return ok(sample.echo) };
         let config = self.config();
         if config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {

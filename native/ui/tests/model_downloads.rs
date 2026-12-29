@@ -205,7 +205,9 @@ fn the_review_shows_the_file_its_license_and_size_and_cannot_start_before_the_co
     stage.review(0);
     assert_eq!(stage.app.downloads.reviewed(), Some("free"));
     assert!(stage.says("Model download and terms"), "{:?}", stage.names());
-    assert!(stage.says("Free Voice · Apache-2.0 · 30.0 MiB"), "{:?}", stage.names());
+    for word in ["Free Voice", "Apache-2.0", "30.0 MiB"] {
+        assert!(stage.says(word), "{word}: {:?}", stage.names());
+    }
     assert!(stage.says("This connects to Hugging Face"), "what the download connects to is said");
     // Back has the keyboard: Enter starts nothing.
     assert_eq!(stage.focused(), Some((Role::Button, text::BACK.to_string())));

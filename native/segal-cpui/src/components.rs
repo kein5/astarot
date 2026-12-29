@@ -44,9 +44,9 @@ const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
 /// wide as the next one, and the room goes to the names.
 const CONTROL_COLUMN_WIDTH_AT_100: f32 = 320.0;
 /// The lowest a settings row gets, so that a switch stands in as high a row as a field does.
-const ROW_MIN_HEIGHT_AT_100: f32 = 52.0;
+const ROW_MIN_HEIGHT_AT_100: f32 = 40.0;
 /// The room over and under what a row holds: a field of the usual height fills the least height.
-const ROW_PADDING_AT_100: f32 = 6.0;
+const ROW_PADDING_AT_100: f32 = 5.0;
 const COMPACT_CONTROL_MIN_WIDTH: f32 = 44.0;
 const COMPACT_CONTROL_WIDTH_AT_100: f32 = 48.0;
 const LABEL_WIDTH_RATIO: f32 = 0.48;

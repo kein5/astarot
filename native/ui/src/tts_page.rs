@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, EngineVoice, Platform, TARGET_SLOTS, TabSlots, keys};
 use astarot_core::controller::voice::{CODEC_DECODER_TARGET, IRODORI_FAST_24K_ID, is_irodori_v5_model};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{TtsModelQuery, TtsRole, VoiceOutputDevicesQuery, VoiceSettingsChange};
 use astarot_core::voice_settings::valid_voice_caption;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
@@ -39,7 +41,7 @@ use serde_json::{Map, Value, json};
 
 use astarot_i18n::keys::cpui::settings::translation as feedback;
 use crate::core_link::voice_settings::TtsPatch;
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::engine_voices::{self, TermsButton, VoiceCheck, code_words};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::runtime_setup::RuntimeSetup;
@@ -625,11 +627,14 @@ impl TtsPage {
     }
 
     fn read_devices(&mut self, link: &CoreLink) {
-        self.devices.send(link, &endpoint::get_data("voice_output_devices"), None);
+        self.devices.send_command(
+            link,
+            CoreCommand::GetVoiceOutputDevices(VoiceOutputDevicesQuery { talk_ai: false }),
+        );
     }
 
     fn read_servers(&mut self, link: &CoreLink) {
-        self.servers.send(link, &endpoint::get_data("speech_server_state"), None);
+        self.servers.send_command(link, CoreCommand::GetSpeechServerState);
     }
 
     /// Checks in-app VOICEVOX (worker, runtime and downloaded voice packs). Reads local disk only.
@@ -640,8 +645,15 @@ impl TtsPage {
     /// Queries `/get/data/tts_model_options` for a ready bundled speech.cpp server.
     fn read_model_options(&mut self, link: &CoreLink, role: Role) {
         self.options_sent += 1;
-        let request = json!({ "role": role.profile(), "request_id": format!("cpui-tts-opt-{}", self.options_sent) });
-        self.model_options[role.index()].send(link, &endpoint::get_data("tts_model_options"), Some(&request));
+        let tts_role = match role {
+            Role::Japanese => TtsRole::Japanese,
+            Role::Multilingual => TtsRole::Multilingual,
+        };
+        let query = TtsModelQuery {
+            role: tts_role,
+            request_id: Some(format!("cpui-tts-opt-{}", self.options_sent)),
+        };
+        self.model_options[role.index()].send_command(link, CoreCommand::GetTtsModelOptions(Some(query)));
     }
 
     /// Whether this build offers in-app VOICEVOX (the core lists its runtime only when the worker ships).
@@ -1610,7 +1622,8 @@ impl TtsPage {
                 self.external_destinations[idx].candidate = None;
                 self.external_destinations[idx].sent = Some(typed.clone());
                 self.external_check_result[idx] = None;
-                if self.writes.send(link, url_row, &endpoint::set_data("voice_settings"), Some(&json!({ role.url_field(): typed }))) {
+                let patch = VoiceSettingsChange::from_value(&json!({ role.url_field(): typed }));
+                if self.writes.send_command(link, url_row, CoreCommand::SetVoiceSettings(patch)) {
                     self.texts.sent(url_row);
                 }
             }
@@ -1663,7 +1676,14 @@ impl TtsPage {
             focused
         });
         if clicked && let Some(link) = link {
-            self.external_check[idx].send(link, &endpoint::get_data("tts_model_options"), Some(&json!({ "role": role.profile() })));
+            let tts_role = match role {
+                Role::Japanese => TtsRole::Japanese,
+                Role::Multilingual => TtsRole::Multilingual,
+            };
+            self.external_check[idx].send_command(
+                link,
+                CoreCommand::GetTtsModelOptions(Some(TtsModelQuery { role: tts_role, request_id: None })),
+            );
             ui.request_repaint();
         }
     }

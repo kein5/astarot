@@ -16,6 +16,8 @@
 use std::time::Duration;
 
 use astarot_core::config::Config;
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, RealtimeSettingsChange};
 use astarot_i18n::keys::model_downloads::bundled_asr_proposal as text;
 use astarot_i18n::tr;
 use cpui::Ui;
@@ -23,7 +25,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_reado
 use serde_json::{Value, json};
 
 use crate::way_out::open_page;
-use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreError, CoreLink, RequestSlot};
 use crate::notices;
 use crate::settings_frame::PageId;
 
@@ -147,7 +149,8 @@ impl BundledAsrProposal {
         }
         self.outcome = None;
         self.phase = Some(Phase::Switching);
-        self.slot.send(link, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "server": "bundled" })));
+        let change = Option::<RealtimeSettingsChange>::from_request(&json!({ "server": "bundled" }));
+        self.slot.send_command(link, CoreCommand::SetRealtimeAsrSettings(change));
         true
     }
 
@@ -165,7 +168,7 @@ impl BundledAsrProposal {
     /// Polls any in-flight switch request and reconciles with live config.
     /// Returns `true` while the switch request is still in flight.
     pub fn poll(&mut self, link: &CoreLink, config: Option<&Config>) -> bool {
-        let ep = endpoint::set_data("realtime_asr_settings");
+        let ep = CoreCommand::SetRealtimeAsrSettings(None).endpoint();
         if let Some(reply) = self.slot.poll(link) {
             match reply.outcome {
                 Ok(value) if value.get("server").and_then(Value::as_str) == Some("bundled") => {
@@ -174,7 +177,7 @@ impl BundledAsrProposal {
                     self.outcome = Some(Outcome::Switched);
                 }
                 Ok(_) => {
-                    let (message, _) = notices::resolve_error_text(Some("realtime_settings_invalid"), None, &Value::Null, &ep);
+                    let (message, _) = notices::resolve_error_text(Some("realtime_settings_invalid"), None, &Value::Null, ep);
                     self.phase = Some(Phase::Failed { message });
                     self.pending_open = true;
                     self.outcome = None;
@@ -184,7 +187,7 @@ impl BundledAsrProposal {
                         CoreError::Refused { result, .. } => result,
                         _ => &Value::Null,
                     };
-                    let (message, _) = notices::resolve_error_text(error.error_code(), error.reason(), result, &ep);
+                    let (message, _) = notices::resolve_error_text(error.error_code(), error.reason(), result, ep);
                     self.phase = Some(Phase::Failed { message });
                     self.pending_open = true;
                     self.outcome = None;

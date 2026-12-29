@@ -872,7 +872,7 @@ impl Core {
     /// `setRealtimeASRSettings`: a change of the settings ([`RealtimeSettingsChange`]), made of
     /// the settings as they are under the lock every change of them takes, so a field it leaves
     /// out keeps what another change saved meanwhile (AR-07).
-    fn set_realtime_settings(self: &Arc<Self>, change: Option<RealtimeSettingsChange>) -> Reply {
+    pub(crate) fn set_realtime_settings(self: &Arc<Self>, change: Option<RealtimeSettingsChange>) -> Reply {
         let Some(change) = change else {
             return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
         };
@@ -936,7 +936,7 @@ impl Core {
     }
 
     /// Running applications currently producing audio, for per-app `core.speaker` selection.
-    fn selectable_speaker_app_options(&self) -> Reply {
+    pub(crate) fn selectable_speaker_app_options(&self) -> Reply {
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.audio_apps() {
             Ok(apps) => ok(json!(
@@ -953,7 +953,7 @@ impl Core {
     }
 
     /// `getRealtimeASREndpoints`.
-    fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
+    pub(crate) fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
         let Some(RealtimeSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
@@ -974,7 +974,7 @@ impl Core {
     /// `getRealtimeASRModels`: the models of the server a source uses (`{"source": "speaker"}`,
     /// Mic input's without one), which is Listening's own bundled server while Listening has a
     /// model of its own (#1242).
-    fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
+    pub(crate) fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
         let Some(ModelsSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let profile = self.recognition_profile(source);
         let (server, base_url) = {
@@ -2186,7 +2186,19 @@ impl Core {
         let verifier = (source == Source::Mic && !external && self.own_voice_on())
             .then(|| bundled.as_ref().and_then(|choice| self.verifier(choice, &options.vocabulary)))
             .flatten();
-        let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        let levels = Arc::downgrade(self);
+        let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced)
+            .with_level_observer(move |rms| {
+                if rms == 0 { return }
+                let Some(core) = levels.upgrade() else { return };
+                let current = {
+                    let state = core.realtime().state();
+                    !state.closed && state.requested[i] && state.generation[i] == generation
+                };
+                if current {
+                    core.workflow_audio_level(source, rms);
+                }
+            });
         if source == Source::Speaker {
             let weak = Arc::downgrade(self);
             session = session.with_sound_events(self.sound_observer(Arc::new(move || {
@@ -2729,7 +2741,7 @@ impl Core {
     /// Optional Bearer key for an external realtime ASR server (ADR-013, ADR-030).
     /// Accepts a string (set), `null` / blank string (delete), or paired `{"url", "auth_key"}`
     /// to change URL and key together without hitting `CREDENTIAL_REENTRY_REQUIRED`.
-    fn set_realtime_auth_key(
+    pub(crate) fn set_realtime_auth_key(
         self: &Arc<Self>,
         request: Result<crate::protocol::input::connections::SpeechRemoteAuthKey, crate::protocol::input::connections::SpeechRemoteAuthKeyError>,
     ) -> Reply {
@@ -2787,7 +2799,7 @@ impl Core {
         }
     }
 
-    fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
+    pub(crate) fn delete_realtime_auth_key(self: &Arc<Self>) -> Reply {
         self.set_realtime_auth_key(Ok(crate::protocol::input::connections::SpeechRemoteAuthKey::KeyOnly(None)))
     }
 

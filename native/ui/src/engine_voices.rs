@@ -8,6 +8,8 @@
 //!   reach: its list is read from the disk.
 
 use astarot_core::config::EngineVoice;
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{EngineVoicesQuery, FromRequest};
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::cpui::settings::tts as own_text;
 use astarot_i18n::keys::node_graph;
@@ -17,7 +19,7 @@ use cpui::{Font, FontWeight, Response, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::tts_page::{InstalledEngine, VOICEVOX_CORE};
 
 /// Stands for a saved voice whose id belongs to another voice now. No engine has such an id.
@@ -53,7 +55,8 @@ impl VoiceCheck {
     pub fn ask(&mut self, link: &CoreLink, engine: &str, url: &str) {
         self.sent += 1;
         let request = json!({ "engine": engine, "url": url, "request_id": format!("cpui-tts-{}", self.sent) });
-        self.slot.send(link, &endpoint::get_data("tts_engine_voices"), Some(&request));
+        let query = Option::<EngineVoicesQuery>::from_request(&request);
+        self.slot.send_command(link, CoreCommand::GetTtsEngineVoices(query));
         self.answer = None;
         self.asked = Some((engine.to_owned(), url.to_owned()));
     }

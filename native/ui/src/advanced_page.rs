@@ -26,6 +26,8 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{Int, LogDirectoryInput, OscIpAddressInput, PortNumber};
 use astarot_core::controller::live::transport::LiveIpcHost;
 use astarot_core::controller::resource_budget::Budget;
 use astarot_i18n::errors::{self, ErrorContext};
@@ -43,9 +45,9 @@ use segal_cpui::{
     ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch,
     setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::gpu_report::GpuReport;
 use crate::io_flow::format_bytes;
 use crate::live_cli::apply_live_cli_toggle;
@@ -431,7 +433,7 @@ impl AdvancedPage {
         self.folder_interrupted = !taken;
         if std::mem::take(&mut self.open_when_saved) && taken {
             self.opened = None;
-            self.writes.send(link, OPEN_LOG_FOLDER, &endpoint::run("open_filepath_logs"), None);
+            self.writes.send_command(link, OPEN_LOG_FOLDER, CoreCommand::OpenFilepathLogs);
         }
         self.log_problem = match &reply.outcome {
             // The folder was taken; the answer still names what went wrong with one before.
@@ -498,16 +500,22 @@ impl AdvancedPage {
 
     /// Checks a text that was typed into the field `id`, and sends it or says why it is not sent.
     fn commit(&mut self, id: &'static str, typed: String, link: Option<&CoreLink>) {
-        let (name, value, problem) = match id {
-            rows::OSC_IP => ("osc_ip_address", is_osc_address(&typed).then(|| json!(typed)), text::osc_ip_address::errors::INVALID),
-            rows::OSC_PORT => ("osc_port", port_of(&typed).map(|port| json!(port)), backend_errors::VALIDATION_OSC_PORT_INVALID),
+        let (command, problem) = match id {
+            rows::OSC_IP => (
+                is_osc_address(&typed).then(|| CoreCommand::SetOscIpAddress(OscIpAddressInput::Valid(typed))),
+                text::osc_ip_address::errors::INVALID,
+            ),
+            rows::OSC_PORT => (
+                port_of(&typed).map(|port| CoreCommand::SetOscPort(Some(PortNumber(port)))),
+                backend_errors::VALIDATION_OSC_PORT_INVALID,
+            ),
             _ => return,
         };
-        match value {
+        match command {
             None => self.texts.set_problem(id, Some(problem.to_string())),
-            Some(value) => {
+            Some(command) => {
                 if let Some(link) = link
-                    && self.writes.send(link, id, &endpoint::set_data(name), Some(&value))
+                    && self.writes.send_command(link, id, command)
                 {
                     self.texts.sent(id);
                 }
@@ -571,7 +579,13 @@ impl AdvancedPage {
         }
         self.folder_interrupted = false;
         self.log_problem = None;
-        self.log_write.send(link, &endpoint::set_data("path_logs"), Some(&json!(folder)));
+        self.log_write.send_command(
+            link,
+            CoreCommand::SetPathLogs(Some(match folder {
+                Some(path) => LogDirectoryInput::Custom(path),
+                None => LogDirectoryInput::Default,
+            })),
+        );
         // Once answered, the field shows what the core kept.
         self.texts.sent(rows::LOG_FOLDER);
     }
@@ -682,7 +696,7 @@ impl AdvancedPage {
         }
         if open_logs && let Some(link) = link {
             self.opened = None;
-            self.writes.send(link, OPEN_LOG_FOLDER, &endpoint::run("open_filepath_logs"), None);
+            self.writes.send_command(link, OPEN_LOG_FOLDER, CoreCommand::OpenFilepathLogs);
             ui.request_repaint();
         }
     }
@@ -759,7 +773,7 @@ impl AdvancedPage {
 
         if open_config && let Some(link) = link {
             self.opened = None;
-            self.writes.send(link, rows::CONFIG_FILE, &endpoint::run("open_filepath_config_file"), None);
+            self.writes.send_command(link, rows::CONFIG_FILE, CoreCommand::OpenFilepathConfigFile);
             ui.request_repaint();
         }
 
@@ -934,13 +948,13 @@ impl AdvancedPage {
         if let (Some(gib), Some(link)) = (deduction_chosen, link)
             && gib != saved_deduction
         {
-            self.writes.send(link, rows::BUDGET_DEDUCTION, &endpoint::set_data("resource_budget_deduction_gib"), Some(&json!(gib)));
+            self.writes.send_command(link, rows::BUDGET_DEDUCTION, CoreCommand::SetResourceBudgetDeductionGib(Int(Some(gib))));
             ui.request_repaint();
         }
         if let (Some(length), Some(link)) = (block_chosen, link)
             && (length != saved_block || length == RVC_BLOCK_AUTO)
         {
-            self.writes.send(link, rows::RVC_BLOCK, &endpoint::set_data("rvc_block_ms"), Some(&json!(length)));
+            self.writes.send_command(link, rows::RVC_BLOCK, CoreCommand::SetRvcBlockMs(Int(Some(length))));
             ui.request_repaint();
         }
     }

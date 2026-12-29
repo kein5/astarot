@@ -22,7 +22,9 @@ use astarot_i18n::{Key, tr};
 use cpui::{FontWeight, IconName, Rect, Sizing, Style, Ui};
 use segal_cpui::{SegalTheme, fold, group, separator};
 
-use crate::core_link::{CoreLink, endpoint};
+use astarot_core::dispatch::{CoreCommand, MessageFormatKind};
+use astarot_core::protocol::input::{FromRequest, MessageFormatInput};
+use crate::core_link::CoreLink;
 use crate::setting_rows::{Writes, land, said_under};
 use crate::settings_frame::PageUi;
 
@@ -336,8 +338,13 @@ impl FormatEditor {
         if edited == saved {
             return;
         }
+        let kind = match self.kind {
+            FormatKind::Send => MessageFormatKind::Send,
+            FormatKind::Received => MessageFormatKind::Received,
+        };
+        let format = Option::<MessageFormatInput>::from_request(&edited.to_stored());
         if let Some(link) = link
-            && writes.send(link, self.kind.id(), &endpoint::set_data(self.kind.name()), Some(&edited.to_stored()))
+            && writes.send_command(link, self.kind.id(), CoreCommand::SetMessageFormatParts { kind, format })
         {
             // The answer's value is taken when it is saved; a refusal puts the saved one back.
             self.taken = None;

@@ -20,6 +20,7 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
 use astarot_i18n::keys::{main_page, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::TrayVoice;
@@ -27,7 +28,7 @@ use serde_json::Value;
 
 pub use crate::core_link::output::RoutePhase;
 use crate::core_link::output::{MuteRequest, OutputMute, SpeechStatus, SpeechStop, Unread, VoiceRoute};
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 
 /// How often the voice's state is read, as the shipping app reads it.
 pub const POLL_EVERY: Duration = Duration::from_millis(1000);
@@ -452,13 +453,13 @@ impl VoiceControls {
         if ready && self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
             self.asked = Some(now);
             if !self.status.is_pending() {
-                self.status.send(link, &endpoint::get_data("voice_status"), None);
+                self.status.send_command(link, CoreCommand::GetVoiceStatus);
             }
             if !self.audition.is_pending() {
-                self.audition.send(link, &endpoint::get_data("voice_audition_state"), None);
+                self.audition.send_command(link, CoreCommand::GetVoiceAuditionState);
             }
             if !self.route.is_pending() {
-                self.route.send(link, &endpoint::get_data("voice_route"), None);
+                self.route.send_command(link, CoreCommand::GetVoiceRoute);
             }
         }
         self.state != before

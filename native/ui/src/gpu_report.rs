@@ -15,6 +15,7 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
 use astarot_i18n::keys::config_page::advanced_settings::gpu_check as text;
 use astarot_i18n::tr;
 use astarot_platform::{OpenUrlError, UrlOpener};
@@ -22,7 +23,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 use serde_json::Value;
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::settings_frame::PageUi;
 
 /// How often the state is asked for while a check runs.
@@ -288,7 +289,7 @@ impl GpuReport {
             if self.view.phase == Phase::Running {
                 // The stop that was pressed before the check ran.
                 if stop && !self.stop.is_pending() {
-                    self.stop.send(link, &endpoint::run("stop_gpu_check"), None);
+                    self.stop.send_command(link, CoreCommand::StopGpuCheck);
                 }
             } else {
                 // The check did not start, or ended before its start was answered: the answer
@@ -322,7 +323,7 @@ impl GpuReport {
         if due && !self.state_read.is_pending() {
             self.asked = Some(now);
             self.read_once = true;
-            self.state_read.send(link, &endpoint::get_data("gpu_check_state"), None);
+            self.state_read.send_command(link, CoreCommand::GetGpuCheckState);
         }
         if busy {
             // While a read waits in the core's queue, its answer wakes the screen: the next look
@@ -422,7 +423,7 @@ impl GpuReport {
             // What the check before found is not this one's: it is not shown or copied again.
             (self.view.outcome, self.view.report, self.view.text, self.view.step) = (None, None, None, None);
             (self.copied, self.pasted, self.link_failed, self.stop_wanted) = (false, false, None, false);
-            self.start.send(link, &endpoint::run("start_gpu_check"), None);
+            self.start.send_command(link, CoreCommand::StartGpuCheck);
             ui.request_repaint();
         }
         if stop && self.view.phase == Phase::Pending {
@@ -432,7 +433,7 @@ impl GpuReport {
             && let Some(link) = link
             && !self.stop.is_pending()
         {
-            self.stop.send(link, &endpoint::run("stop_gpu_check"), None);
+            self.stop.send_command(link, CoreCommand::StopGpuCheck);
         }
         let report_text = view.text.unwrap_or_default();
         if copy || report_issue {

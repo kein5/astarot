@@ -725,10 +725,10 @@ fn a_microphone_final_the_word_filter_took_as_it_arrived_stays_filtered_while_li
 
 #[test]
 fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
-    // #556: a shorter silence gives the result sooner; left out, it is the default of 400 ms,
-    // and a chosen one is kept, the former default of 500 ms too. The padding is at most half
-    // the silence, so the server gives the utterance once the silence has lasted.
-    for chosen in [None, Some(300), Some(500)] {
+    // #556: a shorter silence gives the result sooner; left out, it is the default of 350 ms,
+    // and a chosen one is kept, the former defaults of 400 ms and 500 ms too. The padding is at
+    // most half the silence, so the server gives the utterance once the silence has lasted.
+    for chosen in [None, Some(300), Some(400), Some(500)] {
         let run = start(Platform::Linux, json!({}), true);
         if let Some(ms) = chosen {
             let mut settings = run.ui.ok("/get/data/realtime_asr_settings", None);
@@ -740,7 +740,7 @@ fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
         let sent = run.asr.turn_detection.lock().unwrap()[0].clone();
         let (silence, padding) = match chosen {
             Some(ms) => (ms, ms / 2),
-            None => (400, 200),
+            None => (350, 175),
         };
         assert_eq!(sent, json!({ "type": "server_vad", "silence_duration_ms": silence, "prefix_padding_ms": padding }));
         // Only a chosen silence is written; the default stays out of the file.
@@ -748,6 +748,54 @@ fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
         assert_eq!(run.ui.saved()["REALTIME_ASR_SETTINGS"].get("silence_duration_ms"), chosen.map(|ms| json!(ms)).as_ref());
         run.ui.stop();
     }
+}
+
+#[test]
+fn saved_silence_is_preserved_after_default_changes_to_350_ms() {
+    // #556: moving the default from 400 ms to 350 ms leaves existing saved values untouched, and
+    // clearing the field with null returns to the 350 ms default without writing it to disk.
+    let start_with_saved_silence = |saved_ms: u64| {
+        let asr = FakeAsr::start();
+        let capture = FakeCapture::new();
+        capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+        capture.set_default(Source::Mic, Some("alsa.mic"));
+        let mut realtime = settings(&asr);
+        realtime["silence_duration_ms"] = json!(saved_ms);
+        let saved = json!({ "REALTIME_ASR_SETTINGS": realtime });
+        let services = Setup::default().services.with(|s| {
+            s.transcription.capture = capture.factory();
+        });
+        let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
+        ui.ready();
+        (ui, asr)
+    };
+    for saved_ms in [400u64, 500u64] {
+        let (ui, asr) = start_with_saved_silence(saved_ms);
+        assert_eq!(ui.ok("/get/data/realtime_asr_settings", None)["silence_duration_ms"], saved_ms);
+        assert_eq!(ui.ok("/set/enable/transcription_send", None), true);
+        eventually("the session uses the saved silence", || !asr.turn_detection.lock().unwrap().is_empty());
+        assert_eq!(
+            asr.turn_detection.lock().unwrap()[0],
+            json!({ "type": "server_vad", "silence_duration_ms": saved_ms, "prefix_padding_ms": saved_ms / 2 })
+        );
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()["REALTIME_ASR_SETTINGS"]["silence_duration_ms"], saved_ms);
+        ui.stop();
+    }
+    // Clearing a saved 400 ms with null falls back to the 350 ms default and drops the field.
+    let (ui, asr) = start_with_saved_silence(400);
+    let mut current = ui.ok("/get/data/realtime_asr_settings", None);
+    current["silence_duration_ms"] = Value::Null;
+    assert!(ui.ok("/set/data/realtime_asr_settings", Some(current)).get("silence_duration_ms").is_none());
+    assert_eq!(ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the session uses the new default after clearing", || !asr.turn_detection.lock().unwrap().is_empty());
+    assert_eq!(
+        asr.turn_detection.lock().unwrap()[0],
+        json!({ "type": "server_vad", "silence_duration_ms": 350, "prefix_padding_ms": 175 })
+    );
+    ui.ok("/run/shutdown", None);
+    assert!(ui.saved()["REALTIME_ASR_SETTINGS"].get("silence_duration_ms").is_none());
+    ui.stop();
 }
 
 #[test]
@@ -3052,5 +3100,18 @@ fn check_own_voice_review(sound: Sound) {
     run.ui.ok("/set/data/experimental_features", Some(json!({"own_voice":false,"retired_trial":null})));
     eventually("switch releases the microphone", || run.capture.running(Source::Mic) == 0);
     assert_eq!(run.ui.ok("/get/data/experimental_features", None)["own_voice"], false);
+    run.ui.stop();
+}
+
+#[test]
+fn realtime_mic_blocks_fire_the_workflow_level_trigger() {
+    let run = start(Platform::Linux, json!({"SEND_MESSAGE_TO_VRC": true}), true);
+    run.asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    common::fake_capture::apply_mic_level_workflow(&run.ui);
+    assert!(run.capture.opened().is_empty());
+    run.ui.ok("/set/enable/transcription_send", None);
+    eventually("microphone open", || run.capture.running(Source::Mic) == 1);
+    run.capture.hear(Source::Mic, &[speech(300)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(4)).as_deref(), Some("level"));
     run.ui.stop();
 }

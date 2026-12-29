@@ -348,7 +348,7 @@ impl Transcription {
     /// piece of audio in the last half second ([`Recorder::level`]). `None` while it does not
     /// recognise (off, the volume meter alone, or realtime captions in its place), and while it is
     /// being changed: a start or a stop can wait seconds for an engine, and the screens do not.
-    fn recorder_level(&self, source: Source) -> Option<u32> {
+    pub(crate) fn recorder_level(&self, source: Source) -> Option<u32> {
         let legacy = match self.legacy[index(source)].try_lock() {
             Ok(legacy) => legacy,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -791,7 +791,16 @@ impl Core {
                 core.on_recorder_event(source, revision, event);
             }
         });
+        let levels = Arc::downgrade(self);
         let hold = Hold {
+            on_level: Some(Arc::new(move |rms, heard_in| {
+                if let Some(core) = levels.upgrade()
+                    && core.transcription.revisions[index(source)].load(Ordering::SeqCst) == revision
+                    && core.transcription.epochs[index(source)].load(Ordering::SeqCst) == heard_in
+                {
+                    core.workflow_audio_level(source, rms);
+                }
+            })),
             sounds: (source == Source::Speaker && new_transcript).then(|| {
                 let area = Arc::downgrade(area);
                 self.sound_observer(Arc::new(move || area.upgrade().is_some_and(|a| {
@@ -1166,7 +1175,7 @@ impl Core {
     }
 
     /// `setEnableCheck*Threshold`.
-    fn set_enable_check(self: &Arc<Self>, source: Source) -> Reply {
+    pub(crate) fn set_enable_check(self: &Arc<Self>, source: Source) -> Reply {
         self.audio_devices().refresh();
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
@@ -1181,7 +1190,7 @@ impl Core {
     }
 
     /// `setDisableCheck*Threshold`.
-    fn set_disable_check(self: &Arc<Self>, source: Source) -> Reply {
+    pub(crate) fn set_disable_check(self: &Arc<Self>, source: Source) -> Reply {
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
         guard.advance();
@@ -1224,6 +1233,41 @@ impl Core {
 
     /// `_setTranscriptionCredential`: checks a key with its service, then saves it with the
     /// models it lists.
+    pub(crate) fn set_transcription_credential_command(
+        self: &Arc<Self>,
+        provider: crate::dispatch::CredentialProvider,
+        raw: &str,
+    ) -> Reply {
+        use crate::dispatch::CredentialProvider;
+        let key = Trimmed(raw.trim().to_owned());
+        match provider {
+            CredentialProvider::GroqWhisper => {
+                let base = self.services().transcription.endpoints.groq.clone();
+                self.set_transcription_key("Groq_Whisper", key, base)
+            }
+            CredentialProvider::OpenAiWhisper => {
+                let base = self.services().transcription.endpoints.openai.clone();
+                self.set_transcription_key("OpenAI_Whisper", key, base)
+            }
+            CredentialProvider::CustomWhisper => {
+                let base = self.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
+                self.set_transcription_key("Custom_Whisper", key, base)
+            }
+            CredentialProvider::Deepgram => {
+                let base = self.services().transcription.endpoints.deepgram.clone();
+                self.set_transcription_key("Deepgram", key, base)
+            }
+            _ => Reply::status(404, "Not found"),
+        }
+    }
+
+    pub(crate) fn set_custom_whisper_key_and_url_command(
+        self: &Arc<Self>,
+        request: Result<crate::protocol::input::KeyAndUrl, crate::protocol::input::KeyAndUrlError>,
+    ) -> Reply {
+        self.set_custom_whisper_key_and_url(request)
+    }
+
     fn set_transcription_key(self: &Arc<Self>, engine: &'static str, Trimmed(key): Trimmed, base_url: String) -> Reply {
         self.step(&format!("Set {engine} Auth Key"));
         let refused = |core: &Core| {

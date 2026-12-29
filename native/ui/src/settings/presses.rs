@@ -28,7 +28,13 @@ impl SettingsApp {
                     && !self.language_hotkey.is_pending()
                 {
                     let context = link.backend().core().language_hotkey_context();
-                    self.language_hotkey.send(link, &format!("/run/{action}"), Some(&context));
+                    let expected = <Option<astarot_core::protocol::input::LanguageHotkeyRequest> as astarot_core::protocol::input::FromRequest>::from_request(&context);
+                    let command = if action == "next_language_preset" {
+                        astarot_core::dispatch::CoreCommand::NextLanguagePreset(expected)
+                    } else {
+                        astarot_core::dispatch::CoreCommand::SwapTranslationLanguages(expected)
+                    };
+                    self.language_hotkey.send_command(link, command);
                 }
                 CommandEffect::None
             }

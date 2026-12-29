@@ -1,6 +1,9 @@
 //! Proxy settings use the listening transcript and the existing speech route.
 //! A notice receipt survives visits. A review and its answers never do.
 use super::*;
+use astarot_core::protocol::input::{
+    ProxyOptionsChange, TalkAiProxyBackendInput, TalkAiProxyNoticeAckInput,
+};
 use crate::core_link::talk_ai::Consent;
 use crate::experimental_page::AvatarParameters;
 use crate::model_downloads::ModelDownloads;
@@ -96,7 +99,7 @@ impl Proxy {
             }
         }
         if !self.slot.is_pending() && self.next.is_none_or(|next| now >= next) {
-            self.slot.send(link, "/get/data/talk_ai_proxy_readiness", None);
+            self.slot.send_command(link, CoreCommand::GetTalkAiProxyReadiness);
             self.next = Some(now + INTERVAL);
         }
         ui.request_repaint_after(self.next.unwrap_or(now).saturating_duration_since(now).max(Duration::from_millis(50)));
@@ -195,7 +198,11 @@ impl TalkAiPage {
                 refusal: self.writes.refusal(BACKEND),
             },
         ) {
-            self.writes.send(link, BACKEND, &endpoint::set_data(endpoint_name(BACKEND)), Some(&json!(next)));
+            self.writes.send_command(
+                link,
+                BACKEND,
+                CoreCommand::SetTalkAiProxyBackend(Option::<TalkAiProxyBackendInput>::from_request(&json!(next))),
+            );
         }
         if local {
             self.field(ui, theme, page, Some(link), URL, p::local_url::LABEL, p::local_url::DESC, &url, Some(example_placeholder("http://127.0.0.1:11434/v1")));
@@ -314,7 +321,11 @@ impl TalkAiPage {
                     refusal: None,
                 },
             ) {
-                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(key):value})));
+                self.writes.send_command(
+                    link,
+                    OPTIONS,
+                    CoreCommand::SetTalkAiProxyOptions(Option::<ProxyOptionsChange>::from_request(&json!({(key):value}))),
+                );
             }
         }
         for (row_id, key, label, desc) in [
@@ -344,7 +355,11 @@ impl TalkAiPage {
             if let Some(switch) = switch_resp.as_ref()
                 && interaction.apply_to_switch(ui, switch, &mut on, disabled)
             {
-                self.writes.send(link, OPTIONS, &endpoint::set_data(OPTIONS), Some(&json!({(key):on})));
+                self.writes.send_command(
+                    link,
+                    OPTIONS,
+                    CoreCommand::SetTalkAiProxyOptions(Option::<ProxyOptionsChange>::from_request(&json!({(key):on}))),
+                );
             }
         }
         said_under(ui, theme, None, self.writes.refusal(OPTIONS));
@@ -391,7 +406,11 @@ impl TalkAiPage {
             if button(ui, page, labels::PROXY_SAVE, receipt.is_none())
                 && let Some(version) = receipt
             {
-                self.writes.send(link, ACK, &endpoint::set_data(ACK), Some(&json!(version)));
+                self.writes.send_command(
+                    link,
+                    ACK,
+                    CoreCommand::SetTalkAiProxyNoticeAck(Option::<TalkAiProxyNoticeAckInput>::from_request(&json!(version))),
+                );
                 self.proxy.invalidate();
             }
             return;

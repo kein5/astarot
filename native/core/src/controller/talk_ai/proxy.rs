@@ -404,7 +404,7 @@ fn disabled() -> Reply {
 }
 
 /// `/set/enable/talk_ai_proxy`: a new session, with the user's consent given now.
-fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiProxyStartRequest) -> Reply {
+pub(super) fn start(core: &Arc<Core>, request: crate::protocol::input::talk_ai::TalkAiProxyStartRequest) -> Reply {
     let _admission = core.delivery.begin_start();
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() {
@@ -537,74 +537,98 @@ fn clear_transcript(core: &Core) {
     core.notify("talk_ai_proxy_transcript", json!({"session_id": id, "silent": 0, "entries": []}));
 }
 
+pub(super) fn set_names_reply(core: &Core, names: Option<crate::protocol::input::settings_objects::ProxyNamesInput>) -> Reply {
+    store_typed(core, keys::TALK_AI_PROXY_NAMES, names.map(|crate::protocol::input::settings_objects::ProxyNamesInput(n)| json!(n)))
+}
+
+pub(super) fn set_options_reply(core: &Core, options: Option<crate::protocol::input::settings_objects::ProxyOptionsChange>) -> Reply {
+    store_typed(core, keys::TALK_AI_PROXY_OPTIONS, options.map(|o| o.to_value()))
+}
+
+pub(super) fn set_instructions_reply(core: &Core, note: Option<crate::protocol::input::talk_ai::TalkAiProxyInstructionsInput>) -> Reply {
+    store_typed(core, keys::TALK_AI_PROXY_INSTRUCTIONS, note.map(|v| json!(v.0)))
+}
+
+pub(super) fn set_backend_reply(core: &Core, backend: Option<crate::protocol::input::talk_ai::TalkAiProxyBackendInput>) -> Reply {
+    store_typed(core, keys::TALK_AI_PROXY_BACKEND, backend.map(|v| json!(v.0)))
+}
+
+pub(super) fn set_model_reply(core: &Core, model: Option<crate::protocol::input::talk_ai::TalkAiProxyModelInput>) -> Reply {
+    store_typed(core, keys::TALK_AI_PROXY_MODEL, model.map(|v| json!(v.0)))
+}
+
+pub(super) fn set_local_url_reply(core: &Core, url: Option<crate::protocol::input::talk_ai::TalkAiProxyLocalUrlInput>) -> Reply {
+    store_typed(core, keys::TALK_AI_PROXY_LOCAL_URL, url.map(|v| json!(v.0)))
+}
+
+pub(super) fn set_notice_ack_reply(core: &Core, ack: Option<crate::protocol::input::talk_ai::TalkAiProxyNoticeAckInput>) -> Reply {
+    let Some(crate::protocol::input::talk_ai::TalkAiProxyNoticeAckInput(version)) = ack else {
+        return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
+    };
+    match core.config().write_json(keys::TALK_AI_PROXY_NOTICE_ACK, json!(version)) {
+        Ok(value) => ok(value),
+        Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
+    }
+}
+
+pub(super) fn readiness_reply(core: &Core) -> Reply {
+    if !core.proxy_enabled() {
+        return disabled();
+    }
+    ok(core.proxy_readiness())
+}
+
+pub(super) fn disable_reply(core: &Core) -> Reply {
+    core.stop_talk_proxy();
+    ok(core.talk_proxy_status().unwrap_or_else(|| core.talk_ai.lock().unwrap().idle_status()))
+}
+
+pub(super) fn stop_answer_reply(core: &Core, session: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+    control(core, session, Input::StopAnswer)
+}
+
+pub(super) fn resume_reply(core: &Core, session: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+    control(core, session, Input::Resume)
+}
+
+pub(super) fn transcript_reply(core: &Core) -> Reply {
+    if !core.proxy_enabled() {
+        return disabled();
+    }
+    ok(core.talk_proxy.get().map_or_else(|| json!({ "session_id": null, "silent": 0, "entries": [] }), |runtime| runtime.transcript()))
+}
+
+pub(super) fn clear_transcript_reply(core: &Core) -> Reply {
+    if !core.proxy_enabled() {
+        return disabled();
+    }
+    clear_transcript(core);
+    ok(true)
+}
+
 pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
     use super::super::routes::OPEN;
-    use crate::protocol::input::settings_objects::{ProxyNamesInput, ProxyOptionsChange};
-    use crate::protocol::input::talk_ai::{
-        TalkAiProxyBackendInput, TalkAiProxyInstructionsInput, TalkAiProxyLocalUrlInput,
-        TalkAiProxyModelInput, TalkAiProxyNoticeAckInput,
-    };
     b.get("/get/data/talk_ai_proxy_names", OPEN, keys::TALK_AI_PROXY_NAMES);
-    b.command("/set/data/talk_ai_proxy_names", OPEN, |core, names: Option<ProxyNamesInput>| {
-        store_typed(core, keys::TALK_AI_PROXY_NAMES, names.map(|ProxyNamesInput(n)| json!(n)))
-    });
+    b.command("/set/data/talk_ai_proxy_names", OPEN, |core, names| set_names_reply(core, names));
     b.get("/get/data/talk_ai_proxy_options", OPEN, keys::TALK_AI_PROXY_OPTIONS);
-    b.command("/set/data/talk_ai_proxy_options", OPEN, |core, options: Option<ProxyOptionsChange>| {
-        store_typed(core, keys::TALK_AI_PROXY_OPTIONS, options.map(|o| o.to_value()))
-    });
+    b.command("/set/data/talk_ai_proxy_options", OPEN, |core, options| set_options_reply(core, options));
     b.get("/get/data/talk_ai_proxy_instructions", OPEN, keys::TALK_AI_PROXY_INSTRUCTIONS);
-    b.command("/set/data/talk_ai_proxy_instructions", OPEN, |core, note: Option<TalkAiProxyInstructionsInput>| {
-        store_typed(core, keys::TALK_AI_PROXY_INSTRUCTIONS, note.map(|v| json!(v.0)))
-    });
+    b.command("/set/data/talk_ai_proxy_instructions", OPEN, |core, note| set_instructions_reply(core, note));
     b.get("/get/data/talk_ai_proxy_backend", OPEN, keys::TALK_AI_PROXY_BACKEND);
-    b.command("/set/data/talk_ai_proxy_backend", OPEN, |core, backend: Option<TalkAiProxyBackendInput>| {
-        store_typed(core, keys::TALK_AI_PROXY_BACKEND, backend.map(|v| json!(v.0)))
-    });
+    b.command("/set/data/talk_ai_proxy_backend", OPEN, |core, backend| set_backend_reply(core, backend));
     b.get("/get/data/talk_ai_proxy_model", OPEN, keys::TALK_AI_PROXY_MODEL);
-    b.command("/set/data/talk_ai_proxy_model", OPEN, |core, model: Option<TalkAiProxyModelInput>| {
-        store_typed(core, keys::TALK_AI_PROXY_MODEL, model.map(|v| json!(v.0)))
-    });
+    b.command("/set/data/talk_ai_proxy_model", OPEN, |core, model| set_model_reply(core, model));
     b.get("/get/data/talk_ai_proxy_local_url", OPEN, keys::TALK_AI_PROXY_LOCAL_URL);
-    b.command("/set/data/talk_ai_proxy_local_url", OPEN, |core, url: Option<TalkAiProxyLocalUrlInput>| {
-        store_typed(core, keys::TALK_AI_PROXY_LOCAL_URL, url.map(|v| json!(v.0)))
-    });
+    b.command("/set/data/talk_ai_proxy_local_url", OPEN, |core, url| set_local_url_reply(core, url));
     b.get("/get/data/talk_ai_proxy_notice_ack", OPEN, keys::TALK_AI_PROXY_NOTICE_ACK);
-    b.command("/set/data/talk_ai_proxy_notice_ack", OPEN, |core, ack: Option<TalkAiProxyNoticeAckInput>| {
-        // Only the notice this version shows can be acknowledged.
-        let Some(TalkAiProxyNoticeAckInput(version)) = ack else {
-            return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
-        };
-        match core.config().write_json(keys::TALK_AI_PROXY_NOTICE_ACK, json!(version)) {
-            Ok(value) => ok(value),
-            Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
-        }
-    });
-    b.with("/get/data/talk_ai_proxy_readiness", OPEN, |core, _| {
-        if !core.proxy_enabled() {
-            return disabled();
-        }
-        ok(core.proxy_readiness())
-    });
+    b.command("/set/data/talk_ai_proxy_notice_ack", OPEN, |core, ack| set_notice_ack_reply(core, ack));
+    b.with("/get/data/talk_ai_proxy_readiness", OPEN, |core, _| readiness_reply(core));
     b.command("/set/enable/talk_ai_proxy", OPEN, start);
-    b.with("/set/disable/talk_ai_proxy", OPEN, |core, _| {
-        core.stop_talk_proxy();
-        ok(core.talk_proxy_status().unwrap_or_else(|| core.talk_ai.lock().unwrap().idle_status()))
-    });
-    b.command("/set/data/talk_ai_proxy_stop_answer", OPEN, |core, session| control(core, session, Input::StopAnswer));
-    b.command("/set/data/talk_ai_proxy_resume", OPEN, |core, session| control(core, session, Input::Resume));
-    b.with("/get/data/talk_ai_proxy_transcript", OPEN, |core, _| {
-        if !core.proxy_enabled() {
-            return disabled();
-        }
-        ok(core.talk_proxy.get().map_or_else(|| json!({ "session_id": null, "silent": 0, "entries": [] }), |runtime| runtime.transcript()))
-    });
-    b.with("/set/data/talk_ai_proxy_clear_transcript", OPEN, |core, _| {
-        if !core.proxy_enabled() {
-            return disabled();
-        }
-        clear_transcript(core);
-        ok(true)
-    });
+    b.with("/set/disable/talk_ai_proxy", OPEN, |core, _| disable_reply(core));
+    b.command("/set/data/talk_ai_proxy_stop_answer", OPEN, |core, session| stop_answer_reply(core, session));
+    b.command("/set/data/talk_ai_proxy_resume", OPEN, |core, session| resume_reply(core, session));
+    b.with("/get/data/talk_ai_proxy_transcript", OPEN, |core, _| transcript_reply(core));
+    b.with("/set/data/talk_ai_proxy_clear_transcript", OPEN, |core, _| clear_transcript_reply(core));
 }
 
 // ------------------------------------------------------------------------------ the worker

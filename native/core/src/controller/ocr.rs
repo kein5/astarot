@@ -448,7 +448,7 @@ impl Core {
 
     /// `getOcrReadiness`: what chat reading still needs (models, window). Probing finds the
     /// window but captures nothing.
-    fn ocr_readiness(&self) -> Value {
+    pub(crate) fn ocr_readiness(&self) -> Value {
         let platform = &self.services().ocr.platform;
         let config = self.config();
         let capture = match platform.probe_capture(&config.read(keys::OCR_WINDOW_TITLE), self.ocr_log()) {
@@ -466,7 +466,7 @@ impl Core {
     }
 
     /// `getOcrCaptureStatus`: the worker's state for polling; never probes devices or loads models.
-    fn ocr_capture_status(&self) -> Value {
+    pub(crate) fn ocr_capture_status(&self) -> Value {
         let handle = self.ocr.handle();
         let mut active = self.config().read(keys::ENABLE_OCR_CAPTURE) && handle.as_ref().is_some_and(PipelineHandle::is_alive);
         let runtime = match &handle {
@@ -584,6 +584,88 @@ impl Core {
             self.ocr.stop();
         }
         ok(self.config().read_json(keys::ENABLE_OCR_CAPTURE))
+    }
+}
+
+impl Core {
+    pub(crate) fn set_ocr_window_title(self: &Arc<Self>, Trimmed(title): Trimmed) -> Reply {
+        let reply = match self.config().write_json(keys::OCR_WINDOW_TITLE, json!(title)) {
+            Ok(value) => ok(value),
+            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, self.config().read_json(keys::OCR_WINDOW_TITLE)),
+        };
+        if reply.status == 200 {
+            self.update_ocr_settings();
+        }
+        reply
+    }
+
+    pub(crate) fn set_ocr_poll_interval_ms(
+        self: &Arc<Self>,
+        ms: Option<crate::protocol::input::settings_scalars::OcrPollIntervalMsInput>,
+    ) -> Reply {
+        let reply = store_typed(self, keys::OCR_POLL_INTERVAL_MS, UiErrorCode::ValidationConfigValueInvalid, ms.map(|v| json!(v.0)));
+        if reply.status == 200 {
+            self.update_ocr_settings();
+        }
+        reply
+    }
+
+    pub(crate) fn set_ocr_min_confidence(
+        self: &Arc<Self>,
+        conf: Option<crate::protocol::input::settings_scalars::OcrMinConfidenceInput>,
+    ) -> Reply {
+        let reply = store_typed(self, keys::OCR_MIN_CONFIDENCE, UiErrorCode::ValidationConfigValueInvalid, conf.map(|v| Value::Number(v.0)));
+        if reply.status == 200 {
+            self.update_ocr_settings();
+        }
+        reply
+    }
+
+    pub(crate) fn set_ocr_bubble_min_text_length(
+        self: &Arc<Self>,
+        len: Option<crate::protocol::input::settings_scalars::OcrBubbleMinTextLengthInput>,
+    ) -> Reply {
+        let reply = store_typed(self, keys::OCR_BUBBLE_MIN_TEXT_LENGTH, UiErrorCode::ValidationConfigValueInvalid, len.map(|v| json!(v.0)));
+        if reply.status == 200 {
+            self.update_ocr_settings();
+        }
+        reply
+    }
+
+    pub(crate) fn set_ocr_capture_region(
+        self: &Arc<Self>,
+        vr: bool,
+        region: Option<crate::protocol::input::controls::CaptureRegionInput>,
+    ) -> Reply {
+        let key = if vr { keys::OCR_VR_CAPTURE_REGION } else { keys::OCR_CAPTURE_REGION };
+        let reply = store_region(self, key, region);
+        if reply.status == 200 {
+            self.update_ocr_settings();
+        }
+        reply
+    }
+
+    pub(crate) fn set_ocr_switch(self: &Arc<Self>, key: crate::config::Setting<bool>, on: bool) -> Reply {
+        let reply = super::settings::set_switch(self, key, on);
+        if reply.status == 200 {
+            self.update_ocr_settings();
+        }
+        reply
+    }
+
+    pub(crate) fn set_ocr_source_language_command(&self, Text(language): Text) -> Reply {
+        let previous = self.config().read_json(keys::OCR_SOURCE_LANGUAGE);
+        if !astarot_ocr_runtime::languages::selectable_languages().contains(&language.as_str()) {
+            return error(UiErrorCode::ValidationConfigValueInvalid, previous);
+        }
+        match self.set_ocr_language(&language) {
+            Ok(true) => ok(self.config().read_json(keys::OCR_SOURCE_LANGUAGE)),
+            Ok(false) => Reply::status(423, previous),
+            Err(code) => Reply::error(
+                ErrorReply::new(code, previous.clone())
+                    .details(json!({ "requested_language": language, "previous_language": previous })),
+            ),
+        }
     }
 }
 

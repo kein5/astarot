@@ -30,7 +30,9 @@ use cpui::{IconName, Key, KeyCode, Shortcut, Sizing, Ui};
 use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, TrailingControl, setting_group, setting_row_trailing, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, HotkeysChange, HotkeysExtraChange};
+use crate::core_link::CoreLink;
 use crate::drawn_button::{HotkeyFace, drawn_button};
 use crate::setting_rows::{Writes, land, said_under};
 use crate::settings_frame::{PageUi, REPEAT_GAP, sections};
@@ -135,6 +137,7 @@ pub fn row_id(action: &str) -> &'static str {
 /// The name of an action, as its row says it.
 pub fn action_label(action: &str) -> String {
     match action {
+        value if value.starts_with("workflow:") => astarot_i18n::keys::node_graph::settings::TRIGGER_HOTKEY.to_string(),
         "stop_all" => astarot_i18n::keys::io_flow::STOP_ALL.to_string(),
         "swap_translation_languages" => text::swap_translation_languages::LABEL.to_string(),
         "next_language_preset" => text::next_language_preset::LABEL.to_string(),
@@ -272,6 +275,15 @@ impl UnboundHotkey {
 /// `saved` is the `HOTKEYS` setting. Answers the actions whose key could not be bound, with why:
 /// the caller tells the user or the log, and the other keys stay bound.
 pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[&str]) -> Vec<(String, HotkeyError)> {
+    bind_with_workflow(service, saved, served, &[])
+}
+
+fn bind_with_workflow(
+    service: &dyn HotkeyService,
+    saved: &Value,
+    served: &[&str],
+    workflow: &[HotkeyBinding],
+) -> Vec<(String, HotkeyError)> {
     let desktop = service.desktop();
     let mut batch: Vec<(HotkeyBinding, String)> = Vec::new();
     if desktop.is_none() {
@@ -312,6 +324,18 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
         });
         if let Err(error) = bound {
             failed.push(((*action).to_owned(), error));
+        }
+    }
+    // Existing bindings, especially Stop all, always get the first choice.
+    for binding in workflow {
+        if desktop.is_some() {
+            if batch.iter().any(|(other, _)| other.accelerator == binding.accelerator) {
+                failed.push((binding.id.0.clone(), HotkeyError::AlreadyRegistered(binding.accelerator.clone())));
+            } else {
+                batch.push((binding.clone(), binding.accelerator.clone()));
+            }
+        } else if let Err(error) = service.register(binding.clone()) {
+            failed.push((binding.id.0.clone(), error));
         }
     }
     if let Some(desktop) = desktop {
@@ -356,6 +380,8 @@ enum Said {
 /// The page over a [`CoreLink`] and the app's hotkeys.
 #[derive(Default)]
 pub struct HotkeysPage {
+    workflow_epoch: Option<u64>,
+    workflow: Vec<HotkeyBinding>,
     writes: Writes,
     /// The action whose row waits for keys.
     recording: Option<&'static str>,
@@ -450,8 +476,50 @@ impl HotkeysPage {
         self.bind(config, hotkeys);
     }
 
+    pub(crate) fn follow_workflow(&mut self, link: &CoreLink) -> bool {
+        let core = link.backend().core();
+        let epoch = core.delivery_epoch();
+        if self.workflow_epoch == Some(epoch) {
+            return false;
+        }
+        self.workflow_epoch = Some(epoch);
+        let had_keys = !self.workflow.is_empty();
+        self.workflow.clear();
+        if let Some(project) = core.active_project() {
+            for node in &project.graph.nodes {
+                if node.kind != astarot_core::controller::messages::plan::free_graph::TRIGGER_HOTKEY_KIND
+                    || !project.graph.node_is_enabled_in_graph(&node.id)
+                {
+                    continue;
+                }
+                let combo = node.trigger_hotkey().trim();
+                let Ok(chord) = Chord::parse(combo) else { continue };
+                let accelerator = chord.accelerator();
+                if !self.workflow.iter().any(|other| other.accelerator == accelerator) {
+                    self.workflow.push(HotkeyBinding {
+                        id: HotkeyId(format!("workflow:{epoch}:{combo}")),
+                        accelerator,
+                    });
+                }
+            }
+        }
+        had_keys || !self.workflow.is_empty()
+    }
+
+    pub(crate) fn fire_workflow(&self, link: &CoreLink, id: &HotkeyId) {
+        let core = link.backend().core();
+        if self.paused || self.workflow_epoch != Some(core.delivery_epoch()) {
+            return;
+        }
+        if self.workflow.iter().any(|binding| binding.id == *id)
+            && let Some(combo) = id.0.splitn(3, ':').nth(2)
+        {
+            core.fire_hotkey_trigger(combo);
+        }
+    }
+
     fn bind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
-        let failed = bind_saved_hotkeys(hotkeys, &config.hotkey_bindings(), &served_actions(config));
+        let failed = bind_with_workflow(hotkeys, &config.hotkey_bindings(), &served_actions(config), &self.workflow);
         self.could_not_bind(config, failed);
     }
 
@@ -464,7 +532,9 @@ impl HotkeysPage {
             if error == HotkeyError::Unsupported {
                 continue;
             }
-            let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+            let keys = self.workflow.iter().find(|binding| binding.id.0 == action)
+                .map(|binding| binding.accelerator.clone())
+                .or_else(|| saved_keys(&saved, &action).map(|names| shown_keys(&names))).unwrap_or_default();
             let keymap_conflict = matches!(error, HotkeyError::KeymapConflict(_));
             let failed = UnboundHotkey { action, keys, keymap_conflict };
             if (keymap_conflict || matches!(error, HotkeyError::AlreadyRegistered(_))) && !self.unbound.contains(&failed) {
@@ -538,7 +608,13 @@ impl HotkeysPage {
         let Some(link) = link.filter(|link| link.is_ready()) else { return };
         let mut change = serde_json::Map::new();
         change.insert(action.to_owned(), keys);
-        if self.writes.send(link, row_id(action), &endpoint::set_data(if EXTRA_HOTKEYS.contains(&action) { "hotkeys_extra" } else { "hotkeys" }), Some(&Value::Object(change))) {
+        let payload = Value::Object(change);
+        let command = if EXTRA_HOTKEYS.contains(&action) {
+            CoreCommand::SetHotkeysExtra(Option::<HotkeysExtraChange>::from_request(&payload))
+        } else {
+            CoreCommand::SetHotkeys(Option::<HotkeysChange>::from_request(&payload))
+        };
+        if self.writes.send_command(link, row_id(action), command) {
             self.said = None;
             self.unbound.retain(|item| item.action != action);
         }
@@ -800,6 +876,48 @@ mod tests {
     use cpui::Mods;
 
     use super::*;
+
+    #[test]
+    fn workflow_hotkeys_pause_and_reject_queued_presses_after_a_switch() {
+        use astarot_core::config::{Environment, Platform};
+        use astarot_core::controller::messages::plan::node_values::NodeValue;
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: Platform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let core = link.backend().core();
+        let mut draft = core.default_project().duplicate("Shortcut".into());
+        let key = draft.graph.add_node("core.trigger.hotkey", [100, 200]).unwrap();
+        draft.graph.nodes.iter_mut().find(|n| n.id == key).unwrap().set_own(&NodeValue::TriggerHotkey("Ctrl+F9".into()));
+        let gate = draft.graph.add_node("core.toggle_gate", [300, 200]).unwrap();
+        draft.graph.connect_ports(&key, "event", &gate, "toggle").unwrap();
+        let saved = core.save_project(draft).unwrap();
+        assert!(core.select_project(saved.clone(), core.revoke_delivery()));
+        let mut page = HotkeysPage::new();
+        assert!(page.follow_workflow(&link));
+        let id = page.workflow[0].id.clone();
+        assert_eq!(page.workflow[0].accelerator, "Ctrl+F9");
+        page.fire_workflow(&link, &id);
+        assert_eq!(core.toggle_gate_node(&gate), Some(true));
+        page.paused = true;
+        page.fire_workflow(&link, &id);
+        assert_eq!(core.toggle_gate_node(&gate), Some(false));
+        page.paused = false;
+        assert!(core.select_project(saved, core.revoke_delivery()));
+        assert!(page.follow_workflow(&link));
+        page.fire_workflow(&link, &id);
+        assert_eq!(core.toggle_gate_node(&gate), Some(false));
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
 
     fn press(key: impl Into<KeyCode>, ctrl: bool, shift: bool, alt: bool) -> Shortcut {
         Shortcut { mods: Mods { cmd: false, ctrl, alt, shift }, key: key.into() }

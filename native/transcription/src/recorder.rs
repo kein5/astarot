@@ -86,6 +86,8 @@ impl Failure {
 /// What the owner holds a recorder to. The owner moves both; the recorder only reads them.
 #[derive(Clone, Default)]
 pub struct Hold {
+    /// RMS of accepted recognition audio, with its delivery epoch. Never called for a meter alone.
+    pub on_level: Option<Arc<dyn Fn(u32, u64) + Send + Sync>>,
     /// Optional observer for game audio. Never fed for a meter or a microphone.
     pub sounds: Option<crate::sound_events::Observer>,
     /// While set (mic mute sync), nothing is heard; when it clears, what was heard before is
@@ -514,7 +516,8 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        shared.heard(pcm::rms(&samples));
+        let rms = pcm::rms(&samples);
+        shared.heard(rms);
         // RR-02: once delivery was revoked, what was heard before it is dropped, also when the
         // revocation came with a mute too short for any audio to arrive during it. Read before
         // the pause ([`Hold::epoch`]).
@@ -555,6 +558,9 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             queue.reset = true;
         }
         let channels = usize::from(channels.max(1));
+        if transcribing && let Some(level) = &shared.hold.on_level {
+            level(rms, came_in);
+        }
         if transcribing && shared.source == Source::Speaker && let Some(observer) = &shared.hold.sounds {
             sounds.feed_in(observer, sound_epoch, &samples, rate, channels);
         }

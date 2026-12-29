@@ -1,8 +1,10 @@
 //! Edit the effective vocabulary. Only explicit saves change the core settings.
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::notices::{Notice, NoticeTone, Notices};
 use crate::settings_frame::{PageUi, sections};
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{FromRequest, RealtimeSettingsChange, VocabularyFetchRequest};
 use astarot_core::voice_settings::{Vocabulary, normalize_vocabulary, parse_term};
 use astarot_i18n::{keys::cpui::glossary as t, tr};
 use astarot_transcription::speechcpp::{terms_in, vrchat_terms, written_form};
@@ -200,10 +202,11 @@ impl Editor {
                             enabled && !self.url.trim().is_empty(),
                         ) && let Some(link) = link
                         {
-                            self.fetch.send(
+                            self.fetch.send_command(
                                 link,
-                                &endpoint::run("fetch_vocabulary"),
-                                Some(&json!({"url":self.url.trim()})),
+                                CoreCommand::FetchVocabulary(VocabularyFetchRequest {
+                                    url: self.url.trim().to_owned(),
+                                }),
                             );
                         }
                         if (!v.builtin || !v.removed.is_empty())
@@ -300,11 +303,8 @@ impl Editor {
                     });
                 }
                 if let (Some(value), Some(link)) = (write, link) {
-                    self.save.send(
-                        link,
-                        &endpoint::set_data("realtime_asr_settings"),
-                        Some(&json!({"vocabulary":value})),
-                    );
+                    let change = Option::<RealtimeSettingsChange>::from_request(&json!({"vocabulary": value}));
+                    self.save.send_command(link, CoreCommand::SetRealtimeAsrSettings(change));
                 }
             })
         });
