@@ -4612,6 +4612,7 @@ node_graph:
         open: "Open"
         open_node: "Open {{name}}"
         none: "This workflow has no node that uses a model."
+        shared: "Shared"
         plugin_limits_heading: "Plugin execution limits"
         plugin_limits_serial: "Serial stages: {{depth}} / {{limit}} max"
         plugin_limits_timeout: "Cumulative timeout: {{chain_sec}} s total ({{stage_sec}} s per stage)"

@@ -4598,6 +4598,7 @@ node_graph:
         open: "開く"
         open_node: "{{name}}を開く"
         none: "このワークフローに、モデルを使うノードはありません。"
+        shared: "共有"
         plugin_limits_heading: "プラグイン実行の上限"
         plugin_limits_serial: "直列段数：{{depth}} / 最大{{limit}}段"
         plugin_limits_timeout: "合算タイムアウト：合計{{chain_sec}}秒（1段{{stage_sec}}秒）"
