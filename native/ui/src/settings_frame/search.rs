@@ -1723,7 +1723,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             config_page::appearance::theme::presets::ROSE,
             config_page::appearance::theme::DARK,
             config_page::appearance::theme::LIGHT,
-            config_page::appearance::theme::presets::PAPER,
+            config_page::appearance::theme::presets::DIURNAL,
             config_page::appearance::theme::presets::TABLOID,
             config_page::appearance::theme::presets::PAPYRUS,
             config_page::appearance::theme::CUSTOM,

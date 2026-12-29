@@ -681,7 +681,7 @@ config_page:
                 lagoon: "Lagoon"
                 forest: "Forest"
                 rose: "Rose"
-                paper: "Diurnal"
+                diurnal: "Diurnal"
                 tabloid: "Tabloid"
                 papyrus: "Papyrus"
             custom: "Custom"

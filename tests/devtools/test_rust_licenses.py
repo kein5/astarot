@@ -81,8 +81,8 @@ class CollectTest(unittest.TestCase):
                          ["astarot-app", "astarot-cli", "astarot-rvc-worker", "astarot-voicevox-worker"])
         self.assertNotIn(("app", "1.0.0"), crates)
 
-    def test_vendored_segal_keeps_its_own_license(self):
-        segal = package(self.folder, "segal-cpui", source=None)
+    def test_registry_segal_keeps_its_own_license(self):
+        segal = package(self.folder, "segal-cpui")
         crates = rl.collect("x86_64-unknown-linux-gnu", load=lambda *args, **kwargs: [segal])
         entry = crates[("segal-cpui", "1.0.0")]
         self.assertFalse(entry["local"])

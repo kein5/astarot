@@ -78,9 +78,16 @@ fn is_hex_color(value: &str) -> bool {
 }
 
 impl Theme {
+    /// Segal 0.5.1 still lists Diurnal under its old ID, as do older settings.
+    pub fn preset_id(id: &str) -> &str {
+        if id == "paper" { "diurnal" } else { id }
+    }
+
     /// The theme a saved `THEME` holds, when it is one [`Theme::is_valid`] allows.
     pub(crate) fn saved(value: &Value) -> Option<Theme> {
-        Theme::deserialize(value).ok().filter(Theme::is_valid)
+        let mut theme = Theme::deserialize(value).ok().filter(Theme::is_valid)?;
+        theme.preset = Self::preset_id(&theme.preset).to_owned();
+        Some(theme)
     }
 
     /// A preset's name of up to 64 letters, digits, `_` and `-`, and two `#rrggbb` colours. Its
@@ -245,7 +252,18 @@ mod tests {
     fn the_saved_theme_is_read_when_it_is_valid() {
         let midnight = theme_of("midnight", "#14203a", "#6ea8fe");
         let read = |text: &str| BootstrapConfig::parse(text).theme().cloned();
-        assert_eq!(read(r##"{"UI_LANGUAGE": "en", "THEME": {"preset": "midnight", "custom": {"base": "#14203a", "accent": "#6ea8fe"}}}"##), Some(midnight));
+        assert_eq!(
+            read(
+                r##"{"UI_LANGUAGE": "en", "THEME": {"preset": "midnight", "custom": {"base": "#14203a", "accent": "#6ea8fe"}}}"##
+            ),
+            Some(midnight)
+        );
+        assert_eq!(
+            read(
+                r##"{"THEME": {"preset": "paper", "custom": {"base": "#14203a", "accent": "#6ea8fe"}}}"##
+            ),
+            Some(theme_of("diurnal", "#14203a", "#6ea8fe"))
+        );
         // A user's own colours, and fields a later version may add.
         assert_eq!(read(r##"{"THEME": {"preset": "custom", "custom": {"base": "#102030", "accent": "#ABCDEF", "glow": 1}, "v": 2}}"##),
             Some(theme_of("custom", "#102030", "#ABCDEF")));

@@ -1898,7 +1898,16 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
     assert_eq!(theme_of(&stage).custom, own);
 
-    for (name, id) in [("Diurnal", "paper"), ("Tabloid", "tabloid"), ("Papyrus", "papyrus"), ("Graphite", "graphite")] {
+    for (name, id) in [
+        ("Lagoon", "lagoon"),
+        ("Forest", "forest"),
+        ("Rose", "rose"),
+        ("Lilac", "dark_plum"),
+        ("Diurnal", "diurnal"),
+        ("Tabloid", "tabloid"),
+        ("Papyrus", "papyrus"),
+        ("Graphite", "graphite"),
+    ] {
         stage.frames_until("theme choices ready", |stage| !stage.node(Role::Button, name).is_disabled());
         stage.tab_to(Role::Button, name);
         stage.key(Key::Space);

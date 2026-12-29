@@ -28,6 +28,7 @@ trimasel-platform = { git = "https://github.com/kein5/trimasel", rev = "30fe6dbd
 trimasel-mozc = { git = "https://github.com/kein5/trimasel", rev = "30fe6dbd95ee07f95f4dd1d0ffc88baac6366774", version = "=0.1.0" }
 
 [dev-dependencies]
+yaml-rust2.workspace = true
 astarot-platform = { path = "../platform", features = ["test-support"] }
 astarot-vr-overlay = { path = "../vr-overlay", features = ["test-support"] }
 tempfile = { workspace = true }

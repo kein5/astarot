@@ -175,7 +175,6 @@ paths = [
     "native/platform",
     "native/plugin-sdk",
     "native/rvc-runtime",
-    "native/segal-cpui",
     "native/server-runner",
     "native/talk-ai",
     "native/test-fakes",

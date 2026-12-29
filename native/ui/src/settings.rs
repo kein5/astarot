@@ -50,7 +50,7 @@ use segal_cpui::{
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, TrailingControl, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group,
     packaged_font, scaled_switch, setting_group, setting_row_trailing, setting_row_trailing_with_lead, setting_row_with_focus, setting_toggle_row, lead_description,
-    ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, status_readout, toast, window_border_color, window_frame,
+    ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, status_readout, window_border_color, window_frame,
 };
 use serde_json::Value;
 
@@ -3372,7 +3372,7 @@ impl SettingsApp {
                 NoticeTone::Failed => ToastTone::Failed,
                 NoticeTone::Success => ToastTone::Success,
             };
-            let shown = toast(ui, tone, text).key(key);
+            let shown = segal_cpui::widgets::compact_toast(ui, tone, text).key(key);
             if sticky {
                 shown.persistent();
             } else {
