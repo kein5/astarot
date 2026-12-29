@@ -538,7 +538,11 @@ impl FirstRun {
             } else {
                 tr!(own_text::REMAINING_STEPS, done = progress.completed, total = progress.total, count = count).to_string()
             };
-            ui.text(words).text_size(small).w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
+            if progress.readiness_status == StepStatus::Waiting {
+                segal_cpui::loading_readout(ui, theme, &own_text::READINESS_WAITING.to_string(), 0);
+            } else {
+                ui.text(words).text_size(small).w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
+            }
             if !progress.original_captions {
                 let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).outline().small()
                     .tooltip(astarot_i18n::keys::node_graph::TEMPLATE_HINT.to_string()).response();
@@ -566,7 +570,25 @@ impl FirstRun {
 
         match progress.readiness_status {
             StepStatus::Waiting => {
-                status_readout(ui, theme, ReadoutTone::Info, &tr!(own_text::READINESS_WAITING).to_string());
+                self.disclosure = Disclosure::Automatic;
+                let last = if progress.step(SetupStepId::Captions).needed { own_text::STEP_CAPTIONS } else { own_text::STEP_START };
+                let rows = [
+                    (own_text::STEP_MODELS, own_text::CHECK_MODELS),
+                    (own_text::STEP_DEVICE, own_text::CHECK_DEVICES),
+                    (own_text::STEP_VRCHAT, own_text::CHECK_CHAT),
+                    (last, own_text::CHECK_OUTPUT),
+                ];
+                for (index, (title, hint)) in rows.into_iter().enumerate() {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).p(theme.spacing.small)
+                        .rounded(theme.radii.group).bg(theme.palette.surface).children(|ui| {
+                            number_disc(ui, theme, 22. * scale, index + 1);
+                            ui.text(title.to_string()).aria_role(Role::Heading).aria_label(format!("{}. {title}", index + 1)).font_weight(FontWeight::SEMIBOLD);
+                            ui.text(hint.to_string()).w_fill().text_size(small).text_color(theme.palette.secondary_text);
+                            status_pill(ui, theme, &step_status_label(StepStatus::Waiting), theme.palette.secondary_text);
+                        });
+                }
+                self.prepare_footer(ui, theme, link, close, first_focus);
+                return;
             }
             StepStatus::Failed => {
                 status_readout(ui, theme, ReadoutTone::Failed, &tr!(own_text::READINESS_FAILED).to_string());
@@ -729,6 +751,10 @@ impl FirstRun {
             });
         });
 
+        self.prepare_footer(ui, theme, link, close, first_focus);
+    }
+
+    fn prepare_footer(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, close: &mut bool, first_focus: Option<cpui::Response>) {
         separator(ui, theme);
         ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
             let back = ui.button(tr!(own_text::BACK)).icon(cpui::IconName::ArrowLeft).ghost().small().response();

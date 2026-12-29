@@ -733,6 +733,8 @@ fn step2_renders_waiting_and_failed_readiness_states_with_retry() {
     stage.app.monitor.set_for_test(ReadinessSource::Waiting, None);
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::READINESS_WAITING.to_string()));
+    assert!(stage.says(&text::LATER.to_string()));
+    assert!(stage.says(&text::DONE.to_string()));
     let waiting_progress = stage.app.monitor.evaluate(&stage.app.config, &Found::default());
     assert_eq!(waiting_progress.readiness_status, StepStatus::Waiting);
 
