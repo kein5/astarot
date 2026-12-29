@@ -1133,6 +1133,10 @@ config_page:
             vr: "SteamVRのヘッドセット映像（左目）：{{status}}"
         detection: "読み取る場所"
         region:
+            desktop_tab: "デスクトップ"
+            vr_tab: "SteamVR"
+            whole: "全体"
+            upper: "中央・上部"
             window_label: "デスクトップウィンドウの読み取り範囲"
             vr_label: "SteamVRのヘッドセット映像の読み取り範囲"
             source_switch: "Windowsではウィンドウとヘッドセット映像を自動で切り替えて読み取ります。範囲は別々に保存します。範囲を変えても読み取り元は切り替わりません。"

@@ -1133,6 +1133,10 @@ config_page:
             vr: "SteamVR headset view (left eye): {{status}}"
         detection: "Where to read"
         region:
+            desktop_tab: "Desktop"
+            vr_tab: "SteamVR"
+            whole: "Full"
+            upper: "Upper center"
             window_label: "Desktop window reading area"
             vr_label: "SteamVR headset reading area"
             source_switch: "On Windows, chat reading switches automatically between the desktop window and the headset view. Each uses its own reading area. Editing an area does not switch the capture source."
