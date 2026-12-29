@@ -399,11 +399,6 @@ struct State {
     /// The number of the last line of [`NEWEST_ONLY`] kept: a count of their own, since they are
     /// not among the lines kept in order.
     newest_seq: u64,
-    /// Readiness losses, including ones between two frames.
-    pub(crate) fn interruptions(&self) -> u64 {
-        self.shared.lock().interruptions
-    }
-
     /// Whether the core's start-up has ended at some time in this run.
     was_ready: bool,
     interruptions: u64,
@@ -986,6 +981,11 @@ impl CoreLink {
     /// [`Changed::SETTINGS`] here: it changes no setting.
     pub fn changed_since(&self, generation: u64) -> Changed {
         self.shared.lock().changed_since(generation)
+    }
+
+    /// Readiness losses, including ones between two frames.
+    pub(crate) fn interruptions(&self) -> u64 {
+        self.shared.lock().interruptions
     }
 
     /// Whether the core's start-up has ended at some time in this run, also after the run has
