@@ -311,6 +311,8 @@ impl SavedPhraseAudio {
 /// One slot of [`SavedPhrases`]: its phrase text and optional attached audio.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedPhrase {
+    /// Copy the words to the panel instead of sending or playing the slot.
+    pub draft: bool,
     pub text: String,
     pub audio: Option<SavedPhraseAudio>,
 }
@@ -346,7 +348,7 @@ impl SettingValue for SavedPhrases {
             let audio = entry
                 .and_then(|slot| slot.get("audio"))
                 .and_then(SavedPhraseAudio::from_value);
-            SavedPhrase { text, audio }
+            SavedPhrase { text, audio, draft: entry.and_then(|s| s.get("draft")).and_then(Value::as_bool) == Some(true) }
         });
         Self { slots }
     }
@@ -357,6 +359,9 @@ impl SettingValue for SavedPhrases {
             .zip(&self.slots)
             .map(|(id, slot)| {
                 let mut entry = json!({ "text": slot.text });
+                if slot.draft {
+                    entry["draft"] = Value::Bool(true);
+                }
                 if let Some(audio) = &slot.audio {
                     entry["audio"] = audio.to_value();
                 }

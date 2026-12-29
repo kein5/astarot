@@ -1256,6 +1256,12 @@ config_page:
 
     # Saved phrases (#445): eight slots, each sent from its hotkey or the control panel.
     saved_phrases:
+        draft: "Add to draft (text only)"
+        examples: "Examples"
+        typing: "I communicate by typing."
+        wait: "Please wait a moment."
+        no_thanks: "That’s not what I meant."
+        help: "Please get help."
         lead: "Send a phrase you saved with one key, or from the control panel, as if you typed it."
         lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, as it is and without the voice changer (RVC). It plays only while text to speech is on, as reading aloud does. A phrase with a file and no words only plays the file. \"Record\" keeps the phrase as text to speech reads it now, converted by the voice changer when text to speech goes through it, and plays nothing while it records."
         section_label: "Phrases and their keys"
@@ -3152,6 +3158,7 @@ companion:
     quit: "Quit ASTAROT"
     # The saved phrases (#445) under the switches: each button sends its phrase.
     saved_phrases: "Saved phrases"
+    saved_phrase_draft: "Add saved phrase {{number}} to the draft: {{text}}"
     saved_phrase_send: "Send saved phrase {{number}}: {{text}}"
     # A phrase whose audio plays instead of reading it aloud (#1746).
     saved_phrase_send_audio: "Send saved phrase {{number}} with its audio: {{text}}"
