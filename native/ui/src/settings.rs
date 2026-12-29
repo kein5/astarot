@@ -3480,7 +3480,11 @@ impl SettingsApp {
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
             self.message.poll(link);
-            self.message.receive_held(link);
+            if let Some(last) = self.message.take_accepted() {
+                self.panel.remember(last);
+            }
+            self.panel.held_count = link.held_count();
+            self.panel.overflow = link.held_overflow();
         }
         // Both rules as the core has them now: another screen may have changed them since.
         let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
@@ -3621,6 +3625,12 @@ impl SettingsApp {
                 }
                 PanelAction::DismissExplained => {
                     self.switches.clear_explained();
+                    ui.request_repaint();
+                }
+                PanelAction::OpenHeld => {
+                    if let Some(link) = &link {
+                        self.message.receive_held(link);
+                    }
                     ui.request_repaint();
                 }
                 PanelAction::SendMessage => {

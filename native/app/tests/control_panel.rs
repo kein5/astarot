@@ -984,7 +984,7 @@ fn talk_ai_stop_from_hotkey_and_tray_ends_only_the_selected_conversation() {
 }
 
 #[test]
-fn held_mic_lines_append_once_to_the_main_draft_and_wait_for_submit() {
+fn held_mic_lines_wait_separately_for_an_empty_draft_and_submit() {
     let run = Run::start();
     run.ready();
     let link = &run.link;
@@ -1006,16 +1006,21 @@ fn held_mic_lines_append_once_to_the_main_draft_and_wait_for_submit() {
     core.notify("transcription_mic", json!({
         "original": {"message": "second"}, "translations": [], "delivery_reason": "held"
     }));
-    eventually("both held lines reach the draft", || {
-        message.receive_held(link);
-        message.text == "draft first second"
-    });
+    eventually("both held lines arrive", || link.held_count() == 2);
     message.receive_held(link);
-    assert_eq!(message.text, "draft first second");
+    assert_eq!(message.text, "draft");
+    message.text.clear();
+    message.receive_held(link);
+    message.receive_held(link);
+    assert_eq!(message.text, "first");
+    assert_eq!(link.held_count(), 1);
     assert!(!received(&run).iter().any(|name| name == "/run/send_message_box"));
     message.text.push('!');
     assert!(message.submit(link, SendRules::default()));
     eventually("the edited message was accepted", || message.poll(link) == Some(true));
+    message.receive_held(link);
+    assert_eq!(message.text, "second");
+    assert_eq!(link.held_count(), 0);
     assert_eq!(received(&run).iter().filter(|name| *name == "/run/send_message_box").count(), 1);
 }
 
@@ -1052,7 +1057,8 @@ fn held_input_waits_for_the_send_reply_so_a_failed_message_can_be_restored() {
         assert_eq!(reply, Some(handled));
         message.receive_held(link);
         message.receive_held(link);
-        assert_eq!(message.text, if handled { "B" } else { "A B" });
+        assert_eq!(message.text, if handled { "B" } else { "A" });
+        assert_eq!(link.held_count(), usize::from(!handled));
         assert!(link.shutdown(TIMEOUT));
     }
 }

@@ -2779,6 +2779,12 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    correction: "Correction: "
+    correct: "Correct last message"
+    previous: "Previous destinations"
+    held: "Open held message"
+    overflow: "The queue filled up. Newer lines were not kept."
+    clear_first: "Clear the draft before opening another message."
     targets: "Destinations"
     none_active: "No known destinations"
     recording_now: "Recording to files"
