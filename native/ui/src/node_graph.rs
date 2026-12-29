@@ -1056,7 +1056,8 @@ impl NodeGraphViewState {
         self.canvas.taller = self.settings.heights(&catalog, theme);
         if self.canvas.is_gliding() {
             let now = ui.input().time.unwrap_or_else(Instant::now);
-            if self.canvas.advance_glide(now, theme.motion.reduced) {
+            let skip_glide = theme.motion.reduced || !ui.theme().motion_enabled(cpui::MotionEffect::Scroll);
+            if self.canvas.advance_glide(now, skip_glide) {
                 ui.request_repaint();
             } else {
                 self.record_viewport_dirty();
