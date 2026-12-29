@@ -527,3 +527,32 @@ async fn a_client_that_never_answers_pings_is_cut_off_and_one_that_does_stays() 
     drop((silent, healthy));
     server.stop();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_projected_captions_reach_the_browser() {
+    let (server, port) = started(TOKEN);
+    let mut general = connect(port, Some(TOKEN)).await.unwrap();
+    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let (mut obs, _) =
+        tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/obs?token={TOKEN}"), stream)
+            .await
+            .unwrap();
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    server.set_obs_port(2232);
+    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut old = format!("ws://127.0.0.1:{port}/?token={TOKEN}")
+        .into_client_request()
+        .unwrap();
+    old.headers_mut()
+        .insert("Origin", "http://127.0.0.1:2232".parse().unwrap());
+    let (mut old, _) = tokio_tungstenite::client_async(old, stream).await.unwrap();
+    wait_for_clients(&server, 3);
+    server.send("private").unwrap();
+    server.send_obs("caption").unwrap();
+    server.send_settings("settings").unwrap();
+    assert_eq!(recv_text(&mut old).await, "caption");
+    assert_eq!(recv_text(&mut obs).await, "caption");
+    assert_eq!(recv_text(&mut obs).await, "settings");
+    assert_eq!(recv_text(&mut general).await, "private");
+    assert_eq!(recv_text(&mut general).await, "settings");
+}

@@ -638,6 +638,38 @@ impl StreamServers {
                                 blocked: None,
                             },
                         );
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_chat",
+                            label: text::obs_chat::LABEL,
+                            description: Some(text::obs_chat::DESC),
+                            on: config.read(keys::OBS_CHAT),
+                            name: "obs_chat",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_speaker",
+                            label: text::obs_speaker::LABEL,
+                            description: Some(text::obs_speaker::DESC),
+                            on: config.read(keys::OBS_SPEAKER),
+                            name: "obs_speaker",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_ocr",
+                            label: text::obs_ocr::LABEL,
+                            description: Some(text::obs_ocr::DESC),
+                            on: config.read(keys::OBS_OCR),
+                            name: "obs_ocr",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_names",
+                            label: text::obs_names::LABEL,
+                            description: Some(text::obs_names::DESC),
+                            on: config.read(keys::OBS_NAMES),
+                            name: "obs_names",
+                            blocked: None,
+                        });
                         let url = obs_url(&host, config.read(keys::OBS_BROWSER_SOURCE_PORT), &token);
                         // That the URL carries a key is said while the page is served.
                         let note = obs_on.then_some(text::obs_browser_source_url::DESC);

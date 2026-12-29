@@ -1515,7 +1515,7 @@ config_page:
             one_side: "証明書と秘密鍵は、両方を入れるか、両方を空にしてください。両方を空にすると、お使いのPCの中だけで使えます。"
         websocket_speaker_names:
             label: "声に付けた名前も送る"
-            desc: "WebSocketとOBSブラウザソースに送る字幕には、どの声が話したか（A、Bなど）を必ず付けます。オンにすると、声に付けた名前も付けるので、配信に名前が出ることがあります。"
+            desc: "一般のWebSocketで話者名を送ります。OBSの話者名は別に設定します。"
         websocket_token:
             label: "接続用のキーを作り直す"
             desc: "コピーしたURLをほかの人に知られたときに使います。前のURLはすぐに使えなくなります。"
@@ -1533,7 +1533,19 @@ config_page:
             section_label: "OBSブラウザソース"
         enable_obs_browser_source:
             label: "OBSブラウザソースを有効化"
-            desc: "OBS（ブラウザソース）向けに翻訳を表示するオーバーレイページをホストし、一定時間後にフェードアウトします。"
+            desc: "既定では自分の確定発話の訳だけを表示します。訳がない発話は表示しません。"
+        obs_chat:
+            label: "手入力を含める"
+            desc: "手入力した文の訳を表示します。"
+        obs_speaker:
+            label: "相手の声を含める"
+            desc: "ゲーム音声から聞き取った発話の訳を表示します。"
+        obs_ocr:
+            label: "OCRの読み取りを含める"
+            desc: "画面から読み取った文の訳を表示します。"
+        obs_names:
+            label: "OBSに話者名を表示"
+            desc: "表示を許可した声に名前があれば表示します。"
         obs_browser_source_url:
             label: "OBS URL"
             copy: "OBS URLをコピー"

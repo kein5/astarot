@@ -1492,6 +1492,18 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
         stage.key(Key::Enter);
     };
 
+    for (label, key) in [
+        ("Include typed messages", keys::OBS_CHAT),
+        ("Include other voices", keys::OBS_SPEAKER),
+        ("Include text read by OCR", keys::OBS_OCR),
+        ("Show speaker names in OBS", keys::OBS_NAMES),
+    ] {
+        assert!(!stage.app.config().read(key));
+        stage.click(Role::Switch, label);
+        stage.frames_until("the permission is saved", |stage| stage.app.config().read(key));
+        stage.click(Role::Switch, label);
+        stage.frames_until("the permission is revoked", |stage| !stage.app.config().read(key));
+    }
     // The host: 0.0.0.0 would listen on every interface, and is not sent.
     let host = "WebSocket host (IPv4)";
     enter(&mut stage, host, "0.0.0.0");

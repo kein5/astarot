@@ -1517,7 +1517,7 @@ config_page:
             one_side: "Enter both the certificate and the private key, or leave both empty to use the server on your PC only."
         websocket_speaker_names:
             label: "Send the names given to voices"
-            desc: "Captions sent over WebSocket and to the OBS browser source always say which voice spoke (A, B and so on). When this is on, they also carry the names you gave the voices, so the names can appear on your stream."
+            desc: "Include names in the general WebSocket feed. OBS has its own name setting."
         websocket_token:
             label: "Make a new connection key"
             desc: "Use this if someone else may have seen a copied URL. The old URLs stop working at once."
@@ -1535,7 +1535,19 @@ config_page:
             section_label: "OBS Browser Source"
         enable_obs_browser_source:
             label: "Enable OBS Browser Source"
-            desc: "Host a local overlay page for OBS (Browser Source) that shows translations and fades out over time."
+            desc: "Show only translations of your final speech by default. Skip lines without a translation."
+        obs_chat:
+            label: "Include typed messages"
+            desc: "Show translations of messages you type."
+        obs_speaker:
+            label: "Include other voices"
+            desc: "Show translations of speech from game audio."
+        obs_ocr:
+            label: "Include text read by OCR"
+            desc: "Show translations of text read from the screen."
+        obs_names:
+            label: "Show speaker names in OBS"
+            desc: "Use assigned names for allowed voices."
         obs_browser_source_url:
             label: "OBS URL"
             copy: "Copy the OBS URL"

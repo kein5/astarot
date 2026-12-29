@@ -12,7 +12,7 @@ Prepare OBS or a tool that can connect to a WebSocket server. For connections fr
 
 ### Show captions in a stream (OBS browser source)
 
-"Enable OBS Browser Source" serves a page for OBS to load, which shows translations. Each line fades out after a while.
+By default OBS receives only translations of your final microphone speech. No translation means no caption, even if the translator returns the original on failure. Allow typed messages, other voices and OCR separately in Advanced. Reload existing browser sources after updating.
 
 1. Turn on "Enable OBS Browser Source".
 2. Press the copy button on the "OBS URL" row in the app to copy the URL, including its key. With the default host and port, it has the form `http://127.0.0.1:2232/obs?token=<key>`. The key is masked on screen but included when copied.
@@ -30,9 +30,9 @@ While the OBS browser source is on, the WebSocket settings cannot be changed. Tu
 
 ### Who spoke
 
-When the game audio's voices are told apart ([Tell speakers apart](./transcription#tell-speakers-apart)), the OBS browser source shows who spoke above each caption, and the WebSocket messages carry it too. By default this is the voice's letter ("A", "B" and so on), not a name you gave the voice, so names do not appear on your stream.
+When you allow other voices and [tell speakers apart](./transcription#tell-speakers-apart), OBS shows a letter above each translation.
 
-To show the names too, turn on "Send the names given to voices" under Advanced. A name given after a caption was sent shows from the next caption.
+Turn on "Show speaker names in OBS" to use assigned names. "Send the names given to voices" applies only to the general WebSocket feed.
 
 ### Use it from other PCs
 
@@ -60,7 +60,7 @@ Afterwards, copy the WebSocket and OBS URLs again and set them in OBS and your t
 
 ## Check that it works
 
-Send a message and check that it appears in OBS or that your tool receives it.
+Translate a short microphone utterance and check the result in OBS before streaming.
 
 ## Troubleshooting
 

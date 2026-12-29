@@ -37,9 +37,11 @@ const retry = async () => {
     return timer.delay;
 };
 assert.equal(sockets[0].url.port, "2231");
+assert.equal(sockets[0].url.pathname, "/obs");
 sockets[0].events.open();
 sockets[0].close(); // No SETTINGS_UPDATED notification is delivered.
 assert.equal(await retry(), 500);
+assert.equal(sockets[1].url.pathname, "/obs");
 assert.equal(sockets[1].url.port, "2233", "an existing page must discover a changed WebSocket port");
 assert.equal(sockets[1].url.searchParams.get("token"), "test-token");
 assert.equal(requests[0][0], "/obs/connection");

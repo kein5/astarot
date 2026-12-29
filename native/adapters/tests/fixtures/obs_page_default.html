@@ -157,11 +157,7 @@
 
         const addMessage = (payload) => {
           const type = asString(payload?.type) || "MESSAGE";
-          const message = asString(payload?.message);
-          const translations = asStringArray(payload?.translation);
-
-          const translationText = translations.join("\n");
-          const primaryText = translationText || message;
+          const primaryText = asStringArray(payload?.translation).filter(t => t.trim()).join("\n");
           if (!primaryText) return;
 
           const msgEl = document.createElement("div");
@@ -179,13 +175,6 @@
           translationEl.className = "translation";
           translationEl.textContent = primaryText;
           msgEl.appendChild(translationEl);
-
-          if (translationText && message && message !== translationText) {
-            const originalEl = document.createElement("div");
-            originalEl.className = "original";
-            originalEl.textContent = message;
-            msgEl.appendChild(originalEl);
-          }
 
           root.appendChild(msgEl);
 
@@ -231,8 +220,8 @@
 
         const connect = () => {
           const wsUrl = SETTINGS.wsToken
-            ? `${wsScheme}://${location.hostname}:${SETTINGS.wsPort}/?token=${encodeURIComponent(SETTINGS.wsToken)}`
-            : `${wsScheme}://${location.hostname}:${SETTINGS.wsPort}`;
+            ? `${wsScheme}://${location.hostname}:${SETTINGS.wsPort}/obs?token=${encodeURIComponent(SETTINGS.wsToken)}`
+            : `${wsScheme}://${location.hostname}:${SETTINGS.wsPort}/obs`;
           let ws;
           try {
             ws = new WebSocket(wsUrl);

@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -182,7 +182,11 @@ enum Outgoing {
     Close(CloseCode, &'static str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Feed { Conversation, Obs, Settings }
+
 struct Client {
+    feed: Feed,
     tx: mpsc::UnboundedSender<Outgoing>,
     queued: Arc<AtomicUsize>,
     kill: Arc<Notify>,
@@ -215,7 +219,7 @@ struct RunState {
     error: Option<StartError>,
     pending_messages: usize,
     pending_bytes: usize,
-    sender: Option<mpsc::UnboundedSender<(Arc<str>, usize)>>,
+    sender: Option<mpsc::UnboundedSender<(Arc<str>, usize, Feed)>>,
     local_addrs: Vec<SocketAddr>,
 }
 
@@ -263,6 +267,7 @@ impl Run {
 
 struct Shared {
     keepalive: Mutex<(Duration, Duration)>,
+    obs_port: AtomicU16,
     token: RwLock<Option<String>>,
     handler: RwLock<Option<Handler>>,
     clients: Clients,
@@ -287,6 +292,7 @@ impl WebSocketServer {
             tls,
             shared: Arc::new(Shared {
                 keepalive: Mutex::new((PING_INTERVAL, PING_TIMEOUT)),
+                obs_port: AtomicU16::new(0),
                 token: RwLock::new(token),
                 handler: RwLock::new(None),
                 clients: Clients::default(),
@@ -329,6 +335,12 @@ impl WebSocketServer {
         self.shared.clients.lock().len()
     }
 
+    /// An overlay left open across an upgrade reconnects to the old root path.
+    /// Its browser origin can only narrow the feed, never grant access.
+    pub fn set_obs_port(&self, port: u16) {
+        self.shared.obs_port.store(port, Ordering::Release);
+    }
+
     /// Accept only `token` from now on and close every connection made with the old one.
     /// A client that still has the old token is refused when it reconnects.
     pub fn set_token(&self, token: &str) -> Result<(), TokenRequired> {
@@ -353,9 +365,23 @@ impl WebSocketServer {
         *self.shared.handler.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(handler));
     }
 
-    /// Queue `message` for every connected client. Before start and after stop it does
+    /// Queue `message` for conversation clients. Before start and after stop it does
     /// nothing.
     pub fn send(&self, message: &str) -> Result<(), SendError> {
+        self.enqueue(message, Feed::Conversation)
+    }
+
+    /// Only the browser caption stream receives this projection.
+    pub fn send_obs(&self, message: &str) -> Result<(), SendError> {
+        self.enqueue(message, Feed::Obs)
+    }
+
+    /// The general feed also carries display settings for existing clients.
+    pub fn send_settings(&self, message: &str) -> Result<(), SendError> {
+        self.enqueue(message, Feed::Settings)
+    }
+
+    fn enqueue(&self, message: &str, feed: Feed) -> Result<(), SendError> {
         let size = message.len();
         if size > MAX_OUTGOING_MESSAGE_SIZE {
             return Err(SendError::TooLarge);
@@ -371,7 +397,7 @@ impl WebSocketServer {
         let Some(sender) = state.sender.clone() else { return Ok(()) };
         state.pending_messages += 1;
         state.pending_bytes += size;
-        if sender.send((Arc::from(message), size)).is_err() {
+        if sender.send((Arc::from(message), size, feed)).is_err() {
             state.pending_messages -= 1;
             state.pending_bytes -= size;
         }
@@ -603,8 +629,8 @@ impl Worker {
                         }
                     });
                 }
-                Some((message, size)) = queue.recv() => {
-                    self.fan_out(&message, size);
+                Some((message, size, feed)) = queue.recv() => {
+                    self.fan_out(&message, size, feed);
                     self.run.release(size);
                     // Let keepalive, receive and stop run even while producers keep the
                     // queue full.
@@ -624,7 +650,7 @@ impl Worker {
         }
         // Release whatever was admitted but not sent.
         queue.close();
-        while let Ok((_, size)) = queue.try_recv() {
+        while let Ok((_, size, _)) = queue.try_recv() {
             self.run.release(size);
         }
         Ok(())
@@ -643,11 +669,12 @@ impl Worker {
             .map_err(|e| StartError::Io(e.kind()))
     }
 
-    fn fan_out(&self, message: &Arc<str>, size: usize) {
+    fn fan_out(&self, message: &Arc<str>, size: usize, feed: Feed) {
         let cost = size + FRAME_OVERHEAD_BYTES;
         let mut clients = self.shared.clients.lock();
         let mut evicted = Vec::new();
         for (id, client) in clients.iter() {
+            if feed != Feed::Settings && client.feed != feed { continue; }
             // Evict only this client; healthy clients lose no admitted messages and
             // never wait for another client's drain.
             if client.queued.load(Ordering::SeqCst) + cost > MAX_CLIENT_BUFFER_BYTES {
@@ -732,7 +759,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let check = shared.clone();
-    let accepted_with = Arc::new(Mutex::new(None::<String>));
+    let accepted_with = Arc::new(Mutex::new(None::<(String, Feed)>));
     let remember = accepted_with.clone();
     #[allow(clippy::result_large_err)] // The library's callback type fixes the error type.
     let authenticate = move |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
@@ -740,7 +767,13 @@ where
         let supplied = request.uri().path_and_query().map(|p| p.as_str()).and_then(query_token);
         match (expected, supplied) {
             (Some(expected), Some(supplied)) if !expected.trim().is_empty() && tokens_match(&supplied, &expected) => {
-                *remember.lock().unwrap_or_else(|e| e.into_inner()) = Some(expected);
+                let port = check.obs_port.load(Ordering::Acquire);
+                let legacy = port != 0 && request.headers().get("origin")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<tokio_tungstenite::tungstenite::http::Uri>().ok())
+                    .is_some_and(|uri| uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") {443} else {80}) == port);
+                let feed = if request.uri().path() == "/obs" || legacy { Feed::Obs } else { Feed::Conversation };
+                *remember.lock().unwrap_or_else(|e| e.into_inner()) = Some((expected, feed));
                 Ok(response)
             }
             _ => Err(forbidden()),
@@ -762,12 +795,13 @@ where
         // A token that changed during the handshake shuts this client out too. The
         // check runs under the clients lock, which set_token's eviction also takes.
         let current = shared.token.read().unwrap_or_else(|e| e.into_inner()).clone();
-        if current != *accepted_with.lock().unwrap_or_else(|e| e.into_inner()) {
+        let Some((token, feed)) = accepted_with.lock().unwrap_or_else(|e| e.into_inner()).take() else {return};
+        if current != Some(token) {
             return;
         }
         let full = clients.len() >= MAX_CLIENTS;
         if !full {
-            clients.insert(id, Client { tx: tx.clone(), queued: queued.clone(), kill: kill.clone() });
+            clients.insert(id, Client { feed, tx: tx.clone(), queued: queued.clone(), kill: kill.clone() });
         }
         full
     };
