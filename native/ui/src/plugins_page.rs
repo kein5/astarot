@@ -2021,7 +2021,7 @@ mod tests {
     #[test]
     fn v3_plugin_consent_renders_capability_checkboxes_and_requires_all_before_install() {
         let _lang = astarot_i18n::testing::use_language("en");
-        let (_dir, link) = setup();
+        let (dir, link) = setup();
         let core = link.backend().core().clone();
         let src = tempfile::tempdir().unwrap();
         let prog = if cfg!(windows) { "res.exe" } else { "res" };
@@ -2075,7 +2075,7 @@ mod tests {
             theme: SegalTheme::lilac(),
         };
         let mut ctx = Context::new(app.theme.to_cpui_theme());
-        let mut target = Offscreen::new(960.0, 960.0, 1.0).unwrap();
+        let mut target = Offscreen::new(960.0, 1800.0, 1.0).unwrap();
         settle(&mut ctx, &mut target, &mut app);
 
         click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_CHOOSE.to_string());
@@ -2105,25 +2105,42 @@ mod tests {
             .count();
         assert_eq!(checkbox_count, 9, "must show 4 base + 5 capability checkboxes");
 
-        // Tick 8 of 9 checkboxes -> Allow button must still be disabled.
-        let pending = app.page.pending_consent.as_mut().unwrap();
-        assert_eq!(pending.checks.len(), 9);
-        for check in pending.checks.iter_mut().take(8) {
-            *check = true;
+        let expected = [
+            t::PLUGIN_DATA, t::PLUGIN_RIGHTS, t::PLUGIN_BOTH_SIDES, t::PLUGIN_ONCE,
+            t::PLUGIN_CAP_RESIDENT_CHECK, t::PLUGIN_CAP_INPUT_CHECK, t::PLUGIN_CAP_EVENT_CHECK,
+            t::PLUGIN_CAP_ACTIONS_CHECK, t::PLUGIN_CAP_NETWORK_CHECK,
+        ].map(|key| key.to_string());
+        let boxes = ctx.accessibility().nodes.iter()
+            .filter(|(_, n)| n.role() == Role::CheckBox)
+            .map(|(_, n)| n.label().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(boxes, expected);
+        let root = dir.path().join("plugins");
+        let assert_unregistered = || {
+            assert!(core.plugins().unwrap().is_empty());
+            if root.exists() {
+                assert!(root.read_dir().unwrap().next().is_none(), "files copied before consent");
+            }
+        };
+        assert_unregistered();
+        for label in &expected {
+            click_label(&mut ctx, &mut target, &mut app, Role::CheckBox, label);
         }
-        let _ = ctx.frame(&mut target, &mut app);
-        let allow_disabled = ctx
-            .accessibility()
-            .nodes
-            .iter()
-            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&t::PLUGIN_ALLOW.to_string()))
-            .map(|(_, n)| n.is_disabled())
-            .expect("Allow button present");
-        assert!(allow_disabled, "Allow must stay disabled until every capability checkbox is checked");
-
-        // Tick the 9th checkbox and click Allow -> installs with consent.
-        app.page.pending_consent.as_mut().unwrap().checks[8] = true;
-        let _ = ctx.frame(&mut target, &mut app);
+        for (index, label) in expected.iter().enumerate() {
+            click_label(&mut ctx, &mut target, &mut app, Role::CheckBox, label);
+            let checks = &app.page.pending_consent.as_ref().unwrap().checks;
+            assert_eq!(checks.len(), expected.len());
+            for (i, checked) in checks.iter().enumerate() {
+                assert_eq!(*checked, i != index, "toggling {label} changed the wrong checkbox");
+            }
+            let allow = t::PLUGIN_ALLOW.to_string();
+            assert!(ctx.accessibility().nodes.iter()
+                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(&allow))
+                .expect("Allow button present").1.is_disabled(), "Allow enabled without {label}");
+            click_label(&mut ctx, &mut target, &mut app, Role::Button, &allow);
+            assert!(app.page.has_pending_consent());
+            assert_unregistered();
+            click_label(&mut ctx, &mut target, &mut app, Role::CheckBox, label);
+        }
         let allow_disabled_now = ctx
             .accessibility()
             .nodes
