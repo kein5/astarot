@@ -125,9 +125,10 @@ fn without_a_cable_the_guide_says_how_to_get_one_and_keeps_looking() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         let mut stage = Stage::open(MicStatus { supported: true, ..MicStatus::default() }, Check::Idle);
-        for key in [text::TITLE, text::PURPOSE, text::NOT_NEEDED, text::install::SETUP, text::install::THIRD_PARTY, text::install::SEARCHING] {
+        for key in [text::install::GUIDE_TITLE, text::PURPOSE, text::NOT_NEEDED, text::install::ADMIN_DETAIL, text::install::THIRD_PARTY, text::install::SEARCHING] {
             assert!(stage.says(&key.to_string()), "{language}: {key:?}");
         }
+        assert!(stage.says("VBCABLE_Setup_x64.exe") && stage.says("Install Driver"));
         assert!(stage.find(Role::Button, &text::test::START.to_string()).is_none(), "{language}: nothing to test yet");
         // The download page opens in the browser, through the allow-list; the app downloads nothing.
         assert_eq!(stage.focused(), Some((Role::Button, text::install::OPEN_PAGE.to_string())), "{language}");
@@ -150,8 +151,9 @@ fn a_list_that_could_not_be_read_is_said_in_place_of_the_search() {
 fn a_cable_found_shows_its_two_ends_and_whether_speech_plays_into_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::open(found(false), Check::Idle);
-    assert!(stage.says("Playback end (ASTAROT's output): CABLE Input"));
-    assert!(stage.says("Recording end (VRChat's microphone): CABLE Output"));
+    assert!(stage.says(&text::found::ROUTE_MISMATCH.to_string()));
+    assert!(stage.says(&text::found::PLAYBACK.to_string()) && stage.says("CABLE Input"));
+    assert!(stage.says(&text::found::RECORDING.to_string()) && stage.says("CABLE Output"));
     assert!(stage.says("The text-to-speech output device is not \"CABLE Input\"."));
     assert!(stage.says("choose \"CABLE Output\" as the Microphone"), "the last step names the recording end");
     // The test's button has the keyboard, and nothing was played by opening.
@@ -170,6 +172,17 @@ fn a_cable_found_shows_its_two_ends_and_whether_speech_plays_into_it() {
     let set = Stage::open(found(true), Check::Idle);
     assert!(set.says("The text-to-speech output device is \"CABLE Input\"."));
     assert!(set.find(Role::Button, &text::found::OPEN_TTS.to_string()).is_none());
+}
+
+#[test]
+fn an_unmatched_route_focuses_settings_when_the_host_offers_it() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::open(found(false), Check::Idle);
+    stage.app.guide.offer_output_setting(true);
+    stage.frames(4);
+    assert_eq!(stage.focused(), Some((Role::Button, text::found::OPEN_TTS.to_string())));
+    stage.click(Role::Button, &text::found::OPEN_TTS.to_string());
+    assert_eq!(stage.app.actions, [GuideAction::OpenTtsSettings]);
 }
 
 #[test]
