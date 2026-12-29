@@ -476,7 +476,9 @@ pub fn said_under(ui: &mut Ui<'_>, theme: &SegalTheme, blocked: Option<&str>, re
         status_readout(ui, theme, if failed { ReadoutTone::Warning } else { ReadoutTone::Info }, why);
     }
     if let Some(refusal) = refusal {
-        status_readout(ui, theme, ReadoutTone::Failed, refusal);
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Failed} message={refusal} />
+        });
     }
 }
 
@@ -607,15 +609,25 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
     page.row(ui, row.id, 0.0, |ui, page| {
         setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
-                    let slid = slider_field(ui, page, sliders, spec);
-                    focused = slid.focused;
-                    save = slid.save;
-                    ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
-                });
-                said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-sm items-center">
+                                {
+                                    let spec = SliderSpec { blocked: row.blocked, id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
+                                    let slid = slider_field(ui, page, sliders, spec);
+                                    focused = slid.focused;
+                                    save = slid.save;
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="text-secondary">{(row.said)(slid.shown)}</text>
+                                    });
+                                }
+                            </row>
+                        });
+                        said_under(ui, theme, row.blocked.map(|key| key.to_string()).as_deref(), row.refusal);
+                    }
+                </col>
             });
             focused
         });
@@ -833,22 +845,30 @@ fn choice<O>(
     page.row(ui, row.id, 0.0, |ui, page| {
         let control = |ui: &mut Ui<'_>| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let waits = work.map(|work| work.words.as_str());
-                let hint = [description.as_deref(), blocked.as_deref(), waits].into_iter().flatten().collect::<Vec<_>>().join(" ");
-                let hint = (!hint.is_empty()).then_some(hint.as_str());
-                ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                    let response;
-                    (response, save) = working_field(ui, theme, work, |ui| field(ui, &label, hint));
-                    land(ui, page, row.id, &response, row.disabled);
-                    focused = response.focused();
-                    if let Some(again) = beside.again {
-                        let button = again_button(ui, page, &label, description.as_deref(), again);
-                        again_pressed = button.clicked() && !again.disabled;
-                        focused |= button.focused();
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let waits = work.map(|work| work.words.as_str());
+                        let hint = [description.as_deref(), blocked.as_deref(), waits].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                        let hint = (!hint.is_empty()).then_some(hint.as_str());
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-xs items-center">
+                                {
+                                    let response;
+                                    (response, save) = working_field(ui, theme, work, |ui| field(ui, &label, hint));
+                                    land(ui, page, row.id, &response, row.disabled);
+                                    focused = response.focused();
+                                    if let Some(again) = beside.again {
+                                        let button = again_button(ui, page, &label, description.as_deref(), again);
+                                        again_pressed = button.clicked() && !again.disabled;
+                                        focused |= button.focused();
+                                    }
+                                }
+                            </row>
+                        });
+                        said_under(ui, theme, blocked.as_deref(), row.refusal);
                     }
-                });
-                said_under(ui, theme, blocked.as_deref(), row.refusal);
+                </col>
             });
             focused
         };
@@ -1192,10 +1212,14 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     page.row(ui, row.id, 0.0, |ui, page| {
         setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
-                (focused, submitted) = text_field(ui, page, texts, spec);
-                said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
+                        (focused, submitted) = text_field(ui, page, texts, spec);
+                        said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+                    }
+                </col>
             });
             focused
         });
@@ -1252,48 +1276,56 @@ pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut Pa
     let mut sent_with = None;
     let details = if compact { None } else { row.description };
     setting_row_with_focus(ui, theme, &label, details, |ui| {
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let state = if pending { feedback::SAVING } else if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
-            if !compact {
-                ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            }
-            // Where the key typed next goes, while it is not the address saved.
-            if let Some(url) = row.pair_url {
-                let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
-                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
-            }
-            let spec = TextSpec { blocked: None, range: None, id: row.id, name: &label, description: row.description, saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
-            let controls = if compact && ui.available_width() > 260. * theme.ui_scaling_percent as f32 / 100. {
-                ui.row().items_center()
-            } else {
-                ui.column()
-            };
-            controls.w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                (focused, submitted) = text_field_with(ui, page, texts, spec, true);
-                if compact {
-                    let short = if pending { feedback::SAVING } else if row.has_key { key_text::SAVED_SHORT } else { key_text::EMPTY_SHORT };
-                    let color = if row.has_key && !pending { theme.palette.success } else { theme.palette.secondary_text };
-                    ui.row().rounded(theme.radii.group).bg(theme.palette.canvas).px(theme.spacing.small).children(|ui| {
-                        ui.text(short.to_string()).text_size(theme.typography.description).text_color(color);
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-xs">
+                {
+                    let state = if pending { feedback::SAVING } else if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
+                    if !compact {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-secondary">{state.to_string()}</text>
+                        });
+                    }
+                    // Where the key typed next goes, while it is not the address saved.
+                    if let Some(url) = row.pair_url {
+                        let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-state-failed">{words}</text>
+                        });
+                    }
+                    let spec = TextSpec { blocked: None, range: None, id: row.id, name: &label, description: row.description, saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
+                    let controls = if compact && ui.available_width() > 260. * theme.ui_scaling_percent as f32 / 100. {
+                        ui.row().items_center()
+                    } else {
+                        ui.column()
+                    };
+                    controls.w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        (focused, submitted) = text_field_with(ui, page, texts, spec, true);
+                        if compact {
+                            let short = if pending { feedback::SAVING } else if row.has_key { key_text::SAVED_SHORT } else { key_text::EMPTY_SHORT };
+                            let color = if row.has_key && !pending { theme.palette.success } else { theme.palette.secondary_text };
+                            ui.row().rounded(theme.radii.group).bg(theme.palette.canvas).px(theme.spacing.small).children(|ui| {
+                                ui.text(short.to_string()).text_size(theme.typography.description).text_color(color);
+                            });
+                        }
+                        if row.has_key {
+                            let words = key_text::DELETE_KEY.to_string();
+                            let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);
+                            delete = confirmed;
+                            focused |= active;
+                        }
+                        if row.page_url.is_some() {
+                            // Short on the button, so that it fits a narrow window; whole for
+                            // assistive technology.
+                            let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
+                            let button = ui.button(key_text::GET_KEY.to_string()).small().ghost().aria_label(&said).row_description(row.description).response();
+                            page.tab_stop(&button);
+                            get_key = button.clicked();
+                            focused |= button.focused();
+                        }
                     });
+                    said_under(ui, theme, None, texts.problem(row.id).or(refusal.as_deref()));
                 }
-                if row.has_key {
-                    let words = key_text::DELETE_KEY.to_string();
-                    let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);
-                    delete = confirmed;
-                    focused |= active;
-                }
-                if row.page_url.is_some() {
-                    // Short on the button, so that it fits a narrow window; whole for
-                    // assistive technology.
-                    let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                    let button = ui.button(key_text::GET_KEY.to_string()).small().ghost().aria_label(&said).row_description(row.description).response();
-                    page.tab_stop(&button);
-                    get_key = button.clicked();
-                    focused |= button.focused();
-                }
-            });
-            said_under(ui, theme, None, texts.problem(row.id).or(refusal.as_deref()));
+            </col>
         });
         focused
     });
@@ -1382,19 +1414,27 @@ pub fn is_local_or_lan_url(url: &str) -> bool {
 /// address targeting another PC on the LAN (ADR-030).
 pub fn show_plaintext_lan_warning(ui: &mut Ui<'_>, theme: &SegalTheme, url: &str) {
     if is_plaintext_lan_url(url) {
-        status_readout(ui, theme, ReadoutTone::Warning, &feedback::PLAINTEXT_LAN_WARNING.to_string());
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Warning} message={&feedback::PLAINTEXT_LAN_WARNING.to_string()} />
+        });
     }
 }
 
 /// Shows a copyable minimal startup command hint for a remote server on another PC.
 pub fn show_remote_command_hint(ui: &mut Ui<'_>, theme: &SegalTheme, command: &str) {
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        ui.text(feedback::REMOTE_COMMAND_HINT.to_string())
-            .w_fill()
-            .text_size(theme.typography.description)
-            .text_color(theme.palette.description_text);
-        // i18n-exempt: CLI command to copy onto the remote PC
-        ui.text(command).mono().w_fill().text_size(theme.typography.description).selectable();
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full gap-xs">
+            {
+                ui.text(feedback::REMOTE_COMMAND_HINT.to_string())
+                    .w_fill()
+                    .text_size(theme.typography.description)
+                    .text_color(theme.palette.description_text);
+                // i18n-exempt: CLI command to copy onto the remote PC
+                segal_cpui::view!(ui, theme, {
+                    <text class="font-mono w-full text-description select-text">{command}</text>
+                });
+            }
+        </col>
     });
 }
 
@@ -1469,44 +1509,50 @@ pub fn remote_secret_row(
     let (mut focused, mut submitted, mut delete) = (false, false, false);
     let mut sent_with = None;
     setting_row_with_focus(ui, theme, &label, None, |ui| {
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let state = if writes.is_pending(row.id) {
-                feedback::SAVING
-            } else if !secret.configured {
-                feedback::REMOTE_KEY_NOT_SET
-            } else if secret.stored {
-                feedback::REMOTE_KEY_STORED
-            } else {
-                feedback::REMOTE_KEY_MEMORY
-            };
-            ui.text(state.to_string())
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.secondary_text);
-            if let Some(url) = row.pair_url {
-                let words = tr!(feedback::KEY_WITH_URL, url = url).to_string();
-                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
-            }
-            let spec = TextSpec {
-                blocked: None,
-                range: None,
-                id: row.id,
-                name: &label,
-                description: None,
-                saved: "",
-                placeholder: Some(&placeholder),
-                width: None,
-                disabled: !ready,
-                pending,
-            };
-            (focused, submitted) = text_field_with(ui, page, texts, spec, true);
-            if secret.configured {
-                let words = feedback::DELETE_KEY.to_string();
-                let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);
-                delete = confirmed;
-                focused |= active;
-            }
-            said_under(ui, theme, None, texts.problem(row.id).or(refusal.as_deref()));
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-xs">
+                {
+                    let state = if writes.is_pending(row.id) {
+                        feedback::SAVING
+                    } else if !secret.configured {
+                        feedback::REMOTE_KEY_NOT_SET
+                    } else if secret.stored {
+                        feedback::REMOTE_KEY_STORED
+                    } else {
+                        feedback::REMOTE_KEY_MEMORY
+                    };
+                    ui.text(state.to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                    if let Some(url) = row.pair_url {
+                        let words = tr!(feedback::KEY_WITH_URL, url = url).to_string();
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-state-failed">{words}</text>
+                        });
+                    }
+                    let spec = TextSpec {
+                        blocked: None,
+                        range: None,
+                        id: row.id,
+                        name: &label,
+                        description: None,
+                        saved: "",
+                        placeholder: Some(&placeholder),
+                        width: None,
+                        disabled: !ready,
+                        pending,
+                    };
+                    (focused, submitted) = text_field_with(ui, page, texts, spec, true);
+                    if secret.configured {
+                        let words = feedback::DELETE_KEY.to_string();
+                        let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);
+                        delete = confirmed;
+                        focused |= active;
+                    }
+                    said_under(ui, theme, None, texts.problem(row.id).or(refusal.as_deref()));
+                }
+            </col>
         });
         focused
     });
