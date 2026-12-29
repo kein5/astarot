@@ -87,7 +87,7 @@ struct Args {
     bmf: Option<PathBuf>,
     device: String,
     label: String,
-    /// Realtime recognition's `silence_duration_ms`; the server's own when absent.
+    /// Realtime recognition's `silence_duration_ms`; the core's default when absent.
     silence_ms: Option<u64>,
 }
 
