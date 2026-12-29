@@ -1,25 +1,24 @@
 //! The app's themes: a few presets and the user's own, each made of two colors.
 //!
-//! A port of 0.8.x's `src-ui/logics/theme/themes.ts` and `palette.ts` (v0.8.0), so a saved `THEME`
-//! setting gives the same colors here as it gave there. The base color gives the grounds, the
-//! greys and the text their hue; the accent color gives the primary actions, the selection, the active
-//! state and the keyboard focus theirs. Every derived step keeps the lightness it has in the
-//! Lilac theme (`DESIGN.md` "Colors"), so a theme changes hues, never what is light or dark: no
-//! theme is a light one. A step that misses a contrast `DESIGN.md` asks for is then made lighter
-//! or darker within its hue until it reaches it. Warning, failed and the destructive fills keep
-//! their colors in every theme: they carry a meaning, not the theme's look.
+//! This port preserves the colors of saved `THEME` settings from the former TypeScript UI.
+//! The base color sets the hue of backgrounds, greys and text. The accent color sets the hue
+//! of primary actions, selections, active states and keyboard focus. Dark themes start each step
+//! with the lightness of its counterpart in the Lilac theme (`DESIGN.md` "Colors"). Light themes
+//! keep the same lightest-to-darkest scale order (50 to 900) and map grounds to the light end and
+//! text, borders and focus to the darker end. A step that misses a contrast `DESIGN.md` asks for
+//! is then made lighter or darker within its hue until it reaches it. Warning, failed, the
+//! destructive fills and the speakers keep their hues in every theme: they carry a meaning, not
+//! the theme's look.
 //!
-//! The tokens keep the names of the CSS variables in 0.8.x's
-//! `src-ui/views/app/_index_css/variables.css`. `tests/data/theme_tokens.txt` holds what the
-//! TypeScript code derived (its `themes.test.ts` wrote the file; both went with the browser UI),
-//! and the tests here compare against it.
+//! Tokens retain the original CSS variable names. The Rust tests compare dark theme values
+//! with the former TypeScript implementation's output in `tests/data/theme_tokens.txt`.
 
 use cpui::Color;
 
 use crate::color::{
     Oklch, Rgb, contrast, from_oklch, from_oklch_keeping_hue, from_u32, luminance, parse_hex, to_oklch, to_u32,
 };
-use crate::tokens::{KeptColors, SegalPalette, SegalScale, SegalTheme};
+use crate::tokens::{FOCUS_RING_ALPHA, KeptColors, SegalPalette, SegalScale, SegalTheme, tint_over};
 
 /// The preset name of the user's own two colors.
 pub const CUSTOM_PRESET: &str = "custom";
@@ -28,33 +27,59 @@ pub const DEFAULT_PRESET: &str = "graphite";
 /// The id of Lilac, the former default, which the screens once called Dark Plum. Saved settings
 /// name it by this id, so the id stays.
 const LILAC_PRESET: &str = "dark_plum";
+/// Diurnal keeps the saved id of its former name, Paper.
+const DIURNAL_PRESET: &str = "paper";
 
-/// The two colors a theme is made of.
+/// Diurnal keeps the original storage key so old settings and new selections agree.
+pub fn canonical_preset(id: &str) -> &str {
+    match id {
+        "Paper" | "Diurnal" | "diurnal" => DIURNAL_PRESET,
+        _ => id,
+    }
+}
+
+/// The two colors a theme is made of, together with whether it derives a light or dark palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeColors {
     base: Rgb,
     accent: Rgb,
+    light: bool,
 }
 
 impl ThemeColors {
     /// The colors of the default theme, Graphite.
     pub const DEFAULT: Self = Self::from_rgb(0x1f1f22, 0x9aa8f0);
     /// Dark Plum and Lilac, the brand colors [`TOKENS`] was made for (`DESIGN.md` "Colors"). The
-    /// other themes, the default too, are derived from the tokens of these two.
+    /// other dark themes, the default too, are derived from the tokens of these two.
     pub(crate) const LILAC: Self = Self::from_rgb(0x261633, 0xa47af5);
+    /// The original Paper palette, now called Diurnal.
+    pub(crate) const DIURNAL: Self = Self::from_rgb(0xf3f4f8, 0x4c58c2).with_light(true);
 
-    /// Two colors as `0xrrggbb`.
+    /// Two colors as `0xrrggbb` for a dark theme.
     pub const fn from_rgb(base: u32, accent: u32) -> Self {
-        Self { base: from_u32(base), accent: from_u32(accent) }
+        Self { base: from_u32(base), accent: from_u32(accent), light: false }
     }
 
     /// Two colors as `#rrggbb`, in either case; `None` when either is anything else.
     pub fn from_hex(base: &str, accent: &str) -> Option<Self> {
-        Some(Self { base: parse_hex(base)?, accent: parse_hex(accent)? })
+        Some(Self { base: parse_hex(base)?, accent: parse_hex(accent)?, light: false })
+    }
+
+    /// Returns a copy configured to derive a light (`true`) or dark (`false`) palette.
+    #[must_use]
+    pub const fn with_light(mut self, light: bool) -> Self {
+        self.light = light;
+        self
+    }
+
+    /// Whether this theme derives a light palette.
+    pub const fn is_light(self) -> bool {
+        self.light
     }
 
     /// The colors of the theme a saved `THEME` setting names: its preset and the user's own two
-    /// colors. A preset this version does not know (one a newer version saved) is the default,
+    /// colors. Diurnal accepts its saved id `paper` and the aliases `Paper`, `diurnal` and `Diurnal`.
+    /// A preset this version does not know (one a newer version saved) is the default,
     /// and so is a setting whose own colors are not `#rrggbb`, whichever preset it names.
     pub fn for_setting(preset: &str, custom_base: &str, custom_accent: &str) -> Self {
         let Some(custom) = Self::from_hex(custom_base, custom_accent) else {
@@ -63,6 +88,7 @@ impl ThemeColors {
         if preset == CUSTOM_PRESET {
             return custom;
         }
+        let preset = canonical_preset(preset);
         PRESETS.iter().find(|known| known.id == preset).map_or(Self::DEFAULT, |known| known.colors)
     }
 
@@ -101,14 +127,36 @@ pub struct ThemePreset {
     pub colors: ThemeColors,
 }
 
+impl ThemePreset {
+    /// The English name to show for the preset: Graphite, Lilac and so on. A preset that is not
+    /// one of [`PRESETS`] shows its id.
+    pub fn name(&self) -> &'static str {
+        match self.id {
+            DEFAULT_PRESET => "Graphite",
+            LILAC_PRESET => "Lilac",
+            "midnight" => "Midnight",
+            "lagoon" => "Lagoon",
+            "forest" => "Forest",
+            "rose" => "Rose",
+            DIURNAL_PRESET => "Diurnal",
+            "tabloid" => "Tabloid",
+            "papyrus" => "Papyrus",
+            id => id,
+        }
+    }
+}
+
 /// The presets, in the order the settings show them. The default first.
-pub const PRESETS: [ThemePreset; 6] = [
+pub const PRESETS: [ThemePreset; 9] = [
     ThemePreset { id: DEFAULT_PRESET, colors: ThemeColors::DEFAULT },
     ThemePreset { id: LILAC_PRESET, colors: ThemeColors::LILAC },
     ThemePreset { id: "midnight", colors: ThemeColors::from_rgb(0x14203a, 0x6ea8fe) },
     ThemePreset { id: "lagoon", colors: ThemeColors::from_rgb(0x10272b, 0x3fc8c2) },
     ThemePreset { id: "forest", colors: ThemeColors::from_rgb(0x15261c, 0x62c98c) },
     ThemePreset { id: "rose", colors: ThemeColors::from_rgb(0x2a1523, 0xec7fc0) },
+    ThemePreset { id: DIURNAL_PRESET, colors: ThemeColors::DIURNAL },
+    ThemePreset { id: "tabloid", colors: ThemeColors::from_rgb(0xf0f5f2, 0x426b57).with_light(true) },
+    ThemePreset { id: "papyrus", colors: ThemeColors::from_rgb(0xf5e4ae, 0x806114).with_light(true) },
 ];
 
 /// Where a token's color comes from.
@@ -330,7 +378,7 @@ fn derive(value: Rgb, source: Source, colors: ThemeColors) -> Rgb {
 impl SegalPalette {
     /// The palette of a theme's two colors. Dark Plum and Lilac give [`SegalPalette::lilac`].
     pub fn from_colors(colors: ThemeColors) -> Self {
-        Self::from_tokens(&ThemeTokens::of(colors))
+        if colors.is_light() { Self::from_light_colors(colors) } else { Self::from_tokens(&ThemeTokens::of(colors)) }
     }
 
     fn from_tokens(tokens: &ThemeTokens) -> Self {
@@ -346,6 +394,134 @@ impl SegalPalette {
             ..KeptColors::LILAC
         };
         Self::from_scales(brand, neutral, tokens.color("--vox_on_primary"), kept)
+    }
+
+    fn from_light_colors(colors: ThemeColors) -> Self {
+        let to_color = |rgb: Rgb| Color::hex(to_u32(rgb));
+        let rgb_of = |c: Color| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+        let blend = |fg: Rgb, bg: Rgb, alpha: f32| rgb_of(tint_over(to_color(fg).alpha(alpha), to_color(bg)));
+
+        let base = to_oklch(colors.base);
+        let accent = to_oklch(colors.accent);
+        let base_chroma = base.chroma.min(0.03);
+
+        let make_step =
+            |lightness: f64, chroma: f64, hue: f64| from_oklch_keeping_hue(Oklch { lightness, chroma, hue });
+        let darken_until = |start_l: f64, chroma: f64, hue: f64, ok: &dyn Fn(Rgb) -> bool| {
+            let mut color = make_step(start_l, chroma, hue);
+            let mut step = 0;
+            while step <= 200 && !ok(color) {
+                step += 1;
+                color = from_oklch(Oklch { lightness: start_l - f64::from(step) * 0.005, chroma, hue });
+            }
+            color
+        };
+
+        // Light grounds and surfaces: step 50 is the crispest elevated white, 200 the canvas,
+        // 300 the recessed rail, 400 hairline dividers / grooves / hover fill.
+        let n50 = make_step(0.996, base_chroma * 0.25, base.hue);
+        let n100 = make_step(0.980, base_chroma * 0.60, base.hue);
+        let n200 = make_step(0.959, base_chroma, base.hue);
+        let n300 = make_step(0.931, base_chroma, base.hue);
+        let n400 = make_step(0.864, base_chroma, base.hue);
+
+        // Light brand tints (50..300), with step 100 as the selection fill.
+        let b50 = make_step(0.955, accent.chroma * 0.16, accent.hue);
+        let b100 = make_step(0.922, accent.chroma * 0.28, accent.hue);
+        let b200 = make_step(0.840, accent.chroma * 0.45, accent.hue);
+        let b300 = make_step(0.720, accent.chroma * 0.72, accent.hue);
+
+        // Selected item row ground over the rail (`item_list::selected_ground` uses alpha 0.65).
+        let selected_row = blend(b100, n300, 0.65);
+
+        // Dark neutral roles (500..900), strictly decreasing in OKLCH lightness.
+        let n500 = darken_until(0.559, base_chroma, base.hue, &|c| {
+            contrast(c, n100) >= 3.5
+                && [n50, n200, n300, selected_row].into_iter().all(|g| contrast(c, g) >= 3.0)
+                && contrast([255, 255, 255], c) >= 3.0
+        });
+        let n600_start = 0.439_f64.min(to_oklch(n500).lightness - 0.04);
+        let n600 = darken_until(n600_start, base_chroma, base.hue, &|c| {
+            [n50, n100, n200, n300].into_iter().all(|g| contrast(c, g) >= 4.5)
+        });
+        let n700_start = 0.285_f64.min(to_oklch(n600).lightness - 0.04);
+        let n700 = darken_until(n700_start, base_chroma, base.hue, &|c| {
+            [n50, n100, n200, n300, b100].into_iter().all(|g| contrast(c, g) >= 4.5)
+                && contrast(blend(c, n100, 0.8), n100) >= 4.5
+                && contrast(blend(c, selected_row, 0.52), selected_row) >= 3.0
+        });
+        let n800_start = 0.215_f64.min(to_oklch(n700).lightness - 0.04);
+        let n800 = darken_until(n800_start, base_chroma, base.hue, &|c| {
+            [n50, n100, n200, n300, n400, b100, selected_row].into_iter().all(|g| contrast(c, g) >= 4.5)
+                && contrast(blend(c, n100, 0.72), n100) >= 4.5
+                && contrast(blend(c, n200, 0.72), n200) >= 4.5
+        });
+        let n900_start = 0.155_f64.min(to_oklch(n800).lightness - 0.04);
+        let n900 = make_step(n900_start.max(0.05), base_chroma, base.hue);
+
+        // Dark brand roles (400..900), strictly decreasing in OKLCH lightness.
+        let on_primary = n50;
+        let b400 = darken_until(0.544, accent.chroma * 0.95, accent.hue, &|c| contrast(on_primary, c) >= 4.5);
+        let b500_start = 0.496_f64.min(to_oklch(b400).lightness - 0.035);
+        let b500 = darken_until(b500_start, accent.chroma, accent.hue, &|c| {
+            contrast(c, n100) >= 4.5 && contrast(on_primary, c) >= 5.0 && contrast(c, selected_row) >= 3.0
+        });
+        let active_tint_bg = blend(b500, n100, 0x29 as f32 / 255.0);
+        let b600_start = 0.444_f64.min(to_oklch(b500).lightness - 0.035);
+        let b600 = darken_until(b600_start, accent.chroma, accent.hue, &|c| {
+            contrast(on_primary, c) >= 4.5
+                && [n100, n200, n300, active_tint_bg].into_iter().all(|g| contrast(c, g) >= 4.5)
+                && contrast(c, n400) >= 3.0
+                && contrast(c, selected_row) >= 3.0
+        });
+        let b700_l = 0.376_f64.min(to_oklch(b600).lightness - 0.035).max(0.18);
+        let b700 = make_step(b700_l, accent.chroma * 0.92, accent.hue);
+        let b800_start = 0.305_f64.min(to_oklch(b700).lightness - 0.035).max(0.12);
+        let b800 = darken_until(b800_start, accent.chroma * 0.80, accent.hue, &|c| {
+            [n50, n100, n200, n300].into_iter().all(|g| contrast(blend(c, g, FOCUS_RING_ALPHA), g) >= 3.0)
+                && contrast(c, selected_row) >= 3.0
+        });
+        let b900_l = 0.239_f64.min(to_oklch(b800).lightness - 0.035).max(0.05);
+        let b900 = make_step(b900_l, accent.chroma * 0.65, accent.hue);
+
+        // Kept semantic hues adjusted for light grounds: warning, failed and the four speakers
+        // keep the exact hues of `KeptColors::LILAC`, while `danger` / `danger_active` already
+        // meet >= 4.5:1 against `on_danger` (neutral 50).
+        let state_tint = 0x26 as f32 / 255.0;
+        let warning_ref = to_oklch(rgb_of(KeptColors::LILAC.state_warning));
+        let state_warning = darken_until(0.54, 0.125, warning_ref.hue, &|c| {
+            let tint_bg = blend(c, n100, state_tint);
+            [n50, n100, n200, n300, tint_bg].into_iter().all(|g| contrast(c, g) >= 4.5)
+                && contrast(c, n400) >= 3.0
+                && contrast(c, selected_row) >= 3.0
+        });
+        let failed_ref = to_oklch(rgb_of(KeptColors::LILAC.state_failed));
+        let state_failed = darken_until(0.54, 0.145, failed_ref.hue, &|c| {
+            let tint_bg = blend(c, n100, state_tint);
+            let danger_press = blend(c, n200, 0.06);
+            [n50, n100, n200, n300, tint_bg, danger_press].into_iter().all(|g| contrast(c, g) >= 4.5)
+                && contrast(c, n400) >= 3.0
+                && contrast(c, selected_row) >= 3.0
+        });
+        let derive_speaker = |ref_color: Color| {
+            let s = to_oklch(rgb_of(ref_color));
+            to_color(darken_until(0.54, s.chroma, s.hue, &|c| {
+                [n50, n100, n200, n300].into_iter().all(|g| contrast(c, g) >= 4.5) && contrast(c, selected_row) >= 3.0
+            }))
+        };
+        let kept = KeptColors {
+            state_warning: to_color(state_warning),
+            state_failed: to_color(state_failed),
+            speaker_a: derive_speaker(KeptColors::LILAC.speaker_a),
+            speaker_b: derive_speaker(KeptColors::LILAC.speaker_b),
+            speaker_c: derive_speaker(KeptColors::LILAC.speaker_c),
+            speaker_d: derive_speaker(KeptColors::LILAC.speaker_d),
+            ..KeptColors::LILAC
+        };
+
+        let brand = SegalScale::new([b50, b100, b200, b300, b400, b500, b600, b700, b800, b900].map(to_color));
+        let neutral = SegalScale::new([n50, n100, n200, n300, n400, n500, n600, n700, n800, n900].map(to_color));
+        Self::from_light_scales(brand, neutral, to_color(on_primary), kept)
     }
 }
 
@@ -409,7 +585,7 @@ pub(crate) fn sample_seeds() -> Vec<Rgb> {
 #[cfg(test)]
 pub(crate) fn sample_themes() -> Vec<ThemeColors> {
     let seeds = sample_seeds();
-    seeds.iter().flat_map(|&base| seeds.iter().map(move |&accent| ThemeColors { base, accent })).collect()
+    seeds.iter().flat_map(|&base| seeds.iter().map(move |&accent| ThemeColors { base, accent, light: false })).collect()
 }
 
 #[cfg(test)]
@@ -478,7 +654,10 @@ mod tests {
     #[test]
     fn the_presets_and_the_default_values_are_the_shipping_uis() {
         let expected = lines("preset");
-        assert_eq!(PRESETS.len(), expected.len());
+        // The TypeScript reference lists the six dark presets only.
+        let dark_presets = PRESETS.iter().filter(|preset| !preset.colors.is_light()).count();
+        assert_eq!(dark_presets, expected.len());
+        assert_eq!(PRESETS.len(), expected.len() + 3);
         // The file keeps the order from when Lilac was the default.
         for expected in &expected {
             let preset = PRESETS.iter().find(|preset| preset.id == expected[1]).expect(expected[1]);
@@ -568,14 +747,28 @@ mod tests {
     }
 
     #[test]
+    fn every_preset_has_a_name_of_one_word() {
+        let names = PRESETS.map(|preset| preset.name());
+        assert_eq!(
+            names,
+            ["Graphite", "Lilac", "Midnight", "Lagoon", "Forest", "Rose", "Diurnal", "Tabloid", "Papyrus"]
+        );
+        assert_eq!(ThemePreset { id: "my_own", colors: ThemeColors::DEFAULT }.name(), "my_own");
+    }
+
+    #[test]
     fn every_preset_meets_design_md_contrast_targets() {
         for preset in PRESETS {
             let p = SegalPalette::from_colors(preset.colors);
             assert_design_md_contrasts(&p, preset.id);
-            // Dark Plum on Lilac is 5.4:1, and every preset's canvas on its accent reaches 5:1.
+            // Dark Plum on Lilac is 5.4:1, and every preset's on_primary on its accent reaches 5:1.
             assert!(contrast_ratio(p.on_primary, p.primary) >= 5.0, "{}", preset.id);
-            // Text on a fill is the theme's canvas, as Dark Plum is on Lilac.
-            assert_eq!(p.on_primary, p.canvas, "{}", preset.id);
+            if preset.colors.is_light() {
+                assert_eq!(p.on_primary, p.surface_elevated, "{}", preset.id);
+            } else {
+                // Text on a fill is the theme's canvas, as Dark Plum is on Lilac.
+                assert_eq!(p.on_primary, p.canvas, "{}", preset.id);
+            }
             // The fills that keep their colors carry the theme's text and canvas.
             assert!(contrast_ratio(p.on_danger, p.danger) >= 4.5, "{}", preset.id);
             assert!(contrast_ratio(p.on_success, p.success) >= 4.5, "{}", preset.id);
@@ -586,6 +779,25 @@ mod tests {
     #[test]
     fn every_preset_keeps_its_hues_and_its_order_of_lightness() {
         for preset in PRESETS {
+            if preset.colors.is_light() {
+                let p = SegalPalette::from_colors(preset.colors);
+                let to_rgb = |c: Color| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+                let base = to_oklch(preset.colors.base);
+                let accent = to_oklch(preset.colors.accent);
+                for (scale, from) in [(p.neutral, base), (p.brand, accent)] {
+                    let steps: Vec<_> = scale.steps().into_iter().map(|c| to_oklch(to_rgb(c))).collect();
+                    for step in &steps {
+                        assert!(step.chroma <= from.chroma + 0.002, "{}: step is more vivid than its color", preset.id);
+                        if step.chroma > 0.02 {
+                            assert!(hue_apart(step.hue, from.hue) <= 3.0, "{}: hue {:.1}", preset.id, step.hue);
+                        }
+                    }
+                    for pair in steps.windows(2) {
+                        assert!(pair[1].lightness < pair[0].lightness, "{}: scale not descending", preset.id);
+                    }
+                }
+                continue;
+            }
             // Derived, Lilac too: the stylesheet keeps the brand's own greys as they are.
             let tokens = ThemeTokens::derived(preset.colors);
             let mut greys: Vec<(u32, f64)> = Vec::new();
@@ -702,7 +914,7 @@ mod tests {
             assert!(scaled.spacing.small > SegalSpacing::default_scale().small);
 
             let cpui = scaled.to_cpui_theme();
-            assert!(cpui.is_dark(), "{}", preset.id);
+            assert_eq!(cpui.is_dark(), !preset.colors.is_light(), "{}", preset.id);
             assert_eq!(cpui.motion, 0.0);
             assert_eq!(cpui.background, plain.palette.canvas);
             assert_eq!(cpui.accent, plain.palette.primary);
@@ -722,6 +934,40 @@ mod tests {
                 assert_ne!(a.canvas, b.canvas);
                 assert_ne!(a.primary, b.primary);
             }
+        }
+    }
+
+    #[test]
+    fn diurnal_preserves_saved_paper_colors() {
+        let original = ThemeColors::from_rgb(0xf3f4f8, 0x4c58c2).with_light(true);
+        for name in ["paper", "Paper", "diurnal", "Diurnal"] {
+            assert_eq!(ThemeColors::for_setting(name, "#123456", "#abcdef"), original);
+        }
+    }
+
+    #[test]
+    fn light_presets_restore_as_light_cpui_themes() {
+        for preset in PRESETS.iter().filter(|preset| preset.colors.is_light()) {
+            let theme = SegalTheme::for_setting(preset.id, "#123456", "#abcdef");
+            assert_eq!(theme, SegalTheme::from_colors(preset.colors));
+            assert!(!theme.to_cpui_theme().is_dark());
+        }
+    }
+
+    #[test]
+    fn custom_light_colors_reach_every_contrast_target() {
+        for (base, accent) in [
+            (0xf3f4f8, 0x4c58c2),
+            (0xfaf8f5, 0xb84a2a),
+            (0xf2f7f5, 0x0d7a72),
+            (0xf8f3f7, 0x9b3472),
+            (0xffffff, 0x000000),
+            (0xfffbe6, 0xca8a04),
+        ] {
+            let colors = ThemeColors::from_rgb(base, accent).with_light(true);
+            let palette = SegalPalette::from_colors(colors);
+            assert_design_md_contrasts(&palette, &format!("light #{base:06x} #{accent:06x}"));
+            assert!(!SegalTheme::from_colors(colors).to_cpui_theme().is_dark());
         }
     }
 }

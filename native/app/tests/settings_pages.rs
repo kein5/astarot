@@ -1898,6 +1898,15 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
     assert_eq!(theme_of(&stage).custom, own);
 
+    for (name, id) in [("Diurnal", "paper"), ("Tabloid", "tabloid"), ("Papyrus", "papyrus"), ("Graphite", "graphite")] {
+        stage.frames_until("theme choices ready", |stage| !stage.node(Role::Button, name).is_disabled());
+        stage.tab_to(Role::Button, name);
+        stage.key(Key::Space);
+        stage.frames_until("selected preset saved", |stage| theme_of(stage).preset == id);
+        assert_eq!(stage.node(Role::Button, name).toggled(), Some(Toggled::True));
+        assert_eq!(theme_of(&stage).custom, own);
+    }
+
     // The user's own theme: a color is typed, checked, and saved in lower case on Enter.
     run.link.backend().core().config().write(keys::THEME, astarot_core::config::Theme { preset: "custom".into(), custom: own.clone() }).expect("saved");
     stage.frames_until("the colors are shown", |stage| stage.find(Role::TextInput, "Accent").is_some_and(|field| !field.is_disabled()));

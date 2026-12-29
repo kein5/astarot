@@ -69,6 +69,7 @@ pub fn color_of(typed: &str) -> Option<String> {
 /// The preset a saved theme names, as one of the choices: one this version does not know shows
 /// as the default.
 pub fn preset_choice(saved: &str) -> &str {
+    let saved = segal_cpui::themes::canonical_preset(saved);
     if saved == CUSTOM_PRESET || PRESETS.iter().any(|preset| preset.id == saved) { saved } else { DEFAULT_PRESET }
 }
 
@@ -296,50 +297,54 @@ impl AppearancePage {
                         trigger.focused()
                     });
                     if self.theme_choices_open {
-                        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().pb(theme.spacing.small).children(|ui| {
-                            for item in PRESETS {
-                                let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
-                                    .map_or_else(|| item.id.to_owned(), |key| key.to_string());
-                                let selected = active_preset == item.id;
-                                let card = theme_preview_card(
+                        for (light, heading) in [(false, text::theme::DARK), (true, text::theme::LIGHT)] {
+                            ui.text(heading.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().pb(theme.spacing.small).children(|ui| {
+                                for item in PRESETS.iter().filter(|item| item.colors.is_light() == light) {
+                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{}", item.id))
+                                        .map_or_else(|| item.id.to_owned(), |key| key.to_string());
+                                    let selected = active_preset == item.id;
+                                    let card = theme_preview_card(
+                                        ui,
+                                        theme,
+                                        ThemePreviewCard {
+                                            name: &name,
+                                            palette: SegalPalette::from_colors(item.colors),
+                                            selected,
+                                            disabled: theme_disabled,
+                                            description: Some(&theme_desc),
+                                        },
+                                    );
+                                    if !theme_disabled {
+                                        page.tab_stop(&card.button);
+                                    }
+                                    if card.activated && !selected {
+                                        chosen = Some(item.id.to_owned());
+                                    }
+                                }
+
+                                if light { return; }
+                                let custom_name = text::theme::CUSTOM.to_string();
+                                let custom_selected = active_preset == CUSTOM_PRESET;
+                                let custom_card = theme_preview_card(
                                     ui,
                                     theme,
                                     ThemePreviewCard {
-                                        name: &name,
-                                        palette: SegalPalette::from_colors(item.colors),
-                                        selected,
+                                        name: &custom_name,
+                                        palette: SegalPalette::from_colors(custom_colors),
+                                        selected: custom_selected,
                                         disabled: theme_disabled,
                                         description: Some(&theme_desc),
                                     },
                                 );
                                 if !theme_disabled {
-                                    page.tab_stop(&card.button);
+                                    page.tab_stop(&custom_card.button);
                                 }
-                                if card.activated && !selected {
-                                    chosen = Some(item.id.to_owned());
+                                if custom_card.activated && !custom_selected {
+                                    chosen = Some(CUSTOM_PRESET.to_owned());
                                 }
-                            }
-
-                            let custom_name = text::theme::CUSTOM.to_string();
-                            let custom_selected = active_preset == CUSTOM_PRESET;
-                            let custom_card = theme_preview_card(
-                                ui,
-                                theme,
-                                ThemePreviewCard {
-                                    name: &custom_name,
-                                    palette: SegalPalette::from_colors(custom_colors),
-                                    selected: custom_selected,
-                                    disabled: theme_disabled,
-                                    description: Some(&theme_desc),
-                                },
-                            );
-                            if !theme_disabled {
-                                page.tab_stop(&custom_card.button);
-                            }
-                            if custom_card.activated && !custom_selected {
-                                chosen = Some(CUSTOM_PRESET.to_owned());
-                            }
-                        });
+                            });
+                        }
                     }
 
                     said_under(ui, theme, None, refusal.as_deref());
@@ -501,6 +506,9 @@ mod tests {
         // A preset this version does not know shows as the default one; the user's own stays.
         assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
         assert_eq!(preset_choice("rose"), "rose");
+        for name in ["paper", "Paper", "diurnal", "Diurnal"] {
+            assert_eq!(preset_choice(name), "paper");
+        }
         // Lilac's id is the one it had as the default, so a theme saved then is still a choice.
         assert_eq!(preset_choice("dark_plum"), "dark_plum");
         assert_eq!(preset_choice(CUSTOM_PRESET), CUSTOM_PRESET);

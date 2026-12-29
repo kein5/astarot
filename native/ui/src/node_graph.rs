@@ -1110,7 +1110,7 @@ impl NodeGraphViewState {
                 ui.column()
                 .fill()
                 .bg(graph_ground(theme)).rounded(theme.radii.group)
-                .border(GRAPH_LINE, theme.palette.border).p(GRAPH_LINE)
+                .border(GRAPH_LINE, graph_border(theme)).p(GRAPH_LINE)
                 .children(|ui| {
                     // In a shallow window, let the open drawer own the workspace.
                     // Escape or Close restores the same toolbar and edits.
@@ -3134,13 +3134,16 @@ pub(crate) fn pane_inset(theme: &SegalTheme) -> f32 {
     (theme.spacing.small + theme.spacing.xsmall).min(16.)
 }
 
-/// The ground the graph stands on: the darkest step of the theme's base color, under the rail that
-/// surrounds it. A shadow has the same color, so none on it looks lighter than it.
+/// The outermost neutral surface keeps the graph distinct from the surrounding rail.
 fn graph_ground(theme: &SegalTheme) -> cpui::Color {
-    theme.palette.neutral.get(segal_cpui::Step::S900)
+    theme.palette.graph_ground()
 }
 
-/// The line around the graph, which tells its edge where two dark grounds meet.
+fn graph_border(theme: &SegalTheme) -> cpui::Color {
+    if theme.palette.is_light() { theme.palette.field_border } else { theme.palette.border }
+}
+
+/// The line around the graph.
 const GRAPH_LINE: f32 = 1.;
 
 /// The room the host leaves around the sidebar and what stands beside it.

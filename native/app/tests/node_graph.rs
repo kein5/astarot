@@ -6326,3 +6326,55 @@ fn sidebar_stop_confirms_where_the_switch_was() {
     assert!(!core.saving_files());
     run.shutdown();
 }
+
+#[test]
+fn light_presets_follow_the_window_between_settings_and_graph() {
+    use astarot_core::config::keys;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    run.realtime.config().write(keys::UI_LANGUAGE, "ja".to_owned()).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 900., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    assert!(app.theme().to_cpui_theme().is_dark());
+    for id in ["paper", "tabloid", "papyrus", "graphite"] {
+        let mut saved = run.realtime.config().read(keys::THEME);
+        saved.preset = id.into();
+        run.realtime.config().write(keys::THEME, saved).unwrap();
+        step_frames(&mut ctx, &mut target, &mut app, 6);
+        let expected = SegalTheme::for_setting(id, "#261633", "#a47af5").palette;
+        assert_eq!(app.theme().palette, expected);
+        assert_eq!(app.theme().to_cpui_theme().is_dark(), id == "graphite");
+        save_offscreen_png(&target, &format!("{id}-graph.png"));
+        app.open_common_settings();
+        app.settings_frame_mut().open_page(PageId::Appearance);
+        step_frames(&mut ctx, &mut target, &mut app, 6);
+        let name = segal_cpui::PRESETS.iter().find(|p| p.id == id).unwrap().name();
+        if !ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(name)) {
+            click_access_node(&mut ctx, &mut target, &mut app, &format!("  {name}"));
+        }
+        ctx.input.pointer = None;
+        step_frames(&mut ctx, &mut target, &mut app, 8);
+        save_offscreen_png(&target, &format!("{id}-settings.png"));
+        if id == "paper" {
+            let mut small = offscreen_with_jp_fonts(870., 654., 1.);
+            step_frames(&mut ctx, &mut small, &mut app, 6);
+            save_offscreen_png(&small, "diurnal-870.png");
+            ctx.input.pointer = Some((750., 520.));
+            ctx.input.scroll = 410.;
+            step_frames(&mut ctx, &mut small, &mut app, 1);
+            ctx.input.scroll = 0.;
+            ctx.input.pointer = None;
+            step_frames(&mut ctx, &mut small, &mut app, 6);
+            save_offscreen_png(&small, "diurnal-870-light.png");
+            step_frames(&mut ctx, &mut target, &mut app, 6);
+        }
+        assert_eq!(app.theme().palette, expected);
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(name) && n.toggled() == Some(cpui::accesskit::Toggled::True)));
+        app.open_graph_workspace();
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+    }
+    run.shutdown();
+}

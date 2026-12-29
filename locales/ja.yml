@@ -669,7 +669,9 @@ config_page:
             label: "UIの言語"
         theme:
             label: "テーマ"
-            desc: "メイン画面と設定、そのダイアログの色です。どのテーマも明るさとコントラストは同じで、色合いだけが変わります。警告とエラーの色、送信と受信のログの色合いは変わりません。"
+            desc: "メイン画面と設定画面、ダイアログの配色を選びます。"
+            dark: "ダーク"
+            light: "ライト"
             # The presets' names are the same English names in every language. `dark_plum` is the id
             # under which saved settings know Lilac.
             presets:
@@ -679,6 +681,9 @@ config_page:
                 lagoon: "Lagoon"
                 forest: "Forest"
                 rose: "Rose"
+                paper: "Diurnal"
+                tabloid: "Tabloid"
+                papyrus: "Papyrus"
             custom: "Custom"
             base:
                 label: "Base"

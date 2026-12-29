@@ -77,6 +77,13 @@ impl SegalScale {
     }
 
     /// The color of `step`.
+    ///
+    /// ```compile_fail
+    /// #![deny(deprecated)]
+    /// use segal_cpui::{SegalTheme, Step};
+    /// let _ = SegalTheme::default().palette.neutral.get(Step::S700);
+    /// ```
+    #[deprecated(note = "Fixed scale steps do not adapt to light and dark themes. Use a palette role instead.")]
     pub const fn get(self, step: Step) -> Color {
         self.0[step as usize]
     }
@@ -234,7 +241,19 @@ pub fn tint_over(tint: Color, ground: Color) -> Color {
     ground.mix(tint.alpha(1.0), tint.a)
 }
 
+// The palette itself maps raw steps to semantic roles.
+#[allow(deprecated)]
 impl SegalPalette {
+    /// Light palettes assign the canvas to neutral 200, dark ones to neutral 700.
+    pub fn is_light(&self) -> bool {
+        self.canvas == self.neutral.get(Step::S200)
+    }
+
+    /// Canvas behind nodes and wires, at the opposite end of the scale from the text.
+    pub fn graph_ground(&self) -> Color {
+        if self.is_light() { self.surface_elevated } else { self.neutral.get(Step::S900) }
+    }
+
     /// The brand scale of the Lilac theme: the Lilac steps of `variables.css`.
     pub const LILAC_BRAND: SegalScale = SegalScale::new([
         Color::hex(0xeee8fe), // --primary_100_color
@@ -302,6 +321,60 @@ impl SegalPalette {
             on_danger: neutral.get(S50),
             success: kept.speaker_c,
             on_success: neutral.get(S900),
+            speaker_a: kept.speaker_a,
+            speaker_b: kept.speaker_b,
+            speaker_c: kept.speaker_c,
+            speaker_d: kept.speaker_d,
+            readout_rule: brand.get(S500),
+            secondary_hover: neutral.get(S400),
+            highlight_tint: brand.get(S500).alpha(HIGHLIGHT_TINT_ALPHA),
+            warning_tint: kept.state_warning.alpha(STATE_TINT_ALPHA),
+            failed_tint: kept.state_failed.alpha(STATE_TINT_ALPHA),
+            shadow: neutral.get(S900).alpha(SHADOW_ALPHA),
+            scrim: neutral.get(S900).alpha(SCRIM_ALPHA),
+            selection: brand.get(S500).alpha(SELECTION_ALPHA),
+        }
+    }
+
+    /// Gives every role its step in a light theme. Both scales keep step 50 lightest and step 900
+    /// darkest; grounds and surfaces take the light end while text, borders and focus take the
+    /// darker end so every role meets the same contrast targets.
+    pub(crate) const fn from_light_scales(
+        brand: SegalScale,
+        neutral: SegalScale,
+        on_primary: Color,
+        kept: KeptColors,
+    ) -> Self {
+        use Step::*;
+        Self {
+            brand,
+            neutral,
+            canvas: neutral.get(S200),
+            rail: neutral.get(S300),
+            surface: neutral.get(S100),
+            surface_elevated: neutral.get(S50),
+            dialog: neutral.get(S50),
+            track: neutral.get(S400),
+            border: neutral.get(S400),
+            dialog_border: neutral.get(S500),
+            field_border: neutral.get(S500),
+            primary: brand.get(S500),
+            primary_hover: brand.get(S400),
+            primary_active: brand.get(S600),
+            selected: brand.get(S100),
+            on_primary,
+            focus: brand.get(S800),
+            text: neutral.get(S800),
+            secondary_text: neutral.get(S700),
+            description_text: neutral.get(S600),
+            state_active: brand.get(S600),
+            state_warning: kept.state_warning,
+            state_failed: kept.state_failed,
+            danger: kept.danger,
+            danger_active: kept.danger_active,
+            on_danger: neutral.get(S50),
+            success: kept.speaker_c,
+            on_success: neutral.get(S50),
             speaker_a: kept.speaker_a,
             speaker_b: kept.speaker_b,
             speaker_c: kept.speaker_c,
@@ -612,10 +685,14 @@ impl SegalTheme {
             control_height: even(30.0),
             control_height_lg: even(30.0),
             row_height: even(26.0),
+            disabled_opacity: if self.palette.is_light() { LIGHT_INACTIVE_OPACITY } else { 0.5 },
             ..self.to_cpui_theme()
         }
     }
 }
+
+/// Keep dark ink legible when dimming text against a light surface.
+pub(crate) const LIGHT_INACTIVE_OPACITY: f32 = 0.82;
 
 /// Computes the WCAG 2.x contrast ratio (`1.0..=21.0`) between two opaque sRGB colors.
 pub fn contrast_ratio(a: Color, b: Color) -> f32 {

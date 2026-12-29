@@ -669,7 +669,9 @@ config_page:
             label: "UI language"
         theme:
             label: "Theme"
-            desc: "The colors of the main window, the settings and their dialogs. Every theme has the same lightness and contrast; only the hues change. Warnings and errors keep their colors, and sent and received messages their hues."
+            desc: "Choose colors for the main window, settings and dialogs."
+            dark: "Dark"
+            light: "Light"
             # The presets' names are the same English names in every language. `dark_plum` is the id
             # under which saved settings know Lilac.
             presets:
@@ -679,6 +681,9 @@ config_page:
                 lagoon: "Lagoon"
                 forest: "Forest"
                 rose: "Rose"
+                paper: "Diurnal"
+                tabloid: "Tabloid"
+                papyrus: "Papyrus"
             custom: "Custom"
             base:
                 label: "Base"
