@@ -1668,7 +1668,14 @@ fn show_plugin_download_consent_body(
                         ng::stage2::PLUGIN_CONSENT_SOURCE_EXTERNAL.to_string(),
                     )
                 };
-            status_readout(ui, theme, source_tone, &source_label);
+            let warning = matches!(source_tone, ReadoutTone::Warning) || offer.different_package_host;
+            let background = if warning { segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface) } else { theme.palette.surface };
+            ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(background).rounded(theme.radii.control).children(|ui| {
+                status_readout(ui, theme, source_tone, &source_label);
+                if offer.different_package_host {
+                    ui.text(ng::stage2::PLUGIN_CONSENT_DIFFERENT_HOST.to_string()).w_fill();
+                }
+            });
 
             if let Some(old) = replace {
                 status_readout(
@@ -1687,27 +1694,21 @@ fn show_plugin_download_consent_body(
                 .font_weight(FontWeight::SEMIBOLD);
             }
 
-            if offer.different_package_host {
-                status_readout(
-                    ui,
-                    theme,
-                    ReadoutTone::Warning,
-                    &ng::stage2::PLUGIN_CONSENT_DIFFERENT_HOST.to_string(),
-                );
-            }
-
-            let (arch_first, arch_rest) = offer
-                .archive_sha256
-                .split_at_checked(32)
-                .unwrap_or((offer.archive_sha256.as_str(), ""));
-            let (prog_first, prog_rest) = offer
-                .program_sha256
-                .split_at_checked(32)
-                .unwrap_or((offer.program_sha256.as_str(), ""));
-            let caps_joined = offer.capabilities.join(", ");
-
+            let size = |bytes: u64| format!("{:.2} MB", bytes as f64 / 1_000_000.);
+            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                for (label, value) in [
+                    (ng::stage2::ARCHIVE_SIZE, size(offer.archive_bytes)),
+                    (ng::stage2::EXPANDED_SIZE, size(offer.unpacked_bytes)),
+                    (ng::stage2::OFFER_LICENSE, offer.license.clone()),
+                ] {
+                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                        ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        ui.text(value).w_fill().font_weight(FontWeight::SEMIBOLD);
+                    });
+                }
+            });
             let mut lines = vec![
-                format!("{} {} · {}", offer.plugin_id, offer.version, offer.license),
+                format!("{} {}", offer.plugin_id, offer.version),
                 tr!(ng::stage2::PLUGIN_CONSENT_CATALOG_HOST, host = offer.catalog_host.as_str()).to_string(),
                 tr!(ng::stage2::PLUGIN_CONSENT_PACKAGE_HOST, host = offer.package_host.as_str()).to_string(),
                 tr!(
@@ -1716,11 +1717,6 @@ fn show_plugin_download_consent_body(
                     unpacked = offer.unpacked_bytes
                 )
                 .to_string(),
-                tr!(ng::stage2::PLUGIN_CONSENT_CAPABILITIES, capabilities = caps_joined.as_str()).to_string(),
-                format!("{}   {arch_first}", ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL),
-                arch_rest.to_owned(),
-                format!("SHA-256   {prog_first}"),
-                prog_rest.to_owned(),
             ];
             if !offer.publisher.is_empty() {
                 lines.insert(1, offer.publisher.clone());
@@ -1730,6 +1726,31 @@ fn show_plugin_download_consent_body(
             }
             for line in lines {
                 ui.text(&line).w_fill().text_size(theme.typography.description);
+            }
+
+            if !offer.capabilities.is_empty() {
+                ui.text(ng::stage2::OFFER_CAPS.to_string()).text_size(theme.typography.description);
+                ui.flow().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    for capability in &offer.capabilities {
+                        let label = match capability.as_str() {
+                            "resident" => plugin_capability_name(PluginCapability::Resident),
+                            "input" => plugin_capability_name(PluginCapability::Input),
+                            "event" => plugin_capability_name(PluginCapability::Event),
+                            "actions" => plugin_capability_name(PluginCapability::Actions),
+                            "network" => plugin_capability_name(PluginCapability::Network),
+                            "gpu" => ng::stage2::PLUGIN_GRANT_GPU.to_string(),
+                            "synthesis" => ng::stage2::PLUGIN_GRANT_SYNTHESIS.to_string(),
+                            "post_speech" => ng::stage2::PLUGIN_GRANT_POST_SPEECH.to_string(),
+                            "live_voice" => ng::stage2::PLUGIN_GRANT_LIVE_VOICE.to_string(),
+                            "window_region" => ng::stage2::PLUGIN_GRANT_WINDOW_REGION.to_string(),
+                            "audio_ai" => ng::stage2::PLUGIN_GRANT_AUDIO_AI.to_string(),
+                            other => other.to_owned(),
+                        };
+                        ui.row().bg(theme.palette.selected).rounded(theme.radii.group).px(theme.spacing.small).children(|ui| {
+                            ui.text(label).text_size(theme.typography.description);
+                        });
+                    }
+                });
             }
 
             for tag in &offer.restrictions {
@@ -1819,6 +1840,10 @@ fn show_plugin_download_consent_body(
                 .p(theme.spacing.small)
                 .gap(theme.spacing.small)
                 .children(|ui| {
+                    for (label, hash) in [(ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL.to_string(), &offer.archive_sha256), ("SHA-256".to_owned(), &offer.program_sha256)] {
+                        ui.text(label).text_size(theme.typography.description);
+                        ui.text(hash).mono().selectable().w_fill().text_size(theme.typography.description);
+                    }
                     for (i, label) in items.iter().enumerate() {
                         ui.key(("ng-download-consent-check", i), |ui| {
                             let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
