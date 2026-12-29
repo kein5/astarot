@@ -22,7 +22,7 @@ const PRESET: &str = "vr.pages.preset";
 /// What says where a caption is, besides what it is attached to.
 const PLACE: [&str; 6] = ["x_pos", "y_pos", "z_pos", "x_rotation", "y_rotation", "z_rotation"];
 const TRACKERS: [(&str, astarot_i18n::Key); 3] = [("HMD", words::HEAD), ("LeftHand", look_text::LEFT_HAND), ("RightHand", look_text::RIGHT_HAND)];
-const ROW: f32 = 40.;
+const ROW: f32 = 34.;
 
 /// A part of the look that two buttons change by its step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,10 +205,10 @@ impl Step {
 pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<Change> {
     // Its groups each ask in their own closure, and one press is in one of them.
     let change = std::cell::Cell::new(None);
-    ui.scroll().w_fill().h_fill().gap(18.).children(|ui| {
+    ui.scroll().w_fill().h_fill().gap(8.).children(|ui| {
         let reset = |ui: &mut Ui<'_>| {
             let name = words::RESET.to_string();
-            if ui.button("").small().icon(IconName::Undo).icon_only().ghost().aria_label(&name).tooltip(&name).disabled(!tune.on || !is_moved(&tune.look)).clicked() {
+            if ui.button(&name).small().icon(IconName::Undo).ghost().aria_label(&name).tooltip(&name).disabled(!tune.on || !is_moved(&tune.look)).clicked() {
                 change.set(Some(Change::ResetPlace(tune.log)));
             }
         };
@@ -268,15 +268,17 @@ pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<C
                 }
             });
         });
-        group(ui, theme, words::PRESET, |_| {}, tune.refusals[2].as_deref(), |ui| {
+        group(ui, theme, words::PRESET, |ui| {
+            if let Some(name) = &tune.fixed {
+                segal_cpui::components::state_chip(ui, theme, &tr!(words::PRESET_FIXED, name = name).to_string(), segal_cpui::ReadoutTone::Warning);
+            }
+        }, tune.refusals[2].as_deref(), |ui| {
             for (tab, languages) in TABS.into_iter().zip(&tune.languages) {
                 if preset(ui, theme, tab, languages, tune.preset == tab, tune.fixed.is_none()) {
                     change.set(Some(Change::Preset(tab)));
                 }
             }
-            if let Some(name) = &tune.fixed {
-                ui.text(tr!(words::PRESET_FIXED, name = name).to_string()).w_fill().text_size(12.).text_color(theme.palette.secondary_text);
-            }
+
         });
     });
     change.take()
@@ -291,7 +293,9 @@ fn group(ui: &mut Ui<'_>, theme: &SegalTheme, name: astarot_i18n::Key, beside: i
         });
         rows(ui);
         if let Some(refusal) = refusal {
-            ui.text(refusal).w_fill().text_size(12.).text_color(p.state_failed);
+            segal_cpui::components::status_banner(ui, theme, segal_cpui::ReadoutTone::Failed, |ui| {
+                segal_cpui::status_readout(ui, theme, segal_cpui::ReadoutTone::Failed, refusal);
+            });
         }
     });
 }
@@ -312,7 +316,12 @@ fn stepper(ui: &mut Ui<'_>, theme: &SegalTheme, look: &Value, field: &'static st
     ui.row().gap(4.).items_center().children(|ui| {
         for (icon, name, up) in [(IconName::Minus, names[0], false), (IconName::Plus, names[1], true)] {
             if up {
-                let said = part.unit.said(part.unit.of_saved(&look[field]));
+                let value = part.unit.of_saved(&look[field]);
+                let said = match field {
+                    "z_pos" => format!("{:.2} m", value.abs()),
+                    "y_pos" => format!("{value:.2} m"),
+                    _ => part.unit.said(value),
+                };
                 ui.text(said).w(60.).text_align(cpui::Align::Center).text_size(14.).text_color(theme.palette.text);
             }
             let step = Step { field, up };
