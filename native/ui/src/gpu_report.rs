@@ -20,7 +20,7 @@ use astarot_i18n::keys::config_page::advanced_settings::gpu_check as text;
 use astarot_i18n::tr;
 use astarot_platform::{OpenUrlError, UrlOpener};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme};
 use serde_json::Value;
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -346,74 +346,94 @@ impl GpuReport {
         let view = self.view.clone();
         let running = view.phase != Phase::Idle;
         let (mut start, mut stop, mut copy, mut report_issue) = (false, false, false, false);
-        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            // Concise summary line; detailed measurement, privacy and precondition notes live on
-            // the section's info hint.
-            ui.text(text::DESC.to_string()).text_size(small).text_color(quiet);
-            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                // Not while a stop waits for its answer either: the core's stop names no check,
-                // and one of the check before could stop the next.
-                let disabled = !ready || running || self.stop.is_pending() || self.stop_wanted;
-                let button = ui.button(tr!(text::START)).small().outline().disabled(disabled).response();
-                if !disabled {
-                    page.reveal_target(ui, ROW, &button);
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-sm">
+                {
+                    // Concise summary line; detailed measurement, privacy and precondition notes live on
+                    // the section's info hint.
+                    ui.text(text::DESC.to_string()).text_size(small).text_color(quiet);
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full gap-sm items-center">
+                            {
+                                // Not while a stop waits for its answer either: the core's stop names no check,
+                                // and one of the check before could stop the next.
+                                let disabled = !ready || running || self.stop.is_pending() || self.stop_wanted;
+                                let button = ui.button(tr!(text::START)).small().outline().disabled(disabled).response();
+                                if !disabled {
+                                    page.reveal_target(ui, ROW, &button);
+                                }
+                                start = button.clicked() && !disabled;
+                                if running {
+                                    let button = ui.button(tr!(text::STOP)).small().outline().disabled(!ready).response();
+                                    page.tab_stop(&button);
+                                    stop = button.clicked() && ready;
+                                }
+                            }
+                        </row>
+                    });
+                    if running {
+                        let step = match view.step.as_deref() {
+                            Some("tts") => text::STEP_TTS,
+                            Some("asr") => text::STEP_ASR,
+                            _ => text::STEP_ENVIRONMENT,
+                        };
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&step.to_string()} />
+                        });
+                    } else {
+                        if view.outcome.as_deref() == Some("cancelled") {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Info} message={&text::CANCELLED.to_string()} />
+                            });
+                        }
+                        if let Some(code) = &view.error {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&error_words(code)} />
+                            });
+                        }
+                    }
+                    if !view.has_result() {
+                        return;
+                    }
+                    let report_text = view.text.clone().unwrap_or_default();
+                    let rows = device_rows(view.report.as_ref());
+                    if !rows.is_empty() {
+                        ui.text(tr!(text::TABLE_CAPTION)).text_size(small).text_color(quiet);
+                        let separator = text::SEPARATOR.to_string();
+                        for row in &rows {
+                            let device = if row.device == "cpu" { text::CPU.to_string() } else { row.name.clone().unwrap_or_else(|| row.device.clone()) };
+                            let speech = [text::COLUMN_TTS.to_string(), run_words(row.tts.as_ref(), false)].join(": ");
+                            let recognition = [text::COLUMN_ASR.to_string(), run_words(row.asr.as_ref(), true)].join(": ");
+                            ui.text(format!("{device} — {speech}{separator}{recognition}")).text_size(small);
+                        }
+                    }
+                    ui.text(tr!(text::REPORT_LABEL)).text_size(small).text_color(quiet);
+                    ui.text(&report_text).mono().text_size(small).selectable();
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full gap-sm items-center">
+                            {
+                                let words = if self.copied { text::COPIED } else { text::COPY };
+                                let button = ui.button(words.to_string()).small().outline().response();
+                                page.tab_stop(&button);
+                                copy = button.clicked();
+                                let button = ui.button(tr!(text::OPEN_ISSUE)).small().outline().response();
+                                page.tab_stop(&button);
+                                report_issue = button.clicked();
+                            }
+                        </row>
+                    });
+                    let (_, filled) = issue_url(view.report.as_ref(), &report_text);
+                    let note = if filled && !self.pasted { text::ISSUE_NOTE } else { text::ISSUE_NOTE_PASTE };
+                    ui.text(note.to_string()).text_size(small).text_color(quiet);
+                    if let Some(url) = &self.link_failed {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&text::LINK_FAILED.to_string()} />
+                        });
+                        // i18n-exempt: a URL to copy
+                        ui.text(url).mono().text_size(small).selectable();
+                    }
                 }
-                start = button.clicked() && !disabled;
-                if running {
-                    let button = ui.button(tr!(text::STOP)).small().outline().disabled(!ready).response();
-                    page.tab_stop(&button);
-                    stop = button.clicked() && ready;
-                }
-            });
-            if running {
-                let step = match view.step.as_deref() {
-                    Some("tts") => text::STEP_TTS,
-                    Some("asr") => text::STEP_ASR,
-                    _ => text::STEP_ENVIRONMENT,
-                };
-                status_readout(ui, theme, ReadoutTone::Info, &step.to_string());
-            } else {
-                if view.outcome.as_deref() == Some("cancelled") {
-                    status_readout(ui, theme, ReadoutTone::Info, &text::CANCELLED.to_string());
-                }
-                if let Some(code) = &view.error {
-                    status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
-                }
-            }
-            if !view.has_result() {
-                return;
-            }
-            let report_text = view.text.clone().unwrap_or_default();
-            let rows = device_rows(view.report.as_ref());
-            if !rows.is_empty() {
-                ui.text(tr!(text::TABLE_CAPTION)).text_size(small).text_color(quiet);
-                let separator = text::SEPARATOR.to_string();
-                for row in &rows {
-                    let device = if row.device == "cpu" { text::CPU.to_string() } else { row.name.clone().unwrap_or_else(|| row.device.clone()) };
-                    let speech = [text::COLUMN_TTS.to_string(), run_words(row.tts.as_ref(), false)].join(": ");
-                    let recognition = [text::COLUMN_ASR.to_string(), run_words(row.asr.as_ref(), true)].join(": ");
-                    ui.text(format!("{device} — {speech}{separator}{recognition}")).text_size(small);
-                }
-            }
-            ui.text(tr!(text::REPORT_LABEL)).text_size(small).text_color(quiet);
-            ui.text(&report_text).mono().text_size(small).selectable();
-            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let words = if self.copied { text::COPIED } else { text::COPY };
-                let button = ui.button(words.to_string()).small().outline().response();
-                page.tab_stop(&button);
-                copy = button.clicked();
-                let button = ui.button(tr!(text::OPEN_ISSUE)).small().outline().response();
-                page.tab_stop(&button);
-                report_issue = button.clicked();
-            });
-            let (_, filled) = issue_url(view.report.as_ref(), &report_text);
-            let note = if filled && !self.pasted { text::ISSUE_NOTE } else { text::ISSUE_NOTE_PASTE };
-            ui.text(note.to_string()).text_size(small).text_color(quiet);
-            if let Some(url) = &self.link_failed {
-                status_readout(ui, theme, ReadoutTone::Failed, &text::LINK_FAILED.to_string());
-                // i18n-exempt: a URL to copy
-                ui.text(url).mono().text_size(small).selectable();
-            }
+            </col>
         });
 
         if start
