@@ -1941,3 +1941,11 @@ mod tests {
         }
     }
 }
+
+/// Keep the route and title inside one selection and keyboard target.
+pub fn list_detail(p: &mut Painter<'_>, font: Font, words: &str, y: f32, color: Color) {
+    let inset = 24.;
+    let room = (p.size().0 - inset - 8.).max(0.);
+    let shown = crate::compact_text::middle_ellipsis(words, room, |text| p.measure(font, text));
+    p.text(font, (inset, y + 3.), &shown, color);
+}
