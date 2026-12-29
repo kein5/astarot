@@ -1701,15 +1701,6 @@ impl SettingsApp {
                     });
                 }
             }
-            PageId::Vr if suggested => {
-                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                    let open_panel = segal_cpui::text_link(ui, theme, &tr!(fr_text::OPEN_CONTROL_PANEL).to_string(), None);
-                    page.tab_stop(&open_panel);
-                    if open_panel.clicked() {
-                        self.platform.commands.send(AppCommand::OpenControlPanel);
-                    }
-                });
-            }
             _ => {}
         }
     }
@@ -4769,13 +4760,6 @@ impl SettingsApp {
                 .map(|realtime| realtime.snapshot())
                 .filter(|snap| snap.caption_overlay_available)
                 .map(|snap| snap.caption_overlay_enabled);
-            self.captions.show(ui, theme, page, &self.config, link.as_deref(), desktop, now);
-            if let Some(on) = self.captions.take_desktop_toggle()
-                && let Some(realtime) = &self.realtime
-            {
-                realtime.set_caption_overlay_enabled(on);
-                self.realtime_caption_overlay = on;
-            }
             // The font of the headset's captions, among the fonts the app offers.
             if let Some(link) = &link {
                 self.appearance.poll(link, true);
@@ -4783,7 +4767,24 @@ impl SettingsApp {
             // The app's fonts, with the caption font that is saved: not the app's own font,
             // which may be one no caption was set to.
             let families = build_font_options(&self.config.read(keys::OVERLAY_FONT_FAMILY), &self.font_config.strategy);
-            self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
+            self.captions.show(ui, theme, page, &self.config, link.as_deref(), desktop, now, |ui, page| {
+                self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
+            });
+            // Keep the next step reachable from the first-run walkthrough.
+            if self.first_run.is_suggested() {
+                let label = astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string();
+                let open_panel = segal_cpui::text_link(ui, theme, &label, None);
+                page.tab_stop(&open_panel);
+                if open_panel.clicked() {
+                    self.platform.commands.send(AppCommand::OpenControlPanel);
+                }
+            }
+            if let Some(on) = self.captions.take_desktop_toggle()
+                && let Some(realtime) = &self.realtime
+            {
+                realtime.set_caption_overlay_enabled(on);
+                self.realtime_caption_overlay = on;
+            }
         } else {
             self.appearance.left_captions();
             // Shown anew, the page reads again what SteamVR holds.

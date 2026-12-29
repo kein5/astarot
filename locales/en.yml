@@ -941,6 +941,10 @@ config_page:
         x_rotation: "X-axis rotation"
         y_rotation: "Y-axis rotation"
         z_rotation: "Z-axis rotation"
+        preview_title: "VR view and depth"
+        preview_hint: "Approximate position and opacity. Check the final placement in VR."
+        preview_original: "Hello!"
+        preview_translation: "こんにちは！"
         position_rotation:
             label: "Position and rotation"
             desc: "Use each slider to adjust the corresponding axis."

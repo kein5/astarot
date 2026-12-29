@@ -941,6 +941,10 @@ config_page:
         x_rotation: "X軸の回転"
         y_rotation: "Y軸の回転"
         z_rotation: "Z軸の回転"
+        preview_title: "VRの視界と奥行き"
+        preview_hint: "位置と不透明度の目安です。実際の見え方はVR内で確認してください。"
+        preview_original: "こんにちは！"
+        preview_translation: "Hello!"
         position_rotation:
             label: "位置と回転"
             desc: "各軸のスライダーで調整します。"

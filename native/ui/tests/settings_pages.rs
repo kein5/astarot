@@ -97,13 +97,14 @@ impl App for Host {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
                 PageId::Vr => {
-                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now());
+                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
+                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now(), |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
-                    self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
                 }
                 PageId::Appearance => {
                     self.restart |= self.appearance.show_look(ui, &theme, page, &config, None);

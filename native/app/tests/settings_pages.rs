@@ -215,13 +215,14 @@ impl App for Host {
                     self.vrchat.left(config, Some(&link));
                     let now = Instant::now();
                     self.captions.poll(&link, config, now);
-                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now);
+                    self.appearance.poll(&link, true);
+                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now, |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    self.appearance.poll(&link, true);
-                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
                 PageId::Appearance => {
                     self.appearance.poll(&link, false);
