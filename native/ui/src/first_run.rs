@@ -184,6 +184,7 @@ pub struct FirstRun {
     shown: bool,
     step: Step,
     back_to_uses: bool,
+    purpose_height: f32,
     display_ticked: bool,
     was_ready: bool,
     returning: bool,
@@ -438,38 +439,50 @@ impl FirstRun {
         section(ui, theme, Section { number: 3, title: &title, status: None, role: Role::Group, beside: false }, |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let columns = if ui.available_width() < 3.8 * theme.ui_scaling_percent as f32 { 1 } else { 2 };
-                for pair in Purpose::ALL[..4].chunks(columns) {
-                    ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                        for &purpose in pair {
-                            let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
-                            let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
-                            let words = format!("{} — {}", purpose.label(), purpose.description());
-                            use cpui::IconName;
-                            let (icon, hint) = match purpose {
-                                Purpose::Translation => (IconName::Refresh, text::uses::TRANSLATE),
-                                Purpose::Nonverbal => (IconName::Keyboard, text::uses::SPEAK),
-                                Purpose::VoiceChanger => (IconName::Mic, text::uses::CHANGE),
-                                Purpose::Accessibility => (IconName::List, text::uses::READ),
-                                Purpose::All => continue,
-                            };
-                            let p = theme.palette;
-                            let (response, tile) = ui.column().w_fill().px(8).py(5).rounded(theme.radii.group)
-                                .bg(if checked { p.primary.alpha(0.12) } else { p.surface })
-                                .border(1., if checked { p.primary } else { p.border }).children_with_response(|ui| {
-                                    let response = ui.row().items_center().w_fill().gap(5).children(|ui| {
-                                        ui.icon(icon).size(theme.typography.body).text_color(p.secondary_text);
+                // Measure the contents, not the stretched tiles, so a language or width change
+                // can shrink the whole grid again without clipping any of the descriptions.
+                let mut tallest = 0_f32;
+                ui.grid_cols(columns).items_stretch().gap(theme.spacing.small).gap_y(theme.spacing.xsmall).children(|ui| {
+                    for &purpose in &Purpose::ALL[..4] {
+                        let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
+                        let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
+                        let words = format!("{} — {}", purpose.label(), purpose.description());
+                        use cpui::IconName;
+                        let (icon, hint) = match purpose {
+                            Purpose::Translation => (IconName::Refresh, text::uses::TRANSLATE),
+                            Purpose::Nonverbal => (IconName::Keyboard, text::uses::SPEAK),
+                            Purpose::VoiceChanger => (IconName::Mic, text::uses::CHANGE),
+                            Purpose::Accessibility => (IconName::List, text::uses::READ),
+                            Purpose::All => continue,
+                        };
+                        let p = theme.palette;
+                        let ((response, contents), tile) = ui.column().w_fill().min_h(self.purpose_height).rounded(theme.radii.group)
+                            .bg(if checked { p.primary.alpha(0.12) } else { p.surface })
+                            .border(1., if checked { p.primary } else { p.border }).children_with_response(|ui| {
+                                ui.column().w_fill().px(8).py(5).children_with_response(|ui| {
+                                    let response = ui.row().items_start().w_fill().gap(5).children(|ui| {
+                                        // Center the icon on the first line even when the title wraps.
+                                        ui.row().h(theme.typography.body * 1.4).items_center().children(|ui| {
+                                            ui.icon(icon).size(theme.typography.body).text_color(p.secondary_text);
+                                        });
                                         ui.text(purpose.label().to_string()).w_fill().font_weight(FontWeight::MEDIUM);
                                         ui.checkbox(&mut checked, "").aria_label(&words).tooltip(&words).disabled(last).response()
                                     });
                                     ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
                                     response
-                                });
-                            if !last && (response.changed() || tile.clicked() || (tile.released() && tile.hovered())) {
-                                toggled = Some(purpose);
-                                ui.focus(&response);
-                            }
+                                })
+                            });
+                        tallest = tallest.max(contents.rect().h);
+                        let pressed = [tile, contents].iter().any(|area| area.clicked() || (area.released() && area.hovered()));
+                        if !last && (response.changed() || pressed) {
+                            toggled = Some(purpose);
+                            ui.focus(&response);
                         }
-                    });
+                    }
+                });
+                if self.purpose_height != tallest {
+                    self.purpose_height = tallest;
+                    ui.request_repaint();
                 }
                 let mut all = everything;
                 let all_words = tr!(text::uses::EVERYTHING).to_string();
