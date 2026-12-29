@@ -220,6 +220,7 @@ enum OnName {
 pub struct SettingsFrame {
     page: PageId,
     query: String,
+    search_matches: search::SearchMatches,
     results_open: bool,
     /// The id of the search result explicitly selected by the keyboard or pointer.
     selected: Option<&'static str>,
@@ -639,7 +640,7 @@ impl SettingsFrame {
         let absent = &self.absent_sections;
         let voice = cx.config.get("VOICE_SETTINGS");
         let asr = cx.config.get("REALTIME_ASR_SETTINGS");
-        let settings = search::search(&self.query, astarot_i18n::language(), |entry| {
+        let settings = self.search_matches.search(&self.query, astarot_i18n::language(), |entry| {
             if host_absent.contains(&entry.section) {
                 return false;
             }
