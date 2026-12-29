@@ -2606,7 +2606,7 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     assert!(!stage.says("too-short"), "what was typed is not shown");
     // The field itself is empty: a masked draft would not show either.
     assert_eq!(stage.node(Role::PasswordInput, key).value().unwrap_or_default(), "", "what was typed is not kept");
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Not saved"));
 
     // An address without http:// is not sent, and Escape puts the saved one back.
     let url = "LM Studio URL";

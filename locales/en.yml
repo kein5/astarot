@@ -4023,6 +4023,9 @@ cpui:
             lmstudio_url: "LM Studio URL"
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "A key is saved. To change it, paste the new key and press Enter."
+            key_help: "Paste a key and press Enter to save or replace it."
+            saved_short: "Saved"
+            empty_short: "Not saved"
             key_none: "No key is saved. Paste the key and press Enter."
             key_restart: "A change needs a restart. Press Enter to save API keys."
             translated_only: "Choose translated speech to select a target."

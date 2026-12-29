@@ -4011,6 +4011,9 @@ cpui:
             lmstudio_url: "LM Studio の URL"
             # Whether an API key is saved. The saved key itself is never shown.
             key_saved: "キーは保存済みです。変えるときは新しいキーを貼り付けて Enter を押します。"
+            key_help: "キーを貼り付けて Enter を押すと保存または更新します。"
+            saved_short: "保存済み"
+            empty_short: "未保存"
             key_none: "キーは保存されていません。キーを貼り付けて Enter を押します。"
             key_restart: "再起動を待つ変更があります。APIキーはEnterで保存します。"
             translated_only: "翻訳文の読み上げを選ぶと変更できます。"
