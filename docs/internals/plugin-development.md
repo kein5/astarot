@@ -2,9 +2,17 @@
 
 [日本語版](#プラグイン開発ガイド日本語版)
 
-This guide covers building, packing into an offline `.astarot-plugin` archive, validating and installing local `protocol: 2` (one-shot) and `protocol: 3` (resident) plugins for ASTAROT. The authoritative contracts are [Final text plugins](../spec/external-interfaces.md#final-text-plugins), [ADR-023](../adr/adr-023-final-text-plugins.md) and [ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md).
+This guide covers building, packing into an offline `.astarot-plugin` archive, validating and installing local `protocol: 2` (one-shot) and `protocol: 3` (including resident and media) plugins for ASTAROT. The authoritative contracts are [Final text plugins](../spec/external-interfaces.md#final-text-plugins), [ADR-023](../adr/adr-023-final-text-plugins.md) and [ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md).
 
-ASTAROT installs plugins strictly from local files on your PC (`.astarot-plugin` archives or package folders). It offers no plugin downloads or external catalog lookup.
+This guide uses local files. The offline CLI does not query plugin catalogs.
+
+## Create a standalone dictionary plugin
+
+Run `astarot-cli plugin doctor` to see the OS, architecture and whether Cargo and rustc files appear on PATH. It never runs them or checks their versions. Run `astarot-cli plugin init my-dictionary` with a new or empty directory. Both commands accept `--json` and work offline.
+
+The project includes the Rust prefix example, a local copy of the SDK, a lockfile and a test. Review the source first. Native text plugins run with your account's permissions. Follow the generated README to test, build and stage the package manually. An empty prefix gives dictionary replacement alone. Cargo needs the locked crates in its cache for offline builds.
+
+Use the [manifest schema](plugin.schema.json) for structural checks and the [compatibility table and rejection examples](plugin-compatibility.json) for node kinds, minimum grants and graph ports. In v1 the transform is implicit. The host still checks platform, parameters, paths, sizes and hashes with `plugin validate`. Regenerate both files from the Rust types and host checks with `UPDATE_PLUGIN_REFERENCE=1 cargo test --locked -p astarot-core --lib plugin_authoring_reference`.
 
 ## 1. Developer SDK and official samples
 
@@ -87,12 +95,12 @@ Both folder validation and `.astarot-plugin` archive validation refuse:
 | `id` | Yes | 1 to 64 ASCII alphanumeric characters plus `._-+`, starting with an alphanumeric character. `org.astarot.prefix` is reserved. |
 | `version`, `license`, `program` | Yes | Same token rules as `id`. On Windows, `program` must end with `.exe`. |
 | `os`, `arch` | Yes | Rust target constants (`linux`, `windows`; `x86_64`, `aarch64`). |
-| `protocol` | Yes | `3` (resident NDJSON), `2` (one-shot with `nodes`/`params`/`files`), or `1` (one-shot without `program_sha256`, `nodes`, `params` or `files`). |
-| `kind` | Yes | `"text.final"`, `"text.sink"`, or in `protocol: 3` also `"text.input"`, `"event.source"`, `"event.sink"`. |
+| `protocol` | Yes | 1 or 2 for one-shot plugins, 3 for extended capabilities including resident and media execution. |
+| `kind` | Yes | v1 accepts only `text.final`. v2 adds `text.sink`. v3 also accepts `text.input`, `event.source`, `event.sink`, `resident` and `media`. The last two are package kinds only. |
 | `program_sha256` | No (v2/v3) | Optional lowercase 64-character hex SHA-256 of the executable. Verified during both folder and `.astarot-plugin` validation when present. |
-| `capabilities` | Yes (v3) | Non-empty unique list of declared capabilities (`"resident"`, `"input"`, `"event"`, `"actions"`, `"network"`). Must include `"resident"` in `protocol: 3`, `"input"` for `text.input`, `"event"` for `event.source`/`event.sink`, and `"actions"` when `actions` is non-empty. |
+| `capabilities` | Conditional (v3) | No duplicates. The `resident` package kind requires the matching grant. Input nodes, event nodes and actions require `resident` plus `input`, `event` or `actions` respectively. Text transforms and sinks can omit grants. Text plugins may declare `network`. Media requires the grant in the compatibility table and allows only `network` and `gpu` in addition. |
 | `actions` | No (v3) | Up to 16 parameterless safe actions of `{"id": "...", "label": "...", "description": "...", "vr_menu": false}`. Set `"vr_menu": true` only for actions safe to trigger from the VR overlay menu. |
-| `nodes` | Yes (v2/v3) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`"input"`, `"transform"`, `"sink"` or `"extension"`), `kind` (`"text.final"`, `"text.sink"`, or in v3 `"text.input"`, `"event.source"`, `"event.sink"`), optional `events` (core lifecycle topics for `event.sink`), and optional `params`. |
+| `nodes` | Yes (v2/v3) | 1 to 32 node declarations with unique `id`, `name` (up to 64 chars), optional `description` (up to 200 chars), optional `category` (`transform`, `sink`, `extension` or, in v3 only, `input`), `kind` (`"text.final"`, `"text.sink"`, or in v3 `"text.input"`, `"event.source"`, `"event.sink"`). For `media`, declare exactly one media node with no files or actions. Other optional fields are `events` (core lifecycle topics for `event.sink`) and `params`. |
 | `files` | No (v2/v3) | Up to `MAX_BUNDLED_FILES` (64) entries of `{"path": "...", "sha256": "..."}`. Paths use POSIX `/` separators with no `..`, no drive letters and no reserved filenames. Digests are 64 lowercase hex characters. |
 
 ### Parameter schemas (`nodes[].params`)
@@ -111,7 +119,7 @@ Secret parameter types (such as `"secret"` or `"password"`) and unknown fields a
 
 ## 3. Runtime contract
 
-ASTAROT starts one process per final sentence, writes one UTF-8 JSON object followed by `\n` to stdin, and closes stdin.
+For one-shot text plugins, ASTAROT starts one process per final sentence, writes one UTF-8 JSON object followed by `\n` to stdin, and closes stdin.
 
 ```json
 {"text":"hello vrchat","node":"prefix_replace","params":{"position":"start","prefix":"[TAG] ","repeat":1,"uppercase":false}}
@@ -125,7 +133,7 @@ ASTAROT starts one process per final sentence, writes one UTF-8 JSON object foll
 
 ### Resident NDJSON frames (`protocol: 3`)
 
-For `protocol: 3`, ASTAROT keeps one child process per active node while the workflow is applied and exchanges newline-delimited UTF-8 JSON frames (max 65,536 bytes per line):
+For `protocol: 3` with the `resident` capability, ASTAROT keeps one child process per active node while the workflow is applied and exchanges newline-delimited UTF-8 JSON frames (max 65,536 bytes per line):
 
 - Startup handshake: host writes `{"type":"init","protocol":3,"node":"<id>","params":{...}}`; plugin must answer `{"type":"ready"}` within 2 seconds.
 - Text request / reply: host writes `{"type":"text","id":1,"text":"..."}`; plugin replies `{"type":"result","id":1,"text":"..."}` (or `{"type":"result","id":1}` for `text.sink`).
@@ -179,7 +187,7 @@ Exit codes match `astarot-cli`: `0` for a valid package or archive, `2` for inva
 
 ### Installing in ASTAROT
 
-Open **Settings > Plugins** in ASTAROT and either select **Choose package (.astarot-plugin)** (or **Choose folder**), or drag and drop the `.astarot-plugin` file directly onto the Plugins page. Review the package SHA-256, executable SHA-256, declared nodes and bundled files, check all four consent items and select **Allow**.
+Open **Settings > Plugins** in ASTAROT and either select **Choose package (.astarot-plugin)** (or **Choose folder**), or drag and drop the `.astarot-plugin` file directly onto the Plugins page. Review the package SHA-256, executable SHA-256, declared nodes and bundled files, check the four consent items and confirm each declared capability and select **Allow**.
 
 ## 5. Security and workflow sharing boundaries
 
@@ -192,9 +200,17 @@ Open **Settings > Plugins** in ASTAROT and either select **Choose package (.asta
 
 # プラグイン開発ガイド（日本語版）
 
-この文書では、ASTAROT向けのローカル `protocol: 2`（単発実行）および `protocol: 3`（常駐実行）プラグインを作成し、オフライン配布用の `.astarot-plugin` に梱包して検証し、導入する手順を説明します。仕様の正本は[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[ADR-023](../adr/adr-023-final-text-plugins.md)および[ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md#adr-034-能力別の登録時同意のもとで常駐プラグイン受信側扱いの入力ノードイベントポート安全な画面アクションを解禁する日本語版)です。
+この文書では、ASTAROT向けのローカル `protocol: 2`（単発実行）および `protocol: 3`（常駐実行やメディア処理など）プラグインを作成し、オフライン配布用の `.astarot-plugin` に梱包して検証し、導入する手順を説明します。仕様のSSoTは[確定文のプラグイン](../spec/external-interfaces.md#確定文のプラグイン)、[ADR-023](../adr/adr-023-final-text-plugins.md)および[ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md#adr-034-能力別の登録時同意のもとで常駐プラグイン受信側扱いの入力ノードイベントポート安全な画面アクションを解禁する日本語版)です。
 
-ASTAROTはダウンロードや外部カタログ検索を行わず、利用者が手元に持つローカルファイル（`.astarot-plugin` アーカイブまたはパッケージフォルダー）だけから導入します。
+ここではローカルファイルを使います。オフラインのCLIはカタログに問い合わせません。
+
+## 単独で使える辞書プラグインを作る
+
+`astarot-cli plugin doctor`でOSとCPUの種類を調べます。PATHにCargoとrustcのファイルがあるかも表示します。コマンドの実行や版の確認はしません。新しいディレクトリか空のディレクトリを指定して`astarot-cli plugin init my-dictionary`を実行します。どちらもオフラインで使え、`--json`を指定できます。
+
+生成先にはRustの接頭辞の例とSDKのコピー、ロックファイル、テストが入ります。ネイティブのテキストプラグインは利用者の権限で動きます。先にコードを確認し、生成先のREADMEに沿ってテストとビルドを実行して梱包用のファイルをそろえてください。接頭辞を空にすると辞書の置換だけを試せます。オフラインでビルドするには指定の依存クレートをCargoのキャッシュに入れておきます。
+
+形式は[マニフェストのスキーマ](plugin.schema.json)で確認できます。[互換表と拒否例](plugin-compatibility.json)には各ノードの種類と必要な能力、入出力ポートを載せています。v1では変換ノードの宣言を省きます。対象環境とパラメーターのほか、パスやサイズ、ハッシュは`plugin validate`で確認してください。両ファイルは`UPDATE_PLUGIN_REFERENCE=1 cargo test --locked -p astarot-core --lib plugin_authoring_reference`でRustの型と本体の検査から生成できます。
 
 ## 1. 開発者向けSDKと公式サンプル集
 
@@ -277,12 +293,12 @@ my-plugin/
 | `id` | 必須 | 先頭が英数字の1〜64文字（ASCII英数字と `._-+`）。`org.astarot.prefix` は予約済みです。 |
 | `version`・`license`・`program` | 必須 | `id` と同じトークン規則です。Windowsでは `program` の末尾に `.exe` が要ります。 |
 | `os`・`arch` | 必須 | Rustのターゲット定数名（`linux`・`windows` と `x86_64`・`aarch64`）を書きます。 |
-| `protocol` | 必須 | `3`（常駐NDJSON）・`2`（単発実行で `nodes`・`params`・`files` 対応）・`1`（`program_sha256`・`nodes`・`params`・`files` を使わない単発実行）。 |
-| `kind` | 必須 | `"text.final"`・`"text.sink"`、および `protocol: 3` では `"text.input"`・`"event.source"`・`"event.sink"` も可。 |
+| `protocol` | 必須 | 1と2は単発実行です。3では常駐実行やメディア処理なども使えます。 |
+| `kind` | 必須 | v1は`text.final`だけです。v2では`text.sink`も使えます。v3では`text.input`・`event.source`・`event.sink`・`resident`・`media`も使えます。最後の2つはパッケージ専用です。 |
 | `program_sha256` | 任意（v2/v3） | 実行ファイルの小文字64桁16進SHA-256。指定時はフォルダー検証・`.astarot-plugin` 検証の双方で照合します。 |
-| `capabilities` | 必須（v3） | 重複のない宣言capability一覧（`"resident"`・`"input"`・`"event"`・`"actions"`・`"network"`）。`protocol: 3` では `"resident"` が必須で、`text.input` には `"input"`、`event.source`・`event.sink` には `"event"`、`actions` が空でないときは `"actions"` が必須です。 |
+| `capabilities` | 条件による（v3） | 重複は不可です。`resident`型には同名の能力が要ります。入力、イベント、操作には`resident`に加えてそれぞれ`input`・`event`・`actions`が要ります。テキストの変換や出力だけなら省略できます。テキスト用には`network`も指定できます。メディアには互換表にある能力が必要で、追加できるのは`network`と`gpu`だけです。 |
 | `actions` | 任意（v3） | 最大16件の引数なし安全操作 `{"id": "...", "label": "...", "description": "...", "vr_menu": false}`。VRオーバーレイメニューから実行してよい操作にだけ `"vr_menu": true` を付けます。 |
-| `nodes` | 必須（v2/v3） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"input"`・`"transform"`・`"sink"`・`"extension"`）・`kind`（`"text.final"`・`"text.sink"`、v3では `"text.input"`・`"event.source"`・`"event.sink"` も可）・任意の `events`（`event.sink` 向けコアイベント購読）・任意の `params` を持ちます。 |
+| `nodes` | 必須（v2/v3） | 1〜32件のノード宣言。重複しない `id`・表示名 `name`（64文字まで）・任意の説明 `description`（200文字まで）・任意の `category`（`"input"`・`"transform"`・`"sink"`・`"extension"`）・`kind`（`"text.final"`・`"text.sink"`、v3では `"text.input"`・`"event.source"`・`"event.sink"` も可）・任意の `events`（`event.sink` 向けコアイベント購読）・任意の `params` を持ちます。v2の`category`に`input`は使えません。`media`にはメディア用ノードを1つだけ指定し、付属ファイルや操作は含めません。 |
 | `files` | 任意（v2/v3） | 最大 `MAX_BUNDLED_FILES`（64件）の `{"path": "...", "sha256": "..."}` 配列。パスはPOSIXの `/` 区切りで `..` やドライブ文字や予約名を禁じます。ハッシュは小文字64桁の16進文字列です。 |
 
 ### パラメータースキーマ（`nodes[].params`）
@@ -301,7 +317,7 @@ my-plugin/
 
 ## 3. 実行時の契約
 
-ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオブジェクト1件と改行を標準入力へ書いて閉じます。
+単発のテキスト処理では、ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオブジェクト1件と改行を標準入力へ書いて閉じます。
 
 ```json
 {"text":"hello vrchat","node":"prefix_replace","params":{"position":"start","prefix":"[TAG] ","repeat":1,"uppercase":false}}
@@ -315,7 +331,7 @@ ASTAROTは確定文1件ごとにプロセスを1回起動し、UTF-8のJSONオ�
 
 ### 常駐NDJSONフレーム（`protocol: 3`）
 
-`protocol: 3`では、ワークフロー適用中のノードごとに子プロセスを1つ常駐させ、改行区切りUTF-8 JSON（1行65,536バイト上限）をやり取りします。
+`protocol: 3`で`resident`の能力を宣言すると、ワークフロー適用中のノードごとに子プロセスを1つ常駐させ、改行区切りUTF-8 JSON（1行65,536バイト上限）をやり取りします。
 
 - 起動ハンドシェイク: ホストが `{"type":"init","protocol":3,"node":"<id>","params":{...}}` を送り、プラグインは2秒以内に `{"type":"ready"}` を返します。
 - テキスト要求と応答: ホストが `{"type":"text","id":1,"text":"..."}` を送り、プラグインは `{"type":"result","id":1,"text":"..."}`（`text.sink` は `{"type":"result","id":1}`）を返します。
@@ -369,7 +385,7 @@ mise run plugin:validate -- /tmp/go-prefix.astarot-plugin
 
 ### ASTAROTへの導入
 
-ASTAROTで **設定 > プラグイン** を開き、**パッケージを選ぶ（.astarot-plugin）**（または **フォルダーを選ぶ**）からファイルを選ぶか、`.astarot-plugin` ファイルをページへ直接ドラッグ＆ドロップします。パッケージSHA-256、実行ファイルSHA-256、宣言ノード一覧、付属ファイル一覧を確認し、4つの同意項目すべてにチェックを付けて **許可する** を押します。
+ASTAROTで **設定 > プラグイン** を開き、**パッケージを選ぶ（.astarot-plugin）**（または **フォルダーを選ぶ**）からファイルを選ぶか、`.astarot-plugin` ファイルをページへ直接ドラッグ＆ドロップします。パッケージSHA-256、実行ファイルSHA-256、宣言ノード一覧、付属ファイル一覧を確認し、4つの同意項目にチェックを付けます。宣言した能力もそれぞれ確認してから **許可する** を押します。
 
 ## 5. 安全境界とワークフロー共有
 

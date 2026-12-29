@@ -65,7 +65,26 @@ impl Share {
         let name = if project.name.trim().is_empty() { ng::sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
         let answer = dialog(ui, theme, key, &tr!(words::EXPORT_TITLE, name = name).to_string(), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.text(words::EXPORT_SCOPE.to_string()).w_fill().text_color(quiet);
+                let p = theme.palette;
+                let wide = ui.available_width() >= 390. * theme.ui_scaling_percent as f32 / 100.;
+                let cards = if wide { ui.row().items_stretch() } else { ui.column() };
+                cards.w_fill().gap(theme.spacing.small).children(|ui| {
+                    for (title, icon, color, lines) in [
+                        (words::EXPORT_IN, cpui::IconName::Success, p.success, [words::EXPORT_NODES, words::EXPORT_SETTINGS, words::EXPORT_LANGUAGES]),
+                        (words::EXPORT_OUT, cpui::IconName::ShieldCheck, p.primary, [words::EXPORT_DEVICES, words::EXPORT_RECORDINGS, words::EXPORT_PLUGINS]),
+                    ] {
+                        ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).rounded(theme.radii.control)
+                            .bg(p.surface).border(1., color.alpha(0.3)).children(|ui| {
+                                ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                                    ui.icon(icon).size(theme.typography.body).text_color(color);
+                                    ui.text(title.to_string()).w_fill().text_color(color).font_weight(FontWeight::SEMIBOLD);
+                                });
+                                for line in lines {
+                                    ui.text(line.to_string()).w_fill().text_size(theme.typography.description);
+                                }
+                            });
+                    }
+                });
                 if edited {
                     ui.text(words::EXPORT_SAVED.to_string()).w_fill().text_color(quiet);
                 }
@@ -76,14 +95,21 @@ impl Share {
                 if !names.is_empty() {
                     fact(ui, theme, &words::NODE_NAMES.to_string(), "", &[names.join(&flow_text::LIST_SEPARATOR.to_string())]);
                 }
+                // Compare all slots, including disabled languages that do not appear in the summary.
+                let common = TABS.iter().all(|tab| project.shared_preset(tab) == project.shared_preset(TABS[0]));
                 for tab in TABS {
                     let (own, targets, engine) = project.shared_preset(tab);
                     let from = languages(own.iter().map(|(_, language)| language));
                     let to = languages(targets.iter().map(|(_, language)| language));
                     let engine = crate::language_settings::engine_label(engine);
-                    fact(ui, theme, &tr!(PRESET_NUMBER, n = tab).to_string(), &engine, &[tr!(LANGUAGE_PAIR, from = from, to = to).to_string()]);
+                    let label = if common { words::COMMON_PRESETS.to_string() } else { tr!(PRESET_NUMBER, n = tab).to_string() };
+                    ui.column().w_fill().p(theme.spacing.small).rounded(theme.radii.control).bg(theme.palette.surface).children(|ui| {
+                        fact(ui, theme, &label, &engine, &[tr!(LANGUAGE_PAIR, from = from, to = to).to_string()]);
+                    });
+                    if common { break; }
                 }
             });
+            ui.text(words::EXPORT_DESTINATION.to_string()).text_size(theme.typography.description);
             let field = self.export.show(ui, None, flow_text::SHARE_PATH, flow_text::PICK_EXPORT, PickKind::Save, free);
             ui.focus_on_open(&field);
             if refused {
@@ -214,7 +240,10 @@ mod tests {
         let json = r#"{"format":"astarot-workflow-1"}"#;
         shown.0.projects.preview = Some((first.clone(), json.into()));
         shown.frames(2);
-        assert!(says(&shown, &words::EXPORT_SCOPE.to_string()) && !says(&shown, json));
+        assert!(says(&shown, &words::EXPORT_IN.to_string()) && says(&shown, &words::EXPORT_OUT.to_string()));
+        assert!(says(&shown, &words::EXPORT_PLUGINS.to_string()) && !says(&shown, json));
+        let common = TABS.iter().all(|tab| first.shared_preset(tab) == first.shared_preset(TABS[0]));
+        assert_eq!(says(&shown, &words::COMMON_PRESETS.to_string()), common);
         assert!(!says(&shown, &words::EXPORT_SAVED.to_string()));
         assert!(!says(&shown, &words::NODE_NAMES.to_string()), "no node has a name of its own");
         type_path(&mut shown, "/tmp/out.json");
@@ -229,7 +258,7 @@ mod tests {
         shown.click(words::EXPORT);
         assert_eq!(files(&mut shown), [FileAction::Confirm(5)]);
         shown.frames(2);
-        assert!(!says(&shown, &words::EXPORT_SCOPE.to_string()));
+        assert!(!says(&shown, &words::EXPORT_IN.to_string()));
 
         // A failure is said where the path can be changed, which is still there.
         shown.0.projects.preview = Some((first.clone(), json.into()));

@@ -14,8 +14,8 @@ use astarot_i18n::{
     keys::{config_page::common::connection_check, cpui::settings::placeholders as placeholder_text, cpui::settings::talk_ai as labels, talk_ai as text},
     tr,
 };
-use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, setting_group, setting_row_with_focus, status_readout};
+use cpui::{IconName, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, TrailingControl, dialog, focus_when_shown, setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::way_out::{open_page, told_with_link};
@@ -510,41 +510,62 @@ impl TalkAiPage {
         dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
             if pending { segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0); }
             ui.text(output::SENDS.to_string()).w_fill();
-            ui.text(format!("{} · {}", output::MICROPHONE, microphone.1)).w_fill();
             let name = entry["name"].as_str().unwrap_or_default();
-            ui.text(format!("{name} · {}", review.destination)).w_fill();
+            let mut route = vec![
+                (output::MICROPHONE, microphone.1.clone()),
+                (output::REVIEW_AI, format!("{name} · {}", review.destination)),
+            ];
+            let mut outputs = Vec::new();
+            for (purpose, device) in [(output::GAME, game), (output::STREAM, stream)] {
+                if let Some(id) = device {
+                    let label = devices.iter().find(|(key, _)| key == id).map_or(id, |(_, name)| name.as_str());
+                    outputs.push(format!("{purpose} · {label}"));
+                }
+            }
+            if !outputs.is_empty() {
+                let title = if outputs.len() == shared.len() { output::REVIEW_OUTPUTS } else { output::REVIEW_DEVICES };
+                route.push((title, outputs.join("\n")));
+            }
+            ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                for (index, (title, value)) in route.into_iter().enumerate() {
+                    if index > 0 {
+                        ui.text("→");
+                    }
+                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                        ui.text(title.to_string()).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
+                        ui.text(value).w_fill();
+                    });
+                }
+            });
             if review.provider == "chatgpt_plan" {
                 ui.text(text::chatgpt_plan::CONSENT_NOTE.to_string()).w_fill();
             } else if entry["cloud"] == true {
                 ui.text(consent::CLOUD.to_string()).w_fill();
             }
-            for (purpose, device) in [(output::GAME, game), (output::STREAM, stream)] {
-                if let Some(id) = device {
-                    let label = devices.iter().find(|(key, _)| key == id).map_or(id, |(_, name)| name.as_str());
-                    ui.text(format!("{purpose} · {label}")).w_fill();
-                }
-            }
-            let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
-            focus_when_shown(ui, &cancel);
-            if cancel.clicked() {
-                cancelled = true;
-                return;
-            }
-            // Keep the first target in place. Repeated clicks and Enter must never
-            // land on the final consent, even when both arrive in adjacent frames.
+            // Only a permission already present at frame start can enable Start.
+            let can_start = !public || self.acknowledged;
             if public {
-                ui.text(output::PERMISSION_STEP.to_string()).w_fill();
-                let ack = ui.key("share-answers", |ui| {
-                    ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
+                    let step = if self.acknowledged { output::START_STEP } else { output::PERMISSION_STEP };
+                    ui.text(step.to_string()).w_fill();
+                    let ack = ui.key("share-answers", |ui| {
+                        ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
+                    });
+                    if !self.acknowledged && ack.clicked() {
+                        self.acknowledged = true;
+                        ui.request_repaint();
+                    }
                 });
-                if !self.acknowledged {
-                    self.acknowledged = ack.clicked();
-                    return;
-                }
-                ui.text(output::START_STEP.to_string()).w_fill();
             }
-            let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().disabled(pending).response());
-            agreed = !pending && agree.clicked();
+            crate::confirm::answers(ui, theme, |ui| {
+                let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
+                focus_when_shown(ui, &cancel);
+                cancelled = cancel.clicked();
+                if can_start {
+                    let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().disabled(pending).response());
+                    agreed = !cancelled && !pending && agree.clicked();
+                }
+            });
         });
         if !ui.is_dialog_open(REVIEW_DIALOG) {
             // Dismissal also wins over a device refresh reply arriving in the same frame.
@@ -727,8 +748,8 @@ impl TalkAiPage {
             self.proxy = Proxy::default();
         }
         page.section(ui, sections::TALK_AI, |ui, page| {
-            setting_group(ui, theme, &text::providers::TITLE.to_string(), |ui| {
-                status_readout(ui, theme, ReadoutTone::Info, &text::LEAD.to_string());
+            let lead_hint = text::LEAD.to_string();
+            setting_group_with_hint(ui, theme, &text::providers::TITLE.to_string(), Some(&lead_hint), |ui| {
                 if busy {
                     status_readout(ui, theme, ReadoutTone::Warning, &text::LOCKED.to_string());
                 }
@@ -770,17 +791,19 @@ impl TalkAiPage {
                     segal_cpui::loading_readout(ui, theme, &text::providers::LOADING.to_string(), 2);
                 }
             });
-            setting_group(ui, theme, &text::providers::group::LOCAL.to_string(), |ui| {
-                if let Some(local) = self.catalog.value.as_array().and_then(|items| items.iter().find(|item| item["id"] == "vllm_omni"))
-                    && let Some(model) = local["recommended_model"].as_str()
-                    && let Some(minimum) = local["minimum_gpu_memory_gib"].as_u64()
-                    && let Some(recommended) = local["recommended_gpu_memory_gib"].as_u64()
-                {
-                    let memory =
-                        tr!(text::fact::GPU_VALUE, minimum = minimum.to_string(), recommended = recommended.to_string()).to_string();
-                    let guidance = tr!(labels::HARDWARE, model = model, memory = memory).to_string();
-                    status_readout(ui, theme, ReadoutTone::Info, &guidance);
-                }
+            let local_hint = self
+                .catalog
+                .value
+                .as_array()
+                .and_then(|items| items.iter().find(|item| item["id"] == "vllm_omni"))
+                .and_then(|local| {
+                    let model = local["recommended_model"].as_str()?;
+                    let minimum = local["minimum_gpu_memory_gib"].as_u64()?;
+                    let recommended = local["recommended_gpu_memory_gib"].as_u64()?;
+                    let memory = tr!(text::fact::GPU_VALUE, minimum = minimum.to_string(), recommended = recommended.to_string()).to_string();
+                    Some(tr!(labels::HARDWARE, model = model, memory = memory).to_string())
+                });
+            setting_group_with_hint(ui, theme, &text::providers::group::LOCAL.to_string(), local_hint.as_deref(), |ui| {
                 let url = config.read(keys::TALK_AI_LOCAL_URL);
                 self.field(ui, theme, page, edit, URL, text::local_url::LABEL, text::local_url::DESC, &url, Some(example_placeholder("ws://127.0.0.1:8000/v1/realtime")));
                 self.connection(ui, theme, page, edit, &url);
@@ -800,10 +823,9 @@ impl TalkAiPage {
                     },
                 );
             });
-            setting_group(ui, theme, &text::providers::group::API.to_string(), |ui| {
-                status_readout(ui, theme, ReadoutTone::Info, &text::providers::group_help::API.to_string());
+            let api_hint = format!("{}\n{}", text::providers::group_help::API, text::fact::DIRECT_CLIENT);
+            setting_group_with_hint(ui, theme, &text::providers::group::API.to_string(), Some(&api_hint), |ui| {
                 self.field(ui, theme, page, edit, OPENAI_KEY, text::key::LABEL, text::key::DESC, "", None);
-                status_readout(ui, theme, ReadoutTone::Info, &text::fact::DIRECT_CLIENT.to_string());
                 self.field(ui, theme, page, edit, GEMINI_KEY, text::key_gemini::LABEL, text::key_gemini::DESC, "", None);
                 self.field(
                     ui,
@@ -1000,14 +1022,32 @@ impl TalkAiPage {
         }
         let pending = self.check.slot.is_pending();
         let disabled = edit.is_none() || dirty || pending;
-        let button = ui.button(connection_check::BUTTON_LABEL.to_string()).outline().disabled(disabled).response();
-        if !disabled {
-            page.tab_stop(&button);
-            if button.clicked()
-                && let Some(link) = edit
-            {
-                self.check.request(link, CoreCommand::CheckTalkAiLocalServer);
+        let check_label = connection_check::BUTTON_LABEL.to_string();
+        let mut clicked = false;
+        setting_row_trailing(ui, theme, &check_label, None, TrailingControl::Button, |ui| {
+            let mut style = ui.theme();
+            let side = style.control_height_sm;
+            style.spacing = 0.0;
+            let button = ui.with_theme(style, |ui| {
+                ui.button("")
+                    .w(side)
+                    .icon(IconName::Refresh)
+                    .icon_only()
+                    .small()
+                    .outline()
+                    .disabled(disabled)
+                    .aria_label(&check_label)
+                    .tooltip(&check_label)
+                    .response()
+            });
+            if !disabled {
+                page.tab_stop(&button);
+                clicked = button.clicked();
             }
+            button.focused()
+        }, |_| {});
+        if clicked && let Some(link) = edit {
+            self.check.request(link, CoreCommand::CheckTalkAiLocalServer);
         }
         if let Some(error) = &self.check.error {
             status_readout(ui, theme, ReadoutTone::Failed, error);
@@ -1042,8 +1082,8 @@ impl TalkAiPage {
         let edit = link.filter(|_| !locked(live.phase));
         use crate::settings::talk_ai::source_label;
         use text::screen::{self, detail, interval, long_edge, source};
-        setting_group(ui, theme, &screen::TITLE.to_string(), |ui| {
-            status_readout(ui, theme, ReadoutTone::Info, &screen::INTRO.to_string());
+        let screen_hint = screen::INTRO.to_string();
+        setting_group_with_hint(ui, theme, &screen::TITLE.to_string(), Some(&screen_hint), |ui| {
             if let Some(error) = &self.sources.error {
                 status_readout(ui, theme, ReadoutTone::Failed, error);
             }

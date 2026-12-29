@@ -1,0 +1,19 @@
+[workspace]
+members = ["sdk"]
+
+[package]
+name = "rust_prefix"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+astarot-plugin-sdk = { path = "sdk" }
+
+[dev-dependencies]
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+
+[profile.release]
+strip = true

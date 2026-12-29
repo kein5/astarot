@@ -50,28 +50,55 @@ pub struct Hypothesis {
 /// The score of a continuation that can never win.
 const NEVER: f32 = -1e10;
 
-/// `logits` turned into log-probabilities in place.
-fn log_softmax(logits: &mut [f32]) {
-    let highest = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let sum: f32 = logits.iter().map(|value| (value - highest).exp()).sum();
-    let offset = highest + sum.ln();
-    for value in logits.iter_mut() {
-        *value -= offset;
+/// Keep the first occurrence of equal scores, including ties across beams.
+fn insert(best: &mut Vec<(f32, usize)>, count: usize, score: f32, index: usize) {
+    if best.len() == count && score <= best[count - 1].0 {
+        return;
     }
+    let at = best.partition_point(|held| held.0 >= score);
+    best.insert(at, (score, index));
+    best.truncate(count);
 }
 
-/// The `count` highest `(score, index)` of `scores`, best first; of equals, the lower index.
-fn top(scores: &[f32], count: usize) -> Vec<(f32, usize)> {
-    let mut best: Vec<(f32, usize)> = Vec::with_capacity(count + 1);
-    for (index, &score) in scores.iter().enumerate() {
-        if best.len() == count && score <= best[count - 1].0 {
-            continue;
+fn rank(rows: &[f32], vocabulary: usize, totals: &[f32], count: usize, start: usize) -> Vec<(f32, usize)> {
+    let mut best = Vec::with_capacity(count + 1);
+    for (beam, (row, total)) in rows.chunks(vocabulary).zip(totals).enumerate() {
+        let highest = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let sum: f32 = row.iter().map(|value| (value - highest).exp()).sum();
+        let offset = highest + sum.ln();
+        for (token, value) in row.iter().enumerate() {
+            insert(&mut best, count, (value - offset) + total, start + beam * vocabulary + token);
         }
-        let at = best.partition_point(|held| held.0 >= score);
-        best.insert(at, (score, index));
-        best.truncate(count);
     }
     best
+}
+
+/// Each shard can contribute at most `count` winners. Merge in beam order
+/// so ties have the same outcome regardless of when the workers finish.
+fn continuations(logits: &[f32], vocabulary: usize, totals: &[f32], count: usize) -> Vec<(f32, usize)> {
+    if logits.len() < 256 * 1024 || totals.len() < 2 {
+        return rank(logits, vocabulary, totals, count, 0);
+    }
+    let rows = totals.len().div_ceil(4);
+    std::thread::scope(|scope| {
+        let mut parts = logits.chunks(rows * vocabulary).zip(totals.chunks(rows)).enumerate();
+        let (_, (first, scores)) = parts.next().unwrap();
+        let jobs: Vec<_> = parts.map(|(i, (chunk, scores))| {
+            let work = move || rank(chunk, vocabulary, scores, count, i * rows * vocabulary);
+            (std::thread::Builder::new().spawn_scoped(scope, work), work)
+        }).collect();
+        let mut best = rank(first, vocabulary, scores, count, 0);
+        for (job, work) in jobs {
+            let winners = match job {
+                Ok(handle) => handle.join().unwrap(),
+                Err(_) => work(),
+            };
+            for (score, index) in winners {
+                insert(&mut best, count, score, index);
+            }
+        }
+        best
+    })
 }
 
 /// One continuation: its total log-probability, the beam it continues, its token.
@@ -98,19 +125,13 @@ pub fn search<S: Scorer>(scorer: &mut S, settings: &Search) -> Result<Hypothesis
     let mut finished: Vec<Hypothesis> = Vec::new();
 
     for step in 0..max_length {
-        let mut logits = scorer.step(&last, &origins)?;
+        let logits = scorer.step(&last, &origins)?;
         let chosen: Vec<Candidate> = if step < prefix.len() {
             (0..candidates)
                 .map(|k| Candidate { total: if k == 0 { 0.0 } else { NEVER }, beam: 0, token: prefix[step] })
                 .collect()
         } else {
-            for (beam, row) in logits.chunks_mut(vocabulary).enumerate() {
-                log_softmax(row);
-                for value in row.iter_mut() {
-                    *value += totals[beam];
-                }
-            }
-            let mut chosen: Vec<Candidate> = top(&logits, candidates)
+            let mut chosen: Vec<Candidate> = continuations(&logits, vocabulary, &totals, candidates)
                 .into_iter()
                 .map(|(total, index)| Candidate { total, beam: index / vocabulary, token: (index % vocabulary) as u32 })
                 .collect();
@@ -170,6 +191,19 @@ pub fn search<S: Scorer>(scorer: &mut S, settings: &Search) -> Result<Hypothesis
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_ranking_matches_a_serial_scan_including_cross_beam_ties() {
+        let vocabulary = 65537;
+        let totals = [0., -2., 0., -1., 0.];
+        let mut row: Vec<_> = (0..vocabulary).map(|i| -((i % 1000) as f32)).collect();
+        row[vocabulary - 1] = 1.;
+        let logits = row.repeat(totals.len());
+        let best = continuations(&logits, vocabulary, &totals, 10);
+        assert_eq!(best, rank(&logits, vocabulary, &totals, 10, 0));
+        assert_eq!(best[..3].iter().map(|pair| pair.1).collect::<Vec<_>>(), [vocabulary - 1, 3 * vocabulary - 1, 5 * vocabulary - 1]);
+        assert_eq!(best[3].1, 0);
+    }
 
     /// A model over a tiny vocabulary whose next-token probabilities depend on the tokens so far.
     struct Table<F: Fn(&[u32]) -> Vec<f32>> {

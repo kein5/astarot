@@ -395,7 +395,7 @@ impl Projects {
 }
 
 /// The files that `project` saves, by what goes into them.
-pub(crate) fn saved_files(project: &Project) -> Vec<String> {
+pub(crate) fn saved_files(project: &Project) -> Vec<(String, Vec<String>)> {
     let sources = [text::FILE_MIC, text::FILE_CHAT, text::FILE_SPEAKER, text::FILE_OCR];
     let formats = [
         (files::TXT, text::FILE_TXT),
@@ -408,9 +408,10 @@ pub(crate) fn saved_files(project: &Project) -> Vec<String> {
         let name = node.custom_name().or_else(|| node.settings.get("pluginId")?.as_str());
         (name.map_or_else(|| label.clone(), |name| format!("{name} ({label})")), flags)
     });
-    builtins.chain(plugins).flat_map(|(source, flags)| {
-        formats.into_iter().filter(move |(flag, _)| flags & flag != 0)
-            .map(move |(_, format)| tr!(text::FILE_LABEL, source = source.as_str(), format = format.to_string()).to_string())
+    builtins.chain(plugins).filter_map(|(source, flags)| {
+        let outputs: Vec<_> = formats.into_iter().filter(|(flag, _)| flags & flag != 0)
+            .map(|(_, format)| format.to_string()).collect();
+        (!outputs.is_empty()).then_some((source, outputs))
     }).collect()
 }
 
