@@ -137,89 +137,105 @@ impl Editor {
                 let enabled = ready && !busy && ui.input().preedit.is_empty();
                 let mut write = None;
                 if !ready {
-                    ui.text(t::OFFLINE).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{t::OFFLINE}</text>
+                    });
                 }
                 if let Some(preview) = &self.preview {
                     let count = preview["terms"].as_array().unwrap().len();
-                    ui.text(tr!(t::REPLACE, count = count)).w_fill();
-                    ui.row().children(|ui| {
-                        if button(ui, page, IconName::Check, t::APPLY.to_string(), enabled) {
-                            write = self.preview.clone();
-                        }
-                        if button(ui, page, IconName::Close, t::CANCEL.to_string(), !busy) {
-                            self.preview = None;
-                            self.start = 0;
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{tr!(t::REPLACE, count = count)}</text>
+                        <row>
+                            {
+                                if button(ui, page, IconName::Check, t::APPLY.to_string(), enabled) {
+                                    write = self.preview.clone();
+                                }
+                                if button(ui, page, IconName::Close, t::CANCEL.to_string(), !busy) {
+                                    self.preview = None;
+                                    self.start = 0;
+                                }
+                            }
+                        </row>
                     });
                 } else {
-                    ui.row().w_fill().items_center().children(|ui| {
-                        let field = ui
-                            .text_input(&mut self.draft)
-                            .disabled(busy)
-                            .w_fill()
-                            .placeholder(t::DRAFT)
-                            .aria_label(t::DRAFT)
-                            .response();
-                        page.tab_stop(&field);
-                        let (icon, label) = if self.editing.is_some() {
-                            (IconName::Save, t::SAVE)
-                        } else {
-                            (IconName::Plus, t::ADD)
-                        };
-                        if button(
-                            ui,
-                            page,
-                            icon,
-                            label.to_string(),
-                            enabled && !self.draft.trim().is_empty(),
-                        ) {
-                            write = change(v.clone(), self.editing.as_deref(), Some(&self.draft));
-                            self.invalid = write.is_none();
-                        }
-                        if self.editing.is_some() || !self.draft.is_empty() {
-                            if button(ui, page, IconName::Close, t::CANCEL.to_string(), !busy) {
-                                self.reset();
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full items-center">
+                            {
+                                let field = ui
+                                    .text_input(&mut self.draft)
+                                    .disabled(busy)
+                                    .w_fill()
+                                    .placeholder(t::DRAFT)
+                                    .aria_label(t::DRAFT)
+                                    .response();
+                                page.tab_stop(&field);
+                                let (icon, label) = if self.editing.is_some() {
+                                    (IconName::Save, t::SAVE)
+                                } else {
+                                    (IconName::Plus, t::ADD)
+                                };
+                                if button(
+                                    ui,
+                                    page,
+                                    icon,
+                                    label.to_string(),
+                                    enabled && !self.draft.trim().is_empty(),
+                                ) {
+                                    write = change(v.clone(), self.editing.as_deref(), Some(&self.draft));
+                                    self.invalid = write.is_none();
+                                }
+                                if self.editing.is_some() || !self.draft.is_empty() {
+                                    if button(ui, page, IconName::Close, t::CANCEL.to_string(), !busy) {
+                                        self.reset();
+                                    }
+                                }
                             }
-                        }
+                        </row>
                     });
                     if self.invalid {
-                        ui.text(t::INVALID).w_fill();
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full">{t::INVALID}</text>
+                        });
                     }
-                    ui.row().w_fill().items_center().children(|ui| {
-                        let field = ui
-                            .text_input(&mut self.url)
-                            .disabled(busy)
-                            .w_fill()
-                            .placeholder(t::URL)
-                            .aria_label(t::URL)
-                            .response();
-                        page.tab_stop(&field);
-                        if button(
-                            ui,
-                            page,
-                            IconName::Link,
-                            t::FETCH.to_string(),
-                            enabled && !self.url.trim().is_empty(),
-                        ) && let Some(link) = link
-                        {
-                            self.fetch.send_command(
-                                link,
-                                CoreCommand::FetchVocabulary(VocabularyFetchRequest {
-                                    url: self.url.trim().to_owned(),
-                                }),
-                            );
-                        }
-                        if (!v.builtin || !v.removed.is_empty())
-                            && button(
-                                ui,
-                                page,
-                                IconName::RotateCcw,
-                                t::RESTORE.to_string(),
-                                enabled,
-                            )
-                        {
-                            write = Some(json!({"builtin":true,"terms":v.terms}));
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full items-center">
+                            {
+                                let field = ui
+                                    .text_input(&mut self.url)
+                                    .disabled(busy)
+                                    .w_fill()
+                                    .placeholder(t::URL)
+                                    .aria_label(t::URL)
+                                    .response();
+                                page.tab_stop(&field);
+                                if button(
+                                    ui,
+                                    page,
+                                    IconName::Link,
+                                    t::FETCH.to_string(),
+                                    enabled && !self.url.trim().is_empty(),
+                                ) && let Some(link) = link
+                                {
+                                    self.fetch.send_command(
+                                        link,
+                                        CoreCommand::FetchVocabulary(VocabularyFetchRequest {
+                                            url: self.url.trim().to_owned(),
+                                        }),
+                                    );
+                                }
+                                if (!v.builtin || !v.removed.is_empty())
+                                    && button(
+                                        ui,
+                                        page,
+                                        IconName::RotateCcw,
+                                        t::RESTORE.to_string(),
+                                        enabled,
+                                    )
+                                {
+                                    write = Some(json!({"builtin":true,"terms":v.terms}));
+                                }
+                            }
+                        </row>
                     });
                 }
                 let before = self.query.clone();
@@ -243,40 +259,48 @@ impl Editor {
                 }
                 let total = terms.len();
                 if total == 0 {
-                    ui.text(t::EMPTY).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{t::EMPTY}</text>
+                    });
                 } else {
                     self.start = self.start.min((total - 1) / SIZE * SIZE);
-                    ui.row().items_center().children(|ui| {
-                        if button(
-                            ui,
-                            page,
-                            IconName::ChevronUp,
-                            t::PREVIOUS.to_string(),
-                            self.start > 0,
-                        ) {
-                            self.start -= SIZE;
-                        }
-                        ui.text(tr!(
-                            t::COUNT,
-                            first = self.start + 1,
-                            last = (self.start + SIZE).min(total),
-                            total = total
-                        ));
-                        if button(
-                            ui,
-                            page,
-                            IconName::ChevronDown,
-                            t::NEXT.to_string(),
-                            self.start + SIZE < total,
-                        ) {
-                            self.start += SIZE;
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <row class="items-center">
+                            {
+                                if button(
+                                    ui,
+                                    page,
+                                    IconName::ChevronUp,
+                                    t::PREVIOUS.to_string(),
+                                    self.start > 0,
+                                ) {
+                                    self.start -= SIZE;
+                                }
+                                ui.text(tr!(
+                                    t::COUNT,
+                                    first = self.start + 1,
+                                    last = (self.start + SIZE).min(total),
+                                    total = total
+                                ));
+                                if button(
+                                    ui,
+                                    page,
+                                    IconName::ChevronDown,
+                                    t::NEXT.to_string(),
+                                    self.start + SIZE < total,
+                                ) {
+                                    self.start += SIZE;
+                                }
+                            }
+                        </row>
                     });
                 }
                 for term in terms.iter().skip(self.start).take(SIZE) {
                     ui.key(term, |ui| {
                         ui.row().w_fill().items_center().children(|ui| {
-                            ui.text(term).w_fill();
+                            segal_cpui::view!(ui, theme, {
+                                <text class="w-full">{term}</text>
+                            });
                             if self.preview.is_none() {
                                 if button(
                                     ui,
