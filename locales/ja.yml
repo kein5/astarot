@@ -1353,6 +1353,10 @@ config_page:
                 label: "おしゃべりAI"
                 lead: "AIと声で会話します。会話中にマイクの音声を接続先へ送ります。"
                 desc: "設定に「おしゃべりAI」のページとホットキーが加わります。接続先（OpenAI Realtime、Gemini Live、指定したvLLM-Omniサーバー）と送信内容は会話のたびに確認します。画面の画像は共有中だけ送り、料金は接続先との契約によって変わります。オンにしただけでは録音も接続も始まりません。"
+            talk_ai_codex:
+                label: "おしゃべりAIでCodexを使う"
+                lead: "対話の相手にCodexを追加します。"
+                desc: "このPCのCodex CLIに作業を頼めます。CLIでChatGPTにサインインし、開始時に毎回、作業フォルダーと権限を確認します。"
             talk_ai_proxy:
                 label: "おしゃべりAIの代理会話"
                 lead: "離席中などに名前を呼ばれるとAIが代わりに答えます。"
@@ -3189,7 +3193,7 @@ talk_ai:
     locked: "対話の間は、対話の相手と画面の送り方の設定を変えられません。変えるときは対話を終えてください。"
     providers:
         title: "対話の相手"
-        intro: "話す相手を選びます。ローカルは、お使いのPCかLANの中で自分で動かすサーバーにつなぎます。APIはインターネットのサービスに、お使いのAPIキーでつなぎます。"
+        intro: "話す相手を選びます。ローカルは、お使いのPCかLANの中で自分で動かすサーバーにつなぎます。APIはインターネットのサービスに、お使いのAPIキーでつなぎます。Codexを使うには、実験的機能で「おしゃべりAIでCodexを使う」をオンにします。"
         loading: "対話の相手の一覧を読み込んでいます…"
         group:
             api: "API（クラウド）"
@@ -3371,6 +3375,21 @@ talk_ai:
     start_needs_chatgpt_plan: "ChatGPTプランで話すには、先にChatGPTでサインインしてください。"
     start_needs_chatgpt_plan_scope: "サインイン済みのChatGPTアカウントに、プラン枠の直接利用権限がありません。"
     start_chatgpt_plan_rate_limited: "ChatGPTプランの利用上限に達しました。ChatGPTの利用状況を確認してください。課金APIへ自動で切り替えることはありません。"
+    codex:
+        title: "Codex CLI"
+        desc: "ChatGPTの契約枠を使います。指示や作業に必要なファイルの内容をOpenAIに送る場合があります。作業中のコマンドからネットワークには接続できません。APIキーは使えません。"
+        copy: "Codexのサインインコマンドをコピー"
+        login: "端末で codex login を実行し、ChatGPTでサインインしてください。開始時にアカウントを確認します。"
+        signed_out: "Codexにサインインしていません。端末で codex login を実行し、ChatGPTでサインインしてください。"
+        consent: "おしゃべりAIからCodexに作業を依頼することを許可する"
+        folder: "作業フォルダー"
+        folder_hint: "このPCにあるフォルダーのフルパスを入力します。Codexはここで作業を始めます。"
+        read_only: "読み取り専用"
+        write: "このフォルダー内の変更を許可"
+        manual: "依頼ごとに手動で送信"
+        open_mic: "マイクの認識結果を自動で送信"
+        review: "ChatGPTの契約枠を使います。指示や作業に必要なファイルの内容をOpenAIに送る場合があります。"
+        screen: "確認後、画面の画像を1枚だけ次のメッセージに添付します。"
     chatgpt_plan:
         title: "ChatGPTプラン（Sign in with ChatGPT）"
         desc: "APIキーを使わず、ChatGPTの契約枠で話します。サインインはお使いのブラウザーで行い、トークンはOSの認証情報ストアだけに保存します。画面は明示操作ごとに1枚だけ送ります。"
@@ -5634,6 +5653,7 @@ node_graph:
         summary_talk_ai_openai: "OpenAI Realtime"
         summary_talk_ai_gemini: "Gemini Live"
         summary_talk_ai_local: "ローカルサーバー"
+        summary_talk_ai_codex: "Codex"
         summary_talk_ai_chatgpt_plan: "ChatGPTプラン"
         summary_voice_unset: "話者未選択"
         summary_key_unset: "APIキー未設定"

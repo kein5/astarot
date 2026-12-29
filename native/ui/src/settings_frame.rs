@@ -1743,7 +1743,7 @@ fn matches_setup(query: &str) -> bool {
 
 // A locked result leads to the prerequisite, never toggling it on the user's behalf.
 fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingEntry> {
-    if (entry.page == PageId::TalkAi || entry.id == "experimental_features.talk_ai_proxy"
+    if (entry.page == PageId::TalkAi || matches!(entry.id, "experimental_features.talk_ai_proxy" | "experimental_features.talk_ai_codex")
         || matches!(entry.section, sections::HOTKEYS_TALK | sections::HOTKEYS_PROXY)) && !usage.has_page(PageId::TalkAi) {
         SettingEntry::find("experimental_features.talk_ai_conversation")
     } else if matches!(entry.section, sections::HOTKEYS_PROXY | sections::TALK_AI_PROXY) && usage.features["talk_ai_proxy"] != true {

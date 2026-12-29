@@ -25,7 +25,7 @@ use crate::protocol::input::{
     StartModelDownloadRequest, StrictBool, TabNoChoice, TalkAiAudioStartRequest,
     TalkAiAvatarCornerInput, TalkAiAvatarModelInput, TalkAiAvatarSizeInput,
     TalkAiInstructionsInput, TalkAiKeyInput, TalkAiLocalUrlInput, TalkAiModelInput,
-    TalkAiProviderInput, TalkAiProxyBackendInput, TalkAiProxyInstructionsInput,
+    TalkAiCodexWorkdirInput, TalkAiProviderInput, TalkAiProxyBackendInput, TalkAiProxyInstructionsInput,
     TalkAiProxyLocalUrlInput, TalkAiProxyModelInput, TalkAiProxyNoticeAckInput,
     TalkAiProxyStartRequest, TalkAiScreenDetailInput, TalkAiScreenIntervalMsInput,
     TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest, TalkAiStartRequest, TalkAiTurnRequest,
@@ -807,6 +807,8 @@ pub enum CoreCommand {
     SetTalkAiAvatarCorner(Option<TalkAiAvatarCornerInput>),
     SetTalkAiAvatarSize(Option<TalkAiAvatarSizeInput>),
     SendTalkAiTurn(Option<TalkAiTurnRequest>),
+    SetTalkAiCodexConsent(Option<StrictBool>),
+    SetTalkAiCodexWorkingDir(Option<TalkAiCodexWorkdirInput>),
     SetTalkAiChatgptPlanConsent(Option<StrictBool>),
     SetTalkAiChatgptPlanModel(Option<TalkAiModelInput>),
     TalkAiChatgptPlanSignIn,
@@ -1034,6 +1036,8 @@ impl CoreCommand {
             Self::SetTalkAiAvatarCorner(_) => "/set/data/talk_ai_avatar_corner",
             Self::SetTalkAiAvatarSize(_) => "/set/data/talk_ai_avatar_size",
             Self::SendTalkAiTurn(_) => "/set/data/talk_ai_turn",
+            Self::SetTalkAiCodexConsent(_) => "/set/data/talk_ai_codex_consent",
+            Self::SetTalkAiCodexWorkingDir(_) => "/set/data/talk_ai_codex_working_dir",
             Self::SetTalkAiChatgptPlanConsent(_) => "/set/data/talk_ai_chatgpt_plan_consent",
             Self::SetTalkAiChatgptPlanModel(_) => "/set/data/talk_ai_chatgpt_plan_model",
             Self::TalkAiChatgptPlanSignIn => "/run/talk_ai_chatgpt_plan_sign_in",
@@ -1199,6 +1203,7 @@ impl CoreCommand {
             | Self::StopTypingMessageBox
             | Self::SwapTranslationLanguages(_)
             | Self::NextLanguagePreset(_)
+            | Self::SetTalkAiCodexConsent(_)
             | Self::SetTalkAiChatgptPlanConsent(_)
             | Self::TalkAiChatgptPlanSignIn
             | Self::TalkAiChatgptPlanSignOut
@@ -1544,6 +1549,8 @@ mod tests {
             CoreCommand::SetTalkAiAvatarCorner(None),
             CoreCommand::SetTalkAiAvatarSize(None),
             CoreCommand::SendTalkAiTurn(None),
+            CoreCommand::SetTalkAiCodexConsent(None),
+            CoreCommand::SetTalkAiCodexWorkingDir(None),
             CoreCommand::SetTalkAiChatgptPlanConsent(None),
             CoreCommand::SetTalkAiChatgptPlanModel(None),
             CoreCommand::TalkAiChatgptPlanSignIn,

@@ -4,6 +4,7 @@ use astarot_core::config::{Config, keys};
 use astarot_core::dispatch::{CoreCommand, TalkAiKeySlot};
 use astarot_core::protocol::input::{
     FromRequest, ProxyNamesInput, StrictBool, TalkAiInstructionsInput, TalkAiKeyInput,
+    TalkAiCodexWorkdirInput, TalkCodexStartConsent,
     TalkAiLocalUrlInput, TalkAiModelInput, TalkAiProviderInput, TalkAiProxyInstructionsInput,
     TalkAiProxyLocalUrlInput, TalkAiProxyModelInput, TalkAiScreenDetailInput,
     TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest,
@@ -111,11 +112,17 @@ const URL: &str = rows::LOCAL_URL;
 const MODEL: &str = rows::GEMINI_MODEL;
 const OPENAI_KEY: &str = rows::OPENAI_KEY;
 const GEMINI_KEY: &str = rows::GEMINI_KEY;
+const CODEX_CONSENT: &str = "talk_ai_codex_consent";
+const CODEX_FOLDER: &str = "talk_ai_codex_working_dir";
 const CHATGPT_PLAN_CONSENT: &str = "talk_ai_chatgpt_plan_consent";
 const CHATGPT_PLAN_ACCOUNT: &str = "talk_ai_chatgpt_plan_account";
 const CHATGPT_PLAN_MODEL: &str = rows::CHATGPT_PLAN_MODEL;
 const CHATGPT_PLAN_TURN: &str = "talk_ai_turn";
 const CHATGPT_PLAN_SCREEN_ONCE: &str = "talk_ai_capture_screen_once";
+
+fn single_shot_hint(provider: &str) -> Key {
+    if provider == "codex" { text::codex::SCREEN } else { text::chatgpt_plan::SCREEN_ONCE_DESC }
+}
 
 fn locked(phase: Phase) -> bool {
     !matches!(phase, Phase::Idle | Phase::Failed)
@@ -153,6 +160,7 @@ pub struct TalkAiPage {
     transcript: transcript::Transcript,
     writes: Writes,
     fields: Texts,
+    codex_enabled: bool,
     catalog: Read,
     sources: Read,
     openai: Read,
@@ -210,7 +218,15 @@ enum Refresh {
 }
 
 #[derive(PartialEq)]
+struct CodexReview {
+    grant: TalkCodexStartConsent,
+    automatic: bool,
+    allowed: bool,
+}
+
+#[derive(PartialEq)]
 struct Review {
+    codex: Option<CodexReview>,
     provider: String,
     destination: String,
     route: Route,
@@ -268,6 +284,16 @@ impl TalkAiPage {
                 });
             }
         }
+        if let Some(codex) = &review.codex {
+            if !codex.allowed {
+                return Some(text::errors::TALK_CODEX_CONSENT_REQUIRED.to_string());
+            }
+            if codex.grant.working_dir.is_empty() || self.fields.is_changed(CODEX_FOLDER)
+                || self.writes.refusal(CODEX_FOLDER).is_some()
+            {
+                return Some(text::errors::TALK_CODEX_WORKDIR_INVALID.to_string());
+            }
+        }
         let key = match review.provider.as_str() {
             "openai" => Some((&self.openai, text::START_NEEDS_KEY)),
             "gemini" => Some((&self.gemini, text::START_NEEDS_GEMINI_KEY)),
@@ -322,6 +348,10 @@ impl TalkAiPage {
         use text::{consent, output};
         let mut open = None;
         let provider = config.read(keys::TALK_AI_PROVIDER);
+        if provider == "codex" && !config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+            self.reset_answers();
+            return None;
+        }
         let Some(entry) = self
             .catalog
             .value
@@ -437,7 +467,17 @@ impl TalkAiPage {
         if public && !blocked {
             status_readout(ui, theme, ReadoutTone::Warning, &output::WARNING.to_string());
         }
+        let codex = (provider == "codex").then(|| CodexReview {
+            grant: TalkCodexStartConsent {
+                working_dir: config.read(keys::TALK_AI_CODEX_WORKDIR),
+                permission: config.read(keys::TALK_AI_CODEX_PERMISSION),
+            },
+            automatic: config.read(keys::TALK_AI_CODEX_INPUT_TRIGGER) == "open_mic",
+            allowed: config.read(keys::TALK_AI_CODEX_CONSENT),
+        });
+        let model = config.read(if codex.is_some() { keys::TALK_AI_CODEX_MODEL } else { keys::TALK_AI_GEMINI_MODEL });
         let review = Review {
+            codex,
             provider,
             destination,
             route: self.route,
@@ -449,7 +489,7 @@ impl TalkAiPage {
             epoch: link.backend().core().delivery_epoch(),
             instructions: config.read(keys::TALK_AI_INSTRUCTIONS),
             voice: config.read(keys::TALK_AI_VOICE),
-            model: config.read(keys::TALK_AI_GEMINI_MODEL),
+            model,
         };
         if review.microphone.is_none() {
             blocked = true;
@@ -480,6 +520,7 @@ impl TalkAiPage {
                 ui.close_dialog(REVIEW_DIALOG);
             }
             if let Some(live) = link.talk_failure_for(&review.provider, &review.destination)
+                && !(review.codex.is_some() && live.error.as_deref() == Some("talk_codex_auth_required"))
                 && !(review.microphone.is_none()
                     && matches!(live.error.as_deref(), Some("talk_microphone_failed" | "talk_microphone_missing")))
             {
@@ -509,7 +550,16 @@ impl TalkAiPage {
         let (mut cancelled, mut agreed) = (false, false);
         dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
             if pending { segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0); }
-            ui.text(output::SENDS.to_string()).w_fill();
+            if let Some(codex) = &review.codex {
+                use text::codex as cx;
+                ui.text(cx::REVIEW.to_string()).w_fill();
+                ui.text(format!("{} · {}", cx::FOLDER, codex.grant.working_dir)).w_fill();
+                let access = if codex.grant.permission == "workspace_write" { cx::WRITE } else { cx::READ_ONLY };
+                let trigger = if codex.automatic { cx::OPEN_MIC } else { cx::MANUAL };
+                ui.text(format!("{access} · {trigger}")).w_fill();
+            } else {
+                ui.text(output::SENDS.to_string()).w_fill();
+            }
             let name = entry["name"].as_str().unwrap_or_default();
             let mut route = vec![
                 (output::MICROPHONE, microphone.1.clone()),
@@ -582,6 +632,7 @@ impl TalkAiPage {
         {
             ui.close_dialog(REVIEW_DIALOG);
             link.start_talk_ai(Consent::Planned {
+                codex: review.codex.as_ref().map(|cx| &cx.grant),
                 provider: &review.provider,
                 destination: &review.destination,
                 game, stream, confirmed: shared, local: &local, bindings: &review.bindings, microphone,
@@ -627,7 +678,9 @@ impl TalkAiPage {
             self.devices.slot.send_command(link, CoreCommand::GetVoiceOutputDevices(VoiceOutputDevicesQuery { talk_ai: true }));
             self.sources.request(link, CoreCommand::GetTalkAiScreenSources);
         }
-        if !self.open || self.writes.take_ended(rows::LOCAL_VISION) {
+        let codex_enabled = link.backend().core().config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled();
+        if !self.open || self.codex_enabled != codex_enabled || self.writes.take_ended(rows::LOCAL_VISION) {
+            self.codex_enabled = codex_enabled;
             self.catalog.request(link, CoreCommand::GetTalkAiCatalog);
         }
         self.devices.poll(link);
@@ -660,7 +713,7 @@ impl TalkAiPage {
         let _ = self.writes.take_ended(CHATGPT_PLAN_SCREEN_ONCE);
         // Keep rejected text editable. Only a successful write replaces it
         // with the core's saved value. Secrets are erased on submission.
-        for id in [URL, MODEL, VOICE, INSTRUCTIONS] {
+        for id in [URL, MODEL, VOICE, INSTRUCTIONS, CODEX_FOLDER] {
             if self.writes.take_ended(id) && self.writes.refusal(id).is_none() {
                 self.fields.sent(id);
             }
@@ -700,6 +753,7 @@ impl TalkAiPage {
         }
         let payload = json!(value);
         let command = match id {
+            CODEX_FOLDER => CoreCommand::SetTalkAiCodexWorkingDir(Option::<TalkAiCodexWorkdirInput>::from_request(&payload)),
             URL => CoreCommand::SetTalkAiLocalUrl(Option::<TalkAiLocalUrlInput>::from_request(&payload)),
             MODEL => CoreCommand::SetTalkAiGeminiModel(Option::<TalkAiModelInput>::from_request(&payload)),
             VOICE => CoreCommand::SetTalkAiVoice(Option::<TalkAiVoiceInput>::from_request(&payload)),
@@ -791,6 +845,15 @@ impl TalkAiPage {
                     segal_cpui::loading_readout(ui, theme, &text::providers::LOADING.to_string(), 2);
                 }
             });
+            if config.read(keys::TALK_AI_PROVIDER) == "codex" {
+                if config.read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+                    self.codex_section(ui, theme, page, config, edit, busy);
+                } else {
+                    let jump = told_with_link(ui, theme, ReadoutTone::Warning, &text::errors::TALK_CODEX_DISABLED.to_string(), &open_page(PageId::ExperimentalFeatures));
+                    page.tab_stop(&jump);
+                    if jump.clicked() { open = Some(PageId::ExperimentalFeatures); }
+                }
+            }
             let local_hint = self
                 .catalog
                 .value
@@ -884,8 +947,8 @@ impl TalkAiPage {
                             }
                         }
                     }
-                    if live.phase == Phase::Ready && live.provider_id.as_deref() == Some("chatgpt_plan") {
-                        self.chatgpt_plan_turn_controls(ui, theme, page, link, live.session_id, live.pending_screen_shot);
+                    if live.phase == Phase::Ready && matches!(live.provider_id.as_deref(), Some("chatgpt_plan" | "codex")) {
+                        self.turn_controls(ui, theme, page, link, live.session_id, live.pending_screen_shot);
                     }
                 }
             }
@@ -1120,7 +1183,8 @@ impl TalkAiPage {
             }
             let ms = config.read(keys::TALK_AI_SCREEN_INTERVAL_MS);
             let px = config.read(keys::TALK_AI_SCREEN_LONG_EDGE);
-            let is_chatgpt_plan = config.read(keys::TALK_AI_PROVIDER) == "chatgpt_plan";
+            let provider = config.read(keys::TALK_AI_PROVIDER);
+            let single_shot = matches!(provider.as_str(), "chatgpt_plan" | "codex");
             let intervals = numbers(ms, [500, 1000, 2000, 5000, 10000], |v| {
                 let key = if v == 1000 { interval::DEFAULT } else { interval::VALUE };
                 key.message().arg("seconds", (v as f64 / 1000.0).to_string()).to_string()
@@ -1129,8 +1193,8 @@ impl TalkAiPage {
                 let key = if v == 1024 { long_edge::DEFAULT } else { long_edge::VALUE };
                 key.message().arg("px", v.to_string()).to_string()
             });
-            if is_chatgpt_plan {
-                status_readout(ui, theme, ReadoutTone::Info, &text::chatgpt_plan::SCREEN_ONCE_DESC.to_string());
+            if single_shot {
+                status_readout(ui, theme, ReadoutTone::Info, &single_shot_hint(&provider).to_string());
             }
             for (id, label, desc, value, options) in [
                 (rows::SCREEN_INTERVAL_MS, labels::INTERVAL, interval::DESC, ms.to_string(), intervals),
@@ -1147,7 +1211,7 @@ impl TalkAiPage {
                     ],
                 ),
             ] {
-                if is_chatgpt_plan && id == rows::SCREEN_INTERVAL_MS {
+                if single_shot && id == rows::SCREEN_INTERVAL_MS {
                     continue;
                 }
                 if let Some(next) = choice_row(
@@ -1238,11 +1302,11 @@ impl TalkAiPage {
             self.screen_review = None;
             return;
         }
-        let is_chatgpt_plan = provider == "chatgpt_plan";
+        let single_shot = entry["vision_mode"] == "single_shot";
         let opening = self.screen_review.as_ref() != Some(&review);
         if opening {
             self.screen_review = None;
-            let button_label = if is_chatgpt_plan { text::chatgpt_plan::SCREEN_ONCE } else { screen::START };
+            let button_label = if single_shot { text::chatgpt_plan::SCREEN_ONCE } else { screen::START };
             let start = ui.button(button_label.to_string()).outline().response();
             page.tab_stop(&start);
             if !start.clicked() { return; }
@@ -1257,8 +1321,8 @@ impl TalkAiPage {
         ui.text(format!("{} · {label}", consent::SOURCE)).w_fill();
         let selected = provider == "gemini" && source == "window";
         let model = &review.model;
-        if is_chatgpt_plan {
-            ui.text(text::chatgpt_plan::SCREEN_ONCE_DESC.to_string()).w_fill();
+        if single_shot {
+            ui.text(single_shot_hint(&provider).to_string()).w_fill();
         } else if selected {
             use text::reply;
             ui.text(model.clone()).w_fill();
@@ -1280,7 +1344,7 @@ impl TalkAiPage {
         if review.destination.starts_with("ws://") && !astarot_core::net_policy::is_loopback_url(&review.destination) {
             ui.text(consent::UNENCRYPTED.to_string()).w_fill();
         }
-        if !is_chatgpt_plan {
+        if !single_shot {
             ui.text(consent::STOP_VALUE.to_string()).w_fill();
         }
         let cancel = ui.key("cancel_screen", |ui| ui.button(text::consent::CANCEL.to_string()).outline().response());
@@ -1290,11 +1354,11 @@ impl TalkAiPage {
             self.screen_review = None;
             return;
         }
-        let agree_label = if is_chatgpt_plan { text::chatgpt_plan::SCREEN_ONCE_AGREE } else { consent::AGREE };
+        let agree_label = if single_shot { text::chatgpt_plan::SCREEN_ONCE_AGREE } else { consent::AGREE };
         let agree = ui.key("share_screen", |ui| ui.button(agree_label.to_string()).primary().response());
         page.tab_stop(&agree);
         if !opening && agree.clicked() {
-            if is_chatgpt_plan {
+            if single_shot {
                 if let Some(session_id) = live.session_id {
                     let payload = json!({
                         "session_id": session_id,
@@ -1317,6 +1381,44 @@ impl TalkAiPage {
             self.screen_review = None;
         }
         said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_SCREEN_ONCE));
+    }
+
+    fn codex_section(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, edit: Option<&CoreLink>, busy: bool) {
+        use text::codex as cx;
+        setting_group_with_hint(ui, theme, &cx::TITLE.to_string(), Some(&cx::DESC.to_string()), |ui| {
+            // The local CLI checks the account only at start. An idle session has no sign-in result.
+            if !busy {
+                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                    let signed_out = edit.is_some_and(|link| {
+                        let live = link.talk_ai();
+                        live.phase == Phase::Failed && live.provider_id.as_deref() == Some("codex")
+                            && live.error.as_deref() == Some("talk_codex_auth_required")
+                    });
+                    let hint = if signed_out { cx::SIGNED_OUT } else { cx::LOGIN };
+                    ui.text(hint.to_string()).w_fill();
+                    let label = cx::COPY.to_string();
+                    let copy = ui.button("").small().outline().icon(IconName::Copy).icon_only()
+                        .aria_label(&label).tooltip(&label).response();
+                    page.tab_stop(&copy);
+                    if copy.clicked() {
+                        // i18n-exempt: literal command for the user's terminal.
+                        ui.copy_text("codex login");
+                    }
+                });
+            }
+            let saved = config.read(keys::TALK_AI_CODEX_CONSENT);
+            let mut allowed = saved;
+            let disabled = edit.is_none() || self.writes.is_pending(CODEX_CONSENT);
+            let check = ui.checkbox(&mut allowed, cx::CONSENT.to_string()).disabled(disabled).response();
+            if !disabled { page.tab_stop(&check); }
+            if allowed != saved && !disabled && let Some(link) = edit {
+                self.writes.send_command(link, CODEX_CONSENT, CoreCommand::SetTalkAiCodexConsent(Some(StrictBool(allowed))));
+                ui.request_repaint();
+            }
+            said_under(ui, theme, None, self.writes.refusal(CODEX_CONSENT));
+            self.field(ui, theme, page, edit, CODEX_FOLDER, cx::FOLDER, cx::FOLDER_HINT,
+                &config.read(keys::TALK_AI_CODEX_WORKDIR), None);
+        });
     }
 
     fn chatgpt_plan_section(
@@ -1457,7 +1559,7 @@ impl TalkAiPage {
         });
     }
 
-    fn chatgpt_plan_turn_controls(
+    fn turn_controls(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,

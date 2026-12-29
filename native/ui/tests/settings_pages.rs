@@ -2525,6 +2525,7 @@ fn every_visible_feature_is_off_until_turned_on_and_says_what_turning_it_on_chan
         use astarot_i18n::keys::config_page::experimental_features as text;
         let stage = Stage::on(PageId::ExperimentalFeatures);
         assert!(stage.says(&text::NOTICE.to_string()), "{language}");
+        assert!(stage.find(Role::Switch, &text::items::talk_ai_codex::LABEL.to_string()).is_none());
         assert!(stage.find(Role::Switch, &text::items::talk_ai_proxy::LABEL.to_string()).is_none());
         assert!(!stage.says(&text::items::talk_ai_proxy::LEAD.to_string()));
         for (label, lead) in [
@@ -2575,7 +2576,7 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 #[test]
 fn the_search_catalog_lists_every_experimental_switch() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
-    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters", "experimental_features.own_voice", "experimental_features.external_cli_translation", "experimental_features.sound_events"]);
+    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_conversation", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters", "experimental_features.own_voice", "experimental_features.external_cli_translation", "experimental_features.sound_events", "experimental_features.talk_ai_codex"]);
 }
 
 #[test]
@@ -2619,6 +2620,7 @@ fn experimental_feature_headings_and_leads_stay_single_line_and_keep_talk_ai_con
             for (label, lead) in [
                 (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
                 (text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::LEAD),
+                (text::items::talk_ai_codex::LABEL, text::items::talk_ai_codex::LEAD),
                 (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
                 (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
                 (text::items::own_voice::LABEL, text::items::own_voice::LEAD),

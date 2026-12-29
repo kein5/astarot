@@ -1029,14 +1029,14 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     // Talk AI: service, local/cloud credentials, voice/behavior, output, proxy, screen sharing and avatar.
     SettingEntry {
-        names: &["OpenAI", "OpenAI Realtime", "Gemini", "Gemini Live", "vLLM-Omni", "ChatGPT", "ChatGPT Plan"],
+        names: &["OpenAI", "OpenAI Realtime", "Gemini", "Gemini Live", "vLLM-Omni", "ChatGPT", "ChatGPT Plan", "Codex"],
         ..entry(
             talk_ai_rows::PROVIDER,
             PageId::TalkAi,
             sections::TALK_AI,
             text::talk_ai::PROVIDER,
             Some(talk_ai::providers::INTRO),
-            &[talk_ai::providers::TITLE, talk_ai::SECTION_LABEL],
+            &[talk_ai::providers::TITLE, talk_ai::SECTION_LABEL, talk_ai::codex::TITLE, talk_ai::codex::FOLDER],
         )
     },
     SettingEntry {
@@ -1697,6 +1697,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         sections::EXPERIMENTAL_FEATURES,
         config_page::experimental_features::items::sound_events::LABEL,
         Some(config_page::experimental_features::items::sound_events::DESC),
+        &[config_page::experimental_features::SECTION_LABEL],
+    ),
+    entry(
+        "experimental_features.talk_ai_codex",
+        PageId::ExperimentalFeatures,
+        sections::EXPERIMENTAL_FEATURES,
+        config_page::experimental_features::items::talk_ai_codex::LABEL,
+        Some(config_page::experimental_features::items::talk_ai_codex::DESC),
         &[config_page::experimental_features::SECTION_LABEL],
     ),
     entry("rvc.rvc_runtime", PageId::Rvc, sections::RVC, voice::VC_RVC_RUNTIME, None, &[voice_ui::SETUP_RVC]),

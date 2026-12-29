@@ -77,9 +77,7 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
         PageId::ExperimentalFeatures => {
             let features = config.read_json(keys::EXPERIMENTAL_FEATURES);
             let on = |id: &str| features[id] == true;
-            // The proxy conversation is a part of Talk AI, and does nothing without it.
-            // `talk_ai_codex` has no CPUI switch in this stage (#3038, ADR-020 D5).
-            let counts = |id: &str| on(id) && id != "talk_ai_codex" && (id != "talk_ai_proxy" || on("talk_ai_conversation"));
+            let counts = |id: &str| on(id) && (!matches!(id, "talk_ai_proxy" | "talk_ai_codex") || on("talk_ai_conversation"));
             match features.as_object().map_or(0, |all| all.keys().filter(|id| counts(id)).count()) {
                 0 => text::FEATURES_NONE.to_string(),
                 count => tr!(text::FEATURES, count = count).to_string(),
@@ -108,6 +106,7 @@ pub fn summary(page: PageId, config: &Config, news: &MenuNews) -> Summary {
         PageId::TalkAi => match config.read(keys::TALK_AI_PROVIDER).as_str() {
             "gemini" => node_text::SUMMARY_TALK_AI_GEMINI,
             "vllm_omni" => node_text::SUMMARY_TALK_AI_LOCAL,
+            "codex" => node_text::SUMMARY_TALK_AI_CODEX,
             "chatgpt_plan" => node_text::SUMMARY_TALK_AI_CHATGPT_PLAN,
             _ => node_text::SUMMARY_TALK_AI_OPENAI,
         }

@@ -1191,6 +1191,8 @@ impl Core {
             }
             CoreCommand::SetTalkAiAvatarSize(size) => self.set_talk_ai_avatar_size_reply(*size),
             CoreCommand::SendTalkAiTurn(request) => self.send_talk_ai_turn_reply(request.clone()),
+            CoreCommand::SetTalkAiCodexConsent(consent) => super::talk_ai::codex::set_consent(self, *consent),
+            CoreCommand::SetTalkAiCodexWorkingDir(dir) => super::talk_ai::codex::set_working_dir(self, dir.clone()),
             CoreCommand::SetTalkAiChatgptPlanConsent(consent) => {
                 self.set_talk_ai_chatgpt_plan_consent_reply(*consent)
             }

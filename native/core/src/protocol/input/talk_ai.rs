@@ -195,7 +195,7 @@ impl FromRequest for Option<TalkAiProviderInput> {
 
 /// `/set/data/talk_ai_codex_working_dir`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkAiCodexWorkdirInput(pub String);
+pub struct TalkAiCodexWorkdirInput(pub(crate) String);
 
 impl FromRequest for Option<TalkAiCodexWorkdirInput> {
     fn from_request(data: &Value) -> Self {

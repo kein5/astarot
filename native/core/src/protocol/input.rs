@@ -77,7 +77,7 @@ pub use settings_scalars::{
 pub use talk_ai::{
     TalkAiAudioStartRequest, TalkAiAvatarCornerInput, TalkAiAvatarModelInput,
     TalkAiAvatarSizeInput, TalkAiInstructionsInput, TalkAiKeyInput, TalkAiLocalUrlInput,
-    TalkAiModelInput, TalkAiProviderInput, TalkAiProxyBackendInput,
+    TalkAiModelInput, TalkAiCodexWorkdirInput, TalkAiProviderInput, TalkAiProxyBackendInput,
     TalkAiProxyInstructionsInput, TalkAiProxyLocalUrlInput, TalkAiProxyModelInput,
     TalkAiProxyNoticeAckInput, TalkAiProxyStartRequest, TalkAiScreenDetailInput,
     TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest,
