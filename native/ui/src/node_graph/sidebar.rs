@@ -577,7 +577,7 @@ impl NodeGraphViewState {
                         over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
                     });
                     lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
-                    self.bell(ui, cx, icons, blocked);
+                    self.bell(ui, cx, icons, blocked, actions);
                     if graph {
                         let enabled = !blocked && cx.voice_ready && !cx.voice.resume_blocked();
                         if mute_button(ui, t, cx.voice, enabled).changed() {
@@ -952,6 +952,9 @@ impl NodeGraphViewState {
             };
             if undo && pressed(ui, tr!(words::UNDO_DELETE).to_string()) {
                 actions.push(NodeGraphAction::UndoDelete);
+            }
+            if self.sidebar.notifications_open {
+                return;
             }
             for problem in &projects.problems {
                 status_readout(ui, t, ReadoutTone::Warning, problem);
@@ -1985,6 +1988,26 @@ mod stop_results {
         app.1.stopping = false;
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, flow_text::STOP_FAILED));
+
+        // The failure is one entry. Three more leave search hidden, four enable it.
+        use astarot_i18n::keys::node_graph as ng;
+        app.1.problems = (1..=3).map(|i| format!("Problem {i}")).collect();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(!has(&ctx, ng::FILTER_NOTICES));
+        app.1.problems.push("Problem 4".into());
+        app.0.sidebar.focus_filter = true;
+        ctx.set_window_focused(true);
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut app); }
+        assert!(has(&ctx, ng::FILTER_NOTICES));
+        ctx.input.text = "xyz-no-match".into();
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.text.clear();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, ng::NO_NOTICE_MATCH));
+        app.1.problems.pop();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, flow_text::STOP_FAILED));
+        assert!(!has(&ctx, ng::FILTER_NOTICES));
     }
 
     #[test]

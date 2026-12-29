@@ -4870,6 +4870,7 @@ node_graph:
     list_count: "{{count}} items"
     no_notice_match: "No matching notifications"
     filter_notices: "Search notifications"
+    attention_count: "Needs attention ({{count}})"
     notice_now: "Just now"
     notice_minutes: "{{count}} min ago"
     notice_hours: "{{count}} h ago"

@@ -3644,7 +3644,7 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         let bell = if has(ctx, ng::UNREAD_NOTIFICATIONS) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
         click_access_node(ctx, target, app, &bell.to_string());
         let tree = ctx.accessibility();
-        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
+        assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
         assert_eq!(tree.nodes.iter().filter(|(_, n)| {
             n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())
         }).count(), expected);
@@ -3886,14 +3886,8 @@ fn stop_report_lists_all_five_results() {
     for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {
         assert!(tree.nodes.iter().any(|(_,n)| n.label().or_else(||n.value()).is_some_and(|s|s.contains(&key.to_string()) && s.contains(&ng::sidebar::STOPPED.to_string()))),"{key}");
     }
-    ctx.input.text = "xyz-no-match".into();
-    step_frames(&mut ctx,&mut target,&mut app,1);
-    ctx.input.text.clear();
-    step_frames(&mut ctx,&mut target,&mut app,3);
-    assert_eq!(app.node_graph().canvas.camera.zoom, previous);
-    save_offscreen_png(&target, "history-filter.png");
-    let empty = ng::NO_NOTICE_MATCH.to_string();
-    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(&empty)));
+    // Five rows make one notification. The filter appears at five notifications.
+    assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx,&mut target,&mut app,3);
     click_access_node(&mut ctx,&mut target,&mut app,&ng::NOTIFICATIONS.to_string());
@@ -5734,7 +5728,7 @@ fn bottom_bar_and_view_tools_are_disabled_under_a_dialog_while_stop_stays_enable
     click_graph_control(&mut ctx, &mut target, &mut host, bell_bounds);
     for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
     assert!(host.view.template_dialog.open);
-    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::FILTER_NOTICES.to_string())));
+    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::CLOSE_NOTIFICATIONS.to_string())));
 
     // Close the dialog with Escape: everything returns to enabled.
     ctx.input.push_key(Key::Escape);

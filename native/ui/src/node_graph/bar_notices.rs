@@ -550,7 +550,7 @@ fn entry(ui: &mut Ui<'_>, theme: &SegalTheme, tone: NoticeTone, at: Option<Insta
 
 impl NodeGraphViewState {
     /// The bell and, while it is open, everything said before over it.
-    pub(super) fn bell(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, icons: cpui::Theme, blocked: bool) {
+    pub(super) fn bell(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, icons: cpui::Theme, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let t = cx.theme;
         self.sidebar.notice_rect = None;
         let label = if self.sidebar.unread { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS }.to_string();
@@ -582,34 +582,54 @@ impl NodeGraphViewState {
             .w(width).bg(t.palette.surface_elevated).border(1., t.palette.border).rounded(t.radii.group)
             .children_with_response(segal_cpui::on_raised(t, |ui| {
                 ui.column().w_fill().p(8.).gap(6.).children(|ui| {
+                    let has_report = report.is_some() || (failed && !pending);
+                    let total = self.sidebar.notices.len() + usize::from(has_report) + cx.projects.problems.len();
+                    let searchable = total >= 5;
+                    if !searchable {
+                        self.sidebar.notice_query.clear();
+                    }
+                    let attention = self.sidebar.notices.iter().filter(|item| matches!(item.notice.tone, NoticeTone::Failed | NoticeTone::Warning)).count()
+                        + usize::from(has_report && !report.is_some_and(|result| result.complete())) + cx.projects.problems.len();
                     let query = self.sidebar.notice_query.trim().to_lowercase();
                     let matches = |text: &str| text.to_lowercase().contains(&query);
-                    let show_report = (report.is_some() || (failed && !pending)) && matches(&report_text(report));
-                    let count = self.sidebar.notices.iter().filter(|kept| matches(&kept.notice.text)).count() + usize::from(show_report);
+                    let problems: Vec<_> = cx.projects.problems.iter().filter(|line| matches(line)).collect();
+                    let show_report = has_report && matches(&report_text(report));
+                    let count = self.sidebar.notices.iter().filter(|kept| matches(&kept.notice.text)).count() + usize::from(show_report) + problems.len();
                     let mut close = false;
                     ui.row().w_fill().pl(8.).items_center().gap(t.spacing.small).children(|ui| {
                         ui.heading(ng::NOTIFICATIONS.to_string()).w_fill().text_size(t.typography.body).font_weight(FontWeight::SEMIBOLD);
+                        if attention > 0 {
+                            ui.row().bg(segal_cpui::tint_over(t.palette.warning_tint, t.palette.surface)).rounded(t.radii.group).px(t.spacing.small).children(|ui| {
+                                ui.text(tr!(ng::ATTENTION_COUNT, count = attention)).text_size(t.typography.description);
+                            });
+                        }
                         if query.is_empty() && !self.sidebar.notices.is_empty() && ui.button(tr!(ng::CLEAR_NOTIFICATIONS)).small().ghost().clicked() {
                             self.sidebar.notices.clear();
                             self.sidebar.focus_filter = true;
                         }
                         let label = ng::CLOSE_NOTIFICATIONS.to_string();
-                        close = ui.button("").small().ghost().icon(IconName::Close).icon_only().aria_label(&label).tooltip(&label).clicked();
-                    });
-                    ui.column().w_fill().px(8.).children(|ui| {
-                        let hint = ng::FILTER_NOTICES.to_string();
-                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.sidebar.notice_query, &hint, &hint);
-                        if bell.clicked() {
-                            // Focus after the unread bell changes its accessible name.
-                            self.sidebar.focus_filter = true;
-                            ui.request_repaint();
-                        } else if std::mem::take(&mut self.sidebar.focus_filter) {
-                            ui.focus(&field);
+                        let dismiss = ui.button("").small().ghost().icon(IconName::Close).icon_only().aria_label(&label).tooltip(&label).response();
+                        if !searchable && (bell.clicked() || std::mem::take(&mut self.sidebar.focus_filter)) {
+                            ui.focus(&dismiss);
                         }
-                        if field.changed() {
-                            ui.request_repaint();
-                        }
+                        close = dismiss.clicked();
                     });
+                    if searchable {
+                        ui.column().w_fill().px(8.).children(|ui| {
+                            let hint = ng::FILTER_NOTICES.to_string();
+                            let field = segal_cpui::compact_controls::list_input(ui, &mut self.sidebar.notice_query, &hint, &hint);
+                            if bell.clicked() {
+                                // Focus after the unread bell changes its accessible name.
+                                self.sidebar.focus_filter = true;
+                                ui.request_repaint();
+                            } else if std::mem::take(&mut self.sidebar.focus_filter) {
+                                ui.focus(&field);
+                            }
+                            if field.changed() {
+                                ui.request_repaint();
+                            }
+                        });
+                    }
                     if close || (ui.input().preedit.is_empty() && ui.take_key(Key::Escape)) {
                         self.sidebar.notifications_open = false;
                         self.sidebar.focus_bell = true;
@@ -624,6 +644,16 @@ impl NodeGraphViewState {
                                     if query.is_empty() {
                                         ui.text(ng::NOTIFICATIONS_HELD.to_string()).w_fill()
                                             .text_size(t.typography.description).text_color(t.palette.description_text);
+                                    }
+                                });
+                            }
+                            if !problems.is_empty() {
+                                entry(ui, t, NoticeTone::Failed, None, |ui| {
+                                    for problem in problems {
+                                        ui.text(problem).w_fill();
+                                    }
+                                    if ui.button(words::RETRY.to_string()).small().outline().clicked() {
+                                        actions.push(NodeGraphAction::ReloadWorkflows);
                                     }
                                 });
                             }
@@ -675,12 +705,16 @@ fn show_report_of(ui: &mut Ui<'_>, theme: &SegalTheme, report: Option<StopReport
     ui.text(tr!(words::REPORT)).aria_description(waiting_targets(report));
     let line = |ui: &mut Ui<'_>, text: String, stopped: bool| {
         let color = if stopped { theme.palette.secondary_text } else { theme.palette.state_warning };
-        ui.text(text).w_fill().text_size(theme.typography.description).text_color(color);
+        ui.row().rounded(theme.radii.group).bg(theme.palette.canvas).px(theme.spacing.small).children(|ui| {
+            ui.text(text).text_size(theme.typography.description).text_color(color);
+        });
     };
     match report {
-        Some(result) => for (key, state) in report_items(result) {
-            line(ui, format!("{key}　{}", state_label(state)), state == StopState::Stopped);
-        },
+        Some(result) => ui.flow().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            for (key, state) in report_items(result) {
+                line(ui, format!("{key}　{}", state_label(state)), state == StopState::Stopped);
+            }
+        }),
         None => line(ui, tr!(flow_text::STOP_FAILED).to_string(), false),
     }
 }

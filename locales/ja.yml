@@ -4856,6 +4856,7 @@ node_graph:
     list_count: "{{count}}件"
     no_notice_match: "一致する通知はありません"
     filter_notices: "通知を検索"
+    attention_count: "要確認 {{count}}件"
     notice_now: "たった今"
     notice_minutes: "{{count}}分前"
     notice_hours: "{{count}}時間前"
