@@ -2544,7 +2544,26 @@ impl ModelDownloads {
         let title = tr!(text::WARNING_TITLE).to_string();
         dialog(ui, theme, REVIEW_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(model.summary());
+                ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                let mut hosts = Vec::new();
+                for source in &model.sources {
+                    let host = source.split_once("://").map_or(source.as_str(), |(_, rest)| rest.split('/').next().unwrap_or_default());
+                    if !hosts.contains(&host) {
+                        hosts.push(host);
+                    }
+                }
+                ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                    for (label, value) in [
+                        (text::REVIEW_SIZE, file_size(model.total_bytes)),
+                        (text::REVIEW_LICENSE, model.license.clone()),
+                        (text::REVIEW_HOST, hosts.join(" · ")),
+                    ] {
+                        ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            ui.text(if value.is_empty() { "—" } else { &value }).w_fill().font_weight(FontWeight::SEMIBOLD);
+                        });
+                    }
+                });
                 if review.auto_apply.is_some() {
                     ui.text(tr!(text::APPLY_AFTER_DOWNLOAD)).text_size(theme.typography.description);
                 }
@@ -2565,8 +2584,10 @@ impl ModelDownloads {
                     let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
                     let title = model.restriction_words(known, "title").unwrap_or_default();
                     let note = model.restriction_words(known, "note").unwrap_or_default();
-                    status_readout(ui, theme, ReadoutTone::Warning, &title);
-                    ui.text(note).text_size(theme.typography.description);
+                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
+                        status_readout(ui, theme, ReadoutTone::Warning, &title);
+                        ui.text(note).w_fill().text_size(theme.typography.description);
+                    });
                 }
                 if let Some(notice) = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty()) {
                     ui.text(notice.to_string()).text_size(theme.typography.description);

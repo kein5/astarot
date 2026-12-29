@@ -263,6 +263,16 @@ impl NodeModels {
         self.reading.value = Some(outlook);
     }
 
+    /// Only one measured RAM estimate fits the translation badge. Keep the full readout for
+    /// GPU memory, missing measurements and estimates that span more than one memory pool.
+    pub(super) fn translation_ram(&self) -> Option<String> {
+        let outlook = self.reading.value.as_ref()?.as_ref()?;
+        let prediction = outlook.predictions[feature_index(Feature::Translation)];
+        let load = prediction.load;
+        (prediction.measured && load.ram > 0 && load.vram == 0)
+            .then(|| tr!(words::RAM_ESTIMATE, memory = memory_size(load.ram)).to_string())
+    }
+
     /// What the node uses while it runs, or would use. `None` for a node without a model, while no
     /// model is chosen, and while the predictions are of another runtime. `listening` is
     /// [`is_listening`].
@@ -742,6 +752,21 @@ mod tests {
             machine: Machine::default(), vram_limit: None, ram_limit: None, predictions: [prediction; 6], on: [false; 6],
             kinds: [None; 6], recognition_apart: false, left_running: Load::default(), after_stop: Load::default(),
         }
+    }
+
+    #[test]
+    fn the_translation_badge_never_hides_gpu_memory_or_an_unmeasured_estimate() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let mut models = NodeModels::default();
+        let mut badge = |vram, measured| {
+            models.set_outlook_for_test(Some(outlook(Prediction {
+                load: Load { vram, ram: 1 << 30 }, measured, ..Prediction::default()
+            })));
+            models.translation_ram()
+        };
+        assert_eq!(badge(0, true).as_deref(), Some("RAM ≈1.0 GiB"));
+        assert_eq!(badge(1 << 30, true), None);
+        assert_eq!(badge(0, false), None);
     }
 
     #[test]
