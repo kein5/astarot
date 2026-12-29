@@ -81,12 +81,17 @@ impl SaveFiles {
             let mut start = None;
             if let Some(project) = applied {
                 ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
-                    for file in saved_files(project) {
-                        ui.text(file).w_fill();
+                    for (source, formats) in saved_files(project) {
+                        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+                            ui.text(&source).text_size(theme.typography.body);
+                            for format in formats {
+                                segal_cpui::components::state_chip(ui, theme, &format, ReadoutTone::Info);
+                            }
+                        });
                     }
                     // A saved chat answer is no part of the recording.
                     if project.files[1] & WAV != 0 {
-                        ui.text(words::FILE_CHAT_SCOPE).w_fill().text_color(quiet);
+                        ui.text(words::FILE_CHAT_SCOPE).text_size(theme.typography.description).w_fill().text_color(quiet);
                     }
                 });
                 let field = self.folder.show(ui, None, words::FILE_FOLDER, words::PICK_FOLDER, PickKind::Folder, free);
@@ -100,10 +105,13 @@ impl SaveFiles {
             let checked = projects.prepared.as_ref().filter(|(pending, ..)| start.as_ref() == Some(pending));
             if let Some((_, path, _)) = checked {
                 let shown_path = crate::path_picker::display_path(path);
-                ui.text(tr!(words::FILE_DESTINATION, path = shown_path.as_ref())).w_fill();
+                ui.column().w_fill().p(theme.spacing.small).rounded(theme.radii.control).bg(theme.palette.surface_elevated).children(|ui| {
+                    ui.text(tr!(words::FILE_DESTINATION, path = shown_path.as_ref())).mono().w_fill();
+                });
             }
+            ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
             if applied.is_some()
-                && ui.button(words::FILE_RECOVER.to_string()).small().ghost().self_start().disabled(!ready).clicked()
+                && ui.button(words::FILE_RECOVER.to_string()).small().link().disabled(!ready).clicked() && ready
             {
                 act(FileAction::Recover(self.folder.path.clone()));
             }
@@ -125,6 +133,7 @@ impl SaveFiles {
                     act(FileAction::CancelDestination);
                 }
                 close.clicked()
+            })
             })
         });
         answer == Some(true) || !ui.is_dialog_open(key)
