@@ -3818,6 +3818,10 @@ cpui:
         # are fetched.
         rvc:
             setup_pointer: "「高度な設定」で実行環境と声のモデルを取得し、ここで選びます。"
+            preparation: "開始前の準備"
+            remaining: "残り {{count}} 項目"
+            model_runtime: "モデルと実行環境"
+            missing_file: "RVCモデルのファイルの場所を確認してください。"
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "アドレスをコピー"

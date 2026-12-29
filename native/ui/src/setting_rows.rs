@@ -831,7 +831,7 @@ fn choice<O>(
     let blocked = row.blocked.filter(|_| under_way.is_none()).map(|key| key.to_string());
     let work = beside.work.or(under_way.as_ref());
     page.row(ui, row.id, 0.0, |ui, page| {
-        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        let control = |ui: &mut Ui<'_>| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let waits = work.map(|work| work.words.as_str());
@@ -851,7 +851,12 @@ fn choice<O>(
                 said_under(ui, theme, blocked.as_deref(), row.refusal);
             });
             focused
-        });
+        };
+        if row.id == crate::rvc_page::rows::SOURCE {
+            segal_cpui::components::compact_field_row(ui, theme, &label, description.as_deref(), control);
+        } else {
+            setting_row_with_focus(ui, theme, &label, description.as_deref(), control);
+        }
     });
     (save, again_pressed)
 }
