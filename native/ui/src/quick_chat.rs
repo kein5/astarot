@@ -89,6 +89,8 @@ pub enum QuickChatAction {
     Send,
     /// Stop waiting for the receipt without sending again.
     Edit,
+    /// Ask for the same Stop all confirmation as the tray.
+    StopAll,
     /// Close the window. What is typed stays.
     Close,
 }
@@ -272,6 +274,10 @@ impl QuickChat {
                             if self.close_button(ui, cx) {
                                 actions.push(QuickChatAction::Close);
                             }
+                            if self.stop_button(ui, cx) {
+                                actions.clear();
+                                actions.push(QuickChatAction::StopAll);
+                            }
                         });
                         self.ground(ui, &window);
                     }
@@ -315,8 +321,8 @@ impl QuickChat {
         let read_only = cx.sending() || held;
         let (tool, end) = ((TOOL_SIDE * cx.scale()).round(), theme.spacing.small);
         self.close_top = above + ((lines.line - tool) / 2.0).round();
-        // The close button has the end of the first line, and nothing stands below it.
-        let (field, view) = ui.row().w_fill().h_fill().pr(tool + end).children(|ui| {
+        // Leave room for Stop all and Close, including at high UI scales.
+        let (field, view) = ui.row().w_fill().h_fill().pr(2.0 * tool + 2.0 * end).children(|ui| {
             ui.scroll().w_fill().h_fill().min_h(lines.height(if failed { 3 } else { 1 }) + above).children_with_response(|ui| {
                 ui.column().w_fill().pl(theme.spacing.medium).pr(theme.spacing.small).pt(above).pb(below).children(|ui| {
                     ui.with_theme(style, |ui| {
@@ -527,6 +533,23 @@ impl QuickChat {
         ui.tooltip_with(&anchor, &hint).focus_trigger(&button).side(side).align(align).children(|ui| {
             enter_keys(ui, theme, cx.enter_sends);
         });
+        self.controls.push(anchor.rect());
+        self.has_keyboard |= button.focused();
+        button.clicked()
+    }
+
+    fn stop_button(&mut self, ui: &mut Ui<'_>, cx: &QuickChatContext<'_>) -> bool {
+        let theme = cx.theme;
+        let name = astarot_i18n::keys::io_flow::STOP_ALL.to_string();
+        let right = (TOOL_SIDE * cx.scale()).round() + 2.0 * theme.spacing.small;
+        let place = ui.row().absolute().top(self.close_top).right(right);
+        let (button, anchor) = place.children(|ui| {
+            tool(ui, theme, cx.scale(), TOOL_SIDE, theme.palette.state_warning, |ui, side| {
+                ui.button("").w(side).small().ghost().icon(IconName::Stop).aria_label(&name)
+                    .disabled(cx.state == QuickChatState::NotReady).response()
+            })
+        });
+        ui.tooltip(&button, &name);
         self.controls.push(anchor.rect());
         self.has_keyboard |= button.focused();
         button.clicked()

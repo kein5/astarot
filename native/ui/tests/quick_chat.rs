@@ -542,8 +542,8 @@ fn the_bare_ground_moves_the_window_and_the_text_and_the_buttons_do_not() {
         }
         assert!(!stage.drag_from(60.0, 30.0), "the text is selected instead");
         // Beside a text longer than the window shows stands its scrollbar.
-        assert_eq!(stage.drag_from(430.0, 60.0), lines == 1, "{height}, {lines} lines");
-        for name in [text::SEND.to_string(), own_text::CLOSE.to_string(), astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()] {
+        assert_eq!(stage.drag_from(388.0, 60.0), lines == 1, "{height}, {lines} lines");
+        for name in [astarot_i18n::keys::io_flow::STOP_ALL.to_string(), text::SEND.to_string(), own_text::CLOSE.to_string(), astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()] {
             let bounds = stage.button(&name).bounds().unwrap();
             assert!(!stage.drag_from(bounds.x0 as f32 + 4.0, bounds.y0 as f32 + 4.0), "{name} at {height}");
         }
@@ -565,4 +565,15 @@ fn the_close_button_closes_the_window_and_comes_after_the_send_button() {
         assert_eq!(stage.take_asked(), [QuickChatAction::Close]);
         assert_eq!(stage.app.draft, "a", "what is typed stays");
     }
+}
+
+#[test]
+fn stop_all_is_reachable_during_a_send_and_never_submits_the_draft() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(Shown::Sending, true);
+    stage.app.draft = "待って".into();
+    stage.frames(3);
+    stage.click(&astarot_i18n::keys::io_flow::STOP_ALL.to_string());
+    assert_eq!(stage.take_asked(), [QuickChatAction::StopAll]);
+    assert_eq!(stage.app.draft, "待って");
 }
