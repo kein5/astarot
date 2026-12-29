@@ -44,33 +44,15 @@ test('guide text keeps inline labels and table cells separate', () => {
 for (const lang of ['en', 'ja']) {
   const root = new URL(`../dist/${lang}/`, import.meta.url)
 
-  test(`${lang} home has a heading and lets the reader start each video`, async () => {
+  test(`${lang} home renders the node flow, core axes, 7 plugin use cases and onboarding steps`, async () => {
     const html = await readFile(new URL('index.html', root), 'utf8')
-    assert.match(html, /<main>[\s\S]*<h1\b[^>]*>.*ASTAROT.*<\/h1>/)
-    const videos = html.match(/<video\b[^>]*>/g)
-    assert.ok(videos?.length)
-    const labels = new Set()
-    const sources = new Set()
-    for (const video of videos) {
-      assert.match(video, /\spreload="none"/, video)
-      const label = video.match(/\saria-label="([^"]*)"/)?.[1].trim()
-      assert.ok(label, `Missing video label in ${video}`)
-      assert.ok(!labels.has(label), `Duplicate video label: ${label}`)
-      labels.add(label)
-      const attributes = video.replace(/"[^"]*"|'[^']*'/g, '')
-      assert.match(attributes, /\scontrols(?=[\s=>])/i, video)
-      const source = video.match(/\ssrc="\/astarot\/(motion\/[^"]+\.mp4)"/)?.[1]
-      const poster = video.match(/\sposter="\/astarot\/([^"]+)"/)?.[1]
-      assert.ok(source, video)
-      assert.equal(poster, source.replace(/\.mp4$/, '.webp'), video)
-      assert.ok(!sources.has(source), `Duplicate video source: ${source}`)
-      sources.add(source)
-      for (const [attribute, path] of [['src', source], ['poster', poster]]) {
-        assert.ok(path.startsWith(`motion/${lang}/`), `${lang} home: ${attribute}=${path}`)
-        assert.ok((await readFile(new URL(`../${path}`, root))).length, path)
-      }
-      assert.doesNotMatch(attributes, /\sautoplay(?=[\s=>])/i, video)
-    }
+    assert.match(html, /<main>[\s\S]*<h1\b[^>]*>[\s\S]*ASTAROT[\s\S]*<\/h1>/)
+    assert.match(html, new RegExp(`/astarot/screenshots/${lang}/io-flow\\.webp`))
+    assert.match(html, new RegExp(`/astarot/screenshots/${lang}/captions-on-screen\\.webp`))
+    assert.match(html, /0\.11\.0/)
+    const articles = html.match(/<article\b/g) ?? []
+    assert.equal(articles.length, 13, `${lang} home should render 3 pillars + 7 plugin cards + 3 onboarding steps`)
+    assert.doesNotMatch(html, /<video\b[^>]*\sautoplay(?=[\s=>])/i)
   })
 
   test(`${lang} mute instructions point to the workflow editor`, async () => {

@@ -13,7 +13,7 @@ import {
   type HomeLayoutProps,
 } from '@rspress/core/theme-original'
 import { useEffect } from 'react'
-import { HomeHero, HomeShot, HomeShowcase } from './components/Home'
+import { HomeHero, HomeSections } from './components/Home'
 import { RouteStrip } from './components/RouteStrip'
 import { TermTooltip } from './components/TermTooltip'
 import { LOCALE_KEY } from './lib/locale'
@@ -186,9 +186,7 @@ export function Layout() {
   return (
     <BaseLayout
       HomeLayout={HomeLayout}
-      afterHero={<HomeShot />}
-      // The features, each beside a short video of what it does (front matter `showcase`).
-      beforeFeatures={<HomeShowcase />}
+      beforeFeatures={<HomeSections />}
       afterFeatures={<SiteFooter home />}
       afterDocFooter={<SiteFooter />}
       // Feature pages open with their part of the voice and text route (front matter `route`).

@@ -163,13 +163,13 @@ export default defineConfig({
       lang: 'en',
       label: 'English',
       title: 'ASTAROT',
-      description: 'How to use ASTAROT, a translation, speech recognition, text-to-speech, voice conversion and chat-reading app for VRChat',
+      description: 'How to use ASTAROT, a desktop app that connects speech recognition, translation, text to speech, voice conversion and chat reading in a node graph you can extend with plugins.',
     },
     {
       lang: 'ja',
       label: '日本語',
       title: 'ASTAROT',
-      description: 'VRChat向けの翻訳・音声認識・読み上げ・声の変換・チャット読み取りアプリASTAROTの使い方',
+      description: '音声認識・翻訳・テキスト読み上げ・声の変換・チャット読み取りをノードグラフでつなぎ、プラグインで広げられるデスクトップアプリASTAROTの使い方',
     },
   ],
   i18nSource: (source) => {
