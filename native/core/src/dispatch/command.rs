@@ -452,11 +452,12 @@ pub enum CoreSwitch {
     LoggerFeature,
     OscQuery,
     SafeMode,
+    AutoClearMessageBox,
 }
 
 impl CoreSwitch {
     /// All defined switch variants, for exhaustive lock-key and route tests.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::AutoMicSelect,
         Self::AutoSpeakerSelect,
         Self::SendMessageToVrc,
@@ -497,6 +498,7 @@ impl CoreSwitch {
         Self::LoggerFeature,
         Self::OscQuery,
         Self::SafeMode,
+        Self::AutoClearMessageBox,
     ];
 
     /// Resolves a switch name suffix (after `/set/enable/` or `/set/disable/`) to its variant.
@@ -547,6 +549,7 @@ impl CoreSwitch {
             Self::LoggerFeature => "logger_feature",
             Self::OscQuery => "osc_query",
             Self::SafeMode => "safe_mode",
+            Self::AutoClearMessageBox => "auto_clear_message_box",
         }
     }
 
@@ -633,6 +636,8 @@ impl CoreSwitch {
             (Self::OscQuery, false) => "/set/disable/osc_query",
             (Self::SafeMode, true) => "/set/enable/safe_mode",
             (Self::SafeMode, false) => "/set/disable/safe_mode",
+            (Self::AutoClearMessageBox, true) => "/set/enable/auto_clear_message_box",
+            (Self::AutoClearMessageBox, false) => "/set/disable/auto_clear_message_box",
         }
     }
 
@@ -693,6 +698,7 @@ pub enum CoreCommand {
     // Appearance, captions, OCR, hotkeys, updater, experimental, stream servers, telemetry, GPU
     SetTheme(Option<ThemeInput>),
     SetUiLanguage(Option<UiLanguageInput>),
+    SetUiScaling(Int),
     SetSendMessageButtonType(Option<SendMessageButtonTypeInput>),
     SetOverlayFontFamily(Option<OverlayFontFamily>),
     SendTextOverlay(OverlaySampleText),
@@ -886,6 +892,8 @@ pub enum CoreCommand {
     GetTalkAiChatgptPlanStatus,
     GetTalkAiProxyReadiness,
     GetTalkAiProxyTranscript,
+    GetUiLanguage,
+    GetUiScaling,
 }
 
 impl CoreCommand {
@@ -923,6 +931,7 @@ impl CoreCommand {
             Self::RunVirtualMicTest(_) => "/run/virtual_mic_test",
             Self::SetTheme(_) => "/set/data/theme",
             Self::SetUiLanguage(_) => "/set/data/ui_language",
+            Self::SetUiScaling(_) => "/set/data/ui_scaling",
             Self::SetSendMessageButtonType(_) => "/set/data/send_message_button_type",
             Self::SetOverlayFontFamily(_) => "/set/data/overlay_font_family",
             Self::SendTextOverlay(_) => "/run/send_text_overlay",
@@ -1106,6 +1115,8 @@ impl CoreCommand {
             Self::GetTalkAiChatgptPlanStatus => "/get/data/talk_ai_chatgpt_plan_status",
             Self::GetTalkAiProxyReadiness => "/get/data/talk_ai_proxy_readiness",
             Self::GetTalkAiProxyTranscript => "/get/data/talk_ai_proxy_transcript",
+            Self::GetUiLanguage => "/get/data/ui_language",
+            Self::GetUiScaling => "/get/data/ui_scaling",
         }
     }
 
@@ -1558,6 +1569,9 @@ mod tests {
             CoreCommand::GetTalkAiChatgptPlanStatus,
             CoreCommand::GetTalkAiProxyReadiness,
             CoreCommand::GetTalkAiProxyTranscript,
+            CoreCommand::SetUiScaling(Int(Some(100))),
+            CoreCommand::GetUiLanguage,
+            CoreCommand::GetUiScaling,
         ]);
         for slot in TalkAiKeySlot::ALL {
             commands.push(CoreCommand::GetTalkAiAuthKey(slot));
