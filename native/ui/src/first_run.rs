@@ -26,7 +26,7 @@ use astarot_i18n::keys::node_graph::settings as node_text;
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Font, FontWeight, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, separator, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, separator};
 use serde_json::{Value, json};
 
 use astarot_core::dispatch::{CoreCommand, CoreSwitch};
@@ -445,59 +445,63 @@ impl FirstRun {
         let mut toggled: Option<Purpose> = None;
         let title = tr!(text::uses::PURPOSES).to_string();
         section(ui, theme, Section { number: 3, title: &title, status: None, role: Role::Group, beside: false }, |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let columns = if ui.available_width() < 3.8 * theme.ui_scaling_percent as f32 { 1 } else { 2 };
-                // Measure the contents, not the stretched tiles, so a language or width change
-                // can shrink the whole grid again without clipping any of the descriptions.
-                let mut tallest = 0_f32;
-                ui.grid_cols(columns).items_stretch().gap(theme.spacing.small).gap_y(theme.spacing.xsmall).children(|ui| {
-                    for &purpose in &Purpose::ALL[..4] {
-                        let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
-                        let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
-                        let words = format!("{} — {}", purpose.label(), purpose.description());
-                        use cpui::IconName;
-                        let (icon, hint) = match purpose {
-                            Purpose::Translation => (IconName::Refresh, text::uses::TRANSLATE),
-                            Purpose::Nonverbal => (IconName::Keyboard, text::uses::SPEAK),
-                            Purpose::VoiceChanger => (IconName::Mic, text::uses::CHANGE),
-                            Purpose::Accessibility => (IconName::List, text::uses::READ),
-                            Purpose::All => continue,
-                        };
-                        let p = theme.palette;
-                        let ((response, contents), tile) = ui.column().w_fill().min_h(self.purpose_height).rounded(theme.radii.group)
-                            .bg(if checked { p.primary.alpha(0.12) } else { p.surface })
-                            .border(1., if checked { p.primary } else { p.border }).children_with_response(|ui| {
-                                ui.column().w_fill().px(8).py(5).children_with_response(|ui| {
-                                    let response = ui.row().items_start().w_fill().gap(5).children(|ui| {
-                                        // Center the icon on the first line even when the title wraps.
-                                        ui.row().h(theme.typography.body * 1.4).items_center().children(|ui| {
-                                            ui.icon(icon).size(theme.typography.body).text_color(p.secondary_text);
-                                        });
-                                        ui.text(purpose.label().to_string()).w_fill().font_weight(FontWeight::MEDIUM);
-                                        ui.checkbox(&mut checked, "").aria_label(&words).tooltip(&words).disabled(last).response()
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let columns = if ui.available_width() < 3.8 * theme.ui_scaling_percent as f32 { 1 } else { 2 };
+                        // Measure the contents, not the stretched tiles, so a language or width change
+                        // can shrink the whole grid again without clipping any of the descriptions.
+                        let mut tallest = 0_f32;
+                        ui.grid_cols(columns).items_stretch().gap(theme.spacing.small).gap_y(theme.spacing.xsmall).children(|ui| {
+                            for &purpose in &Purpose::ALL[..4] {
+                                let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
+                                let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
+                                let words = format!("{} — {}", purpose.label(), purpose.description());
+                                use cpui::IconName;
+                                let (icon, hint) = match purpose {
+                                    Purpose::Translation => (IconName::Refresh, text::uses::TRANSLATE),
+                                    Purpose::Nonverbal => (IconName::Keyboard, text::uses::SPEAK),
+                                    Purpose::VoiceChanger => (IconName::Mic, text::uses::CHANGE),
+                                    Purpose::Accessibility => (IconName::List, text::uses::READ),
+                                    Purpose::All => continue,
+                                };
+                                let p = theme.palette;
+                                let ((response, contents), tile) = ui.column().w_fill().min_h(self.purpose_height).rounded(theme.radii.group)
+                                    .bg(if checked { p.primary.alpha(0.12) } else { p.surface })
+                                    .border(1., if checked { p.primary } else { p.border }).children_with_response(|ui| {
+                                        ui.column().w_fill().px(8).py(5).children_with_response(|ui| {
+                                            let response = ui.row().items_start().w_fill().gap(5).children(|ui| {
+                                                // Center the icon on the first line even when the title wraps.
+                                                ui.row().h(theme.typography.body * 1.4).items_center().children(|ui| {
+                                                    ui.icon(icon).size(theme.typography.body).text_color(p.secondary_text);
+                                                });
+                                                ui.text(purpose.label().to_string()).w_fill().font_weight(FontWeight::MEDIUM);
+                                                ui.checkbox(&mut checked, "").aria_label(&words).tooltip(&words).disabled(last).response()
+                                            });
+                                            ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
+                                            response
+                                        })
                                     });
-                                    ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
-                                    response
-                                })
-                            });
-                        tallest = tallest.max(contents.rect().h);
-                        let pressed = [tile, contents].iter().any(|area| area.clicked() || (area.released() && area.hovered()));
-                        if !last && (response.changed() || pressed) {
-                            toggled = Some(purpose);
-                            ui.focus(&response);
+                                tallest = tallest.max(contents.rect().h);
+                                let pressed = [tile, contents].iter().any(|area| area.clicked() || (area.released() && area.hovered()));
+                                if !last && (response.changed() || pressed) {
+                                    toggled = Some(purpose);
+                                    ui.focus(&response);
+                                }
+                            }
+                        });
+                        if self.purpose_height != tallest {
+                            self.purpose_height = tallest;
+                            ui.request_repaint();
+                        }
+                        let mut all = everything;
+                        let all_words = tr!(text::uses::EVERYTHING).to_string();
+                        let response = wrapped_checkbox(ui, theme, &mut all, &all_words, false);
+                        if response.changed() {
+                            toggled = Some(Purpose::All);
                         }
                     }
-                });
-                if self.purpose_height != tallest {
-                    self.purpose_height = tallest;
-                    ui.request_repaint();
-                }
-                let mut all = everything;
-                let all_words = tr!(text::uses::EVERYTHING).to_string();
-                let response = wrapped_checkbox(ui, theme, &mut all, &all_words, false);
-                if response.changed() {
-                    toggled = Some(Purpose::All);
-                }
+                </col>
             });
         });
         if let Some(purpose) = toggled {
@@ -539,25 +543,29 @@ impl FirstRun {
                 .clicked();
         }
 
-        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
-            let later = ui.button(tr!(text::LATER)).ghost().response();
-            if later.clicked() {
-                *close = true;
-            }
-            ui.column().w_fill().children(|_| {});
-            let next = ui.button(tr!(text::uses::NEXT)).primary().response();
-            // On a short first page, focusing Next would scroll past the title
-            // and the language choice. Let the dialog focus its first control.
-            if !short {
-                focus_when_shown(ui, &next);
-            }
-            if next.clicked() {
-                if self.display_ticked {
-                    self.turn_on(config, link, &offers);
-                    outcome.display = offers.clone();
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full items-center flex-wrap gap-sm">
+                {
+                    let later = ui.button(tr!(text::LATER)).ghost().response();
+                    if later.clicked() {
+                        *close = true;
+                    }
+                    ui.column().w_fill().children(|_| {});
+                    let next = ui.button(tr!(text::uses::NEXT)).primary().response();
+                    // On a short first page, focusing Next would scroll past the title
+                    // and the language choice. Let the dialog focus its first control.
+                    if !short {
+                        focus_when_shown(ui, &next);
+                    }
+                    if next.clicked() {
+                        if self.display_ticked {
+                            self.turn_on(config, link, &offers);
+                            outcome.display = offers.clone();
+                        }
+                        self.step = Step::Prepare;
+                    }
                 }
-                self.step = Step::Prepare;
-            }
+            </row>
         });
     }
 
@@ -597,28 +605,32 @@ impl FirstRun {
         let small = theme.typography.description;
         let mut first_focus: Option<cpui::Response> = None;
 
-        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
-            let summary = tr!(own_text::PROGRESS, done = progress.completed, total = progress.total).to_string();
-            let count = progress.total.saturating_sub(progress.completed);
-            let words = if count == 0 {
-                tr!(own_text::STEPS_DONE, done = progress.completed, total = progress.total).to_string()
-            } else {
-                tr!(own_text::REMAINING_STEPS, done = progress.completed, total = progress.total, count = count).to_string()
-            };
-            if progress.awaiting_readiness {
-                segal_cpui::loading_readout(ui, theme, &own_text::READINESS_WAITING.to_string(), 0);
-            } else {
-                ui.text(words).text_size(small).w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
-            }
-            if !progress.original_captions {
-                let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).outline().small()
-                    .tooltip(astarot_i18n::keys::node_graph::TEMPLATE_HINT.to_string()).response();
-                first_focus = Some(create);
-                if create.clicked() {
-                    outcome.create_workflow = true;
-                    *close = true;
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full items-center flex-wrap gap-sm">
+                {
+                    let summary = tr!(own_text::PROGRESS, done = progress.completed, total = progress.total).to_string();
+                    let count = progress.total.saturating_sub(progress.completed);
+                    let words = if count == 0 {
+                        tr!(own_text::STEPS_DONE, done = progress.completed, total = progress.total).to_string()
+                    } else {
+                        tr!(own_text::REMAINING_STEPS, done = progress.completed, total = progress.total, count = count).to_string()
+                    };
+                    if progress.awaiting_readiness {
+                        segal_cpui::loading_readout(ui, theme, &own_text::READINESS_WAITING.to_string(), 0);
+                    } else {
+                        ui.text(words).text_size(small).w_fill().aria_label(summary).text_color(theme.palette.secondary_text);
+                    }
+                    if !progress.original_captions {
+                        let create = ui.button(tr!(astarot_i18n::keys::node_graph::sidebar::EMPTY)).outline().small()
+                            .tooltip(astarot_i18n::keys::node_graph::TEMPLATE_HINT.to_string()).response();
+                        first_focus = Some(create);
+                        if create.clicked() {
+                            outcome.create_workflow = true;
+                            *close = true;
+                        }
+                    }
                 }
-            }
+            </row>
         });
 
         let scale = theme.ui_scaling_percent as f32 / 100.;
@@ -671,7 +683,9 @@ impl FirstRun {
                 return;
             }
             StepStatus::Failed => {
-                status_readout(ui, theme, ReadoutTone::Failed, &tr!(own_text::READINESS_FAILED).to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Failed} message={&tr!(own_text::READINESS_FAILED).to_string()} />
+                });
                 let retry = ui.button(tr!(own_text::RETRY)).outline().response();
                 first_focus.get_or_insert(retry);
                 if retry.clicked() {
@@ -713,9 +727,13 @@ impl FirstRun {
                     crate::resources_page::quiet_line_with_hint(ui, theme, &words, &hint);
                 }
             }
-            ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                ui.icon(cpui::IconName::Info).text_color(theme.palette.description_text);
-                ui.text(own_text::PREPARE_LEAD).w_fill().text_size(small).text_color(theme.palette.description_text);
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full items-center gap-xs">
+                    {
+                        ui.icon(cpui::IconName::Info).text_color(theme.palette.description_text);
+                        ui.text(own_text::PREPARE_LEAD).w_fill().text_size(small).text_color(theme.palette.description_text);
+                    }
+                </row>
             });
         });
         first_focus.get_or_insert(header);
@@ -837,30 +855,34 @@ impl FirstRun {
     }
 
     fn prepare_footer(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, close: &mut bool, first_focus: Option<cpui::Response>) {
-        separator(ui, theme);
-        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let back = ui.button(tr!(own_text::BACK)).icon(cpui::IconName::ArrowLeft).ghost().small().response();
-            if back.clicked() {
-                self.step = Step::Uses;
-                self.back_to_uses = true;
-                self.disclosure = Disclosure::Automatic;
-            }
-            ui.column().w_fill().children(|_| {});
-            let later = ui.button(tr!(text::LATER)).small().ghost().response();
-            if later.clicked() {
-                *close = true;
-            }
-            let done = ui.button(tr!(text::DONE)).small().outline().tooltip(own_text::DONE_HINT.to_string()).response();
-            if done.clicked() {
-                // Ends the suggestion; nothing is turned on.
-                if let Some(link) = link.filter(|link| link.is_ready()) {
-                    self.end.send_command(
-                        link,
-                        CoreCommand::SetSwitch { switch: CoreSwitch::FirstRunSetup, enabled: false },
-                    );
+        segal_cpui::view!(ui, theme, {
+            <separator />
+            <row class="w-full flex-wrap items-center gap-sm">
+                {
+                    let back = ui.button(tr!(own_text::BACK)).icon(cpui::IconName::ArrowLeft).ghost().small().response();
+                    if back.clicked() {
+                        self.step = Step::Uses;
+                        self.back_to_uses = true;
+                        self.disclosure = Disclosure::Automatic;
+                    }
+                    ui.column().w_fill().children(|_| {});
+                    let later = ui.button(tr!(text::LATER)).small().ghost().response();
+                    if later.clicked() {
+                        *close = true;
+                    }
+                    let done = ui.button(tr!(text::DONE)).small().outline().tooltip(own_text::DONE_HINT.to_string()).response();
+                    if done.clicked() {
+                        // Ends the suggestion; nothing is turned on.
+                        if let Some(link) = link.filter(|link| link.is_ready()) {
+                            self.end.send_command(
+                                link,
+                                CoreCommand::SetSwitch { switch: CoreSwitch::FirstRunSetup, enabled: false },
+                            );
+                        }
+                        *close = true;
+                    }
                 }
-                *close = true;
-            }
+            </row>
         });
         // Focus the first control near the top of the step rather than Done at the foot, so
         // CPUI does not scroll the top of the checklist out of view when the step opens.
@@ -1047,28 +1069,32 @@ fn section(ui: &mut Ui<'_>, theme: &SegalTheme, section: Section<'_>, body: impl
         .bg(theme.palette.surface)
         .border(1.0, theme.palette.border)
         .rounded(theme.radii.group);
-    let style = if status.is_none() { Style::column().w_fill().gap(theme.spacing.xsmall) } else { style };
+    let style = if status.is_none() { segal_cpui::style!(theme, "w-full gap-xs") } else { style };
     block(ui, style, role, title, |ui| {
         // The body has one parent in both places: a control's id comes from its parent, and its
         // focus from its id.
         let place = if beside && !narrow { ui.row().items_start() } else { ui.column() };
         place.w_fill().gap(theme.spacing.small).children(|ui| {
-            ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
-                // One height for the disc and the lines of the words, so that the number and the
-                // state stand at the first line of a name that wraps.
-                let line = (theme.typography.readout * 1.7).round();
-                if status.is_some() { number_disc(ui, theme, line, number); }
-                let heading = if status.is_none() && beside { text::uses::LEAD.to_string() } else { title.to_owned() };
-                ui.text(heading)
-                    .aria_role(Role::Heading)
-                    .aria_label(format!("{number}. {title}"))
-                    .w_fill()
-                    .line_height(line)
-                    .text_size(theme.typography.subheading)
-                    .font_weight(FontWeight::SEMIBOLD);
-                if let Some(status) = status {
-                    step_status(ui, theme, line, status);
-                }
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full gap-sm items-start">
+                    {
+                        // One height for the disc and the lines of the words, so that the number and the
+                        // state stand at the first line of a name that wraps.
+                        let line = (theme.typography.readout * 1.7).round();
+                        if status.is_some() { number_disc(ui, theme, line, number); }
+                        let heading = if status.is_none() && beside { text::uses::LEAD.to_string() } else { title.to_owned() };
+                        ui.text(heading)
+                            .aria_role(Role::Heading)
+                            .aria_label(format!("{number}. {title}"))
+                            .w_fill()
+                            .line_height(line)
+                            .text_size(theme.typography.subheading)
+                            .font_weight(FontWeight::SEMIBOLD);
+                        if let Some(status) = status {
+                            step_status(ui, theme, line, status);
+                        }
+                    }
+                </row>
             });
             body(ui);
         });
@@ -1101,7 +1127,9 @@ fn found_line(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, words: &st
     if tone == ReadoutTone::Active {
         ui.text(words).aria_role(Role::Status).aria_label(words).w_fill().text_color(theme.palette.secondary_text);
     } else {
-        status_readout(ui, theme, tone, words);
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={tone} message={words} />
+        });
     }
 }
 
@@ -1158,16 +1186,30 @@ fn show_feature_row(ui: &mut Ui<'_>, theme: &SegalTheme, item: &FeatureProgress,
     let row = if narrow { ui.column() } else { ui.row().items_center() };
     row.w_fill().gap(theme.spacing.small).children(|ui| {
         if ready {
-            ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
-                ui.icon(cpui::IconName::Check).text_color(theme.palette.success);
-                ui.text(name).font_weight(FontWeight::MEDIUM);
-                ui.text(own_text::STATE_READY).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full items-center flex-wrap gap-sm">
+                    {
+                        ui.icon(cpui::IconName::Check).text_color(theme.palette.success);
+                        ui.text(name).font_weight(FontWeight::MEDIUM);
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-description text-secondary">{own_text::STATE_READY}</text>
+                        });
+                    }
+                </row>
             });
         } else {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.text(name).w_fill().font_weight(FontWeight::SEMIBOLD);
-                let reason = feature_status_words(item).unwrap_or_else(|| step_status_label(item.status));
-                ui.text(reason).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full font-semibold">{name}</text>
+                        });
+                        let reason = feature_status_words(item).unwrap_or_else(|| step_status_label(item.status));
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-secondary">{reason}</text>
+                        });
+                    }
+                </col>
             });
         }
         let button = if ready {
