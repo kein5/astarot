@@ -891,3 +891,21 @@ fn the_model_count_survives_folding_and_ready_features_still_open_their_settings
     stage.activate("Open the Translation page");
     assert_eq!(stage.app.outcomes.last().unwrap().open_page, Some(PageId::Translation));
 }
+
+#[test]
+fn both_first_run_actions_are_visible_without_scrolling_at_640_by_480() {
+    for language in ["en", "ja"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::with_height(Found { desktop_captions: Some(false), ..Found::default() }, 480.);
+        stage.target = Offscreen::new(640., 480., 1.).unwrap();
+        stage.frames(5);
+        let dialog = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::Dialog).unwrap().1.bounds().unwrap();
+        for label in [text::LATER, text::uses::NEXT] {
+            let button = stage.find(Role::Button, &label.to_string()).unwrap().bounds().unwrap();
+            assert!(button.y0 >= dialog.y0 && button.y1 <= dialog.y1.min(480.) && button.y1 > button.y0,
+                "{language}: {label} {button:?} outside {dialog:?}");
+        }
+        stage.click(Role::Button, &text::uses::NEXT.to_string());
+        assert_eq!(stage.app.first_run.step(), Step::Prepare);
+    }
+}

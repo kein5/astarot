@@ -367,7 +367,47 @@ impl FirstRun {
 
     #[allow(clippy::too_many_arguments)]
     fn show_uses(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, close: &mut bool) {
-        let short = !self.back_to_uses && ui.window_size().1 < 640.0 * theme.ui_scaling_percent as f32 / 100.0;
+        let scale = theme.ui_scaling_percent as f32 / 100.;
+        let height = ui.window_size().1;
+        let compact = height < 640. * scale;
+        let short = compact && !self.back_to_uses;
+        // Keep the actions outside the scrollable choices. Leave space for the
+        // dialog margins, title, padding and one row of buttons.
+        let offers = if compact {
+            let limit = (height - 32. - 136. * scale).max(theme.typography.body * 2.);
+            ui.scroll().w_fill().max_h(limit).scrollbar(cpui::Scrollbar::Auto).scrollbar_gutter().children(|ui| {
+                ui.column().w_fill().gap(1.5 * theme.spacing.small).children(|ui| {
+                    self.uses_fields(ui, theme, config, link, found, outcome, short)
+                })
+            })
+        } else {
+            self.uses_fields(ui, theme, config, link, found, outcome, short)
+        };
+
+        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+            let later = ui.button(tr!(text::LATER)).ghost().response();
+            if later.clicked() {
+                *close = true;
+            }
+            ui.column().w_fill().children(|_| {});
+            let next = ui.button(tr!(text::uses::NEXT)).primary().response();
+            // On a short first page, focusing Next would scroll past the title
+            // and the language choice. Let the dialog focus its first control.
+            if !short {
+                focus_when_shown(ui, &next);
+            }
+            if next.clicked() {
+                if self.display_ticked {
+                    self.turn_on(config, link, &offers);
+                    outcome.display = offers.clone();
+                }
+                self.step = Step::Prepare;
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn uses_fields(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, short: bool) -> Vec<DisplayDefault> {
         let ready = link.is_some_and(CoreLink::is_ready);
         // The language of the screen, in each language's own name: the label is in both on
         // purpose, so that it is found whichever language the screen is in.
@@ -538,27 +578,7 @@ impl FirstRun {
                 .small().link()
                 .clicked();
         }
-
-        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
-            let later = ui.button(tr!(text::LATER)).ghost().response();
-            if later.clicked() {
-                *close = true;
-            }
-            ui.column().w_fill().children(|_| {});
-            let next = ui.button(tr!(text::uses::NEXT)).primary().response();
-            // On a short first page, focusing Next would scroll past the title
-            // and the language choice. Let the dialog focus its first control.
-            if !short {
-                focus_when_shown(ui, &next);
-            }
-            if next.clicked() {
-                if self.display_ticked {
-                    self.turn_on(config, link, &offers);
-                    outcome.display = offers.clone();
-                }
-                self.step = Step::Prepare;
-            }
-        });
+        offers
     }
 
     /// Turns on in the core what the ticked checkbox offered: the captions in VR, and the

@@ -2214,7 +2214,7 @@ impl ModelDownloads {
                     ui.column()
                 };
                 header.w_fill().gap(theme.spacing.small).children(|ui| {
-                    let title = pick.map_or_else(|| model.name.clone(), |pick| pick.label());
+                    let title = pick.filter(|_| warning.is_none()).map_or_else(|| model.name.clone(), |pick| pick.label());
                     ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
                     if compare {
                         let p = theme.palette;
@@ -2293,6 +2293,9 @@ impl ModelDownloads {
                         ui.column().w(66. * scale).children(|_| {});
                     }
                 });
+                if let Some(warning) = &warning {
+                    show_warning(ui, theme, warning);
+                }
                 if let Some(pick) = pick {
                     ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 }
@@ -2323,9 +2326,6 @@ impl ModelDownloads {
                             .text_size(theme.typography.description)
                             .text_color(theme.palette.secondary_text);
                     }
-                }
-                if let Some(warning) = &warning {
-                    show_warning(ui, theme, warning);
                 }
                 match status {
                     ModelStatus::Working => {

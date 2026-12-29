@@ -443,7 +443,7 @@ impl NodeModels {
             ChoiceState::Unreadable => model_catalog::status::UNREADABLE.to_string(),
             ChoiceState::Working { ref words, .. } => words.clone(),
         };
-        let show_recommended = model.recommended && !list.choices.any_downloaded;
+        let show_recommended = model.recommended && model.warning.is_none() && !list.choices.any_downloaded;
         let mut pressed = RowAction::default();
         let mut trailing = |ui: &mut Ui<'_>| match &model.state {
             // Normal Selected/Downloaded states are already shown by the radio button itself;
@@ -833,6 +833,12 @@ mod tests {
         shown.0.lists[0].choices.any_downloaded = false;
         shown.frames(2);
         assert!(has_badge(&shown), "without any downloaded model, the recommended badge is shown");
+
+        for model in &mut shown.0.lists[0].choices.models {
+            model.warning = Some("Insufficient memory".into());
+        }
+        shown.frames(2);
+        assert!(!has_badge(&shown), "a hardware warning takes precedence over the badge");
     }
 
     #[test]
