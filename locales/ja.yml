@@ -2553,6 +2553,12 @@ model_catalog:
     # A card pressed anywhere names its model after its button's words, in the button's
     # accessible name (#1228, #1254).
     use_named: "このモデルを使う（{{name}}）"
+    compare_get: "取得"
+    compare_nc: "非商用"
+    compare_name: "モデル"
+    compare_license: "ライセンス"
+    compare_size: "容量"
+    compare_action: "操作"
     review_named: "取得内容を確認（{{name}}）"
     # #517: the files of a model on your PC are checked on the user's press alone, for a file
     # damaged without its size changing. Nothing is downloaded, changed or applied.

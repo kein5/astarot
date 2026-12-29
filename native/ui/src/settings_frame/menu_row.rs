@@ -1,17 +1,18 @@
-//! A row of the settings menu: an icon, a name and, under it, what the page is set to now.
+//! A row of the settings menu: an icon, a name and the current value on one line.
 
 use crate::role_icon::RoleIcon;
 use cpui::{Align, Font, FontWeight, Painter, Rect, Response, Side, Sizing, Theme, Ui};
 use cpui::accesskit::Role;
 use segal_cpui::{SegalTheme, SegalTypography, middle_ellipsis, sentence_prefix};
 
-/// How high a row of two lines is, one of one line, and the parts of both, in logical px at 100%.
+/// Heights of page and action rows and their contents, in logical px at 100%.
 const ROW: f32 = 36.0;
 const SHORT_ROW: f32 = 40.0;
 const ICON: f32 = 17.0;
-/// The room at the sides of a row, and between its icon and its words.
+/// Align the icon with the group heading. Leave more room for the value on the right.
 pub(super) const ROW_PADDING: f32 = 12.0;
-const ICON_GAP: f32 = 12.0;
+const ICON_GAP: f32 = 8.0;
+const VALUE_PADDING: f32 = 8.0;
 /// The mark that something on a page waits for the user, and the room before it.
 const DOT: f32 = 7.0;
 const DOT_GAP: f32 = 6.0;
@@ -23,7 +24,7 @@ pub(super) struct MenuRow<'a> {
     pub name: &'a str,
     /// The name for assistive technology, and in the tooltip where the row does not show it all.
     pub full: &'a str,
-    /// The line under the name.
+    /// The current value beside the name.
     pub value: Option<&'a str>,
     pub attention: bool,
     /// What a press does, for a row that opens no page. Assistive technology reads that row as a
@@ -75,7 +76,7 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
     let icon = (ICON * factor).round();
     row.icon.paint(painter, Rect::new(ROW_PADDING, ((height - icon) * 0.5).round(), icon, icon), if open { p.text } else { p.secondary_text });
     let x = ROW_PADDING + icon + (ICON_GAP * factor).round();
-    let room = (width - x - ROW_PADDING).max(0.0);
+    let room = (width - x - VALUE_PADDING).max(0.0);
 
     let name_font = Font::ui(theme.typography.body).weight(FontWeight::MEDIUM);
     let value_font = Font::ui(11. * factor);
@@ -94,10 +95,10 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
     }
     if let Some(value) = row.value {
         let left = name_room - painter.measure(name_font, &name) - gap;
-        let shown = if left >= 28. * factor {
+        let shown = if left >= 28. * factor || painter.measure(value_font, value) <= left {
             sentence_prefix(value, left, |words| painter.measure(value_font, words))
         } else { String::new() };
-        let start = width - ROW_PADDING - painter.measure(value_font, &shown);
+        let start = width - VALUE_PADDING - painter.measure(value_font, &shown);
         painter.text(value_font, (start, (height - 11. * factor * LINE) * 0.5), &shown, p.secondary_text);
         cut |= shown != value;
     }
