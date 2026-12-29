@@ -1461,24 +1461,44 @@ impl NodeGraphViewState {
         let name = |p: &Project| if p.name.is_empty() { words::DEFAULT_NAME.to_string() } else { p.name.clone() };
         let after = name(&request.starting);
         let question = match &request.stopping {
-            Some(before) => tr!(flow_text::SWITCH_WORKFLOW, before = name(before), after = after).to_string(),
-            None => after,
+            Some(_) => flow_text::SWITCH_TITLE.to_string(),
+            None => after.clone(),
         };
         let mut choice = None;
         segal_cpui::dialog(ui, cx.theme, DIALOG, &question, |ui| {
-            if request.dirty {
-                ui.text(tr!(words::UNSAVED)).w_fill();
+            let theme = cx.theme;
+            if let Some(before) = &request.stopping {
+                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                    for (label, value) in [(flow_text::SWITCH_STOP, name(before)), (flow_text::SWITCH_START, after)] {
+                        if label == flow_text::SWITCH_START {
+                            ui.text("→");
+                        }
+                        ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            ui.text(value).w_fill();
+                        });
+                    }
+                });
             }
-            crate::confirm::answers(ui, cx.theme, |ui| {
-                if ui.button(tr!(words::CANCEL)).outline().clicked() {
+            if request.dirty {
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
+                    ui.text(tr!(words::UNSAVED)).w_fill();
+                });
+            }
+            crate::confirm::answers(ui, theme, |ui| {
+                let cancel = ui.button(tr!(words::CANCEL)).ghost().response();
+                ui.focus_on_open(&cancel);
+                if cancel.clicked() {
                     choice = Some(StartChoice::Cancel);
                 }
-                if request.dirty && ui.button(tr!(words::SAVE_START)).outline().clicked() {
-                    choice = Some(StartChoice::SaveAndStart);
-                }
                 let start = if request.dirty { words::USE_SAVED } else { words::START };
-                if ui.button(start.to_string()).outline().disabled(request.saved.is_none()).clicked() {
+                let button = ui.button(start.to_string());
+                let button = if request.dirty { button.outline() } else { button.primary() };
+                if button.disabled(request.saved.is_none()).clicked() {
                     choice = Some(StartChoice::UseSaved);
+                }
+                if request.dirty && ui.button(tr!(words::SAVE_START)).primary().clicked() {
+                    choice = Some(StartChoice::SaveAndStart);
                 }
             });
         });
