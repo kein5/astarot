@@ -341,6 +341,8 @@ pub(crate) struct RecoveryDisplay {
     pub pending: bool,
     pub message: String,
     pub held: BTreeSet<String>,
+    pub guarded: Vec<String>,
+    pub restorable: Vec<String>,
     pub consent: bool,
     pub budget: bool,
     pub plan: u64,
@@ -1177,8 +1179,8 @@ impl NodeGraphViewState {
 
                     if !project_snapshot.unresolved.is_empty() {
                         let kinds = project_snapshot.unresolved.join(", ");
-                        ui.column().fill().px(inset).pb(inset).children(|ui| ui.column()
-                            .fill()
+                        ui.column().fill().center().px(inset).pb(inset).children(|ui| ui.column()
+                            .w_fill().max_w(480.)
                             .p(theme.spacing.large)
                             .gap(theme.spacing.medium)
                             .bg(theme.palette.rail)
@@ -1192,10 +1194,14 @@ impl NodeGraphViewState {
                                     ui,
                                     theme,
                                     ReadoutTone::Warning,
-                                    &tr!(ng::UNRESOLVED_NOTICE, kinds = kinds).to_string(),
+                                    &ng::MISSING_KINDS.to_string(),
                                 );
+                                ui.text(&kinds).mono().w_fill().text_color(theme.palette.secondary_text);
+                                if ui.button(tr!(ng::CHECK_PLUGINS)).small().outline().disabled(blocked).response().clicked() && !blocked {
+                                    actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Plugins)));
+                                }
                                 let back_btn = ui
-                                    .button(tr!(ng::PRESET_DEFAULT))
+                                    .button(tr!(ng::SWITCH_DEFAULT))
                                     .small()
                                     .primary()
                                     .disabled(blocked)
@@ -1556,6 +1562,26 @@ impl NodeGraphViewState {
                 ui.icon(IconName::Stop).size(14).text_color(t.palette.state_warning);
                 ui.text(&title).text_size(size).font_weight(FontWeight::SEMIBOLD).aria_role(cpui::accesskit::Role::Status)
                     .aria_label(&title).aria_description(&all).truncate().layout_priority(2.0);
+                if !changed && !self.recovery.pending {
+                    let recovery = &self.recovery;
+                    let wide = ui.available_width() > 900. * scale;
+                    for (targets, title, tone) in [
+                        (&recovery.restorable, ng::RESTORABLE, ReadoutTone::Info),
+                        (&recovery.guarded, ng::HELD_COUNT, ReadoutTone::Warning),
+                    ] {
+                        if targets.is_empty() { continue; }
+                        let names = targets.join(" · ");
+                        let label = title.message().arg("count", targets.len()).to_string();
+                        let shown = if wide && targets.len() <= 2 { format!("{label} · {names}") } else { label };
+                        let (_, badge) = ui.row().items_center().gap(4.).children_with_response(|ui| {
+                            if title == ng::HELD_COUNT {
+                                ui.icon(IconName::Lock).size(14).text_color(t.palette.state_warning);
+                            }
+                            segal_cpui::components::state_chip(ui, t, &shown, tone);
+                        });
+                        ui.tooltip(&badge, &names);
+                    }
+                }
                 // The room for the words is known from the frame before.
                 ui.stack().w_fill().min_w(0.).children(|ui| {
                     if all.is_empty() {

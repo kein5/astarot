@@ -4860,6 +4860,11 @@ node_graph:
     guard_privacy_notice: "OCRの画像はPC内だけで処理し外部へ送信しません。未導入モデルやクラウドへの自動切り替えも行いません。"
     guard_screen_region_notice: "ホットキーや撮影ボタンなど明示操作のときだけ指定範囲を1回撮影します。定期実行による常時監視は禁止され、画像と読み取り結果は受信側にのみ留まります。"
     unresolved_notice: "このワークフローには未対応のノード（{{kinds}}）が含まれるため読み取り専用です。元のファイルは変更していません。"
+    switch_default: "既定のワークフローへ切り替え"
+    check_plugins: "プラグイン設定を確認"
+    restorable: "復帰対象 {{count}}件"
+    missing_kinds: "未対応のノードがあるため読み取り専用です。元のファイルは変更していません。"
+    held_count: "安全保留 {{count}}件"
     node_aria: "{{number}} {{name}}・{{destination}}・{{state}}・{{selected}}"
     log:
         title: "ログ"

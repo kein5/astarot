@@ -301,6 +301,18 @@ impl SettingsApp {
             }
             saved.confirmed = true;
             self.node_graph.recovery.available = true;
+            // Preview the same consent boundaries as restore_previous, without changing any routes.
+            let display = &mut self.node_graph.recovery;
+            for (i, feature) in Feature::ALL.into_iter().enumerate() {
+                if saved.active[i] {
+                    let targets = if saved.routes.hold(feature, &mut BTreeSet::new()) {
+                        &mut display.guarded
+                    } else {
+                        &mut display.restorable
+                    };
+                    targets.push(feature.label().to_string());
+                }
+            }
         }
         if saved.attempt.is_none() && !self.node_graph.recovery.available {
             if saved.epoch != controller.backend().core().delivery_epoch() {
