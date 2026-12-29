@@ -157,6 +157,7 @@ pub struct PanelRefusal {
 /// A saved phrase's button on the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhraseButton {
+    pub draft: bool,
     pub waiting_for_logs: bool,
     pub slot: &'static str,
     /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
@@ -552,7 +553,9 @@ impl ControlPanel {
                 card(ui, theme, |ui| {
                     for phrase in cx.phrases {
                         let number = crate::saved_phrases_page::slot_number(phrase.slot).unwrap_or(0);
-                        let name = if phrase.audio {
+                        let name = if phrase.draft {
+                            tr!(companion::SAVED_PHRASE_DRAFT, number = number, text = phrase.label.as_str())
+                        } else if phrase.audio {
                             tr!(companion::SAVED_PHRASE_SEND_AUDIO, number = number, text = phrase.label.as_str())
                         } else {
                             tr!(companion::SAVED_PHRASE_SEND, number = number, text = phrase.label.as_str())

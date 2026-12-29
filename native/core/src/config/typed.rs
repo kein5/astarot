@@ -1167,6 +1167,25 @@ mod tests {
     }
 
     #[test]
+    fn phrase_draft_mode_survives_a_text_edit_and_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = keys::SAVED_PHRASES;
+        {
+            let config = opened(dir.path());
+            config.write_json(key, json!({"saved_phrase_1":{"text":"one","draft":true}})).unwrap();
+            config.write_json(key, json!({"saved_phrase_1":{"text":"two"}})).unwrap();
+            config.save_now();
+        }
+        let config = opened(dir.path());
+        let phrases = config.read(key);
+        assert!(phrases.get("saved_phrase_1").unwrap().draft);
+        assert!(!phrases.get("saved_phrase_2").unwrap().draft);
+        assert!(config.write_json(key, json!({"saved_phrase_1":{"text":"two","draft":1}})).is_err());
+        config.write_json(key, json!({"saved_phrase_1":{"text":"two","draft":false}})).unwrap();
+        assert_eq!(config.read_json(key)["saved_phrase_1"], json!({"text":"two"}));
+    }
+
+    #[test]
     fn typed_hotkeys_and_saved_phrases_writes_keep_the_same_config_file_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let config = opened(dir.path());

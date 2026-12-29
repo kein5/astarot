@@ -588,6 +588,9 @@ fn saved_phrase_audio(slot: &str, value: &Value) -> Option<Value> {
 /// can read ([`saved_phrase_audio`]).
 pub fn saved_phrase(slot: &str, value: &Value) -> Option<Value> {
     let mut phrase = json!({ "text": saved_phrase_text(value)? });
+    if value.get("draft") == Some(&Value::Bool(true)) {
+        phrase["draft"] = Value::Bool(true);
+    }
     if let Some(audio) = value.get("audio").and_then(|audio| saved_phrase_audio(slot, audio)) {
         phrase["audio"] = audio;
     }
@@ -627,7 +630,15 @@ fn saved_phrases() -> Check {
                 return None;
             }
             let text = saved_phrase_text(given)?;
-            new.get_mut(id).expect("every slot is kept above")["text"] = json!(text);
+            let entry = new.get_mut(id)?.as_object_mut()?;
+            entry.insert("text".into(), json!(text));
+            if let Some(mode) = given.get("draft") {
+                if mode.as_bool()? {
+                    entry.insert("draft".into(), Value::Bool(true));
+                } else {
+                    entry.remove("draft");
+                }
+            }
         }
         Some(Value::Object(new))
     })
