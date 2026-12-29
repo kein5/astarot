@@ -622,6 +622,7 @@ mod walkthrough {
 
         // 5. Return -> Device -> confirm microphone list and switch to Mic B via core endpoint.
         stage.click(Role::Button, &safeguard::RETURN_SETUP.to_string());
+        stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         stage.click(Role::Button, "Open the Device page");
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Device);
         let _ = realtime.link().request("/set/disable/auto_mic_select", None);
@@ -633,6 +634,9 @@ mod walkthrough {
 
         // 6. Return -> VRChat -> verify VRChat page reachable, then bridge to Captions and VR.
         stage.click(Role::Button, &safeguard::RETURN_SETUP.to_string());
+        if stage.find(Role::Button, "Open the VRChat page").is_none() {
+            stage.click(Role::Button, &own_text::STEP_VRCHAT.to_string());
+        }
         stage.click(Role::Button, "Open the VRChat page");
         assert_eq!(stage.app.settings_frame_mut().page(), PageId::Vrchat);
         stage.frames(3);
@@ -747,7 +751,9 @@ mod walkthrough {
         });
 
         assert_eq!(stage.app.setup_progress().step(SetupStepId::Device).status, StepStatus::NeedsSetup);
+        stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
         assert!(stage.find(Role::Button, "Open the Device page").is_some());
+        stage.click(Role::Button, &own_text::STEP_MODELS.to_string());
 
         // Navigating to Speech recognition also keeps a direct bridge to Device while mic is missing.
         stage.click(Role::Button, "Open the Speech recognition (ASR) page");
@@ -822,6 +828,9 @@ mod walkthrough {
             let status = stage.app.setup_progress().step(SetupStepId::Device).status;
             stage.app.first_run_mut().open_checklist();
             stage.frames(3);
+            if stage.find(Role::Button, "Open the Device page").is_none() {
+                stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
+            }
             let said = ["Speaker: Speaker A", "Speaker: Headset", "Speaker: None found. Connect speakers or headphones. You can also choose them in Settings → Device."]
                 .map(|words| stage.says(words));
             realtime.shutdown();
@@ -897,6 +906,9 @@ mod walkthrough {
             let warned = stage.says(&own_text::BRIDGE_MIC_MISSING.to_string());
             stage.app.first_run_mut().open_checklist();
             stage.frames(3);
+            if stage.find(Role::Button, "Open the Device page").is_none() {
+                stage.click(Role::Button, &own_text::STEP_DEVICE.to_string());
+            }
             let said = ["Microphone: Mic A".to_owned(), format!("Microphone: {}", text::found::MIC_MISSING)].map(|words| stage.says(&words));
             realtime.shutdown();
             (said, warned)
