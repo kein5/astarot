@@ -659,7 +659,26 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         last_stop: None,
         notice: None,
     };
-    let nodes_to_fit = app.node_graph().current_project(&base_projects).graph.nodes;
+    let closeup = app.node_graph().current_project(&base_projects);
+    let socket = port_screen_pos(&app, &closeup, &glossary_id, PortDirection::In, "text");
+    ctx.input.pointer = Some(socket);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "port-hover.png");
+    let glossary = closeup.graph.nodes.iter().find(|n| n.id == glossary_id).unwrap();
+    let center = port_graph_position(glossary, PortDirection::In, "text").unwrap();
+    app.node_graph_mut().canvas.preview_wire_override = Some(WireDragState {
+        from_node: "asr.mic".into(),
+        from_port: "text".into(),
+        from_dir: PortDirection::Out,
+        port_kind: PortKind::Text,
+        current_graph: center,
+    });
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "port-snap.png");
+    assert_eq!(app.node_graph().canvas.wire_preview.as_ref().unwrap().to_node, glossary_id);
+    app.node_graph_mut().canvas.preview_wire_override = None;
+    ctx.input.pointer = None;
+    let nodes_to_fit = closeup.graph.nodes;
     app.node_graph_mut().canvas.camera.fit_nodes(&nodes_to_fit, vp.w, vp.h);
     step_frames(&mut ctx, &mut target, &mut app, 2);
 
@@ -2914,13 +2933,16 @@ fn resize_keeps_both_ends_and_commits_once() {
     let bounds = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_,n)| {
         (n.role()==Role::Button && n.label()?.contains(name)).then(||n.bounds()).flatten()
     }).expect("complete node name");
+    // The accessible canvas includes the port rings on both sides. Resize the card body.
+    let overhang = f64::from(segal_cpui::node_card::PORT_OVERHANG);
+    let body_width = |ctx: &Context| bounds(ctx).width() - 2. * overhang;
     let initial = bounds(&ctx);
-    assert_eq!(initial.width(),300.);
+    assert_eq!(body_width(&ctx),284.);
     save_offscreen_png(&target, "width-default100.png");
-    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1-10.) as f32, (r.y0+20.) as f32) };
+    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1 - overhang - 2.) as f32, (r.y0+20.) as f32) };
     let start = grip(&ctx);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0+470.,start.1));
-    assert_eq!(bounds(&ctx).width(),736.);
+    assert_eq!(body_width(&ctx),720.);
     assert_eq!(bounds(&ctx).height(),initial.height());
     save_offscreen_png(&target,"width-max100.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::UNDO.to_string());
@@ -2933,7 +2955,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     ctx.input.pressed=false;
     ctx.input.pointer=Some((start.0+160.,start.1));
     step_frames(&mut ctx,&mut target,&mut app,4);
-    assert_eq!(bounds(&ctx).width(),460.);
+    assert_eq!(body_width(&ctx),444.);
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx,&mut target,&mut app,2);
     (ctx.input.down,ctx.input.released)=(false,true);
@@ -2943,7 +2965,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     step_frames(&mut ctx,&mut target,&mut app,3);
     assert_eq!(bounds(&ctx),initial);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0-120.,start.1));
-    assert_eq!(bounds(&ctx).width(),236.);
+    assert_eq!(body_width(&ctx),220.);
     save_offscreen_png(&target,"width-min100.png");
     app.node_graph_mut().canvas.request_focus_node(id.clone());
     step_frames(&mut ctx,&mut target,&mut app,3);
@@ -2965,10 +2987,10 @@ fn resize_keeps_both_ends_and_commits_once() {
     save_offscreen_png(&target,"width-tooltip100.png");
     assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name) && s.contains(&ng::RESIZE_HINT.to_string()))));
     ctx.input.shift=true;
-    for (key,width) in [(Key::Right,256.),(Key::Left,236.),(Key::Down,300.)] {
+    for (key,width) in [(Key::Right,240.),(Key::Left,220.),(Key::Down,284.)] {
         ctx.input.push_key(key);
         step_frames(&mut ctx,&mut target,&mut app,4);
-        assert_eq!(bounds(&ctx).width(),width);
+        assert_eq!(body_width(&ctx),width);
     }
     run.shutdown();
 }
