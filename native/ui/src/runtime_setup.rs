@@ -426,29 +426,51 @@ impl RuntimeSetup {
             let name = tr!(text::TITLE, name = &runtime.name).to_string();
             let (_, row_resp) = ui.key(("runtime-row", &runtime.id), |ui| {
                 ui.container(style).children_with_response(|ui| {
-                    ui.text(&name).font_weight(FontWeight::SEMIBOLD);
+                    let p = theme.palette;
+                    let small = theme.typography.description;
+                    let space = job.is_some_and(|j| j.phase == "failed" && j.error_code.as_deref() == Some("vc_runtime_space"));
+                    let gpu = job.is_some_and(|j| j.warning_code.as_deref() == Some("voicevox_gpu_unusable"));
                     ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        use cpui::IconName;
+                        ui.text(if runtime.notice == "onnx_directml" { &runtime.name } else { &name }).font_weight(FontWeight::SEMIBOLD);
+                        let badge = |ui: &mut Ui<'_>, icon, ink: cpui::Color, words: String| {
+                            ui.row().items_center().gap(4).px(6).py(2).rounded(small)
+                                .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.5)).children(|ui| {
+                                    ui.icon(icon).size(small).text_color(ink);
+                                    ui.text(words).text_size(small).text_color(ink);
+                                });
+                        };
+                        match job {
+                            Some(_) if space => badge(ui, IconName::Error, p.state_failed, text::STATUS_SPACE.to_string()),
+                            Some(j) if j.phase == "ready" => badge(ui, IconName::Success, p.success, text::STATUS_READY.to_string()),
+                            Some(j) if !j.is_active() => {
+                                let color = if j.phase == "failed" { p.state_failed } else { p.state_warning };
+                                badge(ui, IconName::Warning, color, j.words(&runtime.notice));
+                            }
+                            None if self.installed.contains(&runtime.id) => badge(ui, IconName::Success, p.success, text::INSTALLED.to_string()),
+                            _ => {}
+                        }
+                        if gpu { badge(ui, IconName::Warning, p.state_warning, text::STATUS_GPU.to_string()); }
                         if !runtime.license.is_empty() {
-                            ui.text(&runtime.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            ui.text(&runtime.license).text_size(small).text_color(p.secondary_text);
                         }
-                        let size = runtime.size_words();
-                        if !size.is_empty() {
-                            ui.text(size).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                        }
+                        ui.text(runtime.size_words()).text_size(small).text_color(p.secondary_text);
                     });
                     if let Some(job) = job {
-                        status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
-                        if job.is_active() && job.phase != "cancelling" {
-                            progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
+                        if job.is_active() {
+                            status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
+                            if job.phase != "cancelling" {
+                                progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
+                            }
                         }
-                        if let Some(code) = &job.error_code {
-                            status_readout(ui, theme, ReadoutTone::Failed, &error_words(code, &runtime.notice));
+                        if let Some(code) = &job.error_code && !space {
+                            ui.text(error_words(code, &runtime.notice)).w_fill().text_color(p.state_failed);
                         }
-                        if let Some(warning) = job.warning_code.as_deref().and_then(|code| Key::find(&format!("vc_runtime.warnings.{code}"))) {
-                            status_readout(ui, theme, ReadoutTone::Warning, &warning.to_string());
+                        if gpu {
+                            ui.text(text::GPU_ACTION.to_string()).w_fill().text_size(small);
+                        } else if let Some(warning) = job.warning_code.as_deref().and_then(|code| Key::find(&format!("vc_runtime.warnings.{code}"))) {
+                            ui.text(warning.to_string()).w_fill().text_color(p.state_warning);
                         }
-                    } else if self.installed.contains(&runtime.id) {
-                        status_readout(ui, theme, ReadoutTone::Active, &tr!(text::INSTALLED).to_string());
                     }
                     if job.is_some_and(Job::is_active) {
                         let cancelling = job.is_some_and(|job| job.phase == "cancelling");
@@ -468,8 +490,13 @@ impl RuntimeSetup {
                     } else if !self.installed.contains(&runtime.id) || job.is_some_and(Job::can_resume) {
                         // Opens the review only: nothing is fetched before its Start.
                         let words = if job.is_some_and(Job::can_resume) { text::RESUME } else { text::REVIEW };
-                        let open = ui.key("runtime-review", |ui| {
-                            ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response()
+                        let wide = ui.available_width() >= 420. * theme.ui_scaling_percent as f32 / 100.;
+                        let actions = if wide { ui.row().items_center().justify_end() } else { ui.column().items_end() };
+                        let open = actions.w_fill().gap(theme.spacing.small).children(|ui| {
+                            if space { ui.text(text::SPACE_ACTION.to_string()).w_fill().text_size(small); }
+                            ui.key("runtime-review", |ui| {
+                                ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response()
+                            })
                         });
                         if !busy {
                             stops(&open);
