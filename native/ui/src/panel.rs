@@ -184,6 +184,7 @@ pub struct ControlPanel {
     stops: TabStops,
     /// Whether the message box had the keyboard in the last frame.
     message_focused: bool,
+    composing: bool,
     /// Whether it says why messages do not go to VRChat.
     chat_told: bool,
     pub(crate) logs_failed: bool,
@@ -202,6 +203,7 @@ impl ControlPanel {
         Self {
             stops: TabStops::new().closed(),
             message_focused: false,
+            composing: false,
             chat_told: false,
             logs_failed: false,
             kept: workflows::Kept::default(),
@@ -513,7 +515,9 @@ impl ControlPanel {
                             actions.push(PanelAction::MessageLeft);
                         }
                         self.message_focused = focused;
-                        let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
+                        let preedit = !ui.input().preedit.is_empty();
+                        let composing = std::mem::replace(&mut self.composing, preedit) || preedit;
+                        let can_send = !composing && cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
                         if message.rules.show_button {
                             let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
                                 .button(tr!(astarot_i18n::keys::quick_chat::SEND))

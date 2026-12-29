@@ -216,6 +216,18 @@ fn the_keyboard_is_in_the_field_as_the_window_opens_in_both_languages() {
 }
 
 #[test]
+fn committing_a_composition_does_not_submit_the_message() {
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("hello");
+    stage.ctx.input.preedit = "へ".into();
+    stage.frames(1);
+    stage.ctx.input.preedit.clear();
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.app.draft.starts_with("hello"));
+}
+
+#[test]
 fn enter_sends_and_shift_enter_starts_a_new_line() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new(Shown::Idle, true);

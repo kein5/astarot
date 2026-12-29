@@ -174,6 +174,7 @@ pub struct QuickChat {
     focus_next: bool,
     /// Whether the field had the keyboard in the last frame.
     field_focused: bool,
+    composing: bool,
     /// Whether the field or a button had it.
     has_keyboard: bool,
     room: Room,
@@ -221,7 +222,8 @@ impl QuickChat {
         self.sending_since = if cx.state == QuickChatState::Sending { self.sending_since.or(Some(now)) } else { None };
         // Esc closes the window, also from the field. A key that ends an IME composition is the
         // composition's.
-        let composing = !ui.input().preedit.is_empty();
+        let preedit = !ui.input().preedit.is_empty();
+        let composing = std::mem::replace(&mut self.composing, preedit) || preedit;
         let escape = ui.input().keys.contains(&Key::Escape) && !composing;
         let enter = ui.input().keys.contains(&Key::Enter) && !ui.input().shift && !composing;
         // Enter in the field starts a new line. Where Enter sends and nothing else was typed in the
@@ -267,7 +269,7 @@ impl QuickChat {
                             }
                             length_line(ui, theme, draft, cx.scale());
                             send |= self.tray(ui, cx, draft, now, corners, &mut actions);
-                            if send && cx.can_send() && !draft.trim().is_empty() {
+                            if send && !composing && cx.can_send() && !draft.trim().is_empty() {
                                 actions.push(QuickChatAction::Send);
                             }
                             // After the tray, so that Tab goes from the text to the send button first.
