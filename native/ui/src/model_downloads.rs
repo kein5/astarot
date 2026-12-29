@@ -2553,12 +2553,18 @@ impl ModelDownloads {
                         hosts.push(host);
                     }
                 }
+                let mut metrics = [(text::REVIEW_SIZE, file_size(model.total_bytes)), (text::REVIEW_LICENSE, model.license.clone()), (text::REVIEW_HOST, hosts.join(" · "))];
+                if let Some(w) = &warning && let (Some(need), Some(have)) = (w.required, w.available) {
+                    ui.text(format!("{} · {}", model.license, hosts.join(" · "))).w_fill().text_size(theme.typography.description);
+                    metrics[1] = (text::MEMORY_NEED, model_hardware::gib(need));
+                    let mut amount = model_hardware::gib(have);
+                    if let Some(bytes) = w.reserve {
+                        amount.push_str(&format!("\n{}", tr!(text::RESERVE_AMOUNT, size = model_hardware::gib(bytes))));
+                    }
+                    metrics[2] = (text::MEMORY_HAVE, amount);
+                }
                 ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                    for (label, value) in [
-                        (text::REVIEW_SIZE, file_size(model.total_bytes)),
-                        (text::REVIEW_LICENSE, model.license.clone()),
-                        (text::REVIEW_HOST, hosts.join(" · ")),
-                    ] {
+                    for (label, value) in metrics {
                         ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
                             ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                             ui.text(if value.is_empty() { "—" } else { &value }).w_fill().font_weight(FontWeight::SEMIBOLD);
@@ -2577,17 +2583,19 @@ impl ModelDownloads {
                     };
                     ui.text(note.to_string()).text_size(theme.typography.description);
                 }
-                // Only a guide: the download can still be agreed to and started.
-                if let Some(warning) = &warning {
-                    show_warning(ui, theme, warning);
-                }
-                for kind in &model.restrictions {
-                    let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
-                    let title = model.restriction_words(known, "title").unwrap_or_default();
-                    let note = model.restriction_words(known, "note").unwrap_or_default();
-                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
-                        status_readout(ui, theme, ReadoutTone::Warning, &title);
-                        ui.text(note).w_fill().text_size(theme.typography.description);
+                if warning.is_some() || !model.restrictions.is_empty() {
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                        // Only a guide: the download can still be agreed to and started.
+                        if let Some(warning) = &warning {
+                            show_warning(ui, theme, warning);
+                        }
+                        for kind in &model.restrictions {
+                            let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
+                            let title = model.restriction_words(known, "title").unwrap_or_default();
+                            let note = model.restriction_words(known, "note").unwrap_or_default();
+                            status_readout(ui, theme, ReadoutTone::Warning, &title);
+                            ui.text(note).w_fill().text_size(theme.typography.description);
+                        }
                     });
                 }
                 if let Some(notice) = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty()) {
@@ -2624,8 +2632,15 @@ impl ModelDownloads {
                     });
                 });
                 if let Some(url) = &review.link_error {
-                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::LINK_ERROR).to_string());
-                    ui.text(url).mono().text_size(theme.typography.description).selectable();
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Failed, |ui| {
+                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::LINK_ERROR).to_string());
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                            ui.text(url).w_fill().mono().text_size(theme.typography.description).selectable();
+                            if ui.button(text::COPY_ADDRESS.to_string()).small().outline().clicked() {
+                                ui.copy_text(url);
+                            }
+                        });
+                    });
                 }
 
                 crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);

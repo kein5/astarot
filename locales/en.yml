@@ -2324,6 +2324,10 @@ model_downloads:
     review_size: "Download"
     review_license: "License"
     review_host: "Source"
+    memory_need: "Memory estimate"
+    memory_have: "Available memory"
+    reserve_amount: "Reserved {{size}}"
+    copy_address: "Copy URL"
     with_vad: "The bundled ASR server needs a VAD model too, so it is downloaded together with this one."
     # #517: the VAD taken with a recognition model could not be started; its reason comes from model_downloads.errors.
     superseded_start: "A new request for {{name}} interrupted the original setup. Check which models are in use and select any missing ones."

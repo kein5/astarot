@@ -2318,6 +2318,10 @@ model_downloads:
     review_size: "容量"
     review_license: "ライセンス"
     review_host: "取得先"
+    memory_need: "必要メモリ目安"
+    memory_have: "利用可能メモリ"
+    reserve_amount: "予約 {{size}}"
+    copy_address: "URLをコピー"
     with_vad: "同梱ASRサーバーにはVADのモデルも要るので、一緒に取ります。"
     # #517: 認識モデルと一緒に取るVADを始められなかった。理由は model_downloads.errors の文。
     superseded_start: "「{{name}}」に対する新しい操作があったため、元の設定作業を中断しました。使用中のモデルを確認し、未設定のモデルを選んでください。"
