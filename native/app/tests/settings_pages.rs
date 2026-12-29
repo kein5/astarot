@@ -2263,13 +2263,13 @@ fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     stage.frames(3);
     assert!(stage.app.hotkeys.is_paused());
-    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says(&astarot_i18n::keys::config_page::hotkeys::DISABLED_NOTICE.to_string()));
 
     stage.app.keys.forget();
     stage.ctx.set_window_focused(false);
     stage.frames(3);
     assert!(!stage.app.hotkeys.is_paused());
-    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert!(!stage.says(&astarot_i18n::keys::config_page::hotkeys::DISABLED_NOTICE.to_string()));
     assert_eq!(stage.app.keys.calls(), ["unregister_all", "register open_quick_chat Ctrl+Shift+Q"]);
 
     stage.app.keys.forget();
