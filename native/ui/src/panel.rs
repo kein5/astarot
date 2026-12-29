@@ -236,30 +236,40 @@ impl ControlPanel {
                     ui.key("voice-refusal", |ui| status_readout(ui, theme, ReadoutTone::Failed, &refusal.words()));
                 }
                 if cx.workflows.is_some_and(|view| view.projects.recording) {
-                    ui.text(tr!(flow_text::RECORDING_NOW)).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{tr!(flow_text::RECORDING_NOW)}</text>
+                    });
                 }
             });
             top_bars_height = top.rect().y + top.rect().h;
             if cx.ended {
-                ui.column().fill().center().children(|ui| {
-                    ui.column().w_fill().max_w(410.).gap(theme.spacing.medium).p(theme.spacing.large)
-                        .rounded(theme.radii.control).bg(theme.palette.surface).border(1., theme.palette.border).items_center().children(|ui| {
-                            status_readout(ui, theme, ReadoutTone::Failed, &main_page::BACKEND_DISCONNECTED.to_string());
-                            ui.text(tr!(main_page::ENGINE_ENDED)).w_fill().text_size(theme.typography.description);
-                            let restart = ui.button(tr!(main_page::RESTART_PANEL)).primary().response();
-                            self.stops.add(&restart);
-                            if restart.clicked() {
-                                actions.push(PanelAction::Restart);
-                            }
-                            let logs = ui.button(tr!(main_page::OPEN_STARTUP_LOGS)).outline().response();
-                            self.stops.add(&logs);
-                            if logs.clicked() {
-                                actions.push(PanelAction::OpenStartupLogs);
-                            }
-                            if self.logs_failed {
-                                status_readout(ui, theme, ReadoutTone::Warning, &main_page::NO_STARTUP_LOGS.to_string());
-                            }
-                        });
+                segal_cpui::view!(ui, theme, {
+                    <col class="size-full center">
+                        {
+                            ui.column().w_fill().max_w(410.).gap(theme.spacing.medium).p(theme.spacing.large)
+                                .rounded(theme.radii.control).bg(theme.palette.surface).border(1., theme.palette.border).items_center().children(|ui| {
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Failed} message={&main_page::BACKEND_DISCONNECTED.to_string()} />
+                                        <text class="w-full text-description">{tr!(main_page::ENGINE_ENDED)}</text>
+                                    });
+                                    let restart = ui.button(tr!(main_page::RESTART_PANEL)).primary().response();
+                                    self.stops.add(&restart);
+                                    if restart.clicked() {
+                                        actions.push(PanelAction::Restart);
+                                    }
+                                    let logs = ui.button(tr!(main_page::OPEN_STARTUP_LOGS)).outline().response();
+                                    self.stops.add(&logs);
+                                    if logs.clicked() {
+                                        actions.push(PanelAction::OpenStartupLogs);
+                                    }
+                                    if self.logs_failed {
+                                        segal_cpui::view!(ui, theme, {
+                                            <status_readout tone={ReadoutTone::Warning} message={&main_page::NO_STARTUP_LOGS.to_string()} />
+                                        });
+                                    }
+                                });
+                        }
+                    </col>
                 });
                 self.footer(ui, cx, margin, &mut actions);
                 return;
@@ -304,10 +314,14 @@ impl ControlPanel {
         // What does not fit beside the name goes under it.
         ui.flow().w_fill().gap(theme.spacing.small).items_center().justify_between().children(|ui| {
             // i18n-exempt: the app's name
-            ui.heading(PANEL_NAME).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+            segal_cpui::view!(ui, theme, {
+                <heading class="text-subheading font-semibold">{PANEL_NAME}</heading>
+            });
             let state = (!cx.ready && !cx.ended).then_some(companion::STATE_STARTING);
             if let Some(state) = state {
-                ui.text(state.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description text-secondary">{state.to_string()}</text>
+                });
             }
             ui.row().gap(theme.spacing.small).items_center().children(|ui| self.stops_at_the_top(ui, cx, actions));
         });
@@ -369,16 +383,22 @@ impl ControlPanel {
     }
 
     fn startup_rows(ui: &mut Ui<'_>, cx: &PanelContext<'_>, theme: &SegalTheme) {
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            ui.text(tr!(studio::STARTUP_STATUS)).text_size(theme.typography.description);
-            // Nothing is said of the steps before the core's first report.
-            if let Some(step) = cx.startup_step {
-                ui.text(tr!(studio::STARTUP_STEP, step = step, total = STARTUP_STEPS))
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
-                let fraction = f64::from(step) / f64::from(STARTUP_STEPS);
-                progress(ui, theme, ReadoutTone::Info, &tr!(studio::STARTUP_LABEL).to_string(), Some(fraction));
-            }
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-xs">
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <text class="text-description">{tr!(studio::STARTUP_STATUS)}</text>
+                    });
+                    // Nothing is said of the steps before the core's first report.
+                    if let Some(step) = cx.startup_step {
+                        ui.text(tr!(studio::STARTUP_STEP, step = step, total = STARTUP_STEPS))
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
+                        let fraction = f64::from(step) / f64::from(STARTUP_STEPS);
+                        progress(ui, theme, ReadoutTone::Info, &tr!(studio::STARTUP_LABEL).to_string(), Some(fraction));
+                    }
+                }
+            </col>
         });
     }
 
@@ -387,29 +407,37 @@ impl ControlPanel {
         let theme = cx.theme;
         let proxy = view.mode == Some(Mode::Proxy);
         for line in crate::settings::talk_ai::lines(view) {
-            ui.text(line).text_size(theme.typography.description);
+            segal_cpui::view!(ui, theme, {
+                <text class="text-description">{line}</text>
+            });
         }
         if let Some(reason) = crate::settings::talk_ai::control_error(view) {
-            status_readout(ui, theme, ReadoutTone::Failed, &reason);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&reason} />
+            });
         }
         if !cx.ready {
             return;
         }
-        ui.row().w_fill().flex_wrap().gap(theme.spacing.xsmall).children(|ui| {
-            for (action, label) in [
-                (TalkAction::Stop, if proxy { words::proxy::STOP } else { words::STOP }),
-                (TalkAction::Interrupt, if proxy { words::proxy::STOP_ANSWER } else { words::INTERRUPT }),
-                (TalkAction::EndTurn, words::END_TURN),
-                (TalkAction::Resume, astarot_i18n::keys::config_page::hotkeys::talk_ai_resume::LABEL),
-            ] {
-                if view.allows(action) {
-                    let button = ui.key(action, |ui| ui.button(label.to_string()).small().outline().response());
-                    self.stops.add(&button);
-                    if button.clicked() {
-                        actions.push(PanelAction::Talk(action, view.generation));
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full flex-wrap gap-xs">
+                {
+                    for (action, label) in [
+                        (TalkAction::Stop, if proxy { words::proxy::STOP } else { words::STOP }),
+                        (TalkAction::Interrupt, if proxy { words::proxy::STOP_ANSWER } else { words::INTERRUPT }),
+                        (TalkAction::EndTurn, words::END_TURN),
+                        (TalkAction::Resume, astarot_i18n::keys::config_page::hotkeys::talk_ai_resume::LABEL),
+                    ] {
+                        if view.allows(action) {
+                            let button = ui.key(action, |ui| ui.button(label.to_string()).small().outline().response());
+                            self.stops.add(&button);
+                            if button.clicked() {
+                                actions.push(PanelAction::Talk(action, view.generation));
+                            }
+                        }
                     }
                 }
-            }
+            </row>
         });
     }
 
@@ -433,68 +461,78 @@ impl ControlPanel {
             return;
         };
         let theme = cx.theme;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            if is_too_long(draft) {
-                // Said above the box; it does not hold the send back.
-                status_readout(ui, theme, ReadoutTone::Warning, &tr!(studio::CHATBOX_TOO_LONG, max = CHATBOX_MAX_LENGTH).to_string());
-                ui.text(tr!(studio::CHATBOX_LENGTH, length = chatbox_length(draft), max = CHATBOX_MAX_LENGTH))
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
-            }
-            if message.waiting_for_logs {
-                status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string());
-            } else if let Some(failure) = message.failure {
-                status_readout(ui, theme, ReadoutTone::Failed, failure);
-            }
-            // The field keeps its identity, and with it the keyboard, when a notice comes or
-            // goes above it. A narrow panel puts the button under the field.
-            let (width, _) = ui.window_size();
-            let narrow = narrower_than(NARROW_WIDTH, width, theme);
-            ui.key("message-box", |ui| {
-            let line = if narrow { ui.column() } else { ui.row().items_center() };
-            line.w_fill().gap(theme.spacing.small).children(|ui| {
-                let field = ui
-                    .text_input(draft)
-                    .placeholder(tr!(studio::MESSAGE_PLACEHOLDER))
-                    .w_fill()
-                    .disabled(!cx.ready)
-                    .aria_label(tr!(studio::MESSAGE_INPUT))
-                    .response();
-                if cx.ready {
-                    self.stops.add(&field);
-                }
-                if field.changed() {
-                    actions.push(PanelAction::MessageEdited);
-                }
-                // Enter sends, unless the settings leave sending to the button. While a message
-                // is on its way, Enter sends no other.
-                let mut send = field.submitted() && message.rules.enter_sends;
-                // Leaving the window leaves the box too, although CPUI keeps the field's focus:
-                // the typing indicator must not stay while another app is used.
-                let focused = field.focused() && ui.window_focused();
-                if self.message_focused && !focused {
-                    actions.push(PanelAction::MessageLeft);
-                }
-                self.message_focused = focused;
-                let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
-                if message.rules.show_button {
-                    let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
-                        .button(tr!(astarot_i18n::keys::quick_chat::SEND))
-                        .primary()
-                        .aria_label(tr!(studio::SEND_MESSAGE))
-                        .when(narrow, |button| button.w_fill())
-                        .disabled(!can_send)
-                        .response());
-                    if can_send {
-                        self.stops.add(&button);
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-xs">
+                {
+                    if is_too_long(draft) {
+                        // Said above the box; it does not hold the send back.
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Warning} message={&tr!(studio::CHATBOX_TOO_LONG, max = CHATBOX_MAX_LENGTH).to_string()} />
+                        });
+                        ui.text(tr!(studio::CHATBOX_LENGTH, length = chatbox_length(draft), max = CHATBOX_MAX_LENGTH))
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text);
                     }
-                    send |= button.clicked();
+                    if message.waiting_for_logs {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string()} />
+                        });
+                    } else if let Some(failure) = message.failure {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={failure} />
+                        });
+                    }
+                    // The field keeps its identity, and with it the keyboard, when a notice comes or
+                    // goes above it. A narrow panel puts the button under the field.
+                    let (width, _) = ui.window_size();
+                    let narrow = narrower_than(NARROW_WIDTH, width, theme);
+                    ui.key("message-box", |ui| {
+                    let line = if narrow { ui.column() } else { ui.row().items_center() };
+                    line.w_fill().gap(theme.spacing.small).children(|ui| {
+                        let field = ui
+                            .text_input(draft)
+                            .placeholder(tr!(studio::MESSAGE_PLACEHOLDER))
+                            .w_fill()
+                            .disabled(!cx.ready)
+                            .aria_label(tr!(studio::MESSAGE_INPUT))
+                            .response();
+                        if cx.ready {
+                            self.stops.add(&field);
+                        }
+                        if field.changed() {
+                            actions.push(PanelAction::MessageEdited);
+                        }
+                        // Enter sends, unless the settings leave sending to the button. While a message
+                        // is on its way, Enter sends no other.
+                        let mut send = field.submitted() && message.rules.enter_sends;
+                        // Leaving the window leaves the box too, although CPUI keeps the field's focus:
+                        // the typing indicator must not stay while another app is used.
+                        let focused = field.focused() && ui.window_focused();
+                        if self.message_focused && !focused {
+                            actions.push(PanelAction::MessageLeft);
+                        }
+                        self.message_focused = focused;
+                        let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
+                        if message.rules.show_button {
+                            let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
+                                .button(tr!(astarot_i18n::keys::quick_chat::SEND))
+                                .primary()
+                                .aria_label(tr!(studio::SEND_MESSAGE))
+                                .when(narrow, |button| button.w_fill())
+                                .disabled(!can_send)
+                                .response());
+                            if can_send {
+                                self.stops.add(&button);
+                            }
+                            send |= button.clicked();
+                        }
+                        if send && can_send {
+                            actions.push(PanelAction::SendMessage);
+                        }
+                    });
+                    });
                 }
-                if send && can_send {
-                    actions.push(PanelAction::SendMessage);
-                }
-            });
-            });
+            </col>
         });
     }
 
@@ -507,8 +545,10 @@ impl ControlPanel {
         let theme = cx.theme;
         ui.key("panel-phrases", |ui| {
             let heading = companion::SAVED_PHRASES.to_string();
-            group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &heading, |ui| {
-                ui.text(&heading).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            group(ui, segal_cpui::style!(theme, "w-full gap-xs"), &heading, |ui| {
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description text-secondary">{&heading}</text>
+                });
                 card(ui, theme, |ui| {
                     for phrase in cx.phrases {
                         let number = crate::saved_phrases_page::slot_number(phrase.slot).unwrap_or(0);
@@ -544,8 +584,10 @@ impl ControlPanel {
         let theme = cx.theme;
         ui.key("panel-plugin-actions", |ui| {
             let heading = companion::PLUGIN_ACTIONS.to_string();
-            group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &heading, |ui| {
-                ui.text(&heading).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            group(ui, segal_cpui::style!(theme, "w-full gap-xs"), &heading, |ui| {
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description text-secondary">{&heading}</text>
+                });
                 card(ui, theme, |ui| {
                     for (idx, act) in cx.plugin_actions.iter().enumerate() {
                         ui.key(("plugin-action", &act.node_id, &act.action_id), |ui| {

@@ -5,7 +5,7 @@
 
 use astarot_i18n::{keys::main_page::feature_settings, tr};
 use cpui::{Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout, text_link};
+use segal_cpui::{ReadoutTone, SegalTheme, text_link};
 
 use crate::settings_frame::PageId;
 
@@ -36,9 +36,15 @@ pub(crate) fn told_with_link(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutT
     // The key keeps this column out of the count of those beside it, so the controls under it stay
     // the same ones when it comes or goes (`status_readout`).
     ui.key(("told", to), |ui| {
-        ui.column().w_fill().items_start().children(|ui| {
-            status_readout(ui, theme, tone, first);
-            link = Some(text_link(ui, theme, to, (first.len() < words.len()).then_some(words)));
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full items-start">
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={tone} message={first} />
+                    });
+                    link = Some(text_link(ui, theme, to, (first.len() < words.len()).then_some(words)));
+                }
+            </col>
         });
     });
     link.expect("the column's children run once")

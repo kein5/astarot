@@ -205,105 +205,121 @@ impl Step {
 pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<Change> {
     // Its groups each ask in their own closure, and one press is in one of them.
     let change = std::cell::Cell::new(None);
-    ui.scroll().w_fill().h_fill().gap(8.).children(|ui| {
-        let reset = |ui: &mut Ui<'_>| {
-            let name = words::RESET.to_string();
-            if ui.button(&name).small().icon(IconName::Undo).ghost().aria_label(&name).tooltip(&name).disabled(!tune.on || !is_moved(&tune.look)).clicked() {
-                change.set(Some(Change::ResetPlace(tune.log)));
-            }
-        };
-        group(ui, theme, words::CAPTIONS, reset, tune.refusals[0].as_deref(), |ui| {
-            row(ui, theme, None, |ui| {
-                let mut log = tune.log;
-                let picked = ui.segmented(&mut log).w_fill().aria_label(words::CAPTIONS).children(|each| {
-                    each.item(Log::Small, look_text::SINGLE_LINE);
-                    each.item(Log::Large, look_text::MULTI_LINES);
-                });
-                if picked {
-                    change.set(Some(Change::Edit(log)));
-                }
-            });
-            row(ui, theme, Some(words::SHOW), |ui| {
-                let (mut on, name) = (tune.on, words::SHOW.to_string());
-                if scaled_switch(ui, theme, &mut on, "", SwitchOptions { name: Some(&name), at_row_end: true, ..SwitchOptions::default() }).changed() {
-                    change.set(Some(Change::Show(tune.log, !tune.on)));
-                }
-            });
-            ui.column().w_fill().gap(4.).disabled(!tune.on).children(|ui| {
-                row(ui, theme, Some(words::PLACE), |ui| {
-                    let mut tracker = tune.look["tracker"].as_str().unwrap_or_default();
-                    let picked = ui.segmented(&mut tracker).aria_label(words::PLACE).children(|each| {
-                        for (id, name) in TRACKERS {
-                            each.item(id, name);
+    segal_cpui::view!(ui, theme, {
+        <scroll class="w-full h-full gap-[8]">
+            {
+                let reset = |ui: &mut Ui<'_>| {
+                    let name = words::RESET.to_string();
+                    if ui.button(&name).small().icon(IconName::Undo).ghost().aria_label(&name).tooltip(&name).disabled(!tune.on || !is_moved(&tune.look)).clicked() {
+                        change.set(Some(Change::ResetPlace(tune.log)));
+                    }
+                };
+                group(ui, theme, words::CAPTIONS, reset, tune.refusals[0].as_deref(), |ui| {
+                    row(ui, theme, None, |ui| {
+                        let mut log = tune.log;
+                        let picked = ui.segmented(&mut log).w_fill().aria_label(words::CAPTIONS).children(|each| {
+                            each.item(Log::Small, look_text::SINGLE_LINE);
+                            each.item(Log::Large, look_text::MULTI_LINES);
+                        });
+                        if picked {
+                            change.set(Some(Change::Edit(log)));
                         }
                     });
-                    if picked && let Some((id, _)) = TRACKERS.iter().find(|(id, _)| *id == tracker) {
-                        change.set(Some(Change::Attach(tune.log, id)));
-                    }
-                });
-                for (field, name, [down, up]) in [
-                    ("y_pos", words::HEIGHT, [words::LOWER, words::RAISE]),
-                    ("z_pos", words::DISTANCE, [words::NEARER, words::FARTHER]),
-                    ("ui_scaling", words::SIZE, [words::SMALLER, words::LARGER]),
-                ] {
-                    row(ui, theme, Some(name), |ui| {
-                        if let Some(step) = stepper(ui, theme, &tune.look, field, [down, up]) {
-                            change.set(Some(Change::Step(tune.log, step)));
+                    row(ui, theme, Some(words::SHOW), |ui| {
+                        let (mut on, name) = (tune.on, words::SHOW.to_string());
+                        if scaled_switch(ui, theme, &mut on, "", SwitchOptions { name: Some(&name), at_row_end: true, ..SwitchOptions::default() }).changed() {
+                            change.set(Some(Change::Show(tune.log, !tune.on)));
                         }
                     });
-                }
-            });
-        });
-        group(ui, theme, words::VOLUME, |_| {}, tune.refusals[1].as_deref(), |ui| {
-            row(ui, theme, None, |ui| {
-                let mut volume = tune.volume;
-                let picked = ui.segmented(&mut volume).w_fill().aria_label(words::VOLUME).children(|each| {
-                    for volume in VOLUMES {
-                        // i18n-exempt: a number with its unit sign
-                        each.item(volume, format!("{volume}%"));
-                    }
+                    ui.column().w_fill().gap(4.).disabled(!tune.on).children(|ui| {
+                        row(ui, theme, Some(words::PLACE), |ui| {
+                            let mut tracker = tune.look["tracker"].as_str().unwrap_or_default();
+                            let picked = ui.segmented(&mut tracker).aria_label(words::PLACE).children(|each| {
+                                for (id, name) in TRACKERS {
+                                    each.item(id, name);
+                                }
+                            });
+                            if picked && let Some((id, _)) = TRACKERS.iter().find(|(id, _)| *id == tracker) {
+                                change.set(Some(Change::Attach(tune.log, id)));
+                            }
+                        });
+                        for (field, name, [down, up]) in [
+                            ("y_pos", words::HEIGHT, [words::LOWER, words::RAISE]),
+                            ("z_pos", words::DISTANCE, [words::NEARER, words::FARTHER]),
+                            ("ui_scaling", words::SIZE, [words::SMALLER, words::LARGER]),
+                        ] {
+                            row(ui, theme, Some(name), |ui| {
+                                if let Some(step) = stepper(ui, theme, &tune.look, field, [down, up]) {
+                                    change.set(Some(Change::Step(tune.log, step)));
+                                }
+                            });
+                        }
+                    });
                 });
-                if picked {
-                    change.set(Some(Change::Volume(volume)));
-                }
-            });
-        });
-        group(ui, theme, words::PRESET, |ui| {
-            if let Some(name) = &tune.fixed {
-                segal_cpui::components::state_chip(ui, theme, &tr!(words::PRESET_FIXED, name = name).to_string(), segal_cpui::ReadoutTone::Warning);
-            }
-        }, tune.refusals[2].as_deref(), |ui| {
-            for (tab, languages) in TABS.into_iter().zip(&tune.languages) {
-                if preset(ui, theme, tab, languages, tune.preset == tab, tune.fixed.is_none()) {
-                    change.set(Some(Change::Preset(tab)));
-                }
-            }
+                group(ui, theme, words::VOLUME, |_| {}, tune.refusals[1].as_deref(), |ui| {
+                    row(ui, theme, None, |ui| {
+                        let mut volume = tune.volume;
+                        let picked = ui.segmented(&mut volume).w_fill().aria_label(words::VOLUME).children(|each| {
+                            for volume in VOLUMES {
+                                // i18n-exempt: a number with its unit sign
+                                each.item(volume, format!("{volume}%"));
+                            }
+                        });
+                        if picked {
+                            change.set(Some(Change::Volume(volume)));
+                        }
+                    });
+                });
+                group(ui, theme, words::PRESET, |ui| {
+                    if let Some(name) = &tune.fixed {
+                        segal_cpui::components::state_chip(ui, theme, &tr!(words::PRESET_FIXED, name = name).to_string(), segal_cpui::ReadoutTone::Warning);
+                    }
+                }, tune.refusals[2].as_deref(), |ui| {
+                    for (tab, languages) in TABS.into_iter().zip(&tune.languages) {
+                        if preset(ui, theme, tab, languages, tune.preset == tab, tune.fixed.is_none()) {
+                            change.set(Some(Change::Preset(tab)));
+                        }
+                    }
 
-        });
+                });
+            }
+        </scroll>
     });
     change.take()
 }
 
 fn group(ui: &mut Ui<'_>, theme: &SegalTheme, name: astarot_i18n::Key, beside: impl FnOnce(&mut Ui<'_>), refusal: Option<&str>, rows: impl FnOnce(&mut Ui<'_>)) {
     let p = theme.palette;
-    ui.column().w_fill().px(4.).gap(4.).children(|ui| {
-        ui.row().w_fill().items_center().children(|ui| {
-            ui.heading(name).w_fill().text_size(14.).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
-            beside(ui);
-        });
-        rows(ui);
-        if let Some(refusal) = refusal {
-            segal_cpui::components::status_banner(ui, theme, segal_cpui::ReadoutTone::Failed, |ui| {
-                segal_cpui::status_readout(ui, theme, segal_cpui::ReadoutTone::Failed, refusal);
-            });
-        }
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full px-[4] gap-[4]">
+            {
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full items-center">
+                        {
+                            ui.heading(name).w_fill().text_size(14.).font_weight(FontWeight::SEMIBOLD).text_color(p.text);
+                            beside(ui);
+                        }
+                    </row>
+                });
+                rows(ui);
+                if let Some(refusal) = refusal {
+                    segal_cpui::components::status_banner(ui, theme, segal_cpui::ReadoutTone::Failed, |ui| {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={segal_cpui::ReadoutTone::Failed} message={refusal} />
+                        });
+                    });
+                }
+            }
+        </col>
     });
 }
 
 fn row(ui: &mut Ui<'_>, theme: &SegalTheme, name: Option<astarot_i18n::Key>, control: impl FnOnce(&mut Ui<'_>)) {
     ui.row().w_fill().h(ROW).gap(12.).items_center().children(|ui| {
         if let Some(name) = name {
-            ui.text(name).w_fill().text_size(14.).text_color(theme.palette.text);
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full text-[14] text-default">{name}</text>
+            });
         }
         control(ui);
     });
@@ -313,23 +329,27 @@ fn row(ui: &mut Ui<'_>, theme: &SegalTheme, name: Option<astarot_i18n::Key>, con
 fn stepper(ui: &mut Ui<'_>, theme: &SegalTheme, look: &Value, field: &'static str, names: [astarot_i18n::Key; 2]) -> Option<Step> {
     let part = PARTS.iter().find(|part| part.field == field)?;
     let mut pressed = None;
-    ui.row().gap(4.).items_center().children(|ui| {
-        for (icon, name, up) in [(IconName::Minus, names[0], false), (IconName::Plus, names[1], true)] {
-            if up {
-                let value = part.unit.of_saved(&look[field]);
-                let said = match field {
-                    "z_pos" => format!("{:.2} m", value.abs()),
-                    "y_pos" => format!("{value:.2} m"),
-                    _ => part.unit.said(value),
-                };
-                ui.text(said).w(60.).text_align(cpui::Align::Center).text_size(14.).text_color(theme.palette.text);
+    segal_cpui::view!(ui, theme, {
+        <row class="gap-[4] items-center">
+            {
+                for (icon, name, up) in [(IconName::Minus, names[0], false), (IconName::Plus, names[1], true)] {
+                    if up {
+                        let value = part.unit.of_saved(&look[field]);
+                        let said = match field {
+                            "z_pos" => format!("{:.2} m", value.abs()),
+                            "y_pos" => format!("{value:.2} m"),
+                            _ => part.unit.said(value),
+                        };
+                        ui.text(said).w(60.).text_align(cpui::Align::Center).text_size(14.).text_color(theme.palette.text);
+                    }
+                    let step = Step { field, up };
+                    let name = name.to_string();
+                    if ui.button("").icon(icon).icon_only().outline().aria_label(&name).tooltip(&name).disabled(step.of(look).is_none()).clicked() {
+                        pressed = Some(step);
+                    }
+                }
             }
-            let step = Step { field, up };
-            let name = name.to_string();
-            if ui.button("").icon(icon).icon_only().outline().aria_label(&name).tooltip(&name).disabled(step.of(look).is_none()).clicked() {
-                pressed = Some(step);
-            }
-        }
+        </row>
     });
     pressed
 }

@@ -3,7 +3,7 @@ use astarot_core::controller::resource_budget::Resource;
 use astarot_core::local_time::{self, LocalTime};
 use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::keys::cpui::resources as memory_text;
-use cpui::{FontWeight, IconName, Sizing, Ui};
+use cpui::{IconName, Sizing, Ui};
 use segal_cpui::SegalTheme;
 
 use crate::io_log::{IoLog, Kind, Tone};
@@ -114,49 +114,69 @@ pub(super) fn show_notices(ui: &mut Ui<'_>, theme: &SegalTheme, rows: &[NoticeRo
     if rows.is_empty() {
         return nothing(ui, theme, IconName::Bell, &ng::NO_NOTIFICATIONS.to_string());
     }
-    ui.scroll().w_fill().h_fill().gap(2.).children(|ui| {
-        for row in rows {
-            let (icon, color) = match row.tone {
-                NoticeTone::Failed => (IconName::Warning, p.state_failed),
-                NoticeTone::Warning => (IconName::Warning, p.state_warning),
-                NoticeTone::Info => (IconName::Info, p.secondary_text),
-                NoticeTone::Success => (IconName::Check, p.secondary_text),
-            };
-            line(ui, theme, icon.into(), color, &row.time, None, |ui| {
-                ui.text(&row.text).w_fill().text_size(14.).text_color(p.text);
-            });
-        }
+    segal_cpui::view!(ui, theme, {
+        <scroll class="w-full h-full gap-[2]">
+            {
+                for row in rows {
+                    let (icon, color) = match row.tone {
+                        NoticeTone::Failed => (IconName::Warning, p.state_failed),
+                        NoticeTone::Warning => (IconName::Warning, p.state_warning),
+                        NoticeTone::Info => (IconName::Info, p.secondary_text),
+                        NoticeTone::Success => (IconName::Check, p.secondary_text),
+                    };
+                    line(ui, theme, icon.into(), color, &row.time, None, |ui| {
+                        ui.text(&row.text).w_fill().text_size(14.).text_color(p.text);
+                    });
+                }
+            }
+        </scroll>
     });
 }
 
 /// One line of a list: what it is, when it came, how it ended, and under that what it says.
 fn line(ui: &mut Ui<'_>, theme: &SegalTheme, icon: RoleIcon, color: cpui::Color, time: &str, end: Option<&(String, Tone)>, says: impl FnOnce(&mut Ui<'_>)) {
     let p = theme.palette;
-    ui.row().w_fill().px(4.).py(6.).gap(10.).items_start().children(|ui| {
-        ui.canvas(ICON, ICON).pointer_events_none().paint(move |painter| icon.paint(painter, cpui::Rect::new(0., 0., ICON, ICON), color));
-        ui.column().w_fill().gap(2.).children(|ui| {
-            ui.row().w_fill().gap(8.).children(|ui| {
-                ui.text(time).w_fill().text_size(12.).text_color(p.secondary_text);
-                if let Some((words, tone)) = end {
-                    let color = match tone {
-                        Tone::Plain => p.secondary_text,
-                        Tone::Warning => p.state_warning,
-                        Tone::Failed => p.state_failed,
-                    };
-                    ui.text(words).text_size(12.).text_color(color);
-                }
-            });
-            says(ui);
-        });
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full px-[4] py-[6] gap-[10] items-start">
+            {
+                ui.canvas(ICON, ICON).pointer_events_none().paint(move |painter| icon.paint(painter, cpui::Rect::new(0., 0., ICON, ICON), color));
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-[2]">
+                        {
+                            segal_cpui::view!(ui, theme, {
+                                <row class="w-full gap-[8]">
+                                    {
+                                        ui.text(time).w_fill().text_size(12.).text_color(p.secondary_text);
+                                        if let Some((words, tone)) = end {
+                                            let color = match tone {
+                                                Tone::Plain => p.secondary_text,
+                                                Tone::Warning => p.state_warning,
+                                                Tone::Failed => p.state_failed,
+                                            };
+                                            ui.text(words).text_size(12.).text_color(color);
+                                        }
+                                    }
+                                </row>
+                            });
+                            says(ui);
+                        }
+                    </col>
+                });
+            }
+        </row>
     });
 }
 
 /// A page with nothing on it says so in its middle.
 pub(super) fn nothing(ui: &mut Ui<'_>, theme: &SegalTheme, icon: IconName, words: &str) {
     let color = theme.palette.secondary_text;
-    ui.column().w_fill().h_fill().items_center().justify_center().gap(10.).children(|ui| {
-        ui.canvas(28., 28.).pointer_events_none().paint(move |painter| painter.icon(icon, cpui::Rect::new(0., 0., 28., 28.), color.alpha(0.6)));
-        ui.text(words).text_size(14.).text_color(color);
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full h-full items-center justify-center gap-[10]">
+            {
+                ui.canvas(28., 28.).pointer_events_none().paint(move |painter| painter.icon(icon, cpui::Rect::new(0., 0., 28., 28.), color.alpha(0.6)));
+                ui.text(words).text_size(14.).text_color(color);
+            }
+        </col>
     });
 }
 
@@ -168,14 +188,20 @@ pub(super) fn show_resources(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &Resourc
         ui.column().w_fill().h_fill().px(4.).children(|ui| show_memory(ui, theme, snap, None, Resource::Vram));
         return;
     }
-    ui.scroll().w_fill().h_fill().gap(20.).children(|ui| {
-        for (title, data, resource) in [(memory_text::SECTION_VRAM, vram, Resource::Vram), (memory_text::SECTION_RAM, ram, Resource::Ram)] {
-            let Some(data) = data else { continue };
-            ui.column().w(Sizing::FILL).px(4.).gap(8.).children(|ui| {
-                ui.text(title.to_string()).text_size(14.).font_weight(FontWeight::SEMIBOLD).text_color(theme.palette.text);
-                show_memory(ui, theme, snap, Some(&data), resource);
-            });
-        }
+    segal_cpui::view!(ui, theme, {
+        <scroll class="w-full h-full gap-[20]">
+            {
+                for (title, data, resource) in [(memory_text::SECTION_VRAM, vram, Resource::Vram), (memory_text::SECTION_RAM, ram, Resource::Ram)] {
+                    let Some(data) = data else { continue };
+                    ui.column().w(Sizing::FILL).px(4.).gap(8.).children(|ui| {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-[14] font-semibold text-default">{title.to_string()}</text>
+                        });
+                        show_memory(ui, theme, snap, Some(&data), resource);
+                    });
+                }
+            }
+        </scroll>
     });
 }
 
