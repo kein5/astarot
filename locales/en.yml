@@ -5598,7 +5598,7 @@ node_graph:
         kind_text_input: "Text input"
         kind_speaker_listen: "Speaker listening"
         kind_caption_overlay: "Caption overlay"
-        kind_trimasel_input: "TRIMASEL input"
+        kind_trimasel_input: "VR Keyboard"
         desc_trimasel_input: "Receive confirmed text from TRIMASEL over local IPC and pass it into the workflow."
         kind_vrchat_chat: "VRChat chat send"
         kind_srt_file: "SRT subtitle file"
