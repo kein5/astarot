@@ -156,10 +156,15 @@ fn the_review_says_what_is_fetched_and_cannot_start_before_the_consent() {
     stage.review(DIRECTML);
     assert_eq!(stage.app.downloads.reviewed(), Some("onnxruntime-directml"));
     for words in [
-        "Runtime download and license terms",
-        "This fetches ONNX Runtime (DirectML build 1.24.4)",
-        "Download about 30.0 MiB · Free space needed about 0.08 GiB",
-        "This connects to NuGet's download servers.",
+        "Get ONNX Runtime (DirectML)",
+        "ONNX Runtime 1.24.4",
+        "DirectML 1.15.4",
+        "About 30.0 MiB",
+        "About 0.08 GiB",
+        "Windows only",
+        "directly from NuGet",
+        "send it to Microsoft",
+        "only integrated graphics",
         "Fetching does not change the processing device translation uses.",
         "https://example.test/onnx-license",
         "vc_runtimes/onnxruntime-directml",
