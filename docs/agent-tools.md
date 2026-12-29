@@ -48,6 +48,15 @@ For skills installed separately, the links below identify reference versions. Co
 - When to use them: when you finish writing text that people read, such as documents, UI text and release notes. They are not for pull requests, issues and work reports.
 - Source: [docs/writing/english-guideline.md](writing/english-guideline.md) for English and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for Japanese. When a tool's findings and the writing rules disagree, follow the writing rules.
 
+### Prose gates for Korean and Chinese
+
+- For Korean, use [epoko77-ai/im-not-ai 2.5.4](https://github.com/epoko77-ai/im-not-ai/tree/06e8c3d63007343b04bc2640420b551dce3d27c0/skills/humanize-korean) (the `humanize-korean` skill, with the repository's `scripts/` copied into the skill directory). Published 2026-12-09.
+- For Simplified Chinese, use [LifelongLazyLearner/qu-ai-wei 0.11.0](https://github.com/LifelongLazyLearner/qu-ai-wei/tree/bbf8d75083f74f4e6591b1ebde77ee88b3e277ea). Published 2026-12-17.
+- For Traditional Chinese (Taiwan), use [acchuang/zh-tw-humanizer 2.1.1](https://github.com/acchuang/zh-tw-humanizer/tree/2fd78346656e17dd36943fec73efc47d47cffc59). Published 2026-12-22.
+- What they do: revise translated text so it reads as written by a native speaker, the same role as yomiyasu for Japanese.
+- When to use them: when finishing Korean, Simplified Chinese or Traditional Chinese text that users read, such as UI text and guides.
+- Adoption note: the maintainer adopted these three on 2026-12-30 ahead of the 14-day waiting period, after the orchestrator inspected the pinned versions' contents (the skill texts and bundled scripts; no network access or external transmission was found). This exception covers these three pinned versions only.
+
 ### touten-gate and breaks-gate for published Japanese
 
 - What they do: count the places in a Japanese text that are worth a second look, without changing the text. touten-gate lists the sentences with three or more commas (「、」). breaks-gate lists the paragraphs with more than 250 characters or with four or more sentences, the sentences with more than 120 characters, and the stretches of more than 1,200 characters without a heading.
