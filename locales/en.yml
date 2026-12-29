@@ -435,13 +435,17 @@ config_page:
             issues: "Report a problem (Issues)"
             discord: "Official Discord"
             licenses: "Licenses and notices"
+        upstream_code: "GitHub"
+        upstream_guide: "Docs"
         original_heading: "Original VRCT"
         original_desc: "ASTAROT is built on VRCT. Thanks to the VRCT developers, contributors and everyone who supported it."
         vrchat_disclaimer: "ASTAROT and VRCT are not endorsed by VRChat and do not reflect the views or opinions of VRChat or anyone officially involved in producing or managing VRChat properties. VRChat and all associated properties are trademarks or registered trademarks of VRChat Inc. VRChat © VRChat Inc."
         # #1266: the fold with the notice's English original, under its wording in another UI language.
         vrchat_disclaimer_original: "English original"
         voicevox_heading: "VOICEVOX"
-        voicevox: "In-app VOICEVOX uses VOICEVOX CORE (MIT), the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary (BSD-3-Clause), which you download from their official releases. Voices: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう, VOICEVOX:冥鳴ひまり, VOICEVOX:九州そら, VOICEVOX:波音リツ, VOICEVOX:中国うさぎ, VOICEVOX:玄野武宏, VOICEVOX:剣崎雌雄, VOICEVOX:No.7, VOICEVOX:後鬼, VOICEVOX:WhiteCUL, VOICEVOX:白上虎太郎, VOICEVOX:ちび式じい, VOICEVOX:櫻歌ミコ, VOICEVOX:ナースロボ＿タイプＴ, VOICEVOX:†聖騎士 紅桜†, VOICEVOX:雀松朱司, VOICEVOX:麒ヶ島宗麟, VOICEVOX:春歌ナナ, VOICEVOX:猫使アル, VOICEVOX:猫使ビィ, VOICEVOX:栗田まろん, VOICEVOX:あいえるたん, VOICEVOX:満別花丸, VOICEVOX:琴詠ニア, VOICEVOX:青山龍星, VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜), VOICEVOX:ぞん子, VOICEVOX:中部つるぎ, VOICEVOX:離途, VOICEVOX:黒沢冴白, VOICEVOX:ユーレイちゃん(CV:神崎零), VOICEVOX:東北ずん子, VOICEVOX:東北きりたん, VOICEVOX:東北イタコ, VOICEVOX:あんこもん, VOICEVOX:夜語トバリ, VOICEVOX:暁記ミタマ, VOICEVOX:里石ユカ（つぼみ）, VOICEVOX:ブイブイ・コバコ."
+        credits_summary: "Voice credits ({{count}}) · 四国めたん, ずんだもん, …"
+        voicevox: "In-app VOICEVOX uses VOICEVOX CORE (MIT), the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary (BSD-3-Clause), which you download from their official releases."
+        voice_credits: "VOICEVOX:四国めたん\nVOICEVOX:ずんだもん\nVOICEVOX:春日部つむぎ\nVOICEVOX:雨晴はう\nVOICEVOX:冥鳴ひまり\nVOICEVOX:九州そら\nVOICEVOX:波音リツ\nVOICEVOX:中国うさぎ\nVOICEVOX:玄野武宏\nVOICEVOX:剣崎雌雄\nVOICEVOX:No.7\nVOICEVOX:後鬼\nVOICEVOX:WhiteCUL\nVOICEVOX:白上虎太郎\nVOICEVOX:ちび式じい\nVOICEVOX:櫻歌ミコ\nVOICEVOX:ナースロボ＿タイプＴ\nVOICEVOX:†聖騎士 紅桜†\nVOICEVOX:雀松朱司\nVOICEVOX:麒ヶ島宗麟\nVOICEVOX:春歌ナナ\nVOICEVOX:猫使アル\nVOICEVOX:猫使ビィ\nVOICEVOX:栗田まろん\nVOICEVOX:あいえるたん\nVOICEVOX:満別花丸\nVOICEVOX:琴詠ニア\nVOICEVOX:青山龍星\nVOICEVOX:もち子(cv 明日葉よもぎ)\nVOICEVOX:小夜/SAYO\nVOICEVOX:Voidoll(CV:丹下桜)\nVOICEVOX:ぞん子\nVOICEVOX:中部つるぎ\nVOICEVOX:離途\nVOICEVOX:黒沢冴白\nVOICEVOX:ユーレイちゃん(CV:神崎零)\nVOICEVOX:東北ずん子\nVOICEVOX:東北きりたん\nVOICEVOX:東北イタコ\nVOICEVOX:あんこもん\nVOICEVOX:夜語トバリ\nVOICEVOX:暁記ミタマ\nVOICEVOX:里石ユカ（つぼみ）\nVOICEVOX:ブイブイ・コバコ"
     search:
         placeholder: "Search settings..."
         label: "Search settings"

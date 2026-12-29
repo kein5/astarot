@@ -1098,6 +1098,16 @@ fn the_about_page_says_what_the_app_is_and_opens_its_links() {
     assert!(stage.says("Version 0.8.0"));
     assert!(stage.says("an independent fork of VRCT"));
     assert!(stage.says("Original VRCT") && stage.says("VOICEVOX"));
+    use astarot_i18n::keys::config_page::about_vrct as about;
+    let credits = about::VOICE_CREDITS.to_string();
+    let count = credits.lines().count();
+    let summary = astarot_i18n::tr!(about::CREDITS_SUMMARY, count = count).to_string();
+    assert!(!stage.says(credits.lines().last().unwrap()));
+    stage.click(Role::Button, &summary);
+    for credit in credits.lines() {
+        assert!(stage.says(credit), "{credit}");
+    }
+    stage.click(Role::Button, &summary);
     // In English the disclaimer is its own original: no fold repeats it.
     assert!(stage.says("not endorsed by VRChat"));
     assert!(stage.find(Role::Button, "English original").is_none());
