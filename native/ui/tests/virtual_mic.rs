@@ -125,9 +125,10 @@ fn without_a_cable_the_guide_says_how_to_get_one_and_keeps_looking() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         let mut stage = Stage::open(MicStatus { supported: true, ..MicStatus::default() }, Check::Idle);
-        for key in [text::TITLE, text::PURPOSE, text::NOT_NEEDED, text::install::SETUP, text::install::THIRD_PARTY, text::install::SEARCHING] {
+        for key in [text::install::GUIDE_TITLE, text::PURPOSE, text::NOT_NEEDED, text::install::ADMIN_DETAIL, text::install::THIRD_PARTY, text::install::SEARCHING] {
             assert!(stage.says(&key.to_string()), "{language}: {key:?}");
         }
+        assert!(stage.says("VBCABLE_Setup_x64.exe") && stage.says("Install Driver"));
         assert!(stage.find(Role::Button, &text::test::START.to_string()).is_none(), "{language}: nothing to test yet");
         // The download page opens in the browser, through the allow-list; the app downloads nothing.
         assert_eq!(stage.focused(), Some((Role::Button, text::install::OPEN_PAGE.to_string())), "{language}");

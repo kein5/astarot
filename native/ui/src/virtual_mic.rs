@@ -413,28 +413,54 @@ impl VirtualMic {
         let check = self.shown_check();
         let live_level = self.live_level();
         let link_failed = self.link_failed;
-        let title = tr!(text::TITLE).to_string();
+        let title = if cable.is_none() { text::install::GUIDE_TITLE } else { text::TITLE }.to_string();
         dialog(ui, theme, GUIDE_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                 ui.text(tr!(text::PURPOSE));
                 ui.text(tr!(text::NOT_NEEDED)).text_size(small);
                 let Some(cable) = &cable else {
-                    // No cable yet: how to get one, and that the guide keeps looking.
-                    ui.heading(tr!(text::install::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-                    ui.text(tr!(text::install::DOWNLOAD)).text_size(small);
-                    ui.text(tr!(text::install::SETUP)).text_size(small);
-                    ui.text(tr!(text::install::RESTART)).text_size(small);
-                    ui.text(tr!(text::install::THIRD_PARTY)).text_size(small).text_color(quiet);
-                    let looking = if status.list_failed { text::install::LIST_ERROR } else { text::install::SEARCHING };
-                    status_readout(ui, theme, ReadoutTone::Info, &looking.to_string());
+                    use cpui::IconName;
+                    use text::install as guide;
+                    let p = theme.palette;
+                    let gap = theme.spacing.small;
+                    let looking = if status.list_failed { guide::LIST_ERROR } else { guide::SEARCHING };
+                    let ink = if status.list_failed { p.state_warning } else { p.primary };
+                    ui.row().w_fill().items_center().gap(gap).p(gap).rounded(theme.radii.control)
+                        .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.45)).children(|ui| {
+                            ui.icon(if status.list_failed { IconName::Warning } else { IconName::Locate }).size(small).text_color(ink);
+                            ui.text(looking.to_string()).w_fill().text_size(small).text_color(ink).aria_role(Role::Status);
+                        });
+                    let wide = ui.available_width() >= 438. * theme.ui_scaling_percent as f32 / 100.;
+                    let steps = if wide { ui.row().items_stretch() } else { ui.column() };
+                    steps.w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        for (icon, color, title, literal, detail) in [
+                            (IconName::ArrowDown, p.primary, guide::ZIP_TITLE, "", guide::ZIP_DETAIL),
+                            (IconName::ShieldCheck, p.state_warning, guide::ADMIN_TITLE, "VBCABLE_Setup_x64.exe", guide::ADMIN_DETAIL),
+                            (IconName::Refresh, p.success, guide::DRIVER_TITLE, "Install Driver", guide::DRIVER_DETAIL),
+                        ] {
+                            if !literal.is_empty() && wide {
+                                ui.column().justify_center().children(|ui| { ui.icon(IconName::ChevronRight).size(small).text_color(quiet); });
+                            }
+                            ui.column().w_fill().items_center().p(theme.spacing.xsmall).gap(theme.spacing.xsmall)
+                                .bg(p.surface).rounded(theme.radii.control).border(1., p.border).children(|ui| {
+                                    ui.icon(icon).size(theme.typography.title).text_color(color);
+                                    ui.text(title.to_string()).w_fill().text_align(cpui::Align::Center).text_size(small).font_weight(FontWeight::SEMIBOLD);
+                                    if !literal.is_empty() {
+                                        ui.text(literal).mono().w_fill().text_align(cpui::Align::Center).text_size(small * 0.9).selectable();
+                                    }
+                                    ui.text(detail.to_string()).w_fill().text_size(small).text_align(cpui::Align::Center);
+                                });
+                        }
+                    });
+                    ui.text(format!("{} {}", guide::THIRD_PARTY, guide::EARLY)).w_fill().text_size(small).text_color(quiet);
                     if link_failed {
                         status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_downloads::LINK_ERROR).to_string());
                         // i18n-exempt: a URL to copy
                         ui.text(VB_CABLE_URL).mono().text_size(small).selectable();
                     }
-                    ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
+                    ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
                         close = ui.button(tr!(text::CLOSE)).outline().clicked();
-                        let page = ui.button(tr!(text::install::OPEN_PAGE)).primary().response();
+                        let page = ui.button(tr!(text::install::OPEN_PAGE)).icon(IconName::ExternalLink).primary().response();
                         focus_when_shown(ui, &page);
                         open_page = page.clicked();
                     });
