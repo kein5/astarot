@@ -577,8 +577,11 @@ impl RvcPage {
 
         page.section(ui, sections::RVC, |ui, page| {
             let group_hint = format!("{}\n{}", voice::VC_RVC_HINT, voice_ui::RVC_LATENCY_HINT);
-            setting_group_with_hint(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), Some(&group_hint), |ui| {
-                // Consolidated status strip: direct-voice state + setup readiness in one compact line.
+            setting_group_with_hint(ui, theme, &own_text::PREPARATION.to_string(), Some(&group_hint), |ui| {
+                if self.state.get("notice").and_then(Value::as_str) == Some("seed_vc_moved_to_rvc") {
+                    status_readout(ui, theme, ReadoutTone::Info, &voice_ui::SEED_VC_MOVED_TO_RVC.to_string());
+                }
+                // Choosing RVC is its own press: saving another field never switches the mode.
                 let runtime_set = !saved["rvc_runtime"].as_str().unwrap_or_default().is_empty();
                 let model_set = saved["rvc_model"].as_str().unwrap_or_default().to_ascii_lowercase().ends_with(".pth");
                 let route_words = if to_device {
@@ -588,56 +591,35 @@ impl RvcPage {
                 } else {
                     voice_ui::MIC_UNREADY
                 };
-                let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
-                let setup = [
-                    if runtime_set { voice_ui::RUNTIME_SET } else { voice_ui::RUNTIME_UNSET }.to_string(),
-                    if model_set { speech_servers::MODEL_SET } else { speech_servers::MODEL_UNSET }.to_string(),
-                    route_words.to_string(),
-                ]
-                .join(&sep);
-                let combined_status = format!("{} · {setup}", status.words());
-                let combined_tone = if status.tone() == ReadoutTone::Failed {
-                    ReadoutTone::Failed
-                } else if status.tone() == ReadoutTone::Active {
-                    ReadoutTone::Active
-                } else if runtime_set && model_set && route_ready {
-                    status.tone()
-                } else {
-                    ReadoutTone::Warning
-                };
-                status_readout(ui, theme, combined_tone, &combined_status);
-                if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
-                    status_readout(ui, theme, ReadoutTone::Warning, &voice_ui::RVC_CPU_LOAD_WARNING.to_string());
-                }
-                if self.state.get("notice").and_then(Value::as_str) == Some("seed_vc_moved_to_rvc") {
-                    status_readout(ui, theme, ReadoutTone::Info, &voice_ui::SEED_VC_MOVED_TO_RVC.to_string());
-                }
-                // Choosing RVC is its own press: saving another field never switches the mode.
-                if needs_selection(&saved) {
-                    let label = voice_ui::SELECT_RVC_LABEL.to_string();
-                    let description = if busy { feedback::STOP_CONVERSION } else { voice_ui::SELECT_RVC_PENDING }.to_string();
-                    setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                        let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
-                        land(ui, page, rows::SELECT, &button, locked);
-                        if button.clicked()
-                            && !locked
-                            && let Some(link) = link
-                        {
-                            let mut selection = saved.clone();
-                            selection["mode"] = json!("converted");
-                            selection["engine"] = json!("rvc");
-                            let parsed = Option::<DirectVoiceSettings>::from_request(&selection);
-                            self.writes.send_command(link, SETTINGS_ROW, CoreCommand::SetDirectVoiceSettings(parsed));
+                let missing = [
+                    (!runtime_set, voice_ui::RUNTIME_UNSET),
+                    (!model_set, speech_servers::MODEL_UNSET),
+                    (!route_ready, route_words),
+                ];
+                let count = missing.iter().filter(|(needed, _)| *needed).count();
+                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
+                    if status != Status::Failed {
+                        status_readout(ui, theme, status.tone(), &status.words());
+                    }
+                    for (needed, key) in missing {
+                        if needed {
+                            segal_cpui::components::state_chip(ui, theme, &key.to_string(), ReadoutTone::Warning);
                         }
-                        button.focused()
+                    }
+                    ui.column().w_fill().items_end().children(|ui| {
+                        ui.text(tr!(own_text::REMAINING, count = count)).text_size(theme.typography.description);
                     });
-                }
-                // The runtimes and the models offered for download are fetched, each after its
-                // review, on the advanced page.
-                let label = side_menu_labels::ADVANCED_SETTINGS.to_string();
-                let description = own_text::SETUP_POINTER.to_string();
-                if page_pointer(ui, theme, page, &voice_ui::SETUP_RVC.to_string(), Some(&description), &label) {
-                    open = Some(PageId::AdvancedSettings);
+                });
+                if let Some(error) = self.state.get("error").and_then(Value::as_str).filter(|error| !error.is_empty()) {
+                    let words = astarot_i18n::errors::notice_key(error)
+                        .filter(|key| key.variables().is_empty())
+                        .map_or_else(|| match error {
+                            "model_missing" => own_text::MISSING_FILE.to_string(),
+                            _ => voice::INPUT_FAILED.to_string(),
+                        }, |key| key.to_string());
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Failed, |ui| {
+                        status_readout(ui, theme, ReadoutTone::Failed, &format!("{}: {words}", voice::INPUT_ERROR));
+                    });
                 }
                 if !route_ready && self.state.get("observation_id").is_some() {
                     let words = (if to_device { voice::INPUT_REQUIRES_OUTPUT } else { voice::INPUT_REQUIRES_MANAGED }).to_string();
@@ -666,13 +648,20 @@ impl RvcPage {
                     }
                 }
                 // One's own model and runtime: the paths, typed or picked.
+            });
+            segal_cpui::setting_group(ui, theme, &own_text::MODEL_RUNTIME.to_string(), |ui| {
+                ui.row().w_fill().justify_end().children(|ui| {
+                    let link = segal_cpui::text_link_if(ui, theme, &side_menu_labels::ADVANCED_SETTINGS.to_string(), Some(&own_text::SETUP_POINTER.to_string()), true);
+                    page.tab_stop(&link);
+                    if link.clicked() { open = Some(PageId::AdvancedSettings); }
+                });
                 for (name, id, label, extension, placeholder) in PATHS {
                     let placeholder = placeholder.to_string();
                     let label = label.to_string();
                     let saved_path = saved[name].as_str().unwrap_or_default().to_owned();
                     let (mut focused, mut submitted) = (false, false);
                     page.row(ui, id, 0.0, |ui, page| {
-                        setting_row_with_focus(ui, theme, &label, None, |ui| {
+                        segal_cpui::components::compact_field_row(ui, theme, &label, None, |ui| {
                             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                                 ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
                                     let spec = TextSpec { blocked: busy.then_some(feedback::STOP_CONVERSION), range: None, id, name: &label, description: None, saved: &saved_path, placeholder: Some(&placeholder), width: None, disabled: locked, pending: saving };
@@ -752,7 +741,12 @@ impl RvcPage {
                 {
                     self.sources_read.send_command(link, CoreCommand::GetDirectVoiceSources);
                 }
-                // Start and Stop as compact icon buttons on the right, with any blocking reason quiet on the left.
+                // Start and Stop, and what Start waits for.
+                if saved["rvc_device"].as_str().is_none_or(|device| matches!(device, "" | "auto" | "cpu")) {
+                    ui.text(voice_ui::RVC_CPU_LOAD_WARNING.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
+            });
+            segal_cpui::setting_group(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), |ui| {
                 let why = blocked(StartInputs {
                     to_device,
                     route_ready,
@@ -765,75 +759,56 @@ impl RvcPage {
                     inputs_failed: self.sources_failed.is_some(),
                     busy,
                 });
-                ui.row().w_fill().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-                    if let Some(why) = why.filter(|_| !busy) {
-                        ui.text(why.words()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
+                    let start_off = !ready || why.is_some();
+                    let start = segal_cpui::widgets::named_primary(ui, &voice::INPUT_START.to_string(), &voice::INPUT_START.to_string(), start_off, true);
+                    if !start_off {
+                        page.tab_stop(&start);
                     }
-                    ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                        let start_off = !ready || why.is_some();
-                        let start_label = voice::INPUT_START.to_string();
-                        let mut style = ui.theme();
-                        let side = style.control_height_sm;
-                        style.spacing = 0.0;
-                        let start = ui.with_theme(style, |ui| {
-                            ui.button("")
-                                .w(side)
-                                .icon(IconName::Play)
-                                .icon_only()
-                                .small()
-                                .primary()
-                                .disabled(start_off)
-                                .aria_label(&start_label)
-                                .tooltip(&start_label)
-                                .response()
-                        });
-                        if !start_off {
-                            page.tab_stop(&start);
+                    if start.clicked()
+                        && !start_off
+                        && let (Some(link), Some(source)) = (link, &source)
+                    {
+                        self.refusal = None;
+                        if let Some(start) = DirectStart::new(&source.id, DirectMode::Converted, &start_options(&saved)) {
+                            self.start.send_command(link, CoreCommand::StartDirectVoice(start));
                         }
-                        if start.clicked()
-                            && !start_off
-                            && let (Some(link), Some(source)) = (link, &source)
-                        {
-                            self.refusal = None;
-                            if let Some(start) = DirectStart::new(&source.id, DirectMode::Converted, &start_options(&saved)) {
-                                self.start.send_command(link, CoreCommand::StartDirectVoice(start));
+                    }
+                    // Stop stops the voice changer only: input forwarding, which another page
+                    // starts, is left running.
+                    let converted = self.state.get("mode").and_then(Value::as_str) == Some("converted");
+                    let running = self.state.get("active").and_then(Value::as_bool) == Some(true);
+                    let stop_off = !ready || !(self.start.is_pending() || (converted && (busy || running)));
+                    let stop = ui.button(voice::INPUT_STOP.to_string()).small().outline().disabled(stop_off).response();
+                    if !stop_off {
+                        page.tab_stop(&stop);
+                    }
+                    if stop.clicked()
+                        && !stop_off
+                        && let Some(link) = link
+                    {
+                        self.refusal = None;
+                        self.start.send_command(link, CoreCommand::StopDirectVoice);
+                    }
+                    if needs_selection(&saved) {
+                        let description = if busy { feedback::STOP_CONVERSION } else { voice_ui::SELECT_RVC_PENDING }.to_string();
+                            let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
+                            land(ui, page, rows::SELECT, &button, locked);
+                            if button.clicked()
+                                && !locked
+                                && let Some(link) = link
+                            {
+                                let mut selection = saved.clone();
+                                selection["mode"] = json!("converted");
+                                selection["engine"] = json!("rvc");
+                                let parsed = Option::<DirectVoiceSettings>::from_request(&selection);
+                                self.writes.send_command(link, SETTINGS_ROW, CoreCommand::SetDirectVoiceSettings(parsed));
                             }
-                        }
-                        // Stop stops the voice changer only: input forwarding, which another page
-                        // starts, is left running.
-                        let converted = self.state.get("mode").and_then(Value::as_str) == Some("converted");
-                        let running = self.state.get("active").and_then(Value::as_bool) == Some(true);
-                        let stop_off = !ready || !(self.start.is_pending() || (converted && (busy || running)));
-                        let stop_label = voice::INPUT_STOP.to_string();
-                        let stop = ui.with_theme(style, |ui| {
-                            ui.button("")
-                                .w(side)
-                                .icon(IconName::Stop)
-                                .icon_only()
-                                .small()
-                                .outline()
-                                .disabled(stop_off)
-                                .aria_label(&stop_label)
-                                .tooltip(&stop_label)
-                                .response()
-                        });
-                        if !stop_off {
-                            page.tab_stop(&stop);
-                        }
-                        if stop.clicked()
-                            && !stop_off
-                            && let Some(link) = link
-                        {
-                            self.refusal = None;
-                            self.start.send_command(link, CoreCommand::StopDirectVoice);
-                        }
-                    });
+                    }
+                    // What the conversion cannot run without, and where it is set up.
                 });
-                if let Some(error) = self.state.get("error").and_then(Value::as_str).filter(|error| !error.is_empty()) {
-                    let words = astarot_i18n::errors::notice_key(error)
-                        .filter(|key| key.variables().is_empty())
-                        .map_or_else(|| error.to_owned(), |key| key.to_string());
-                    status_readout(ui, theme, ReadoutTone::Failed, &format!("{}: {words}", voice::INPUT_ERROR));
+                if let Some(why) = why.filter(|_| !busy) {
+                    ui.text(why.words()).text_size(theme.typography.description).text_color(theme.palette.description_text);
                 }
                 said_under(ui, theme, None, self.refusal.as_deref().or(self.writes.refusal(SETTINGS_ROW)));
             });

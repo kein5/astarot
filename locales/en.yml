@@ -3918,6 +3918,10 @@ cpui:
         # are fetched.
         rvc:
             setup_pointer: "Download the runtime and voice model in Advanced settings, then choose them here."
+            preparation: "Before you start"
+            remaining: "Remaining items ({{count}})"
+            model_runtime: "Model and runtime"
+            missing_file: "Check the location of the RVC model file."
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "Copy the address"

@@ -481,6 +481,11 @@ pub fn setting_row_with_focus(
     );
 }
 
+/// Use a short label column for related file and device fields, stacking on narrow pages.
+pub fn compact_field_row(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, description: Option<&str>, control: impl FnOnce(&mut Ui<'_>) -> bool) {
+    render_setting_row(ui, theme, RowWords::Label { label, description }, RowMode::CompactField, false, control, |_| {});
+}
+
 /// Pointer state of a settings row's label and control line (excluding any `under` content).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RowInteraction {
@@ -583,6 +588,7 @@ pub fn setting_row_trailing_with_lead(
 
 #[derive(Clone, Copy)]
 enum RowMode {
+    CompactField,
     Standard,
     Trailing(TrailingControl),
 }
@@ -656,6 +662,10 @@ fn render_setting_row(
     let (window_width, _) = ui.window_size();
     let available = ui.available_width();
     let label_width = match mode {
+        RowMode::CompactField => {
+            let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+            (available >= 400. * scale).then_some(168. * scale)
+        }
         RowMode::Standard => row_label_width(window_width, available, theme),
         RowMode::Trailing(kind) => trailing_row_label_width(window_width, available, kind, theme),
     };
