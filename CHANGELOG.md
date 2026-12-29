@@ -647,9 +647,9 @@ This release includes the changes of 0.10.0-beta.1 and 0.10.0-beta.2, listed bel
 
 #### Breaking Changes
 
-- **vr:** Remove the VR UI until it is rebuilt ([9102538](https://github.com/kein5/astarot/commit/91025380350c9d93e1af35606a2848fc5a1c9bbe))
-  - The VR UI is gone. Use the main window, the control panel or
-the hotkeys instead; the captions in SteamVR work as before. A settings file
+- **vr:** Retire the old VR UI ([9102538](https://github.com/kein5/astarot/commit/91025380350c9d93e1af35606a2848fc5a1c9bbe))
+  - In 0.10.0, a new wrist launcher and the panel it opens replace the old VR UI.
+You can still use captions in SteamVR as before. A settings file
 saved by an earlier version still loads: the seven OVERLAY_VR_* keys are ignored
 and the next save drops them, so going back to an earlier version starts the VR
 UI from its defaults. The IPC contract loses 26 endpoints (overlay_vr_panel*,
