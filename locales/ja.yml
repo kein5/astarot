@@ -1193,7 +1193,7 @@ config_page:
     hotkeys:
         input_placeholder: "キーを押してください…"
         unassigned_placeholder: "未割り当て"
-        focus_notice: "このページが手前にある間はホットキーが止まります。別のウィンドウやページに移ると使えます。"
+        focus_notice: "このページが手前にある間、ホットキーは一時停止します。"
         disabled_notice: "このページを開いている間は、ホットキーを止めています。閉じると、デスクトップへ登録し直します。"
         section_label_quick_chat: "入力の小窓"
         section_label_toggles: "ウィンドウと機能の切り替え"
@@ -1206,7 +1206,7 @@ config_page:
         next_language_preset:
             label: "次の言語プリセットと翻訳エンジンに切り替える"
         stop_recognition_translation_tts:
-            label: "マイク入力、聞き取り、翻訳、読み上げを止める"
+            label: "認識・翻訳・読み上げを停止"
         hold_mic_input:
             label: "キーを押している間だけマイクの音声を認識する"
         hold_unavailable: "この環境ではキーを押し続けているか確認できません。"
@@ -1224,7 +1224,7 @@ config_page:
         stop_voice:
             label: "読み上げを停止"
         toggle_voice_mute:
-            label: "「ASTAROTの音声出力をミュート」の切り替え"
+            label: "音声出力のミュート切り替え"
         toggle_voice_switch:
             label: "「{{name}}」オン/オフの切り替え"
         talk_ai_stop:
