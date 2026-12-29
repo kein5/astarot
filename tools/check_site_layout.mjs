@@ -1,0 +1,424 @@
+// Checks that the built home pages render without horizontal overflow or crushed text columns
+// across desktop, tablet and mobile widths.
+//
+//   node tools/check_site_layout.mjs site/dist
+//
+// Uses Node.js built-ins and a local Chromium/Chrome binary via the Chrome DevTools Protocol
+// (no extra npm packages). Covers both matched-OS and unsupported-OS / offline DownloadButton
+// fallback notes, which expand wrapping flex rows and previously collapsed a 1fr grid track.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "..");
+const dist = resolve(process.argv[2] ?? join(root, "site/dist"));
+const BASE = "/astarot";
+const WIDTHS = [390, 768, 1024, 1180, 1280, 1440];
+const LOCALES = ["ja", "en"];
+
+const PROFILES = [
+    {
+        name: "ipad-unsupported",
+        userAgent:
+            "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+        offline: false,
+    },
+    {
+        name: "linux-matched",
+        userAgent:
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        offline: false,
+    },
+    {
+        name: "desktop-offline",
+        userAgent:
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        offline: true,
+    },
+];
+
+const FAKE_RELEASE = JSON.stringify({
+    tag_name: "v0.11.0",
+    html_url: "https://github.com/kein5/astarot/releases/tag/v0.11.0",
+    assets: [
+        {
+            name: "ASTAROT_0.11.0_x64-setup.exe",
+            browser_download_url: "https://example.invalid/win-setup.exe",
+            size: 120_000_000,
+        },
+        {
+            name: "ASTAROT_0.11.0_amd64.AppImage",
+            browser_download_url: "https://example.invalid/linux.AppImage",
+            size: 130_000_000,
+        },
+        {
+            name: "ASTAROT_0.11.0_amd64.deb",
+            browser_download_url: "https://example.invalid/linux.deb",
+            size: 125_000_000,
+        },
+    ],
+});
+
+const MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".jpg": "image/jpeg",
+    ".json": "application/json",
+    ".woff2": "font/woff2",
+};
+
+function findBrowser() {
+    for (const envVar of ["CHROME_PATH", "CHROMIUM_PATH"]) {
+        const candidate = process.env[envVar];
+        if (candidate && existsSync(candidate)) return candidate;
+    }
+    const commands = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+    for (const cmd of commands) {
+        const res = spawnSync("which", [cmd], { encoding: "utf8" });
+        const found = res.stdout?.trim();
+        if (res.status === 0 && found && existsSync(found)) return found;
+    }
+    const macApp = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    if (existsSync(macApp)) return macApp;
+
+    const pwCache = join(homedir(), ".cache", "ms-playwright");
+    if (existsSync(pwCache)) {
+        const dirs = readdirSync(pwCache)
+            .filter((name) => /^chromium-\d+$/.test(name))
+            .sort()
+            .reverse();
+        for (const dir of dirs) {
+            for (const rel of ["chrome-linux/chrome", "chrome-linux64/chrome"]) {
+                const bin = join(pwCache, dir, rel);
+                if (existsSync(bin)) return bin;
+            }
+        }
+    }
+    return null;
+}
+
+function startStaticServer() {
+    const server = createServer((req, res) => {
+        const rawPath = (req.url ?? "/").split("?")[0];
+        let rel;
+        try {
+            rel = decodeURIComponent(rawPath);
+        } catch {
+            res.writeHead(400);
+            res.end();
+            return;
+        }
+        if (rel === BASE || rel.startsWith(`${BASE}/`)) {
+            rel = rel.slice(BASE.length) || "/";
+        }
+        let filePath = join(dist, rel);
+        if (existsSync(filePath) && statSync(filePath).isDirectory()) {
+            filePath = join(filePath, "index.html");
+        }
+        if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+            res.writeHead(404);
+            res.end("Not found");
+            return;
+        }
+        res.writeHead(200, { "Content-Type": MIME[extname(filePath)] ?? "application/octet-stream" });
+        res.end(readFileSync(filePath));
+    });
+    return new Promise((resolveServer, reject) => {
+        server.on("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+            const addr = server.address();
+            resolveServer({ server, port: addr.port });
+        });
+    });
+}
+
+async function launchBrowser(browserPath) {
+    const userDataDir = mkdtempSync(join(tmpdir(), "astarot-site-layout-"));
+    const child = spawn(
+        browserPath,
+        [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--disable-background-networking",
+            "--remote-debugging-port=0",
+            `--user-data-dir=${userDataDir}`,
+            "about:blank",
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    const wsUrl = await new Promise((resolveUrl, reject) => {
+        let stderr = "";
+        const timeout = setTimeout(() => {
+            reject(new Error(`Browser did not expose DevTools endpoint in time:\n${stderr}`));
+        }, 15_000);
+
+        const onData = (chunk) => {
+            stderr += chunk.toString("utf8");
+            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+            if (match) {
+                clearTimeout(timeout);
+                resolveUrl(match[1]);
+            }
+        };
+        child.stderr.on("data", onData);
+        child.on("exit", (code) => {
+            clearTimeout(timeout);
+            reject(new Error(`Browser exited early (code ${code}):\n${stderr}`));
+        });
+    });
+
+    const cleanup = () => {
+        if (!child.killed) child.kill("SIGTERM");
+        rmSync(userDataDir, { recursive: true, force: true });
+    };
+    return { wsUrl, cleanup };
+}
+
+class CdpClient {
+    #ws;
+    #nextId = 1;
+    #pending = new Map();
+    #listeners = new Map();
+
+    constructor(ws) {
+        this.#ws = ws;
+        ws.addEventListener("message", (event) => {
+            const msg = JSON.parse(
+                typeof event.data === "string" ? event.data : Buffer.from(event.data).toString("utf8"),
+            );
+            if (msg.id) {
+                const entry = this.#pending.get(msg.id);
+                if (!entry) return;
+                this.#pending.delete(msg.id);
+                if (msg.error) entry.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+                else entry.resolve(msg.result);
+            } else if (msg.method) {
+                const handlers = this.#listeners.get(msg.method);
+                if (handlers) {
+                    for (const fn of handlers) fn(msg.params, msg.sessionId);
+                }
+            }
+        });
+    }
+
+    static async connect(wsUrl) {
+        const ws = new WebSocket(wsUrl);
+        await new Promise((resolveOpen, reject) => {
+            ws.addEventListener("open", resolveOpen, { once: true });
+            ws.addEventListener("error", () => reject(new Error(`Failed to open WebSocket: ${wsUrl}`)), { once: true });
+        });
+        return new CdpClient(ws);
+    }
+
+    send(method, params = {}, sessionId = undefined) {
+        const id = this.#nextId++;
+        const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
+        return new Promise((resolveCmd, reject) => {
+            this.#pending.set(id, { resolve: resolveCmd, reject });
+            this.#ws.send(JSON.stringify(payload));
+        });
+    }
+
+    on(method, fn) {
+        if (!this.#listeners.has(method)) this.#listeners.set(method, new Set());
+        this.#listeners.get(method).add(fn);
+        return () => this.#listeners.get(method)?.delete(fn);
+    }
+
+    close() {
+        this.#ws.close();
+    }
+}
+
+const AUDIT_EXPRESSION = `(() => {
+  const issues = [];
+  const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+  if (docOverflow > 1) {
+    issues.push("page horizontal overflow " + docOverflow + "px");
+  }
+
+  const isHidden = (el) => {
+    let cur = el;
+    while (cur && cur !== document.body) {
+      if (cur.hidden) return true;
+      const st = getComputedStyle(cur);
+      if (st.display === "none" || st.visibility === "hidden") return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
+  const selectors = [
+    "main h1",
+    "main h2",
+    "main h3",
+    "main p",
+    "main article",
+    "[class*='heroBadge-']",
+    "[class*='flowNote-']",
+    "[class*='closingBand-'] > *",
+    "[class*='closingMain-'] > *"
+  ].join(", ");
+
+  for (const el of document.querySelectorAll(selectors)) {
+    if (isHidden(el)) continue;
+    const text = (el.textContent || "").trim();
+    if (!text) continue;
+    const rect = el.getBoundingClientRect();
+    const tag = el.tagName.toLowerCase();
+    const label = tag + (el.className ? "." + String(el.className).split(" ")[0] : "");
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+
+    if (rect.width < 120 && text.length >= 6) {
+      issues.push("crushed " + label + " (" + w + "x" + h + "): " + JSON.stringify(text.slice(0, 24)));
+      continue;
+    }
+    if ((tag === "h1" || tag === "h2" || tag === "h3" || tag === "p") && text.length >= 12) {
+      if (rect.width < 180) {
+        issues.push("narrow " + label + " (" + w + "x" + h + "): " + JSON.stringify(text.slice(0, 24)));
+      }
+      if (rect.width > 0 && rect.height / rect.width > 2.5 && text.length >= 15) {
+        issues.push("tall-narrow " + label + " (" + w + "x" + h + "): " + JSON.stringify(text.slice(0, 24)));
+      }
+    }
+  }
+
+  const closing = document.querySelector("[class*='closingBand-']");
+  if (!closing) {
+    issues.push("missing closingBand element");
+  } else {
+    const cr = closing.getBoundingClientRect();
+    if (cr.height > 680) {
+      issues.push("closingBand too tall (" + Math.round(cr.width) + "x" + Math.round(cr.height) + ")");
+    }
+  }
+
+  return issues;
+})()`;
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function main() {
+    const browserPath = findBrowser();
+    if (!browserPath) {
+        console.error("No Chromium or Chrome binary found. Set CHROME_PATH to run layout checks.");
+        process.exit(1);
+    }
+
+    const { server, port } = await startStaticServer();
+    const baseUrl = `http://127.0.0.1:${port}${BASE}`;
+    const { wsUrl, cleanup } = await launchBrowser(browserPath);
+    const cdp = await CdpClient.connect(wsUrl);
+    const failures = [];
+    let checks = 0;
+
+    try {
+        for (const profile of PROFILES) {
+            const { browserContextId } = await cdp.send("Target.createBrowserContext");
+            const { targetId } = await cdp.send("Target.createTarget", {
+                url: "about:blank",
+                browserContextId,
+            });
+            const { sessionId } = await cdp.send("Target.attachToTarget", {
+                targetId,
+                flatten: true,
+            });
+
+            await cdp.send("Page.enable", {}, sessionId);
+            await cdp.send("Network.enable", {}, sessionId);
+            await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] }, sessionId);
+            await cdp.send("Emulation.setUserAgentOverride", { userAgent: profile.userAgent }, sessionId);
+
+            const offFetch = cdp.on("Fetch.requestPaused", async (params, sid) => {
+                if (sid !== sessionId) return;
+                try {
+                    if (profile.offline) {
+                        await cdp.send(
+                            "Fetch.failRequest",
+                            { requestId: params.requestId, errorReason: "Failed" },
+                            sessionId,
+                        );
+                    } else {
+                        await cdp.send(
+                            "Fetch.fulfillRequest",
+                            {
+                                requestId: params.requestId,
+                                responseCode: 200,
+                                responseHeaders: [{ name: "content-type", value: "application/json" }],
+                                body: Buffer.from(FAKE_RELEASE).toString("base64"),
+                            },
+                            sessionId,
+                        );
+                    }
+                } catch {
+                    // Target may close while a late request is in flight.
+                }
+            });
+
+            for (const locale of LOCALES) {
+                const loaded = new Promise((resolveLoad) => {
+                    const off = cdp.on("Page.loadEventFired", (_, sid) => {
+                        if (sid === sessionId) {
+                            off();
+                            resolveLoad();
+                        }
+                    });
+                });
+                await cdp.send(
+                    "Emulation.setDeviceMetricsOverride",
+                    { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },
+                    sessionId,
+                );
+                await cdp.send("Page.navigate", { url: `${baseUrl}/${locale}/` }, sessionId);
+                await loaded;
+                await wait(250);
+
+                for (const width of WIDTHS) {
+                    await cdp.send(
+                        "Emulation.setDeviceMetricsOverride",
+                        { width, height: 900, deviceScaleFactor: 1, mobile: width < 640 },
+                        sessionId,
+                    );
+                    await wait(60);
+                    const { result, exceptionDetails } = await cdp.send(
+                        "Runtime.evaluate",
+                        { expression: AUDIT_EXPRESSION, returnByValue: true },
+                        sessionId,
+                    );
+                    checks++;
+                    if (exceptionDetails) {
+                        failures.push(`[${profile.name}][${locale}][${width}px] eval error: ${exceptionDetails.text}`);
+                    } else if (Array.isArray(result.value) && result.value.length > 0) {
+                        for (const issue of result.value) {
+                            failures.push(`[${profile.name}][${locale}][${width}px] ${issue}`);
+                        }
+                    }
+                }
+            }
+
+            offFetch();
+            await cdp.send("Target.disposeBrowserContext", { browserContextId });
+        }
+    } finally {
+        cdp.close();
+        cleanup();
+        server.close();
+    }
+
+    for (const failure of failures) console.error(failure);
+    if (failures.length) process.exit(1);
+    console.log(`layout ok (${checks} viewport checks across ${WIDTHS.join(", ")}px)`);
+}
+
+await main();

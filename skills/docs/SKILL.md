@@ -64,6 +64,7 @@ Tools write `docs/spec/reference/`, the index table of `docs/adr/README.md`, `CH
   node tools/check_site_anchors.mjs site/dist
   node tools/check_site_downloads.mjs
   node tools/check_site_manual.mjs site/dist
+  node tools/check_site_layout.mjs site/dist
   ```
 
 ## 6. Checks and pull requests

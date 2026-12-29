@@ -212,11 +212,11 @@ export function HomeHero() {
             <div className={styles.heroBadges}>
               {hero.badges.map((badge) => (
                 <div key={badge.title} className={styles.heroBadge}>
-                  <BadgeIcon icon={badge.icon} />
-                  <div className={styles.heroBadgeLabel}>
-                    {badge.title}
-                    <span className={styles.heroBadgeSub}>{badge.sub}</span>
+                  <div className={styles.heroBadgeHead}>
+                    <BadgeIcon icon={badge.icon} />
+                    <span className={styles.heroBadgeTitle}>{badge.title}</span>
                   </div>
+                  <span className={styles.heroBadgeSub}>{badge.sub}</span>
                 </div>
               ))}
             </div>
@@ -470,17 +470,19 @@ export function HomeSections() {
           </div>
 
           <div className={styles.closingBand}>
-            <div>
-              <h2>{onboarding.closingTitle}</h2>
-              <p>{onboarding.closingText}</p>
-            </div>
-            <div className={styles.closingActions}>
-              <DownloadButton install={`/${lang}/guide/install`} />
-              <div className={styles.action}>
-                <a className={styles.ghostButton} href={withBase(onboarding.closingSecondaryLink)}>
-                  <span>{onboarding.closingSecondaryText}</span>
-                  <span className={styles.arrow} aria-hidden="true">→</span>
-                </a>
+            <div className={styles.closingMain}>
+              <div className={styles.closingCopy}>
+                <h2>{onboarding.closingTitle}</h2>
+                <p>{onboarding.closingText}</p>
+              </div>
+              <div className={styles.closingActions}>
+                <DownloadButton install={`/${lang}/guide/install`} />
+                <div className={styles.action}>
+                  <a className={styles.ghostButton} href={withBase(onboarding.closingSecondaryLink)}>
+                    <span>{onboarding.closingSecondaryText}</span>
+                    <span className={styles.arrow} aria-hidden="true">→</span>
+                  </a>
+                </div>
               </div>
             </div>
             <div className={styles.closingMascot}>

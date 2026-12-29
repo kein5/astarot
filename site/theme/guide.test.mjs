@@ -175,3 +175,13 @@ test('the manual checker accepts mixed-case tags and rejects a changed redirect 
   assert.match(changed.stderr, /manual\/install: missing or changed redirect script/)
   assert.doesNotMatch(changed.stderr, /unexpected execution/)
 })
+
+test('home grid layouts do not pair auto tracks with minmax(0, 1fr)', async () => {
+  const css = await readFile(new URL('./components/Home.module.css', import.meta.url), 'utf8')
+  for (const [, tracks] of css.matchAll(/grid-template-columns\s*:\s*([^;]+);/g)) {
+    assert.ok(
+      !(tracks.includes('minmax(0, 1fr)') && /\bauto\b/.test(tracks)),
+      `grid-template-columns "${tracks}" lets an auto track crush minmax(0, 1fr) when a wrapping flex child expands`,
+    )
+  }
+})
