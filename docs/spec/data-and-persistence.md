@@ -286,12 +286,12 @@ Within each connection and row type, `start_order` counts utterances from 1 in t
 
 #### Speaker names and grouping by speaker
 
-The user can give labels names for each session (#447). No screen of the current app sends the names. In 0.8.x, the speaker display in the log is a button, and pressing it opens a name field below the row. On save, the UI sends `{"namespace": session, "names": {"A": "name", ...}}` to `/set/data/speaker_names`. `names` is the full set of names for that session; labels not sent and empty names go back to having no name. The core accepts the request only when `namespace` is up to 128 characters of letters, digits, `-` and `_`, labels are 1 to 3 upper-case letters, names are up to 32 characters without control characters (runs of whitespace become one space) and there are at most 8 labels, and then returns `{"namespace": ..., "names": {...}}`. Anything else is a 400 `speaker_names_invalid`.
+The user can give labels names for each session (#447). Open the entry in the log and select a speaker to edit the name. On save, the UI sends `{"namespace": session, "names": {"A": "name", ...}}` to `/set/data/speaker_names`. `names` is the full set of names for that session; labels not sent and empty names go back to having no name. The core accepts the request only when `namespace` is up to 128 characters of letters, digits, `-` and `_`, labels are 1 to 3 upper-case letters, names are up to 32 characters without control characters (runs of whitespace become one space) and there are at most 8 labels, and then returns `{"namespace": ..., "names": {...}}`. Anything else is a 400 `speaker_names_invalid`.
 
-- Names are not saved. The UI keeps the returned names for the last 8 sessions, and the core keeps them for the last 4 sessions for the SteamVR captions. Labels are assigned again when the session changes, so names from an earlier session are not applied to a new session.
+- Names are not saved. The UI keeps the returned names for sessions still in the log, and the core keeps them for the last 4 sessions for the SteamVR captions. Labels are assigned again when the session changes, so names from an earlier session are not applied to a new session.
 - Names are not written to `process.log` (`speaker_names` is in `SENSITIVE_ENDPOINT_MARKERS`).
-- A voice with a name shows that name instead of the label in the log, the desktop captions (`speaker_names`) and the SteamVR captions (single line and multiple lines). A voice without a name shows as "Speaker B" when another voice has a name, and as "Speaker A, B" as before when no voice has a name. The color of the desktop captions is decided by the label and does not change when a name is given.
-- The large SteamVR log shows the speakers after the received header (the time and "Receive") in the form "Mika·B". Beyond 48 characters it is cut with "…". When a name is given, the captions of that session are redrawn if they are on display.
+- A voice with a name shows that name instead of the label in the log, the desktop captions and the SteamVR captions (single line and multiple lines). Only finalized Listening captions and their translations identify speakers. Each unnamed voice has a localized label such as "Speaker A" or "Speaker B". Desktop captions cycle through eight colors by label. Renaming a voice preserves its color.
+- The large SteamVR log shows the speakers after the received header (the time and "Receive") in the form "Mika·Speaker B". Beyond 48 characters it is cut with "…". When a name is given, the captions of that session are redrawn if they are on display.
 - The single-line SteamVR caption shows the speakers in the same form on the line above the text. Giving a name does not redraw the caption on display; names appear from the next caption.
 - In the log, when rows of the same speaker in the same session follow each other, rows from the second on show only the time and leave out the state and speaker display. Screen readers still read the speaker. Rows in progress and failed rows are not shortened.
 
@@ -995,12 +995,12 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 
 #### 話者の名前と話者ごとのまとまり
 
-利用者はラベルにセッションごとの名前を付けられる（#447）。いまのアプリに名前を送る画面はない。0.8.xでは、ログの話者の表示はボタンで、押すと行の下に名前の欄が開く。保存すると、UIは`/set/data/speaker_names`に`{"namespace": セッション, "names": {"A": "名前", ...}}`を送る。`names`はそのセッションの名前の全部で、送らなかったラベルと空の名前は名前なしに戻る。中核は、`namespace`が英数字と`-`、`_`の128字まで、ラベルが大文字1〜3字、名前が制御文字なしの32字まで（連続する空白は1つにまとめる）、ラベルが8個までのときだけ受け付け、`{"namespace": ..., "names": {...}}`を返す。それ以外は400の`speaker_names_invalid`である。
+利用者はラベルにセッションごとの名前を付けられる（#447）。ログで発言の詳細を開き、話者を選ぶと名前を編集できる。保存すると、UIは`/set/data/speaker_names`に`{"namespace": セッション, "names": {"A": "名前", ...}}`を送る。`names`はそのセッションの名前の全部で、送らなかったラベルと空の名前は名前なしに戻る。中核は、`namespace`が英数字と`-`、`_`の128字まで、ラベルが大文字1〜3字、名前が制御文字なしの32字まで（連続する空白は1つにまとめる）、ラベルが8個までのときだけ受け付け、`{"namespace": ..., "names": {...}}`を返す。それ以外は400の`speaker_names_invalid`である。
 
-- 名前は保存しない。UIは返った名前を直近8セッション分、中核はSteamVRの字幕用に直近4セッション分を持つ。セッションが変わるとラベルは振り直されるので、前のセッションの名前は新しいセッションに当てない。
+- 名前は保存しない。UIはログに残っているセッションの名前を保持する。中核はSteamVRの字幕用に直近4セッション分を持つ。セッションが変わるとラベルは振り直されるので、前のセッションの名前は新しいセッションに当てない。
 - `process.log`には名前を書かない（`speaker_names`は`SENSITIVE_ENDPOINT_MARKERS`に入っている）。
-- 名前のある声は、ログ、デスクトップの字幕（`speaker_names`）、SteamVRの字幕（一行と複数行）で、ラベルの代わりに名前で出す。名前のない声は、ほかの声に名前があれば「話者B」、どの声にも名前がなければ今までどおり「話者A・B」と出す。デスクトップの字幕の色はラベルで決め、名前を付けても変わらない。
-- SteamVRの大きいログは受信の見出し（時刻と「Receive」）の後ろに話者を「ミカ·B」の形で出す。48字を超えると「…」で切る。名前を付けると、そのセッションの字幕を表示中なら描き直す。
+- 名前のある声は、ログ、デスクトップの字幕、SteamVRの字幕（一行と複数行）で、ラベルの代わりに名前で出す。字幕に話者が出るのは、聞き取りで確定した文とその翻訳だけである。名前のない声には「話者A」「話者B」のように表示言語に合わせた仮の名前を付ける。デスクトップではラベル順に8色を繰り返して使う。名前を付けても色は変わらない。
+- SteamVRの大きいログは受信の見出し（時刻と「Receive」）の後ろに話者を「ミカ·話者B」の形で出す。48字を超えると「…」で切る。名前を付けると、そのセッションの字幕を表示中なら描き直す。
 - SteamVRの一行の字幕は、文の上の行に話者を同じ形で出す。名前を付けても表示中の字幕は描き直さず、次の字幕から名前で出す。
 - ログでは、同じセッションで同じ話者の行が続くとき、2行目からは時刻だけを出し、状態と話者の表示を省く。スクリーンリーダーには話者を読ませる。処理中や失敗の行は省かない。
 
