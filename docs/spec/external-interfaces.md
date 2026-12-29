@@ -58,7 +58,9 @@ Resident plugins start when a workflow is applied with an `init` frame and must 
 
 ## TRIMASEL
 
-Add TRIMASEL input (`core.trimasel_input`) under Inputs in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
+The VR Keyboard node is dedicated to TRIMASEL, an app for Japanese input. It receives text when you confirm it in TRIMASEL. The protocol accepts UTF-8 text in any language.
+
+Add VR Keyboard (`core.trimasel_input`) under Input in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
 
 While an applied workflow contains an enabled `core.trimasel_input` node, the core binds an OS-native local IPC receiver for confirmed text submitted by TRIMASEL (Linux: `$XDG_RUNTIME_DIR/astarot/trimasel-input.sock`, Windows: `\\.\pipe\astarot-trimasel-input-<SID>` with `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce`). Received lines are word-filtered and routed strictly along enabled graph paths from the node; `Stop all`, workflow switching, or shutdown closes the receiver immediately. See [ADR-044](../adr/adr-044-trimasel-input.md) for Protocol 2 framing, limits, and security checks.
 
@@ -672,7 +674,9 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 ## TRIMASEL
 
-ワークフローの入力にTRIMASEL入力（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
+「VRキーボード」は日本語入力支援アプリのTRIMASELで確定したテキストを受け取る専用ノードです。通信にはUTF-8を使い、テキストの言語は限定しません。
+
+ワークフローの「入力」に「VRキーボード」（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
 
 新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。
 
