@@ -13,8 +13,8 @@ import sys
 import numpy as np
 import pytest
 
-import screen_frame as ocr_capture_portal
-from screen_frame import SharedWindowCapture, parseHeader
+from . import screen_frame as ocr_capture_portal
+from .screen_frame import SharedWindowCapture, parseHeader
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "native/screen-capture/main.c"

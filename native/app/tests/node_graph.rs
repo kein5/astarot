@@ -1665,7 +1665,6 @@ fn overlay_geometry_open_close_minimal_pan_compact_680_and_emergency_stop() {
 #[test]
 fn measure_inspector_japanese_label_widths_at_398px_and_compact() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    let mut target = offscreen_with_jp_fonts(398.0, 400.0, 1.0);
     let theme = SegalTheme::lilac();
     let body_size = theme.typography.body;
     let labels = [
@@ -1698,18 +1697,20 @@ fn measure_inspector_japanese_label_widths_at_398px_and_compact() {
             }
         }
     }
-    let mut ctx = Context::new(theme.to_cpui_theme());
-    let mut app = MeasureApp { body_size, labels: labels.into(), results: Vec::new() };
-    let _ = ctx.frame(&mut target, &mut app);
-    // Panel inner width at 398px: 398 - 2*12 (drawer pad) - 2*12 (card pad) = 350px.
-    // Strict 172px control col + 12px gap => 166px label col.
-    // Toggle-only row (switch ~44px + 12px gap) => 294px label col.
-    eprintln!("INSPECTOR_MEASURE body_size={body_size}px panel=398px inner=350px strict_172_label_budget=166px toggle_label_budget=294px");
-    for (name, px) in &app.results {
-        let fits_172 = *px <= 166.0;
-        let fits_toggle = *px <= 294.0;
-        eprintln!("  label={name} width={px:.1}px fits_strict_172={fits_172} fits_toggle_row={fits_toggle}");
-        assert!(fits_toggle, "label {name} ({px}px) must fit toggle row without wrapping");
+    for (compact, width, control) in [(false, 398.0, 172.0), (true, 360.0, 152.0)] {
+        let layout = astarot_ui::node_graph::inspector::InspectorRowLayout::new(&theme, compact);
+        assert_eq!(layout.control_col_width, control);
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut target = offscreen_with_jp_fonts(width, 400.0, 1.0);
+        let mut app = MeasureApp { body_size, labels: labels.to_vec(), results: Vec::new() };
+        let _ = ctx.frame(&mut target, &mut app);
+        let measured: Vec<_> = app.results.iter().map(|(key, _)| *key).collect();
+        assert_eq!(measured, labels.each_ref().map(|(key, _)| *key));
+        // Drawer and card padding on both sides, a 44px switch and a 12px gap.
+        let budget = width - 4.0 * 12.0 - 44.0 - 12.0;
+        for (name, px) in &app.results {
+            assert!(*px > 0.0 && *px <= budget, "{name} ({px}px) outside toggle budget {budget}px at {width}px");
+        }
     }
 }
 

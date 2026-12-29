@@ -24,13 +24,13 @@ def log(*lines):
     return "﻿" + "\n".join(STAMP + line for line in lines) + "\n"
 
 
-def tests_in(*lines, root=None):
+def _tests_in(*lines, root=None):
     return flaky_tests.failed_tests(log(*lines), root)
 
 
 class LogTests(unittest.TestCase):
     def test_cargo_test_names_the_crate_from_its_step_and_the_target_it_ran(self):
-        found = tests_in(
+        found = _tests_in(
             "##[group]Run cargo test --locked --manifest-path native/adapters/Cargo.toml",
             "\x1b[36;1mcargo test --locked --manifest-path native/adapters/Cargo.toml\x1b[0m",
             "##[endgroup]",
@@ -46,7 +46,7 @@ class LogTests(unittest.TestCase):
                                  ("native/adapters/tests/obs.rs::the_page_accepts_the_token_and_protects_the_response", "")])
 
     def test_a_step_that_tests_two_crates_names_the_target_only(self):
-        found = tests_in(
+        found = _tests_in(
             "##[group]Run cargo test --manifest-path native/a/Cargo.toml && cargo test --manifest-path native/b/Cargo.toml",
             "     Running tests/x.rs (target/debug/deps/x-1)",
             "test y ... FAILED",
@@ -54,7 +54,7 @@ class LogTests(unittest.TestCase):
         self.assertEqual(found, [("tests/x.rs::y", "")])
 
     def test_cargo_nextest_names_the_binary_and_does_not_count_the_tests_own_output(self):
-        found = tests_in(
+        found = _tests_in(
             "##[group]Run cargo nextest run --locked --manifest-path native/core/Cargo.toml --profile ci",
             "    Starting 719 tests across 55 binaries (6 tests skipped)",
             "        FAIL [  10.115s] (445/719) astarot-core::realtime_asr the_captions_listen_unless_overridden",
@@ -73,7 +73,7 @@ class LogTests(unittest.TestCase):
         ])
 
     def test_vitest_names_the_file_and_the_titles(self):
-        found = tests_in(
+        found = _tests_in(
             "   × Mic input's model is the setup's 13ms",
             "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯",
             " FAIL  src-ui/logics/voice/recommendedModels.test.ts > Mic input's model is the setup's",
@@ -86,7 +86,7 @@ class LogTests(unittest.TestCase):
         ])
 
     def test_playwright_gives_one_test_failed_in_two_browsers_once(self):
-        found = tests_in(
+        found = _tests_in(
             r"  ✘  17 [chromium] › tests\integration\ocrSetup.spec.ts:8:1 › chat reading offers its models (16.5s)",
             "  ok   5 [chromium] › tests/integration/autoSave.spec.ts:164:1 › the settings save by themselves (2.1s)",
             "  2 failed",
@@ -103,7 +103,7 @@ class LogTests(unittest.TestCase):
             root = Path(folder)
             (root / "tests/platform").mkdir(parents=True)
             (root / "tests/platform/test_teardown.py").write_text("def test_teardown_stops(tmp_path):\n    pass\n", encoding="utf-8")
-            found = tests_in(
+            found = _tests_in(
                 "FAILED tests/voice/test_contracts.py::test_the_variable[a-b] - AssertionError: assert 1 == 2",
                 r"FAILED tests\voice\test_contracts.py::TestX::test_y",
                 "FAILED tests/voice::test_teardown_stops[False-False] - ValueError: invalid literal",
@@ -122,7 +122,7 @@ class LogTests(unittest.TestCase):
         ])
 
     def test_unittest_names_the_file_in_tests_devtools(self):
-        found = tests_in(
+        found = _tests_in(
             "FAIL: test_check (test_spec_diagrams.SpecDiagramsTests.test_check)",
             "ERROR: test_old (test_old_style.OldTests)",
             "FAIL: test_sub (tests.voice.test_x.XTests.test_sub) [astarot-voice]",
@@ -134,7 +134,7 @@ class LogTests(unittest.TestCase):
         ])
 
     def test_a_log_without_failed_tests_names_none(self):
-        self.assertEqual(tests_in("test result: ok. 131 passed; 0 failed", "##[error]Process completed with exit code 1."), [])
+        self.assertEqual(_tests_in("test result: ok. 131 passed; 0 failed", "##[error]Process completed with exit code 1."), [])
 
     def test_the_owner_is_the_side_the_file_is_on(self):
         self.assertEqual(flaky_tests.owner_of("native/core/tests/voice.rs::x"), "rust")
