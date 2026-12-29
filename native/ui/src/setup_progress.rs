@@ -283,6 +283,8 @@ impl Default for SetupInputs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupProgress {
     pub original_captions: bool,
+    /// No readiness result yet. A loaded model download can also have Waiting status.
+    pub awaiting_readiness: bool,
     pub readiness_status: StepStatus,
     pub steps: [SetupStep; 4],
     pub features: Vec<FeatureProgress>,
@@ -468,6 +470,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
 
     SetupProgress {
         original_captions: false,
+        awaiting_readiness: matches!(inputs.readiness, ReadinessSource::Waiting),
         readiness_status,
         steps,
         features,
