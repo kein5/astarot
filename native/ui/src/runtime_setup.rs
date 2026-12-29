@@ -426,29 +426,51 @@ impl RuntimeSetup {
             let name = tr!(text::TITLE, name = &runtime.name).to_string();
             let (_, row_resp) = ui.key(("runtime-row", &runtime.id), |ui| {
                 ui.container(style).children_with_response(|ui| {
-                    ui.text(&name).font_weight(FontWeight::SEMIBOLD);
+                    let p = theme.palette;
+                    let small = theme.typography.description;
+                    let space = job.is_some_and(|j| j.phase == "failed" && j.error_code.as_deref() == Some("vc_runtime_space"));
+                    let gpu = job.is_some_and(|j| j.warning_code.as_deref() == Some("voicevox_gpu_unusable"));
                     ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        use cpui::IconName;
+                        ui.text(if runtime.notice == "onnx_directml" { &runtime.name } else { &name }).font_weight(FontWeight::SEMIBOLD);
+                        let badge = |ui: &mut Ui<'_>, icon, ink: cpui::Color, words: String| {
+                            ui.row().items_center().gap(4).px(6).py(2).rounded(small)
+                                .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.5)).children(|ui| {
+                                    ui.icon(icon).size(small).text_color(ink);
+                                    ui.text(words).text_size(small).text_color(ink);
+                                });
+                        };
+                        match job {
+                            Some(_) if space => badge(ui, IconName::Error, p.state_failed, text::STATUS_SPACE.to_string()),
+                            Some(j) if j.phase == "ready" => badge(ui, IconName::Success, p.success, text::STATUS_READY.to_string()),
+                            Some(j) if !j.is_active() => {
+                                let color = if j.phase == "failed" { p.state_failed } else { p.state_warning };
+                                badge(ui, IconName::Warning, color, j.words(&runtime.notice));
+                            }
+                            None if self.installed.contains(&runtime.id) => badge(ui, IconName::Success, p.success, text::INSTALLED.to_string()),
+                            _ => {}
+                        }
+                        if gpu { badge(ui, IconName::Warning, p.state_warning, text::STATUS_GPU.to_string()); }
                         if !runtime.license.is_empty() {
-                            ui.text(&runtime.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            ui.text(&runtime.license).text_size(small).text_color(p.secondary_text);
                         }
-                        let size = runtime.size_words();
-                        if !size.is_empty() {
-                            ui.text(size).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                        }
+                        ui.text(runtime.size_words()).text_size(small).text_color(p.secondary_text);
                     });
                     if let Some(job) = job {
-                        status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
-                        if job.is_active() && job.phase != "cancelling" {
-                            progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
+                        if job.is_active() {
+                            status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
+                            if job.phase != "cancelling" {
+                                progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
+                            }
                         }
-                        if let Some(code) = &job.error_code {
-                            status_readout(ui, theme, ReadoutTone::Failed, &error_words(code, &runtime.notice));
+                        if let Some(code) = &job.error_code && !space {
+                            ui.text(error_words(code, &runtime.notice)).w_fill().text_color(p.state_failed);
                         }
-                        if let Some(warning) = job.warning_code.as_deref().and_then(|code| Key::find(&format!("vc_runtime.warnings.{code}"))) {
-                            status_readout(ui, theme, ReadoutTone::Warning, &warning.to_string());
+                        if gpu {
+                            ui.text(text::GPU_ACTION.to_string()).w_fill().text_size(small);
+                        } else if let Some(warning) = job.warning_code.as_deref().and_then(|code| Key::find(&format!("vc_runtime.warnings.{code}"))) {
+                            ui.text(warning.to_string()).w_fill().text_color(p.state_warning);
                         }
-                    } else if self.installed.contains(&runtime.id) {
-                        status_readout(ui, theme, ReadoutTone::Active, &tr!(text::INSTALLED).to_string());
                     }
                     if job.is_some_and(Job::is_active) {
                         let cancelling = job.is_some_and(|job| job.phase == "cancelling");
@@ -468,8 +490,13 @@ impl RuntimeSetup {
                     } else if !self.installed.contains(&runtime.id) || job.is_some_and(Job::can_resume) {
                         // Opens the review only: nothing is fetched before its Start.
                         let words = if job.is_some_and(Job::can_resume) { text::RESUME } else { text::REVIEW };
-                        let open = ui.key("runtime-review", |ui| {
-                            ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response()
+                        let wide = ui.available_width() >= 420. * theme.ui_scaling_percent as f32 / 100.;
+                        let actions = if wide { ui.row().items_center().justify_end() } else { ui.column().items_end() };
+                        let open = actions.w_fill().gap(theme.spacing.small).children(|ui| {
+                            if space { ui.text(text::SPACE_ACTION.to_string()).w_fill().text_size(small); }
+                            ui.key("runtime-review", |ui| {
+                                ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response()
+                            })
                         });
                         if !busy {
                             stops(&open);
@@ -496,30 +523,92 @@ impl RuntimeSetup {
         };
         let busy = self.is_busy();
         let (mut back, mut start) = (false, false);
-        let title = tr!(text::WARNING_TITLE).to_string();
+        let directml = runtime.notice == "onnx_directml";
+        let title = if directml { tr!(text::REVIEW_HEADING, name = &runtime.name).to_string() } else { text::WARNING_TITLE.to_string() };
         let small = theme.typography.description;
+        let p = theme.palette;
+        let gap = theme.spacing.small;
         dialog(ui, theme, REVIEW_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(tr!(text::TITLE, name = &runtime.name)).font_weight(FontWeight::SEMIBOLD);
-                if let Some(notice) = words_for("notice", &runtime.notice).filter(|_| !runtime.notice.is_empty()) {
-                    ui.text(notice.to_string()).text_size(small);
+            ui.column().w_fill().gap(gap).children(|ui| {
+                if directml {
+                    ui.text(text::REVIEW_SOURCE.to_string()).w_fill().text_size(small);
+                } else {
+                    ui.text(tr!(text::TITLE, name = &runtime.name)).font_weight(FontWeight::SEMIBOLD);
+                    if let Some(notice) = words_for("notice", &runtime.notice).filter(|_| !runtime.notice.is_empty()) {
+                        ui.text(notice.to_string()).w_fill().text_size(small);
+                    }
                 }
-                ui.text(runtime.size_words()).text_size(small);
-                if let Some(connection) = words_for("connection_notice", &runtime.notice).filter(|_| !runtime.notice.is_empty()) {
-                    ui.text(connection.to_string()).text_size(small);
-                }
-                if let Some(no_start) = words_for("no_start", &runtime.notice) {
-                    ui.text(no_start.to_string()).text_size(small);
-                }
-                ui.text(tr!(model_text::LICENSE_LINKS)).text_size(small);
-                links(ui, theme, urls, &runtime.licenses, &mut review.link_error);
+                let wide = ui.available_width() >= 400. * theme.ui_scaling_percent as f32 / 100.;
+                let strip = if wide { ui.row().items_stretch() } else { ui.column() };
+                strip.w_fill().gap(gap).children(|ui| {
+                    use cpui::IconName;
+                    let metric = |ui: &mut Ui<'_>, icon, label: Key, value: String| {
+                        ui.column().w_fill().p(gap).bg(p.surface).rounded(theme.radii.control).children(|ui| {
+                            ui.row().w_fill().gap(4).items_center().children(|ui| {
+                                ui.icon(icon).size(small).text_color(p.secondary_text);
+                                ui.text(label.to_string()).w_fill().text_size(small).text_color(p.secondary_text);
+                            });
+                            ui.text(value).w_fill().font_weight(FontWeight::SEMIBOLD);
+                        });
+                    };
+                    metric(ui, IconName::ArrowDown, text::REVIEW_TRANSFER, tr!(text::REVIEW_ABOUT, size = file_size(runtime.download_bytes)).to_string());
+                    metric(ui, IconName::Save, text::REVIEW_SPACE, tr!(text::REVIEW_ABOUT, size = file_size(runtime.disk_bytes)).to_string());
+                    if directml { metric(ui, IconName::Cpu, text::REVIEW_PLATFORM, text::REVIEW_WINDOWS.to_string()); }
+                });
+                ui.column().w_fill().gap(4).p(gap).bg(p.surface).rounded(theme.radii.control).children(|ui| {
+                    if directml {
+                        ui.flow().w_fill().items_center().gap(4).children(|ui| {
+                            ui.text(text::REVIEW_PARTS.to_string()).text_color(p.secondary_text).text_size(small);
+                            for (part, license, ink) in [(text::REVIEW_ORT, "MIT", p.success), (text::REVIEW_DML, "Microsoft", p.secondary_text)] {
+                                ui.text(part.to_string()).text_size(small);
+                                ui.row().px(4).rounded(small).border(1., ink.alpha(0.5)).children(|ui| {
+                                    ui.text(license).text_size(small).text_color(ink);
+                                });
+                            }
+                        });
+                        separator(ui, theme);
+                    }
+                    ui.flow().w_fill().gap(gap).children(|ui| {
+                        ui.text(model_text::DESTINATION.to_string()).text_size(small).text_color(p.secondary_text);
+                        ui.text(&runtime.destination).mono().text_size(small).selectable();
+                    });
+                    separator(ui, theme);
+                    ui.flow().w_fill().items_center().gap(4).children(|ui| {
+                        ui.text(model_text::LICENSE_LINKS.to_string()).text_size(small).text_color(p.secondary_text);
+                        links(ui, theme, urls, &runtime.licenses, &mut review.link_error);
+                    });
+                });
                 if let Some(url) = &review.link_error {
                     status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_text::LINK_ERROR).to_string());
                     ui.text(url).mono().text_size(small).selectable();
                 }
-                ui.text(tr!(model_text::DESTINATION)).text_size(small);
-                ui.text(&runtime.destination).mono().text_size(small).selectable();
-
+                let warning = if directml {
+                    Some(text::REVIEW_WARNING)
+                } else {
+                    words_for("connection_notice", &runtime.notice).filter(|_| !runtime.notice.is_empty())
+                };
+                if let Some(warning) = warning {
+                    let ink = p.state_warning;
+                    ui.row().w_fill().gap(gap).p(gap).rounded(theme.radii.control).border(1., ink.alpha(0.4))
+                        .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).children(|ui| {
+                            ui.icon(cpui::IconName::Info).size(small).text_color(ink);
+                            ui.text(warning.to_string()).w_fill().text_size(small).text_color(ink);
+                        });
+                }
+                if directml {
+                    ui.text(text::REVIEW_AFTER.to_string()).font_weight(FontWeight::SEMIBOLD).text_size(small);
+                    for (label, body) in [(text::REVIEW_TRANSLATE, text::REVIEW_DEVICE), (text::REVIEW_VOICE, text::REVIEW_AUTO)] {
+                        let row = if wide { ui.row() } else { ui.column() };
+                        row.w_fill().gap(4).children(|ui| {
+                            let width = if wide { small * 9. } else { ui.available_width() };
+                            ui.text(label.to_string()).w(width).text_size(small).text_color(p.secondary_text);
+                            ui.text(body.to_string()).w_fill().text_size(small);
+                        });
+                    }
+                } else if let Some(no_start) = words_for("no_start", &runtime.notice) {
+                    ui.text(no_start.to_string()).w_fill().text_size(small);
+                }
+                separator(ui, theme);
                 crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
                 let (back_words, start_words) = (model_text::BACK.to_string(), text::START.to_string());
                 (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, review.consent, busy);

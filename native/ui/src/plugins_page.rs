@@ -1794,6 +1794,9 @@ mod tests {
             "consent modal must list node name and functional type: {labels:?}"
         );
 
+        for heading in [t::CONSENT_DATA, t::CONSENT_RIGHTS, t::CONSENT_SCOPE, t::CONSENT_AGAIN, t::PLUGIN_TRUST] {
+            assert!(labels.contains(&heading.to_string()), "{heading:?}");
+        }
         // Check all 4 checkboxes and click Allow.
         for label in [t::PLUGIN_DATA, t::PLUGIN_RIGHTS, t::PLUGIN_BOTH_SIDES, t::PLUGIN_ONCE] {
             let bounds = ctx

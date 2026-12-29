@@ -773,11 +773,16 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     let body = desk.on_card("tx.send", 100.0, 100.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "2"), "the panel shows the preset of the card");
+    let custom = |desk: &Desk| desk.ctx.accessibility().nodes.iter()
+        .filter(|(_, n)| n.role() == Role::Label && n.value() == Some(&ng::settings::SOURCE_CUSTOM.to_string())).count();
+    assert_eq!(custom(&desk), 1, "only the preset has its own value");
+    save_offscreen_png(&desk.target, "translation-custom-preset.png");
     let three = option(&desk, "3");
     choose(&mut desk, &in_panel, &three);
     assert_eq!(shown(&desk, Role::ComboBox, &on_card), three, "the card shows the preset of the panel");
     desk.click_on(Role::Button, &ng::settings::USE_WORKFLOW.to_string());
     assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (None, option(&desk, "1")));
+    assert_eq!(custom(&desk), 0, "the preset follows the workflow again");
     desk.key(Key::Undo);
     desk.key(Key::Undo);
     assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (Some("2"), option(&desk, "2")), "each change is one edit of the workflow");
