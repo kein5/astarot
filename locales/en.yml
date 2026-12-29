@@ -4520,6 +4520,7 @@ cpui:
         state_on: "On"
         state_off: "Off"
         state_held: "Held"
+        safety_count: "Held for safety ({{count}})"
         state_unmeasured: "Not measured"
         state_shared: "Shared server"
         model_unset: "No model set"

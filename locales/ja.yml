@@ -4506,6 +4506,7 @@ cpui:
         state_on: "オン"
         state_off: "オフ"
         state_held: "制限中"
+        safety_count: "{{count}}件を安全保留中"
         state_unmeasured: "未計測"
         state_shared: "共有サーバー"
         model_unset: "モデル未設定"

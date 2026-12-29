@@ -461,7 +461,7 @@ impl ResourcesPage {
                     show_vram(ui, theme, page, &snap, &mut self.preview);
                 });
                 rule(ui, theme);
-                self.show_safe_mode(ui, theme, page, &snap, link);
+                self.show_safe_mode(ui, theme, page, &snap, link, &mut action);
             });
         });
 
@@ -473,19 +473,9 @@ impl ResourcesPage {
         });
 
         // 3. What safe mode holds off now, and what it held off in this session.
-        if snap.safe_mode || !snap.hold_history.is_empty() {
+        if !snap.hold_history.is_empty() {
             page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
                 setting_group(ui, theme, &text::SECTION_HOLDS.to_string(), |ui| {
-                    if snap.safe_mode
-                        && (snap.outlook.is_none()
-                            || (self.test_snapshot.is_none()
-                                && (!self.cached.safe_mode
-                                    || self.cached.deduction_gib != snap.deduction_gib)))
-                    {
-                        pending_meter(ui, theme);
-                    } else if snap.safe_mode {
-                        show_holds(ui, theme, page, &snap, &mut action);
-                    }
                     show_hold_history(ui, theme, page, &snap.hold_history);
                 });
             });
@@ -540,6 +530,7 @@ impl ResourcesPage {
     }
 
     /// The switch of safe mode and how much memory it leaves to VRChat and the other apps.
+    #[allow(clippy::too_many_arguments)]
     fn show_safe_mode(
         &mut self,
         ui: &mut Ui<'_>,
@@ -547,6 +538,7 @@ impl ResourcesPage {
         page: &mut PageUi<'_>,
         snap: &ResourcesSnapshot,
         link: Option<&CoreLink>,
+        action: &mut Option<ResourcesAction>,
     ) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let chosen = page.section(ui, sections::RESOURCES_SAFE_MODE, |ui, page| {
@@ -567,7 +559,19 @@ impl ResourcesPage {
                         blocked: None,
                     },
                 );
-                if !snap.safe_mode {
+                if snap.safe_mode {
+                    page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
+                        if snap.outlook.is_none()
+                                || (self.test_snapshot.is_none()
+                                    && (!self.cached.safe_mode
+                                        || self.cached.deduction_gib != snap.deduction_gib))
+                        {
+                            pending_meter(ui, theme);
+                        } else {
+                            show_holds(ui, theme, page, snap, action);
+                        }
+                    });
+                } else {
                     page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
                         page.tab_stop(&quiet_line_with_hint(ui, theme, &text::HOLDS_OFF.to_string(), &text::HOLDS_OFF_HINT.to_string()));
                     });
@@ -695,7 +699,11 @@ fn standing(snap: &ResourcesSnapshot) -> (ReadoutTone, String, Option<String>) {
 /// The words of [`standing`] on a tint of their tone, and the "i" that tells what they mean and
 /// when the figures are read, which is answered.
 fn show_standing(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> cpui::Response {
-    let (tone, words, note) = standing(snap);
+    let (tone, words, note) = match standing(snap) {
+        (ReadoutTone::Active | ReadoutTone::Info, words, _) if snap.safe_mode && !snap.held.is_empty() =>
+            (ReadoutTone::Warning, tr!(text::SAFETY_COUNT, count = snap.held.len()).to_string(), Some(words)),
+        standing => standing,
+    };
     let p = theme.palette;
     let (fg, bg, icon) = match tone {
         ReadoutTone::Info | ReadoutTone::Active => (p.secondary_text, p.surface_elevated, IconName::ShieldCheck),
@@ -1908,9 +1916,9 @@ fn feature_row(
         });
     };
     // Under this the bar is too short for the words under it.
-    if ui.available_width() >= 680.0 * scale {
-        list_row(ui, theme).children(|ui| {
-            ui.column().w((220.0 * scale).round()).children(head);
+    if ui.available_width() >= 476.0 * scale {
+        ui.row().w_fill().min_h(42. * scale).items_center().gap(theme.spacing.xsmall).children(|ui| {
+            ui.column().w((148.0 * scale).round()).children(head);
             bar(ui);
             figures(ui);
             button(ui);
