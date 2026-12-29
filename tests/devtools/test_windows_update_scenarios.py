@@ -129,12 +129,14 @@ class WindowsUpdateFixtureTests(unittest.TestCase):
                 scenarios.assert_tree(path, before)
 
     def test_a_release_up_to_0_6_serves_its_package_under_the_name_of_then(self):
-        # ADR-014, 2.10: VRCT-VOX.zip up to 0.6.x, ASTAROT.zip from 0.7.0 and for the installer's own
-        # version, and for the fault versions, which are no version numbers.
+        # ADR-014, 2.10: VRCT-VOX.zip up to 0.6.x, ASTAROT.zip from 0.7.0 through 0.10.x
+        # and for the fault versions, which are no version numbers.
         self.assertEqual((scenarios.PACKAGE, scenarios.OLD_PACKAGE), ("ASTAROT.zip", "VRCT-VOX.zip"))
         self.assertEqual(scenarios.package_name(scenarios.OLD_RELEASE), scenarios.OLD_PACKAGE)
-        for version in ("new", "old", "0.7.0", "0.10.0", "1.0.0", scenarios.OWN):
+        for version in ("new", "old", "0.7.0", "0.10.0"):
             self.assertEqual(scenarios.package_name(version), scenarios.PACKAGE, version)
+        for version in ("0.11.0-beta.1", "0.11.0", "1.0.0", scenarios.OWN):
+            self.assertEqual(scenarios.package_name(version), f"ASTAROT-{version}-windows-x64.zip")
         self.request(scenarios.OLD_RELEASE, scenarios.PACKAGE).send_error.assert_called_once_with(404)
         handler = self.request(scenarios.OLD_RELEASE, scenarios.OLD_PACKAGE)
         handler.send_response.assert_called_once_with(200)
