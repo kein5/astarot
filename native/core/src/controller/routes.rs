@@ -22,7 +22,7 @@ use crate::protocol::input::settings_objects::{
     MessageFormatInput, RouteSwitchesChange, SavedPhrasesChange, ThemeInput, WindowGeometryInput, WordFilterList,
 };
 use crate::protocol::input::settings_scalars::{
-    CatalogLayoutInput, JsonNumberInput, LlmInstructionsInput, LlmTemperatureInput, OcrPortalRestoreTokenInput,
+    CatalogLayoutInput, LlmInstructionsInput, LlmTemperatureInput, OcrPortalRestoreTokenInput,
     SendMessageButtonTypeInput, StrictString, UiLanguageInput, UsageEnvironmentInput, UsagePresetsWrite,
 };
 use crate::protocol::input::{
@@ -99,7 +99,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.switch("foreground", keys::ENABLE_FOREGROUND, true);
     b.get("/get/data/selected_tab_no", OPEN, keys::SELECTED_TAB_NO);
     b.command("/set/data/selected_tab_no", OPEN, |core, tab| languages::set_tab(core, tab));
-    b.switch("main_window_sidebar_compact_mode", keys::MAIN_WINDOW_SIDEBAR_COMPACT_MODE, true);
     b.with("/get/data/selectable_translation_engines", OPEN, |core, _| ok(json!(core.selectable_translation_engines())));
     b.with("/get/data/selectable_language_list", OPEN, |core, _| ok(json!(core.language_and_country_list())));
     b.get("/get/data/selected_translation_engines", WAIT, keys::SELECTED_TRANSLATION_ENGINES);
@@ -170,7 +169,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     });
 
     b.get("/get/data/telemetry", OPEN, keys::ENABLE_TELEMETRY);
-    b.switch("auto_download_models", keys::AUTO_DOWNLOAD_MODELS, true);
     // Safe mode and its budget line (#1971, #1925): the switches follow through
     // /get/data/feature_readiness, which is sent again when either changes.
     b.switch("safe_mode", keys::SAFE_MODE, true);
@@ -237,21 +235,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
 
     // Appearance
     b.get("/get/data/version", OPEN, keys::VERSION);
-    b.get("/get/data/transparency", OPEN, keys::TRANSPARENCY);
-    b.command("/set/data/transparency", OPEN, |core, value: Int| {
-        set_integer_or_message(core, keys::TRANSPARENCY, "Transparency must be a number", value)
-    });
     b.get("/get/data/ui_scaling", OPEN, keys::UI_SCALING);
     b.command("/set/data/ui_scaling", OPEN, |core, value: Int| {
         set_integer_or_message(core, keys::UI_SCALING, "UI scaling must be a number", value)
-    });
-    b.get("/get/data/textbox_ui_scaling", OPEN, keys::TEXTBOX_UI_SCALING);
-    b.command("/set/data/textbox_ui_scaling", OPEN, |core, value: Int| {
-        set_integer_or_message(core, keys::TEXTBOX_UI_SCALING, "Textbox UI scaling must be a number", value)
-    });
-    b.get("/get/data/message_box_ratio", OPEN, keys::MESSAGE_BOX_RATIO);
-    b.command("/set/data/message_box_ratio", OPEN, |core, ratio: Option<JsonNumberInput>| {
-        store_typed(core, keys::MESSAGE_BOX_RATIO, UiErrorCode::ValidationConfigValueInvalid, ratio.map(|JsonNumberInput(n)| Value::Number(n)))
     });
     b.get("/get/data/send_message_button_type", OPEN, keys::SEND_MESSAGE_BUTTON_TYPE);
     b.command("/set/data/send_message_button_type", OPEN, |core, button: Option<SendMessageButtonTypeInput>| {
@@ -277,7 +263,6 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     });
 
     // Compute device and the local translation
-    b.get("/get/data/compute_mode", OPEN, keys::COMPUTE_MODE);
     b.with("/get/data/selectable_translation_compute_device_list", OPEN, |core, _| {
         // A GPU build of ONNX Runtime set up during the run joins the list, for the next start.
         let config = core.config();
@@ -801,6 +786,9 @@ impl Core {
                 UiErrorCode::ValidationConfigValueInvalid,
                 lang.as_ref().map(|UiLanguageInput(code)| json!(code)),
             ),
+            CoreCommand::SetUiScaling(value) => {
+                set_integer_or_message(self, keys::UI_SCALING, "UI scaling must be a number", *value)
+            }
             CoreCommand::SetSendMessageButtonType(button) => store_typed(
                 self,
                 keys::SEND_MESSAGE_BUTTON_TYPE,
@@ -1326,6 +1314,8 @@ impl Core {
             CoreCommand::GetTalkAiChatgptPlanStatus => self.talk_ai_chatgpt_plan_status_reply(),
             CoreCommand::GetTalkAiProxyReadiness => self.talk_ai_proxy_readiness_reply(),
             CoreCommand::GetTalkAiProxyTranscript => self.talk_ai_proxy_transcript_reply(),
+            CoreCommand::GetUiLanguage => ok(self.config().read_json(keys::UI_LANGUAGE)),
+            CoreCommand::GetUiScaling => ok(self.config().read_json(keys::UI_SCALING)),
         }
     }
 
@@ -1451,6 +1441,9 @@ impl Core {
             CoreSwitch::LoggerFeature => self.set_logger(enabled),
             CoreSwitch::OscQuery => with_adapters(&|a| a.set_osc_query(enabled)),
             CoreSwitch::SafeMode => super::settings::set_switch(self, keys::SAFE_MODE, enabled),
+            CoreSwitch::AutoClearMessageBox => {
+                super::settings::set_switch(self, keys::AUTO_CLEAR_MESSAGE_BOX, enabled)
+            }
         }
     }
 

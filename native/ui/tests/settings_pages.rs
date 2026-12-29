@@ -97,13 +97,14 @@ impl App for Host {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
                 PageId::Vr => {
-                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now());
+                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
+                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now(), |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
-                    self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
                 }
                 PageId::Appearance => {
                     self.restart |= self.appearance.show_look(ui, &theme, page, &config, None);
@@ -1097,6 +1098,16 @@ fn the_about_page_says_what_the_app_is_and_opens_its_links() {
     assert!(stage.says("Version 0.8.0"));
     assert!(stage.says("an independent fork of VRCT"));
     assert!(stage.says("Original VRCT") && stage.says("VOICEVOX"));
+    use astarot_i18n::keys::config_page::about_vrct as about;
+    let credits = about::VOICE_CREDITS.to_string();
+    let count = credits.lines().count();
+    let summary = astarot_i18n::tr!(about::CREDITS_SUMMARY, count = count).to_string();
+    assert!(!stage.says(credits.lines().last().unwrap()));
+    stage.click(Role::Button, &summary);
+    for credit in credits.lines() {
+        assert!(stage.says(credit), "{credit}");
+    }
+    stage.click(Role::Button, &summary);
     // In English the disclaimer is its own original: no fold repeats it.
     assert!(stage.says("not endorsed by VRChat"));
     assert!(stage.find(Role::Button, "English original").is_none());
@@ -1311,7 +1322,7 @@ fn a_missing_pipewire_speaker_shows_disconnected_while_same_node_name_stays_conn
     let warning = "Select a speaker again or turn on Auto select.";
     stage.app.device.set_for_test(&["PipeWire"], &[], &[("", "NoDevice")], false, None);
     stage.frames(3);
-    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("System default"));
+    assert!(stage.says("No available speaker (automatic selection)"));
 
     // A legacy beta.1 ephemeral ID matches the stable PipeWire node.name without disconnecting.
     stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
@@ -1372,6 +1383,13 @@ fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
     // nothing was found on a PC whose lists were not read.
     assert_eq!(stage.node(Role::Switch, "Microphone device: Auto select").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Switch, "Speaker device: Auto select").toggled(), Some(Toggled::True));
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
+    assert!(stage.find(Role::ComboBox, "Speaker device: Device").is_none());
+    assert!(stage.says("No available microphone (automatic selection)"));
+    assert!(stage.says("No available speaker (automatic selection)"));
+    stage.app.config.write(keys::AUTO_MIC_SELECT, false).unwrap();
+    stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
+    stage.frames(3);
     assert_eq!(stage.node(Role::ComboBox, "Microphone device: Device").value(), Some("None found"));
     assert_eq!(stage.node(Role::ComboBox, "Speaker device: Device").value(), Some("None found"));
     assert!(stage.find(Role::Button, "Realtime captions microphone: Change the microphone").is_none(), "recognition listens to this page's choice");
@@ -1683,12 +1701,12 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     // The model the language needs, with its license and size; not the models of other features.
     assert!(stage.says("PP-OCRv6 small"));
     assert!(!stage.says("NLLB-200"));
-    assert!(!stage.says("Chatbox detector"), "the detector is under More settings");
+    assert!(stage.says("Chatbox detector"), "the detector is beside the required model");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download (PP-OCRv6 small)").count(), 1);
 
     // The review only opens: nothing is downloaded before its consent.
     stage.click(Role::Button, "Review download (PP-OCRv6 small)");
-    assert!(stage.says("PP-OCRv6 small · Apache-2.0"));
+    assert!(stage.says("PP-OCRv6 small") && stage.says("Apache-2.0"));
     assert!(stage.node(Role::Button, "Agree and download").is_disabled());
     stage.click(Role::Button, "Back");
     assert!(stage.find(Role::Button, "Agree and download").is_none());
@@ -1701,11 +1719,14 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(stage.says("Not downloaded. Chat reading works without it"));
     assert!(stage.says("Chatbox detector") && stage.says("MIT"), "its model, with its license and size");
     assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download (")).count(), 2);
-    // Both reading areas, since the headset can be read: whole, so neither can be put back.
+    // Editing one source leaves the other hidden and unchanged.
     assert!(stage.says("On Windows, chat reading switches automatically"));
     assert_eq!(stage.node(Role::Slider, "Desktop window reading area: Left (%)").value(), Some("0%"));
-    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
     assert!(stage.node(Role::Button, "Use the whole window").is_disabled());
+    assert!(stage.find(Role::Slider, "SteamVR headset reading area: Width (%)").is_none());
+    stage.click(Role::RadioButton, "SteamVR");
+    assert!(stage.find(Role::Slider, "Desktop window reading area: Left (%)").is_none());
+    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
     assert!(stage.node(Role::Button, "Use the whole headset view").is_disabled());
     assert_eq!(stage.node(Role::Switch, "Only read chatbox-style text").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::TextInput, "Window name").value(), Some("VRChat"));
@@ -1737,7 +1758,8 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
 
     // A key is typed into a field that hides it; with none saved, the page says so and the
     // service's model waits for one.
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Paste a key and press Enter to save or replace it."));
+    assert!(stage.says("Not saved"));
     assert!(stage.node(Role::PasswordInput, "DeepL API key").is_disabled());
     assert!(stage.find(Role::Button, "DeepL API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "DeepL API key: Open the API key management page").is_some());
@@ -1746,7 +1768,7 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     // A key that is saved is said to be, and is not shown: the field stays empty.
     stage.app.config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret-that-is-never-shown")).unwrap();
     stage.frames(2);
-    assert!(stage.says("A key is saved. To change it, paste the new key and press Enter."));
+    assert!(stage.says("Saved"));
     assert!(stage.find(Role::Button, "Gemini API key: Delete the key").is_some());
     assert!(!stage.says("gemini-secret"), "the saved key is never on the screen");
     // Also not in its field, where it would be hidden from sight but still read back.

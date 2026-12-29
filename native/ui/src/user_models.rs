@@ -590,17 +590,19 @@ impl UserModels {
                     if self.models.is_empty() {
                         ui.text(tr!(own::NONE)).text_size(small).text_color(quiet);
                     }
+                    let mut missing = false;
                     for (index, model) in self.models.iter().enumerate() {
                         let expected = expected_of(config, &model.target);
                         let status = status_of(model, expected.as_ref());
                         let group = group_words(&model.target);
                         ui.key(("user-model", model.id.as_str()), |ui| {
                             ui.column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.xsmall).children(|ui| {
-                                ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
                                 ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                    ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
                                     ui.text(&group).text_size(small).text_color(theme.palette.secondary_text);
                                     ui.text(text::BADGE.to_string()).text_size(small).text_color(theme.palette.secondary_text);
-                                    ui.text(status.key().to_string()).text_size(small).text_color(theme.palette.secondary_text);
+                                    let tone = if matches!(status, Status::Missing | Status::Changed) { ReadoutTone::Warning } else { ReadoutTone::Info };
+                                    segal_cpui::components::state_chip(ui, theme, &status.key().to_string(), tone);
                                 });
                                 let roles = uses.iter().find(|model_use| model_use.target == model.target).map(|model_use| model_use.files.clone()).unwrap_or_default();
                                 for (role, path) in &model.paths {
@@ -608,12 +610,16 @@ impl UserModels {
                                         continue;
                                     }
                                     let label = Key::find(&format!("user_models.file.{role}")).map_or_else(|| role.clone(), |key| key.to_string());
-                                    ui.text(label).text_size(small);
-                                    ui.text(path).mono().text_size(small).selectable();
+                                    ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                                        ui.text(label).text_size(small);
+                                        ui.text(path).w_fill().mono().text_size(small).selectable();
+                                    });
                                 }
-                                ui.text(format!("{}: {}", text::SIZE, file_size(model.total_bytes))).text_size(small);
+                                if !matches!(status, Status::Missing) {
+                                    ui.text(format!("{}: {}", text::SIZE, file_size(model.total_bytes))).text_size(small);
+                                }
                                 match status {
-                                    Status::Missing => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::MISSING.to_string()),
+                                    Status::Missing => missing = true,
                                     Status::Changed => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::CHANGED.to_string()),
                                     _ => {}
                                 }
@@ -664,7 +670,7 @@ impl UserModels {
                                                 let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
                                                 let off = !ready || busy || status != Status::Registered || expected.is_none();
                                                 let button = ui.key("use", |ui| {
-                                                    ui.button(tr!(text::USE)).small().primary().disabled(off).aria_label(&label).response()
+                                                    segal_cpui::widgets::named_primary(ui, &text::USE.to_string(), &label, off, true)
                                                 });
                                                 if !off {
                                                     page.tab_stop(&button);
@@ -708,6 +714,11 @@ impl UserModels {
                         });
                         separator(ui, theme);
                     }
+                    if missing {
+                        segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                            status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::MISSING.to_string());
+                        });
+                    }
                 });
             });
 
@@ -724,39 +735,46 @@ impl UserModels {
                         self.target = uses[0].target.clone();
                     }
                     let off = !ready || busy;
-                    ui.text(tr!(own::TARGET)).text_size(small);
-                    let choices: Vec<(String, String)> = uses.iter().map(|model_use| (model_use.target.clone(), group_words(&model_use.target))).collect();
-                    let mut chosen = self.target.clone();
-                    let label = tr!(own::TARGET).to_string();
-                    let select = ui.select(&mut chosen, choices.as_slice()).w_fill().disabled(off).aria_label(&label).response();
-                    if !off {
-                        page.reveal_target(ui, "models.user_models", &select);
-                        if matches!(focus_target, Some(FocusTarget::FormTarget)) {
-                            ui.focus(&select);
-                        }
-                    }
-                    if chosen != self.target {
-                        self.target = chosen;
-                        self.paths.clear();
-                        self.problem = None;
-                    }
-                    let model_use = uses.iter().find(|model_use| model_use.target == self.target).cloned().unwrap_or_else(|| uses[0].clone());
-
-                    let name_label = tr!(text::NAME).to_string();
-                    ui.text(&name_label).text_size(small);
                     let mut submitted = false;
-                    let before = self.name.clone();
-                    let name = ui.text_input(&mut self.name).disabled(off).aria_label(&name_label).placeholder(tr!(text::NAME_PLACEHOLDER)).w_fill().response();
-                    if !off {
-                        page.tab_stop(&name);
-                    }
-                    submitted |= name.submitted();
-                    if self.name.chars().count() > NAME_LIMIT {
-                        self.name = self.name.chars().take(NAME_LIMIT).collect();
-                    }
-                    if self.name != before {
-                        self.problem = None;
-                    }
+                    let fields = if ui.available_width() >= 420. * theme.ui_scaling_percent as f32 / 100. { ui.row() } else { ui.column() };
+                    fields.w_fill().gap(theme.spacing.small).children(|ui| {
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(tr!(own::TARGET)).text_size(small);
+                            let choices: Vec<(String, String)> = uses.iter().map(|model_use| (model_use.target.clone(), group_words(&model_use.target))).collect();
+                            let mut chosen = self.target.clone();
+                            let label = tr!(own::TARGET).to_string();
+                            let select = ui.select(&mut chosen, choices.as_slice()).w_fill().disabled(off).aria_label(&label).response();
+                            if !off {
+                                page.reveal_target(ui, "models.user_models", &select);
+                                if matches!(focus_target, Some(FocusTarget::FormTarget)) {
+                                    ui.focus(&select);
+                                }
+                            }
+                            if chosen != self.target {
+                                self.target = chosen;
+                                self.paths.clear();
+                                self.problem = None;
+                            }
+                        });
+                        ui.column().w_fill().children(|ui| {
+                            let name_label = tr!(text::NAME).to_string();
+                            ui.text(&name_label).text_size(small);
+                            let before = self.name.clone();
+                            let name = ui.text_input(&mut self.name).disabled(off).aria_label(&name_label).placeholder(tr!(text::NAME_PLACEHOLDER)).w_fill().response();
+                            if !off {
+                                page.tab_stop(&name);
+                            }
+                            submitted |= name.submitted();
+                            if self.name.chars().count() > NAME_LIMIT {
+                                self.name = self.name.chars().take(NAME_LIMIT).collect();
+                            }
+                            if self.name != before {
+                                self.problem = None;
+                            }
+
+                        });
+                    });
+                    let model_use = uses.iter().find(|model_use| model_use.target == self.target).cloned().unwrap_or_else(|| uses[0].clone());
 
                     for (role, suffix) in &model_use.files {
                         let field_label = Key::find(&format!("user_models.file_field.{role}"))
@@ -787,7 +805,7 @@ impl UserModels {
                     if self.picker_problem {
                         status_readout(ui, theme, ReadoutTone::Failed, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
                     }
-                    let button = ui.button(tr!(text::REGISTER)).primary().disabled(off).response();
+                    let button = segal_cpui::widgets::primary_action(ui, &text::REGISTER.to_string(), off);
                     if !off {
                         page.tab_stop(&button);
                     }

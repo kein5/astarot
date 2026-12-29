@@ -26,16 +26,6 @@ impl FromRequest for Option<LogDirectoryInput> {
     }
 }
 
-/// `/set/data/message_box_ratio`: any JSON number, preserving integer vs decimal representation.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct JsonNumberInput(pub Number);
-
-impl FromRequest for Option<JsonNumberInput> {
-    fn from_request(data: &Value) -> Self {
-        data.as_number().cloned().map(JsonNumberInput)
-    }
-}
-
 /// `/set/data/font_family`: any JSON string.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StrictString(pub String);
@@ -252,12 +242,6 @@ mod tests {
 
     #[test]
     fn appearance_and_llm_scalar_inputs_validate_at_boundary() {
-        assert_eq!(Option::<JsonNumberInput>::from_request(&json!(10)).unwrap().0.to_string(), "10");
-        assert_eq!(Option::<JsonNumberInput>::from_request(&json!(10.5)).unwrap().0.to_string(), "10.5");
-        for bad in [json!("10"), json!(true), json!(null)] {
-            assert_eq!(Option::<JsonNumberInput>::from_request(&bad), None, "{bad}");
-        }
-
         assert_eq!(Option::<StrictString>::from_request(&json!("Noto Sans")), Some(StrictString("Noto Sans".into())));
         assert_eq!(Option::<StrictString>::from_request(&json!(123)), None);
 

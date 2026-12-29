@@ -7,6 +7,8 @@
 //! `ASTAROT_CPUI_FRAME_SHOTS_DIR=<folder>` makes `the_frame_is_drawn_for_a_look` write PNG
 //! pictures of the frame there, drawn with the packaged Noto Sans JP alone.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -474,6 +476,21 @@ fn the_pages_of_each_use_match_the_saved_presets() {
 }
 
 // ---- The search ----
+
+#[test]
+fn speech_search_groups_the_first_eight_results_in_the_default_panel() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new();
+    stage.app.absent_sections.clear();
+    stage.click(Role::TextInput, "設定を検索");
+    stage.type_text("音声");
+    let panel = stage.rect(Role::ListBox, "一致する設定");
+    let rows = stage.ctx.accessibility().nodes.into_iter()
+        .filter(|(_, n)| n.role() == Role::ListBoxOption)
+        .filter_map(|(_, n)| n.bounds()).collect::<Vec<_>>();
+    assert!(rows.iter().filter(|b| b.y0 >= panel.y as f64 && b.y1 <= (panel.y + panel.h) as f64 + 0.5).count() >= 8, "{panel:?} {rows:?}");
+    assert!(stage.says("マイク") && stage.says("スピーカー"));
+}
 
 #[test]
 fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
@@ -1117,7 +1134,7 @@ fn a_row_of_the_menu_says_what_its_page_is_set_to_now() {
     let mut stage = Stage::tall();
     let said = |stage: &Stage, page: PageId| stage.node(Role::Link, &label(page)).description().unwrap_or_default().to_owned();
     assert_eq!(said(&stage, PageId::Appearance), "Graphite, English, 100%");
-    assert_eq!(stage.rect(Role::Link, &label(PageId::Appearance)).h, 52.0);
+    assert_eq!(stage.rect(Role::Link, &label(PageId::Appearance)).h, 36.0);
     stage.app.config.write(keys::UI_SCALING, 125).expect("scaling");
     stage.frames(2);
     assert_eq!(said(&stage, PageId::Appearance), "Graphite, English, 125%");
@@ -1386,58 +1403,6 @@ fn a_page_settles_inside_the_window_at_every_scale() {
 
 // ---- Pictures for a look ----
 
-/// A PNG file of an RGB picture, with its data stored as it is (no compression).
-fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
-    fn crc(bytes: &[u8]) -> u32 {
-        let mut crc = !0u32;
-        for byte in bytes {
-            crc ^= u32::from(*byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
-            }
-        }
-        !crc
-    }
-    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-        out.extend((data.len() as u32).to_be_bytes());
-        let mut body = kind.to_vec();
-        body.extend(data);
-        out.extend(&body);
-        out.extend(crc(&body).to_be_bytes());
-    }
-    let mut raw = Vec::with_capacity((width * height * 3 + height) as usize);
-    for row in pixels.chunks(width as usize) {
-        raw.push(0);
-        for pixel in row {
-            raw.extend([(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]);
-        }
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
-        a = (a + u32::from(*byte)) % 65521;
-        b = (b + a) % 65521;
-    }
-    let mut data = vec![0x78, 0x01];
-    let mut blocks = raw.chunks(65535).peekable();
-    while let Some(block) = blocks.next() {
-        data.push(u8::from(blocks.peek().is_none()));
-        data.extend((block.len() as u16).to_le_bytes());
-        data.extend((!(block.len() as u16)).to_le_bytes());
-        data.extend(block);
-    }
-    data.extend(((b << 16) | a).to_be_bytes());
-
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut header = Vec::new();
-    header.extend(width.to_be_bytes());
-    header.extend(height.to_be_bytes());
-    header.extend([8, 2, 0, 0, 0]);
-    chunk(&mut out, b"IHDR", &header);
-    chunk(&mut out, b"IDAT", &data);
-    chunk(&mut out, b"IEND", &[]);
-    out
-}
-
 /// Writes pictures of the frame in `SettingsApp` at the default window size when
 /// `ASTAROT_CPUI_FRAME_SHOTS_DIR` names a folder. The text is drawn with the packaged
 /// `fonts/NotoSansJP[wght].ttf` alone (no system font behind it), so the pictures are the same on
@@ -1474,7 +1439,7 @@ fn the_frame_is_drawn_for_a_look() {
         }
         let picture = target.snapshot();
         let path = folder.join(format!("{name}.png"));
-        std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+        std::fs::write(&path, common::png(picture.width, picture.height, &picture.pixels)).expect("the picture");
         println!("wrote {}", path.display());
         config.close();
     };
@@ -1504,6 +1469,9 @@ fn the_frame_is_drawn_for_a_look() {
         let _ = ctx.frame(target, app);
     });
     shot("frame-en-uses", "en", &|ctx, target, app| {
+        tab_to(ctx, target, app, Role::Button, "Settings pages");
+        ctx.input.keys.push(Key::Enter);
+        let _ = ctx.frame(target, app);
         let uses = "Used for: VR and desktop · Everything. Choose which settings to show";
         tab_to(ctx, target, app, Role::Button, uses);
         ctx.input.keys.push(Key::Enter);
@@ -1604,7 +1572,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
         }
         let picture = target.snapshot();
         let path = folder.join(format!("{name}.png"));
-        std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+        std::fs::write(&path, common::png(picture.width, picture.height, &picture.pixels)).expect("the picture");
         println!("wrote {}", path.display());
         config.close();
     };
@@ -1674,7 +1642,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
     }
     let picture = target.snapshot();
     let path = folder.join("vrchat-format-custom-ja-maximized.png");
-    std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+    std::fs::write(&path, common::png(picture.width, picture.height, &picture.pixels)).expect("the picture");
     println!("wrote {}", path.display());
     config.close();
     drop(_language);
@@ -1704,7 +1672,7 @@ fn the_settings_layout_is_drawn_for_a_look() {
         }
         let picture = target.snapshot();
         let path = folder.join("appearance-custom-scaled-ja-maximized.png");
-        std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
+        std::fs::write(&path, common::png(picture.width, picture.height, &picture.pixels)).expect("the picture");
         println!("wrote {}", path.display());
         config.close();
     }

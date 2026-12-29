@@ -82,7 +82,7 @@ pub struct Schema3GraphDocument {
     pub template_origin: Option<TemplateOrigin>,
 }
 
-/// Full saved Schema 3 workflow document (`Project::encode`).
+/// Schema 3 CLI snapshot, including derived runtime fields, independent of the file version.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDocument {
@@ -121,7 +121,7 @@ pub struct LegacyProjectDocument {
     pub files: Option<[u8; 4]>,
 }
 
-/// Stored workflow document as persisted on disk (Schema 3 or legacy Schema 1/2).
+/// Workflow snapshot in CLI responses, including responses from older servers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StoredWorkflowDocument {
@@ -698,6 +698,20 @@ pub struct PluginValidateResponse {
     pub actions: Vec<PluginValidateActionDto>,
     pub total_bytes: u64,
     pub max_package_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginInitResponse {
+    pub directory: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDoctorResponse {
+    pub os: String,
+    pub arch: String,
+    pub cargo_found: bool,
+    pub rustc_found: bool,
 }
 
 /// Response payload for offline `plugin pack --json`.

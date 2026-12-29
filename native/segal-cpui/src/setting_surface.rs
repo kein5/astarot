@@ -39,3 +39,21 @@ pub fn setting_surface(ui: &mut Ui<'_>, theme: &SegalTheme, body: impl FnOnce(&m
         .focus_within(|s| s.bg(theme.palette.secondary_hover))
         .children(body);
 }
+
+/// Fade only edges with more rows beyond the viewport. The overlay never takes input.
+pub fn scroll_edges(ui: &mut Ui<'_>, background: cpui::Color, area: &cpui::Response, content: &cpui::Response) {
+    let view = area.rect();
+    let rows = content.rect();
+    let more_above = ui.scroll_offset(area) > 0.5;
+    let more_below = rows.y + rows.h > view.y + view.h + 0.5;
+    ui.canvas(cpui::Sizing::FILL, cpui::Sizing::FILL).pointer_events_none().paint(move |p| {
+        let (w, h) = p.size();
+        let depth = 26_f32.min(h / 2.);
+        for i in 0..depth as usize {
+            let y = i as f32;
+            let tint = background.alpha(0.86 * (1. - y / depth));
+            if more_above { p.rect(cpui::Rect::new(0., y, w, 1.), tint); }
+            if more_below { p.rect(cpui::Rect::new(0., h - y - 1., w, 1.), tint); }
+        }
+    });
+}

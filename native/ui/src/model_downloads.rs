@@ -333,7 +333,12 @@ impl Job {
             .map_or_else(|| self.phase.clone(), |key| key.to_string());
         if self.is_active() {
             let (received, total) = (size_of(self.received_bytes, self.total_bytes), file_size(self.total_bytes));
-            format!("{phase} · {received} / {total}")
+            if self.total_bytes == 0 {
+                return format!("{phase} · {}", file_size(self.received_bytes));
+            }
+            let percent = (100. * self.received_bytes as f64 / self.total_bytes as f64).min(100.);
+            let amount = received.split_whitespace().next().unwrap_or_default();
+            format!("{phase} · {percent:.0}% · {amount} / {total}")
         } else {
             phase
         }
@@ -2162,7 +2167,8 @@ impl ModelDownloads {
                 }
             });
         }
-        let min_width = 300.0 * theme.ui_scaling_percent as f32 / 100.0;
+        let show_activity = only.is_none() && ordered.iter().any(|model| self.jobs.get(&model.id).is_some_and(|job| job.is_active() || job.phase == "failed"));
+        let min_width = if show_activity { ui.available_width() } else { 300.0 * scale };
         let mut focused = None;
         let mut cancel = None;
         let mut card_anchors: Vec<(cpui::Response, bool)> = Vec::new();
@@ -2195,21 +2201,29 @@ impl ModelDownloads {
             };
             let target_has_downloaded = self.models.iter().any(|other| other.target == model.target && self.is_downloaded(&other.id));
             let (_, card_resp) = ui.container(style).children_with_response(|ui| {
-                let review = matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed;
                 let pick = picks.for_model(model).filter(|_| !target_has_downloaded);
-                let title = pick.map_or_else(|| model.name.clone(), |pick| pick.label());
-                if compare {
-                    let p = theme.palette;
-                    let size = theme.typography.description;
-                    let fraction = model.total_bytes as f32 / max_bytes as f32;
-                    let nc = model.license.starts_with("CC-BY-NC-");
-                    let ink = if nc { p.state_warning } else if model.license == "MIT" { p.state_active } else { p.secondary_text };
-                    let mut license = model.license.clone();
-                    if nc { license.push_str(&format!(" {}", model_catalog::COMPARE_NC)); }
-                    // A recommendation can wrap or disappear after download. Anchor the name at the top.
-                    let row = if wide { ui.row().items_start() } else { ui.column() };
-                    row.w_fill().gap(theme.spacing.small).children(|ui| {
-                        ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
+                if model.id == "irodori-v5-pdd2-q8" {
+                    ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
+                }
+                let reviewable = matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed;
+                let header = if wide {
+                    ui.row().items_start()
+                } else if show_activity && ui.available_width() >= 450. * scale {
+                    ui.row().items_center()
+                } else {
+                    ui.column()
+                };
+                header.w_fill().gap(theme.spacing.small).children(|ui| {
+                    let title = pick.map_or_else(|| model.name.clone(), |pick| pick.label());
+                    ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
+                    if compare {
+                        let p = theme.palette;
+                        let size = theme.typography.description;
+                        let fraction = model.total_bytes as f32 / max_bytes as f32;
+                        let nc = model.license.starts_with("CC-BY-NC-");
+                        let ink = if nc { p.state_warning } else if model.license == "MIT" { p.state_active } else { p.secondary_text };
+                        let mut license = model.license.clone();
+                        if nc { license.push_str(&format!(" {}", model_catalog::COMPARE_NC)); }
                         let badge = ui.column();
                         let badge = if wide { badge.w(134. * scale) } else { badge.w_fill() };
                         badge.children(|ui| {
@@ -2227,18 +2241,58 @@ impl ModelDownloads {
                                 draw.rounded(cpui::Rect::new(0.,0.,fraction*w,h),2.,color);
                             });
                         });
-                        if !review && wide { ui.column().w(66. * scale).children(|_| {}); }
-                        if review {
-                            let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
-                            let open = ui.button(model_catalog::COMPARE_GET.to_string()).w(66. * scale).small().outline()
-                                .tooltip(&label).aria_label(&label).disabled(busy).response();
-                            if !busy { stops(&open); }
-                            if open.clicked() { action.review = Some(model.id.clone()); }
+                    } else {
+                        ui.flow().gap(theme.spacing.small).items_center().children(|ui| {
+                            if !model.license.is_empty() {
+                                let color = if model.restrictions.is_empty() { theme.palette.secondary_text } else { theme.palette.state_warning };
+                                let bg = if model.restrictions.is_empty() { theme.palette.canvas } else { segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface) };
+                                ui.row().bg(bg).rounded(theme.radii.group).px(theme.spacing.small).children(|ui| {
+                                    ui.text(&model.license).text_size(theme.typography.description).text_color(color);
+                                });
+                            }
+                            ui.text(file_size(model.total_bytes)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        });
+                    }
+                    if status == ModelStatus::Working {
+                        let cancelling = job.is_some_and(|job| job.phase == "cancelling");
+                        let off = link.is_none() || cancelling || self.cancellation.is_pending();
+                        let label = tr!(text::CANCEL_NAMED, name = &model.name).to_string();
+                        // Disabled buttons have no reveal target in CPUI. Keep an anchor even
+                        // while cancellation is pending or the core is disconnected.
+                        let (stop, anchor) = ui.key("card-cancel", |ui| {
+                            ui.row().children_with_response(|ui| {
+                                ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response()
+                            })
+                        });
+                        cancel = Some(anchor);
+                        if !off {
+                            stops(&stop);
                         }
-                    });
-                } else {
-                    ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
-                }
+                        if stop.clicked() {
+                            action.cancel = Some(model.id.clone());
+                        }
+                    } else if reviewable {
+                        // Opens the review only: nothing is downloaded before its Start.
+                        let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
+                        let open = ui.key("card-review", |ui| {
+                            let review = if job.is_some_and(|job| job.phase == "failed") { text::RETRY_REVIEW } else { text::REVIEW };
+                            let button = if compare {
+                                ui.button(model_catalog::COMPARE_GET.to_string()).w(66. * scale).tooltip(&label)
+                            } else {
+                                ui.button(review.to_string())
+                            };
+                            button.small().outline().disabled(busy).aria_label(&label).response()
+                        });
+                        if !busy {
+                            stops(&open);
+                        }
+                        if open.clicked() {
+                            action.review = Some(model.id.clone());
+                        }
+                    } else if wide {
+                        ui.column().w(66. * scale).children(|_| {});
+                    }
+                });
                 if let Some(pick) = pick {
                     ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 }
@@ -2250,17 +2304,6 @@ impl ModelDownloads {
                 for (id, code) in self.apply_results.values().filter_map(|result| result.failure.as_ref()) {
                     if id != &model.id { continue; }
                     status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
-                }
-                if !compare {
-                    ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                        if !model.license.is_empty() {
-                            ui.text(&model.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                        }
-                        ui.text(file_size(model.total_bytes)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                    });
-                }
-                if model.id == "irodori-v5-pdd2-q8" {
-                    ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
                 }
                 if !model.voices.is_empty() {
                     let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
@@ -2305,9 +2348,16 @@ impl ModelDownloads {
                     }
                     ModelStatus::NotDownloaded => {
                         if let Some(job) = job {
-                            status_readout(ui, theme, job.tone(), &job.words());
-                            if let Some(error) = job.error_words() {
-                                status_readout(ui, theme, ReadoutTone::Failed, &error);
+                            if job.phase == "failed" {
+                                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.failed_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
+                                    let error = job.error_words().map_or_else(|| job.words(), |cause| format!("{} {cause}", job.words()));
+                                    status_readout(ui, theme, ReadoutTone::Failed, &error);
+                                    if job.action == "download" && job.error_code.is_none() {
+                                        ui.text(text::SETTINGS_UNCHANGED.to_string()).w_fill().text_size(theme.typography.description);
+                                    }
+                                });
+                            } else {
+                                status_readout(ui, theme, job.tone(), &job.words());
                             }
                         }
                     }
@@ -2322,37 +2372,7 @@ impl ModelDownloads {
                         }
                     }
                 }
-                if status == ModelStatus::Working {
-                    let cancelling = job.is_some_and(|job| job.phase == "cancelling");
-                    let off = link.is_none() || cancelling || self.cancellation.is_pending();
-                    let label = tr!(text::CANCEL_NAMED, name = &model.name).to_string();
-                    // Disabled buttons have no reveal target in CPUI. Keep an anchor even
-                    // while cancellation is pending or the core is disconnected.
-                    let (stop, anchor) = ui.key("card-cancel", |ui| {
-                        ui.row().children_with_response(|ui| {
-                            ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response()
-                        })
-                    });
-                    cancel = Some(anchor);
-                    if !off {
-                        stops(&stop);
-                    }
-                    if stop.clicked() {
-                        action.cancel = Some(model.id.clone());
-                    }
-                } else if review && !compare {
-                    // Opens the review only: nothing is downloaded before its Start.
-                    let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
-                    let open = ui.key("card-review", |ui| {
-                        ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).aria_label(&label).response()
-                    });
-                    if !busy {
-                        stops(&open);
-                    }
-                    if open.clicked() {
-                        action.review = Some(model.id.clone());
-                    }
-                } else if !review && config.is_some() {
+                if status != ModelStatus::Working && !reviewable && config.is_some() {
                     let target_busy = link.is_some_and(|link| link.backend().core().model_target_busy(&model.target));
                     let can_apply = link.is_some_and(CoreLink::is_ready) && !busy && !target_busy;
                     if model.target == "asr" {
@@ -2575,7 +2595,32 @@ impl ModelDownloads {
         let title = tr!(text::WARNING_TITLE).to_string();
         dialog(ui, theme, REVIEW_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(model.summary());
+                ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                let mut hosts = Vec::new();
+                for source in &model.sources {
+                    let host = source.split_once("://").map_or(source.as_str(), |(_, rest)| rest.split('/').next().unwrap_or_default());
+                    if !hosts.contains(&host) {
+                        hosts.push(host);
+                    }
+                }
+                let mut metrics = [(text::REVIEW_SIZE, file_size(model.total_bytes)), (text::REVIEW_LICENSE, model.license.clone()), (text::REVIEW_HOST, hosts.join(" · "))];
+                if let Some(w) = &warning && let (Some(need), Some(have)) = (w.required, w.available) {
+                    ui.text(format!("{} · {}", model.license, hosts.join(" · "))).w_fill().text_size(theme.typography.description);
+                    metrics[1] = (text::MEMORY_NEED, model_hardware::gib(need));
+                    let mut amount = model_hardware::gib(have);
+                    if let Some(bytes) = w.reserve {
+                        amount.push_str(&format!("\n{}", tr!(text::RESERVE_AMOUNT, size = model_hardware::gib(bytes))));
+                    }
+                    metrics[2] = (text::MEMORY_HAVE, amount);
+                }
+                ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                    for (label, value) in metrics {
+                        ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            ui.text(if value.is_empty() { "—" } else { &value }).w_fill().font_weight(FontWeight::SEMIBOLD);
+                        });
+                    }
+                });
                 if review.auto_apply.is_some() {
                     ui.text(tr!(text::APPLY_AFTER_DOWNLOAD)).text_size(theme.typography.description);
                 }
@@ -2588,16 +2633,20 @@ impl ModelDownloads {
                     };
                     ui.text(note.to_string()).text_size(theme.typography.description);
                 }
-                // Only a guide: the download can still be agreed to and started.
-                if let Some(warning) = &warning {
-                    show_warning(ui, theme, warning);
-                }
-                for kind in &model.restrictions {
-                    let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
-                    let title = model.restriction_words(known, "title").unwrap_or_default();
-                    let note = model.restriction_words(known, "note").unwrap_or_default();
-                    status_readout(ui, theme, ReadoutTone::Warning, &title);
-                    ui.text(note).text_size(theme.typography.description);
+                if warning.is_some() || !model.restrictions.is_empty() {
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                        // Only a guide: the download can still be agreed to and started.
+                        if let Some(warning) = &warning {
+                            show_warning(ui, theme, warning);
+                        }
+                        for kind in &model.restrictions {
+                            let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
+                            let title = model.restriction_words(known, "title").unwrap_or_default();
+                            let note = model.restriction_words(known, "note").unwrap_or_default();
+                            status_readout(ui, theme, ReadoutTone::Warning, &title);
+                            ui.text(note).w_fill().text_size(theme.typography.description);
+                        }
+                    });
                 }
                 if let Some(notice) = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty()) {
                     ui.text(notice.to_string()).text_size(theme.typography.description);
@@ -2633,8 +2682,15 @@ impl ModelDownloads {
                     });
                 });
                 if let Some(url) = &review.link_error {
-                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::LINK_ERROR).to_string());
-                    ui.text(url).mono().text_size(theme.typography.description).selectable();
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Failed, |ui| {
+                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::LINK_ERROR).to_string());
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                            ui.text(url).w_fill().mono().text_size(theme.typography.description).selectable();
+                            if ui.button(text::COPY_ADDRESS.to_string()).small().outline().clicked() {
+                                ui.copy_text(url);
+                            }
+                        });
+                    });
                 }
 
                 crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
@@ -3297,7 +3353,7 @@ mod tests {
         }))
         .expect("a job");
         assert!(running.is_active());
-        assert_eq!(running.words(), "Downloading model… · 1.00 GiB / 2.00 GiB");
+        assert_eq!(running.words(), "Downloading model… · 50% · 1.00 / 2.00 GiB");
 
         let failed = Job::parse(&json!({ "job_id": "j2", "action": "download", "phase": "failed", "error_code": "insufficient_space" }))
             .expect("a job");

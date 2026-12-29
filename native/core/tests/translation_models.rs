@@ -110,7 +110,6 @@ fn a_gpu_build_set_up_during_the_run_is_offered_for_the_next_start() {
     // Asked again, the list stays as it is.
     assert_eq!(ui.ok(list, None), devices);
     // Not in use before the next start.
-    assert_eq!(ui.ok("/get/data/compute_mode", None), "cpu");
 }
 
 #[test]

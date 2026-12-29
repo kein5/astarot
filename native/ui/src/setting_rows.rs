@@ -831,7 +831,7 @@ fn choice<O>(
     let blocked = row.blocked.filter(|_| under_way.is_none()).map(|key| key.to_string());
     let work = beside.work.or(under_way.as_ref());
     page.row(ui, row.id, 0.0, |ui, page| {
-        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        let control = |ui: &mut Ui<'_>| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let waits = work.map(|work| work.words.as_str());
@@ -851,7 +851,12 @@ fn choice<O>(
                 said_under(ui, theme, blocked.as_deref(), row.refusal);
             });
             focused
-        });
+        };
+        if row.id == crate::rvc_page::rows::SOURCE {
+            segal_cpui::components::compact_field_row(ui, theme, &label, description.as_deref(), control);
+        } else {
+            setting_row_with_focus(ui, theme, &label, description.as_deref(), control);
+        }
     });
     (save, again_pressed)
 }
@@ -1231,6 +1236,11 @@ pub fn key_placeholder(has_key: bool, asked: Option<Key>) -> String {
 /// way to delete the saved key. What is typed is sent only on Enter; an empty field keeps the saved key. Answers what was done ([`KeyAction`]).
 #[allow(clippy::too_many_arguments)]
 pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &mut Writes, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> KeyAction {
+    service_key_row(ui, theme, page, texts, writes, link, ready, row, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn service_key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &mut Writes, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>, compact: bool) -> KeyAction {
     use astarot_i18n::keys::config_page::common as common_text;
     use astarot_i18n::keys::cpui::settings::translation as key_text;
 
@@ -1240,19 +1250,33 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
     let mut sent_with = None;
-    setting_row_with_focus(ui, theme, &label, row.description, |ui| {
+    let details = if compact { None } else { row.description };
+    setting_row_with_focus(ui, theme, &label, details, |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if pending { feedback::SAVING } else if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
-            ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            if !compact {
+                ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            }
             // Where the key typed next goes, while it is not the address saved.
             if let Some(url) = row.pair_url {
                 let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
                 ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
             }
             let spec = TextSpec { blocked: None, range: None, id: row.id, name: &label, description: row.description, saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
-            (focused, submitted) = text_field_with(ui, page, texts, spec, true);
-            // One under the other: they keep their whole words in a narrow window.
-            ui.column().gap(theme.spacing.xsmall).children(|ui| {
+            let controls = if compact && ui.available_width() > 260. * theme.ui_scaling_percent as f32 / 100. {
+                ui.row().items_center()
+            } else {
+                ui.column()
+            };
+            controls.w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                (focused, submitted) = text_field_with(ui, page, texts, spec, true);
+                if compact {
+                    let short = if pending { feedback::SAVING } else if row.has_key { key_text::SAVED_SHORT } else { key_text::EMPTY_SHORT };
+                    let color = if row.has_key && !pending { theme.palette.success } else { theme.palette.secondary_text };
+                    ui.row().rounded(theme.radii.group).bg(theme.palette.canvas).px(theme.spacing.small).children(|ui| {
+                        ui.text(short.to_string()).text_size(theme.typography.description).text_color(color);
+                    });
+                }
                 if row.has_key {
                     let words = key_text::DELETE_KEY.to_string();
                     let (confirmed, active) = texts.delete_key(ui, page, row.id, &label, &words, !ready || pending);

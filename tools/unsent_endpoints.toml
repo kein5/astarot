@@ -29,7 +29,6 @@ class = "legacy"
 endpoints = [
     "/get/data/available_releases",
     "/run/update_software",
-    "/run/update_cuda_software",
     "/get/data/selectable_release_channels",
 ]
 reason = "The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels"
@@ -37,17 +36,6 @@ reason_ja = "Tauri版は版の一覧を出し、選んだ版を入れていた�
 basis = "[App updates](../external-interfaces.md#app-updates)"
 basis_ja = "[アプリの更新](../external-interfaces.md#アプリの更新)"
 
-[[group]]
-class = "legacy"
-endpoints = [
-    "/get/data/auto_download_models",
-    "/set/enable/auto_download_models",
-    "/set/disable/auto_download_models",
-]
-reason = "Automatic download at startup was retired in 0.5.0. The core does not read the value"
-reason_ja = "起動時の自動取得は0.5.0で引退した。中核は値を読まない"
-basis = "[Cross-cutting behavior](../cross-cutting.md)"
-basis_ja = "[横断的な振る舞い](../cross-cutting.md)"
 
 [[group]]
 class = "legacy"
@@ -124,18 +112,8 @@ reason_ja = "CPUIは`ocr_readiness`と`feature_readiness`を求める。モデ�
 [[group]]
 class = "legacy"
 endpoints = [
-    "/get/data/main_window_sidebar_compact_mode",
-    "/set/enable/main_window_sidebar_compact_mode",
-    "/set/disable/main_window_sidebar_compact_mode",
-    "/get/data/message_box_ratio",
-    "/set/data/message_box_ratio",
-    "/get/data/textbox_ui_scaling",
-    "/set/data/textbox_ui_scaling",
-    "/get/data/transparency",
-    "/set/data/transparency",
     "/get/data/settings_window_geometry",
     "/set/data/settings_window_geometry",
-    "/get/data/compute_mode",
 ]
 reason = "The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls"
 reason_ja = "ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない"

@@ -205,37 +205,11 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::{Config, Environment, Platform, keys};
-    use crate::controller::{Core, Services};
-    use crate::dispatch::Output;
-    use crate::log::Log;
-    use serde_json::{Value, json};
+    use crate::config::keys;
+    use crate::controller::{Core, Services, test_support};
+    use serde_json::json;
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
-
-    struct Silent;
-
-    impl Output for Silent {
-        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
-        fn received(&self, _: &str, _: &Value) {}
-        fn note(&self, _: &str) {}
-    }
-
-    /// A core that is made and never started, with its settings in `dir`.
-    fn core(dir: &std::path::Path) -> Arc<Core> {
-        let env = Environment {
-            version: "0.0.0".into(),
-            state_dir: dir.to_path_buf(),
-            app_dir: dir.join("app"),
-            data_dir: dir.join("data"),
-            platform: Platform::current(),
-            compute_devices: vec![Environment::cpu_device()],
-            devices: None,
-            websocket_token: Some("test-token".into()),
-        };
-        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
-        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
-    }
 
     /// Waits until `chooser` asks for the credential lock that the test holds. From then on,
     /// nothing it does under the lock can have happened yet, however slowly it was started.
@@ -255,7 +229,7 @@ mod tests {
     #[test]
     fn an_entry_s_model_is_chosen_only_on_the_server_it_connected_and_under_the_credential_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path());
+        let core = test_support::core(dir.path(), Services::default());
         let config = core.config();
         let url = "http://127.0.0.1:9/v1";
         config.write_json(keys::TRANSCRIPTION_CUSTOM_URL, json!(url)).unwrap();

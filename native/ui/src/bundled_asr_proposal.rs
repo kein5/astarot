@@ -264,8 +264,45 @@ impl BundledAsrProposal {
         dialog(ui, theme, key, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match &phase {
                 Phase::Ask => {
-                    ui.text(tr!(text::BODY)).w_fill();
-                    ui.text(tr!(text::INPUTS_STOP)).w_fill();
+                    use cpui::IconName;
+                    let p = theme.palette;
+                    let small = theme.typography.description;
+                    let gap = theme.spacing.small;
+                    let wide = ui.available_width() >= 410. * theme.ui_scaling_percent as f32 / 100.;
+                    let pair = if wide { ui.row().items_center() } else { ui.column() };
+                    pair.w_fill().gap(gap).children(|ui| {
+                        for (next, icon, label, server, hint) in [
+                            (false, IconName::Layers, text::CURRENT_SOURCE, text::EXTERNAL_SOURCE, text::KEEP_URL),
+                            (true, IconName::Cpu, text::NEW_SOURCE, text::INTERNAL_SOURCE, text::USE_MODEL),
+                        ] {
+                            if next {
+                                ui.icon(if wide { IconName::ChevronRight } else { IconName::ArrowDown }).size(small).text_color(p.primary);
+                            }
+                            let color = if next { p.primary } else { p.secondary_text };
+                            ui.row().w_fill().items_center().p(gap).gap(gap).rounded(theme.radii.control)
+                                .border(1., if next { color.alpha(0.5) } else { p.border })
+                                .bg(if next { segal_cpui::tint_over(color.alpha(0.1), p.surface) } else { p.surface }).children(|ui| {
+                                    ui.icon(icon).size(theme.typography.title).text_color(color);
+                                    ui.column().w_fill().children(|ui| {
+                                        ui.text(label.to_string()).w_fill().text_size(small).text_color(color);
+                                        ui.text(server.to_string()).w_fill().font_weight(cpui::FontWeight::SEMIBOLD);
+                                        ui.text(hint.to_string()).w_fill().text_size(small).text_color(color);
+                                    });
+                                });
+                        }
+                    });
+                    let warn = p.state_warning;
+                    ui.flow().w_fill().items_center().gap(gap).p(gap).rounded(theme.radii.control)
+                        .bg(segal_cpui::tint_over(warn.alpha(0.1), p.surface)).border(1., warn.alpha(0.4)).children(|ui| {
+                            ui.icon(IconName::Warning).size(small).text_color(warn);
+                            ui.text(text::STOP_THESE.to_string()).text_size(small).text_color(warn);
+                            for (icon, label) in [(IconName::Mic, text::MIC_INPUT), (IconName::Headphones, text::LISTENING_INPUT)] {
+                                ui.row().items_center().gap(4).px(gap).py(2).rounded(small).border(1., warn.alpha(0.5)).children(|ui| {
+                                    ui.icon(icon).size(small).text_color(warn);
+                                    ui.text(label.to_string()).text_size(small).text_color(warn);
+                                });
+                            }
+                        });
                     ui.text(tr!(text::NOTE))
                         .w_fill()
                         .text_size(theme.typography.description)
@@ -274,7 +311,7 @@ impl BundledAsrProposal {
                         let decline = ui.button(tr!(text::DECLINE)).outline().response();
                         focus_when_shown(ui, &decline);
                         decline_clicked = decline.clicked();
-                        let accept = ui.button(tr!(text::ACCEPT)).primary().disabled(!ready).response();
+                        let accept = ui.button(tr!(text::ACCEPT)).outline().disabled(!ready).response();
                         accept_clicked = accept.clicked() && ready;
                     });
                 }
@@ -283,7 +320,7 @@ impl BundledAsrProposal {
                     status_readout(ui, theme, ReadoutTone::Info, &tr!(text::SWITCHING).to_string());
                     ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
                         let _ = ui.button(tr!(text::DECLINE)).outline().disabled(true).response();
-                        let _ = ui.button(tr!(text::ACCEPT)).primary().disabled(true).response();
+                        let _ = ui.button(tr!(text::ACCEPT)).outline().disabled(true).response();
                     });
                 }
                 Phase::Failed { message } => {

@@ -6,7 +6,7 @@ use cpui::accesskit::Role;
 use segal_cpui::{SegalTheme, SegalTypography, middle_ellipsis, sentence_prefix};
 
 /// How high a row of two lines is, one of one line, and the parts of both, in logical px at 100%.
-const ROW: f32 = 52.0;
+const ROW: f32 = 36.0;
 const SHORT_ROW: f32 = 40.0;
 const ICON: f32 = 17.0;
 /// The room at the sides of a row, and between its icon and its words.
@@ -78,10 +78,9 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
     let room = (width - x - ROW_PADDING).max(0.0);
 
     let name_font = Font::ui(theme.typography.body).weight(FontWeight::MEDIUM);
-    let value_font = Font::ui(theme.typography.description);
+    let value_font = Font::ui(11. * factor);
     let name_line = theme.typography.body * LINE;
-    let lines = name_line + row.value.map_or(0.0, |_| 1.0 + theme.typography.description * LINE);
-    let top = ((height - lines) * 0.5).round();
+    let top = ((height - name_line) * 0.5).round();
 
     // The mark stands after the name, so that no word moves when it comes or goes.
     let (dot, gap) = ((DOT * factor).round(), (DOT_GAP * factor).round());
@@ -94,8 +93,12 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
         painter.rounded(Rect::new(at, (top + (name_line - dot) * 0.5).round(), dot, dot), dot * 0.5, p.state_warning);
     }
     if let Some(value) = row.value {
-        let shown = sentence_prefix(value, room, |words| painter.measure(value_font, words));
-        painter.text(value_font, (x, (top + name_line + 1.0).round()), &shown, p.description_text);
+        let left = name_room - painter.measure(name_font, &name) - gap;
+        let shown = if left >= 28. * factor {
+            sentence_prefix(value, left, |words| painter.measure(value_font, words))
+        } else { String::new() };
+        let start = width - ROW_PADDING - painter.measure(value_font, &shown);
+        painter.text(value_font, (start, (height - 11. * factor * LINE) * 0.5), &shown, p.secondary_text);
         cut |= shown != value;
     }
     cut

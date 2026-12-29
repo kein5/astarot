@@ -137,6 +137,7 @@ pub fn row_id(action: &str) -> &'static str {
 /// The name of an action, as its row says it.
 pub fn action_label(action: &str) -> String {
     match action {
+        value if value.starts_with("workflow:") => astarot_i18n::keys::node_graph::settings::TRIGGER_HOTKEY.to_string(),
         "stop_all" => astarot_i18n::keys::io_flow::STOP_ALL.to_string(),
         "swap_translation_languages" => text::swap_translation_languages::LABEL.to_string(),
         "next_language_preset" => text::next_language_preset::LABEL.to_string(),
@@ -256,6 +257,7 @@ pub(crate) struct UnboundHotkey {
     pub action: String,
     keys: String,
     keymap_conflict: bool,
+    other_app: bool,
 }
 
 impl UnboundHotkey {
@@ -274,6 +276,15 @@ impl UnboundHotkey {
 /// `saved` is the `HOTKEYS` setting. Answers the actions whose key could not be bound, with why:
 /// the caller tells the user or the log, and the other keys stay bound.
 pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[&str]) -> Vec<(String, HotkeyError)> {
+    bind_with_workflow(service, saved, served, &[])
+}
+
+fn bind_with_workflow(
+    service: &dyn HotkeyService,
+    saved: &Value,
+    served: &[&str],
+    workflow: &[HotkeyBinding],
+) -> Vec<(String, HotkeyError)> {
     let desktop = service.desktop();
     let mut batch: Vec<(HotkeyBinding, String)> = Vec::new();
     if desktop.is_none() {
@@ -314,6 +325,18 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
         });
         if let Err(error) = bound {
             failed.push(((*action).to_owned(), error));
+        }
+    }
+    // Existing bindings, especially Stop all, always get the first choice.
+    for binding in workflow {
+        if desktop.is_some() {
+            if batch.iter().any(|(other, _)| other.accelerator == binding.accelerator) {
+                failed.push((binding.id.0.clone(), HotkeyError::AlreadyRegistered(binding.accelerator.clone())));
+            } else {
+                batch.push((binding.clone(), binding.accelerator.clone()));
+            }
+        } else if let Err(error) = service.register(binding.clone()) {
+            failed.push((binding.id.0.clone(), error));
         }
     }
     if let Some(desktop) = desktop {
@@ -358,6 +381,8 @@ enum Said {
 /// The page over a [`CoreLink`] and the app's hotkeys.
 #[derive(Default)]
 pub struct HotkeysPage {
+    workflow_epoch: Option<u64>,
+    workflow: Vec<HotkeyBinding>,
     writes: Writes,
     /// The action whose row waits for keys.
     recording: Option<&'static str>,
@@ -408,7 +433,7 @@ impl HotkeysPage {
         if !Chord::from_keys(&names).is_ok_and(|chord| chord.accelerator() == binding.accelerator) {
             return;
         }
-        let failed = UnboundHotkey { action, keys: shown_keys(&names), keymap_conflict: true };
+        let failed = UnboundHotkey { action, keys: shown_keys(&names), keymap_conflict: true, other_app: false };
         if conflicted {
             if !self.unbound.contains(&failed) {
                 self.newly_unbound.push(failed.clone());
@@ -452,8 +477,50 @@ impl HotkeysPage {
         self.bind(config, hotkeys);
     }
 
+    pub(crate) fn follow_workflow(&mut self, link: &CoreLink) -> bool {
+        let core = link.backend().core();
+        let epoch = core.delivery_epoch();
+        if self.workflow_epoch == Some(epoch) {
+            return false;
+        }
+        self.workflow_epoch = Some(epoch);
+        let had_keys = !self.workflow.is_empty();
+        self.workflow.clear();
+        if let Some(project) = core.active_project() {
+            for node in &project.graph.nodes {
+                if node.kind != astarot_core::controller::messages::plan::free_graph::TRIGGER_HOTKEY_KIND
+                    || !project.graph.node_is_enabled_in_graph(&node.id)
+                {
+                    continue;
+                }
+                let combo = node.trigger_hotkey().trim();
+                let Ok(chord) = Chord::parse(combo) else { continue };
+                let accelerator = chord.accelerator();
+                if !self.workflow.iter().any(|other| other.accelerator == accelerator) {
+                    self.workflow.push(HotkeyBinding {
+                        id: HotkeyId(format!("workflow:{epoch}:{combo}")),
+                        accelerator,
+                    });
+                }
+            }
+        }
+        had_keys || !self.workflow.is_empty()
+    }
+
+    pub(crate) fn fire_workflow(&self, link: &CoreLink, id: &HotkeyId) {
+        let core = link.backend().core();
+        if self.paused || self.workflow_epoch != Some(core.delivery_epoch()) {
+            return;
+        }
+        if self.workflow.iter().any(|binding| binding.id == *id)
+            && let Some(combo) = id.0.splitn(3, ':').nth(2)
+        {
+            core.fire_hotkey_trigger(combo);
+        }
+    }
+
     fn bind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
-        let failed = bind_saved_hotkeys(hotkeys, &config.hotkey_bindings(), &served_actions(config));
+        let failed = bind_with_workflow(hotkeys, &config.hotkey_bindings(), &served_actions(config), &self.workflow);
         self.could_not_bind(config, failed);
     }
 
@@ -466,9 +533,11 @@ impl HotkeysPage {
             if error == HotkeyError::Unsupported {
                 continue;
             }
-            let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+            let keys = self.workflow.iter().find(|binding| binding.id.0 == action)
+                .map(|binding| binding.accelerator.clone())
+                .or_else(|| saved_keys(&saved, &action).map(|names| shown_keys(&names))).unwrap_or_default();
             let keymap_conflict = matches!(error, HotkeyError::KeymapConflict(_));
-            let failed = UnboundHotkey { action, keys, keymap_conflict };
+            let failed = UnboundHotkey { action, keys, keymap_conflict, other_app: matches!(error, HotkeyError::AlreadyRegistered(_)) };
             if (keymap_conflict || matches!(error, HotkeyError::AlreadyRegistered(_))) && !self.unbound.contains(&failed) {
                 self.newly_unbound.push(failed.clone());
             }
@@ -497,6 +566,163 @@ impl HotkeysPage {
         let ready = link.is_some_and(CoreLink::is_ready);
         let busy = self.writes.has_pending();
         self.row(ui, theme, page, action, config, link, hotkeys, ready, busy);
+    }
+
+    /// Compact inline hotkey control for dense tables (such as Saved phrases): shows keycaps and
+    /// an icon-only clear button when assigned, a compact keyboard icon button when unassigned,
+    /// and a waiting frame while recording keys. Call [`Self::action_notices`] underneath the row
+    /// to show recording hints, conflicts, or desktop shortcut status.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compact_control(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        action: &'static str,
+        config: &Config,
+        link: Option<&CoreLink>,
+        hotkeys: &dyn HotkeyService,
+    ) {
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let busy = self.writes.has_pending();
+        let saved = &config.hotkey_bindings();
+        let label = action_label(action);
+        let keys = saved_keys(saved, action);
+        let id = row_id(action);
+        let recording = self.recording == Some(action);
+        let disabled = !ready || busy;
+        let words = if recording {
+            text::INPUT_PLACEHOLDER.to_string()
+        } else {
+            keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
+        };
+        let said = [label.as_str(), words.as_str()].join(": ");
+        let mut pressed: Option<cpui::Response> = None;
+        let mut cleared = false;
+
+        ui.row().gap(2.0).items_center().children(|ui| {
+            let field = if !recording && keys.is_none() {
+                let mut s = ui.theme();
+                let side = s.control_height_sm;
+                s.spacing = 0.0;
+                ui.with_theme(s, |ui| {
+                    ui.button("")
+                        .w(side)
+                        .icon(IconName::Keyboard)
+                        .small()
+                        .ghost()
+                        .disabled(disabled)
+                        .aria_label(&said)
+                        .tooltip(&said)
+                        .response()
+                })
+            } else {
+                let face = if recording {
+                    HotkeyFace::Waiting(&words)
+                } else {
+                    HotkeyFace::Keys(keys.as_deref().unwrap_or(&[]))
+                };
+                let factor = theme.ui_scaling_percent as f32 / 100.0;
+                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
+                drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
+                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).tooltip(&said).response()
+                })
+            };
+            land(ui, page, id, &field, disabled);
+            if saved.get(action).is_some_and(|keys| !keys.is_null()) {
+                let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
+                let mut s = ui.theme();
+                let side = (s.control_height_sm - 4.0).max(20.0);
+                s.control_height_sm = side;
+                s.spacing = 0.0;
+                let clear = ui.with_theme(s, |ui| {
+                    ui.button("")
+                        .w(side)
+                        .icon(IconName::Close)
+                        .small()
+                        .ghost()
+                        .disabled(disabled)
+                        .aria_label(&clear_words)
+                        .tooltip(&clear_words)
+                        .response()
+                });
+                if !disabled {
+                    page.tab_stop(&clear);
+                }
+                if clear.clicked() && !disabled {
+                    cleared = true;
+                    page.hand_over(ui, &field);
+                }
+            }
+            pressed = Some(field);
+        });
+
+        self.finish_hotkey_press(ui, action, pressed, cleared, recording, disabled, config, link, hotkeys);
+    }
+
+    /// Handles recording start/listen and clearing after a hotkey button and optional clear
+    /// button have been drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_hotkey_press(
+        &mut self,
+        ui: &mut Ui<'_>,
+        action: &'static str,
+        pressed: Option<cpui::Response>,
+        cleared: bool,
+        recording: bool,
+        disabled: bool,
+        config: &Config,
+        link: Option<&CoreLink>,
+        hotkeys: &dyn HotkeyService,
+    ) {
+        if let Some(field) = pressed {
+            if recording {
+                self.listen(ui, action, &field, config, link, hotkeys);
+            } else if field.clicked() && !disabled {
+                self.recording = Some(action);
+                let started_by = ui
+                    .input()
+                    .shortcuts
+                    .iter()
+                    .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                    .map(|shortcut| shortcut.key);
+                self.starter = started_by.map(|key| (key, std::time::Instant::now()));
+                self.said = None;
+                ui.focus(&field);
+            }
+        }
+        if cleared {
+            self.recording = None;
+            self.send(action, Value::Null, link);
+        }
+    }
+
+    /// Renders recording hints, conflicts, save refusals, or Wayland desktop-shortcut status
+    /// beneath a row that uses [`Self::compact_control`].
+    pub(crate) fn action_notices(&self, ui: &mut Ui<'_>, theme: &SegalTheme, action: &'static str, config: &Config, hotkeys: &dyn HotkeyService) {
+        let saved = &config.hotkey_bindings();
+        let keys = saved_keys(saved, action);
+        let id = row_id(action);
+        if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
+            if let Some(actual) = assigned.get(action) {
+                let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
+                status_readout(ui, theme, ReadoutTone::Info, &words);
+            } else if keys.is_some() {
+                status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
+            }
+        }
+        if self.recording == Some(action) {
+            status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
+        }
+        if let Some((said_for, Said::Refused(words))) = &self.said
+            && *said_for == action
+        {
+            status_readout(ui, theme, ReadoutTone::Warning, words);
+        }
+        said_under(ui, theme, None, self.writes.refusal(id));
+        if let Some(item) = self.unbound.iter().find(|item| item.action == action) {
+            status_readout(ui, theme, ReadoutTone::Warning, &item.words());
+        }
     }
 
     /// Binds the saved keys of the actions served now again, where the page is not shown and the
@@ -568,10 +794,16 @@ impl HotkeysPage {
         page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
             ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                 // Keep the rows under the pointer when the window regains focus.
-                status_readout(ui, theme, ReadoutTone::Info, &text::FOCUS_NOTICE.to_string());
-                desktop_controls(ui, theme, page, hotkeys);
-                if !hotkeys.is_supported() {
-                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
+                ui.row().w_fill().justify_end().children(|ui| {
+                    ui.text(text::FOCUS_NOTICE.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                });
+                if hotkeys.desktop().is_some() || !hotkeys.is_supported() {
+                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                        desktop_controls(ui, theme, page, hotkeys);
+                        if !hotkeys.is_supported() {
+                            status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
+                        }
+                    });
                 }
                 setting_group(ui, theme, &text::SECTION_LABEL_STOP.to_string(), |ui| {
                     for action in STOP {
@@ -585,9 +817,28 @@ impl HotkeysPage {
                 self.row(ui, theme, page, QUICK_CHAT, config, link, hotkeys, ready, busy);
                 // The window opens from here too, with or without a key: as its hotkey
                 // opens it, while the hotkeys are paused for this page.
-                let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
-                page.tab_stop(&open);
-                if open.clicked() {
+                let open_label = quick_chat::OPEN.to_string();
+                let mut open_clicked = false;
+                setting_row_trailing(ui, theme, &open_label, None, TrailingControl::Button, |ui| {
+                    let mut s = ui.theme();
+                    let side = s.control_height_sm;
+                    s.spacing = 0.0;
+                    let open = ui.with_theme(s, |ui| {
+                        ui.button("")
+                            .w(side)
+                            .icon(cpui::IconName::ExternalLink)
+                            .icon_only()
+                            .small()
+                            .outline()
+                            .aria_label(&open_label)
+                            .tooltip(&open_label)
+                            .response()
+                    });
+                    page.tab_stop(&open);
+                    open_clicked = open.clicked();
+                    open.focused()
+                }, |_| {});
+                if open_clicked {
                     self.open_quick_chat = true;
                 }
             });
@@ -653,7 +904,8 @@ impl HotkeysPage {
         // The button of the keys, and whether the ✕ beside it was pressed.
         let pressed: Cell<Option<cpui::Response>> = Cell::new(None);
         let cleared = Cell::new(false);
-        let control = |ui: &mut Ui<'_>| {
+        let conflict = self.unbound.iter().any(|item| item.action == action && item.other_app);
+        let mut control = |ui: &mut Ui<'_>| {
             let mut focused = false;
             ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
                 let words = if recording {
@@ -668,10 +920,17 @@ impl HotkeysPage {
                     None => HotkeyFace::Unassigned(&words),
                 };
                 let factor = theme.ui_scaling_percent as f32 / 100.0;
-                let size = (Sizing::from(face.width(ui, theme, factor)), ui.theme().control_height_sm);
-                let field = drawn_button(ui, theme, size, |painter| face.paint(painter, theme, factor, disabled), |ui| {
-                    ui.button(&words).small().ghost().w_fill().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response()
-                });
+                if !recording && keys.is_none() {
+                    segal_cpui::components::state_chip(ui, theme, &words, ReadoutTone::Info);
+                } else {
+                    let width = face.width(ui, theme, factor);
+                    ui.row().rounded(theme.radii.small).when(conflict, |row| row.border(1., theme.palette.state_failed)).children(|ui| {
+                        ui.canvas(width, ui.theme().control_height_sm).paint(|painter| face.paint(painter, theme, factor, disabled));
+                    });
+                }
+                let verb = if keys.is_some() { text::CHANGE_KEY } else { text::ASSIGN_KEY };
+                let field = ui.button(verb.to_string()).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
+                if let Some(hint) = &description { ui.tooltip(&field, hint); }
                 land(ui, page, id, &field, disabled);
                 focused |= field.focused();
                 pressed.set(Some(field));
@@ -703,55 +962,21 @@ impl HotkeysPage {
             });
             focused
         };
-        setting_row_trailing(ui, theme, &label, description.as_deref(), TrailingControl::Button, control, |ui| {
-            if let Some(field) = pressed.take() {
-                if recording {
-                    self.listen(ui, action, &field, config, link, hotkeys);
-                } else if field.clicked() && !disabled {
-                    // The button waits for keys; it keeps the keyboard, so that the keys
-                    // pressed next come to it.
-                    self.recording = Some(action);
-                    // Started by the keyboard: the key that pressed the button is noted.
-                    let started_by = ui
-                        .input()
-                        .shortcuts
-                        .iter()
-                        .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
-                        .map(|shortcut| shortcut.key);
-                    self.starter = started_by.map(|key| (key, std::time::Instant::now()));
-                    self.said = None;
-                    ui.focus(&field);
+        ui.row().w_fill().min_h(44. * theme.ui_scaling_percent as f32 / 100.).flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                ui.text(&label);
+                if conflict {
+                    segal_cpui::components::state_chip(ui, theme, &text::APP_CONFLICT.to_string(), ReadoutTone::Failed);
                 }
-            }
-            if cleared.get() {
-                self.recording = None;
-                self.send(action, Value::Null, link);
-            }
-            if let Some(ShortcutStatus::Active { assigned, .. }) = hotkeys.desktop().map(|desktop| desktop.status()) {
-                if let Some(actual) = assigned.get(action) {
-                    let words = tr!(own_text::DESKTOP_ASSIGNED, keys = actual).to_string();
-                    status_readout(ui, theme, ReadoutTone::Info, &words);
-                } else if keys.is_some() {
-                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::DESKTOP_UNASSIGNED.to_string());
-                }
-            }
-            if self.recording == Some(action) {
-                status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
-            }
-            let refused = match &self.said {
-                Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
-                _ => None,
-            };
-            if let Some(refused) = refused {
-                status_readout(ui, theme, ReadoutTone::Warning, refused);
-            }
-            said_under(ui, theme, None, self.writes.refusal(id));
+            });
+            control(ui);
+        });
+        ui.column().w_fill().children(|ui| {
+            self.finish_hotkey_press(ui, action, pressed.take(), cleared.get(), recording, disabled, config, link, hotkeys);
+            self.action_notices(ui, theme, action, config, hotkeys);
             if action == QUICK_CHAT && keys.is_none() && let Some(owner) = quick_chat_conflict(saved) {
                 let words = tr!(own_text::QUICK_CHAT_CONFLICT, action = action_label(&owner)).to_string();
                 status_readout(ui, theme, ReadoutTone::Info, &words);
-            }
-            if let Some(item) = self.unbound.iter().find(|item| item.action == action) {
-                status_readout(ui, theme, ReadoutTone::Warning, &item.words());
             }
         });
     }
@@ -808,6 +1033,48 @@ mod tests {
     use cpui::Mods;
 
     use super::*;
+
+    #[test]
+    fn workflow_hotkeys_pause_and_reject_queued_presses_after_a_switch() {
+        use astarot_core::config::{Environment, Platform};
+        use astarot_core::controller::messages::plan::node_values::NodeValue;
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = astarot_core::backend::Options::new(Environment {
+            version: "0.10.0-test".into(),
+            state_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            platform: Platform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.logs = false;
+        let link = CoreLink::start(options, crate::core_link::Hooks::default());
+        let core = link.backend().core();
+        let mut draft = core.default_project().duplicate("Shortcut".into());
+        let key = draft.graph.add_node("core.trigger.hotkey", [100, 200]).unwrap();
+        draft.graph.nodes.iter_mut().find(|n| n.id == key).unwrap().set_own(&NodeValue::TriggerHotkey("Ctrl+F9".into()));
+        let gate = draft.graph.add_node("core.toggle_gate", [300, 200]).unwrap();
+        draft.graph.connect_ports(&key, "event", &gate, "toggle").unwrap();
+        let saved = core.save_project(draft).unwrap();
+        assert!(core.select_project(saved.clone(), core.revoke_delivery()));
+        let mut page = HotkeysPage::new();
+        assert!(page.follow_workflow(&link));
+        let id = page.workflow[0].id.clone();
+        assert_eq!(page.workflow[0].accelerator, "Ctrl+F9");
+        page.fire_workflow(&link, &id);
+        assert_eq!(core.toggle_gate_node(&gate), Some(true));
+        page.paused = true;
+        page.fire_workflow(&link, &id);
+        assert_eq!(core.toggle_gate_node(&gate), Some(false));
+        page.paused = false;
+        assert!(core.select_project(saved, core.revoke_delivery()));
+        assert!(page.follow_workflow(&link));
+        page.fire_workflow(&link, &id);
+        assert_eq!(core.toggle_gate_node(&gate), Some(false));
+        let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
 
     fn press(key: impl Into<KeyCode>, ctrl: bool, shift: bool, alt: bool) -> Shortcut {
         Shortcut { mods: Mods { cmd: false, ctrl, alt, shift }, key: key.into() }

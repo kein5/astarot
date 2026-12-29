@@ -413,7 +413,11 @@ impl SegalTypography {
     }
 }
 
-/// Motion timings in seconds (`DESIGN.md` / `variables.css`).
+/// Motion timings in seconds (`DESIGN.md` / CPUI built-in transitions).
+///
+/// `fast` (0.12 s) governs control feedback (hover, focus, switches), matching `cpui::Theme::motion`.
+/// `normal` (0.20 s) governs panel, drawer, and reveal transitions, matching CPUI's built-in
+/// reveal factor (`5/3 * 0.12`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegalMotion {
     pub fast: f32,
@@ -425,14 +429,38 @@ impl SegalMotion {
     pub const fn default_motion() -> Self {
         Self {
             fast: 0.12,
-            normal: 0.22,
+            normal: 0.20,
             reduced: false,
         }
     }
 
-    /// Effective transition duration in seconds (`0.0` when reduced motion is active).
+    /// Effective fast transition duration in seconds (`0.0` when reduced motion is active).
     pub const fn effective_fast(self) -> f32 {
         if self.reduced { 0.0 } else { self.fast }
+    }
+
+    /// Effective reveal/panel transition duration in seconds (`0.0` when reduced motion is active).
+    pub const fn effective_normal(self) -> f32 {
+        if self.reduced { 0.0 } else { self.normal }
+    }
+
+    /// Standard ease-out [`cpui::Motion`] for fast control feedback transitions.
+    pub fn fast_motion(self) -> cpui::Motion {
+        cpui::Motion::new(self.effective_fast())
+    }
+
+    /// Standard ease-out [`cpui::Motion`] for reveal, drawer, and panel transitions.
+    pub fn normal_motion(self) -> cpui::Motion {
+        cpui::Motion::new(self.effective_normal())
+    }
+
+    /// Whether continuous foreground motion (indeterminate progress, spinners, active flow)
+    /// should advance and request display-refresh frames.
+    ///
+    /// Pauses under reduced motion, when feedback motion is disabled in the active CPUI theme,
+    /// or while the window is not focused.
+    pub fn continuous_enabled(self, ui: &cpui::Ui<'_>) -> bool {
+        !self.reduced && ui.theme().motion_enabled(cpui::MotionEffect::Feedback) && ui.window_focused()
     }
 }
 
@@ -692,5 +720,64 @@ mod tests {
         assert_eq!(low.ui_scaling_percent, UI_SCALING_MIN);
         let high = SegalTheme::lilac().with_ui_scaling(999);
         assert_eq!(high.ui_scaling_percent, UI_SCALING_MAX);
+    }
+
+    #[test]
+    fn motion_tokens_provide_consistent_durations_and_continuous_gate() {
+        let normal = SegalMotion::default_motion();
+        assert_eq!(normal.effective_fast(), 0.12);
+        assert_eq!(normal.effective_normal(), 0.20);
+        assert_eq!(normal.fast_motion(), cpui::Motion::new(0.12));
+        assert_eq!(normal.normal_motion(), cpui::Motion::new(0.20));
+
+        let reduced = SegalMotion { reduced: true, ..normal };
+        assert_eq!(reduced.effective_fast(), 0.0);
+        assert_eq!(reduced.effective_normal(), 0.0);
+        assert_eq!(reduced.fast_motion(), cpui::Motion::new(0.0));
+        assert_eq!(reduced.normal_motion(), cpui::Motion::new(0.0));
+
+        struct Probe {
+            theme: SegalTheme,
+            enabled: bool,
+        }
+        impl cpui::App for Probe {
+            fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+                self.enabled = self.theme.motion.continuous_enabled(ui);
+            }
+        }
+        let check = |theme: SegalTheme, cpui_theme: cpui::Theme, focused: bool| {
+            let mut ctx = cpui::Context::new(cpui_theme);
+            ctx.set_window_focused(focused);
+            let mut target = cpui::Offscreen::new(64.0, 32.0, 1.0).unwrap();
+            let mut app = Probe { theme, enabled: false };
+            let _ = ctx.frame(&mut target, &mut app);
+            app.enabled
+        };
+
+        let base = SegalTheme::lilac();
+        assert!(check(base, base.to_cpui_theme(), true));
+        assert!(!check(base, base.to_cpui_theme(), false));
+        assert!(!check(base.with_reduced_motion(true), base.with_reduced_motion(true).to_cpui_theme(), true));
+        assert!(!check(
+            base,
+            base.to_cpui_theme().with_motion_effect(cpui::MotionEffect::Feedback, false),
+            true,
+        ));
+    }
+}
+
+/// Disabled primary actions stay opaque. The label is two steps lighter
+/// than #aeb0c0 to clear 5.2:1 against the neutral fill.
+pub const DISABLED_PRIMARY: Color = Color::hex(0x3b3c46);
+pub const DISABLED_EDGE: Color = Color::hex(0x9294a4);
+pub const DISABLED_LABEL: Color = Color::hex(0xb0b2c2);
+
+#[test]
+fn disabled_action_contrast() {
+    assert!(contrast_ratio(DISABLED_LABEL, DISABLED_PRIMARY) >= 5.2);
+    assert!(contrast_ratio(DISABLED_EDGE, DISABLED_PRIMARY) >= 3.5);
+    let palette = SegalPalette::lilac();
+    for ground in [palette.surface_elevated, palette.surface, palette.canvas, palette.rail] {
+        assert!(contrast_ratio(DISABLED_EDGE, ground) >= 3.0);
     }
 }

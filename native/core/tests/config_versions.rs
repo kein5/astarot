@@ -85,6 +85,21 @@ fn the_settings_of_removed_features_are_not_written_back() {
     // VR UI after them: a saved file of that time still names their settings. They must not come back as
     // unknown keys kept for a newer version.
     let retired = json!({
+        "PATH_LOCAL": true,
+        "GITHUB_URL": true,
+        "GITHUB_RELEASES_LIST_URL": true,
+        "MIN_SUPPORTED_VERSION": true,
+        "SELECTABLE_TAB_NO_LIST": true,
+        "SELECTED_TAB_TARGET_LANGUAGES_NO_LIST": true,
+        "SEND_MESSAGE_BUTTON_TYPE_LIST": true,
+        "COMPUTE_MODE": true,
+        "MAIN_WINDOW_SIDEBAR_COMPACT_MODE": true,
+        "TRANSPARENCY": true,
+        "TEXTBOX_UI_SCALING": true,
+        "MESSAGE_BOX_RATIO": true,
+        "AUTO_DOWNLOAD_MODELS": true,
+        "LEGACY_MODEL_DOWNLOAD_CONSENTS": true,
+        "LOCAL_ASR_MIGRATION": true,
         "WHISPER_WEIGHT_TYPE": "small",
         "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE": { "device": "cpu", "device_index": 0 },
         "SELECTED_TRANSCRIPTION_COMPUTE_TYPE": "int8",
@@ -350,8 +365,6 @@ fn a_translation_device_that_needs_a_restart_is_kept_for_the_next_start() {
     let mut env = environment(dir.path());
     env.compute_devices = vec![cpu.clone(), waiting.clone()];
     let config = Config::open_with(env, MemoryStore::new());
-    // Not in use yet.
-    assert_eq!(config.get("COMPUTE_MODE"), "cpu");
     config.set("SELECTED_TRANSLATION_COMPUTE_DEVICE", json!({ "device": "cuda", "device_index": 0, "device_name": "NVIDIA GPU (CUDA)" })).unwrap();
     assert_eq!(config.get("SELECTED_TRANSLATION_COMPUTE_DEVICE"), waiting);
     config.set("SELECTED_TRANSLATION_COMPUTE_TYPE", json!("float16")).unwrap();
@@ -364,7 +377,6 @@ fn a_translation_device_that_needs_a_restart_is_kept_for_the_next_start() {
     let config = Config::open_with(env, MemoryStore::new());
     assert_eq!(config.get("SELECTED_TRANSLATION_COMPUTE_DEVICE"), cuda);
     assert_eq!(config.get("SELECTED_TRANSLATION_COMPUTE_TYPE"), "float16");
-    assert_eq!(config.get("COMPUTE_MODE"), "cuda");
     config.close();
     drop(config);
 

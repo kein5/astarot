@@ -1,10 +1,10 @@
 //! The update endpoints of the Python backend ([`controller.py`]: `listAvailableReleases`,
-//! `updateSoftware`, `updateCudaSoftware`, `checkSoftwareUpdated`; [`model.py`]).
+//! `updateSoftware`, `checkSoftwareUpdated`; [`model.py`]).
 //!
 //! The updater itself belongs to the host: the core receives
 //! one from [`super::Services::software_updates`]. The app (`native/app/src/update.rs`)
-//! gives the same updater its own update page uses: GitHub releases of the project, the
-//! channel of the running version, signed downloads. Without a host the updater is
+//! uses that service for update checks. Its IPC install method reports a download failure.
+//! Only the app update page installs signed downloads. Without a host the updater is
 //! [`Disabled`], which answers as Python shipped it (`BUILTIN_UPDATER_ENABLED = False`): no
 //! release is listed, the start-up check reports no update, and asking to update fails with
 //! `UPDATE_SOFTWARE_DOWNLOAD`.
@@ -16,10 +16,6 @@
 //! A channel the user sets is checked again the same way (#1017), and the check of the channel
 //! set before no longer reports: what `/run/software_update_info` said last is always about the
 //! channel set now ([`UpdateChecks`]).
-//!
-//! `/run/update_cuda_software` stays in the IPC contract and does what `/run/update_software`
-//! does. Python switched to the CUDA package there; from 0.5.0 that package held the same files,
-//! and since #288 there is no CUDA package at all.
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
@@ -196,11 +192,6 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // The version to update to: `str(data) if data else None`.
     b.command("/run/update_software", OPEN, |core, TextIfAny(version)| {
         core.run_software_update("/run/update_software", version);
-        ok_true()
-    });
-    // Kept for the IPC contract; the same update (#288).
-    b.command("/run/update_cuda_software", OPEN, |core, TextIfAny(version)| {
-        core.run_software_update("/run/update_cuda_software", version);
         ok_true()
     });
 }

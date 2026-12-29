@@ -137,6 +137,8 @@ The UI pushes `(open_plan_id, dirty, editor_generation)` to a lightweight shared
 
 ## Schema 3 native editing
 
+Workflow files use [Schema 4](data-and-persistence.md). The CLI keeps Schema 3 for graph exports and resolved workflow snapshots, including the version reported by `plan list` and `plan show`.
+
 File mode and live mode share one `FreeGraph` editing engine in `native/core`. The legacy schema 1/2 fixed four-route projection (`projection.rs`) is removed without a compatibility flag.
 
 ### Graph commands and batching
@@ -144,7 +146,7 @@ File mode and live mode share one `FreeGraph` editing engine in `native/core`. T
 | Command | Behavior and checks |
 |---|---|
 | `graph json <PLAN> [--with-ports]` | Outputs Schema 3 graph (`nodes`, `edges`, `requires`, `templateOrigin`); `--with-ports` adds port definitions and cardinality |
-| `graph validate <PLAN \| ->` | Validates a saved Schema 3 workflow or stdin JSON (Schema 3 graph or `astarot-workflow-1` preset). Rejects legacy projection JSON with `ValidationFailed` (3) and guides re-export from the saved workflow |
+| `graph validate <PLAN \| ->` | Validates a saved Schema 3 or 4 workflow or stdin JSON (Schema 3 graph or `astarot-workflow-1` preset). Rejects legacy projection JSON with `ValidationFailed` (3) and guides re-export from the saved workflow |
 | `graph add <PLAN> <KIND> [--xy X,Y] [--name NAME]` | Adds any addable node kind; consent-requiring kinds start with `enabled: false`; returns generated `nodeId` |
 | `graph dup <PLAN> <NODE_ID> [--offset DX,DY]` | Duplicates a node, stripping `consentConfirmed` and `consentVersion` and setting `enabled: false` |
 | `graph rm <PLAN> <NODE_ID> [--splice]` | Removes a node; refuses `requiredGuard`; `--splice` rejects `SafetyGuardBypass` and `SpliceAmbiguousInputs` |
@@ -337,6 +339,8 @@ UIは`(open_plan_id, dirty, editor_generation)`を`native/core`側の軽量な�
 
 ## Schema 3のネイティブ編集
 
+ワークフローの保存には[Schema 4](data-and-persistence.md)を使います。CLIでグラフを書き出すときや解決済みのワークフローを返すときはSchema 3を使います。`plan list`と`plan show`がこれらに対して返す版も3です。
+
 ファイルモードとライブモードは`native/core`の単一の`FreeGraph`編集エンジンを共有する。固定4経路の旧射影（`projection.rs`）は互換フラグを残さず廃止する。
 
 ### グラフコマンドとバッチ
@@ -344,7 +348,7 @@ UIは`(open_plan_id, dirty, editor_generation)`を`native/core`側の軽量な�
 | コマンド | 振る舞いと検査 |
 |---|---|
 | `graph json <PLAN> [--with-ports]` | Schema 3グラフ（`nodes`、`edges`、`requires`、`templateOrigin`）を出力する。`--with-ports`でポート定義と多重度を付与する |
-| `graph validate <PLAN \| ->` | 保存済みSchema 3ワークフローまたは標準入力JSON（Schema 3グラフまたは`astarot-workflow-1`プリセット）を検証する。旧射影JSONは`ValidationFailed`（3）で拒否し、保存ファイルからの再出力を案内する |
+| `graph validate <PLAN \| ->` | 保存済みのSchema 3または4のワークフローまたは標準入力JSON（Schema 3グラフまたは`astarot-workflow-1`プリセット）を検証する。旧射影JSONは`ValidationFailed`（3）で拒否し、保存ファイルからの再出力を案内する |
 | `graph add <PLAN> <KIND> [--xy X,Y] [--name NAME]` | 追加可能な全ノード種類を追加する。同意必須種類は`enabled: false`で生成し、生成した`nodeId`を返す |
 | `graph dup <PLAN> <NODE_ID> [--offset DX,DY]` | ノードを複製し、`consentConfirmed`と`consentVersion`を剥奪して`enabled: false`にする |
 | `graph rm <PLAN> <NODE_ID> [--splice]` | ノードを削除する。`requiredGuard`は拒否し、`--splice`は`SafetyGuardBypass`と`SpliceAmbiguousInputs`を拒否する |

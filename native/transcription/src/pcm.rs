@@ -48,16 +48,12 @@ pub fn to_mono(samples: &[i16], channels: usize) -> Vec<i16> {
         .collect()
 }
 
-fn gcd(a: u32, b: u32) -> u32 {
-    if b == 0 { a } else { gcd(b, a % b) }
-}
-
 /// `audioop.ratecv(data, 2, 1, from, to, None)`: linear interpolation of mono samples.
 pub fn ratecv(samples: &[i16], from: u32, to: u32) -> Vec<i16> {
     if from == to || from == 0 || to == 0 {
         return samples.to_vec();
     }
-    let divisor = gcd(from, to);
+    let divisor = num_integer::gcd(from, to);
     let (inrate, outrate) = (i64::from(from / divisor), i64::from(to / divisor));
     let mut out = Vec::with_capacity(samples.len() * outrate as usize / inrate as usize + 1);
     let (mut previous, mut current) = (0i64, 0i64);

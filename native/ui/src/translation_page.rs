@@ -671,6 +671,7 @@ impl TranslationPage {
             setting_group(ui, theme, &tr!(text::api_section::LABEL).to_string(), |ui| {
                 ui.text(tr!(text::api_section::DESC)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
                 ui.text(tr!(text::LLM_PRIVACY_LEAD)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                ui.text(own_text::KEY_HELP.to_string()).w_fill().text_size(theme.typography.description);
                 let saved_keys = config.read(keys::AUTH_KEYS);
                 for service in key_services() {
                     let has_key = saved_keys.has(service.engine);
@@ -682,8 +683,10 @@ impl TranslationPage {
                     if service.row == rows::GOOGLE_KEY {
                         self.show_papago(ui, theme, page, config, link, ready, saved_keys.has("Papago_API"), &mut open);
                     }
+                }
+                for service in key_services() {
                     if let Some(model) = &service.model {
-                        let blocked = (!has_key).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
+                        let blocked = (!saved_keys.has(service.engine)).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
                         self.model_row(ui, theme, page, config, link, ready, model, service.row, blocked);
                     }
                 }
@@ -837,19 +840,34 @@ impl TranslationPage {
     #[allow(clippy::too_many_arguments)]
     fn show_papago(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, has_key: bool, open: &mut Option<&'static str>) {
         let saved = config.translation().papago_client_id;
-        self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved, Some(placeholder_text::PAPAGO_ID.to_string()));
-        let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
-        // The core checks the secret with the Client ID it has saved: while a new ID is on its
-        // way, the secret waits, so that it is not checked against the ID before.
-        let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
-        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None, placeholder: Some(placeholder_text::PAPAGO_SECRET) }).get_key {
-            *open = Some(page_url);
-        }
+        let fields = if ui.available_width() >= 540. * theme.ui_scaling_percent as f32 / 100. {
+            ui.row()
+        } else {
+            ui.column()
+        };
+        fields.w_fill().gap(theme.spacing.small).children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved, Some(placeholder_text::PAPAGO_ID.to_string()));
+            });
+            ui.column().w_fill().children(|ui| {
+                let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
+                // The core checks the secret with the Client ID it has saved: while a new ID is on its
+                // way, the secret waits, so that it is not checked against the ID before.
+                let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
+                if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None, placeholder: Some(placeholder_text::PAPAGO_SECRET) }).get_key {
+                    *open = Some(page_url);
+                }
+            });
+        });
     }
 
     /// A row with an API key ([`key_row`]). Answers what was done.
     fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> KeyAction {
-        key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
+        if row.page_url.is_some() {
+            crate::setting_rows::service_key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row, true)
+        } else {
+            key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
+        }
     }
 
     /// The model of a service, among the ones it lists.

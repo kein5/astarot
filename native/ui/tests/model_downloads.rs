@@ -202,7 +202,9 @@ fn the_review_shows_the_file_its_license_and_size_and_cannot_start_before_the_co
     stage.review(0);
     assert_eq!(stage.app.downloads.reviewed(), Some("free"));
     assert!(stage.says("Model download and terms"), "{:?}", stage.names());
-    assert!(stage.says("Free Voice · Apache-2.0 · 30.0 MiB"), "{:?}", stage.names());
+    for word in ["Free Voice", "Apache-2.0", "30.0 MiB"] {
+        assert!(stage.says(word), "{word}: {:?}", stage.names());
+    }
     assert!(stage.says("This connects to Hugging Face"), "what the download connects to is said");
     // Back has the keyboard: Enter starts nothing.
     assert_eq!(stage.focused(), Some((Role::Button, text::BACK.to_string())));
@@ -296,7 +298,7 @@ fn a_running_download_shows_its_progress_and_offers_no_other_review() {
         "downloaded": { "nc": { "model": "somewhere" } },
     });
     let stage = Stage::new(state);
-    assert!(stage.says("Downloading model… · 15.0 MiB / 30.0 MiB"), "{:?}", stage.names());
+    assert!(stage.says("Downloading model… · 50% · 15.0 / 30.0 MiB"), "{:?}", stage.names());
     assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ProgressIndicator));
     assert_eq!(stage.named(Role::Button, &tr!(text::CANCEL_NAMED, name = "Free Voice").to_string()).len(), 1);
     // The downloaded model says so and has no review; the remaining one waits for the download.

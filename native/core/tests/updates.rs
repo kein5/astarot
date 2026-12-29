@@ -30,8 +30,8 @@ fn without_a_host_updater_an_update_reports_that_it_could_not_download() {
     for (endpoint, data, version) in [
         ("/run/update_software", None, Value::Null),
         ("/run/update_software", Some(json!("0.5.0")), json!("0.5.0")),
-        ("/run/update_cuda_software", Some(json!("")), Value::Null),
-        ("/run/update_cuda_software", Some(json!("0.5.1-beta.1")), json!("0.5.1-beta.1")),
+        ("/run/update_software", Some(json!("")), Value::Null),
+        ("/run/update_software", Some(json!("0.5.1-beta.1")), json!("0.5.1-beta.1")),
     ] {
         let mark = ui.send(endpoint, data);
         // The update runs on its own thread, so its failure can come before the answer.
@@ -158,15 +158,13 @@ fn a_launched_update_is_not_reported_and_gets_the_version() {
     ui.wait_endpoint(mark, "/run/update_software");
     assert_eq!(recording.wait_for_installs(2)[1], Some("0.5.0".to_string()));
 
-    // The CUDA endpoint stays in the contract and makes the same update (#288).
-    let mark = ui.send("/run/update_cuda_software", Some(json!("0.6.0")));
-    ui.wait_endpoint(mark, "/run/update_cuda_software");
+    assert_eq!(ui.request("/run/update_cuda_software", None)["status"], 404);
+    let mark = ui.send("/run/update_software", Some(json!("0.6.0")));
+    ui.wait_endpoint(mark, "/run/update_software");
     assert_eq!(recording.wait_for_installs(3)[2], Some("0.6.0".to_string()));
 
     std::thread::sleep(std::time::Duration::from_millis(100));
-    for endpoint in ["/run/update_software", "/run/update_cuda_software"] {
-        assert!(ui.on(0, endpoint).iter().all(|l| l["status"] == 200), "{endpoint}: only the answers");
-    }
+    assert!(ui.on(0, "/run/update_software").iter().all(|l| l["status"] == 200));
     ui.stop();
 }
 
@@ -176,7 +174,7 @@ fn a_signature_that_does_not_verify_is_reported_with_the_version() {
     ui.ready();
     for (endpoint, data, version) in [
         ("/run/update_software", Some(json!("0.6.0")), json!("0.6.0")),
-        ("/run/update_cuda_software", None, Value::Null),
+        ("/run/update_software", None, Value::Null),
     ] {
         let mark = ui.send(endpoint, data);
         let failed = ui.wait_from(mark, "the failure", |l| l["endpoint"] == endpoint && l["status"] == 400);

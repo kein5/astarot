@@ -469,6 +469,16 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(app.node_graph().metrics.right_drawer);
     assert!((app.node_graph().metrics.canvas_w - canvas_w_before).abs() < 0.5, "overlay must not push canvas");
     assert!((app.node_graph().metrics.drawer_w - 398.0).abs() < 1.0);
+    let tree = ctx.accessibility();
+    let visible = |key: astarot_i18n::Key| tree.nodes.iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some(&key.to_string()));
+    assert!(visible(ng::settings::TRANSLATION_DEFAULTS));
+    assert!(visible(ng::settings::INSTRUCTIONS_SAFETY));
+    assert!(!visible(ng::DUPLICATE_ROW_TITLE) && !visible(ng::settings::COMMON_OF_DEFAULT));
+    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.description() == Some(&ng::EDIT_NEEDS_DUPLICATE.to_string())));
+    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.description().is_some_and(|d| d.contains(&ng::settings::COMMON_OF_DEFAULT.to_string())
+            && d.contains(&ng::settings::TRANSLATION_INSTRUCTIONS_INHERIT_HINT.to_string()))));
     save_offscreen_png(&target, "03-panel-open-right-1280x720.png");
 
     // 3. Wheel zoom alone zooms around cursor (Decision 366 Q2) and keeps emergency stop visible.
@@ -649,7 +659,26 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         last_stop: None,
         notice: None,
     };
-    let nodes_to_fit = app.node_graph().current_project(&base_projects).graph.nodes;
+    let closeup = app.node_graph().current_project(&base_projects);
+    let socket = port_screen_pos(&app, &closeup, &glossary_id, PortDirection::In, "text");
+    ctx.input.pointer = Some(socket);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "port-hover.png");
+    let glossary = closeup.graph.nodes.iter().find(|n| n.id == glossary_id).unwrap();
+    let center = port_graph_position(glossary, PortDirection::In, "text").unwrap();
+    app.node_graph_mut().canvas.preview_wire_override = Some(WireDragState {
+        from_node: "asr.mic".into(),
+        from_port: "text".into(),
+        from_dir: PortDirection::Out,
+        port_kind: PortKind::Text,
+        current_graph: center,
+    });
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "port-snap.png");
+    assert_eq!(app.node_graph().canvas.wire_preview.as_ref().unwrap().to_node, glossary_id);
+    app.node_graph_mut().canvas.preview_wire_override = None;
+    ctx.input.pointer = None;
+    let nodes_to_fit = closeup.graph.nodes;
     app.node_graph_mut().canvas.camera.fit_nodes(&nodes_to_fit, vp.w, vp.h);
     step_frames(&mut ctx, &mut target, &mut app, 2);
 
@@ -2259,7 +2288,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             eprintln!("short search {panel:?} {field:?} {first:?}");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 54. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), if scale == 200 { 38. } else { 32. });
@@ -2302,13 +2331,13 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         }
         // One above the other in one column, with the list open as in the rail, and above the
         // bottom bar.
-        let pages = [ng::sidebar::LOG, ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
+        let pages = [ng::sidebar::LOG, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
         for pair in pages.windows(2) {
             assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
             assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
-        assert!(pages[2].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
+        assert!(pages[3].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
         let pages_top = pages[0].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
@@ -2368,7 +2397,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0, "{shot} {field:?}");
             assert!(first.y1 <= (panel.y + panel.h) as f64, "{shot} {first:?}");
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 26. }, "{shot}");
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 46. }, "{shot}");
             click_graph_control(&mut ctx, &mut target, &mut host, field);
             assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
             ctx.input.push_key(Key::Down);
@@ -2904,13 +2933,16 @@ fn resize_keeps_both_ends_and_commits_once() {
     let bounds = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_,n)| {
         (n.role()==Role::Button && n.label()?.contains(name)).then(||n.bounds()).flatten()
     }).expect("complete node name");
+    // The accessible canvas includes the port rings on both sides. Resize the card body.
+    let overhang = f64::from(segal_cpui::node_card::PORT_OVERHANG);
+    let body_width = |ctx: &Context| bounds(ctx).width() - 2. * overhang;
     let initial = bounds(&ctx);
-    assert_eq!(initial.width(),300.);
+    assert_eq!(body_width(&ctx),284.);
     save_offscreen_png(&target, "width-default100.png");
-    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1-10.) as f32, (r.y0+20.) as f32) };
+    let grip = |ctx:&Context| { let r = bounds(ctx); ((r.x1 - overhang - 2.) as f32, (r.y0+20.) as f32) };
     let start = grip(&ctx);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0+470.,start.1));
-    assert_eq!(bounds(&ctx).width(),736.);
+    assert_eq!(body_width(&ctx),720.);
     assert_eq!(bounds(&ctx).height(),initial.height());
     save_offscreen_png(&target,"width-max100.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::UNDO.to_string());
@@ -2923,7 +2955,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     ctx.input.pressed=false;
     ctx.input.pointer=Some((start.0+160.,start.1));
     step_frames(&mut ctx,&mut target,&mut app,4);
-    assert_eq!(bounds(&ctx).width(),460.);
+    assert_eq!(body_width(&ctx),444.);
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx,&mut target,&mut app,2);
     (ctx.input.down,ctx.input.released)=(false,true);
@@ -2933,7 +2965,7 @@ fn resize_keeps_both_ends_and_commits_once() {
     step_frames(&mut ctx,&mut target,&mut app,3);
     assert_eq!(bounds(&ctx),initial);
     drag_between(&mut ctx,&mut target,&mut app,start,(start.0-120.,start.1));
-    assert_eq!(bounds(&ctx).width(),236.);
+    assert_eq!(body_width(&ctx),220.);
     save_offscreen_png(&target,"width-min100.png");
     app.node_graph_mut().canvas.request_focus_node(id.clone());
     step_frames(&mut ctx,&mut target,&mut app,3);
@@ -2955,10 +2987,10 @@ fn resize_keeps_both_ends_and_commits_once() {
     save_offscreen_png(&target,"width-tooltip100.png");
     assert!(ctx.accessibility().nodes.iter().any(|(_,n)|n.value().is_some_and(|s|s.contains(name) && s.contains(&ng::RESIZE_HINT.to_string()))));
     ctx.input.shift=true;
-    for (key,width) in [(Key::Right,256.),(Key::Left,236.),(Key::Down,300.)] {
+    for (key,width) in [(Key::Right,240.),(Key::Left,220.),(Key::Down,284.)] {
         ctx.input.push_key(key);
         step_frames(&mut ctx,&mut target,&mut app,4);
-        assert_eq!(bounds(&ctx).width(),width);
+        assert_eq!(body_width(&ctx),width);
     }
     run.shutdown();
 }
@@ -3455,6 +3487,16 @@ fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation(
     run.shutdown();
 }
 
+fn asks_to_switch(ctx: &Context, before: &str, after: &str) -> bool {
+    let tree = ctx.accessibility();
+    let title = flow_text::SWITCH_TITLE.to_string();
+    let labels: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Label)
+        .filter_map(|(_, n)| n.label().or(n.value())).collect();
+    let pair = |key: astarot_i18n::Key, name: &str| labels.windows(2).any(|w| w == [key.to_string().as_str(), name]);
+    tree.nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&title))
+        && pair(flow_text::SWITCH_STOP, before) && pair(flow_text::SWITCH_START, after)
+}
+
 #[test]
 fn workflow_keyboard_order_collapse_and_cancel_start() {
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -3546,7 +3588,7 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     assert_eq!(focused_label(&ctx),"字幕B");
     press!(Space);
     save_offscreen_png(&target,"switch.png");
-    assert!(ctx.accessibility().nodes.iter().any(|(_,n)| n.label().is_some_and(|s|s.contains("字幕A") && s.contains("字幕B"))));
+    assert!(asks_to_switch(&ctx, &a.name, &b.name));
     press!(Escape);
     assert_eq!(core.running_workflow().unwrap().id,a.id);
     assert_eq!(focused_label(&ctx),"字幕B");
@@ -3624,7 +3666,7 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         let bell = if has(ctx, ng::UNREAD_NOTIFICATIONS) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
         click_access_node(ctx, target, app, &bell.to_string());
         let tree = ctx.accessibility();
-        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
+        assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
         assert_eq!(tree.nodes.iter().filter(|(_, n)| {
             n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())
         }).count(), expected);
@@ -3866,18 +3908,51 @@ fn stop_report_lists_all_five_results() {
     for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {
         assert!(tree.nodes.iter().any(|(_,n)| n.label().or_else(||n.value()).is_some_and(|s|s.contains(&key.to_string()) && s.contains(&ng::sidebar::STOPPED.to_string()))),"{key}");
     }
-    ctx.input.text = "xyz-no-match".into();
-    step_frames(&mut ctx,&mut target,&mut app,1);
-    ctx.input.text.clear();
-    step_frames(&mut ctx,&mut target,&mut app,3);
-    assert_eq!(app.node_graph().canvas.camera.zoom, previous);
-    save_offscreen_png(&target, "history-filter.png");
-    let empty = ng::NO_NOTICE_MATCH.to_string();
-    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(&empty)));
+    // Five rows make one notification. The filter appears at five notifications.
+    assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx,&mut target,&mut app,3);
     click_access_node(&mut ctx,&mut target,&mut app,&ng::NOTIFICATIONS.to_string());
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())));
+    run.shutdown();
+}
+
+#[test]
+fn sidebar_shortcut_opens_hotkeys_above_resources() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let name = PageId::Hotkeys.label().to_string();
+    // Start from the graph for each click. Probe the center and two pixels inside each edge.
+    for (width, height, fx, fy) in [
+        (870., 654., 0.5, 0.5),
+        (870., 654., 0., 0.5),
+        (870., 654., 1., 0.5),
+        (870., 654., 0.5, 0.),
+        (870., 654., 0.5, 1.),
+        (640., 480., 0.5, 0.5),
+    ] {
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(width, height, 1.);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        let tree = ctx.accessibility();
+        let button = |label: &str| tree.nodes.iter().find_map(|(_, n)| {
+            (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten()
+        }).unwrap();
+        let shortcut = button(&name);
+        let resources = button(&ng::sidebar::RESOURCES.to_string());
+        assert!(shortcut.y1 <= resources.y0);
+        assert_eq!((shortcut.x0, shortcut.x1, shortcut.height()), (resources.x0, resources.x1, resources.height()));
+        if fx == 0.5 && fy == 0.5 {
+            save_offscreen_png(&target, &format!("hotkeys-{width}.png"));
+        }
+        let x = shortcut.x0 + 2. + (shortcut.width() - 4.) * fx;
+        let y = shortcut.y0 + 2. + (shortcut.height() - 4.) * fy;
+        click_at(&mut ctx, &mut target, &mut app, x as f32, y as f32);
+        assert!(!app.is_graph_workspace(), "click at ({x}, {y}) in {shortcut:?}");
+        assert_eq!(app.settings_frame().page(), PageId::Hotkeys);
+    }
     run.shutdown();
 }
 
@@ -4075,6 +4150,7 @@ fn every_icon_of_the_sidebar_has_one_size_and_every_icon_of_the_bottom_bar_anoth
             step_frames(&mut ctx, &mut target, &mut app, 4);
         }
         let both = [
+            (PageId::Hotkeys.label(), IconName::Keyboard, side),
             (ng::sidebar::RESOURCES, IconName::Layers, side),
             (ng::sidebar::SETTINGS, IconName::Settings, side),
             (ng::NOTIFICATIONS, IconName::Bell, bar),
@@ -4156,9 +4232,9 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
             for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
                 let at = format!("{percent}%, {screen:?}, {fold}");
                 let toggle = button(&ctx, fold).unwrap_or_else(|| panic!("{at}: no fold button"));
-                let [resources, settings] = [ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
-                assert!(settings.y0 >= resources.y1, "{at}: {resources:?} {settings:?}");
-                for page in [resources, settings] {
+                let pages = [PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&ctx, key).expect("a page button"));
+                assert!(pages.windows(2).all(|pair| pair[1].y0 >= pair[0].y1), "{at}: {pages:?}");
+                for page in pages {
                     if fold == ng::sidebar::COLLAPSE {
                         // With its name beside the icon, as wide as the rows of the workflows.
                         let row = row(&ctx);
@@ -4169,10 +4245,10 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
                         assert!((page.x0 + page.x1 - toggle.x0 - toggle.x1).abs() <= 1., "{at}: {page:?} is not under {toggle:?}");
                     }
                 }
-                places.push([resources, settings].map(|page| (page.y0, page.y1)));
+                places.push(pages.map(|page| (page.y0, page.y1)));
                 click_access_node(&mut ctx, &mut target, &mut app, &fold.to_string());
             }
-            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves neither");
+            assert_eq!(places[0], places[1], "{percent}%, {screen:?}: folding moves a button");
         }
     }
     run.shutdown();
@@ -4293,7 +4369,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     let (x, y) = middle(switch);
     click_at(&mut ctx, &mut target, &mut app, x, y);
     let asks = |ctx: &Context| {
-        ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains("字幕A") && label.contains("字幕B")))
+        asks_to_switch(ctx, &other.name, &saved.name)
     };
     assert!(asks(&ctx), "the question names both workflows");
     ctx.input.push_key(cpui::Key::Escape);
@@ -5265,7 +5341,7 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 8), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 7), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -5714,7 +5790,7 @@ fn bottom_bar_and_view_tools_are_disabled_under_a_dialog_while_stop_stays_enable
     click_graph_control(&mut ctx, &mut target, &mut host, bell_bounds);
     for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
     assert!(host.view.template_dialog.open);
-    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::FILTER_NOTICES.to_string())));
+    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::CLOSE_NOTIFICATIONS.to_string())));
 
     // Close the dialog with Escape: everything returns to enabled.
     ctx.input.push_key(Key::Escape);

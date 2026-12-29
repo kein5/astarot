@@ -30,7 +30,7 @@ use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::tts_page::TtsPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
-use astarot_ui::core_link::{CoreLink, endpoint};
+use astarot_ui::core_link::CoreLink;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::vrchat_page::{Presence, VrchatPage};
 use cpui::accesskit::{Role, Toggled};
@@ -215,13 +215,14 @@ impl App for Host {
                     self.vrchat.left(config, Some(&link));
                     let now = Instant::now();
                     self.captions.poll(&link, config, now);
-                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now);
+                    self.appearance.poll(&link, true);
+                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now, |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    self.appearance.poll(&link, true);
-                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
                 PageId::Appearance => {
                     self.appearance.poll(&link, false);
@@ -721,7 +722,6 @@ impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOut {
 #[test]
 fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     use astarot_ui::notices::Notices;
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let _language = astarot_i18n::testing::use_language("en");
     // "Check for updates at start" is on, and the app's updater says that 9.9.9 is out.
@@ -733,7 +733,7 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     let link = &run.link;
     let config = link.backend().core().config();
     // The core checks on a thread of its own, and says what it found by its own line.
-    eventually("the core says what its check found", || link.latest_push(UPDATE_INFO_LINE).is_some());
+    eventually("the core says what its check found", || link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
 
     let mut page = UpdaterPage::new();
     assert_eq!(*page.status(), UpdateStatus::Idle);
@@ -809,7 +809,6 @@ impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutByHand {
 
 #[test]
 fn a_version_the_check_at_start_found_without_a_file_of_this_copy_is_offered_to_get_by_hand() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let run = Run::start_with(|settings, services| {
         settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
@@ -818,7 +817,7 @@ fn a_version_the_check_at_start_found_without_a_file_of_this_copy_is_offered_to_
     run.ready();
     let link = &run.link;
     let config = link.backend().core().config();
-    eventually("the core says what its check found", || link.latest_push(UPDATE_INFO_LINE).is_some());
+    eventually("the core says what its check found", || link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
 
     // As a check of the page's own says it: no download is offered.
     let mut page = UpdaterPage::new();
@@ -866,7 +865,6 @@ impl UpdateService for Answers {
 
 #[test]
 fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages_own_answer() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let start = |on: &'static str| {
         let run = Run::start_with(move |settings, services| {
@@ -874,7 +872,7 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
             services.software_updates = Arc::new(NewerIsOutOn(on));
         });
         run.ready();
-        eventually("the core says what its check found", || run.link.latest_push(UPDATE_INFO_LINE).is_some());
+        eventually("the core says what its check found", || run.link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
         run
     };
     let until_free = |page: &mut UpdaterPage, link: &CoreLink, config: &Config| {
@@ -964,7 +962,6 @@ impl UpdateService for FetchesWhenLetGo {
 
 #[test]
 fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_channel_said() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let run = Run::start_with(|settings, services| {
         settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
@@ -973,7 +970,7 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     run.ready();
     let link = &run.link;
     let config = link.backend().core().config();
-    let said_on = |channel: &str| link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == channel);
+    let said_on = |channel: &str| link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some_and(|said| said.result["channel"] == channel);
     eventually("the core says what its check of the stable channel found", || said_on("stable"));
 
     // The offer of the stable channel is being fetched.
@@ -985,7 +982,7 @@ fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_chann
     assert!(page.fetch(&updater, UpdateChannel::Stable));
 
     // Meanwhile the beta channel is chosen, and the core says what its check of that one found.
-    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    link.send_command(astarot_core::dispatch::CoreCommand::SetReleaseChannel(astarot_core::protocol::input::Text("beta".into())));
     eventually("the beta channel is saved and checked", || config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && said_on("beta"));
     page.poll(Some(link), config);
     assert!(page.is_busy());
@@ -1034,7 +1031,6 @@ impl UpdateService for InstallsAnother {
 
 #[test]
 fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel() {
-    use astarot_ui::updater_page::UPDATE_INFO_LINE;
 
     let run = Run::start_with(|settings, services| {
         settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
@@ -1063,9 +1059,9 @@ fn an_update_that_waits_for_the_restart_gives_way_to_no_other_version_or_channel
     page.put_off_restart();
 
     // Another channel is chosen meanwhile, and the core finds another version on it.
-    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    link.send_command(astarot_core::dispatch::CoreCommand::SetReleaseChannel(astarot_core::protocol::input::Text("beta".into())));
     eventually("the core checks the beta channel", || {
-        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == "beta")
+        config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some_and(|said| said.result["channel"] == "beta")
     });
     page.poll(Some(link), config);
     assert_eq!(*page.status(), UpdateStatus::Verified);
@@ -1095,7 +1091,7 @@ fn with_the_check_at_start_off_nothing_is_asked_and_nothing_is_offered() {
     let run = Run::start_with(move |_, services| services.software_updates = Arc::new(Counting(counted)));
     run.ready();
     let link = &run.link;
-    eventually("the core says that it did not look", || link.latest_push(astarot_ui::updater_page::UPDATE_INFO_LINE).is_some());
+    eventually("the core says that it did not look", || link.latest_event(astarot_ui::core_link::LatestPush::SoftwareUpdateInfo).is_some());
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "the updater is not asked");
     let mut page = UpdaterPage::new();
     page.poll(Some(link), link.backend().core().config());
@@ -1611,9 +1607,9 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     stage.frames_until("the page has read both lists and the host", |stage| {
         stage.app.device.devices(Source::Speaker).len() == 2
             && stage.app.device.devices(Source::Mic).len() == 2
-            && stage.node(Role::ComboBox, "Microphone device: Host/driver").value() == Some(support::AUDIO_SYSTEM)
+            && stage.says("Speaker A")
     });
-    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
+    assert!(stage.find(Role::ComboBox, "Microphone device: Host/driver").is_none());
     let reads_before_refresh = run.received();
     stage.tab_to(Role::Button, "Microphone device: Refresh devices");
     stage.key(Key::Space);
@@ -1626,15 +1622,15 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     }
     // While the core chooses, the choice takes no change.
     assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
-    assert!(stage.node(Role::ComboBox, device).is_disabled());
-    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    assert!(stage.find(Role::ComboBox, device).is_none());
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
 
     // Auto select off, with the keyboard: the speaker can be chosen, the microphone still not.
     stage.tab_to(Role::Switch, auto);
     stage.key(Key::Space);
     stage.frames_until("the core saves it", |stage| !stage.app.config().read(keys::AUTO_SPEAKER_SELECT));
     stage.frames_until("the choice takes a change", |stage| !stage.node(Role::ComboBox, device).is_disabled());
-    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
     stage.tab_to(Role::ComboBox, device);
     stage.key(Key::Down);
     stage.frames_until("the core saves the speaker", |stage| stage.app.config().read(keys::SELECTED_SPEAKER_DEVICE) == "Speaker B");
@@ -2243,7 +2239,8 @@ fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "saved_phrases": true }));
+    let id = run.link.request_command(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
     eventually("saved phrases feature enabled", || run.link.take_reply(id).is_some());
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     stage.frames(3);
@@ -2437,7 +2434,8 @@ fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
     let mut stage = stage_on(&run, PageId::Hotkeys);
     // Saved before, and held by another program: binding them on leaving fails.
     let config = run.link.backend().core().config();
-    run.link.request(&endpoint::set_data("hotkeys"), Some(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] })));
+    let hotkeys = <Option<astarot_core::protocol::input::HotkeysChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] }));
+    run.link.request_command(astarot_core::dispatch::CoreCommand::SetHotkeys(hotkeys));
     eventually("the core saves the keys", || config.hotkeys().hotkeys.keys("stop_voice") == Some(&["Ctrl".to_owned(), "Alt".to_owned(), "Q".to_owned()][..]));
     stage.app.frame.open_page(PageId::Translation);
     stage.frames(3);
@@ -2502,6 +2500,32 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.frames_until("the area can be put back", |stage| !stage.node(Role::Button, "Use the whole window").is_disabled());
     stage.click(Role::Button, "Use the whole window");
     stage.frames_until("the core saves the whole window", |stage| stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
+
+    // The preview and sliders describe the same crop. Dragging previews both axes locally,
+    // then sends the window crop on release without changing the headset crop.
+    stage.frames(4);
+    let headset = stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION);
+    let bounds = stage.node(Role::Image, "Desktop window reading area").bounds().unwrap();
+    let (x, y) = (bounds.x0 as f32 + 5., bounds.y0 as f32 + 5.);
+    stage.ctx.input.pointer = Some((x, y));
+    stage.frames(1);
+    stage.ctx.input.pressed = true;
+    stage.ctx.input.down = true;
+    stage.frames(1);
+    stage.ctx.input.pressed = false;
+    stage.ctx.input.pointer = Some((x + (bounds.width() as f32 - 10.) * 0.25, y + (bounds.height() as f32 - 10.) * 0.5));
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Image, "Desktop window reading area").value(), Some("75% × 50%"));
+    assert_eq!(stage.app.config().read_json(keys::OCR_CAPTURE_REGION)["x"].as_f64(), Some(0.));
+    stage.ctx.input.down = false;
+    stage.ctx.input.released = true;
+    stage.frames(1);
+    stage.ctx.input.pointer = None;
+    stage.ctx.input.released = false;
+    stage.frames_until("the core saves the dragged corner", |stage| {
+        stage.app.config().read(keys::OCR_CAPTURE_REGION).coordinates() == Some([0.25, 0.5, 0.75, 0.5])
+    });
+    assert_eq!(stage.app.config().read_json(keys::OCR_VR_CAPTURE_REGION), headset);
 
     // Another page chosen while a name is typed and not saved: it is saved as the page goes.
     stage.click(Role::TextInput, name);
@@ -2608,7 +2632,7 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     assert!(!stage.says("too-short"), "what was typed is not shown");
     // The field itself is empty: a masked draft would not show either.
     assert_eq!(stage.node(Role::PasswordInput, key).value().unwrap_or_default(), "", "what was typed is not kept");
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Not saved"));
 
     // An address without http:// is not sent, and Escape puts the saved one back.
     let url = "LM Studio URL";
@@ -2789,18 +2813,26 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.key(Key::Enter);
     stage.frames_until("the core saves the address", |stage| stage.app.config().transcription().custom_url == "http://127.0.0.1:8000/v1");
 
-    // The engine is chosen among the ones the core says it can use; the others are listed with
-    // what they need.
+    // The engine is chosen among the ones the core says it can use; the others are listed in the
+    // engine section's info hint with what they need.
     let config = run.link.backend().core().config();
     assert_eq!(config.transcription().engine, None, "none is chosen in a new profile");
-    assert!(stage.says("Groq Whisper: Register its API key"));
+    let has_hint = |stage: &Stage<Host>, needle: &str| {
+        stage
+            .ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.description().is_some_and(|d| d.contains(needle)))
+    };
+    assert!(has_hint(&stage, "Groq Whisper: Register its API key"));
     config.write_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
     assert!(stage.app.frame.open_setting("transcription.engine"));
     stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
     stage.key(Key::Down);
     stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
     assert!(!stage.app.transcription.engine_not_chosen());
-    assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
+    assert!(!has_hint(&stage, "Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
     drop(stage);
     let restarted = run.restart();
     let saved = restarted.link.backend().core().config().transcription();
@@ -3359,7 +3391,8 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     let run = Run::start();
     run.ready();
     let config = run.link.backend().core().config();
-    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "saved_phrases": true }));
+    let id = run.link.request_command(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
     eventually("the feature is on", || run.link.take_reply(id).is_some());
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     let phrases = |stage: &Stage<Host>| stage.app.config().read_json(keys::SAVED_PHRASES);
@@ -3380,7 +3413,8 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let wav = dir.path().join("hello.wav");
     silent_wav(&wav, 500);
-    assert!(stage.says("No audio file. The phrase is read aloud."));
+    stage.click(Role::Button, "Audio settings for saved phrase 2");
+    assert!(stage.says("No audio (reads phrase aloud)"));
     stage.click(Role::Button, "Audio for saved phrase 2: Choose file");
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav.clone()]));
@@ -3390,8 +3424,12 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     eventually("the audio's change is answered", || !stage.app.saved_phrases.waits(&run.link));
     assert_eq!(phrases(&stage)["saved_phrase_2"]["audio"]["name"], "hello.wav", "nothing waited while the audio was taken in");
     stage.frames_until("the core keeps the audio", |stage| phrases(stage)["saved_phrase_2"]["audio"]["name"] == "hello.wav");
-    stage.frames_until("the row says it plays", |stage| stage.says("hello.wav (0.5 s) plays instead of reading the phrase aloud."));
+    stage.frames_until("the row says it plays", |stage| stage.says("hello.wav · 0.5s"));
     std::fs::remove_file(&wav).expect("the chosen file is only read");
+
+    // Audition plays the slot's audio through the core; with TTS off, the refusal is shown inline.
+    stage.click(Role::Button, "Play the audio of saved phrase 2");
+    stage.frames_until("the speech-off refusal appears", |stage| stage.says("Text to speech (TTS) is off"));
 
     // Removed: read aloud again.
     stage.click(Role::Button, "Remove the audio of saved phrase 2");
@@ -3399,7 +3437,9 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     // Recording needs words: an empty slot cannot record. The page takes the removal's answer
     // in a frame after the core has saved it.
     stage.frames_until("the slot can record again", |stage| !stage.node(Role::Button, "Record the voice of saved phrase 2").is_disabled());
+    stage.click(Role::Button, "Audio settings for saved phrase 1");
     assert!(stage.node(Role::Button, "Record the voice of saved phrase 1").is_disabled());
+    stage.click(Role::Button, "Audio settings for saved phrase 2");
 
     // New words, and Record pressed before they are saved: the recording waits for the save.
     // The page left before then, the recording does not start, there or on coming back.
@@ -3430,16 +3470,46 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
 }
 
 #[test]
+fn saved_phrases_fits_all_eight_slots_within_the_default_window_even_with_one_drawer_open() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start_with(|settings, _| {
+        settings["UI_LANGUAGE"] = serde_json::json!("ja");
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    stage.target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    stage.frames(4);
+
+    let slot8_label = astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::slot::LABEL, number = 8).to_string();
+    let slot8_bounds = stage.node(Role::TextInput, &slot8_label).bounds().expect("slot 8 bounds");
+    assert!(slot8_bounds.y1 <= 654.0, "slot 8 collapsed bottom {} exceeds 654px", slot8_bounds.y1);
+
+    let toggle8 = astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::audio::TOGGLE_FOR, number = 8).to_string();
+    stage.click(Role::Button, &toggle8);
+    let choose8 = format!(
+        "{}: {}",
+        astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::audio::LABEL, number = 8),
+        astarot_i18n::keys::path_picker::CHOOSE_FILE
+    );
+    let choose8_bounds = stage.node(Role::Button, &choose8).bounds().expect("slot 8 drawer bounds");
+    assert!(choose8_bounds.y1 <= 654.0, "slot 8 expanded drawer bottom {} exceeds 654px", choose8_bounds.y1);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
-    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&serde_json::json!({ "saved_phrases": true }));
+    let id = run.link.request_command(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
     eventually("the feature is on", || run.link.take_reply(id).is_some());
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     let dir = tempfile::tempdir().expect("tempdir");
     let wav = dir.path().join("hello.wav");
     silent_wav(&wav, 500);
+    stage.click(Role::Button, "Audio settings for saved phrase 2");
     let choose = "Audio for saved phrase 2: Choose file";
     stage.click(Role::Button, choose);
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");

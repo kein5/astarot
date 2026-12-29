@@ -259,59 +259,30 @@ impl Handle {
         let _ = self.tx.send(LoopMsg::Cmd(Command::InterruptSpeech));
     }
 
-    pub(super) fn send_turn(&self, text: String, channel: InputChannel) -> Result<Value, UiErrorCode> {
+    fn request<T>(
+        &self,
+        command: impl FnOnce(mpsc::SyncSender<Result<T, UiErrorCode>>) -> Command,
+    ) -> Result<T, UiErrorCode> {
         if self.session_cancel.is_cancelled() {
             return Err(UiErrorCode::TalkNotReady);
         }
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self
-            .tx
-            .send(LoopMsg::Cmd(Command::Turn {
-                text,
-                channel,
-                reply: reply_tx,
-            }))
-            .is_err()
-        {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        reply_rx
+        let (reply, result) = mpsc::sync_channel(1);
+        self.tx.send(LoopMsg::Cmd(command(reply))).map_err(|_| UiErrorCode::TalkNotReady)?;
+        result
             .recv_timeout(TURN_RPC_TIMEOUT + Duration::from_secs(2))
             .unwrap_or(Err(UiErrorCode::TalkCodexDisconnected))
+    }
+
+    pub(super) fn send_turn(&self, text: String, channel: InputChannel) -> Result<Value, UiErrorCode> {
+        self.request(|reply| Command::Turn { text, channel, reply })
     }
 
     pub(super) fn cancel_turn(&self) -> Result<bool, UiErrorCode> {
-        if self.session_cancel.is_cancelled() {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self
-            .tx
-            .send(LoopMsg::Cmd(Command::CancelTurn { reply: reply_tx }))
-            .is_err()
-        {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        reply_rx
-            .recv_timeout(TURN_RPC_TIMEOUT + Duration::from_secs(2))
-            .unwrap_or(Err(UiErrorCode::TalkCodexDisconnected))
+        self.request(|reply| Command::CancelTurn { reply })
     }
 
     pub(super) fn new_thread(&self) -> Result<Value, UiErrorCode> {
-        if self.session_cancel.is_cancelled() {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self
-            .tx
-            .send(LoopMsg::Cmd(Command::NewThread { reply: reply_tx }))
-            .is_err()
-        {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        reply_rx
-            .recv_timeout(TURN_RPC_TIMEOUT + Duration::from_secs(2))
-            .unwrap_or(Err(UiErrorCode::TalkCodexDisconnected))
+        self.request(|reply| Command::NewThread { reply })
     }
 
     pub(super) fn resolve_approval(
@@ -319,24 +290,7 @@ impl Handle {
         request_id: RequestId,
         decision: SingleUseDecision,
     ) -> Result<Value, UiErrorCode> {
-        if self.session_cancel.is_cancelled() {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self
-            .tx
-            .send(LoopMsg::Cmd(Command::ResolveApproval {
-                request_id,
-                decision,
-                reply: reply_tx,
-            }))
-            .is_err()
-        {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        reply_rx
-            .recv_timeout(TURN_RPC_TIMEOUT + Duration::from_secs(2))
-            .unwrap_or(Err(UiErrorCode::TalkCodexDisconnected))
+        self.request(|reply| Command::ResolveApproval { request_id, decision, reply })
     }
 
     pub(super) fn resolve_user_input(
@@ -344,24 +298,7 @@ impl Handle {
         request_id: RequestId,
         answers: BTreeMap<String, Vec<String>>,
     ) -> Result<Value, UiErrorCode> {
-        if self.session_cancel.is_cancelled() {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self
-            .tx
-            .send(LoopMsg::Cmd(Command::ResolveUserInput {
-                request_id,
-                answers,
-                reply: reply_tx,
-            }))
-            .is_err()
-        {
-            return Err(UiErrorCode::TalkNotReady);
-        }
-        reply_rx
-            .recv_timeout(TURN_RPC_TIMEOUT + Duration::from_secs(2))
-            .unwrap_or(Err(UiErrorCode::TalkCodexDisconnected))
+        self.request(|reply| Command::ResolveUserInput { request_id, answers, reply })
     }
 
     pub(super) fn stage_image(&self, jpeg: Vec<u8>) -> bool {
@@ -911,68 +848,6 @@ pub(super) fn start_session(
     handle
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish_session(
-    core: &Core,
-    state: &Mutex<State>,
-    answers_said: &Mutex<answers::Answers>,
-    cues: &avatar_cues::Cues,
-    handle: &Handle,
-    conn: Option<&CodexConnection>,
-    failure: Option<&'static str>,
-    failure_spoken: Option<&str>,
-    rate_limited: bool,
-    rate_limit_resets_at: Option<i64>,
-) {
-    if let Some(c) = conn {
-        c.join_reader();
-    }
-    handle.set_connection(None);
-    handle.speech.shutdown();
-    handle.staged_image.store(false, Ordering::Release);
-
-    if let Some(spoken) = failure_spoken {
-        announce_failure(core, state, answers_said, cues, spoken);
-    }
-
-    let notices = answers_said.lock().unwrap().closed(false);
-    for notice in notices {
-        tell_answer(core, Some(notice));
-    }
-    cues.hear(avatar_cues::Happening::Closed);
-
-    let session_id = state.lock().unwrap().id;
-    let final_codex = CodexSnapshot {
-        session_id: Some(session_id),
-        thread_id: None,
-        task_state: if failure.is_some() { "failed" } else { "idle" },
-        active_turn_id: None,
-        queued_next_turn: false,
-        pending_approval: None,
-        pending_user_input: None,
-        rate_limited,
-        rate_limit_resets_at,
-        last_error: failure,
-    };
-    handle.set_snapshot(core, final_codex);
-
-    let status = {
-        let mut st = state.lock().unwrap();
-        st.stop_media();
-        if st.phase != "failed" {
-            match failure {
-                Some(code) => {
-                    st.phase = "failed";
-                    st.error = Some(code);
-                }
-                None => st.phase = "idle",
-            }
-        }
-        st.status()
-    };
-    core.notify("talk_ai_status", status);
-}
-
 fn rate_limit_spoken_message(resets_at: Option<i64>) -> String {
     match resets_at {
         Some(ts) => format!(
@@ -993,11 +868,65 @@ fn run_worker(
     loop_tx: mpsc::Sender<LoopMsg>,
     loop_rx: mpsc::Receiver<LoopMsg>,
 ) {
+    let finish = |conn: Option<&CodexConnection>,
+                  failure: Option<&'static str>,
+                  failure_spoken: Option<&str>,
+                  rate_limited: bool,
+                  rate_limit_resets_at: Option<i64>| {
+        if let Some(c) = conn {
+            c.join_reader();
+        }
+        handle.set_connection(None);
+        handle.speech.shutdown();
+        handle.staged_image.store(false, Ordering::Release);
+
+        if let Some(spoken) = failure_spoken {
+            announce_failure(&core, &state, &answers_said, &cues, spoken);
+        }
+
+        let notices = answers_said.lock().unwrap().closed(false);
+        for notice in notices {
+            tell_answer(&core, Some(notice));
+        }
+        cues.hear(avatar_cues::Happening::Closed);
+
+        let session_id = state.lock().unwrap().id;
+        let final_codex = CodexSnapshot {
+            session_id: Some(session_id),
+            thread_id: None,
+            task_state: if failure.is_some() { "failed" } else { "idle" },
+            active_turn_id: None,
+            queued_next_turn: false,
+            pending_approval: None,
+            pending_user_input: None,
+            rate_limited,
+            rate_limit_resets_at,
+            last_error: failure,
+        };
+        handle.set_snapshot(&core, final_codex);
+
+        let status = {
+            let mut st = state.lock().unwrap();
+            st.stop_media();
+            if st.phase != "failed" {
+                match failure {
+                    Some(code) => {
+                        st.phase = "failed";
+                        st.error = Some(code);
+                    }
+                    None => st.phase = "idle",
+                }
+            }
+            st.status()
+        };
+        core.notify("talk_ai_status", status);
+    };
+
     let session_id = state.lock().unwrap().id;
     let mut images = SessionImageStore::new();
 
     if handle.session_cancel.is_cancelled() {
-        finish_session(&core, &state, &answers_said, &cues, &handle, None, None, None, false, None);
+        finish(None, None, None, false, None);
         return;
     }
 
@@ -1007,12 +936,7 @@ fn run_worker(
         Ok(split) => split,
         Err(CodexError::NotInstalled) => {
             core.step("Talk AI (Codex): codex binary not found");
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 None,
                 Some(UiErrorCode::TalkCodexNotInstalled.as_str()),
                 Some("Codex CLI was not found on your PC. Install Codex and sign in first."),
@@ -1023,12 +947,7 @@ fn run_worker(
         }
         Err(_) => {
             core.step("Talk AI (Codex): failed to spawn codex app-server");
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 None,
                 Some(UiErrorCode::TalkCodexUnavailable.as_str()),
                 Some("Codex could not be started."),
@@ -1042,12 +961,7 @@ fn run_worker(
     let (conn, conn_events) = match CodexConnection::start(split) {
         Ok(pair) => pair,
         Err(_) => {
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 None,
                 Some(UiErrorCode::TalkCodexUnavailable.as_str()),
                 Some("Codex could not be started."),
@@ -1076,7 +990,7 @@ fn run_worker(
     let app_version = core.config().environment().version.clone();
     if let Err(err) = conn.initialize("astarot", &app_version, START_RPC_TIMEOUT) {
         if handle.session_cancel.is_cancelled() {
-            finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, None);
+            finish(Some(&conn), None, None, false, None);
             return;
         }
         let code = if matches!(err, CodexError::Disconnected) {
@@ -1085,12 +999,7 @@ fn run_worker(
             UiErrorCode::TalkCodexUnavailable.as_str()
         };
         core.step("Talk AI (Codex): initialize handshake failed");
-        finish_session(
-            &core,
-            &state,
-            &answers_said,
-            &cues,
-            &handle,
+        finish(
             Some(&conn),
             Some(code),
             Some("Codex did not complete the startup handshake."),
@@ -1105,15 +1014,10 @@ fn run_worker(
         Ok(acc) => acc,
         Err(_) => {
             if handle.session_cancel.is_cancelled() {
-                finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, None);
+                finish(Some(&conn), None, None, false, None);
                 return;
             }
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 Some(&conn),
                 Some(UiErrorCode::TalkCodexUnavailable.as_str()),
                 Some("Could not read Codex account status."),
@@ -1127,12 +1031,7 @@ fn run_worker(
         BillingDisposition::SubscriptionAllowed => {}
         BillingDisposition::ApiKeyRejected => {
             core.step("Talk AI (Codex): refused apiKey billing mode (subscription required)");
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 Some(&conn),
                 Some(UiErrorCode::TalkCodexApiKeyRejected.as_str()),
                 Some(
@@ -1145,12 +1044,7 @@ fn run_worker(
         }
         BillingDisposition::AuthRequired => {
             core.step("Talk AI (Codex): refused signed-out account");
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 Some(&conn),
                 Some(UiErrorCode::TalkCodexAuthRequired.as_str()),
                 Some("Codex is not signed in. Please sign in to your Codex subscription account first."),
@@ -1161,12 +1055,7 @@ fn run_worker(
         }
         BillingDisposition::UnsupportedAccount => {
             core.step("Talk AI (Codex): refused non-subscription account type");
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 Some(&conn),
                 Some(UiErrorCode::TalkCodexApiKeyRejected.as_str()),
                 Some("Codex is not signed into a ChatGPT subscription account. Start was refused."),
@@ -1184,12 +1073,7 @@ fn run_worker(
             if limits.is_blocked() {
                 core.step("Talk AI (Codex): subscription quota blocked at startup; zero retries");
                 let msg = rate_limit_spoken_message(resets_at);
-                finish_session(
-                    &core,
-                    &state,
-                    &answers_said,
-                    &cues,
-                    &handle,
+                finish(
                     Some(&conn),
                     Some(UiErrorCode::TalkCodexRateLimited.as_str()),
                     Some(&msg),
@@ -1202,15 +1086,10 @@ fn run_worker(
         }
         Err(_) => {
             if handle.session_cancel.is_cancelled() {
-                finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, None);
+                finish(Some(&conn), None, None, false, None);
                 return;
             }
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 Some(&conn),
                 Some(UiErrorCode::TalkCodexUnavailable.as_str()),
                 Some("Could not read Codex quota status."),
@@ -1233,15 +1112,10 @@ fn run_worker(
         Ok(t) => t,
         Err(_) => {
             if handle.session_cancel.is_cancelled() {
-                finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, None);
+                finish(Some(&conn), None, None, false, None);
                 return;
             }
-            finish_session(
-                &core,
-                &state,
-                &answers_said,
-                &cues,
-                &handle,
+            finish(
                 Some(&conn),
                 Some(UiErrorCode::TalkCodexUnavailable.as_str()),
                 Some("Could not start a Codex thread in the selected folder."),
@@ -1254,12 +1128,7 @@ fn run_worker(
     // Defense in depth: refuse if the server ever overrode approvalsReviewer away from "user".
     if thread.approvals_reviewer.as_deref().is_some_and(|r| r != "user") {
         core.step("Talk AI (Codex): server did not pin approvalsReviewer to user; refusing session");
-        finish_session(
-            &core,
-            &state,
-            &answers_said,
-            &cues,
-            &handle,
+        finish(
             Some(&conn),
             Some(UiErrorCode::TalkCodexUnavailable.as_str()),
             Some("Codex did not accept user-gated approvals. Session refused for safety."),
@@ -1270,7 +1139,7 @@ fn run_worker(
     }
 
     if handle.session_cancel.is_cancelled() {
-        finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, None);
+        finish(Some(&conn), None, None, false, None);
         return;
     }
 
@@ -1281,7 +1150,7 @@ fn run_worker(
         let mut st = state.lock().unwrap();
         if st.phase == "failed" {
             drop(st);
-            finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, None);
+            finish(Some(&conn), None, None, false, None);
             return;
         }
         st.phase = "ready";
@@ -1321,12 +1190,7 @@ fn run_worker(
     };
 
     let fail_disconnected = |resets_at: Option<i64>| {
-        finish_session(
-            &core,
-            &state,
-            &answers_said,
-            &cues,
-            &handle,
+        finish(
             Some(&conn),
             Some(UiErrorCode::TalkCodexDisconnected.as_str()),
             Some("The connection to the local Codex session was lost."),
@@ -1336,12 +1200,7 @@ fn run_worker(
     };
     let fail_rate_limited = |resets_at: Option<i64>| {
         let msg = rate_limit_spoken_message(resets_at);
-        finish_session(
-            &core,
-            &state,
-            &answers_said,
-            &cues,
-            &handle,
+        finish(
             Some(&conn),
             Some(UiErrorCode::TalkCodexRateLimited.as_str()),
             Some(&msg),
@@ -1401,12 +1260,7 @@ fn run_worker(
                     Ok(next) => {
                         if next.approvals_reviewer.as_deref().is_some_and(|r| r != "user") {
                             let _ = reply.send(Err(UiErrorCode::TalkCodexUnavailable));
-                            finish_session(
-                                &core,
-                                &state,
-                                &answers_said,
-                                &cues,
-                                &handle,
+                            finish(
                                 Some(&conn),
                                 Some(UiErrorCode::TalkCodexUnavailable.as_str()),
                                 Some("Codex did not accept user-gated approvals. Session stopped."),
@@ -1594,12 +1448,7 @@ fn run_worker(
                                 }
                                 Err(CodexError::Disconnected) => {
                                     let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
-                                    finish_session(
-                                        &core,
-                                        &state,
-                                        &answers_said,
-                                        &cues,
-                                        &handle,
+                                    finish(
                                         Some(&conn),
                                         Some(UiErrorCode::TalkCodexDisconnected.as_str()),
                                         Some("The connection to the local Codex session was lost."),
@@ -1654,12 +1503,7 @@ fn run_worker(
                                 }
                                 Err(CodexError::Disconnected) => {
                                     let _ = reply.send(Err(UiErrorCode::TalkCodexDisconnected));
-                                    finish_session(
-                                        &core,
-                                        &state,
-                                        &answers_said,
-                                        &cues,
-                                        &handle,
+                                    finish(
                                         Some(&conn),
                                         Some(UiErrorCode::TalkCodexDisconnected.as_str()),
                                         Some("The connection to the local Codex session was lost."),
@@ -1860,7 +1704,7 @@ fn run_worker(
     }
 
     images.cleanup_active_turn();
-    finish_session(&core, &state, &answers_said, &cues, &handle, Some(&conn), None, None, false, rate_limit_resets_at);
+    finish(Some(&conn), None, None, false, rate_limit_resets_at);
 }
 
 // ------------------------------------------------------------------------- IPC handlers

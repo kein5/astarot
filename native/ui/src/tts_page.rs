@@ -36,7 +36,7 @@ use astarot_i18n::keys::voice_ui::voicevox as voicevox_text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_group_with_hint, setting_row_with_focus, status_readout};
 use serde_json::{Map, Value, json};
 
 use astarot_i18n::keys::cpui::settings::translation as feedback;
@@ -693,8 +693,8 @@ impl TtsPage {
             (self.refused_at(Changed::Mode), self.refused_at(Changed::Slot), self.refused_at(Changed::Output));
 
         page.section(ui, sections::TTS_MAIN, |ui, page| {
-            setting_group(ui, theme, &astarot_i18n::keys::cpui::TTS_GROUP.to_string(), |ui| {
-                describe(ui, theme, &own_text::DESCRIPTION.to_string());
+            let tts_hint = own_text::DESCRIPTION.to_string();
+            setting_group_with_hint(ui, theme, &astarot_i18n::keys::cpui::TTS_GROUP.to_string(), Some(&tts_hint), |ui| {
                 let modes = [("off", voice::OFF), ("original", voice::WIRED)].map(|(id, name)| (id.to_owned(), name.to_string()));
                 let mode = source_switch(&of("mode"));
                 if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { blocked: None, id: rows::MODE, label: voice::MODE, description: None, value: mode, options: &modes, disabled: off, refusal: mode_refused.as_deref() }) {

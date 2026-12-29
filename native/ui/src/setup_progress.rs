@@ -283,6 +283,8 @@ impl Default for SetupInputs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupProgress {
     pub original_captions: bool,
+    /// No readiness result yet. A loaded model download can also have Waiting status.
+    pub awaiting_readiness: bool,
     pub readiness_status: StepStatus,
     pub steps: [SetupStep; 4],
     pub features: Vec<FeatureProgress>,
@@ -468,6 +470,7 @@ pub fn evaluate(inputs: &SetupInputs) -> SetupProgress {
 
     SetupProgress {
         original_captions: false,
+        awaiting_readiness: matches!(inputs.readiness, ReadinessSource::Waiting),
         readiness_status,
         steps,
         features,
@@ -534,7 +537,7 @@ fn needed_features(focus: Focus) -> Vec<Feature> {
 /// Stateful monitor that combines existing state sources for [`evaluate`].
 ///
 /// - Core readiness is updated reactively from `/get/data/feature_readiness` pushes (via
-///   [`CoreLink::latest_push`]) plus an initial request once the core is ready, and an explicit
+///   [`CoreLink::latest_event`]) plus an initial request once the core is ready, and an explicit
 ///   retry when a request failed.
 /// - VRChat presence is queried via `/get/data/vrchat_osc_presence` only when `poll_vrchat` is
 ///   `true` and at the existing [`PRESENCE_EVERY`] (5 s) interval, never mixed into the core's

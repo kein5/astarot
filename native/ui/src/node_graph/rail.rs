@@ -13,7 +13,7 @@ pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
 pub(super) const GAP: f32 = 4.;
 /// How many screens have a button at the foot of the column.
-pub(super) const PAGES: f32 = 3.;
+pub(super) const PAGES: f32 = 4.;
 /// The size of a screen's name beside its icon and of the list's heading, that of a workflow's name.
 pub(super) const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.
@@ -593,6 +593,7 @@ pub(super) mod tests {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut shown = Shown::new((1280., 720.), 100);
         shown.0.theme = SegalTheme::lilac();
+        shown.1.set_theme(shown.0.theme.to_cpui_theme());
         // The sample keeps the chatbox off until its sending is allowed.
         let graph = &mut shown.0.projects.saved[0].graph;
         graph.nodes.iter_mut().find(|node| node.kind == "core.chatbox").unwrap().confirm_consent();
@@ -619,7 +620,7 @@ pub(super) mod tests {
         let flows = |shown: &mut Shown| {
             shown.3 += Duration::from_millis(400);
             shown.1.input.time = Some(shown.3);
-            shown.1.frame(&mut shown.2, &mut shown.0).wake.is_some()
+            shown.1.frame(&mut shown.2, &mut shown.0).repaint
         };
         shown.frames(3);
         let (count, told) = says(&shown);

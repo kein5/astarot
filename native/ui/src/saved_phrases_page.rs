@@ -36,8 +36,8 @@ use astarot_i18n::keys::cpui::settings::{hotkeys, placeholders as placeholder_te
 use astarot_i18n::keys::path_picker;
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, HotkeyService, PickKind, PickRequest};
-use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use cpui::{Color, IconName, Response, Theme, Ui, accesskit::Role};
+use segal_cpui::{ReadoutTone, SegalTheme, status_readout, tint_over};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -227,7 +227,8 @@ fn picker(slot: &str) -> DialogKey {
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct SavedPhrasesPage {
-    details_open: bool,
+    /// The slot whose inline audio drawer is currently open (at most one at a time).
+    expanded_slot: Option<&'static str>,
     writes: Writes,
     texts: Texts,
     /// The recording: asked for, run, and asked about while it runs.
@@ -237,7 +238,11 @@ pub struct SavedPhrasesPage {
     status_asked: Option<Instant>,
     /// A change of a slot's audio on its way (a file chosen, a removal), with its slot.
     audio_change: Option<(&'static str, RequestSlot)>,
-    /// Why the last change of a slot's audio was refused, in words, with the slot.
+    /// An audition playback request on its way (`/run/play_saved_phrases_audio`), with its slot.
+    audio_play: Option<(&'static str, RequestSlot)>,
+    /// An audition never changes whether a saved phrase may be sent.
+    play_problem: Option<(&'static str, String)>,
+    /// A rejected change holds sending until the audio has been corrected.
     audio_problem: Option<(&'static str, String)>,
     /// The picker was not there when asked.
     picker_missing: bool,
@@ -282,6 +287,7 @@ impl SavedPhrasesPage {
             self.record.cancel();
             self.status_read.cancel();
             self.audio_change = None;
+            self.audio_play = None;
             self.record_after_save = None;
             return None;
         }
@@ -317,6 +323,7 @@ impl SavedPhrasesPage {
             }
         }
         self.take_audio_answer(link);
+        self.take_play_answer(link);
         if let Some(reply) = self.record.poll(link) {
             match &reply.outcome {
                 Ok(status) => self.recording.take(status),
@@ -325,6 +332,7 @@ impl SavedPhrasesPage {
                     let code = error.error_code().unwrap_or("failed");
                     if let Some(slot) = slot {
                         self.recording.failed = Some((slot, recording_error_words(code)));
+                        self.expanded_slot = Some(slot);
                     }
                 }
             }
@@ -333,6 +341,9 @@ impl SavedPhrasesPage {
             && let Ok(status) = &reply.outcome
         {
             self.recording.take(status);
+            if let Some((slot, _)) = &self.recording.failed {
+                self.expanded_slot = Some(slot);
+            }
         }
         // A recording that waits for its phrase's save is looked at again in the next frame: the
         // field takes the saved text there, and the recording can start.
@@ -421,10 +432,29 @@ impl SavedPhrasesPage {
         if let Some((slot, change)) = &mut self.audio_change
             && let Some(reply) = change.poll(link)
         {
+            let slot = *slot;
             if let Err(error) = &reply.outcome {
                 self.audio_problem = Some((slot, audio_error_words(error.error_code().unwrap_or("failed"))));
+                self.expanded_slot = Some(slot);
             }
             self.audio_change = None;
+        }
+    }
+
+    /// Takes the answer to an audition playback request (`/run/play_saved_phrases_audio`).
+    fn take_play_answer(&mut self, link: &CoreLink) {
+        if let Some((slot, play)) = &mut self.audio_play
+            && let Some(reply) = play.poll(link)
+        {
+            let slot = *slot;
+            if let Err(error) = &reply.outcome {
+                let code = error.error_code().unwrap_or("failed");
+                if code != "saved_phrase_audio_stopped" {
+                    self.play_problem = Some((slot, audio_error_words(code)));
+                    self.expanded_slot = Some(slot);
+                }
+            }
+            self.audio_play = None;
         }
     }
 
@@ -458,8 +488,10 @@ impl SavedPhrasesPage {
     fn start_recording(&mut self, link: &CoreLink, slot: &'static str) {
         self.recording.failed = None;
         self.audio_problem = None;
+        self.play_problem = None;
         self.recording.slot = Some(slot);
         self.recording.stage = None;
+        self.expanded_slot = Some(slot);
         self.record.send_command(
             link,
             CoreCommand::RecordSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot })),
@@ -471,13 +503,27 @@ impl SavedPhrasesPage {
             return;
         }
         self.audio_problem = None;
+        self.play_problem = None;
         let mut change = RequestSlot::new();
         change.send_command(link, command);
         self.audio_change = Some((slot, change));
     }
 
-    /// Draws the page. `hotkeys_page` draws each slot's key; the hotkeys are paused while the page
-    /// is focused.
+    fn play_audio(&mut self, link: &CoreLink, slot: &'static str) {
+        if self.audio_play.is_some() || !link.is_ready() {
+            return;
+        }
+        self.play_problem = None;
+        let mut play = RequestSlot::new();
+        play.send_command(link, CoreCommand::PlaySavedPhrasesAudio(Some(PlaySavedPhraseAudioRequest {
+            slot,
+            voice_generation: None,
+        })));
+        self.audio_play = Some((slot, play));
+    }
+
+    /// Draws the page as a compact 8-row list with an inline audio drawer for the selected slot
+    /// (Decision 637, Candidate C + audition button).
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -498,216 +544,492 @@ impl SavedPhrasesPage {
         }
         let ready = link.is_some_and(CoreLink::is_ready);
         let saved = slots(config);
+        let p = theme.palette;
+        let factor = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
+        let even = |v: f32| ((v * factor) / 2.0).round().max(11.0) * 2.0;
+        let compact = Theme {
+            control_height_sm: even(26.0),
+            control_height: even(30.0),
+            control_height_lg: even(30.0),
+            row_height: even(26.0),
+            font_size: (13.0 * factor).round().max(11.0),
+            font_size_sm: (11.5 * factor).max(10.0),
+            radius: 6.0,
+            radius_sm: 4.0,
+            spacing: (6.0 * factor).round(),
+            border: p.border,
+            border_strong: p.field_border,
+            ..ui.theme()
+        };
+        let details_tip = format!(
+            "{}\n{}",
+            own_text::LEAD,
+            tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS),
+        );
+
         page.section(ui, sections::SAVED_PHRASES, |ui, page| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(own_text::LEAD.to_string()).text_color(theme.palette.text);
-                let details = ui.toggle(&mut self.details_open, astarot_i18n::keys::cpui::PHRASE_DETAILS.to_string()).small().outline().response();
-                page.tab_stop(&details);
-                if self.details_open {
-                    ui.text(tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS))
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.description_text);
-                }
-                crate::hotkeys_page::desktop_controls(ui, theme, page, hotkeys);
-                if hotkeys.is_supported() {
-                    if hotkeys_page.is_paused() {
-                        status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());
+            ui.with_theme(compact, |ui| {
+                ui.column().w_fill().gap((8.0 * factor).round()).children(|ui| {
+                    // Single quiet status strip: details live on the info icon's tooltip & aria description.
+                    let info_size = (13.0 * factor).round().max(11.0);
+                    let status_size = (12.0 * factor).round().max(10.0);
+                    ui.row().w_fill().items_center().gap((6.0 * factor).round()).children(|ui| {
+                        let lead_label = own_text::LEAD.to_string();
+                        let info = ui
+                            .icon(IconName::Info)
+                            .size(info_size)
+                            .text_color(p.description_text)
+                            .aria_label(&lead_label)
+                            .aria_description(&details_tip)
+                            .tooltip(&details_tip)
+                            .response();
+                        let _ = info;
+                        if !hotkeys.is_supported() {
+                            status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
+                        } else if hotkeys_page.is_paused() {
+                            let notice = hotkeys_text::DISABLED_NOTICE.to_string();
+                            ui.text(&notice)
+                                .w_fill()
+                                .aria_role(Role::Status)
+                                .aria_label(&notice)
+                                .text_size(status_size)
+                                .text_color(p.description_text);
+                        }
+                    });
+                    crate::hotkeys_page::desktop_controls(ui, theme, page, hotkeys);
+                    if self.picker_missing {
+                        status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
                     }
-                } else {
-                    status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
-                }
-                if self.picker_missing {
-                    status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
-                }
-                setting_group(ui, theme, &text::SECTION_LABEL.to_string(), |ui| {
+
+                    // Compact 8-row list surface separated by 1 px hairlines.
+                    let any_audio = saved.iter().any(|slot| slot.audio.is_some())
+                        || self.recording.slot.is_some()
+                        || self.record_after_save.is_some();
                     let mut next_focused = None;
                     let escaped = ui.key_pressed(cpui::Key::Escape);
-                    for (index, id) in SLOTS.into_iter().enumerate() {
-                        let number = index + 1;
-                        let slot = &saved[index];
-                        // Each slot's rows are named by its number, so each field has a name of
-                        // its own.
-                        let label = tr!(text::slot::LABEL, number = number).to_string();
-                        // One sample, in the first slot: eight of them would read as eight
-                        // phrases already saved.
-                        let placeholder = if index == 0 { placeholder_text::SAVED_PHRASE_EXAMPLE } else { placeholder_text::SAVED_PHRASE_EMPTY }.to_string();
-                        let (mut focused, mut submitted) = (false, false);
-                        setting_row_with_focus(ui, theme, &label, None, |ui| {
-                            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                                let spec = TextSpec { blocked: None, range: None, id, name: &label, description: None, saved: &slot.text, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: self.writes.is_pending(id) };
-                                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                                said_under(ui, theme, None, self.texts.problem(id).or(self.writes.refusal(id)));
-                            });
-                            focused
+                    ui.column()
+                        .w_fill()
+                        .bg(p.surface)
+                        .border(1.0, p.border)
+                        .rounded(theme.radii.control)
+                        .children(|ui| {
+                            for (index, id) in SLOTS.into_iter().enumerate() {
+                                if index > 0 {
+                                    ui.column().w_fill().h(1.0).bg(p.border).children(|_| {});
+                                }
+                                let number = index + 1;
+                                let slot = &saved[index];
+                                let recording_here = self.recording.slot == Some(id) || self.record_after_save == Some(id);
+                                let is_open = self.expanded_slot == Some(id) || recording_here;
+                                let label = tr!(text::slot::LABEL, number = number).to_string();
+                                let placeholder = if index == 0 {
+                                    placeholder_text::SAVED_PHRASE_EXAMPLE
+                                } else {
+                                    placeholder_text::SAVED_PHRASE_EMPTY
+                                }
+                                .to_string();
+                                let (mut focused, mut submitted) = (false, false);
+                                let row_bg = if is_open { p.surface_elevated } else { p.surface };
+                                let full_status = self.slot_audio_status(slot, recording_here);
+                                let toggle_label = tr!(text::audio::TOGGLE_FOR, number = number).to_string();
+
+                                ui.column()
+                                    .w_fill()
+                                    .bg(row_bg)
+                                    .px((10.0 * factor).round())
+                                    .py((if is_open { 6.0 } else { 5.0 } * factor).round())
+                                    .gap((6.0 * factor).round())
+                                    .children(|ui| {
+                                        // Line 1: [#] [phrase input] [audio badge] [hotkey] [expand]
+                                        ui.row()
+                                            .w_fill()
+                                            .h(even(30.0))
+                                            .gap((8.0 * factor).round())
+                                            .items_center()
+                                            .children(|ui| {
+                                                ui.row().w((16.0 * factor).round()).justify_end().children(|ui| {
+                                                    ui.text(format!("{number}"))
+                                                        .mono()
+                                                        .text_size(status_size)
+                                                        .text_color(if is_open { p.text } else { p.description_text });
+                                                });
+                                                ui.column().w_fill().children(|ui| {
+                                                    let spec = TextSpec {
+                                                        blocked: None,
+                                                        range: None,
+                                                        id,
+                                                        name: &label,
+                                                        description: None,
+                                                        saved: &slot.text,
+                                                        placeholder: Some(&placeholder),
+                                                        width: None,
+                                                        disabled: !ready,
+                                                        pending: self.writes.is_pending(id),
+                                                    };
+                                                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                                });
+                                                // Fixed-width audio badge column (when any slot has audio) so all 8 inputs align vertically.
+                                                if any_audio {
+                                                    ui.row()
+                                                        .w((78.0 * factor).round())
+                                                        .justify_end()
+                                                        .items_center()
+                                                        .children(|ui| {
+                                                            self.audio_badge(ui, theme, factor, slot, recording_here, &full_status);
+                                                        });
+                                                }
+                                                // Fixed-width compact hotkey column.
+                                                ui.row()
+                                                    .w((104.0 * factor).round())
+                                                    .justify_end()
+                                                    .items_center()
+                                                    .children(|ui| {
+                                                        hotkeys_page.compact_control(ui, theme, page, id, config, link, hotkeys);
+                                                    });
+                                                let toggle = icon_button(
+                                                    ui,
+                                                    if is_open { IconName::ChevronUp } else { IconName::ChevronDown },
+                                                    false,
+                                                    &toggle_label,
+                                                    &toggle_label,
+                                                    None,
+                                                );
+                                                page.tab_stop(&toggle);
+                                                if toggle.clicked() {
+                                                    self.expanded_slot = if self.expanded_slot == Some(id) { None } else { Some(id) };
+                                                }
+                                            });
+
+                                        if let Some(typed) = self.texts.settle(id, &slot.text, focused, submitted) {
+                                            self.save_text(id, &typed, link);
+                                        } else if ((focused || self.focused_slot == Some(id)) && escaped)
+                                            || (submitted && self.texts.text(id) == Some(slot.text.as_str()))
+                                        {
+                                            self.writes.clear_refusal(id);
+                                        }
+                                        if focused {
+                                            next_focused = Some(id);
+                                        }
+
+                                        // Line 2: inline audio drawer (only for the selected/recording slot).
+                                        if is_open {
+                                            self.audio_drawer(ui, theme, page, factor, id, number, slot, &full_status, link, ready, dialogs);
+                                        }
+
+                                        // Inline notices (only when present).
+                                        let phrase_err = self.texts.problem(id).or(self.writes.refusal(id));
+                                        let audio_err = match (&self.audio_problem, &self.recording.failed) {
+                                            (Some((slot, words)), _) if *slot == id => Some(words.as_str()),
+                                            (_, Some((slot, words))) if *slot == id && !recording_here => Some(words.as_str()),
+                                            _ => None,
+                                        };
+                                        let play_err = self.play_problem.as_ref().filter(|(slot, _)| *slot == id).map(|(_, words)| words.as_str());
+                                        if phrase_err.is_some() || audio_err.is_some() || play_err.is_some() {
+                                            ui.column().w_fill().pl((24.0 * factor).round()).gap((2.0 * factor).round()).children(|ui| {
+                                                said_under(ui, theme, None, phrase_err);
+                                                said_under(ui, theme, None, audio_err);
+                                                said_under(ui, theme, None, play_err);
+                                            });
+                                        }
+                                        hotkeys_page.action_notices(ui, theme, id, config, hotkeys);
+                                    });
+                            }
                         });
-                        if let Some(typed) = self.texts.settle(id, &slot.text, focused, submitted) {
-                            self.save_text(id, &typed, link);
-                        } else if ((focused || self.focused_slot == Some(id)) && escaped)
-                            || (submitted && self.texts.text(id) == Some(slot.text.as_str()))
-                        {
-                            self.writes.clear_refusal(id);
-                        }
-                        if focused {
-                            next_focused = Some(id);
-                        }
-                        self.audio_row(ui, theme, page, id, number, slot, link, ready, dialogs);
-                        hotkeys_page.action_row(ui, theme, page, id, config, link, hotkeys);
-                    }
                     self.focused_slot = next_focused;
                 });
             });
         });
     }
 
-    /// A slot's audio: what plays, and the buttons that choose a file, record and remove.
-    #[allow(clippy::too_many_arguments)]
-    fn audio_row(
-        &mut self,
-        ui: &mut Ui<'_>,
-        theme: &SegalTheme,
-        page: &mut PageUi<'_>,
-        id: &'static str,
-        number: usize,
-        slot: &Slot,
-        link: Option<&CoreLink>,
-        ready: bool,
-        dialogs: &dyn DialogService,
-    ) {
-        let label = tr!(text::audio::LABEL, number = number).to_string();
-        let recording_here = self.recording.slot == Some(id) || self.record_after_save == Some(id);
-        // A recording that runs, or waits for its phrase's save, in another slot.
-        let recording_elsewhere = (self.recording.slot.is_some() && self.recording.slot != Some(id))
-            || self.record_after_save.is_some_and(|slot| slot != id);
-        let busy = self.audio_change.is_some() || self.record.is_pending();
-        let status = if recording_here {
-            match self.recording.stage.as_deref() {
+    /// Full localized audio status string used for tooltips and assistive descriptions.
+    fn slot_audio_status(&self, slot: &Slot, recording_here: bool) -> String {
+        if recording_here {
+            return match self.recording.stage.as_deref() {
                 Some("speaking") => text::audio::stages::SPEAKING.to_string(),
                 Some("converting") => text::audio::stages::CONVERTING.to_string(),
                 Some("saving") => text::audio::stages::SAVING.to_string(),
                 _ => text::audio::stages::PENDING.to_string(),
+            };
+        }
+        match &slot.audio {
+            None => text::audio::NONE.to_string(),
+            Some(audio @ Audio::File { name, .. }) => {
+                tr!(text::audio::CHOSEN, name = name.as_str(), seconds = audio.seconds()).to_string()
             }
+            Some(audio @ Audio::Recording { text: said, converted, .. }) => {
+                let recorded = if *converted {
+                    tr!(text::audio::RECORDED_CONVERTED, seconds = audio.seconds()).to_string()
+                } else {
+                    tr!(text::audio::RECORDED, seconds = audio.seconds()).to_string()
+                };
+                if said.trim() != slot.text.trim() {
+                    format!("{recorded} {}", text::audio::STALE)
+                } else {
+                    recorded
+                }
+            }
+        }
+    }
+
+    /// Compact resting audio status chip shown in line 1 only when audio exists or recording runs.
+    fn audio_badge(
+        &self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        factor: f32,
+        slot: &Slot,
+        recording_here: bool,
+        tooltip: &str,
+    ) {
+        let p = theme.palette;
+        let (icon, label, color, bg): (IconName, String, Color, Color) = if recording_here {
+            (IconName::Mic, text::audio::BADGE_RECORDING.to_string(), p.state_active, p.surface_elevated)
         } else {
             match &slot.audio {
-                None => text::audio::NONE.to_string(),
-                Some(audio @ Audio::File { name, .. }) => tr!(text::audio::CHOSEN, name = name.as_str(), seconds = audio.seconds()).to_string(),
+                None => return,
+                Some(audio @ Audio::File { .. }) => (
+                    IconName::VolumeHigh,
+                    tr!(text::audio::BADGE_SECONDS, seconds = audio.seconds()).to_string(),
+                    p.secondary_text,
+                    p.surface_elevated,
+                ),
                 Some(audio @ Audio::Recording { text: said, converted, .. }) => {
-                    let recorded = if *converted {
-                        tr!(text::audio::RECORDED_CONVERTED, seconds = audio.seconds()).to_string()
+                    let stale = said.trim() != slot.text.trim();
+                    if stale {
+                        (
+                            IconName::Warning,
+                            tr!(text::audio::BADGE_SECONDS, seconds = audio.seconds()).to_string(),
+                            p.state_warning,
+                            tint_over(p.warning_tint, p.surface),
+                        )
+                    } else if *converted {
+                        (
+                            IconName::VolumeHigh,
+                            tr!(text::audio::BADGE_RVC_SECONDS, seconds = audio.seconds()).to_string(),
+                            p.state_active,
+                            p.surface_elevated,
+                        )
                     } else {
-                        tr!(text::audio::RECORDED, seconds = audio.seconds()).to_string()
-                    };
-                    if said.trim() != slot.text.trim() { format!("{recorded} {}", text::audio::STALE) } else { recorded }
+                        (
+                            IconName::VolumeHigh,
+                            tr!(text::audio::BADGE_SECONDS, seconds = audio.seconds()).to_string(),
+                            p.state_active,
+                            p.surface_elevated,
+                        )
+                    }
                 }
             }
         };
-        let problem = match (&self.audio_problem, &self.recording.failed) {
-            (Some((slot, words)), _) if *slot == id => Some(words.clone()),
-            (_, Some((slot, words))) if *slot == id && !recording_here => Some(words.clone()),
-            _ => None,
-        };
-        setting_row_with_focus(ui, theme, &label, Some(&status), |ui| {
-            let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.text(&status).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                    let locked = !ready || busy || recording_here;
-                    let choose_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(id));
-                    let choose_words = path_picker::CHOOSE_FILE.to_string();
-                    let choose = ui.button(&choose_words).small().outline().disabled(choose_off).aria_label([label.as_str(), choose_words.as_str()].join(": ")).aria_description(&status).response();
-                    if !choose_off {
-                        page.tab_stop(&choose);
-                    }
-                    focused |= choose.focused();
-                    if choose.clicked() && !choose_off {
-                        let request = PickRequest::new(PickKind::File).title(choose_words.clone()).filter(FileFilter::new("WAV", &["wav"]));
-                        if dialogs.request(picker(id), request).is_err() && !dialogs.is_pending(&picker(id)) {
-                            self.picker_missing = true;
-                        }
-                    }
-                    if recording_here {
-                        let stop_off = !ready || self.record.is_pending();
-                        let stop = ui
-                            .button(text::audio::STOP.to_string())
-                            .small()
-                            .outline()
-                            .disabled(stop_off)
-                            .aria_label(tr!(text::audio::STOP_FOR, number = number).to_string())
-                            .aria_description(&status)
-                            .response();
-                        if !stop_off {
-                            page.tab_stop(&stop);
-                        }
-                        focused |= stop.focused();
-                        if stop.clicked() && !stop_off {
-                            if self.record_after_save == Some(id) {
-                                // Not started yet: it is only taken back.
-                                self.record_after_save = None;
-                            } else if let Some(link) = link {
-                                link.send_command(CoreCommand::StopSavedPhrasesRecording);
-                            }
-                        }
+        let chip_h = (22.0 * factor).round().max(18.0);
+        let text_size = (11.5 * factor).max(10.0);
+        let icon_size = (12.0 * factor).round().max(10.0);
+        let (_, resp) = ui
+            .row()
+            .h(chip_h)
+            .px((6.0 * factor).round())
+            .gap((4.0 * factor).round())
+            .items_center()
+            .bg(bg)
+            .rounded(theme.radii.small)
+            .children_with_response(|ui| {
+                ui.icon(icon).size(icon_size).text_color(color);
+                ui.text(&label).text_size(text_size).text_color(color);
+            });
+        ui.tooltip_with(&resp, tooltip);
+    }
+
+    /// Inline drawer under the selected slot: concise audio summary on the left and icon-only
+    /// actions (Play/Audition, Choose WAV, Record/Stop, Remove) on the right.
+    #[allow(clippy::too_many_arguments)]
+    fn audio_drawer(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        factor: f32,
+        id: &'static str,
+        number: usize,
+        slot: &Slot,
+        full_status: &str,
+        link: Option<&CoreLink>,
+        ready: bool,
+        dialogs: &dyn DialogService,
+    ) {
+        let p = theme.palette;
+        let label = tr!(text::audio::LABEL, number = number).to_string();
+        let recording_here = self.recording.slot == Some(id) || self.record_after_save == Some(id);
+        let recording_elsewhere = (self.recording.slot.is_some() && self.recording.slot != Some(id))
+            || self.record_after_save.is_some_and(|other| other != id);
+        let busy = self.audio_change.is_some() || self.record.is_pending();
+        let playing = self.audio_play.is_some();
+
+        let (summary_icon, summary_text, summary_color) = if recording_here {
+            (Some(IconName::Mic), full_status.to_owned(), p.state_active)
+        } else {
+            match &slot.audio {
+                None => (None, text::audio::DRAWER_NONE.to_string(), p.description_text),
+                Some(audio @ Audio::File { name, .. }) => (
+                    Some(IconName::VolumeHigh),
+                    tr!(text::audio::DRAWER_FILE, name = name.as_str(), seconds = audio.seconds()).to_string(),
+                    p.secondary_text,
+                ),
+                Some(audio @ Audio::Recording { text: said, converted, .. }) => {
+                    let base = if *converted {
+                        tr!(text::audio::DRAWER_RECORDED_CONVERTED, seconds = audio.seconds()).to_string()
                     } else {
-                        // Recording reads the phrase's words: a slot without them has nothing to
-                        // record.
-                        let record_off = !ready || busy || recording_elsewhere || slot.text.trim().is_empty();
-                        let record = ui
-                            .button(text::audio::RECORD.to_string())
-                            .small()
-                            .outline()
-                            .disabled(record_off)
-                            .aria_label(tr!(text::audio::RECORD_FOR, number = number).to_string())
-                            .aria_description(&status)
-                            .response();
-                        if !record_off {
-                            page.tab_stop(&record);
+                        tr!(text::audio::DRAWER_RECORDED, seconds = audio.seconds()).to_string()
+                    };
+                    if said.trim() != slot.text.trim() {
+                        (Some(IconName::Warning), format!("{base} · {}", text::audio::DRAWER_STALE), p.state_warning)
+                    } else {
+                        (Some(IconName::VolumeHigh), base, p.secondary_text)
+                    }
+                }
+            }
+        };
+
+        let row_h = ((26.0 * factor) / 2.0).round().max(11.0) * 2.0;
+        let text_size = (11.5 * factor).max(10.0);
+        let icon_size = (13.0 * factor).round().max(11.0);
+
+        ui.row()
+            .w_fill()
+            .pl((24.0 * factor).round())
+            .h(row_h)
+            .items_center()
+            .justify_between()
+            .gap((8.0 * factor).round())
+            .children(|ui| {
+                ui.row().items_center().gap((6.0 * factor).round()).children(|ui| {
+                    if let Some(icon) = summary_icon {
+                        ui.icon(icon).size(icon_size).text_color(summary_color);
+                    }
+                    ui.text(&summary_text).text_size(text_size).text_color(summary_color);
+                });
+                ui.row().items_center().gap(2.0).children(|ui| {
+                    let locked = !ready || busy || recording_here;
+                    if slot.audio.is_some() && !recording_here {
+                        ui.key("play", |ui| {
+                            let play_off = locked || playing;
+                            let play_tip = text::audio::PLAY.to_string();
+                            let play_aria = tr!(text::audio::PLAY_FOR, number = number).to_string();
+                            let play = icon_button(ui, IconName::Play, play_off, &play_aria, &play_tip, Some(full_status));
+                            if !play_off {
+                                page.tab_stop(&play);
+                            }
+                            if play.clicked() && !play_off
+                                && let Some(link) = link
+                            {
+                                self.play_audio(link, id);
+                            }
+                        });
+                    }
+
+                    let choose = ui.key("choose", |ui| {
+                        let choose_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(id));
+                        let choose_words = path_picker::CHOOSE_FILE.to_string();
+                        let choose_aria = [label.as_str(), choose_words.as_str()].join(": ");
+                        let choose = icon_button(ui, IconName::Folder, choose_off, &choose_aria, &choose_words, Some(full_status));
+                        if !choose_off {
+                            page.tab_stop(&choose);
                         }
-                        focused |= record.focused();
-                        if record.clicked()
-                            && !record_off
-                            && let Some(link) = link
-                        {
-                            // The phrase typed and not saved yet is saved first: the recording
-                            // reads the words the core has.
-                            if self.writes.is_pending(id) || self.texts.is_changed(id) {
-                                self.recording.failed = None;
-                                self.record_after_save = Some(id);
-                            } else {
-                                self.start_recording(link, id);
+                        if choose.clicked() && !choose_off {
+                            let request = PickRequest::new(PickKind::File).title(choose_words.clone()).filter(FileFilter::new("WAV", &["wav"]));
+                            if dialogs.request(picker(id), request).is_err() && !dialogs.is_pending(&picker(id)) {
+                                self.picker_missing = true;
                             }
                         }
+                        choose
+                    });
+
+                    if recording_here {
+                        ui.key("stop", |ui| {
+                            let stop_off = !ready || self.record.is_pending();
+                            let stop_tip = text::audio::STOP.to_string();
+                            let stop_aria = tr!(text::audio::STOP_FOR, number = number).to_string();
+                            let stop = icon_button(ui, IconName::Stop, stop_off, &stop_aria, &stop_tip, Some(full_status));
+                            if !stop_off {
+                                page.tab_stop(&stop);
+                            }
+                            if stop.clicked() && !stop_off {
+                                if self.record_after_save == Some(id) {
+                                    self.record_after_save = None;
+                                } else if let Some(link) = link {
+                                    link.send_command(CoreCommand::StopSavedPhrasesRecording);
+                                }
+                            }
+                        });
+                    } else {
+                        ui.key("record", |ui| {
+                            let record_off = !ready || busy || recording_elsewhere || slot.text.trim().is_empty();
+                            let record_tip = text::audio::RECORD.to_string();
+                            let record_aria = tr!(text::audio::RECORD_FOR, number = number).to_string();
+                            let record = icon_button(ui, IconName::Mic, record_off, &record_aria, &record_tip, Some(full_status));
+                            if !record_off {
+                                page.tab_stop(&record);
+                            }
+                            if record.clicked()
+                                && !record_off
+                                && let Some(link) = link
+                            {
+                                if self.writes.is_pending(id) || self.texts.is_changed(id) {
+                                    self.recording.failed = None;
+                                    self.record_after_save = Some(id);
+                                } else {
+                                    self.start_recording(link, id);
+                                }
+                            }
+                        });
                     }
+
                     if slot.audio.is_some() {
-                        let remove = ui
-                            .button(text::audio::REMOVE.to_string())
-                            .small()
-                            .outline()
-                            .disabled(locked)
-                            .aria_label(tr!(text::audio::REMOVE_FOR, number = number).to_string())
-                            .aria_description(&status)
-                            .response();
-                        if !locked {
-                            page.tab_stop(&remove);
-                        }
-                        focused |= remove.focused();
-                        if remove.clicked()
-                            && !locked
-                            && let Some(link) = link
-                        {
-                            self.change_audio(
-                                link,
-                                id,
-                                CoreCommand::RemoveSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot: id })),
-                            );
-                            // The button goes away with the audio.
-                            page.hand_over(ui, &choose);
-                        }
+                        ui.key("remove", |ui| {
+                            let remove_tip = text::audio::REMOVE.to_string();
+                            let remove_aria = tr!(text::audio::REMOVE_FOR, number = number).to_string();
+                            let remove = icon_button(ui, IconName::Close, locked, &remove_aria, &remove_tip, Some(full_status));
+                            if !locked {
+                                page.tab_stop(&remove);
+                            }
+                            if remove.clicked()
+                                && !locked
+                                && let Some(link) = link
+                            {
+                                self.change_audio(link, id, CoreCommand::RemoveSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot: id })));
+                                page.hand_over(ui, &choose);
+                            }
+                        });
                     }
                 });
-                said_under(ui, theme, None, problem.as_deref());
             });
-            focused
-        });
     }
+}
+
+fn icon_button(
+    ui: &mut Ui<'_>,
+    icon: IconName,
+    disabled: bool,
+    aria_label: &str,
+    tooltip: &str,
+    description: Option<&str>,
+) -> Response {
+    let mut style = ui.theme();
+    let side = style.control_height_sm;
+    style.spacing = 0.0;
+    ui.with_theme(style, |ui| {
+        let btn = ui
+            .button("")
+            .w(side)
+            .icon(icon)
+            .small()
+            .ghost()
+            .disabled(disabled)
+            .aria_label(aria_label)
+            .tooltip(tooltip);
+        match description {
+            Some(desc) => btn.aria_description(desc).response(),
+            None => btn.response(),
+        }
+    })
 }
 
 /// Sends the saved phrases, for their hotkeys and the control panel's buttons.

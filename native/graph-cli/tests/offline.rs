@@ -390,9 +390,10 @@ fn triggers_audio_utilities_and_screen_region_roundtrip_via_cli() {
 fn legacy_four_translation_schema3_workflow_is_preserved_across_cli_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    run(d, &["plan", "save", "default", "--name", "Seed"], 0);
+    let seed = run(d, &["plan", "save", "default", "--name", "Seed"], 0);
     let path = d.join("1.astarot-graph.json");
-    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut doc = seed["document"].clone();
+    assert_eq!(doc["schema"], 3);
     // Build a minimal valid legacy 4-translation Schema 3 file on disk.
     let tx_ids = [
         ("tx.mic", "mic_chatbox"),
@@ -437,6 +438,9 @@ fn legacy_four_translation_schema3_workflow_is_preserved_across_cli_edits() {
 
     // Editing a node coordinate or setting keeps all 4 legacy translation nodes without rewriting to tx.send/tx.receive.
     run(d, &["graph", "node", "mv", "1", "tx.mic", "700", "55"], 0);
+    let migrated: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(migrated["schema"], 4);
+    assert!(migrated.get("routes").is_none() && migrated.get("files").is_none());
     let updated = run(d, &["graph", "json", "1"], 0);
     let node_ids: Vec<&str> = updated["nodes"]
         .as_array()
@@ -545,6 +549,19 @@ fn rejected_edits_and_previews_do_not_write() {
     assert_eq!(preview["action"], "mutated");
     assert_eq!(preview["dryRun"], true);
     assert_eq!(preview["document"]["revision"], 2);
+    let stored: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(stored["schema"], 4);
+    assert!(stored["defaults"].is_object());
+    let shown = run(d, &["plan", "show", "1"], 0);
+    assert_eq!(shown["schema"], 3);
+    assert_eq!(shown["document"], preview["before"]);
+    assert!(stored.get("routes").is_none() && stored.get("files").is_none());
+    assert_eq!(preview["before"]["revision"], 1);
+    for snapshot in [&preview["before"], &preview["document"]] {
+        assert_eq!(snapshot["tab"], stored["defaults"]["tab"]);
+        assert!(snapshot["routes"].is_object() && snapshot["files"].is_array());
+        assert!(snapshot.get("defaults").is_none());
+    }
     run(d, &["graph", "add", "1", "unknown.kind"], 3);
     run(
         d,

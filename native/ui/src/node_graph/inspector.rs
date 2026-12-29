@@ -414,7 +414,7 @@ struct Band {
 }
 
 impl Band {
-    fn of(meta: &NodeMeta, emergency_stopped: bool) -> Self {
+    fn of(meta: &NodeMeta, emergency_stopped: bool, summary: impl Fn() -> String) -> Self {
         use ng::{band as words, stage2};
         let plain = |mark, title: astarot_i18n::Key, detail: String| Self { mark, title: title.to_string(), hint: None, detail, way: None };
         if emergency_stopped && !matches!(meta.card_state, NodeCardState::ConsentRequired | NodeCardState::StoppedBySafeMode) {
@@ -427,12 +427,12 @@ impl Band {
                 Self { way: way(), ..plain(ItemMark::Attention, title, idle.as_ref().map_or(reason, |idle| &idle.detail).clone()) }
             }
             (None, Some(idle)) => Self { hint: Some(idle.short.clone()), way: way(), ..plain(ItemMark::Off, title, idle.detail.clone()) },
-            (None, None) => Self { hint: Some(hint.to_string()), ..plain(ItemMark::Off, title, meta.summary.clone()) },
+            (None, None) => Self { hint: Some(hint.to_string()), ..plain(ItemMark::Off, title, summary()) },
         };
         match meta.card_state {
             NodeCardState::Running => match &meta.waiting {
                 Some(reason) => plain(ItemMark::Attention, ng::STATE_RUNNING, reason.clone()),
-                None => plain(ItemMark::Running, ng::STATE_RUNNING, meta.outlet.as_ref().unwrap_or(&meta.summary).clone()),
+                None => plain(ItemMark::Running, ng::STATE_RUNNING, meta.outlet.clone().unwrap_or_else(summary)),
             },
             NodeCardState::Starting => plain(ItemMark::Starting, stage2::STATUS_PREFIX_STARTING, words::STARTING_TAKES_TIME.to_string()),
             NodeCardState::Failed => Self {
@@ -452,7 +452,7 @@ impl Band {
     }
 
     /// Draws the summary. Answers where the user asked to go.
-    fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, usage: Option<&str>) -> Option<InspectorAction> {
+    fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme, usage: Option<&str>, ram: Option<&str>) -> Option<InspectorAction> {
         let p = theme.palette;
         let warns = matches!(self.mark, ItemMark::Attention | ItemMark::Failed);
         let turn = segal_cpui::mark_turn(ui, theme, self.mark);
@@ -468,18 +468,30 @@ impl Band {
                 ui.column().w_fill().gap(2.0).children(|ui| {
                     let spoken = [Some(self.title.as_str()), Some(self.detail.as_str()), self.hint.as_deref(), usage]
                         .into_iter().flatten().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · ");
-                    ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    let status = |ui: &mut Ui<'_>| ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         ui.text(&self.title).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD)
                             .aria_role(Role::Status).aria_label(&spoken);
                         if let Some(hint) = &self.hint {
                             ui.text(hint).text_size(theme.typography.description).text_color(p.secondary_text);
                         }
                     });
+                    if let Some((ram, full)) = ram.zip(usage) {
+                        ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                            ui.column().w_fill().children(status);
+                            let badge = ui.row().rounded_full().bg(p.surface).px(theme.spacing.small).py(2.0)
+                                .children_with_response(|ui| {
+                                    ui.text(ram).mono().text_size(theme.typography.description).text_color(p.secondary_text);
+                                }).1;
+                            ui.tooltip(&badge, full);
+                        });
+                    } else {
+                        status(ui);
+                    }
                     if !self.detail.is_empty() {
                         ui.text(&self.detail).w_fill().text_size(theme.typography.description)
                             .text_color(if warns { self.mark.color(theme) } else { p.secondary_text });
                     }
-                    if let Some(usage) = usage {
+                    if let Some(usage) = usage.filter(|_| ram.is_none()) {
                         ui.text(usage).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
                     }
                     if let Some((way, label)) = self.way.as_ref().and_then(|way| Some((way, super::idle::way_label(way)?)))
@@ -575,12 +587,24 @@ pub(super) fn show_inspector(
     } else {
         meta.title.clone()
     };
-    let band = Band::of(meta, emergency_stopped);
+    let translation = meta.kind == "core.translate";
+    let band = Band::of(meta, emergency_stopped, || {
+        let Some(node) = node.filter(|node| translation && super::catalog::translation_enabled(node, project)) else {
+            return meta.summary.clone();
+        };
+        let tab = project.preset_of_node(node);
+        let languages = project.languages_at(node, tab);
+        let engine = project.engine_of(tab);
+        let label = crate::language_settings::engine_label(engine);
+        let name = if label == engine { label } else { format!("{label} / {engine}") };
+        if languages.trim().is_empty() { name } else { format!("{languages} · {name}") }
+    });
     // What a node lacks comes before what it would use.
     let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && band.way != Some(InspectorAction::OpenResources) { None } else {
         let listening = node.is_some_and(|node| super::node_models::is_listening(node, &project.graph));
         models.usage(meta, listening, meta.card_state == NodeCardState::Running)
     };
+    let ram = usage.as_ref().filter(|_| translation && !rows.stacks_in(panel.w)).and_then(|_| models.translation_ram());
     // A short panel scrolls everything under its heading.
     let tall = panel.h >= FIXED_PARTS_FROM * scale;
 
@@ -643,7 +667,7 @@ pub(super) fn show_inspector(
             let state = |ui: &mut Ui<'_>, action: &mut Option<InspectorAction>| {
                 ui.column().w_fill().items_center().children(|ui| {
                     ui.column().w_fill().max_w(rows.max_width).children(|ui| {
-                        if let Some(way) = band.show(ui, theme, usage.as_deref()) {
+                        if let Some(way) = band.show(ui, theme, usage.as_deref(), ram.as_deref()) {
                             *action = Some(way);
                         }
                     });
@@ -702,24 +726,24 @@ pub(super) fn show_inspector(
                                     plugins.show(ui, theme, &rows, panel.w, project, meta, can_edit, &mut action);
                                 }
                                 models.show(ui, theme, &rows, rows.stacks_in(panel.w), meta, &mut action);
-                                if !is_editable_copy {
-                                    ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.control)
-                                        .border(1.0, theme.palette.border).px(theme.spacing.small).py(theme.spacing.xsmall)
-                                        .children(|ui| {
-                                            let copy = rows.action_row(
-                                                ui,
-                                                "duplicate-to-edit",
-                                                &ng::DUPLICATE_ROW_TITLE.to_string(),
-                                                Some(&ng::EDIT_NEEDS_DUPLICATE.to_string()),
-                                                &ng::DUPLICATE_PLAN.to_string(),
-                                                None,
-                                                true,
-                                                !unlocked,
-                                            );
-                                            if copy.clicked() {
+                                if translation && !is_editable_copy {
+                                    let p = theme.palette;
+                                    ui.row().w_fill().items_center().px(theme.spacing.small).rounded(theme.radii.small)
+                                        .bg(segal_cpui::tint_over(p.highlight_tint, p.surface)).children(|ui| {
+                                            ui.text(ng::settings::TRANSLATION_DEFAULTS.to_string()).w_fill()
+                                                .text_size(theme.typography.description).text_color(p.text);
+                                            let hint = ng::EDIT_NEEDS_DUPLICATE.to_string();
+                                            let copy = segal_cpui::text_link_if(ui, theme, &ng::DUPLICATE_PLAN.to_string(), Some(&hint), unlocked);
+                                            if copy.clicked() && unlocked {
                                                 action = Some(InspectorAction::DuplicateToEdit);
                                             }
                                         });
+                                } else if !is_editable_copy {
+                                    let hint = ng::EDIT_NEEDS_DUPLICATE.to_string();
+                                    let title = ng::DUPLICATE_ROW_TITLE.to_string();
+                                    if segal_cpui::text_link_if(ui, theme, &title, Some(&hint), unlocked).clicked() && unlocked {
+                                        action = Some(InspectorAction::DuplicateToEdit);
+                                    }
                                 }
 
                                 // The rows of the card that are the node's own: the card and this panel
@@ -730,13 +754,9 @@ pub(super) fn show_inspector(
                                 }
                                 delay_pairing_section(ui, theme, &rows, project, node, meta, can_edit, &mut action);
                                 screen_region_section(ui, theme, &rows, node, meta, can_edit, unlocked, settings.state, &mut action);
-                                route_section(ui, &rows, project, meta, can_edit, &mut action);
-                                let shared_peers = shared_server_peers(project, catalog, &meta.id);
-                                if !shared_peers.is_empty() {
-                                    let sep = flow_text::LIST_SEPARATOR.to_string();
-                                    let words = tr!(ng::multi_input::SHARED_SERVER_WITH, names = shared_peers.join(&sep)).to_string();
-                                    status_readout(ui, theme, ReadoutTone::Info, &words);
-                                }
+                                let peers = shared_server_peers(project, catalog, &meta.id);
+                                let names = (!peers.is_empty()).then(|| peers.join(&flow_text::LIST_SEPARATOR.to_string()));
+                                route_section(ui, &rows, project, meta, can_edit, &mut action, names.as_deref());
                                 connected_inputs_section(ui, theme, &rows, project, catalog, meta, scale, can_edit, settings.state, &mut hint_row, &mut action);
                                 file_section(ui, &rows, project, meta, can_edit, &mut action);
                                 layout_section(ui, &rows, node, meta, can_edit, &mut action);
@@ -768,6 +788,13 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
         kind if is_safety_guarded_kind(kind) => (ReadoutTone::Info, ng::GUARD_PRIVACY_NOTICE),
         _ => return,
     };
+    if kind == "core.chatbox" {
+        ui.row().gap(theme.spacing.xsmall).children(|ui| {
+            for label in [ng::CONFIRM_FIXED, ng::FILTER_FIXED] {
+                segal_cpui::components::state_chip(ui, theme, &label.to_string(), ReadoutTone::Info);
+            }
+        });
+    }
     status_readout(ui, theme, tone, &words.to_string());
 }
 
@@ -1367,9 +1394,25 @@ fn delay_pairing_section(
 }
 
 /// Where the node sends, and the switches of its route.
-fn route_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, project: &Project, meta: &NodeMeta, can_edit: bool, action: &mut Option<InspectorAction>) {
+fn route_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, project: &Project, meta: &NodeMeta, can_edit: bool, action: &mut Option<InspectorAction>, peers: Option<&str>) {
+    let shared = peers.map(|names| tr!(ng::multi_input::SHARED_SERVER_WITH, names = names).to_string());
     rows.section(ui, &ng::SECTION_ROUTE.to_string(), |ui| {
         rows.info_row(ui, &ng::DESTINATION_LABEL.to_string(), &meta.destination);
+        if meta.kind == "core.translate" && let Some((names, full)) = peers.zip(shared.as_deref()) {
+            rows.divider(ui);
+            let theme = rows.theme;
+            let label = ng::multi_input::SHARED_SERVER_LABEL.to_string();
+            let summary = tr!(ng::multi_input::SERVER_PEERS, names = names).to_string();
+            ui.row().w_fill().min_h(rows.row_min_height).items_center().gap(theme.spacing.small).flex_wrap().children(|ui| {
+                ui.text(label).text_size(theme.typography.body);
+                ui.column().w_fill().children(|_| {});
+                let badge = ui.row().rounded(theme.radii.control).bg(theme.palette.surface_elevated)
+                    .px(theme.spacing.small).py(2.0).children_with_response(|ui| {
+                        ui.text(summary).aria_label(full).text_size(theme.typography.description).text_color(theme.palette.success);
+                    }).1;
+                ui.tooltip(&badge, full);
+            });
+        }
         let Some(route_id) = meta.route_id else {
             return;
         };
@@ -1388,6 +1431,9 @@ fn route_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, project: &Proje
             }
         }
     });
+    if meta.kind != "core.translate" && let Some(words) = shared {
+        status_readout(ui, rows.theme, ReadoutTone::Info, &words);
+    }
 }
 
 /// The files the node's input is written to.
@@ -1429,14 +1475,14 @@ fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&
             rows.divider(ui);
         }
         // The list of models has its own way to the catalog.
-        if !super::node_models::has_list(&meta.kind) {
+        if meta.kind != "core.chatbox" && !super::node_models::has_list(&meta.kind) {
             let catalog = ng::sidebar::CATALOG.to_string();
             if rows.action_row(ui, "open-catalog", &catalog, None, &open, Some(&catalog), false, false).clicked() {
                 *action = Some(InspectorAction::Catalog);
             }
         }
         if let Some(page) = meta.settings_page {
-            if !super::node_models::has_list(&meta.kind) {
+            if meta.kind != "core.chatbox" && !super::node_models::has_list(&meta.kind) {
                 rows.divider(ui);
             }
             let name = page.label().to_string();
@@ -1678,7 +1724,11 @@ mod tests {
             .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
             .collect();
         assert!(texts.iter().any(|t| t == "接続中の入力"), "missing connected inputs section: {texts:?}");
-        assert!(texts.iter().any(|t| t.contains("受信用の翻訳とサーバーを共有")), "missing shared server notice: {texts:?}");
+        assert!(texts.iter().any(|t| t == "受信用の翻訳と共有・追加メモリなし"), "missing shared server badge: {texts:?}");
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("受信用の翻訳とサーバーを共有（追加メモリなし）")));
+        assert!(texts.iter().any(|t| t == "安全の囲い固定"));
+        assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("追加の指示")
+            && n.description().is_some_and(|hint| hint.contains("安全の囲いは固定で外せません"))));
         assert!(texts.iter().any(|t| t.contains("接続中の2件の入力すべて")), "missing shared settings note: {texts:?}");
         // Decision set 547: no route-translate switch on tx.send!
         let route_translate = ng::ROUTE_TRANSLATE.to_string();

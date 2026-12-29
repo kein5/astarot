@@ -765,6 +765,12 @@ impl ScreenRegionFrame {
 
 type ScreenRegionImageHook = Arc<dyn Fn(&str, ScreenRegionFrame) + Send + Sync>;
 
+/// At most one pending level check per source, even when a phrase stalls the worker.
+struct LevelInputs {
+    epoch: u64,
+    peaks: [u32; 2],
+}
+
 /// What the pipeline keeps between messages.
 #[derive(Default)]
 pub(crate) struct Messages {
@@ -788,6 +794,7 @@ pub(crate) struct Messages {
     trimasel_receiver: Mutex<Option<super::live::transport::trimasel::TrimaselInputServer>>,
     trimasel_seq: AtomicU64,
     self_ref: OnceLock<Weak<Core>>,
+    level_inputs: Mutex<Option<LevelInputs>>,
     screen_region_hook: RwLock<Option<Arc<dyn Fn((u64, u64, u64, u64)) -> Option<String> + Send + Sync>>>,
     screen_region_image_hook: RwLock<Option<ScreenRegionImageHook>>,
 }
@@ -1189,6 +1196,7 @@ impl Core {
     }
 
     pub(crate) fn stop_utilities(&self) {
+        *self.messages().level_inputs.lock().unwrap() = None;
         self.messages().utilities.reset();
         self.stop_trimasel_receiver();
         if let Some(voice) = self.voice() {
@@ -1267,15 +1275,6 @@ impl Core {
     /// Returns whether the TRIMASEL local IPC input receiver is currently listening.
     pub fn trimasel_receiver_active(&self) -> bool {
         self.messages().trimasel_receiver.lock().unwrap().is_some()
-    }
-
-    /// Delivers confirmed text received from TRIMASEL into all enabled `core.trimasel_input`
-    /// nodes of the active workflow (ADR-044).
-    pub fn deliver_trimasel_input(self: &Arc<Self>, text: &str) -> bool {
-        let Some(project) = self.active_project() else {
-            return false;
-        };
-        self.deliver_trimasel_input_for(text, self.delivery_epoch(), project.id)
     }
 
     fn deliver_trimasel_input_for(
@@ -1557,22 +1556,6 @@ impl Core {
         Some(self.messages().utilities.toggle_gate(node_id, node.gate_open()))
     }
 
-    /// Sets a `core.toggle_gate` node in the active workflow explicitly open or closed.
-    pub fn set_gate_node_open(&self, node_id: &str, open: bool) -> bool {
-        let Some(project) = self.active_project() else {
-            return false;
-        };
-        let exists = project
-            .graph
-            .nodes
-            .iter()
-            .any(|n| n.id == node_id && n.kind == plan::free_graph::TOGGLE_GATE_KIND && project.graph.node_is_enabled_in_graph(node_id));
-        if !exists {
-            return false;
-        }
-        self.messages().utilities.set_gate_open(node_id, open);
-        true
-    }
 
     /// Dispatches an internal event emitted by `from_node_id` along enabled `PortKind::Event`
     /// edges to built-in receivers (`core.toggle_gate`, `core.phrase_source`, and explicit
@@ -1584,11 +1567,11 @@ impl Core {
         let Some(project) = self.active_project() else {
             return 0;
         };
-        let from_is_interval = project
+        let from_is_automatic = project
             .graph
             .nodes
             .iter()
-            .any(|n| n.id == from_node_id && n.kind == plan::free_graph::TRIGGER_INTERVAL_KIND);
+            .any(|n| n.id == from_node_id && matches!(n.kind.as_str(), plan::free_graph::TRIGGER_INTERVAL_KIND | plan::free_graph::TRIGGER_AUDIO_LEVEL_KIND));
         let targets: Vec<(String, String)> = project
             .graph
             .edges
@@ -1615,7 +1598,7 @@ impl Core {
                         handled += 1;
                     }
                 }
-                plan::free_graph::SCREEN_REGION_KIND if !from_is_interval => {
+                plan::free_graph::SCREEN_REGION_KIND if !from_is_automatic => {
                     if self.trigger_screen_region_node(&target_id) {
                         handled += 1;
                     }
@@ -1651,6 +1634,36 @@ impl Core {
             fired += self.dispatch_utility_event(&id);
         }
         fired
+    }
+
+    /// Hand off to the utility worker so a phrase never runs on the recorder or ASR worker.
+    pub(super) fn workflow_audio_level(self: &Arc<Self>, source: super::audio_devices::Source, rms: u32) {
+        if rms == 0 { return }
+        let index = super::transcription::index(source);
+        let mut levels = self.messages().level_inputs.lock().unwrap();
+        let Some(inputs) = levels.as_mut() else { return };
+        if inputs.peaks[index] != 0 {
+            inputs.peaks[index] = inputs.peaks[index].max(rms);
+            return;
+        }
+        let epoch = inputs.epoch;
+        let generation = self.messages().utilities.generation();
+        let guard = self.transcription.publication_guard(source);
+        let weak = Arc::downgrade(self);
+        if self.messages().utilities.schedule(std::time::Duration::ZERO, generation, move || {
+            let Some(core) = weak.upgrade() else { return };
+            let rms = {
+                let mut levels = core.messages().level_inputs.lock().unwrap();
+                let Some(inputs) = levels.as_mut().filter(|inputs| inputs.epoch == epoch) else { return };
+                std::mem::take(&mut inputs.peaks[index])
+            };
+            if core.delivery.current(epoch) && guard() {
+                let kind = if source == super::audio_devices::Source::Mic { "core.mic" } else { "core.speaker" };
+                core.observe_audio_level(kind, 20.0 * (rms as f32 / 32768.0).log10());
+            }
+        }) {
+            inputs.peaks[index] = rms;
+        }
     }
 
     /// Evaluates enabled `core.trigger.audio_level` nodes connected to `source_kind`
@@ -1690,9 +1703,9 @@ impl Core {
         let _ = self.messages.self_ref.set(Arc::downgrade(self));
     }
 
-    /// Starts non-blocking periodic `core.trigger.interval` nodes in `project`. All scheduled
+    /// Enables audio observations and starts periodic triggers for the applied workflow. All scheduled
     /// ticks are cancelled automatically on `Stop all`, workflow switch, or [`Core`] drop.
-    pub(crate) fn start_interval_triggers(&self, project: &plan::Project) {
+    pub(crate) fn start_workflow_triggers(&self, project: &plan::Project) {
         if let Some(voice) = self.voice() {
             voice.sync_live_mixer(&project.graph);
         }
@@ -1701,6 +1714,11 @@ impl Core {
         };
         let utility_gen = self.messages().utilities.generation();
         let epoch = self.delivery_epoch();
+        if project.graph.nodes.iter().any(|n| n.kind == plan::free_graph::TRIGGER_AUDIO_LEVEL_KIND
+            && project.graph.node_is_enabled_in_graph(&n.id))
+        {
+            *self.messages().level_inputs.lock().unwrap() = Some(LevelInputs { epoch, peaks: [0; 2] });
+        }
         for node in &project.graph.nodes {
             if node.kind != plan::free_graph::TRIGGER_INTERVAL_KIND
                 || !project.graph.node_is_enabled_in_graph(&node.id)
@@ -1904,16 +1922,6 @@ impl Core {
             None,
         );
         true
-    }
-
-    #[cfg(test)]
-    pub fn set_utility_clock(&self, clock: Arc<dyn utility::UtilityClock>) {
-        self.messages().utilities.set_clock(clock);
-    }
-
-    #[cfg(test)]
-    pub fn pending_utility_timers(&self) -> usize {
-        self.messages().utilities.pending_timers()
     }
 
     /// Triggers a built-in `core.phrase_source` node in the active workflow, emitting its

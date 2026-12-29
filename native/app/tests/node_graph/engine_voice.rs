@@ -150,7 +150,8 @@ fn a_node_holds_the_voice_chosen_among_those_its_engine_lists() {
     // The details follow the voice that the common settings read with, while the edit is open too.
     let chosen = json!({ "japanese_engine": "voicevox", "voicevox_url": engine.url, "engine_voice_id": "1", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "あまあま" });
     let link = Arc::clone(desk.run.realtime.link());
-    link.request("/set/data/voice_settings", Some(&chosen));
+    let change = astarot_core::protocol::input::VoiceSettingsChange::from_value(&chosen);
+    link.request_command(astarot_core::dispatch::CoreCommand::SetVoiceSettings(change));
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
     desk.until("the details show the common voice", |desk| shown(desk, Role::ComboBox, &list).contains("あまあま"));
     assert_eq!(own(&desk), None);
@@ -212,7 +213,8 @@ fn the_speech_page_leads_to_the_node_whose_engine_has_no_voice() {
     let core = Arc::clone(desk.run.realtime.backend().core());
     let link = Arc::clone(desk.run.realtime.link());
     let reads = |engine: &str| {
-        link.request("/set/data/voice_settings", Some(&json!({ "mode": "original", "output_device": "out-a", "japanese_engine": engine })));
+        let change = astarot_core::protocol::input::VoiceSettingsChange::from_value(&json!({ "mode": "original", "output_device": "out-a", "japanese_engine": engine }));
+        link.request_command(astarot_core::dispatch::CoreCommand::SetVoiceSettings(change));
         assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
         assert_eq!(core.config().get("VOICE_SETTINGS")["japanese_engine"], engine, "the settings are taken");
     };

@@ -62,16 +62,16 @@ fn shutdown_answers_and_keeps_the_settings_for_the_next_start() {
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     ui.ready();
     assert_eq!(ui.ok("/set/data/ui_language", Some(json!("ja"))), "ja");
-    assert_eq!(ui.ok("/set/data/transparency", Some(json!(70))), 70);
+    assert_eq!(ui.ok("/set/data/ui_scaling", Some(json!(70))), 70);
     assert_eq!(ui.ok("/run/shutdown", None), true);
     assert_eq!(ui.saved()["UI_LANGUAGE"], "ja", "saved at shutdown, without waiting for the 2 s delay");
-    assert_eq!(ui.saved()["TRANSPARENCY"], 70);
+    assert_eq!(ui.saved()["UI_SCALING"], 70);
     ui.stop();
 
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/ui_language"], "ja");
-    assert_eq!(snapshot["/get/data/transparency"], 70);
+    assert_eq!(snapshot["/get/data/ui_scaling"], 70);
     ui.stop();
 }
 
@@ -444,7 +444,7 @@ fn settings_of_an_older_version_are_migrated_and_the_user_is_told() {
     assert_eq!(ui.kept_key("AUTH_KEYS", "DeepL_API"), "kept-key", "a saved key is kept even while its engine is unavailable");
     assert_eq!(saved["CTRANSLATE2_LICENSE_NOTICE_SHOWN"], true, "the notice is shown once");
     assert_eq!(saved["SELECTED_TRANSCRIPTION_ENGINE"], Value::Null);
-    assert_eq!(saved["LOCAL_ASR_MIGRATION"], 2, "written for 0.5 and earlier");
+    assert!(saved.get("LOCAL_ASR_MIGRATION").is_none());
     ui.stop();
 }
 
@@ -520,7 +520,7 @@ fn a_saved_whisper_choice_loads_as_none_without_a_notice() {
         }
         ui.ok("/run/shutdown", None);
         let file = ui.saved();
-        assert_eq!(file["LOCAL_ASR_MIGRATION"], 2, "written for 0.5 and earlier");
+        assert!(file.get("LOCAL_ASR_MIGRATION").is_none());
         assert_eq!(file["SELECTED_TRANSCRIPTION_ENGINE"], Value::Null);
         assert_eq!(file["MIC_AVG_LOGPROB"], -0.5);
         for gone in [
@@ -543,7 +543,7 @@ fn a_saved_whisper_choice_loads_as_none_without_a_notice() {
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/selected_transcription_engine"], Value::Null);
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["LOCAL_ASR_MIGRATION"], 2);
+    assert!(ui.saved().get("LOCAL_ASR_MIGRATION").is_none());
     ui.stop();
 }
 
@@ -577,7 +577,7 @@ fn no_copy_before_a_migration_is_written_any_more() {
     let ui = Ui::with(Setup { saved: Some(saved), dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/ui_language"], "ja");
-    assert_eq!(ui.saved()["LOCAL_ASR_MIGRATION"], 2, "saved");
+    assert!(ui.saved().get("LOCAL_ASR_MIGRATION").is_none());
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "{\"kept\": \"from an earlier start\"}", "the older copy stays");
     let copies: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
