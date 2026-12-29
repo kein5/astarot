@@ -150,8 +150,9 @@ fn a_list_that_could_not_be_read_is_said_in_place_of_the_search() {
 fn a_cable_found_shows_its_two_ends_and_whether_speech_plays_into_it() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::open(found(false), Check::Idle);
-    assert!(stage.says("Playback end (ASTAROT's output): CABLE Input"));
-    assert!(stage.says("Recording end (VRChat's microphone): CABLE Output"));
+    assert!(stage.says(&text::found::ROUTE_MISMATCH.to_string()));
+    assert!(stage.says(&text::found::PLAYBACK.to_string()) && stage.says("CABLE Input"));
+    assert!(stage.says(&text::found::RECORDING.to_string()) && stage.says("CABLE Output"));
     assert!(stage.says("The text-to-speech output device is not \"CABLE Input\"."));
     assert!(stage.says("choose \"CABLE Output\" as the Microphone"), "the last step names the recording end");
     // The test's button has the keyboard, and nothing was played by opening.
@@ -170,6 +171,17 @@ fn a_cable_found_shows_its_two_ends_and_whether_speech_plays_into_it() {
     let set = Stage::open(found(true), Check::Idle);
     assert!(set.says("The text-to-speech output device is \"CABLE Input\"."));
     assert!(set.find(Role::Button, &text::found::OPEN_TTS.to_string()).is_none());
+}
+
+#[test]
+fn an_unmatched_route_focuses_settings_when_the_host_offers_it() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::open(found(false), Check::Idle);
+    stage.app.guide.offer_output_setting(true);
+    stage.frames(4);
+    assert_eq!(stage.focused(), Some((Role::Button, text::found::OPEN_TTS.to_string())));
+    stage.click(Role::Button, &text::found::OPEN_TTS.to_string());
+    assert_eq!(stage.app.actions, [GuideAction::OpenTtsSettings]);
 }
 
 #[test]
