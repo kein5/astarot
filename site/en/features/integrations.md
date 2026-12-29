@@ -59,11 +59,11 @@ Choose one path for the voice. If Desktop Audio already records it, leave out th
 #### Windows
 
 - For playback through your headphones, add [Application Audio Capture](https://obsproject.com/kb/application-audio-capture-guide) for ASTAROT. Disable Desktop Audio for the same device under Settings → Audio. Capture game audio separately if needed. Check that Window Capture or Game Capture is not also capturing ASTAROT audio.
-- If you use [VB-CABLE](../guide/windows-audio), use this path instead. Play TTS to CABLE Input and add CABLE Output once as an Audio Input Capture source. Remove any duplicate assignment under Mic/Aux. Leave “Listen to this device” off if it feeds a recorded output.
+- If you use [VB-CABLE](../guide/windows-audio), use this path instead. Play TTS to CABLE Input and add CABLE Output once as an Audio Input Capture source. Remove any duplicate assignment under Mic/Aux. Leave "Listen to this device" off if it feeds a recorded output.
 
 #### Linux
 
-1. Set up the [managed virtual microphone](../guide/linux-audio) and unmute it when ready. Select “ASTAROT Managed Virtual Microphone” once as an [audio input](https://obsproject.com/kb/audio-sources) in OBS.
+1. Set up the [managed virtual microphone](../guide/linux-audio) and unmute it when ready. Select "ASTAROT Managed Virtual Microphone" once as an [audio input](https://obsproject.com/kb/audio-sources) in OBS.
 2. Remove duplicate Mic/Aux or application capture sources. If PipeWire also sends the voice to an output that Desktop Audio records, remove that duplicate route or exclude the output from the recording.
 
 #### Check the recording on either system
