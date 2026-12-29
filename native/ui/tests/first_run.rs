@@ -581,7 +581,7 @@ fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
             }
             // Clicking the wrapped label text of a checkbox toggles it too.
             let voice = astarot_ui::settings_frame::Purpose::from_id("voice_changer").expect("purpose");
-            let words = format!("{} — {}", voice.label(), voice.description());
+            let words = voice.label().to_string();
             let label_bounds = nodes
                 .iter()
                 .find(|(_, n)| n.role() == Role::Label && n.value() == Some(words.as_str()))

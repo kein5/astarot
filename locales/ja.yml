@@ -2921,6 +2921,10 @@ first_run_setup:
         lead: "ASTAROTの使い方を選んでください。あとから、設定のメニューの「用途」で変えられます。"
         environment: "どこでASTAROTを使いますか"
         purposes: "何に使いますか。いくつ選んでもかまいません。"
+        translate: "声を翻訳して字幕やチャットに表示"
+        speak: "入力した文字を読み上げる"
+        change: "RVCで声を変える"
+        read: "翻訳せず声や吹き出しを字幕にする"
         everything: "すべて表示"
         # Display settings the place and the uses suggest, offered behind one checkbox (★1 (a)).
         display_defaults: "あわせてオンにする：{{items}}。何も送信せず、マイクもオンになりません。"
