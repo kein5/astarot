@@ -1569,10 +1569,6 @@ mod tests {
         let read = core.read_project(older.id).unwrap();
         assert!(read.unresolved.is_empty());
         assert_eq!(read.node_values(), NodeValues { recognition: [Some("SpeechCpp"); 2], speech: Some("speechcpp"), ..NodeValues::default() });
-        // Schema 1 and 2 have no nodes.
-        let legacy = Project::decode(&core.default_project().duplicate("Legacy".into()).encode_legacy()).unwrap();
-        assert!(legacy.unresolved.is_empty());
-        assert_eq!(legacy.node_values(), NodeValues::default());
     }
 
     #[test]

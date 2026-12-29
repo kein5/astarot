@@ -40,7 +40,7 @@
 
 use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, IoFlowOverlay, LogWindow, ObjectSetting};
 use super::{
-    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, Invalid, LegacyModelConsents, MessageFormat, ModelLanguages, RouteSwitches, SavedPhrases, SavedWindowGeometry, TabEngines,
+    AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, Config, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, Invalid, MessageFormat, ModelLanguages, RouteSwitches, SavedPhrases, SavedWindowGeometry, TabEngines,
     TargetLanguages, Theme, TranscriptionKeys, YourLanguages,
 };
 use super::talk_ai::ProxyOptions;
@@ -359,7 +359,7 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, LegacyModelConsents, MessageFormat, ModelLanguages, ProxyOptions,
+                AuthKeys, AvailabilityMap, AvatarParameters, CaptureRegion, ComputeDevice, DirectSettings, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, MessageFormat, ModelLanguages, ProxyOptions,
                 RealtimeAsrSettings, RouteSwitches, SavedPhrases, SavedWindowGeometry, Setting, SpeechServerSettings, TabEngines, TargetLanguages, Theme, TranscriptionKeys,
                 VoiceSettings, YourLanguages,
             };
@@ -410,15 +410,8 @@ groups! {
     Saved AppearanceConfig, fn appearance {
         /// The main window stays above the others.
         foreground: bool = ENABLE_FOREGROUND,
-        sidebar_compact_mode: bool = MAIN_WINDOW_SIDEBAR_COMPACT_MODE,
-        /// In percent.
-        transparency: i64 = TRANSPARENCY,
         /// In percent.
         ui_scaling: i64 = UI_SCALING,
-        /// In percent.
-        textbox_ui_scaling: i64 = TEXTBOX_UI_SCALING,
-        message_box_ratio: f64 = MESSAGE_BOX_RATIO,
-        /// One of `SEND_MESSAGE_BUTTON_TYPE_LIST`.
         send_message_button_type: String = SEND_MESSAGE_BUTTON_TYPE,
         show_resend_button: bool = SHOW_RESEND_BUTTON,
         font_family: String = FONT_FAMILY,
@@ -505,13 +498,10 @@ groups! {
         deepgram_model: Option<String> = SELECTED_DEEPGRAM_MODEL,
         /// Realtime recognition: the server, the model, the dictionary, the timing and the inputs.
         realtime: RealtimeAsrSettings = REALTIME_ASR_SETTINGS,
-        /// Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`).
-        local_asr_migration: i64 = LOCAL_ASR_MIGRATION,
     }
 
     /// Translation: the languages of each tab, the engines and their keys and models.
     Saved TranslationConfig, fn translation {
-        /// One of `SELECTABLE_TAB_NO_LIST`.
         tab: String = SELECTED_TAB_NO,
         /// The engine of each tab.
         engines: TabEngines = SELECTED_TRANSLATION_ENGINES,
@@ -733,14 +723,11 @@ groups! {
         telemetry: bool = ENABLE_TELEMETRY,
         /// The version of the usage notice the user answered.
         telemetry_notice: i64 = TELEMETRY_NOTICE,
-        auto_download_models: bool = AUTO_DOWNLOAD_MODELS,
         /// A main switch whose predicted memory passes the budget line cannot be turned on
         /// (#1971). On by default.
         safe_mode: bool = SAFE_MODE,
         /// What the budget line leaves from each memory's size, in GiB (#1925).
         resource_budget_deduction_gib: i64 = RESOURCE_BUDGET_DEDUCTION_GIB,
-        /// The consents to the downloads of the models of earlier versions, by model.
-        legacy_model_download_consents: LegacyModelConsents = LEGACY_MODEL_DOWNLOAD_CONSENTS,
         virtual_mic_notice_pending: bool = VIRTUAL_MIC_NOTICE_PENDING,
         /// The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8).
         managed_route_rename_notice_pending: bool = MANAGED_ROUTE_RENAME_NOTICE_PENDING,
@@ -806,27 +793,18 @@ groups! {
     /// What the core fills in for the run.
     Fixed FixedValues, fn fixed {
         version: String = VERSION,
-        path_local: String = PATH_LOCAL,
         path_data: String = PATH_DATA,
         path_config: String = PATH_CONFIG,
         path_logs: String = PATH_LOGS,
-        github_url: String = GITHUB_URL,
-        github_releases_list_url: String = GITHUB_RELEASES_LIST_URL,
-        min_supported_version: String = MIN_SUPPORTED_VERSION,
         release_channels: Vec<String> = SELECTABLE_RELEASE_CHANNEL_LIST,
         max_mic_threshold: i64 = MAX_MIC_THRESHOLD,
         max_speaker_threshold: i64 = MAX_SPEAKER_THRESHOLD,
-        tabs: Vec<String> = SELECTABLE_TAB_NO_LIST,
-        target_language_slots: Vec<String> = SELECTED_TAB_TARGET_LANGUAGES_NO_LIST,
         weight_types: Vec<String> = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST,
         translation_engines: Vec<String> = SELECTABLE_TRANSLATION_ENGINE_LIST,
         transcription_engines: Vec<String> = SELECTABLE_TRANSCRIPTION_ENGINE_LIST,
         ui_languages: Vec<String> = SELECTABLE_UI_LANGUAGE_LIST,
         ocr_source_languages: Vec<String> = SELECTABLE_OCR_SOURCE_LANGUAGE_LIST,
-        /// `cuda` or `cpu`.
-        compute_mode: String = COMPUTE_MODE,
         compute_devices: Vec<Value> = SELECTABLE_COMPUTE_DEVICE_LIST,
-        send_message_button_types: Vec<String> = SEND_MESSAGE_BUTTON_TYPE_LIST,
     }
 }
 
@@ -905,10 +883,6 @@ mod tests {
         assert_eq!(config.read(keys::SELECTED_TRANSCRIPTION_ENGINE), None);
         let expected_lang = if cfg!(target_os = "linux") { crate::config::linux_ui_language_from_env() } else { "en" };
         assert_eq!(config.read(keys::UI_LANGUAGE), expected_lang);
-        // A number as the UI sent it stays whole.
-        assert_eq!(config.write_json(keys::MESSAGE_BOX_RATIO, json!(12)), Ok(json!(12)));
-        assert_eq!(config.read(keys::MESSAGE_BOX_RATIO), 12.0);
-        assert_eq!(config.read_json(keys::MESSAGE_BOX_RATIO), json!(12));
         // A group reads every key at once.
         let ocr = config.ocr();
         assert_eq!((ocr.poll_interval_ms, ocr.window_title.as_str(), ocr.chatbox_filter), (500, "VRChat", true));
@@ -1139,19 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_legacy_consents_and_offered_maps_preserve_bytes_and_entries() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = opened(dir.path());
-        for consents in [json!({}), json!({ "whisper_base": "2025-01-01", "ct2_small": "2025-02-02" })] {
-            config.write_json(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS, consents.clone()).unwrap();
-            config.save_now();
-            let before = std::fs::read(config.path()).unwrap();
-            let typed = config.read(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS);
-            assert_eq!(typed.to_stored().to_string(), consents.to_string());
-            config.write(keys::LEGACY_MODEL_DOWNLOAD_CONSENTS, typed).unwrap();
-            config.save_now();
-            assert_eq!(std::fs::read(config.path()).unwrap(), before);
-        }
+    fn typed_offered_maps_preserve_entries() {
         let status = json!({ "DeepL_API": true, "CTranslate2": false });
         assert!(AvailabilityMap::holds(&status));
         assert!(!AvailabilityMap::holds(&json!({ "DeepL_API": "yes" })));
@@ -1166,7 +1128,6 @@ mod tests {
         let parsed_langs = ModelLanguages::from_stored(&langs);
         assert_eq!(parsed_langs.get("nova-3"), Some(&["ja".to_owned(), "en".to_owned()][..]));
         assert_eq!(parsed_langs.to_stored().to_string(), langs.to_string());
-        config.close();
     }
 
     #[test]

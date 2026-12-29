@@ -889,17 +889,6 @@ impl Project {
         self.files.iter().zip([text | files::WAV, text | files::WAV, text, text]).all(|(bits, allowed)| bits & !allowed == 0)
     }
 
-    fn encode_legacy(&self) -> Value {
-        let mut data = json!({"schema":1, "projectId":self.id, "revision":self.revision, "name":self.name,
-            "tab":self.tab, "routes":self.routes.to_stored(), "own":self.own.to_stored(),
-            "targets":self.targets.to_stored(), "engines":self.engines.to_stored()});
-        if self.has_files() {
-            data["schema"] = json!(2);
-            data["files"] = json!(self.files);
-        }
-        data
-    }
-
     pub(crate) fn routes_dto(&self) -> std::collections::BTreeMap<String, crate::controller::live::protocol::RouteSwitchDto> {
         Self::ROUTE_IDS
             .iter()
@@ -1051,41 +1040,6 @@ impl Project {
             }
             kinds
         };
-
-        // Schema 1 / 2 legacy plans (no `nodes`): decode legacy fields and synthesize
-        // a canonical free-placement graph in memory without touching disk.
-        if matches!(schema, Some(1 | 2)) && data.get("nodes").is_none() {
-            let tab = data["tab"].as_str()?.to_owned();
-            let routes = RouteSwitches::from_stored(&data["routes"]);
-            let own = YourLanguages::from_stored(&data["own"]);
-            let targets = TargetLanguages::from_stored(&data["targets"]);
-            let engines = TabEngines::from_stored(&data["engines"]);
-            let files: [u8; 4] = serde_json::from_value(data["files"].clone()).unwrap_or_default();
-            let graph = free_graph::FreeGraph::canonical(&routes, &tab, files, &std::collections::HashMap::new());
-            let mut project = Self {
-                id: data["projectId"].as_u64()?,
-                revision: data["revision"].as_u64()?,
-                name: data["name"].as_str()?.to_owned(),
-                tab,
-                routes,
-                own,
-                targets,
-                engines,
-                files,
-                graph,
-                unresolved: Vec::new(),
-                config_summary: Box::default(),
-            };
-            if !project.valid_files()
-                || !TABS.contains(&project.tab.as_str())
-                || project.encode_legacy() != *data
-                || !project.valid_name()
-            {
-                project.unresolved.push(data["schema"].to_string());
-            }
-            project.enforce_consent(false);
-            return Some(project);
-        }
 
         // Schema 3 free-placement plans with legacy co-writing (Decision 366 Q4 + Decision 362).
         if schema == Some(free_graph::FREE_GRAPH_SCHEMA) {
@@ -1252,7 +1206,7 @@ impl Project {
             return Some(project);
         }
 
-        // Future schema or schema 1/2 carrying unexpected `nodes`: keep original file read-only.
+        // Unsupported schema: keep original file read-only.
         Self::unresolved_stub(data, collect_node_kinds())
     }
 }
@@ -2237,33 +2191,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_schema1_and_2_load_without_rewriting_and_upgrade_on_explicit_save() {
+    fn schema1_and_2_are_read_only_and_never_activated() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let mut legacy = core.default_project().duplicate("Legacy".into());
-        legacy.id = 1;
-        legacy.revision = 1;
-        legacy.routes.get_mut("chat_chatbox").unwrap().on = false;
-        let legacy_json = legacy.encode_legacy();
-        assert_eq!(legacy_json["schema"], 1);
-        let path = core.project_path(1);
-        let raw_before = legacy_json.to_string();
-        std::fs::write(&path, &raw_before).unwrap();
-
-        // Reading must not mutate the legacy file on disk.
-        let mut loaded = core.saved_projects().pop().unwrap();
-        assert!(loaded.unresolved.is_empty());
-        assert!(!loaded.routes.get("chat_chatbox").on);
-        assert!(!loaded.graph.nodes.is_empty());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_before);
-
-        // Explicit save upgrades to schema 3 while keeping optimistic concurrency valid.
-        assert!(loaded.set_node_xy("in.mic", [100, 80]));
-        let upgraded = core.save_project(loaded).unwrap();
-        assert_eq!(upgraded.revision, 2);
-        let raw_after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(raw_after["schema"], free_graph::FREE_GRAPH_SCHEMA);
-        assert_eq!(core.saved_projects().pop().unwrap().graph.coordinates().get("in.mic"), Some(&[100, 80]));
+        for schema in [1, 2] {
+            let mut doc = core.default_project().encode();
+            doc["schema"] = json!(schema);
+            doc["projectId"] = json!(1);
+            doc["revision"] = json!(1);
+            for key in ["nodes", "edges", "requires", "templateOrigin"] {
+                doc.as_object_mut().unwrap().remove(key);
+            }
+            if schema == 1 {
+                doc.as_object_mut().unwrap().remove("files");
+            }
+            let path = core.project_path(1);
+            std::fs::write(&path, doc.to_string()).unwrap();
+            let loaded = core.saved_projects().pop().unwrap();
+            assert!(!core.can_select_project(&loaded));
+            assert!(core.save_project(loaded).is_err());
+            assert_eq!(std::fs::read_to_string(path).unwrap(), doc.to_string());
+        }
     }
 
     #[test]
@@ -2660,7 +2608,7 @@ mod tests {
             legacy.routes.get_mut(id).unwrap().on = true;
         }
         legacy.sync_graph();
-        let original = legacy.encode_legacy().to_string();
+        let original = legacy.encode().to_string();
         std::fs::write(core.project_path(1), &original).unwrap();
         let reopened = core.saved_projects().pop().unwrap();
         assert!(reopened.unresolved.is_empty());

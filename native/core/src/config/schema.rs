@@ -293,15 +293,15 @@ fn translation_engines_check() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
         let old = ctx.get("SELECTED_TRANSLATION_ENGINES");
-        let tabs = ctx.list("SELECTABLE_TAB_NO_LIST");
-        if !ctx.loading && (value.len() != tabs.len() || tabs.iter().any(|t| !value.contains_key(t.as_str().unwrap_or("")))
+        let tabs = TABS;
+        if !ctx.loading && (value.len() != tabs.len() || tabs.iter().any(|t| !value.contains_key(*t))
             || value.values().any(|v| !v.is_string()))
         {
             return None;
         }
         let engines = ctx.list("SELECTABLE_TRANSLATION_ENGINE_LIST");
         let mut new = Map::new();
-        for tab in tabs.iter().filter_map(Value::as_str) {
+        for tab in tabs {
             let given = value.get(tab).filter(|v| v.is_string() && engines.contains(v));
             new.insert(tab.to_string(), given.cloned().unwrap_or_else(|| old[tab].clone()));
         }
@@ -312,11 +312,11 @@ fn translation_engines_check() -> Check {
 fn languages_check(name: &'static str, slots: &'static str) -> Check {
     validated(move |value, ctx| {
         let value = value.as_object()?;
-        let tabs: Vec<String> = ctx.list("SELECTABLE_TAB_NO_LIST").iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let tabs: Vec<String> = TABS.map(str::to_owned).to_vec();
         let slots: Vec<String> = if slots == "your" {
             vec!["1".into()]
         } else {
-            ctx.list("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST").iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+            TARGET_SLOTS.map(str::to_owned).to_vec()
         };
         let fields_ok = |entry: &Value| {
             entry.as_object().is_some_and(|e| e.len() == 3 && ["language", "country", "enable"].iter().all(|f| e.contains_key(*f)))
@@ -1054,7 +1054,7 @@ pub const USAGE_PRESET_IDS: &[&str] = &["translation", "nonverbal", "voice_chang
 /// what is shown.
 pub const USAGE_ENVIRONMENT_IDS: &[&str] = &["vr", "desktop", "both"];
 
-/// Send-message button display modes (`SEND_MESSAGE_BUTTON_TYPE_LIST`).
+/// Send-message button display modes.
 pub(crate) const SEND_MESSAGE_BUTTON_TYPES: &[&str] = &["show", "hide", "show_and_disable_enter_key"];
 
 /// Supported UI language codes (`SELECTABLE_UI_LANGUAGE_LIST`).
@@ -1151,27 +1151,19 @@ pub fn keys() -> Vec<Key> {
     let b = || plain(Ty::Bool);
     vec![
         readonly("VERSION"),
-        readonly("PATH_LOCAL"),
         readonly("PATH_DATA"),
         readonly("PATH_CONFIG"),
         readonly("PATH_LOGS"),
         key("CONVERSATION_LOG_DIRECTORY", managed(Ty::Str, true, |_, _| true)),
-        readonly("GITHUB_URL"),
-        readonly("GITHUB_RELEASES_LIST_URL"),
-        readonly("MIN_SUPPORTED_VERSION"),
         readonly("SELECTABLE_RELEASE_CHANNEL_LIST"),
         readonly("MAX_MIC_THRESHOLD"),
         readonly("MAX_SPEAKER_THRESHOLD"),
-        readonly("SELECTABLE_TAB_NO_LIST"),
-        readonly("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST"),
         readonly("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST"),
         readonly("SELECTABLE_TRANSLATION_ENGINE_LIST"),
         readonly("SELECTABLE_TRANSCRIPTION_ENGINE_LIST"),
         readonly("SELECTABLE_UI_LANGUAGE_LIST"),
         readonly("SELECTABLE_OCR_SOURCE_LANGUAGE_LIST"),
-        readonly("COMPUTE_MODE"),
         readonly("SELECTABLE_COMPUTE_DEVICE_LIST"),
-        readonly("SEND_MESSAGE_BUTTON_TYPE_LIST"),
         runtime("ENABLE_TRANSLATION", b()),
         runtime("ENABLE_TRANSCRIPTION_SEND", b()),
         runtime("ENABLE_TRANSCRIPTION_RECEIVE", b()),
@@ -1198,12 +1190,8 @@ pub fn keys() -> Vec<Key> {
         runtime("DEEPGRAM_MODEL_LANGUAGES", plain(Ty::Dict)),
         key("CONVERT_MESSAGE_TO_ROMAJI", b()),
         key("CONVERT_MESSAGE_TO_HIRAGANA", b()),
-        key("MAIN_WINDOW_SIDEBAR_COMPACT_MODE", b()),
-        key("TRANSPARENCY", plain(Ty::Int)),
         key("UI_SCALING", plain(Ty::Int)),
-        key("TEXTBOX_UI_SCALING", plain(Ty::Int)),
-        immediate("MESSAGE_BOX_RATIO", plain(Ty::Num)),
-        key("SEND_MESSAGE_BUTTON_TYPE", one_of("SEND_MESSAGE_BUTTON_TYPE_LIST")),
+        key("SEND_MESSAGE_BUTTON_TYPE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|mode| SEND_MESSAGE_BUTTON_TYPES.contains(&mode)))),
         key("SHOW_RESEND_BUTTON", b()),
         key("FONT_FAMILY", plain(Ty::Str)),
         key("UI_LANGUAGE", one_of("SELECTABLE_UI_LANGUAGE_LIST")),
@@ -1381,16 +1369,12 @@ pub fn keys() -> Vec<Key> {
         key("OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR", plain(Ty::Str)),
         key("ENABLE_TELEMETRY", b()),
         immediate("TELEMETRY_NOTICE", int_in(0, 1000)),
-        key("AUTO_DOWNLOAD_MODELS", b()),
         // Safe mode (#1971): a main switch whose predicted memory would pass the budget line
         // cannot be turned on. The line is each memory's size less the deduction, in GiB
         // (#1925: a fixed deduction, 4 GiB by default as the model warnings keep, for VRChat and the rest of the PC).
         key("SAFE_MODE", b()),
         key("RESOURCE_BUDGET_DEDUCTION_GIB", int_in(0, MAX_BUDGET_DEDUCTION_GIB)),
-        immediate("LEGACY_MODEL_DOWNLOAD_CONSENTS", managed(Ty::Dict, false, |v, _| {
-            v.as_object().is_some_and(|o| o.values().all(Value::is_string))
-        })),
-        key("SELECTED_TAB_NO", one_of("SELECTABLE_TAB_NO_LIST")),
+        key("SELECTED_TAB_NO", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|tab| TABS.contains(&tab)))),
         key("SELECTED_TRANSCRIPTION_ENGINE", managed(Ty::Str, true, |v, ctx| {
             v.is_null() || ctx.list("SELECTABLE_TRANSCRIPTION_ENGINE_LIST").contains(v)
         })),
@@ -1400,7 +1384,6 @@ pub fn keys() -> Vec<Key> {
         key("RELEASE_CHANNEL_CHOSEN", b()),
         key("CTRANSLATE2_WEIGHT_TYPE", one_of("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST")),
         key("CTRANSLATE2_LICENSE_NOTICE_SHOWN", b()),
-        key("LOCAL_ASR_MIGRATION", int_in(0, super::LOCAL_ASR_MIGRATION_LATEST)),
         key("VIRTUAL_MIC_NOTICE_PENDING", b()),
         // The Linux virtual microphone took its ASTAROT name and VRChat has to be pointed at it
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
@@ -1503,7 +1486,6 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
     let transcription_engines = languages::transcription_engines();
     let compute = Value::Array(env.compute_devices.clone());
     // A device that needs the app started again is not in use yet.
-    let compute_mode = if env.compute_devices.iter().any(|d| d["device"] == "cuda" && d["restart_required"] != true) { "cuda" } else { "cpu" };
     let weight_dict: Map<String, Value> = weights.iter().map(|w| (w.clone(), json!(false))).collect();
     let engine_status: Map<String, Value> = engines.iter().map(|e| (e.clone(), json!(false))).collect();
     let transcription_status: Map<String, Value> = transcription_engines.iter().map(|e| (e.clone(), json!(false))).collect();
@@ -1522,27 +1504,19 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
     let realtime = voice_settings::normalize_realtime(&json!({ "server": "bundled" })).unwrap_or_default();
     let entries: Vec<(&str, Value)> = vec![
         ("VERSION", json!(env.version)),
-        ("PATH_LOCAL", json!(env.app_dir.to_string_lossy())),
         ("PATH_DATA", json!(env.data_dir.to_string_lossy())),
         ("PATH_CONFIG", json!(env.state_dir.join("config.json").to_string_lossy())),
         ("PATH_LOGS", json!(env.state_dir.join("logs").to_string_lossy())),
         ("CONVERSATION_LOG_DIRECTORY", Value::Null),
-        ("GITHUB_URL", json!("https://api.github.com/repos/kein5/astarot/releases/latest")),
-        ("GITHUB_RELEASES_LIST_URL", json!("https://api.github.com/repos/kein5/astarot/releases")),
-        ("MIN_SUPPORTED_VERSION", json!("0.1.0")),
         ("SELECTABLE_RELEASE_CHANNEL_LIST", json!(["stable", "beta"])),
         ("MAX_MIC_THRESHOLD", json!(2000)),
         ("MAX_SPEAKER_THRESHOLD", json!(2000)),
-        ("SELECTABLE_TAB_NO_LIST", json!(TABS)),
-        ("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST", json!(TARGET_SLOTS)),
         ("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST", json!(weights)),
         ("SELECTABLE_TRANSLATION_ENGINE_LIST", json!(engines)),
         ("SELECTABLE_TRANSCRIPTION_ENGINE_LIST", json!(transcription_engines)),
         ("SELECTABLE_UI_LANGUAGE_LIST", json!(UI_LANGUAGES)),
         ("SELECTABLE_OCR_SOURCE_LANGUAGE_LIST", json!(languages::OCR_SOURCE_LANGUAGES)),
-        ("COMPUTE_MODE", json!(compute_mode)),
         ("SELECTABLE_COMPUTE_DEVICE_LIST", compute.clone()),
-        ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(SEND_MESSAGE_BUTTON_TYPES)),
         ("ENABLE_TRANSLATION", json!(false)),
         ("ENABLE_TRANSCRIPTION_SEND", json!(false)),
         ("ENABLE_TRANSCRIPTION_RECEIVE", json!(false)),
@@ -1569,11 +1543,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("DEEPGRAM_MODEL_LANGUAGES", json!({})),
         ("CONVERT_MESSAGE_TO_ROMAJI", json!(false)),
         ("CONVERT_MESSAGE_TO_HIRAGANA", json!(false)),
-        ("MAIN_WINDOW_SIDEBAR_COMPACT_MODE", json!(false)),
-        ("TRANSPARENCY", json!(100)),
         ("UI_SCALING", json!(100)),
-        ("TEXTBOX_UI_SCALING", json!(100)),
-        ("MESSAGE_BOX_RATIO", json!(10)),
         ("SEND_MESSAGE_BUTTON_TYPE", json!("show")),
         ("SHOW_RESEND_BUTTON", json!(false)),
         ("FONT_FAMILY", json!(FONT_FAMILY_DEFAULT)),
@@ -1700,17 +1670,14 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR", json!("#000000")),
         ("ENABLE_TELEMETRY", json!(true)),
         ("TELEMETRY_NOTICE", json!(0)),
-        ("AUTO_DOWNLOAD_MODELS", json!(false)),
         ("SAFE_MODE", json!(true)),
         ("RESOURCE_BUDGET_DEDUCTION_GIB", json!(DEFAULT_BUDGET_DEDUCTION_GIB)),
-        ("LEGACY_MODEL_DOWNLOAD_CONSENTS", json!({})),
         ("SELECTED_TAB_NO", json!("1")),
         ("SELECTED_TRANSCRIPTION_ENGINE", Value::Null),
         ("SELECTED_RELEASE_CHANNEL", json!("stable")),
         ("RELEASE_CHANNEL_CHOSEN", json!(false)),
         ("CTRANSLATE2_WEIGHT_TYPE", json!(languages::DEFAULT_TRANSLATION_WEIGHT)),
         ("CTRANSLATE2_LICENSE_NOTICE_SHOWN", json!(false)),
-        ("LOCAL_ASR_MIGRATION", json!(super::LOCAL_ASR_MIGRATION_LATEST)),
         ("VIRTUAL_MIC_NOTICE_PENDING", json!(true)),
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),

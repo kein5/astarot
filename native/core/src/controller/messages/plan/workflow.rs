@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_and_edited_files_cli_and_switch_require_current_consent() {
+    fn edited_files_cli_and_switch_require_current_consent() {
         let dir = tempfile::tempdir().unwrap();
         let c = core(dir.path(), Services::default());
         let mut original = c.default_project();
@@ -778,17 +778,6 @@ mod tests {
         let cli = graph::Library {
             directory: dir.path(),
         };
-        for legacy in [false, true] {
-            original.files[0] = if legacy { super::super::files::SRT } else { 0 };
-            let doc = original.encode_legacy();
-            fs::write(&path, doc.to_string()).unwrap();
-            let p = c.read_project(1).unwrap();
-            assert!(p.unresolved.is_empty());
-            assert!(!p.routes.get("mic_chatbox").on);
-            assert_eq!(p.files, original.files);
-            assert_eq!(fs::read_to_string(&path).unwrap(), doc.to_string());
-        }
-        original.files = [0; 4];
         for (record, version, allowed) in [
             (json!(true), json!(1), true),
             (json!(true), json!(2), false),

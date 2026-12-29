@@ -27,21 +27,6 @@
       "immediate": false
     },
     {
-      "endpoint": "/get/data/main_window_sidebar_compact_mode",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/main_window_sidebar_compact_mode",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/main_window_sidebar_compact_mode",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/get/data/selectable_translation_engines",
       "wait_for_init": false,
       "immediate": false
@@ -182,21 +167,6 @@
       "immediate": false
     },
     {
-      "endpoint": "/get/data/auto_download_models",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/enable/auto_download_models",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/disable/auto_download_models",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/get/data/safe_mode",
       "wait_for_init": false,
       "immediate": false
@@ -322,42 +292,12 @@
       "immediate": false
     },
     {
-      "endpoint": "/get/data/transparency",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/transparency",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/get/data/ui_scaling",
       "wait_for_init": false,
       "immediate": false
     },
     {
       "endpoint": "/set/data/ui_scaling",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/textbox_ui_scaling",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/textbox_ui_scaling",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/message_box_ratio",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/set/data/message_box_ratio",
       "wait_for_init": false,
       "immediate": false
     },
@@ -423,11 +363,6 @@
     },
     {
       "endpoint": "/set/data/settings_window_geometry",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
-      "endpoint": "/get/data/compute_mode",
       "wait_for_init": false,
       "immediate": false
     },
@@ -2777,11 +2712,6 @@
       "immediate": false
     },
     {
-      "endpoint": "/run/update_cuda_software",
-      "wait_for_init": false,
-      "immediate": false
-    },
-    {
       "endpoint": "/set/enable/transcription_send",
       "wait_for_init": true,
       "immediate": false
@@ -3127,10 +3057,6 @@
     {
       "name": "update_software",
       "endpoint": "/run/update_software"
-    },
-    {
-      "name": "update_cuda_software",
-      "endpoint": "/run/update_cuda_software"
     },
     {
       "name": "transcription_mic",
@@ -4393,11 +4319,6 @@
       "default": "<version>"
     },
     {
-      "key": "PATH_LOCAL",
-      "kind": "readonly",
-      "default": "<app>"
-    },
-    {
       "key": "PATH_DATA",
       "kind": "readonly",
       "default": "<data>"
@@ -4418,21 +4339,6 @@
       "default": null
     },
     {
-      "key": "GITHUB_URL",
-      "kind": "readonly",
-      "default": "https://api.github.com/repos/kein5/astarot/releases/latest"
-    },
-    {
-      "key": "GITHUB_RELEASES_LIST_URL",
-      "kind": "readonly",
-      "default": "https://api.github.com/repos/kein5/astarot/releases"
-    },
-    {
-      "key": "MIN_SUPPORTED_VERSION",
-      "kind": "readonly",
-      "default": "0.1.0"
-    },
-    {
       "key": "SELECTABLE_RELEASE_CHANNEL_LIST",
       "kind": "readonly",
       "default": [
@@ -4449,24 +4355,6 @@
       "key": "MAX_SPEAKER_THRESHOLD",
       "kind": "readonly",
       "default": 2000
-    },
-    {
-      "key": "SELECTABLE_TAB_NO_LIST",
-      "kind": "readonly",
-      "default": [
-        "1",
-        "2",
-        "3"
-      ]
-    },
-    {
-      "key": "SELECTED_TAB_TARGET_LANGUAGES_NO_LIST",
-      "kind": "readonly",
-      "default": [
-        "1",
-        "2",
-        "3"
-      ]
     },
     {
       "key": "SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST",
@@ -4531,11 +4419,6 @@
       ]
     },
     {
-      "key": "COMPUTE_MODE",
-      "kind": "readonly",
-      "default": "cpu"
-    },
-    {
       "key": "SELECTABLE_COMPUTE_DEVICE_LIST",
       "kind": "readonly",
       "default": [
@@ -4550,15 +4433,6 @@
             "int8_float32"
           ]
         }
-      ]
-    },
-    {
-      "key": "SEND_MESSAGE_BUTTON_TYPE_LIST",
-      "kind": "readonly",
-      "default": [
-        "show",
-        "hide",
-        "show_and_disable_enter_key"
       ]
     },
     {
@@ -4718,29 +4592,9 @@
       "default": false
     },
     {
-      "key": "MAIN_WINDOW_SIDEBAR_COMPACT_MODE",
-      "kind": "saved",
-      "default": false
-    },
-    {
-      "key": "TRANSPARENCY",
-      "kind": "saved",
-      "default": 100
-    },
-    {
       "key": "UI_SCALING",
       "kind": "saved",
       "default": 100
-    },
-    {
-      "key": "TEXTBOX_UI_SCALING",
-      "kind": "saved",
-      "default": 100
-    },
-    {
-      "key": "MESSAGE_BOX_RATIO",
-      "kind": "immediate",
-      "default": 10
     },
     {
       "key": "SEND_MESSAGE_BUTTON_TYPE",
@@ -5660,11 +5514,6 @@
       "default": 0
     },
     {
-      "key": "AUTO_DOWNLOAD_MODELS",
-      "kind": "saved",
-      "default": false
-    },
-    {
       "key": "SAFE_MODE",
       "kind": "saved",
       "default": true
@@ -5673,11 +5522,6 @@
       "key": "RESOURCE_BUDGET_DEDUCTION_GIB",
       "kind": "saved",
       "default": 4
-    },
-    {
-      "key": "LEGACY_MODEL_DOWNLOAD_CONSENTS",
-      "kind": "immediate",
-      "default": {}
     },
     {
       "key": "SELECTED_TAB_NO",
@@ -5708,11 +5552,6 @@
       "key": "CTRANSLATE2_LICENSE_NOTICE_SHOWN",
       "kind": "saved",
       "default": false
-    },
-    {
-      "key": "LOCAL_ASR_MIGRATION",
-      "kind": "saved",
-      "default": 2
     },
     {
       "key": "VIRTUAL_MIC_NOTICE_PENDING",

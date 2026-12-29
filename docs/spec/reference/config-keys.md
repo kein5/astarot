@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (195)
+## Keys saved in config.json (188)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -22,12 +22,8 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `ENABLE_FOREGROUND` | `bool` | bool | `false` | batched after 2 seconds | The main window stays above the others. |
 | `CONVERT_MESSAGE_TO_ROMAJI` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `CONVERT_MESSAGE_TO_HIRAGANA` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `MAIN_WINDOW_SIDEBAR_COMPACT_MODE` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `TRANSPARENCY` | `i64` | int | `100` | batched after 2 seconds | In percent. |
 | `UI_SCALING` | `i64` | int | `100` | batched after 2 seconds | In percent. |
-| `TEXTBOX_UI_SCALING` | `i64` | int | `100` | batched after 2 seconds | In percent. |
-| `MESSAGE_BOX_RATIO` | `f64` | number | `10` | immediately |  |
-| `SEND_MESSAGE_BUTTON_TYPE` | `String` | str (one of `SEND_MESSAGE_BUTTON_TYPE_LIST`) | `"show"` | batched after 2 seconds | One of `SEND_MESSAGE_BUTTON_TYPE_LIST`. |
+| `SEND_MESSAGE_BUTTON_TYPE` | `String` | str, custom validation | `"show"` | batched after 2 seconds |  |
 | `SHOW_RESEND_BUTTON` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `FONT_FAMILY` | `String` | str | `"Yu Gothic UI"` | batched after 2 seconds |  |
 | `UI_LANGUAGE` | `String` | str (one of `SELECTABLE_UI_LANGUAGE_LIST`) | `"en"` | batched after 2 seconds | One of `SELECTABLE_UI_LANGUAGE_LIST`. |
@@ -144,17 +140,14 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR` | `String` | str | `"#000000"` | batched after 2 seconds |  |
 | `ENABLE_TELEMETRY` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `TELEMETRY_NOTICE` | `i64` | int (0 to 1000) | `0` | immediately | The version of the usage notice the user answered. |
-| `AUTO_DOWNLOAD_MODELS` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `SAFE_MODE` | `bool` | bool | `true` | batched after 2 seconds | A main switch whose predicted memory passes the budget line cannot be turned on (#1971). On by default. |
 | `RESOURCE_BUDGET_DEDUCTION_GIB` | `i64` | int (0 to MAX_BUDGET_DEDUCTION_GIB) | `4` | batched after 2 seconds | What the budget line leaves from each memory's size, in GiB (#1925). |
-| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `LegacyModelConsents` | dict, custom validation | `{}` | immediately | The consents to the downloads of the models of earlier versions, by model. |
-| `SELECTED_TAB_NO` | `String` | str (one of `SELECTABLE_TAB_NO_LIST`) | `"1"` | batched after 2 seconds | One of `SELECTABLE_TAB_NO_LIST`. |
+| `SELECTED_TAB_NO` | `String` | str, custom validation | `"1"` | batched after 2 seconds |  |
 | `SELECTED_TRANSCRIPTION_ENGINE` | `Option<String>` | str or null, custom validation | `null` | batched after 2 seconds | One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen. |
 | `SELECTED_RELEASE_CHANNEL` | `String` | str (one of `SELECTABLE_RELEASE_CHANNEL_LIST`) | `"stable"` | batched after 2 seconds | One of `SELECTABLE_RELEASE_CHANNEL_LIST`. |
 | `RELEASE_CHANNEL_CHOSEN` | `bool` | bool | `false` | batched after 2 seconds | The user chose the channel; until then it follows the running version (#466). |
 | `CTRANSLATE2_WEIGHT_TYPE` | `String` | str (one of `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST`) | `"m2m100_418M-ct2-int8"` | batched after 2 seconds | One of `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST`. |
 | `CTRANSLATE2_LICENSE_NOTICE_SHOWN` | `bool` | bool | `false` | batched after 2 seconds |  |
-| `LOCAL_ASR_MIGRATION` | `i64` | int (0 to super::LOCAL_ASR_MIGRATION_LATEST) | `2` | batched after 2 seconds | Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`). |
 | `VIRTUAL_MIC_NOTICE_PENDING` | `bool` | bool | `true` | batched after 2 seconds |  |
 | `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | `bool` | bool | `false` | immediately | The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8). |
 | `FIRST_RUN_SETUP_PENDING` | `bool` | bool | `true` | batched after 2 seconds |  |
@@ -225,33 +218,25 @@ Old entries can remain in `config.json` until the store accepts them.
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | validated by `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OS credential store | The recognition services' keys, by service. |
 | `CHATGPT_PLAN_TOKENS` | `String` | str, custom validation | `""` | OS credential store | OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`). |
 
-## Keys not saved (44)
+## Keys not saved (36)
 
 State that exists only while the app runs, lists of choices and read-only values. The core makes them again at each start, from the default values and from what it detects.
 
 | Key | Rust type | Type and validation | Default | Handling | Description |
 |---|---|---|---|---|---|
 | `VERSION` | `String` |  | `"0.10.0-beta.1"` | read-only |  |
-| `PATH_LOCAL` | `String` |  | `"<app>"` | read-only |  |
 | `PATH_DATA` | `String` |  | `"<data>"` | read-only |  |
 | `PATH_CONFIG` | `String` |  | `"<state>/config.json"` | read-only |  |
 | `PATH_LOGS` | `String` |  | `"<state>/logs"` | read-only |  |
-| `GITHUB_URL` | `String` |  | `"https://api.github.com/repos/kein5/astarot/releases/latest"` | read-only |  |
-| `GITHUB_RELEASES_LIST_URL` | `String` |  | `"https://api.github.com/repos/kein5/astarot/releases"` | read-only |  |
-| `MIN_SUPPORTED_VERSION` | `String` |  | `"0.1.0"` | read-only |  |
 | `SELECTABLE_RELEASE_CHANNEL_LIST` | `Vec<String>` |  | `["stable", "beta"]` | read-only |  |
 | `MAX_MIC_THRESHOLD` | `i64` |  | `2000` | read-only |  |
 | `MAX_SPEAKER_THRESHOLD` | `i64` |  | `2000` | read-only |  |
-| `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
-| `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | read-only |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | read-only |  |
 | `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "ChatGPT_Plan", "External_CLI", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | read-only |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_LIST` | `Vec<String>` |  | `["SpeechCpp", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", "Deepgram"]` | read-only |  |
 | `SELECTABLE_UI_LANGUAGE_LIST` | `Vec<String>` |  | `["en", "ja"]` | read-only |  |
 | `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST` | `Vec<String>` |  | `["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"]` | read-only |  |
-| `COMPUTE_MODE` | `String` |  | `"cpu"` | read-only | `cuda` or `cpu`. |
 | `SELECTABLE_COMPUTE_DEVICE_LIST` | `Vec<Value>` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | read-only |  |
-| `SEND_MESSAGE_BUTTON_TYPE_LIST` | `Vec<String>` |  | `["show", "hide", "show_and_disable_enter_key"]` | read-only |  |
 | `ENABLE_TRANSLATION` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_TRANSCRIPTION_SEND` | `bool` | bool | `false` | not saved |  |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | `bool` | bool | `false` | not saved |  |
@@ -290,7 +275,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（195件）
+## config.jsonに保存するキー（188件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -298,12 +283,8 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_FOREGROUND` | `bool` | bool | `false` | 2秒後にまとめて | The main window stays above the others. |
 | `CONVERT_MESSAGE_TO_ROMAJI` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `CONVERT_MESSAGE_TO_HIRAGANA` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `MAIN_WINDOW_SIDEBAR_COMPACT_MODE` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `TRANSPARENCY` | `i64` | int | `100` | 2秒後にまとめて | In percent. |
 | `UI_SCALING` | `i64` | int | `100` | 2秒後にまとめて | In percent. |
-| `TEXTBOX_UI_SCALING` | `i64` | int | `100` | 2秒後にまとめて | In percent. |
-| `MESSAGE_BOX_RATIO` | `f64` | number | `10` | 即時 |  |
-| `SEND_MESSAGE_BUTTON_TYPE` | `String` | str（`SEND_MESSAGE_BUTTON_TYPE_LIST`のどれか） | `"show"` | 2秒後にまとめて | One of `SEND_MESSAGE_BUTTON_TYPE_LIST`. |
+| `SEND_MESSAGE_BUTTON_TYPE` | `String` | str、独自の検証 | `"show"` | 2秒後にまとめて |  |
 | `SHOW_RESEND_BUTTON` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `FONT_FAMILY` | `String` | str | `"Yu Gothic UI"` | 2秒後にまとめて |  |
 | `UI_LANGUAGE` | `String` | str（`SELECTABLE_UI_LANGUAGE_LIST`のどれか） | `"en"` | 2秒後にまとめて | One of `SELECTABLE_UI_LANGUAGE_LIST`. |
@@ -420,17 +401,14 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR` | `String` | str | `"#000000"` | 2秒後にまとめて |  |
 | `ENABLE_TELEMETRY` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `TELEMETRY_NOTICE` | `i64` | int（0〜1000） | `0` | 即時 | The version of the usage notice the user answered. |
-| `AUTO_DOWNLOAD_MODELS` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `SAFE_MODE` | `bool` | bool | `true` | 2秒後にまとめて | A main switch whose predicted memory passes the budget line cannot be turned on (#1971). On by default. |
 | `RESOURCE_BUDGET_DEDUCTION_GIB` | `i64` | int（0〜MAX_BUDGET_DEDUCTION_GIB） | `4` | 2秒後にまとめて | What the budget line leaves from each memory's size, in GiB (#1925). |
-| `LEGACY_MODEL_DOWNLOAD_CONSENTS` | `LegacyModelConsents` | dict、独自の検証 | `{}` | 即時 | The consents to the downloads of the models of earlier versions, by model. |
-| `SELECTED_TAB_NO` | `String` | str（`SELECTABLE_TAB_NO_LIST`のどれか） | `"1"` | 2秒後にまとめて | One of `SELECTABLE_TAB_NO_LIST`. |
+| `SELECTED_TAB_NO` | `String` | str、独自の検証 | `"1"` | 2秒後にまとめて |  |
 | `SELECTED_TRANSCRIPTION_ENGINE` | `Option<String>` | str か null、独自の検証 | `null` | 2秒後にまとめて | One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen. |
 | `SELECTED_RELEASE_CHANNEL` | `String` | str（`SELECTABLE_RELEASE_CHANNEL_LIST`のどれか） | `"stable"` | 2秒後にまとめて | One of `SELECTABLE_RELEASE_CHANNEL_LIST`. |
 | `RELEASE_CHANNEL_CHOSEN` | `bool` | bool | `false` | 2秒後にまとめて | The user chose the channel; until then it follows the running version (#466). |
 | `CTRANSLATE2_WEIGHT_TYPE` | `String` | str（`SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST`のどれか） | `"m2m100_418M-ct2-int8"` | 2秒後にまとめて | One of `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST`. |
 | `CTRANSLATE2_LICENSE_NOTICE_SHOWN` | `bool` | bool | `false` | 2秒後にまとめて |  |
-| `LOCAL_ASR_MIGRATION` | `i64` | int（0〜super::LOCAL_ASR_MIGRATION_LATEST） | `2` | 2秒後にまとめて | Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`). |
 | `VIRTUAL_MIC_NOTICE_PENDING` | `bool` | bool | `true` | 2秒後にまとめて |  |
 | `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | `bool` | bool | `false` | 即時 | The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8). |
 | `FIRST_RUN_SETUP_PENDING` | `bool` | bool | `true` | 2秒後にまとめて |  |
@@ -501,33 +479,25 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TRANSCRIPTION_AUTH_KEYS` | `TranscriptionKeys` | 検証 `credentials` | `{"Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null}` | OSの資格情報ストア | The recognition services' keys, by service. |
 | `CHATGPT_PLAN_TOKENS` | `String` | str、独自の検証 | `""` | OSの資格情報ストア | OAuth tokens kept only in the OS credential store (`SECRET_SETTINGS`). |
 
-## 保存しないキー（44件）
+## 保存しないキー（36件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
 | キー | Rustの型 | 型・検証 | 既定値 | 扱い | 説明（英語） |
 |---|---|---|---|---|---|
 | `VERSION` | `String` |  | `"0.10.0-beta.1"` | 読み取り専用 |  |
-| `PATH_LOCAL` | `String` |  | `"<app>"` | 読み取り専用 |  |
 | `PATH_DATA` | `String` |  | `"<data>"` | 読み取り専用 |  |
 | `PATH_CONFIG` | `String` |  | `"<state>/config.json"` | 読み取り専用 |  |
 | `PATH_LOGS` | `String` |  | `"<state>/logs"` | 読み取り専用 |  |
-| `GITHUB_URL` | `String` |  | `"https://api.github.com/repos/kein5/astarot/releases/latest"` | 読み取り専用 |  |
-| `GITHUB_RELEASES_LIST_URL` | `String` |  | `"https://api.github.com/repos/kein5/astarot/releases"` | 読み取り専用 |  |
-| `MIN_SUPPORTED_VERSION` | `String` |  | `"0.1.0"` | 読み取り専用 |  |
 | `SELECTABLE_RELEASE_CHANNEL_LIST` | `Vec<String>` |  | `["stable", "beta"]` | 読み取り専用 |  |
 | `MAX_MIC_THRESHOLD` | `i64` |  | `2000` | 読み取り専用 |  |
 | `MAX_SPEAKER_THRESHOLD` | `i64` |  | `2000` | 読み取り専用 |  |
-| `SELECTABLE_TAB_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
-| `SELECTED_TAB_TARGET_LANGUAGES_NO_LIST` | `Vec<String>` |  | `["1", "2", "3"]` | 読み取り専用 |  |
 | `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST` | `Vec<String>` |  | `["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"]` | 読み取り専用 |  |
 | `SELECTABLE_TRANSLATION_ENGINE_LIST` | `Vec<String>` |  | `["DeepL_API", "Google_Cloud_API", "Papago_API", "CTranslate2", "Plamo_API", "Gemini_API", "OpenAI_API", "ChatGPT_Plan", "External_CLI", "LMStudio", "OpenAI_Compatible", "Ollama", "Groq_API", "OpenRouter_API"]` | 読み取り専用 |  |
 | `SELECTABLE_TRANSCRIPTION_ENGINE_LIST` | `Vec<String>` |  | `["SpeechCpp", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", "Deepgram"]` | 読み取り専用 |  |
 | `SELECTABLE_UI_LANGUAGE_LIST` | `Vec<String>` |  | `["en", "ja"]` | 読み取り専用 |  |
 | `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST` | `Vec<String>` |  | `["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"]` | 読み取り専用 |  |
-| `COMPUTE_MODE` | `String` |  | `"cpu"` | 読み取り専用 | `cuda` or `cpu`. |
 | `SELECTABLE_COMPUTE_DEVICE_LIST` | `Vec<Value>` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | 読み取り専用 |  |
-| `SEND_MESSAGE_BUTTON_TYPE_LIST` | `Vec<String>` |  | `["show", "hide", "show_and_disable_enter_key"]` | 読み取り専用 |  |
 | `ENABLE_TRANSLATION` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_TRANSCRIPTION_SEND` | `bool` | bool | `false` | 保存しない |  |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | `bool` | bool | `false` | 保存しない |  |
