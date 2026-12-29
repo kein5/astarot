@@ -2789,6 +2789,7 @@ io_flow:
     file_label: "{{source}} · {{format}}"
     file_folder: "Full path to the recording folder"
     file_ack: "Dismiss reviewed warnings for completed saves"
+    file_warnings: "Warnings"
     file_check: "Check destination folder"
     file_destination: "Confirm the destination folder: {{path}}"
     file_start: "Start saving the selected outputs"
