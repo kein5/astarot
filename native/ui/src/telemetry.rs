@@ -199,18 +199,22 @@ fn comparison(ui: &mut Ui<'_>, theme: &SegalTheme) {
                 card.bg(p.surface)
             };
             card.children(|ui| {
-                ui.row().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                    let side = theme.typography.subheading;
-                    ui.canvas(side, side).paint(move |painter| {
-                        if private {
-                            painter.icon(IconName::Shield, Rect::new(0.0, 0.0, side, side), p.primary);
-                            painter.icon(IconName::Close, Rect::new(side * 0.25, side * 0.22, side * 0.5, side * 0.5), p.primary);
-                        } else {
-                            painter.circle((side * 0.5, side * 0.5), side * 0.43, 1.0, p.success);
-                            painter.icon(IconName::Check, Rect::new(side * 0.15, side * 0.15, side * 0.7, side * 0.7), p.success);
+                segal_cpui::view!(ui, theme, {
+                    <row class="items-center gap-xs">
+                        {
+                            let side = theme.typography.subheading;
+                            ui.canvas(side, side).paint(move |painter| {
+                                if private {
+                                    painter.icon(IconName::Shield, Rect::new(0.0, 0.0, side, side), p.primary);
+                                    painter.icon(IconName::Close, Rect::new(side * 0.25, side * 0.22, side * 0.5, side * 0.5), p.primary);
+                                } else {
+                                    painter.circle((side * 0.5, side * 0.5), side * 0.43, 1.0, p.success);
+                                    painter.icon(IconName::Check, Rect::new(side * 0.15, side * 0.15, side * 0.7, side * 0.7), p.success);
+                                }
+                            });
+                            ui.text(heading.to_string()).text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(if private { p.text } else { p.success });
                         }
-                    });
-                    ui.text(heading.to_string()).text_size(small).font_weight(FontWeight::SEMIBOLD).text_color(if private { p.text } else { p.success });
+                    </row>
                 });
                 for item in items {
                     ui.text(format!("• {item}")).text_size(small).text_color(p.secondary_text);
@@ -351,7 +355,9 @@ impl Telemetry {
         let preview = self.preview.clone();
         fold(ui, theme, &title, &mut open, |ui| {
             if !with_sent {
-                ui.text(tr!(text::PURPOSE)).text_size(theme.typography.description);
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description">{tr!(text::PURPOSE)}</text>
+                });
             }
             let quiet = theme.palette.secondary_text;
             let small = theme.typography.description;
@@ -363,7 +369,9 @@ impl Telemetry {
                 Some(Ok(preview)) => {
                     let event = preview.get("app_started").filter(|event| event.is_object());
                     let Some(event) = event else {
-                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(contents_text::UNAVAILABLE).to_string());
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&tr!(contents_text::UNAVAILABLE).to_string()} />
+                        });
                         return;
                     };
                     ui.text(tr!(contents_text::INTRO)).text_size(small);
@@ -429,30 +437,38 @@ impl Telemetry {
         let mut pressed = None;
         let title = tr!(text::TITLE).to_string();
         dialog(ui, theme, NOTICE_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(tr!(text::CHANGE)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                comparison(ui, theme);
-                self.show_contents(ui, theme, link, false);
-                if let Some(code) = &refusal {
-                    let words = astarot_i18n::keys::common_error::UNEXPECTED_ERROR.message().arg("code", code.clone()).to_string();
-                    status_readout(ui, theme, ReadoutTone::Failed, &words);
-                }
-                let actions = ui.row().items_center().flex_wrap();
-                actions.w_fill().gap(theme.spacing.small).children(|ui| {
-                    // Enter must defer the decision when the dialog opens.
-                    let later = ui.button(tr!(text::LATER)).small().ghost().disabled(answering).response();
-                    focus_when_shown(ui, &later);
-                    if later.clicked() {
-                        pressed = Some(NoticeAnswer::Later);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-sm">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-description text-secondary">{tr!(text::CHANGE)}</text>
+                        });
+                        comparison(ui, theme);
+                        self.show_contents(ui, theme, link, false);
+                        if let Some(code) = &refusal {
+                            let words = astarot_i18n::keys::common_error::UNEXPECTED_ERROR.message().arg("code", code.clone()).to_string();
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&words} />
+                            });
+                        }
+                        let actions = ui.row().items_center().flex_wrap();
+                        actions.w_fill().gap(theme.spacing.small).children(|ui| {
+                            // Enter must defer the decision when the dialog opens.
+                            let later = ui.button(tr!(text::LATER)).small().ghost().disabled(answering).response();
+                            focus_when_shown(ui, &later);
+                            if later.clicked() {
+                                pressed = Some(NoticeAnswer::Later);
+                            }
+                            ui.column().w_fill().children(|_| {});
+                            if ui.button(tr!(text::DONT_SEND)).small().outline().disabled(answering).clicked() {
+                                pressed = Some(NoticeAnswer::DontSend);
+                            }
+                            if ui.button(tr!(text::SEND)).small().primary().disabled(answering).clicked() {
+                                pressed = Some(NoticeAnswer::Send);
+                            }
+                        });
                     }
-                    ui.column().w_fill().children(|_| {});
-                    if ui.button(tr!(text::DONT_SEND)).small().outline().disabled(answering).clicked() {
-                        pressed = Some(NoticeAnswer::DontSend);
-                    }
-                    if ui.button(tr!(text::SEND)).small().primary().disabled(answering).clicked() {
-                        pressed = Some(NoticeAnswer::Send);
-                    }
-                });
+                </col>
             });
         });
         if let Some(answer) = pressed {
@@ -516,7 +532,9 @@ impl Telemetry {
     pub fn show_setting_details(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>) {
         let state = self.state.unwrap_or_default();
         if state.pending {
-            status_readout(ui, theme, ReadoutTone::Info, &tr!(setting_text::telemetry::UNANSWERED).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&tr!(setting_text::telemetry::UNANSWERED).to_string()} />
+            });
         }
         self.show_contents(ui, theme, link, true);
     }
