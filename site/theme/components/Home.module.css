@@ -1,17 +1,156 @@
-/* ---------- The hero's buttons ---------- */
+/* Home page v3 styles: calm Graphite neutral ramp + single Slate-Indigo accent from tokens.css.
+   Adapts cleanly to both dark (html.rp-dark) and light (:root) schemes while keeping hover
+   feedback and subtle signal-flow motion restrained and respectful of prefers-reduced-motion. */
 
+.heroBand,
+.homeRoot {
+  --h-ground: var(--a-canvas);
+  --h-canvas: var(--a-rail);
+  --h-surface: var(--a-surface);
+  --h-surface-elevated: color-mix(in oklab, var(--a-surface), var(--a-text) 4%);
+  --h-surface-hover: color-mix(in oklab, var(--a-surface), var(--a-primary) 10%);
+  --h-border: var(--a-border);
+  --h-border-strong: var(--a-field-border);
+  --h-text: var(--a-text);
+  --h-text-2: var(--a-secondary-text);
+  --h-text-3: var(--a-description-text);
+  --h-accent: var(--a-state-active);
+  --h-accent-soft: color-mix(in srgb, var(--a-primary) 12%, transparent);
+  --h-accent-border: color-mix(in srgb, var(--a-state-active) 55%, var(--a-border));
+  --h-diagram-bg: color-mix(in oklab, var(--a-rail), var(--a-canvas) 35%);
+  --h-grid-dot: color-mix(in srgb, var(--a-text) 10%, transparent);
+  --h-wire-voice: color-mix(in oklab, var(--a-description-text), var(--a-text) 18%);
+  --h-wire-text: var(--a-state-active);
+  --h-wire-speech: color-mix(in oklab, var(--a-state-active), var(--a-text) 25%);
+  --h-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:global(html.rp-dark) .heroBand,
+:global(html.rp-dark) .homeRoot {
+  --h-ground: var(--a-rail);
+  --h-canvas: var(--a-canvas);
+  --h-surface: color-mix(in oklab, var(--a-surface), var(--a-canvas) 35%);
+  --h-surface-elevated: var(--a-surface);
+  --h-surface-hover: color-mix(in oklab, var(--a-surface), var(--a-primary) 14%);
+  --h-diagram-bg: #151518;
+  --h-grid-dot: rgba(255, 255, 255, 0.08);
+  --h-wire-voice: #98a0b0;
+  --h-wire-text: var(--a-primary);
+  --h-wire-speech: #b6bfe8;
+  --h-accent: var(--a-primary);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+@media (min-width: 640px) {
+  .container {
+    padding: 0 40px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .container {
+    padding: 0 48px;
+  }
+}
+
+/* ---------- Hero ---------- */
+
+.heroBand {
+  padding: 44px 0 52px;
+  border-bottom: 1px solid var(--h-border);
+  background:
+    radial-gradient(circle at 1px 1px, var(--h-grid-dot) 1px, transparent 0),
+    var(--h-ground);
+  background-size: 28px 28px;
+}
+
+.heroSplit {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 36px;
+  align-items: center;
+}
+
+@media (min-width: 1024px) {
+  .heroBand {
+    padding: 52px 0 56px;
+  }
+
+  .heroSplit {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 44px;
+  }
+}
+
+.heroCopy {
+  min-width: 0;
+}
+
+.releasePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  margin-bottom: 18px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-small);
+  background: var(--h-canvas);
+  color: var(--h-text-2);
+  font-family: var(--h-mono);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.releaseDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--h-accent);
+}
+
+.heroTitle {
+  margin: 0;
+  font-size: clamp(32px, 3.4vw, 44px);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  color: var(--h-text);
+  word-break: auto-phrase;
+  line-break: strict;
+  text-wrap: balance;
+}
+
+.heroLead {
+  margin: 16px 0 0;
+  font-size: 16px;
+  line-height: 1.75;
+  color: var(--h-text-2);
+  text-wrap: pretty;
+}
+
+/* Hero actions row (hosts DownloadButton + secondary link) */
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  margin: -6px;
-  padding-top: 24px;
-}
-
-@media (min-width: 640px) {
-  .actions {
-    padding-top: 32px;
-  }
+  margin: 20px -6px 0;
 }
 
 .action {
@@ -19,175 +158,1153 @@
   padding: 6px;
 }
 
-/* The app's control radius instead of pills. */
-.button {
+.ghostButton {
   composes: control from "./Control.module.css";
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   height: 44px;
-  padding: 0 20px;
-  border: 1px solid transparent;
+  padding: 0 18px;
+  border: 1px solid var(--h-border-strong);
   border-radius: var(--a-radius-control);
+  background: var(--h-surface);
+  color: var(--h-text);
   font-size: 15px;
+  font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
   transition:
     background-color var(--a-motion-fast) var(--a-ease),
-    border-color var(--a-motion-fast) var(--a-ease);
+    border-color var(--a-motion-fast) var(--a-ease),
+    color var(--a-motion-fast) var(--a-ease);
 }
 
-.brand {
-  background: var(--a-primary);
-  color: var(--a-on-primary);
+.ghostButton:hover,
+.ghostButton:focus-visible {
+  background: var(--h-surface-hover);
+  border-color: var(--h-accent);
+  color: var(--h-text);
 }
 
-.brand:hover {
-  background: var(--a-primary-hover);
+.arrow {
+  display: inline-block;
+  transition: transform var(--a-motion-fast) var(--a-ease);
 }
 
-.alt {
-  border-color: var(--a-border);
-  background: var(--a-surface);
-  color: var(--rp-c-text-1);
+.ghostButton:hover .arrow,
+.ghostButton:focus-visible .arrow,
+.sectionLink:hover .arrow,
+.sectionLink:focus-visible .arrow,
+.pillarLinks a:hover .arrow,
+.pillarLinks a:focus-visible .arrow {
+  transform: translateX(3px);
 }
 
-.alt:hover {
-  border-color: var(--a-field-border);
-  background: var(--a-surface-hover);
+.release {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--h-text-3);
 }
 
-/* ---------- The picture of the app ---------- */
-
-.shot {
-  max-width: 1152px;
-  margin: 0 auto;
-  padding: 0 24px 48px;
-}
-
-.shot img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--a-border);
-  border-radius: var(--a-radius-dialog);
-  box-shadow: 0 24px 60px var(--a-shadow);
-}
-
-@media (min-width: 640px) {
-  .shot {
-    padding: 0 48px 64px;
-  }
-}
-
-@media (min-width: 960px) {
-  .shot {
-    padding: 0 64px 64px;
-  }
-}
-
-/* ---------- The features ---------- */
-
-.showcase {
-  max-width: 1152px;
-  margin: 0 auto;
-  padding: 16px 24px 72px;
-}
-
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  align-items: center;
-  gap: 48px;
-  padding: 40px 0;
-  border-top: 1px solid var(--a-border);
-}
-
-.row.flip {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-}
-
-.row.flip .media {
-  order: 2;
-}
-
-.media video {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1280 / 500;
-  border: 1px solid var(--a-border);
-  border-radius: var(--a-radius-dialog);
-  background: var(--rp-c-bg);
-}
-
-.text h2 {
-  margin: 0 0 12px;
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.4;
-  word-break: auto-phrase;
-}
-
-.text p:lang(en) {
-  text-wrap: pretty;
-}
-
-.text p {
-  margin: 0 0 16px;
-  font-size: 16px;
-  line-height: 1.8;
-  color: var(--rp-c-text-2);
-}
-
-.more {
-  font-weight: 500;
-  color: var(--rp-c-link);
+.release a {
+  color: var(--a-link);
   text-decoration: underline;
   text-decoration-color: var(--a-link-underline);
   text-underline-offset: 4px;
 }
 
-.more::after {
-  content: ' →';
-}
-
-.more:hover {
+.release a:hover {
   text-decoration-color: currentColor;
 }
 
-.note {
+.heroBadges {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--h-border);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 639px) {
+  .heroBadges {
+    grid-template-columns: 1fr;
+  }
+}
+
+.heroBadge {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-small);
+  background: var(--h-canvas);
+}
+
+.heroBadge svg {
+  flex-shrink: 0;
+  color: var(--h-text-3);
+}
+
+.heroBadgeLabel {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--h-text-2);
+}
+
+.heroBadgeSub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--h-text-3);
+}
+
+/* Hero app frame */
+.heroStage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.appWindow {
+  border: 1px solid var(--h-border-strong);
+  border-radius: var(--a-radius-dialog);
+  overflow: hidden;
+  background: #141416;
+  box-shadow: 0 22px 52px var(--a-shadow);
+}
+
+.appBar {
+  height: 30px;
+  padding: 0 14px;
+  background: #18181b;
+  border-bottom: 1px solid #2e2e36;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--h-mono);
+  font-size: 11.5px;
+  color: #8e8e98;
+}
+
+.appDots {
+  display: flex;
+  gap: 6px;
+}
+
+.appDots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #464652;
+}
+
+.appWindow img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.portLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--h-text-3);
+}
+
+.portPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.portDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.portVoice { background: var(--h-wire-voice); }
+.portText { background: var(--h-wire-text); }
+.portSpeech { background: var(--h-wire-speech); }
+
+/* ---------- Shared Section Bands ---------- */
+
+.band {
+  padding: 56px 0;
+  border-bottom: 1px solid var(--h-border);
+}
+
+.bandCanvas {
+  background: var(--h-canvas);
+}
+
+.bandGround {
+  background: var(--h-ground);
+}
+
+.sectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-bottom: 24px;
+}
+
+.kicker {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--h-text-3);
+}
+
+.sectionHeader h2 {
   margin: 0;
-  padding-top: 32px;
-  border-top: 1px solid var(--a-border);
-  font-size: 15px;
-  color: var(--rp-c-text-2);
+  font-size: clamp(22px, 2.2vw, 28px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--h-text);
+  word-break: auto-phrase;
 }
 
-.release {
-  max-width: 60ch;
-  text-wrap: pretty;
-  margin: 16px 0 0;
-  font-size: 15px;
-  line-height: 1.7;
-  color: var(--rp-c-text-2);
+.sectionLead {
+  margin: 6px 0 0;
+  max-width: 680px;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--h-text-2);
 }
 
-.release a,
-.note a {
-  color: var(--rp-c-link);
+.sectionLink {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--a-link);
+  text-decoration: underline;
+  text-decoration-color: var(--a-link-underline);
+  text-underline-offset: 4px;
+  white-space: nowrap;
+}
+
+.sectionLink:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ---------- Section 2: Node Flow Architecture ---------- */
+
+.flowFrame {
+  padding: 20px 24px 18px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-dialog);
+  background: var(--h-diagram-bg);
+}
+
+.flowTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--h-text-2);
+}
+
+.flowLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  font-size: 12.5px;
+  color: var(--h-text-2);
+}
+
+.legendLine {
+  display: inline-block;
+  width: 22px;
+  height: 2.5px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.legendVoice { background: var(--h-wire-voice); }
+.legendText { background: var(--h-wire-text); }
+
+.legendLineDashed {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 2px dashed var(--h-wire-speech);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.legendHint {
+  font-size: 12px;
+  color: var(--h-text-3);
+}
+
+.flowScroll {
+  overflow-x: auto;
+  border-radius: var(--a-radius-control);
+}
+
+.flowSvg {
+  display: block;
+  width: 100%;
+  min-width: 780px;
+  height: auto;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-control);
+  background: var(--h-ground);
+}
+
+.bandTitle {
+  fill: var(--h-text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.flowWire {
+  fill: none;
+  stroke-width: 2.2;
+  transition:
+    opacity var(--a-motion) var(--a-ease),
+    stroke-width var(--a-motion) var(--a-ease);
+}
+
+.wire_voice { stroke: var(--h-wire-voice); }
+.wire_text { stroke: var(--h-wire-text); }
+.wire_speech { stroke: var(--h-wire-speech); }
+
+.flowWireHot {
+  stroke-width: 2.8;
+  opacity: 1;
+}
+
+.flowWireDim {
+  opacity: 0.28;
+}
+
+@keyframes signalTravel {
+  0% {
+    stroke-dashoffset: 112;
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: -12;
+    opacity: 0;
+  }
+}
+
+.flowPulse {
+  fill: none;
+  stroke: var(--h-wire-speech);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 12 100;
+  stroke-dashoffset: 112;
+  pointer-events: none;
+  animation: signalTravel 4.8s linear infinite;
+}
+
+.pulseDelay0 { animation-delay: 0s; }
+.pulseDelay1 { animation-delay: 1.6s; }
+.pulseDelay2 { animation-delay: 3.1s; }
+
+.flowNode {
+  cursor: pointer;
+  outline: none;
+  transition: opacity var(--a-motion) var(--a-ease);
+}
+
+.flowNodeDim {
+  opacity: 0.48;
+}
+
+.nodeBox {
+  fill: var(--h-surface);
+  stroke: var(--h-border);
+  stroke-width: 1.3;
+  transition:
+    fill var(--a-motion-fast) var(--a-ease),
+    stroke var(--a-motion-fast) var(--a-ease),
+    stroke-width var(--a-motion-fast) var(--a-ease);
+}
+
+.nodeBoxOut {
+  fill: var(--h-surface-elevated);
+  stroke: var(--h-border-strong);
+  stroke-width: 1.3;
+  transition:
+    fill var(--a-motion-fast) var(--a-ease),
+    stroke var(--a-motion-fast) var(--a-ease);
+}
+
+.flowNodeFocal .nodeBox {
+  fill: var(--h-surface-hover);
+  stroke: var(--h-accent-border);
+  stroke-width: 1.4;
+}
+
+.flowNodeActive .nodeBox,
+.flowNodeActive .nodeBoxOut,
+.flowNode:focus-visible .nodeBox,
+.flowNode:focus-visible .nodeBoxOut {
+  fill: var(--h-surface-hover);
+  stroke: var(--h-accent);
+  stroke-width: 1.9;
+}
+
+.flowNodeLinked .nodeBox,
+.flowNodeLinked .nodeBoxOut {
+  stroke: var(--h-accent-border);
+}
+
+.nodeIconBox {
+  fill: var(--h-canvas);
+  stroke: var(--h-border);
+}
+
+.nodeIconBoxFocal {
+  fill: var(--h-accent-soft);
+  stroke: var(--h-accent-border);
+}
+
+.nodeIconPath {
+  fill: none;
+  stroke: var(--h-text-2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nodeGlyph {
+  fill: var(--h-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nodeKicker {
+  fill: var(--h-text-3);
+  font-size: 10.5px;
+}
+
+.nodeKickerSm {
+  fill: var(--h-text-3);
+  font-size: 9.5px;
+}
+
+.nodeKickerAccent {
+  fill: var(--h-accent);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.nodeTitle {
+  fill: var(--h-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nodeTitleSm {
+  fill: var(--h-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nodeTitleXs {
+  fill: var(--h-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.flowStrip {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 860px) {
+  .flowStrip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.flowNote {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-control);
+  background: var(--h-surface);
+}
+
+.flowNote svg {
+  flex-shrink: 0;
+  color: var(--h-text-3);
+}
+
+.flowNote strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--h-text);
+}
+
+.flowNote span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--h-text-2);
+}
+
+/* ---------- Section 3: 3 Visual Pillars ---------- */
+
+.pillarsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+@media (max-width: 960px) {
+  .pillarsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pillar {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-dialog);
+  overflow: hidden;
+  background: var(--h-canvas);
+  transition:
+    background-color var(--a-motion) var(--a-ease),
+    border-color var(--a-motion) var(--a-ease);
+}
+
+.pillar:hover,
+.pillar:focus-within {
+  background: var(--h-surface-hover);
+  border-color: var(--h-accent);
+}
+
+.pillarVisual {
+  height: 204px;
+  padding: 10px;
+  border-bottom: 1px solid var(--h-border);
+  background: var(--h-diagram-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color var(--a-motion) var(--a-ease);
+}
+
+.pillar:hover .pillarVisual,
+.pillar:focus-within .pillarVisual {
+  border-bottom-color: var(--h-accent-border);
+}
+
+.pillarVisual img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: var(--a-radius-small);
+}
+
+.pillarBody {
+  padding: 18px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.pillarMeta {
+  margin-bottom: 6px;
+  font-family: var(--h-mono);
+  font-size: 11px;
+  color: var(--h-text-3);
+  transition: color var(--a-motion-fast) var(--a-ease);
+}
+
+.pillar:hover .pillarMeta,
+.pillar:focus-within .pillarMeta {
+  color: var(--h-accent);
+}
+
+.pillarBody h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--h-text);
+}
+
+.pillarBody p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--h-text-2);
+  flex: 1;
+}
+
+.pillarLinks {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--h-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  font-size: 13px;
+}
+
+.pillarLinks a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--a-link);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.pillarLinks a:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
 
-@media (max-width: 767px) {
-  .row,
-  .row.flip {
-    grid-template-columns: 1fr;
-    gap: 20px;
-    padding: 28px 0;
+/* ---------- Section 4: Plugins ---------- */
+
+.pluginBanner {
+  padding: 16px 22px;
+  margin-bottom: 20px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-dialog);
+  background: var(--h-diagram-bg);
+}
+
+.pluginBannerTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--h-text-2);
+}
+
+.pluginBannerTop span {
+  font-family: var(--h-mono);
+  font-size: 11.5px;
+  color: var(--h-text-3);
+}
+
+.bannerSvg {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+}
+
+.bannerTitle {
+  fill: var(--h-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pluginGrid4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.pluginGrid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .pluginGrid4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .row.flip .media {
-    order: 0;
+  .pluginGrid3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .pluginGrid4,
+  .pluginGrid3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pluginCard {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-dialog);
+  overflow: hidden;
+  background: var(--h-surface);
+  transition:
+    background-color var(--a-motion) var(--a-ease),
+    border-color var(--a-motion) var(--a-ease);
+}
+
+.pluginCard:hover,
+.pluginCard:focus-within {
+  background: var(--h-surface-hover);
+  border-color: var(--h-accent);
+}
+
+.pluginIllus {
+  height: 120px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--h-border);
+  background: var(--h-diagram-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color var(--a-motion) var(--a-ease);
+}
+
+.pluginCard:hover .pluginIllus,
+.pluginCard:focus-within .pluginIllus {
+  border-bottom-color: var(--h-accent-border);
+}
+
+.pluginBody {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.pluginTag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 8px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-small);
+  background: var(--h-surface-elevated);
+  color: var(--h-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    background-color var(--a-motion-fast) var(--a-ease),
+    border-color var(--a-motion-fast) var(--a-ease),
+    color var(--a-motion-fast) var(--a-ease);
+}
+
+.pluginCard:hover .pluginTag,
+.pluginCard:focus-within .pluginTag {
+  background: var(--h-accent-soft);
+  border-color: var(--h-accent);
+  color: var(--h-accent);
+}
+
+.pluginBody h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--h-text);
+}
+
+.pluginBody p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--h-text-2);
+}
+
+.pluginTrust {
+  margin-top: 18px;
+  padding: 12px 18px;
+  border: 1px solid var(--h-border);
+  border-left: 3px solid var(--h-accent);
+  border-radius: var(--a-radius-control);
+  background: var(--h-surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  font-size: 13px;
+  color: var(--h-text-2);
+}
+
+/* ---------- Section 5: Onboarding & Closing Band ---------- */
+
+.stepsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+@media (max-width: 900px) {
+  .stepsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stepCard {
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-dialog);
+  overflow: hidden;
+  background: var(--h-canvas);
+  transition:
+    background-color var(--a-motion) var(--a-ease),
+    border-color var(--a-motion) var(--a-ease);
+}
+
+.stepCard:hover,
+.stepCard:focus-within {
+  background: var(--h-surface-hover);
+  border-color: var(--h-accent);
+}
+
+.stepIllus {
+  height: 132px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--h-border);
+  background: var(--h-diagram-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stepBody {
+  padding: 16px 20px 18px;
+}
+
+.stepNum {
+  margin-bottom: 4px;
+  font-family: var(--h-mono);
+  font-size: 11px;
+  color: var(--h-text-3);
+  transition: color var(--a-motion-fast) var(--a-ease);
+}
+
+.stepCard:hover .stepNum,
+.stepCard:focus-within .stepNum {
+  color: var(--h-accent);
+}
+
+.stepBody h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--h-text);
+}
+
+.stepBody p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--h-text-2);
+}
+
+.closingBand {
+  margin-top: 32px;
+  padding: 24px 28px;
+  border: 1px solid var(--h-border);
+  border-radius: var(--a-radius-dialog);
+  background: var(--h-canvas);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 168px;
+  align-items: center;
+  gap: 24px;
+}
+
+@media (max-width: 900px) {
+  .closingBand {
+    grid-template-columns: 1fr;
+    text-align: left;
+  }
+}
+
+.closingBand h2 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--h-text);
+}
+
+.closingBand p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--h-text-2);
+}
+
+.closingActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  margin: -6px;
+}
+
+.closingMascot {
+  width: 164px;
+  margin: 0 auto;
+}
+
+.closingMascot img {
+  max-width: 96px;
+  margin: 0 auto;
+}
+
+/* ---------- Shared Mini-SVG Styles & Hover Micro-Animations ---------- */
+
+.miniSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.miniBg {
+  fill: var(--h-diagram-bg);
+}
+
+.miniBox {
+  fill: var(--h-surface);
+  stroke: var(--h-border);
+  stroke-width: 1.2;
+  transition:
+    fill var(--a-motion) var(--a-ease),
+    stroke var(--a-motion) var(--a-ease);
+}
+
+.miniBoxFocal {
+  fill: var(--h-surface-hover);
+  stroke: var(--h-accent-border);
+  stroke-width: 1.3;
+  transition:
+    fill var(--a-motion) var(--a-ease),
+    stroke var(--a-motion) var(--a-ease);
+}
+
+.pluginSlotBox {
+  fill: var(--h-accent-soft);
+  stroke: var(--h-accent);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 3;
+  transition:
+    fill var(--a-motion) var(--a-ease),
+    stroke var(--a-motion) var(--a-ease);
+}
+
+.pluginCard:hover .pluginSlotBox,
+.pluginCard:focus-within .pluginSlotBox {
+  fill: color-mix(in srgb, var(--a-primary) 22%, transparent);
+}
+
+.miniIconTile {
+  fill: var(--h-canvas);
+}
+
+.miniIconMuted {
+  fill: none;
+  stroke: var(--h-text-2);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.miniIconAccent {
+  fill: none;
+  stroke: var(--h-accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.miniWireNeutral {
+  fill: none;
+  stroke: var(--h-wire-voice);
+  stroke-width: 1.7;
+  transition: stroke var(--a-motion) var(--a-ease);
+}
+
+.miniWireAccent {
+  fill: none;
+  stroke: var(--h-wire-text);
+  stroke-width: 1.8;
+  transition:
+    stroke var(--a-motion) var(--a-ease),
+    stroke-width var(--a-motion) var(--a-ease);
+}
+
+.miniWireDashed {
+  fill: none;
+  stroke: var(--h-wire-speech);
+  stroke-width: 1.8;
+  stroke-dasharray: 4 3;
+}
+
+.pillar:hover .miniWireAccent,
+.pluginCard:hover .miniWireAccent {
+  stroke-width: 2.2;
+}
+
+.miniWave {
+  fill: none;
+  stroke: var(--h-wire-voice);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.miniWaveAccent {
+  fill: none;
+  stroke: var(--h-wire-speech);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  transition: stroke-width var(--a-motion) var(--a-ease);
+}
+
+.pluginCard:hover .miniWaveAccent {
+  stroke-width: 2.3;
+}
+
+.miniLabel {
+  fill: var(--h-text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.miniLabelSm {
+  fill: var(--h-text);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.miniSub {
+  fill: var(--h-text-3);
+  font-size: 9.5px;
+}
+
+.miniSubAccent {
+  fill: var(--h-accent);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.miniMono {
+  fill: var(--h-text);
+  font-family: var(--h-mono);
+  font-size: 10px;
+}
+
+.miniPillBg {
+  fill: var(--h-accent-soft);
+}
+
+.miniPillText {
+  fill: var(--h-accent);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.miniPrimaryBtn {
+  fill: var(--h-text);
+}
+
+.miniPrimaryBtnText {
+  fill: var(--h-ground);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* Plugin EQ sliders glide gently on hover */
+.eqTrack {
+  stroke: var(--h-border-strong);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.eqKnob {
+  fill: var(--h-accent);
+  transition: transform var(--a-motion) var(--a-ease);
+}
+
+.pluginCard:hover .eqKnob1,
+.pluginCard:focus-within .eqKnob1 {
+  transform: translateY(-6px);
+}
+
+.pluginCard:hover .eqKnob2,
+.pluginCard:focus-within .eqKnob2 {
+  transform: translateY(5px);
+}
+
+.pluginCard:hover .eqKnob3,
+.pluginCard:focus-within .eqKnob3 {
+  transform: translateY(-5px);
+}
+
+/* Step 3 workflow switch slides OFF -> ON on hover/focus */
+.switchTrack {
+  fill: var(--h-border-strong);
+  transition: fill var(--a-motion) var(--a-ease);
+}
+
+.switchThumb {
+  fill: var(--h-ground);
+  transition: transform var(--a-motion) var(--a-ease);
+}
+
+.stepCard:hover .switchTrack,
+.stepCard:focus-within .switchTrack {
+  fill: var(--h-accent);
+}
+
+.stepCard:hover .switchThumb,
+.stepCard:focus-within .switchThumb {
+  transform: translateX(14px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flowPulse {
+    animation: none;
+    opacity: 0;
+  }
+
+  .arrow,
+  .eqKnob,
+  .switchThumb {
+    transition: none;
+  }
+
+  .stepCard:hover .switchThumb,
+  .stepCard:focus-within .switchThumb {
+    transform: translateX(14px);
   }
 }
