@@ -122,6 +122,8 @@ pub struct MessageBox {
     /// The message on its way, to put back if the core refuses it.
     sent: Option<String>,
     target_at_send: Option<(Instant, String)>,
+    seen_interruptions: u64,
+    review: bool,
     accepted: Option<(Instant, String, String)>,
     /// Whether VRChat shows the typing indicator now.
     typing: bool,
@@ -146,6 +148,26 @@ impl MessageBox {
         }
     }
 
+    /// A disconnected link can come back between frames. Acknowledging a change never
+    /// submits the draft. A late receipt may still arrive until editing resumes.
+    pub(crate) fn observe_link(&mut self, link: &CoreLink) {
+        let generation = link.interruptions();
+        if self.seen_interruptions != generation || (!link.is_ready() && link.was_ready()) {
+            self.review = true;
+        }
+        self.seen_interruptions = generation;
+    }
+
+    pub(crate) fn needs_review(&self) -> bool {
+        self.review
+    }
+
+    pub(crate) fn timed_out(&self, now: Instant) -> bool {
+        self.is_sending() && self.target_at_send.as_ref().is_some_and(|(at, _)| {
+            now.saturating_duration_since(*at) >= crate::quick_chat::UNCONFIRMED_AFTER
+        })
+    }
+
     pub(crate) fn take_accepted(&mut self) -> Option<(Instant, String, String)> {
         self.accepted.take()
     }
@@ -158,6 +180,8 @@ impl MessageBox {
     /// Forget only the receipt. The core may already have sent the message.
     pub(crate) fn resume_editing(&mut self) {
         self.send.cancel();
+        self.review = false;
+        self.target_at_send = None;
         self.sent = None;
     }
 
@@ -208,7 +232,8 @@ impl MessageBox {
     /// Enter or the send button: sends what is typed. True when a message was sent. Blank text
     /// sends nothing and empties the box; while a message is on its way nothing is sent.
     pub fn submit(&mut self, link: &CoreLink, rules: SendRules) -> bool {
-        if self.is_sending() || !link.is_ready() {
+        self.observe_link(link);
+        if self.review || self.is_sending() || !link.is_ready() {
             return false;
         }
         self.stop_typing(link);

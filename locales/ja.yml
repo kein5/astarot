@@ -2763,6 +2763,12 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    offline: "接続が切れました。下書きは残っています。"
+    reconnected: "再接続しました。送信先と動作中の機能を確認してください。"
+    stopped: "動作中の機能なし"
+    running: "動作中"
+    resume: "確認して編集に戻る"
+    no_receipt: "送信結果が分かりません。再送する前に届いたか確認してください。"
     correction: "訂正です。"
     correct: "前の文を訂正"
     previous: "前回の送信先"

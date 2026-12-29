@@ -2773,6 +2773,12 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    offline: "Disconnected. The draft is still here."
+    reconnected: "Reconnected. Check the destinations and what is running."
+    stopped: "Nothing running"
+    running: "Running"
+    resume: "Review and return to editing"
+    no_receipt: "No receipt. Check whether the message arrived before sending again."
     correction: "Correction: "
     correct: "Correct last message"
     previous: "Previous destinations"

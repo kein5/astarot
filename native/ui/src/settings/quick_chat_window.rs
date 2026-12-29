@@ -76,7 +76,16 @@ impl SettingsApp {
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let failure = self.quick_message.failure().map(str::to_owned);
         let undelivered = self.quick_message.undelivered().cloned();
-        let state = if self.quick_message.is_sending() {
+        if let Some(link) = &link {
+            self.quick_message.observe_link(link);
+        }
+        let review = link.as_ref().filter(|_| self.quick_message.needs_review()).map(|link| {
+            format!("{}\n{}", self.review_after_reconnect(link), crate::message_box::destinations(link))
+        });
+        let state = if let Some(words) = review.as_deref() {
+            ui.request_repaint_after(Duration::from_millis(250));
+            QuickChatState::Review(words, ready)
+        } else if self.quick_message.is_sending() {
             // The answer is looked for in the frames that follow.
             ui.request_repaint_after(Duration::from_millis(50));
             match self.quick_sent_at {

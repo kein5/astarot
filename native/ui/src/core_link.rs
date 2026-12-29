@@ -399,8 +399,14 @@ struct State {
     /// The number of the last line of [`NEWEST_ONLY`] kept: a count of their own, since they are
     /// not among the lines kept in order.
     newest_seq: u64,
+    /// Readiness losses, including ones between two frames.
+    pub(crate) fn interruptions(&self) -> u64 {
+        self.shared.lock().interruptions
+    }
+
     /// Whether the core's start-up has ended at some time in this run.
     was_ready: bool,
+    interruptions: u64,
 }
 
 impl State {
@@ -624,6 +630,7 @@ impl Shared {
                 latest: HashMap::new(),
                 newest_seq: 0,
                 was_ready: false,
+                interruptions: 0,
             }),
         }
     }
@@ -666,6 +673,9 @@ impl Shared {
             } else {
                 &change.slices
             };
+            if state.slices.status.ready && !slices.status.ready {
+                state.interruptions += 1;
+            }
             let typed = slices.changed_from(&state.slices);
             let heard = change.changed | typed;
             let mut changed = Changed::NOTHING;
@@ -738,6 +748,7 @@ impl Shared {
             // change of the status like any other, so a screen that watches it reads it again. The
             // core gave it no number: the link takes the next one, and stays that far ahead.
             if state.slices.status.ready {
+                state.interruptions += 1;
                 Arc::make_mut(&mut state.slices).status.ready = false;
                 state.ahead += 1;
                 state.generation += 1;
@@ -1799,6 +1810,19 @@ mod tests {
             2,
             "one wake for each answer, none for the line passing by"
         );
+    }
+
+    #[test]
+    fn a_short_interruption_between_frames_is_remembered_once() {
+        let (shared, _) = counted(0);
+        let mut slices = Slices::default();
+        for (i, ready) in [false, true, false, false, true].into_iter().enumerate() {
+            slices.status.ready = ready;
+            shared.observe(&change(i as u64 + 1, Changed::STATUS, &slices, None));
+        }
+        assert!(shared.is_ready());
+        assert_eq!(shared.lock().interruptions, 1);
+        assert!(shared.lock().pending.is_empty());
     }
 
     #[test]
