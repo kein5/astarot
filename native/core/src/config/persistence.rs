@@ -51,10 +51,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// The last step of the local recognition migration of 0.3 to 0.5. This version no longer
-/// migrates (#288), but it still writes this step as `LOCAL_ASR_MIGRATION`: 0.5 and earlier
-/// read it, and without it they would migrate the file again when someone goes back to them.
-pub const LOCAL_ASR_MIGRATION_LATEST: i64 = 2;
 const RETIRED_UI_LANGUAGES: [&str; 3] = ["ko", "zh-Hant", "zh-Hans"];
 /// The key of `config.json` naming the newest version that saved it. Each save writes the
 /// newer of the file's and this version's, so a file a newer version saved stays marked as such
@@ -131,7 +127,22 @@ pub fn version_newer(a: &str, b: &str) -> bool {
 /// key retired from now on goes in this list too, or the file keeps it for ever.
 ///
 /// [`config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
-pub const RETIRED_KEYS: [&str; 19] = [
+pub const RETIRED_KEYS: [&str; 34] = [
+    "PATH_LOCAL",
+    "GITHUB_URL",
+    "GITHUB_RELEASES_LIST_URL",
+    "MIN_SUPPORTED_VERSION",
+    "SELECTABLE_TAB_NO_LIST",
+    "SELECTED_TAB_TARGET_LANGUAGES_NO_LIST",
+    "SEND_MESSAGE_BUTTON_TYPE_LIST",
+    "COMPUTE_MODE",
+    "MAIN_WINDOW_SIDEBAR_COMPACT_MODE",
+    "TRANSPARENCY",
+    "TEXTBOX_UI_SCALING",
+    "MESSAGE_BOX_RATIO",
+    "AUTO_DOWNLOAD_MODELS",
+    "LEGACY_MODEL_DOWNLOAD_CONSENTS",
+    "LOCAL_ASR_MIGRATION",
     "WHISPER_WEIGHT_TYPE",
     "SELECTED_TRANSCRIPTION_COMPUTE_DEVICE",
     "SELECTED_TRANSCRIPTION_COMPUTE_TYPE",
@@ -1172,8 +1183,6 @@ impl Config {
                 marked.filter(|v| is_recordable_version(v)).unwrap_or_default()
             };
         }
-        // Written for 0.5 and earlier, which migrate a file without it (`LOCAL_ASR_MIGRATION_LATEST`).
-        self.put_loading("LOCAL_ASR_MIGRATION", json!(LOCAL_ASR_MIGRATION_LATEST));
         self.migrate_usage_presets(&saved);
         self.migrate_first_run_setup_auto_open(&saved);
         self.migrate_speech_servers(&saved);

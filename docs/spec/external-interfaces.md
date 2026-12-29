@@ -312,7 +312,7 @@ These are the results of running the 0.5.0 Windows build (WebView2 Runtime 158.0
 The release list and installation of a version chosen by the caller are retired with the Tauri host of 0.8.x (decision 346, 2026-12-13). The core still recognizes the following requests. In the CPUI app, `AppUpdater` in `native/app/src/update.rs` handles them as follows.
 
 - `/get/data/available_releases` returns `[]` without contacting GitHub.
-- `/run/update_software` and its alias `/run/update_cuda_software` neither download nor install anything, with or without a version in `data`. The core acknowledges the request even if it cannot start the update thread. In that case no notification follows. If the thread starts and shutdown has not begun when it checks, it reports `UPDATE_SOFTWARE_DOWNLOAD` on the same endpoint. The acknowledgement and notification can arrive in either order.
+- `/run/update_software` does not download or install anything, with or without a version in `data`. The core acknowledges the request even if it cannot start the update thread. In that case no notification follows. If the thread starts and shutdown has not begun when it checks, it reports `UPDATE_SOFTWARE_DOWNLOAD` on the same endpoint. The acknowledgement and notification can arrive in either order.
 
 The startup check remains available. The Updater page can download and install a signed update for the selected channel on Windows installer builds and writable AppImages. Windows Portable and read-only AppImages can check for updates but require a manual update.
 
@@ -928,7 +928,7 @@ Microsoftの文書（[Data and privacy in WebView2](https://learn.microsoft.com/
 0.8.x の Tauri のホストの廃止に伴い、版の一覧を取得する機能と、呼び出し側が指定した版を入れる機能の互換性を廃止する（判断346、2026-12-13）。中核は次の要求を引き続き受け付ける。CPUI アプリでは `native/app/src/update.rs` の `AppUpdater` が次のように処理する。
 
 - `/get/data/available_releases` は GitHub に接続せず、`[]` を返す。
-- `/run/update_software` とその別名 `/run/update_cuda_software` は、`data` に版を指定しても省いても、ダウンロードもインストールもしない。中核は更新スレッドを作れなかった場合も要求を受け付けたと応答する。この場合、通知は届かない。スレッドが起動し、通知前の確認時点で終了処理が始まっていなければ、同じエンドポイントで `UPDATE_SOFTWARE_DOWNLOAD` を通知する。応答と通知のどちらが先に届くかは決まっていない。
+- `/run/update_software` は、`data` に版を指定しても省いても、ダウンロードもインストールもしない。中核は更新スレッドを作れなかった場合も要求を受け付けたと応答する。この場合、通知は届かない。スレッドが起動し、通知前の確認時点で終了処理が始まっていなければ、同じエンドポイントで `UPDATE_SOFTWARE_DOWNLOAD` を通知する。応答と通知のどちらが先に届くかは決まっていない。
 
 起動時の更新確認は引き続き使える。Windows インストーラー版と書き込み可能な AppImage では、更新画面で選択したチャンネルの署名付きファイルを取得して更新できる。Windows ポータブル版と読み取り専用の AppImage では更新の有無を確認できるが、更新は手動で行う。
 

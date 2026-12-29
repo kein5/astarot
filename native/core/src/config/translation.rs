@@ -16,10 +16,10 @@ use super::typed::SettingValue;
 use serde_json::{Map, Value, json};
 use std::marker::PhantomData;
 
-/// The tabs of the translation settings, in their order (`SELECTABLE_TAB_NO_LIST`).
+/// The tabs of the translation settings, in their order.
 pub const TABS: [&str; 3] = ["1", "2", "3"];
 
-/// The target language slots of a tab, in their order (`SELECTED_TAB_TARGET_LANGUAGES_NO_LIST`).
+/// The target language slots of a tab, in their order.
 pub const TARGET_SLOTS: [&str; 3] = ["1", "2", "3"];
 
 /// The one slot of a tab's own language.

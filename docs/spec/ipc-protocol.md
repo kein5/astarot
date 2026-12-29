@@ -165,7 +165,7 @@ The speech server settings answer includes `profile_order`, the ordered keys of 
 - `/run/…` is used for both requests and notifications. [The endpoint list](reference/ipc-endpoints.md) tells them apart.
 - Notification names are in the core's `RUN_MAPPING` (`native/core/src/controller/mod.rs`, the same names as Python's `run_mapping`), and a name not in the table is stopped when it is sent. The list of names is in the notifications section of [the IPC endpoint list](reference/ipc-endpoints.md).
 
-The endpoint list records what the core accepts. The CPUI app retires 0.8.x's release list and installation of a caller-selected version. See [App updates](external-interfaces.md#app-updates) for the responses to `/get/data/available_releases`, `/run/update_software` and `/run/update_cuda_software`.
+The endpoint list records what the core accepts. The CPUI app retires 0.8.x's release list and installation of a caller-selected version. See [App updates](external-interfaces.md#app-updates) for the responses to `/get/data/available_releases` and `/run/update_software`.
 
 ## Startup and initialization
 
@@ -243,7 +243,7 @@ Only for writes to `selected_your_languages`, `selected_target_languages`, `sele
 - In both versions, the close button and Alt+F4 hide the main window when the tray is available. Recording can continue. Use Quit in the tray menu to exit. When the window cannot hide in the tray, the 0.8.x Tauri UI sends `/run/shutdown` once, waits 2 seconds and then destroys the window (`WindowCloseController` in `src-ui/logics/common/useWindow.ts`). Shutdown work that has not finished in 2 seconds does not run to the end, because the core's run is stopped when the app exits (`BackendHost::shutdown`).
 - Closing UI input (`Backend::close_input`) starts the same shutdown immediately unless a stop was already requested. If stopping does not finish in 30 seconds, the core records exit code 1 with `finish(1, false)`. This does not kill the OS process.
 - When the core ends, the UI releases the waits of ordinary atoms, language changes, TTS/RVC, the speech server, real-time ASR and model downloads. Downloads and servers that were running are shown as unavailable, and operations that were waiting are not resent. No polling is sent after the stop.
-- Unless it is a planned exit through `/run/shutdown`, `/run/update_software` or `/run/update_cuda_software`, the existing persistent notice says that the engine has stopped and a restart is needed (`StartPythonController.tsx`). A planned exit also releases the waits. A planned exit is kept per session and per endpoint, and is cleared by a send failure or a response other than 200. A failed update download or verification also clears it and returns the updating screen to its earlier state. A crash after that is reported as usual. A planned exit is not carried over to the next session.
+- Unless it is a planned exit through `/run/shutdown` or `/run/update_software`, the existing persistent notice says that the engine has stopped and a restart is needed (`StartPythonController.tsx`). A planned exit also releases the waits. A planned exit is kept per session and per endpoint, and is cleared by a send failure or a response other than 200. A failed update download or verification also clears it and returns the updating screen to its earlier state. A crash after that is reported as usual. A planned exit is not carried over to the next session.
 
 ## stderr and logs
 
@@ -523,7 +523,7 @@ UIのどこかが応答を待つ行を、処理中の要求と呼ぶ（#1327）�
 - `/run/…`は要求にも通知にも使う。どちらであるかは[一覧](reference/ipc-endpoints.md)で区別している。
 - 通知の名前は中核の`RUN_MAPPING`（`native/core/src/controller/mod.rs`。Pythonの`run_mapping`と同じ名前）にあり、表にない名前は送る時点で止まる。名前の一覧は[IPCエンドポイント一覧](reference/ipc-endpoints.md)の「通知」にある。
 
-一覧は中核が受け付ける要求を示す。CPUI アプリでは、旧ホストの版一覧の取得と指定版への更新を廃止する。`/get/data/available_releases`、`/run/update_software`、`/run/update_cuda_software` の応答は[アプリの更新](external-interfaces.md#アプリの更新)を参照。
+一覧は中核が受け付ける要求を示す。CPUI アプリでは、旧ホストの版一覧の取得と指定版への更新を廃止する。`/get/data/available_releases`、`/run/update_software` の応答は[アプリの更新](external-interfaces.md#アプリの更新)を参照。
 
 ## 起動と初期化
 
@@ -601,7 +601,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 - どちらの版もトレイが使えるときは、閉じるボタンやAlt+F4でメイン画面を隠す。録音が続くことがある。アプリを終了するにはトレイのメニューで終了を選ぶ。0.8.xのTauri版でトレイに隠せないときは、`/run/shutdown`を1回だけ送り、2秒待ってからウィンドウを破棄する（`src-ui/logics/common/useWindow.ts`の`WindowCloseController`）。2秒で終わらなかった終了処理は、アプリの終了時に中核の実行を止める（`BackendHost::shutdown`）ため、最後まで実行されない。
 - UIの入力を閉じると（`Backend::close_input`）、停止を要求済みの場合を除いて直ちに同じ終了処理に入る。止める処理が30秒で終わらなければ`finish(1, false)`で終了コード1を記録する。OSのプロセスは強制終了しない。
 - 中核が終わると、UIは通常のatom、言語変更、TTS/RVC、音声サーバー、リアルタイムASR、モデル取得の待機を解除する。動作中だったダウンロードやサーバーには利用不可の状態を表示し、待機中だった操作を再送しない。停止後のポーリングは送信しない。
-- `/run/shutdown`、`/run/update_software`、`/run/update_cuda_software`による予定された終了でない限り、処理部分が停止したので再起動が要ることを既存の消えない通知で知らせる（`StartPythonController.tsx`）。予定された終了でも待機は解除する。終了予定はセッションごと、エンドポイントごとに保持し、送信失敗や200以外の応答で解除する。更新のダウンロード・検証失敗も解除の対象で、更新中の画面も戻す。その後のクラッシュは通常どおり通知する。終了予定は次のセッションへ持ち越さない。
+- `/run/shutdown`、`/run/update_software`による予定された終了でない限り、処理部分が停止したので再起動が要ることを既存の消えない通知で知らせる（`StartPythonController.tsx`）。予定された終了でも待機は解除する。終了予定はセッションごと、エンドポイントごとに保持し、送信失敗や200以外の応答で解除する。更新のダウンロード・検証失敗も解除の対象で、更新中の画面も戻す。その後のクラッシュは通常どおり通知する。終了予定は次のセッションへ持ち越さない。
 
 ## stderrとログ
 

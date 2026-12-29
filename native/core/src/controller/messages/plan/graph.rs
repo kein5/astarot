@@ -1463,7 +1463,11 @@ impl Library<'_> {
         if let Ok((p, data)) = self.load(id) {
             summary.name = Some(if id == 0 { "default".into() } else { p.name.clone() });
             summary.revision = Some(p.revision);
-            summary.schema = data["schema"].as_u64();
+            summary.schema = if p.unresolved.is_empty() {
+                Some(FREE_GRAPH_SCHEMA)
+            } else {
+                data["schema"].as_u64()
+            };
             summary.unresolved = !p.unresolved.is_empty();
             summary.broken = !summary.unresolved && p.checked().is_err();
         }
@@ -1529,9 +1533,11 @@ impl Library<'_> {
         let document = checked.encode_document();
         let before = if dry_run {
             previous
-                .map(serde_json::from_value::<StoredWorkflowDocument>)
-                .transpose()
-                .map_err(|_| Io)?
+                .map(|data| -> Result<_> {
+                    let previous = Project::decode(&data).ok_or(Io)?;
+                    Ok(StoredWorkflowDocument::Schema3(previous.encode_document()))
+                })
+                .transpose()?
         } else {
             None
         };
@@ -1589,7 +1595,6 @@ impl Library<'_> {
             ListPlans => Ok(Response::Plans(self.ids()?.into_iter().map(|id| self.summary(id)).collect())),
             GetPlan(id) => {
                 let (p, data) = self.load(id)?;
-                let schema = data["schema"].as_u64();
                 let name = if id == 0 {
                     "default".into()
                 } else {
@@ -1600,15 +1605,14 @@ impl Library<'_> {
                         project_id: id,
                         revision: p.revision,
                         name,
-                        schema,
+                        schema: data["schema"].as_u64(),
                         unresolved: true,
                         provider_matches: None,
                         document: None,
                     }));
                 }
                 let p = p.checked()?;
-                let document: StoredWorkflowDocument =
-                    serde_json::from_value(data).map_err(|_| Io)?;
+                let document = StoredWorkflowDocument::Schema3(p.encode_document());
                 let provider_matches = if id == 0 {
                     Some(true)
                 } else {
@@ -1620,7 +1624,7 @@ impl Library<'_> {
                     project_id: id,
                     revision: p.revision,
                     name,
-                    schema,
+                    schema: Some(FREE_GRAPH_SCHEMA),
                     unresolved: false,
                     provider_matches,
                     document: Some(document),

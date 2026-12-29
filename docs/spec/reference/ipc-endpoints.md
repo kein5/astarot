@@ -9,10 +9,10 @@ The requests from the UI to the core and the notifications from the core to the 
 What the columns mean:
 
 - Before initialization: "waits" marks a request that is locked until initialization finishes (the core retries it for up to about 30 seconds, then returns 423 if the lock has not opened). "accepted" marks a request that the core accepts right after startup.
-- CPUI returns an empty release list for `/get/data/available_releases`. Neither `/run/update_software` nor `/run/update_cuda_software` installs anything.
+- CPUI returns an empty release list for `/get/data/available_releases`. In CPUI, `/run/update_software` reports a download failure. Use the update page to install an update.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (617: get 269, set 163, delete 16, enable 50, disable 53, run 66)
+## Requests (603: get 263, set 160, delete 16, enable 48, disable 51, run 65)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -23,9 +23,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/foreground` | disable | accepted |  |
 | `/get/data/selected_tab_no` | get | accepted |  |
 | `/set/data/selected_tab_no` | set | accepted |  |
-| `/get/data/main_window_sidebar_compact_mode` | get | accepted |  |
-| `/set/enable/main_window_sidebar_compact_mode` | enable | accepted |  |
-| `/set/disable/main_window_sidebar_compact_mode` | disable | accepted |  |
 | `/get/data/selectable_translation_engines` | get | accepted |  |
 | `/get/data/selectable_language_list` | get | accepted |  |
 | `/get/data/selected_translation_engines` | get | waits |  |
@@ -54,9 +51,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/release_channel` | get | accepted |  |
 | `/set/data/release_channel` | set | accepted |  |
 | `/get/data/telemetry` | get | accepted |  |
-| `/get/data/auto_download_models` | get | accepted |  |
-| `/set/enable/auto_download_models` | enable | accepted |  |
-| `/set/disable/auto_download_models` | disable | accepted |  |
 | `/get/data/safe_mode` | get | accepted |  |
 | `/set/enable/safe_mode` | enable | accepted |  |
 | `/set/disable/safe_mode` | disable | accepted |  |
@@ -82,14 +76,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/rvc_output_volume` | get | accepted |  |
 | `/set/data/rvc_output_volume` | set | accepted |  |
 | `/get/data/version` | get | accepted |  |
-| `/get/data/transparency` | get | accepted |  |
-| `/set/data/transparency` | set | accepted |  |
 | `/get/data/ui_scaling` | get | accepted |  |
 | `/set/data/ui_scaling` | set | accepted |  |
-| `/get/data/textbox_ui_scaling` | get | accepted |  |
-| `/set/data/textbox_ui_scaling` | set | accepted |  |
-| `/get/data/message_box_ratio` | get | accepted |  |
-| `/set/data/message_box_ratio` | set | accepted |  |
 | `/get/data/send_message_button_type` | get | accepted |  |
 | `/set/data/send_message_button_type` | set | accepted |  |
 | `/get/data/show_resend_button` | get | accepted |  |
@@ -103,7 +91,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/main_window_geometry` | set | accepted |  |
 | `/get/data/settings_window_geometry` | get | accepted |  |
 | `/set/data/settings_window_geometry` | set | accepted |  |
-| `/get/data/compute_mode` | get | accepted |  |
 | `/get/data/selectable_translation_compute_device_list` | get | accepted |  |
 | `/get/data/selected_translation_compute_device` | get | accepted |  |
 | `/set/data/selected_translation_compute_device` | set | accepted |  |
@@ -573,7 +560,6 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/virtual_mic_test` | run | accepted |  |
 | `/get/data/available_releases` | get | accepted |  |
 | `/run/update_software` | run | accepted |  |
-| `/run/update_cuda_software` | run | accepted |  |
 | `/set/enable/transcription_send` | enable | waits |  |
 | `/set/disable/transcription_send` | disable | waits |  |
 | `/set/enable/check_mic_threshold` | enable | accepted |  |
@@ -636,24 +622,23 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/resource_forecast` | get | accepted |  |
 | `/get/data/feature_readiness` | get | accepted |  |
 
-## Requests that no CPUI screen sends (80)
+## Requests that no CPUI screen sends (66)
 
 The core serves these requests, but no code of the CPUI app's screens (`native/ui`, `native/app`) names them. The marks tell the requests left from 0.8.x from those of features that the CPUI app is to show. They are kept by hand in `tools/unsent_endpoints.toml`. Many of the values read here also go out in `/run/initialization_complete`.
 
-### Only 0.8.x sent these (60)
+### Only 0.8.x sent these (46)
 
 The browser UI of 0.8.x sent these. No screen of the CPUI app needs them.
 
 | Endpoints | Why | Written in |
 |---|---|---|
-| `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels | [App updates](../external-interfaces.md#app-updates) |
-| `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | Automatic download at startup was retired in 0.5.0. The core does not read the value | [Cross-cutting behavior](../cross-cutting.md) |
+| `/get/data/available_releases`<br>`/run/update_software`<br>`/get/data/selectable_release_channels` | The Tauri app listed the releases and installed the one the user picked. The CPUI app updates itself (`native/app/src/update.rs`) and has its own list of channels | [App updates](../external-interfaces.md#app-updates) |
 | `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | The virtual microphone guide does not open by itself since #943. The key stays for earlier versions that read the same settings file | [Data formats and storage](../data-and-persistence.md) |
 | `/get/data/selectable_transcription_engines`<br>`/get/data/selectable_groq_whisper_model_list`<br>`/get/data/selectable_openai_whisper_model_list`<br>`/get/data/selectable_custom_whisper_model_list`<br>`/get/data/selectable_deepgram_model_list`<br>`/get/data/selectable_plamo_model_list`<br>`/get/data/selectable_gemini_model_list`<br>`/get/data/selectable_openai_model_list`<br>`/get/data/selectable_groq_model_list`<br>`/get/data/selectable_openrouter_model_list`<br>`/get/data/selectable_openai_compatible_model_list`<br>`/get/data/selectable_lmstudio_model_list`<br>`/get/data/selectable_ollama_model_list`<br>`/get/data/selectable_ctranslate2_weight_type_dict`<br>`/get/data/selectable_translation_compute_device_list`<br>`/get/data/selectable_ocr_source_languages`<br>`/get/data/websocket_auth_token`<br>`/get/data/path_config` | The CPUI app reads the same lists and values straight from the core's `Config` | judged from the code |
 | `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type`<br>`/set/data/selected_translation_compute_type` | The CPUI app reads and writes the same settings through the core's `Config` | judged from the code |
 | `/get/data/selected_speaker_device`<br>`/set/data/selected_speaker_device`<br>`/get/data/selectable_mic_device_list`<br>`/get/data/selectable_speaker_device_list` | Devices by name. The CPUI app asks for `selectable_mic_device_options` and `selectable_speaker_device_options` and chooses by ID | judged from the code |
 | `/get/data/ocr_model_readiness` | The CPUI app asks for `ocr_readiness` and `feature_readiness`, whose answers cover the models | judged from the code |
-| `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls | judged from the code |
+| `/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry` | The layout and look of the browser UI's main and settings windows, and the CPU or CUDA mark it showed. The main window of the CPUI app is the settings, without these controls | judged from the code |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | The route switches, the route display over the desktop and the place a dragged caption window was left at. In the CPUI app a plan holds the routes, and the captions stand at the top or the bottom | judged from the code |
 
 ### CPUI screens are to send these (20)
@@ -670,7 +655,7 @@ The core's side of features that the CPUI app does not show.
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | The volume of the converted voice (#1837). It plays at the saved value, which no screen changes. The panel inside VR changes the volume of speech | judged from the code |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | Starting and stopping one bundled server and the devices it can run on. The CPUI app starts the bundled servers with their feature or at launch | judged from the code |
 
-## Notifications (core to UI, 96)
+## Notifications (core to UI, 95)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `native/core/tests/run_mapping.rs`).
 
@@ -686,7 +671,6 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `connected_network` | `/run/connected_network` |
 | `enable_ai_models` | `/run/enable_ai_models` |
 | `update_software` | `/run/update_software` |
-| `update_cuda_software` | `/run/update_cuda_software` |
 | `transcription_mic` | `/run/transcription_send_mic_message` |
 | `transcription_speaker` | `/run/transcription_receive_speaker_message` |
 | `transcription_ocr` | `/run/transcription_ocr_message` |
@@ -782,10 +766,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 列の意味:
 
 - 初期化前: 「待つ」は初期化が終わるまでロックされる要求（中核が約30秒まで入れ直し、解けなければ423を返す）。「可」は起動直後から受け付ける。
-- CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`と`/run/update_cuda_software`はインストールしない。
+- CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`は取得失敗を返す。更新にはアプリの更新画面を使う。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（617件: 取得 269、設定 163、削除 16、有効化 50、無効化 53、実行 66）
+## 要求（603件: 取得 263、設定 160、削除 16、有効化 48、無効化 51、実行 65）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -796,9 +780,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/foreground` | 無効化 | 可 |  |
 | `/get/data/selected_tab_no` | 取得 | 可 |  |
 | `/set/data/selected_tab_no` | 設定 | 可 |  |
-| `/get/data/main_window_sidebar_compact_mode` | 取得 | 可 |  |
-| `/set/enable/main_window_sidebar_compact_mode` | 有効化 | 可 |  |
-| `/set/disable/main_window_sidebar_compact_mode` | 無効化 | 可 |  |
 | `/get/data/selectable_translation_engines` | 取得 | 可 |  |
 | `/get/data/selectable_language_list` | 取得 | 可 |  |
 | `/get/data/selected_translation_engines` | 取得 | 待つ |  |
@@ -827,9 +808,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/release_channel` | 取得 | 可 |  |
 | `/set/data/release_channel` | 設定 | 可 |  |
 | `/get/data/telemetry` | 取得 | 可 |  |
-| `/get/data/auto_download_models` | 取得 | 可 |  |
-| `/set/enable/auto_download_models` | 有効化 | 可 |  |
-| `/set/disable/auto_download_models` | 無効化 | 可 |  |
 | `/get/data/safe_mode` | 取得 | 可 |  |
 | `/set/enable/safe_mode` | 有効化 | 可 |  |
 | `/set/disable/safe_mode` | 無効化 | 可 |  |
@@ -855,14 +833,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/rvc_output_volume` | 取得 | 可 |  |
 | `/set/data/rvc_output_volume` | 設定 | 可 |  |
 | `/get/data/version` | 取得 | 可 |  |
-| `/get/data/transparency` | 取得 | 可 |  |
-| `/set/data/transparency` | 設定 | 可 |  |
 | `/get/data/ui_scaling` | 取得 | 可 |  |
 | `/set/data/ui_scaling` | 設定 | 可 |  |
-| `/get/data/textbox_ui_scaling` | 取得 | 可 |  |
-| `/set/data/textbox_ui_scaling` | 設定 | 可 |  |
-| `/get/data/message_box_ratio` | 取得 | 可 |  |
-| `/set/data/message_box_ratio` | 設定 | 可 |  |
 | `/get/data/send_message_button_type` | 取得 | 可 |  |
 | `/set/data/send_message_button_type` | 設定 | 可 |  |
 | `/get/data/show_resend_button` | 取得 | 可 |  |
@@ -876,7 +848,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/main_window_geometry` | 設定 | 可 |  |
 | `/get/data/settings_window_geometry` | 取得 | 可 |  |
 | `/set/data/settings_window_geometry` | 設定 | 可 |  |
-| `/get/data/compute_mode` | 取得 | 可 |  |
 | `/get/data/selectable_translation_compute_device_list` | 取得 | 可 |  |
 | `/get/data/selected_translation_compute_device` | 取得 | 可 |  |
 | `/set/data/selected_translation_compute_device` | 設定 | 可 |  |
@@ -1346,7 +1317,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/virtual_mic_test` | 実行 | 可 |  |
 | `/get/data/available_releases` | 取得 | 可 |  |
 | `/run/update_software` | 実行 | 可 |  |
-| `/run/update_cuda_software` | 実行 | 可 |  |
 | `/set/enable/transcription_send` | 有効化 | 待つ |  |
 | `/set/disable/transcription_send` | 無効化 | 待つ |  |
 | `/set/enable/check_mic_threshold` | 有効化 | 可 |  |
@@ -1409,24 +1379,23 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/resource_forecast` | 取得 | 可 |  |
 | `/get/data/feature_readiness` | 取得 | 可 |  |
 
-## CPUIの画面が送らない要求（80件）
+## CPUIの画面が送らない要求（66件）
 
 中核は受け付けるが、CPUIの画面のコード（`native/ui`、`native/app`）に名前が出てこない要求。0.8.xから残っているものと、CPUIがこれから画面に出す機能のものを印で分ける。印は`tools/unsent_endpoints.toml`に手で書く。ここで読み取る値の多くは、`/run/initialization_complete`でも届く。
 
-### 0.8.xだけが送っていたもの（60件）
+### 0.8.xだけが送っていたもの（46件）
 
 0.8.xのブラウザー版のUIが送っていた。CPUIの画面には要らない。
 
 | エンドポイント | 理由 | 書いてある場所 |
 |---|---|---|
-| `/get/data/available_releases`<br>`/run/update_software`<br>`/run/update_cuda_software`<br>`/get/data/selectable_release_channels` | Tauri版は版の一覧を出し、選んだ版を入れていた。CPUIは自分で更新し（`native/app/src/update.rs`）、チャンネルの一覧も自分で持つ | [アプリの更新](../external-interfaces.md#アプリの更新) |
-| `/get/data/auto_download_models`<br>`/set/enable/auto_download_models`<br>`/set/disable/auto_download_models` | 起動時の自動取得は0.5.0で引退した。中核は値を読まない | [横断的な振る舞い](../cross-cutting.md) |
+| `/get/data/available_releases`<br>`/run/update_software`<br>`/get/data/selectable_release_channels` | Tauri版は版の一覧を出し、選んだ版を入れていた。CPUIは自分で更新し（`native/app/src/update.rs`）、チャンネルの一覧も自分で持つ | [アプリの更新](../external-interfaces.md#アプリの更新) |
 | `/get/data/virtual_mic_notice`<br>`/set/disable/virtual_mic_notice` | 仮想マイクの案内は#943から自分では開かない。キーは、同じ設定ファイルを読む前の版のために残している | [データ形式と保存](../data-and-persistence.md) |
 | `/get/data/selectable_transcription_engines`<br>`/get/data/selectable_groq_whisper_model_list`<br>`/get/data/selectable_openai_whisper_model_list`<br>`/get/data/selectable_custom_whisper_model_list`<br>`/get/data/selectable_deepgram_model_list`<br>`/get/data/selectable_plamo_model_list`<br>`/get/data/selectable_gemini_model_list`<br>`/get/data/selectable_openai_model_list`<br>`/get/data/selectable_groq_model_list`<br>`/get/data/selectable_openrouter_model_list`<br>`/get/data/selectable_openai_compatible_model_list`<br>`/get/data/selectable_lmstudio_model_list`<br>`/get/data/selectable_ollama_model_list`<br>`/get/data/selectable_ctranslate2_weight_type_dict`<br>`/get/data/selectable_translation_compute_device_list`<br>`/get/data/selectable_ocr_source_languages`<br>`/get/data/websocket_auth_token`<br>`/get/data/path_config` | 同じ一覧と値を、CPUIは中核の`Config`から直接読む | コードからの判断 |
 | `/get/data/main_window_geometry`<br>`/set/data/main_window_geometry`<br>`/get/data/usage_environment`<br>`/set/data/usage_environment`<br>`/get/data/catalog_layout`<br>`/set/data/catalog_layout`<br>`/get/data/selected_translation_compute_device`<br>`/set/data/selected_translation_compute_device`<br>`/get/data/selected_translation_compute_type`<br>`/set/data/selected_translation_compute_type` | 同じ設定を、CPUIは中核の`Config`で読み書きする | コードからの判断 |
 | `/get/data/selected_speaker_device`<br>`/set/data/selected_speaker_device`<br>`/get/data/selectable_mic_device_list`<br>`/get/data/selectable_speaker_device_list` | 名前で扱うデバイス。CPUIは`selectable_mic_device_options`と`selectable_speaker_device_options`を求め、IDで選ぶ | コードからの判断 |
 | `/get/data/ocr_model_readiness` | CPUIは`ocr_readiness`と`feature_readiness`を求める。モデルの状態はその答えに入っている | コードからの判断 |
-| `/get/data/main_window_sidebar_compact_mode`<br>`/set/enable/main_window_sidebar_compact_mode`<br>`/set/disable/main_window_sidebar_compact_mode`<br>`/get/data/message_box_ratio`<br>`/set/data/message_box_ratio`<br>`/get/data/textbox_ui_scaling`<br>`/set/data/textbox_ui_scaling`<br>`/get/data/transparency`<br>`/set/data/transparency`<br>`/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry`<br>`/get/data/compute_mode` | ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない | コードからの判断 |
+| `/get/data/settings_window_geometry`<br>`/set/data/settings_window_geometry` | ブラウザー版のメインウィンドウと設定ウィンドウの配置と見た目、画面に出していたCPUとCUDAの別。CPUIのメインウィンドウは設定画面で、これらの操作はない | コードからの判断 |
 | `/get/data/route_switches`<br>`/set/data/route_switches`<br>`/get/data/io_flow_overlay_settings`<br>`/set/data/io_flow_overlay_settings`<br>`/get/data/overlay_desktop_placement`<br>`/set/data/overlay_desktop_placement` | 経路のスイッチ、デスクトップに重ねる経路の表示、ドラッグした字幕のウィンドウの位置。CPUIでは経路を計画が持ち、字幕は画面の上か下に出る | コードからの判断 |
 
 ### CPUIの画面がこれから送るもの（20件）
@@ -1443,7 +1412,7 @@ CPUIの画面に出ていない機能の、中核の側。
 | `/get/data/rvc_output_volume`<br>`/set/data/rvc_output_volume` | 変換した声の音量（#1837）。再生は保存した値を使うが、変える画面がない。読み上げの音量はVRの中のパネルで変える | コードからの判断 |
 | `/run/start_speech_server`<br>`/run/stop_speech_server`<br>`/get/data/speech_server_devices` | 同梱サーバーを1つずつ起動し停止する操作と、動かせる装置。CPUIは、機能をオンにしたときか起動時に同梱サーバーを起動する | コードからの判断 |
 
-## 通知（中核からUIへ、96件）
+## 通知（中核からUIへ、95件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`native/core/tests/run_mapping.rs`）。
 
@@ -1459,7 +1428,6 @@ CPUIの画面に出ていない機能の、中核の側。
 | `connected_network` | `/run/connected_network` |
 | `enable_ai_models` | `/run/enable_ai_models` |
 | `update_software` | `/run/update_software` |
-| `update_cuda_software` | `/run/update_cuda_software` |
 | `transcription_mic` | `/run/transcription_send_mic_message` |
 | `transcription_speaker` | `/run/transcription_receive_speaker_message` |
 | `transcription_ocr` | `/run/transcription_ocr_message` |

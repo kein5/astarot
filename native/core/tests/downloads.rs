@@ -612,11 +612,10 @@ fn shutdown_closes_the_downloads_and_the_probe() {
 
 // CT-10 (docs/spec/contracts.md): nothing is fetched at start-up.
 #[test]
-fn starting_with_automatic_downloads_on_fetches_nothing() {
+fn retired_auto_download_setting_cannot_authorize_a_download() {
     // Neither a saved selection nor the switch is consent (test_model_download_policy.py).
     let world = World::default();
     let ui = world.start_with(Some(json!({ "AUTO_DOWNLOAD_MODELS": true })));
-    assert_eq!(ui.ok("/get/data/auto_download_models", None), true);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(jobs(&ui), json!({}));
     assert!(world.opened().is_empty() && !root(&ui).exists());
