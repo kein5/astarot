@@ -1691,9 +1691,13 @@ impl GraphCanvas {
                     let card = self.card(node);
                     (card.y + card.h).ceil() as i32
                 }).max().unwrap_or(40);
-                self.placing_kind = None;
-                self.placing_label = None;
-                events.push(CanvasEvent::PlaceNodeAt { kind, xy: [40, (bottom + 40).min(50_000)] });
+                // Never clamp onto a card at the coordinate limit. Leave placement active
+                // so the user can choose another position or cancel it.
+                if bottom <= 49_960 {
+                    self.placing_kind = None;
+                    self.placing_label = None;
+                    events.push(CanvasEvent::PlaceNodeAt { kind, xy: [40, bottom + 40] });
+                }
                 return;
             }
             if pointer_in_viewport && ui.input().secondary {

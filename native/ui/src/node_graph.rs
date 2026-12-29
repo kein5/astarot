@@ -4657,6 +4657,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn enter_does_not_place_a_node_over_the_bottom_card_at_the_limit() {
+        let mut stage = EditStage::open(|plan| assert!(plan.set_node_xy("in.mic", [40, 50_000])));
+        let before = stage.plan();
+        stage.page.view.canvas.placing_kind = Some("core.translate".to_owned());
+        stage.key(Key::Enter);
+        assert_eq!(stage.page.view.canvas.placing_kind.as_deref(), Some("core.translate"));
+        assert_eq!(stage.plan(), before);
+        stage.key(Key::Escape);
+        assert!(stage.page.view.canvas.placing_kind.is_none());
+    }
+
+    #[test]
     fn f2_edits_the_focused_node_and_escape_keeps_its_name() {
         for width in [1200.0, 540.0] {
             let mut stage = EditStage::open(|_| {});
