@@ -233,9 +233,10 @@ impl Default for Limits {
 }
 
 /// The silence that ends an utterance unless the settings choose another (#556). It is shorter
-/// than speech.cpp's and OpenAI's 500 ms: the utterance comes about 100 ms sooner, at the cost of
-/// a pause inside a sentence ending it more often. A saved choice is kept as it is.
-pub const DEFAULT_SILENCE_MS: u32 = 400;
+/// than speech.cpp's and OpenAI's 500 ms and the previous 400 ms default: the utterance comes
+/// sooner, at the cost of a pause inside a sentence ending it more often. A saved choice (such as
+/// 400 ms or 500 ms) is kept as it is.
+pub const DEFAULT_SILENCE_MS: u32 = 350;
 /// The padding speech.cpp keeps before an utterance's speech, and after it within the silence,
 /// by default (`prefix_padding_ms`).
 const MAX_PADDING_MS: u32 = 300;
@@ -1785,7 +1786,8 @@ mod tests {
         // No threshold unless one is chosen (#392): the server's own applies.
         assert!(turn_detection(None, None).get("threshold").is_none());
         assert_eq!(turn_detection(Some(500), Some(30))["threshold"], 0.3);
-        assert_eq!(sent(None), (400, 200));
+        assert_eq!(sent(None), (350, 175));
+        assert_eq!(sent(Some(400)), (400, 200));
         assert_eq!(sent(Some(500)), (500, 250));
         assert_eq!(sent(Some(300)), (300, 150));
         assert_eq!(sent(Some(100)), (100, 50));
