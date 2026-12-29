@@ -2,8 +2,6 @@
 //! and how far it is, on the field itself. A thin bar along its lower edge moves with the work.
 //! The field keeps its height, so that nothing under it moves when the work starts and ends.
 
-use std::time::Duration;
-
 use cpui::accesskit::Role;
 use cpui::{Color, ColorStop, GradientShape, Rect, Sizing, Theme, Ui};
 
@@ -29,8 +27,6 @@ const BAR: f32 = 2.;
 /// The part of the bar that is lit, or that the light on it takes, and how long it crosses.
 const SEGMENT: f32 = 0.4;
 const PERIOD: f32 = 1.6;
-/// How often it is drawn again.
-const STEP: Duration = Duration::from_millis(40);
 /// The room at the right end of a field, for its arrow.
 const ARROW: f32 = 28.;
 
@@ -70,11 +66,12 @@ fn face(ui: &mut Ui<'_>, theme: &SegalTheme, base: &Theme, work: &FieldWork) {
         ui.text(work.with_amount.as_ref().unwrap_or(&work.words)).truncate().aria_role(Role::Status).aria_label(&work.words).text_size(base.font_size).text_color(theme.palette.text);
     });
     let fraction = work.fraction.map(|fraction| ui.animate("work-done", fraction.clamp(0., 1.)));
-    let still = theme.motion.reduced || base.motion <= 0. || !ui.window_focused();
-    let at = if still { 0.5 } else { (ui.elapsed().as_secs_f32() / PERIOD).fract() };
-    if !still {
-        ui.request_repaint_after(STEP);
-    }
+    let at = if theme.motion.continuous_enabled(ui) {
+        ui.request_repaint();
+        (ui.elapsed().as_secs_f32() / PERIOD).fract()
+    } else {
+        0.5
+    };
     let bar = ui.column().w_fill().h_fill().px(base.radius).pb(1.).justify_end();
     bar.children(|ui| {
         let canvas = ui.canvas(Sizing::FILL, BAR).aria_role(Role::ProgressIndicator).aria_label(&work.words);
@@ -121,7 +118,7 @@ fn sweep(p: &mut cpui::Painter<'_>, w: f32, h: f32, at: f32, color: Color) {
 mod tests {
     use super::*;
     use cpui::{App, Context, Offscreen, accesskit::Node};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     struct Form {
         theme: SegalTheme,
@@ -158,12 +155,13 @@ mod tests {
             Self { ctx, target: Offscreen::new(320., 140., 1.).unwrap(), form: Form { theme, work }, start: Instant::now() }
         }
 
-        /// The pixels at `ms`, and whether another frame was asked for.
+        /// The pixels at `ms`, and whether another display-synced frame was asked for.
         fn at(&mut self, ms: u64) -> (Vec<u32>, bool) {
             self.ctx.input.time = Some(self.start + Duration::from_millis(ms));
             let _ = self.ctx.frame(&mut self.target, &mut self.form);
-            let wake = self.ctx.frame(&mut self.target, &mut self.form).wake.is_some();
-            (self.target.snapshot().pixels.to_vec(), wake)
+            let out = self.ctx.frame(&mut self.target, &mut self.form);
+            assert_eq!(out.wake, None);
+            (self.target.snapshot().pixels.to_vec(), out.repaint)
         }
 
         fn node(&mut self, role: Role) -> Option<Node> {
@@ -212,6 +210,15 @@ mod tests {
         let mut stage = Stage::new(SegalTheme::lilac().with_reduced_motion(true), Some(work(None, true)));
         let (first, wakes) = stage.at(0);
         assert!(!wakes);
+        assert_eq!(stage.at(700).0, first);
+    }
+
+    #[test]
+    fn unfocused_window_pauses_the_bar() {
+        let mut stage = Stage::new(SegalTheme::lilac(), Some(work(None, true)));
+        stage.ctx.set_window_focused(false);
+        let (first, repaints) = stage.at(0);
+        assert!(!repaints);
         assert_eq!(stage.at(700).0, first);
     }
 

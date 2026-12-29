@@ -28,9 +28,9 @@ use crate::settings_frame::PageId;
 const ROW: f32 = 46.;
 const TILE: f32 = 28.;
 const NAME: f32 = 170.;
-const AMOUNT: f32 = 84.;
+const AMOUNT: f32 = 110.;
 /// Under this the bar of a row stands under its name.
-const ONE_LINE: f32 = 600.;
+const ONE_LINE: f32 = 550.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -145,15 +145,22 @@ fn parts(uses: &[Use], resource: Resource, theme: &SegalTheme) -> Vec<BarSegment
 }
 
 /// A card with its name inside, as the screen has few of them and nothing else to tell apart.
-fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
+fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: impl FnOnce(&mut Ui<'_>)) {
     let inset = theme.spacing.medium + theme.spacing.xsmall;
     ui.column().w_fill().p(inset).gap(theme.spacing.small).bg(theme.palette.surface).rounded(theme.radii.group).children(|ui| {
-        ui.text(title)
+        ui.row().w_fill().items_center().flex_wrap().children(|ui| {
+            ui.text(title).w_fill()
             .aria_role(Role::Heading)
             .aria_label(title)
             .text_size(theme.typography.readout)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.palette.secondary_text);
+            if stopped {
+                ui.column().w(172. * theme.ui_scaling_percent as f32 / 100.).children(|ui| {
+                    quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
+                });
+            }
+        });
         body(ui);
     });
 }
@@ -167,6 +174,24 @@ impl NodeGraphViewState {
     /// Returns the first of its buttons.
     pub(super) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) -> Option<cpui::Response> {
         let theme = cx.theme;
+        let (mut open, mut first) = (None, None);
+        ui.row().w_fill().justify_end().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
+            // Do not offer a dead link in builds without the resource page.
+            if let Some(page) = PageId::from_id("resources") {
+                let label = sidebar::RESOURCE_SETTINGS.to_string();
+                let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
+                first.get_or_insert(button);
+                if button.clicked() && !blocked {
+                    self.sidebar.leave_resources_for_settings();
+                    actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+                }
+            }
+            let catalog = segal_cpui::text_link(ui, theme, &sidebar::CATALOG.to_string(), None);
+            first.get_or_insert(catalog);
+            if catalog.clicked() && !blocked {
+                actions.push(NodeGraphAction::OpenSetting("models.catalog"));
+            }
+        });
         let snap = std::mem::take(&mut self.resources);
         // What runs is what uses the memory. With nothing on, the open workflow says what it would.
         let running = self.sidebar.running.clone();
@@ -188,66 +213,49 @@ impl NodeGraphViewState {
             graph_of_nodes(&snap, theme, resource, parts(uses, resource, theme), uses.iter().any(|each| !each.measured))
         };
         let title = if resource == Resource::Vram { text::SECTION_VRAM } else { text::SECTION_RAM };
-        card(ui, theme, &title.to_string(), |ui| {
+        card(ui, theme, &title.to_string(), false, |ui| {
             show_memory(ui, theme, &snap, data.as_ref(), resource);
             if let Some(reason) = self.preview_refusal {
                 status_readout(ui, theme, ReadoutTone::Warning, &preview_notice(reason));
             }
         });
-        let (mut open, mut first) = (None, None);
         if let Some(uses) = &uses {
             let name = if project.id == 0 || project.name.trim().is_empty() { sidebar::DEFAULT_NAME.to_string() } else { project.name.clone() };
             // By its name: it comes in after the buttons under it, which keep the keyboard.
-            ui.key("breakdown", |ui| card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), |ui| {
+            ui.key("breakdown", |ui| card(ui, theme, &tr!(words::BREAKDOWN, name = name).to_string(), !uses.is_empty() && !workflow_running, |ui| {
                 let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
-                (open, first) = breakdown(ui, theme, uses, ruler.as_ref());
+                open = breakdown(ui, theme, uses, ruler.as_ref());
                 if uses.is_empty() {
                     ui.text(words::NONE.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-                } else if running.is_none() {
-                    quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
+
                 }
             }));
         }
-        ui.key("plugin-limits", |ui| {
-            card(ui, theme, &words::PLUGIN_LIMITS_HEADING.to_string(), |ui| {
-                let small = theme.typography.description;
-                let serial = tr!(
-                    words::PLUGIN_LIMITS_SERIAL,
-                    depth = plugin_summary.max_serial_depth,
-                    limit = plugin_summary.serial_stage_limit
-                )
-                .to_string();
-                let timeout = tr!(
-                    words::PLUGIN_LIMITS_TIMEOUT,
-                    chain_sec = plugin_summary.chain_timeout_ms / 1000,
-                    stage_sec = plugin_summary.stage_timeout_ms / 1000
-                )
-                .to_string();
-                ui.text(serial).w_fill().text_size(theme.typography.body);
-                ui.text(timeout).w_fill().text_size(theme.typography.body);
-                ui.text(words::PLUGIN_LIMITS_UNMEASURED.to_string())
-                    .w_fill()
-                    .text_size(small)
-                    .text_color(theme.palette.description_text);
+        if plugin_summary.total_nodes > 0 {
+            ui.key("plugin-limits", |ui| {
+                card(ui, theme, &words::PLUGIN_LIMITS_HEADING.to_string(), false, |ui| {
+                    let small = theme.typography.description;
+                    let serial = tr!(
+                        words::PLUGIN_LIMITS_SERIAL,
+                        depth = plugin_summary.max_serial_depth,
+                        limit = plugin_summary.serial_stage_limit
+                    )
+                    .to_string();
+                    let timeout = tr!(
+                        words::PLUGIN_LIMITS_TIMEOUT,
+                        chain_sec = plugin_summary.chain_timeout_ms / 1000,
+                        stage_sec = plugin_summary.stage_timeout_ms / 1000
+                    )
+                    .to_string();
+                    ui.text(serial).w_fill().text_size(theme.typography.body);
+                    ui.text(timeout).w_fill().text_size(theme.typography.body);
+                    ui.text(words::PLUGIN_LIMITS_UNMEASURED.to_string())
+                        .w_fill()
+                        .text_size(small)
+                        .text_color(theme.palette.description_text);
+                });
             });
-        });
-        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-            // Do not offer a dead link in builds without the resource page.
-            if let Some(page) = PageId::from_id("resources") {
-                let label = sidebar::RESOURCE_SETTINGS.to_string();
-                let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
-                first.get_or_insert(button);
-                if button.clicked() && !blocked {
-                    self.sidebar.leave_resources_for_settings();
-                    actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
-                }
-            }
-            let catalog = ui.button(sidebar::CATALOG.to_string()).outline().small().response();
-            first.get_or_insert(catalog);
-            if catalog.clicked() && !blocked {
-                actions.push(NodeGraphAction::OpenSetting("models.catalog"));
-            }
-        });
+        }
         self.resources = snap;
         if let Some(node) = open.filter(|_| !blocked) {
             if project.id == self.current_plan_id() {
@@ -261,19 +269,23 @@ impl NodeGraphViewState {
     }
 }
 
-/// One line for each model, with a bar on the ruler of the card above. Answers the node to open and
-/// the first button.
-fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>) -> (Option<String>, Option<cpui::Response>) {
+/// One line for each model, relative to the largest shown estimate. Returns the node to open.
+fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&Ruler>) -> Option<String> {
     let p = theme.palette;
     let scale = theme.ui_scaling_percent as f32 / 100.;
     let small = theme.typography.description;
     let wide = ui.available_width() >= ONE_LINE * scale;
-    let (mut open, mut first) = (None, None);
+    let mut open = None;
     let said = |state: State| match state {
         State::Running => words::RUNNING.to_string(),
         State::Held => words::HELD.to_string(),
         State::Stopped => words::STOPPED.to_string(),
     };
+    let displayed = |each: &Use| {
+        let bytes = ruler.map_or(each.load.vram, |ruler| ruler.of_load(each.load));
+        if bytes == 0 { each.load.ram } else { bytes }
+    };
+    let largest = uses.iter().map(displayed).max().unwrap_or(0).max(1);
     // The bars end at one place, whatever the rows say.
     let state_width = uses.iter().map(|each| ui.font_system().measure(Font::ui(small), &said(each.state)).ceil() + 1.).fold(0., f32::max);
     ui.column().w_fill().children(|ui| {
@@ -288,13 +300,13 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             let title = each.title();
             let color = catalog::kind_visual(&each.kind, theme).1;
             let bytes = ruler.map_or(each.load.vram, |ruler| ruler.of_load(each.load));
-            let elsewhere = bytes == 0 && each.load.ram > 0;
+            let ram = each.load.vram == 0 || ruler.is_some_and(|r| r.resource == Resource::Ram);
             let amount = if !each.measured && each.load == Load::default() {
                 text::STATE_UNMEASURED.to_string()
-            } else if elsewhere {
+            } else if ram && each.load.ram > 0 {
                 format!("{} {}", astarot_i18n::keys::resource_usage::short::RAM, format_bytes(Some(each.load.ram)))
             } else {
-                format_bytes(Some(bytes))
+                format!("{} {}", astarot_i18n::keys::resource_usage::short::VRAM, format_bytes(Some(bytes)))
             };
             let shared = each.shares_server && each.nodes > 1;
             let shared_note = shared.then(|| astarot_i18n::keys::node_graph::multi_input::SHARED_SERVER_SUMMARY.to_string());
@@ -302,27 +314,25 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                 let row = ui.row().gap(theme.spacing.small + theme.spacing.xsmall).items_center();
                 (if wide { row } else { row.w_fill() }).children(|ui| {
                     inspector::kind_tile(ui, theme, &each.kind, TILE, scale);
-                    let column = ui.column();
+                    let column = ui.row().items_center().gap(theme.spacing.xsmall);
                     (if wide { column.w((NAME * scale).round()) } else { column.w_fill() }).children(|ui| {
                         let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
+                        ui.tooltip(&shown, shared_note.as_ref().map_or_else(|| title.clone(), |note| format!("{title}\n{note}")));
                         if let Some(note) = &shared_note {
-                            ui.tooltip(&shown, note.clone());
-                            ui.text(note).w_fill().text_size(small).text_color(p.description_text);
+                            ui.row().bg(p.surface_elevated).rounded_full().px(theme.spacing.xsmall).children(|ui| {
+                                ui.text(words::SHARED.to_string()).aria_label(note).text_size(small).text_color(p.secondary_text);
+                            });
                         }
                     });
                 });
             };
             let bar = |ui: &mut Ui<'_>| {
-                if elsewhere {
-                    ui.text(words::NO_GPU.to_string()).w_fill().text_size(small).text_color(p.description_text).truncate();
-                    return;
-                }
                 ui.canvas(Sizing::FILL, (8. * scale).round()).pointer_events_none().paint(|painter| {
                     let (w, h) = painter.size();
                     painter.rounded(Rect::new(0., 0., w, h), h * 0.5, p.track);
-                    let part = ruler.map_or(0., |ruler| ruler.reach(bytes, w));
+                    let part = (displayed(each) as f64 / largest as f64) as f32 * w;
                     if part > 0. {
-                        painter.rounded(Rect::new(0., 0., part.max(h), h), h * 0.5, color.alpha(if on { 1. } else { 0.4 }));
+                        painter.rounded(Rect::new(0., 0., part, h), (h.min(part)) * 0.5, color.alpha(if on { 1. } else { 0.4 }));
                     }
                 });
             };
@@ -343,7 +353,6 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             let mut button = |ui: &mut Ui<'_>| {
                 let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
                 let button = ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).response();
-                first.get_or_insert(button);
                 if button.clicked() {
                     open = Some(each.node.clone());
                 }
@@ -373,7 +382,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
             });
         }
     });
-    (open, first)
+    open
 }
 
 #[cfg(test)]
@@ -608,7 +617,9 @@ mod tests {
             }
             let tree = ctx.accessibility();
             let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
-            for words in [words::OFF.to_string(), words::NO_GPU.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
+            assert!(!texts.contains(&words::PLUGIN_LIMITS_HEADING.to_string()));
+            assert!(!texts.contains(&words::NO_GPU.to_string()));
+            for words in [words::OFF.to_string(), "92".to_owned(), "MiB / 8.0 GiB".to_owned()] {
                 assert!(texts.iter().any(|said| *said == words), "{width} {words}: {texts:?}");
             }
             // The explanations are in the tooltip of the "i" beside the words, and not on the screen.
@@ -637,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_workflow_uses_comes_in_over_the_buttons_and_leaves_the_keyboard_on_them() {
+    fn loading_the_workflow_keeps_the_catalog_button_in_place_and_focused() {
         let _lang = astarot_i18n::testing::use_language("en");
         let mut host = Host(NodeGraphView::new(), sample_projects(), 1280.);
         host.0.sidebar.show_resources();
@@ -659,10 +670,10 @@ mod tests {
             target_node: button,
             data: None,
         }));
-        for (outlook, moved) in [(Some(outlook([false; 6])), true), (None, false)] {
+        for outlook in [Some(outlook([false; 6])), None] {
             host.0.resources.outlook = outlook;
             let (button, at, focus) = frames(&mut ctx, &mut host);
-            assert_eq!((focus, at > before), (button, moved));
+            assert_eq!((focus, at), (button, before));
         }
     }
 

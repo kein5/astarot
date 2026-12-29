@@ -35,7 +35,7 @@ use astarot_i18n::keys::cpui::quick_chat as own_text;
 use astarot_i18n::keys::{quick_chat as text, studio};
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{Align, Color, CursorIcon, Font, FontWeight, IconName, Key, Motion, Rect, Response, Side, Sizing, Ui, Window};
+use cpui::{Align, Color, CursorIcon, Font, FontWeight, IconName, Key, Rect, Response, Side, Sizing, Ui, Window};
 use segal_cpui::SegalTheme;
 
 use crate::message_box::{CHATBOX_MAX_LENGTH, Undelivered, chatbox_length, is_too_long};
@@ -471,8 +471,7 @@ impl QuickChat {
         if let Some(since) = self.sending_since.filter(|_| !waited) {
             ui.request_repaint_after(SENDING_SAID_AFTER.saturating_sub(now.saturating_duration_since(since)));
         }
-        let motion = Motion::new(if theme.motion.reduced { 0.0 } else { theme.motion.normal });
-        let gone = ui.animate_with("quick-chat-sent", if sent { 1.0 } else { 0.0 }, motion);
+        let gone = ui.animate_with("quick-chat-sent", if sent { 1.0 } else { 0.0 }, theme.motion.normal_motion());
         let plane = if can_press || sent { theme.palette.state_active } else { theme.palette.field_border };
         let (button, anchor) = tool(ui, theme, scale, theme.palette.state_active, |ui, side| {
             ui.stack().children(|ui| {

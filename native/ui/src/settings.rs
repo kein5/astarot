@@ -1701,15 +1701,6 @@ impl SettingsApp {
                     });
                 }
             }
-            PageId::Vr if suggested => {
-                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                    let open_panel = segal_cpui::text_link(ui, theme, &tr!(fr_text::OPEN_CONTROL_PANEL).to_string(), None);
-                    page.tab_stop(&open_panel);
-                    if open_panel.clicked() {
-                        self.platform.commands.send(AppCommand::OpenControlPanel);
-                    }
-                });
-            }
             _ => {}
         }
     }
@@ -3031,8 +3022,9 @@ impl SettingsApp {
         self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);
-        if self.served_bound != served {
-            if !self.served_bound.is_empty() {
+        let workflow_changed = self.hotkeys_page.follow_workflow(link);
+        if workflow_changed || self.served_bound != served {
+            if workflow_changed || !self.served_bound.is_empty() {
                 self.hotkeys_page.rebind(&self.config, self.platform.hotkeys.as_ref());
             }
             self.served_bound = served;
@@ -3639,6 +3631,10 @@ impl SettingsApp {
                     ui.request_repaint();
                 }
                 // The app's turn between frames carries these out, as it does for the tray.
+                PanelAction::Restart => self.platform.commands.send(AppCommand::Restart),
+                PanelAction::OpenStartupLogs => {
+                    self.panel.logs_failed = astarot_platform::opener::open_startup_logs(&self.config.environment().state_dir).is_err();
+                }
                 PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
                 PanelAction::Quit => {
                     if self.ask_to_quit(AskedIn::Panel) != CommandEffect::OpenControlPanel {
@@ -3839,6 +3835,12 @@ impl SettingsApp {
             AppCommand::StopAll => self.ask_stop_from_outside(),
             AppCommand::HotkeyConflict { binding, conflicted } => {
                 self.hotkeys_page.keymap_changed(&self.config, binding, conflicted);
+                CommandEffect::None
+            }
+            AppCommand::Hotkey(action) if action.0.starts_with("workflow:") => {
+                if let Some(link) = self.core_link.as_deref() {
+                    self.hotkeys_page.fire_workflow(link, &action);
+                }
                 CommandEffect::None
             }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
@@ -4769,13 +4771,6 @@ impl SettingsApp {
                 .map(|realtime| realtime.snapshot())
                 .filter(|snap| snap.caption_overlay_available)
                 .map(|snap| snap.caption_overlay_enabled);
-            self.captions.show(ui, theme, page, &self.config, link.as_deref(), desktop, now);
-            if let Some(on) = self.captions.take_desktop_toggle()
-                && let Some(realtime) = &self.realtime
-            {
-                realtime.set_caption_overlay_enabled(on);
-                self.realtime_caption_overlay = on;
-            }
             // The font of the headset's captions, among the fonts the app offers.
             if let Some(link) = &link {
                 self.appearance.poll(link, true);
@@ -4783,7 +4778,24 @@ impl SettingsApp {
             // The app's fonts, with the caption font that is saved: not the app's own font,
             // which may be one no caption was set to.
             let families = build_font_options(&self.config.read(keys::OVERLAY_FONT_FAMILY), &self.font_config.strategy);
-            self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
+            self.captions.show(ui, theme, page, &self.config, link.as_deref(), desktop, now, |ui, page| {
+                self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
+            });
+            // Keep the next step reachable from the first-run walkthrough.
+            if self.first_run.is_suggested() {
+                let label = astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string();
+                let open_panel = segal_cpui::text_link(ui, theme, &label, None);
+                page.tab_stop(&open_panel);
+                if open_panel.clicked() {
+                    self.platform.commands.send(AppCommand::OpenControlPanel);
+                }
+            }
+            if let Some(on) = self.captions.take_desktop_toggle()
+                && let Some(realtime) = &self.realtime
+            {
+                realtime.set_caption_overlay_enabled(on);
+                self.realtime_caption_overlay = on;
+            }
         } else {
             self.appearance.left_captions();
             // Shown anew, the page reads again what SteamVR holds.

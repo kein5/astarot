@@ -441,7 +441,7 @@ impl AppearancePage {
     pub fn show_caption_font(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, families: &[(String, String)]) {
         let ready = link.is_some_and(CoreLink::is_ready);
         page.section(ui, sections::VR_FONT, |ui, page| {
-            setting_group(ui, theme, &tr!(font_text::LABEL).to_string(), |ui| {
+            crate::setting_rows::page_rows(ui, theme, |ui| {
                 let saved: String = config.read(keys::OVERLAY_FONT_FAMILY);
                 let options = caption_font_options(&saved, families);
                 let refusal = self.writes.refusal(rows::CAPTION_FONT).map(str::to_owned);

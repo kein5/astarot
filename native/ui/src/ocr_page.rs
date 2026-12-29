@@ -32,7 +32,7 @@ use astarot_i18n::keys::cpui::settings::ocr as own_text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_group_with_hint, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -105,6 +105,19 @@ pub enum Edge {
 
 impl Edge {
     const ALL: [Edge; 4] = [Edge::Left, Edge::Top, Edge::Width, Edge::Height];
+
+    fn slider_id(self, vr: bool) -> &'static str {
+        match (vr, self) {
+            (false, Edge::Left) => "ocr.region_x",
+            (false, Edge::Top) => "ocr.region_y",
+            (false, Edge::Width) => "ocr.region_width",
+            (false, Edge::Height) => "ocr.region_height",
+            (true, Edge::Left) => "ocr.vr_region_x",
+            (true, Edge::Top) => "ocr.vr_region_y",
+            (true, Edge::Width) => "ocr.vr_region_width",
+            (true, Edge::Height) => "ocr.vr_region_height",
+        }
+    }
 
     fn label(self) -> Key {
         match self {
@@ -256,6 +269,8 @@ pub fn detector_status(readiness: &Value, capture: Option<&Value>, preferred: bo
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct OcrPage {
+    edit_vr: bool,
+    crop_drag: Option<CropDrag>,
     writes: Writes,
     texts: Texts,
     sliders: Sliders,
@@ -405,6 +420,7 @@ impl OcrPage {
         if self.texts.problem(rows::WINDOW_TITLE).is_some() {
             self.texts.forget(rows::WINDOW_TITLE);
         }
+        self.crop_drag = None;
         self.sliders.clear();
         self.asked = false;
         self.capture_asked = None;
@@ -434,8 +450,7 @@ impl OcrPage {
         let mut pressed = RowAction::default();
 
         page.section(ui, sections::OCR_STATUS, |ui, page| {
-            setting_group(ui, theme, &astarot_i18n::keys::cpui::OCR_GROUP.to_string(), |ui| {
-                ui.text(tr!(own_text::SECTION_DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
+            setting_group_with_hint(ui, theme, &astarot_i18n::keys::cpui::OCR_GROUP.to_string(), Some(&own_text::SECTION_DESC.to_string()), |ui| {
                 self.show_status(ui, theme, page, link);
                 self.show_language(ui, theme, page, config, ready, link);
             });
@@ -445,16 +460,13 @@ impl OcrPage {
         let required = self.readiness.as_ref().map(|readiness| texts_of(readiness, "required_models"));
         if required.as_ref().is_none_or(|ids| !ids.is_empty()) {
             page.section(ui, sections::OCR_MODELS, |ui, page| {
-                setting_group(ui, theme, &tr!(text::models::TITLE).to_string(), |ui| {
-                    ui.text(tr!(text::models::DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
+                setting_group_with_hint(ui, theme, &text::models::TITLE.to_string(), Some(&format!("{}\n{}", text::models::REQUIRED, text::models::DESC)), |ui| {
                     match &required {
                         None => segal_cpui::loading_readout(ui, theme, &text::readiness::CHECKING.to_string(), 0),
                         Some(ids) => {
-                            ui.text(tr!(text::models::REQUIRED)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                             if let Some(refusal) = self.downloads.refusal() {
                                 status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                             }
-                            ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
                             pressed.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(ids)));
                             self.downloads.register_scroll_anchors(page);
                         }
@@ -463,37 +475,45 @@ impl OcrPage {
             });
         }
 
-        let shown = page.advanced(ui, |ui, page| {
-            page.section(ui, sections::OCR_DETECTION, |ui, page| {
-                setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
-                    if let Some(found) = self.show_detector(ui, theme, page, config, link) {
-                        pressed.merge(found);
-                    }
-                    let vr = self.capture.as_ref().is_some_and(|capture| texts_of(capture, "available_sources").iter().any(|source| source == "vr"));
-                    if vr {
-                        ui.text(tr!(text::region::SOURCE_SWITCH)).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                    }
-                    self.show_region(ui, theme, page, config, link, false);
-                    if vr {
-                        self.show_region(ui, theme, page, config, link, true);
-                    }
-                    switch_row(
-                        ui,
-                        theme,
-                        page,
-                        &mut self.writes,
-                        link,
-                        SwitchRow {
-                            id: rows::CHATBOX_FILTER,
-                            label: text::chatbox_filter::LABEL,
-                            description: Some(text::chatbox_filter::DESC),
-                            on: config.read(keys::OCR_CHATBOX_FILTER),
-                            name: "ocr_chatbox_filter",
-                            blocked: None,
-                        },
-                    );
-                });
+        page.section(ui, sections::OCR_DETECTION, |ui, page| {
+            setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
+                if let Some(found) = self.show_detector(ui, theme, page, config, link) {
+                    pressed.merge(found);
+                }
+                let vr = self.capture.as_ref().is_some_and(|capture| texts_of(capture, "available_sources").iter().any(|source| source == "vr"));
+                if page.arrives_at(rows::VR_REGION) {
+                    self.edit_vr = true;
+                } else if page.arrives_at(rows::REGION) {
+                    self.edit_vr = false;
+                }
+                if vr {
+                    ui.segmented(&mut self.edit_vr).small().aria_label(text::region::LABEL)
+                        .aria_description(text::region::SOURCE_SWITCH).children(|group| {
+                        for (value, title) in [(false, text::region::DESKTOP_TAB), (true, text::region::VR_TAB)] {
+                            let button = group.item(value, title).response();
+                            page.tab_stop(&button);
+                        }
+                    });
+                }
+                self.show_region(ui, theme, page, config, link, vr && self.edit_vr);
+                switch_row(
+                    ui,
+                    theme,
+                    page,
+                    &mut self.writes,
+                    link,
+                    SwitchRow {
+                        id: rows::CHATBOX_FILTER,
+                        label: text::chatbox_filter::LABEL,
+                        description: Some(text::chatbox_filter::DESC),
+                        on: config.read(keys::OCR_CHATBOX_FILTER),
+                        name: "ocr_chatbox_filter",
+                        blocked: None,
+                    },
+                );
             });
+        });
+        let shown = page.advanced(ui, |ui, page| {
             page.section(ui, sections::OCR_CAPTURE, |ui, page| {
                 setting_group(ui, theme, &tr!(text::CAPTURE_TARGET).to_string(), |ui| {
                     let saved: String = config.read(keys::OCR_WINDOW_TITLE);
@@ -548,7 +568,7 @@ impl OcrPage {
         ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
             status_readout(ui, theme, tone, &words);
             let disabled = !ready || self.readiness_read.is_pending();
-            let response = ui.button(tr!(text::models::REFRESH)).small().outline().disabled(disabled).response();
+            let response = ui.button("").icon(cpui::IconName::Refresh).tooltip(text::models::REFRESH.to_string()).aria_label(text::models::REFRESH.to_string()).small().outline().disabled(disabled).response();
             land(ui, page, rows::STATUS, &response, disabled);
             again = response.clicked() && !disabled;
         });
@@ -622,9 +642,6 @@ impl OcrPage {
         );
         let tone = if installed && preferred { ReadoutTone::Active } else { ReadoutTone::Info };
         status_readout(ui, theme, tone, &status);
-        ui.text(tr!(text::detector::MODELS_TITLE)).font_weight(cpui::FontWeight::SEMIBOLD);
-        ui.text(tr!(text::detector::OPTIONAL)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-        ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
         let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&[model]));
         self.downloads.register_scroll_anchors(page);
         Some(pressed)
@@ -647,22 +664,51 @@ impl OcrPage {
         let description = description.to_string();
         let mut changed = None;
         let mut put_back = false;
+        let mut shown = saved;
         page.row(ui, row, 0.0, |ui, page| {
-            setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                let mut focused = false;
+            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &label, &description);
+            page.reveal_target(ui, row, &info);
+            let mut focused = info.focused();
+            let scale = theme.ui_scaling_percent as f32 / 100.;
+            let pair = if ui.available_width() >= 430. * scale { ui.row() } else { ui.column() };
+            pair.w_fill().gap(theme.spacing.small).children(|ui| {
+                let width = (202. * scale).min(ui.available_width());
+                ui.column().w(width).gap(theme.spacing.xsmall).children(|ui| {
+                    let mut preview = saved;
+                    for edge in Edge::ALL {
+                        if let Some(percent) = self.sliders.held(edge.slider_id(vr)) {
+                            preview = region_with(saved, edge, percent);
+                        }
+                    }
+                    let enabled = ready && !pending && preview == saved;
+                    let drag = &mut self.crop_drag;
+                    if !enabled || drag.is_some_and(|d| d.vr != vr || d.start != saved) {
+                        *drag = None;
+                    }
+                    shown = drag.map_or(preview, |d| d.current);
+                    let canvas = region_preview(ui, theme, shown, width, &label);
+                    if enabled {
+                        changed = drag_corner(ui, canvas, saved, vr, drag);
+                        shown = changed.or_else(|| drag.map(|d| d.current)).unwrap_or(saved);
+                    }
+                    ui.flow().gap(theme.spacing.xsmall).children(|ui| {
+                        let off = !ready || pending || saved.is_whole();
+                        let response = ui.button(text::region::WHOLE.to_string()).small().outline().aria_label(reset.to_string()).disabled(off).aria_description(&description).response();
+                        if !off { page.tab_stop(&response); }
+                        focused |= response.focused();
+                        put_back = response.clicked() && !off;
+                        let center = Region { x: 0.15, y: 0.12, width: 0.70, height: 0.56 };
+                        let off = !ready || pending || saved == center;
+                        let button = ui.button(text::region::UPPER.to_string()).small().outline().disabled(off).response();
+                        if !off { page.tab_stop(&button); }
+                        focused |= button.focused();
+                        if button.clicked() && !off { changed = Some(center); }
+                    });
+                });
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     for edge in Edge::ALL {
                         let edge_label = edge.label().to_string();
-                        let slider_id: &'static str = match (vr, edge) {
-                            (false, Edge::Left) => "ocr.region_x",
-                            (false, Edge::Top) => "ocr.region_y",
-                            (false, Edge::Width) => "ocr.region_width",
-                            (false, Edge::Height) => "ocr.region_height",
-                            (true, Edge::Left) => "ocr.vr_region_x",
-                            (true, Edge::Top) => "ocr.vr_region_y",
-                            (true, Edge::Width) => "ocr.vr_region_width",
-                            (true, Edge::Height) => "ocr.vr_region_height",
-                        };
+                        let slider_id = edge.slider_id(vr);
                         let said_name = [label.as_str(), edge_label.as_str()].join(": ");
                         let said = |percent: i64| format!("{percent}%");
                         ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
@@ -672,7 +718,7 @@ impl OcrPage {
                                 id: slider_id,
                                 name: &said_name,
                                 description: Some(&description),
-                                value: percent_of(saved, edge),
+                                value: percent_of(shown, edge),
                                 min: edge.min(),
                                 max: 100,
                                 step: 1,
@@ -687,15 +733,10 @@ impl OcrPage {
                             ui.text(said(slid.shown)).text_color(theme.palette.secondary_text);
                         });
                     }
-                    let off = !ready || pending || saved.is_whole();
-                    let response = ui.button(reset.to_string()).small().outline().disabled(off).aria_description(&description).response();
-                    land(ui, page, row, &response, off);
-                    focused |= response.focused();
-                    put_back = response.clicked() && !off;
-                    said_under(ui, theme, None, self.writes.refusal(row));
                 });
-                focused
             });
+            said_under(ui, theme, None, self.writes.refusal(row));
+            focused
         });
         let wanted = if put_back { Some(Region::WHOLE) } else { changed.filter(|region| *region != saved) };
         if let (Some(region), Some(link)) = (wanted, link) {
@@ -747,9 +788,129 @@ impl OcrPage {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CropDrag {
+    vr: bool,
+    start: Region,
+    current: Region,
+    pointer: (f32, f32),
+    left: bool,
+    top: bool,
+}
+
+impl CropDrag {
+    // Use the displacement from the press so the handle never jumps under the pointer.
+    fn moved(self, dx: f64, dy: f64) -> Region {
+        let axis = |start: f64, size: f64, delta: f64, near: bool| {
+            let end = (start + size).min(1.);
+            if near {
+                let next = (start + delta).clamp(0., (end - MIN_SIDE).max(0.));
+                (next, end - next)
+            } else {
+                let next = (end + delta).clamp((start + MIN_SIDE).min(1.), 1.);
+                (start, next - start)
+            }
+        };
+        let (x, width) = axis(self.start.x, self.start.width, dx, self.left);
+        let (y, height) = axis(self.start.y, self.start.height, dy, self.top);
+        Region { x: round4(x), y: round4(y), width: round4(width), height: round4(height) }
+    }
+}
+
+const INSET: f32 = 5.;
+
+fn drag_corner(ui: &mut Ui<'_>, canvas: cpui::Response, saved: Region, vr: bool, drag: &mut Option<CropDrag>) -> Option<Region> {
+    let rect = canvas.rect();
+    let (w, h) = (rect.w - 2. * INSET, rect.h - 2. * INSET);
+    if w <= 0. || h <= 0. || ui.input().cancel || (drag.is_some() && ui.take_key(cpui::Key::Escape)) {
+        *drag = None;
+        return None;
+    }
+    let Some(pointer) = ui.pointer() else {
+        *drag = None;
+        return None;
+    };
+    if drag.is_none() && (canvas.hovered() || canvas.pressed()) {
+        let x = pointer.0 - rect.x - INSET - saved.x as f32 * w;
+        let y = pointer.1 - rect.y - INSET - saved.y as f32 * h;
+        let right = saved.width as f32 * w - x;
+        let bottom = saved.height as f32 * h - y;
+        // For tiny crops the hit areas overlap. Pick the nearest corner.
+        if x.abs().min(right.abs()) <= 10. && y.abs().min(bottom.abs()) <= 10. {
+            let left = x.abs() <= right.abs();
+            let top = y.abs() <= bottom.abs();
+            ui.set_cursor(if left == top { cpui::CursorIcon::ResizeNwse } else { cpui::CursorIcon::ResizeNesw });
+            if canvas.pressed() && ui.input().pressed {
+                *drag = Some(CropDrag { vr, start: saved, current: saved, pointer, left, top });
+            }
+        }
+    }
+    let held = drag.as_mut()?;
+    if !canvas.pressed() && !canvas.released() {
+        *drag = None;
+        return None;
+    }
+    ui.set_cursor(if held.left == held.top { cpui::CursorIcon::ResizeNwse } else { cpui::CursorIcon::ResizeNesw });
+    let dx = (pointer.0 - held.pointer.0) / w;
+    let dy = (pointer.1 - held.pointer.1) / h;
+    let next = if dx == 0. && dy == 0. { saved } else { held.moved(dx.into(), dy.into()) };
+    if next != held.current {
+        held.current = next;
+        ui.request_repaint();
+    }
+    if canvas.released() {
+        *drag = None;
+        return Some(next);
+    }
+    None
+}
+
+/// No window or headset capture is needed to adjust the crop.
+fn region_preview(ui: &mut Ui<'_>, theme: &SegalTheme, region: Region, width: f32, label: &str) -> cpui::Response {
+    use cpui::{Font, Rect};
+    let p = theme.palette;
+    let words = format!("{}% × {}%", percent_of(region, Edge::Width), percent_of(region, Edge::Height));
+    ui.canvas(width, width * 9. / 16.).track_pointer().aria_role(cpui::accesskit::Role::Image).aria_label(label).aria_value(&words).paint(|draw| {
+        let (w,h) = draw.size();
+        draw.rounded(Rect::new(0.,0.,w,h),5.,p.track);
+        draw.rounded(Rect::new(w*0.26,h*0.17,w*0.48,h*0.15),6.,p.secondary_text.alpha(0.26));
+        draw.rounded(Rect::new(w*0.45,h*0.40,w*0.1,w*0.1),w*0.05,p.secondary_text.alpha(0.26));
+        draw.rounded(Rect::new(w*0.37,h*0.62,w*0.26,h*0.25),10.,p.secondary_text.alpha(0.26));
+        let x = region.x as f32 * (w - 2. * INSET) + INSET;
+        let y = region.y as f32 * (h - 2. * INSET) + INSET;
+        let dx = region.width as f32 * (w - 2. * INSET);
+        let dy = region.height as f32 * (h - 2. * INSET);
+        draw.rect(Rect::new(x,y,dx,dy),p.primary.alpha(0.16));
+        for a in [x,x+dx] {
+            draw.line((a,y),(a,y+dy),1.5,p.primary);
+            for b in [y,y+dy] { draw.rounded(Rect::new(a-4.,b-4.,8.,8.),2.,p.primary); }
+        }
+        for b in [y,y+dy] { draw.line((x,b),(x+dx,b),1.5,p.primary); }
+        let font = Font::ui(theme.typography.description);
+        let left = (w-draw.measure(font,&words))*0.5;
+        draw.text(font,(left,h*0.5-font.size*0.65),&words,p.text);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_corner_keeps_the_opposite_corner_and_stops_at_the_minimum() {
+        let start = Region { x: 0.15, y: 0.12, width: 0.7, height: 0.56 };
+        for left in [true, false] {
+            for top in [true, false] {
+                let drag = CropDrag { start, current: start, vr: false, pointer: (0., 0.), left, top };
+                let dx = if left { 1. } else { -1. };
+                let dy = if top { 1. } else { -1. };
+                let small = drag.moved(dx, dy);
+                assert_eq!(small, Region { x: if left { 0.83 } else { 0.15 }, y: if top { 0.66 } else { 0.12 }, width: 0.02, height: 0.02 });
+                let large = drag.moved(-dx, -dy);
+                assert_eq!(large, Region { x: if left { 0. } else { 0.15 }, y: if top { 0. } else { 0.12 }, width: 0.85, height: if top { 0.68 } else { 0.88 } });
+            }
+        }
+    }
 
     #[test]
     fn an_edge_that_moves_narrows_the_area_first_and_the_area_stays_whole() {

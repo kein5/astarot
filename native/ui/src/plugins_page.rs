@@ -110,6 +110,7 @@ pub struct PluginsPage {
     events: Vec<PluginsEvent>,
     catalog_name_input: String,
     catalog_url_input: String,
+    catalog_form: bool,
     catalog_snapshots: HashMap<String, CatalogSnapshot>,
     catalog_refresh: Option<(String, PluginCancel, std::thread::JoinHandle<RefreshOutput>)>,
     official_result: Option<OfficialRegistryCheckResult>,
@@ -148,6 +149,7 @@ impl Default for PluginsPage {
             events: Vec::new(),
             catalog_name_input: String::new(),
             catalog_url_input: String::new(),
+            catalog_form: false,
             catalog_snapshots: HashMap::new(),
             catalog_refresh: None,
             official_result: None,
@@ -556,11 +558,6 @@ impl PluginsPage {
         let mut cancel_download = false;
 
         page.section(ui, sections::PLUGINS, |ui, page| {
-            ui.text(tr!(t::PLUGIN_MANAGE_DESC))
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.description_text);
-
             if let Some((tone, message)) = &self.notice {
                 status_readout(ui, theme, *tone, message);
             }
@@ -623,91 +620,52 @@ impl PluginsPage {
                     });
             }
 
-            setting_group(ui, theme, &t::PLUGIN_REGISTER_SECTION.to_string(), |ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .flex_wrap()
-                        .gap(theme.spacing.small)
-                        .items_center()
-                        .children(|ui| {
-                            let choose_pkg = ui
-                                .button(t::PLUGIN_CHOOSE_PACKAGE.to_string())
-                                .small()
-                                .primary()
-                                .disabled(locked)
-                                .response();
-                            page.tab_stop(&choose_pkg);
-                            if choose_pkg.clicked() && !locked {
-                                pick = Some((PickerMode::Package, None));
-                            }
-                            let choose = ui
-                                .button(t::PLUGIN_CHOOSE.to_string())
-                                .small()
-                                .outline()
-                                .disabled(locked)
-                                .response();
-                            page.tab_stop(&choose);
-                            if choose.clicked() && !locked {
-                                pick = Some((PickerMode::Folder, None));
-                            }
-                        });
-
-                    let drop_border = if file_hover {
-                        theme.palette.primary
-                    } else {
-                        theme.palette.border
-                    };
-                    let drop_text = if file_hover {
-                        t::PLUGIN_DROP_ACTIVE.to_string()
-                    } else {
-                        t::PLUGIN_DROP_HINT.to_string()
-                    };
-                    ui.column()
-                        .w_fill()
-                        .bg(theme.palette.surface)
-                        .rounded(theme.radii.control)
-                        .border(if file_hover { 2.0 } else { 1.0 }, drop_border)
-                        .p(theme.spacing.small)
-                        .children(|ui| {
-                            ui.text(&drop_text)
-                                .w_fill()
-                                .text_size(theme.typography.description)
-                                .text_color(if file_hover {
-                                    theme.palette.text
-                                } else {
-                                    theme.palette.description_text
-                                });
-                        });
-
-                    let example_registered = entries
-                        .as_ref()
-                        .is_some_and(|list| list.iter().any(|entry| entry.manifest.id == EXAMPLE_ID));
-                    if !example_registered {
-                        ui.row()
-                            .w_fill()
-                            .flex_wrap()
-                            .gap(theme.spacing.small)
-                            .items_center()
-                            .children(|ui| {
-                                ui.text(tr!(t::PLUGIN_EXAMPLE))
-                                    .text_size(theme.typography.body);
-                                let register = ui
-                                    .button(t::PLUGIN_REGISTER.to_string())
-                                    .small()
-                                    .outline()
-                                    .disabled(locked)
-                                    .response();
-                                page.tab_stop(&register);
-                                if register.clicked() && !locked {
-                                    register_example = true;
-                                }
-                            });
+            let border = if file_hover { theme.palette.primary } else { theme.palette.border };
+            ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small)
+                .border(1., border).border_dashed().rounded(theme.radii.group).p(theme.spacing.small)
+                .children(|ui| {
+                    ui.icon(cpui::IconName::Plus).size(theme.typography.title).text_color(theme.palette.primary);
+                    ui.column().w_fill().children(|ui| {
+                        let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_ADD_SOURCE.to_string(), &t::PLUGIN_MANAGE_DESC.to_string());
+                        page.tab_stop(&info);
+                        let hint = if file_hover { t::PLUGIN_DROP_ACTIVE } else { t::PLUGIN_DROP_SHORT };
+                        ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    });
+                    let choose_pkg = ui
+                        .button(t::PLUGIN_PACKAGE.to_string()).aria_label(t::PLUGIN_CHOOSE_PACKAGE.to_string())
+                        .small()
+                        .primary()
+                        .disabled(locked)
+                        .response();
+                    page.tab_stop(&choose_pkg);
+                    if choose_pkg.clicked() && !locked {
+                        pick = Some((PickerMode::Package, None));
+                    }
+                    let choose = ui
+                        .button(t::PLUGIN_FOLDER.to_string()).aria_label(t::PLUGIN_CHOOSE.to_string())
+                        .small()
+                        .outline()
+                        .disabled(locked)
+                        .response();
+                    page.tab_stop(&choose);
+                    if choose.clicked() && !locked {
+                        pick = Some((PickerMode::Folder, None));
                     }
                 });
+
+            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                let registered = t::PLUGIN_REGISTERED_SECTION.to_string();
+                let title = entries.as_ref().map_or_else(|| registered.clone(), |list| format!("{registered} ({})", list.len()));
+                ui.text(title).w_fill().font_weight(cpui::FontWeight::MEDIUM);
+                if !entries.as_ref().is_some_and(|list| list.iter().any(|entry| entry.manifest.id == EXAMPLE_ID)) {
+                    let register = ui.button(t::PLUGIN_ADD_EXAMPLE.to_string()).small().link()
+                        .aria_label(t::PLUGIN_REGISTER.to_string()).disabled(locked).response();
+                    page.tab_stop(&register);
+                    register_example = register.clicked() && !locked;
+                }
             });
 
-            setting_group(ui, theme, &t::PLUGIN_REGISTERED_SECTION.to_string(), |ui| {
+            ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.group).p(theme.spacing.small).children(|ui| {
                 if checking {
                     status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_CHECKING.to_string());
                 }
@@ -963,14 +921,12 @@ impl PluginsPage {
             setting_group(
                 ui,
                 theme,
-                &t::PLUGIN_OFFICIAL_REGISTRY_SECTION.to_string(),
+                &t::PLUGIN_SOURCES.to_string(),
                 |ui| {
                     ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                        ui.text(tr!(t::PLUGIN_OFFICIAL_REGISTRY_DESC))
-                            .w_fill()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.description_text);
-
+                        if checking_official || official_result.is_some() {
+                            ui.text(t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string()).w_fill().text_size(theme.typography.description);
+                        }
                         if official_metadata_expired {
                             status_readout(
                                 ui,
@@ -980,24 +936,28 @@ impl PluginsPage {
                             );
                         }
 
-                        let check_btn = ui
-                            .button(
-                                if checking_official {
-                                    t::PLUGIN_OFFICIAL_CHECKING
-                                } else {
-                                    t::PLUGIN_OFFICIAL_CHECK
-                                }
-                                .to_string(),
-                            )
-                            .small()
-                            .outline()
-                            .disabled(locked || checking_official)
-                            .response();
-                        page.tab_stop(&check_btn);
-                        if check_btn.clicked() && !locked && !checking_official {
-                            check_official = true;
-                        }
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_OFFICIAL_REGISTRY_SECTION.to_string(), &t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string());
+                            page.tab_stop(&info);
+                            let check_btn = ui
+                                .button(
+                                    if checking_official {
+                                        t::PLUGIN_OFFICIAL_CHECKING
+                                    } else {
+                                        t::PLUGIN_OFFICIAL_CHECK
+                                    }
+                                    .to_string(),
+                                )
+                                .small()
+                                .outline()
+                                .disabled(locked || checking_official)
+                                .response();
+                            page.tab_stop(&check_btn);
+                            if check_btn.clicked() && !locked && !checking_official {
+                                check_official = true;
+                            }
 
+                        });
                         if let Some(res) = &official_result {
                             if !res.updates.is_empty() {
                                 status_readout(
@@ -1123,61 +1083,57 @@ impl PluginsPage {
                                 }
                             }
                         }
-                    });
-                },
-            );
-
-            setting_group(
-                ui,
-                theme,
-                &t::PLUGIN_EXTERNAL_CATALOGS_SECTION.to_string(),
-                |ui| {
-                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                        ui.text(tr!(t::PLUGIN_EXTERNAL_CATALOGS_DESC))
-                            .w_fill()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.description_text);
-
-                        ui.row()
-                            .w_fill()
-                            .flex_wrap()
-                            .gap(theme.spacing.small)
-                            .items_center()
-                            .children(|ui| {
-                                let name_resp = ui
-                                    .text_input(&mut catalog_name_input)
-                                    .small()
-                                    .w_fill()
-                                    .placeholder(t::PLUGIN_CATALOG_NAME_PLACEHOLDER.to_string())
-                                    .disabled(locked)
-                                    .response();
-                                page.tab_stop(&name_resp);
-                                let url_resp = ui
-                                    .text_input(&mut catalog_url_input)
-                                    .small()
-                                    .w_fill()
-                                    .placeholder(t::PLUGIN_CATALOG_URL_PLACEHOLDER.to_string())
-                                    .disabled(locked)
-                                    .response();
-                                page.tab_stop(&url_resp);
-                                let add_btn = ui
-                                    .button(t::PLUGIN_CATALOG_ADD.to_string())
-                                    .small()
-                                    .outline()
-                                    .disabled(locked || catalog_url_input.trim().is_empty())
-                                    .response();
-                                page.tab_stop(&add_btn);
-                                if add_btn.clicked() && !locked {
-                                    add_catalog = true;
-                                }
-                            });
-
-                        if external_catalogs.is_empty() {
-                            ui.text(tr!(t::PLUGIN_CATALOG_EMPTY))
+                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                            let title = format!("{} ({})", t::PLUGIN_EXTERNAL_CATALOGS_SECTION, external_catalogs.len());
+                            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &title, &t::PLUGIN_EXTERNAL_CATALOGS_DESC.to_string());
+                            page.tab_stop(&info);
+                            let label = if self.catalog_form { t::PLUGIN_HIDE_FORM } else { t::PLUGIN_SHOW_FORM };
+                            let toggle = ui.button(label.to_string()).small().link().disabled(locked).response();
+                            page.tab_stop(&toggle);
+                            if toggle.clicked() && !locked { self.catalog_form = !self.catalog_form; }
+                        });
+                        if self.catalog_form {
+                            ui.text(tr!(t::PLUGIN_EXTERNAL_CATALOGS_DESC))
                                 .w_fill()
                                 .text_size(theme.typography.description)
                                 .text_color(theme.palette.description_text);
-                        } else {
+
+                            ui.row()
+                                .w_fill()
+                                .flex_wrap()
+                                .gap(theme.spacing.small)
+                                .items_center()
+                                .children(|ui| {
+                                    let name_resp = ui
+                                        .text_input(&mut catalog_name_input)
+                                        .small()
+                                        .w_fill()
+                                        .placeholder(t::PLUGIN_CATALOG_NAME_PLACEHOLDER.to_string())
+                                        .disabled(locked)
+                                        .response();
+                                    page.tab_stop(&name_resp);
+                                    let url_resp = ui
+                                        .text_input(&mut catalog_url_input)
+                                        .small()
+                                        .w_fill()
+                                        .placeholder(t::PLUGIN_CATALOG_URL_PLACEHOLDER.to_string())
+                                        .disabled(locked)
+                                        .response();
+                                    page.tab_stop(&url_resp);
+                                    let add_btn = ui
+                                        .button(t::PLUGIN_CATALOG_ADD.to_string())
+                                        .small()
+                                        .outline()
+                                        .disabled(locked || catalog_url_input.trim().is_empty())
+                                        .response();
+                                    page.tab_stop(&add_btn);
+                                    if add_btn.clicked() && !locked {
+                                        add_catalog = true;
+                                    }
+                                });
+
+                        }
+                        if !external_catalogs.is_empty() {
                             for cat in &external_catalogs {
                                 let is_refreshing =
                                     refreshing_catalog_id.as_deref() == Some(cat.id.as_str());
@@ -1406,6 +1362,7 @@ impl PluginsPage {
                 Ok(_) => {
                     self.catalog_name_input.clear();
                     self.catalog_url_input.clear();
+                    self.catalog_form = false;
                     self.notice = None;
                     self.start_load(core);
                 }
@@ -1837,6 +1794,9 @@ mod tests {
             "consent modal must list node name and functional type: {labels:?}"
         );
 
+        for heading in [t::CONSENT_DATA, t::CONSENT_RIGHTS, t::CONSENT_SCOPE, t::CONSENT_AGAIN, t::PLUGIN_TRUST] {
+            assert!(labels.contains(&heading.to_string()), "{heading:?}");
+        }
         // Check all 4 checkboxes and click Allow.
         for label in [t::PLUGIN_DATA, t::PLUGIN_RIGHTS, t::PLUGIN_BOTH_SIDES, t::PLUGIN_ONCE] {
             let bounds = ctx
@@ -2582,6 +2542,7 @@ mod tests {
         // 1. Opening the page and saving an external catalog URL performs ZERO network requests.
         assert_eq!(fetcher.metadata_hits.load(Ordering::SeqCst), 0);
         assert_eq!(fetcher.archive_hits.load(Ordering::SeqCst), 0);
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &t::PLUGIN_SHOW_FORM.to_string());
         app.page.catalog_name_input = "Community".into();
         app.page.catalog_url_input = cat_url.into();
         let _ = ctx.frame(&mut target, &mut app);

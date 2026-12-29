@@ -132,6 +132,25 @@ impl Desk {
         self.frames(2);
     }
 
+    fn expand_setup_devices(&mut self) {
+        use astarot_i18n::keys::cpui::first_run as steps;
+        let name = steps::STEP_DEVICE.to_string();
+        let expanded = steps::STEP_COLLAPSE.to_string();
+        if self.get(Role::Button, &name).description() != Some(expanded.as_str()) {
+            // At 150% the device header can be below the scroll viewport.
+            for _ in 0..self.ctx.accessibility().nodes.len() {
+                let tree = self.ctx.accessibility();
+                if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.role() == Role::Button && n.label() == Some(name.as_str())) {
+                    self.key(Key::Enter);
+                    self.frames(4);
+                    break;
+                }
+                self.key(Key::Tab);
+            }
+        }
+        assert_eq!(self.get(Role::Button, &name).description(), Some(expanded.as_str()));
+    }
+
     fn click_on(&mut self, role: Role, label: &str) {
         let at = Self::center(&self.get(role, label));
         self.click(at);
@@ -773,11 +792,16 @@ fn each_translation_holds_a_language_preset_that_the_card_the_panel_and_the_file
     let body = desk.on_card("tx.send", 100.0, 100.0);
     desk.click(body);
     assert_eq!(shown(&desk, Role::ComboBox, &in_panel), option(&desk, "2"), "the panel shows the preset of the card");
+    let custom = |desk: &Desk| desk.ctx.accessibility().nodes.iter()
+        .filter(|(_, n)| n.role() == Role::Label && n.value() == Some(&ng::settings::SOURCE_CUSTOM.to_string())).count();
+    assert_eq!(custom(&desk), 1, "only the preset has its own value");
+    save_offscreen_png(&desk.target, "translation-custom-preset.png");
     let three = option(&desk, "3");
     choose(&mut desk, &in_panel, &three);
     assert_eq!(shown(&desk, Role::ComboBox, &on_card), three, "the card shows the preset of the panel");
     desk.click_on(Role::Button, &ng::settings::USE_WORKFLOW.to_string());
     assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (None, option(&desk, "1")));
+    assert_eq!(custom(&desk), 0, "the preset follows the workflow again");
     desk.key(Key::Undo);
     desk.key(Key::Undo);
     assert_eq!((own(&desk)[0], shown(&desk, Role::ComboBox, &on_card)), (Some("2"), option(&desk, "2")), "each change is one edit of the workflow");
@@ -1250,6 +1274,7 @@ fn the_setup_leads_from_a_missing_device_to_the_node_that_chose_it() {
                 desk.click_on(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
             }
             desk.frames(4);
+            desk.expand_setup_devices();
             save_offscreen_png(&desk.target, &format!("setup-{gone}-{from}.png"));
             assert!(desk.labels().iter().any(|label| label.ends_with(&words)), "{:#?}", desk.labels());
             assert!(desk.labels().contains(&found.to_owned()), "{:#?}", desk.labels());
@@ -1276,6 +1301,7 @@ fn a_long_node_name_stays_inside_the_setup_and_is_read_whole() {
     apply_with_devices(&mut desk, vec![("in.mic", name, Saved { name: "Mic C".into(), id: "mic:Windows WASAPI:gone".into(), ..Saved::default() })]);
     desk.app.first_run_mut().open_checklist();
     desk.frames(6);
+    desk.expand_setup_devices();
     save_offscreen_png(&desk.target, "setup-long-name.png");
     let button = desk.get(Role::Button, &astarot_i18n::tr!(ng::settings::OPEN_NODE, name = name).to_string()).bounds().unwrap();
     let setup = desk.get(Role::Dialog, &astarot_i18n::keys::first_run_setup::TITLE.to_string()).bounds().unwrap();

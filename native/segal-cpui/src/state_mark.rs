@@ -5,10 +5,8 @@
 //! the accessible name and the hint, or beside the mark.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
-use cpui::{Color, LineCap, MotionEffect, Painter, Path, Rect, StrokeStyle, Ui};
+use cpui::{Color, LineCap, Painter, Path, Rect, StrokeStyle, Ui};
 
 use crate::SegalTheme;
 use crate::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
@@ -44,22 +42,17 @@ impl ItemMark {
     }
 }
 
-/// How long the arc of [`ItemMark::Starting`] takes for one turn.
-const TURN: Duration = Duration::from_millis(1200);
-/// How often it is drawn again. It turns only while something starts.
-const STEP: Duration = Duration::from_millis(40);
+/// How long the arc of [`ItemMark::Starting`] takes for one turn, in seconds.
+const TURN_SECONDS: f32 = 1.2;
 
-/// How far the arc of `mark` has turned, from 0 to 1, for [`paint_item_mark`]. It asks for the
-/// next frame while `mark` turns: nothing else does, and none of them with less motion.
+/// How far the arc of `mark` has turned, from 0 to 1, for [`paint_item_mark`]. It requests
+/// display-synced frames only while `mark` turns in a focused window with motion enabled.
 pub fn mark_turn(ui: &mut Ui<'_>, theme: &SegalTheme, mark: ItemMark) -> f32 {
-    static SINCE: OnceLock<Instant> = OnceLock::new();
-    if mark != ItemMark::Starting || theme.motion.reduced || !ui.theme().motion_enabled(MotionEffect::Feedback) {
+    if mark != ItemMark::Starting || !theme.motion.continuous_enabled(ui) {
         return 0.;
     }
-    let now = ui.input().time.unwrap_or_else(Instant::now);
-    ui.request_repaint_after(STEP);
-    let since = now.saturating_duration_since(*SINCE.get_or_init(|| now));
-    (since.as_secs_f32() / TURN.as_secs_f32()).fract()
+    ui.request_repaint();
+    (ui.elapsed().as_secs_f32() / TURN_SECONDS).fract()
 }
 
 /// Below this size a ring leaves no room for what stands inside it.
@@ -111,5 +104,63 @@ pub fn paint_mark_in(p: &mut Painter<'_>, mark: ItemMark, color: Color, at: (f32
             p.line((x - reach, y - reach), (x + reach, y + reach), bar, color);
             p.line((x - reach, y + reach), (x + reach, y - reach), bar, color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpui::{App, Context, MotionEffect, Offscreen};
+    use std::time::{Duration, Instant};
+
+    struct Spinner {
+        theme: SegalTheme,
+        mark: ItemMark,
+        turn: f32,
+    }
+
+    impl App for Spinner {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.turn = mark_turn(ui, &self.theme, self.mark);
+        }
+    }
+
+    #[test]
+    fn mark_turn_syncs_to_display_refresh_only_while_starting_and_focused() {
+        let theme = SegalTheme::lilac();
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut target = Offscreen::new(32., 32., 1.).unwrap();
+        let mut app = Spinner { theme, mark: ItemMark::Starting, turn: 0. };
+        let start = Instant::now();
+
+        ctx.set_window_focused(true);
+        ctx.input.time = Some(start);
+        let out0 = ctx.frame(&mut target, &mut app);
+        assert!(out0.repaint && out0.wake.is_none());
+        let t0 = app.turn;
+
+        ctx.input.time = Some(start + Duration::from_millis(300));
+        let out1 = ctx.frame(&mut target, &mut app);
+        assert!(out1.repaint && out1.wake.is_none());
+        assert!((app.turn - t0 - 0.25).abs() < 0.01, "expected quarter turn, got {t0} -> {}", app.turn);
+
+        // Unfocused window pauses spinning and stops requesting repaints.
+        ctx.set_window_focused(false);
+        ctx.input.time = Some(start + Duration::from_millis(600));
+        let out_bg = ctx.frame(&mut target, &mut app);
+        assert!(!out_bg.repaint && out_bg.wake.is_none() && app.turn == 0.);
+
+        // Non-starting marks never animate.
+        ctx.set_window_focused(true);
+        app.mark = ItemMark::Running;
+        let out_idle = ctx.frame(&mut target, &mut app);
+        assert!(!out_idle.repaint && out_idle.wake.is_none() && app.turn == 0.);
+
+        // Feedback motion off pauses spinning even while focused and starting.
+        let mut ctx_no_fb = Context::new(theme.to_cpui_theme().with_motion_effect(MotionEffect::Feedback, false));
+        ctx_no_fb.set_window_focused(true);
+        app.mark = ItemMark::Starting;
+        let out_no_fb = ctx_no_fb.frame(&mut target, &mut app);
+        assert!(!out_no_fb.repaint && out_no_fb.wake.is_none() && app.turn == 0.);
     }
 }

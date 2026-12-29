@@ -116,6 +116,7 @@ pub(super) struct ListWidth {
     /// The width the user chose, at 100%.
     saved: Option<f32>,
     grip: Option<Grip>,
+    hovered: bool,
 }
 
 impl ListWidth {
@@ -164,15 +165,26 @@ impl ListWidth {
         let fit = self.fit(theme, &base, window);
         let (name, hint) = (words::RESIZE.to_string(), words::RESIZE_HINT.to_string());
         let says = format!("{hint}\n{}", words::RESIZE_KEYS);
-        let lit = ui.animate("sidebar-edge", f32::from(self.grip.is_some()));
+        let lit = ui.animate("sidebar-edge", f32::from(self.grip.is_some() || self.hovered));
         let edge = ui.canvas(room, height).keys(&[Key::Left, Key::Right, Key::Home, Key::End, Key::Down])
             .aria_role(cpui::accesskit::Role::Splitter).aria_label(&name).aria_description(&says)
             .aria_range(f64::from(fit.shown), f64::from(fit.least), f64::from(fit.most))
             .paint(|p| {
-                let lit = if p.response().hovered() { 1. } else { lit };
+                let shown = if p.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+                    lit
+                } else {
+                    f32::from(self.grip.is_some() || p.response().hovered())
+                };
                 let color = base.accent;
-                p.rounded(Rect::new((room / 2. - 1.).round(), 0., 2., height), 1., color.alpha(color.a * lit));
+                p.rounded(Rect::new((room / 2. - 1.).round(), 0., 2., height), 1., color.alpha(color.a * shown));
             });
+        let hovered_now = !blocked && edge.hovered();
+        if hovered_now != self.hovered {
+            self.hovered = hovered_now;
+            if ui.theme().motion_enabled(cpui::MotionEffect::Feedback) {
+                ui.request_repaint();
+            }
+        }
         if blocked {
             self.grip = None;
             return edge.focused();
@@ -503,6 +515,59 @@ mod tests {
                 let name = shown.0.view.sidebar.width.needs.name * scale as f32 / 100.;
                 assert!(name <= room + 0.5, "{language} {window} {scale}%: {name} in {room}");
             }
+        }
+    }
+
+    #[test]
+    fn sidebar_edge_hover_eases_with_feedback_motion_and_snaps_when_reduced() {
+        use cpui::{App, Context, Offscreen};
+        use std::time::{Duration, Instant};
+
+        struct EdgeApp {
+            theme: SegalTheme,
+            width: ListWidth,
+            actions: Vec<NodeGraphAction>,
+        }
+        impl App for EdgeApp {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let _ = self.width.edge(ui, &self.theme, 1000., (10., 200.), false, &mut self.actions);
+            }
+        }
+
+        let start = Instant::now();
+        for reduced in [false, true] {
+            let theme = SegalTheme::lilac().with_reduced_motion(reduced);
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::new(20., 200., 1.).unwrap();
+            let mut app = EdgeApp { theme, width: ListWidth::default(), actions: Vec::new() };
+            let mut ms = 0_u64;
+            let mut step = |ctx: &mut Context, app: &mut EdgeApp, delta_ms: u64| {
+                ms += delta_ms;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                ctx.frame(&mut target, app)
+            };
+            step(&mut ctx, &mut app, 0);
+            step(&mut ctx, &mut app, 16);
+
+            ctx.input.pointer = Some((5., 100.));
+            let first = step(&mut ctx, &mut app, 16);
+            assert!(app.width.hovered, "reduced={reduced}");
+            assert_eq!(first.repaint, !reduced, "reduced={reduced}");
+            if !reduced {
+                let mid = step(&mut ctx, &mut app, 32);
+                assert!(mid.repaint, "still easing mid-hover");
+                for _ in 0..4 {
+                    step(&mut ctx, &mut app, 48);
+                }
+                let settled = step(&mut ctx, &mut app, 48);
+                assert!(!settled.repaint, "settles after hover ease-in");
+            }
+
+            ctx.input.pointer = None;
+            let leave = step(&mut ctx, &mut app, 16);
+            assert!(!app.width.hovered, "reduced={reduced}");
+            assert_eq!(leave.repaint, !reduced, "reduced={reduced}");
         }
     }
 }

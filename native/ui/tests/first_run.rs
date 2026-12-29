@@ -11,6 +11,7 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as CorePlatform, keys};
 use astarot_i18n::keys::first_run_setup as text;
 use astarot_i18n::tr;
+use astarot_i18n::keys::cpui::first_run as steps;
 use astarot_ui::first_run::{DisplayDefault, FirstRun, Found, Outcome, Step, display_defaults, larger_desktop_look};
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::setup_progress::{ReadinessSource, SetupMonitor, Speaker, StepStatus};
@@ -134,6 +135,15 @@ impl Stage {
             self.key(Key::Tab);
         }
         panic!("no focusable button named {name}");
+    }
+
+    fn expand(&mut self, title: astarot_i18n::Key) {
+        let title = title.to_string();
+        let expanded = steps::STEP_COLLAPSE.to_string();
+        if self.find(Role::Button, &title).expect("step").description() != Some(&expanded) {
+            self.click(Role::Button, &title);
+        }
+        assert_eq!(self.find(Role::Button, &title).unwrap().description(), Some(expanded.as_str()));
     }
 
     fn click(&mut self, role: Role, label: &str) {
@@ -286,11 +296,13 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::STEP_DEVICE.to_string()));
+    stage.expand(steps::STEP_DEVICE);
     assert!(stage.says("Microphone: USB Mic"));
     assert!(stage.says(&format!("Virtual microphone: {}", text::found::VIRTUAL_MIC_MISSING)));
     // The voice changer needs neither speech recognition nor translation.
     assert!(!stage.says(&text::recognition::HEADING.to_string()));
     assert!(!stage.says(&text::translation::HEADING.to_string()));
+    stage.expand(steps::STEP_MODELS);
     let rvc = "Set up on the Voice changer (RVC) page";
     assert!(stage.find(Role::Button, rvc).is_some(), "{:?}", stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>());
     stage.click(Role::Button, rvc);
@@ -304,16 +316,20 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::STEP_MODELS.to_string()));
 
     // Device, VRChat, Captions, and Control panel are all directly reachable from Step 2.
+    stage.expand(steps::STEP_DEVICE);
     stage.click(Role::Button, "Open the Device page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Device));
     stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".to_owned()]).expect("uses");
     stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    stage.expand(steps::STEP_VRCHAT);
     stage.click(Role::Button, "Open the VRChat page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Vrchat));
     stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    stage.expand(steps::STEP_CAPTIONS);
     stage.click(Role::Button, "Open the Captions and VR page");
     assert_eq!(stage.app.outcomes.last().and_then(|o| o.open_page), Some(PageId::Vr));
     stage.click(Role::Button, &astarot_i18n::keys::cpui::safeguard::RETURN_SETUP.to_string());
+    stage.expand(steps::STEP_CAPTIONS);
     stage.click(Role::Button, &astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string());
     assert!(stage.app.outcomes.last().is_some_and(|o| o.open_control_panel));
 
@@ -321,6 +337,8 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     let mut stage = Stage::new(Found { virtual_mic: Some(false), ..Found::default() });
     stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
     stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert!(stage.says(&steps::MIC_ABSENT.to_string()));
+    stage.expand(steps::STEP_DEVICE);
     assert!(stage.says(&text::found::MIC_MISSING.to_string()));
     stage.click(Role::Button, &text::found::VIRTUAL_MIC_OPEN.to_string());
     assert!(stage.app.outcomes.last().is_some_and(|outcome| outcome.open_virtual_mic_guide));
@@ -331,14 +349,15 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.click(Role::CheckBox, &text::uses::EVERYTHING.to_string());
     stage.click(Role::Button, &text::uses::NEXT.to_string());
     assert!(stage.says(&astarot_i18n::keys::cpui::first_run::REASON_ASR_MODELS.to_string()));
-    for page in [
-        "Open the Speech recognition (ASR) page",
-        "Open the Translation page",
-        "Open the Text to speech (TTS) page",
-        "Open the Device page",
-        "Open the VRChat page",
-        "Open the Captions and VR page",
+    for page in ["Open the Speech recognition (ASR) page", "Open the Translation page", "Open the Text to speech (TTS) page"] {
+        assert!(stage.says(page), "{page}");
+    }
+    for (step, page) in [
+        (steps::STEP_DEVICE, "Open the Device page"),
+        (steps::STEP_VRCHAT, "Open the VRChat page"),
+        (steps::STEP_CAPTIONS, "Open the Captions and VR page"),
     ] {
+        stage.expand(step);
         assert!(stage.says(page), "{page}");
     }
     // Back returns to Step 1 without losing progress.
@@ -375,7 +394,11 @@ fn the_second_step_asks_only_for_what_the_uses_have() {
         let progress = (0..=4).flat_map(|total| (0..=total).map(move |done| format!("{done}/{total}")))
             .find(|counted| stage.says(&format!("Setup progress: {counted}")));
         let open_panel = astarot_i18n::keys::cpui::first_run::OPEN_CONTROL_PANEL.to_string();
-        let ways = ["Open the VRChat page", "Open the Captions and VR page", &open_panel].map(|way| stage.find(Role::Button, way).is_some());
+        if stage.find(Role::Button, &steps::STEP_VRCHAT.to_string()).is_some() { stage.expand(steps::STEP_VRCHAT); }
+        let vr = stage.find(Role::Button, "Open the VRChat page").is_some();
+        let captions = stage.find(Role::Button, &steps::STEP_CAPTIONS.to_string()).is_some();
+        stage.expand(if captions { steps::STEP_CAPTIONS } else { steps::STEP_START });
+        let ways = [vr, stage.find(Role::Button, "Open the Captions and VR page").is_some(), stage.find(Role::Button, &open_panel).is_some()];
         (progress.expect("how far the setup is"), ways)
     };
     // No captions are on. The models and the devices are ready.
@@ -454,8 +477,11 @@ fn each_question_and_each_step_has_a_box_of_its_own_and_a_number() {
             stage.click(Role::Button, &text::uses::NEXT.to_string());
             let steps = boxes(&stage);
             assert_eq!(steps.iter().map(|(head, _)| head.clone()).collect::<Vec<_>>(), numbered(&names), "{uses}");
-            assert_eq!(steps[1].1, [page(PageId::Device)], "{uses}: the way to the devices is in their box");
-            assert_eq!(steps.last().expect("steps").1, last, "{uses}: the ways of the last step are in its box");
+            stage.expand(own::STEP_DEVICE);
+            assert_eq!(boxes(&stage)[1].1, [own::STEP_DEVICE.to_string(), page(PageId::Device)]);
+            let last_title = if uses == "voice_changer" { own::STEP_START } else { own::STEP_CAPTIONS };
+            stage.expand(last_title);
+            assert_eq!(boxes(&stage).last().expect("steps").1[1..], last, "{uses}");
         }
     }
 }
@@ -503,15 +529,17 @@ fn step2_stays_inside_its_dialog_at_every_ui_size() {
         stage.frames(4);
         assert_eq!(stage.app.first_run.step(), Step::Prepare);
 
-        let boxes = boxes(&stage);
-        assert_eq!(boxes.len(), 4, "{language} at {scaling}%");
+        let groups = boxes(&stage);
+        assert_eq!(groups.len(), 4, "{language} at {scaling}%");
         let rvc = tr!(
             astarot_i18n::keys::config_page::page_link::DO,
             action = text::rvc::ACTION.to_string(),
             page = PageId::Rvc.label().to_string()
         )
         .to_string();
-        assert!(boxes[0].1.contains(&rvc), "{language} at {scaling}%: {:?}", boxes[0].1);
+        assert!(groups[0].1.contains(&rvc), "{language} at {scaling}%: {:?}", groups[0].1);
+        stage.expand(steps::STEP_DEVICE);
+        let boxes = boxes(&stage);
         assert!(boxes[1].1.contains(&text::found::VIRTUAL_MIC_OPEN.to_string()), "{language} at {scaling}%: {:?}", boxes[1].1);
 
         let nodes = stage.nodes();
@@ -581,7 +609,7 @@ fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
             }
             // Clicking the wrapped label text of a checkbox toggles it too.
             let voice = astarot_ui::settings_frame::Purpose::from_id("voice_changer").expect("purpose");
-            let words = format!("{} — {}", voice.label(), voice.description());
+            let words = voice.label().to_string();
             let label_bounds = nodes
                 .iter()
                 .find(|(_, n)| n.role() == Role::Label && n.value() == Some(words.as_str()))
@@ -726,8 +754,10 @@ fn the_mic_guide_distinguishes_saved_models_input_and_chat_delivery() {
     stage.app.first_run.open_checklist();
     stage.frames(4);
     assert!(stage.says(&guide::ACQUIRE.to_string()));
+    stage.expand(steps::STEP_DEVICE);
     assert!(stage.says("Mic level: 42%"));
     assert!(stage.says(&guide::ROUTE_OFF.to_string()));
+    stage.expand(steps::STEP_CAPTIONS);
     assert!(stage.says(&guide::VERIFY.to_string()));
     stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
         let mut next = saved.clone();
@@ -743,7 +773,50 @@ fn the_mic_guide_distinguishes_saved_models_input_and_chat_delivery() {
     assert_eq!(saved["profiles"]["asr"]["vad_model"], "vad.gguf");
     stage.app.found.mic_chatbox = Some(true);
     stage.frames(4);
+    stage.expand(steps::STEP_DEVICE);
     assert!(stage.says(&guide::ROUTE_ON.to_string()));
+    stage.expand(steps::STEP_MODELS);
     assert!(stage.says(&guide::REUSE.to_string()));
     assert!(!stage.says(&guide::ACQUIRE.to_string()));
+}
+
+#[test]
+fn a_heading_and_its_chevron_toggle_only_the_details() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    stage.app.first_run.open_checklist();
+    stage.frames(4);
+    let title = steps::STEP_DEVICE.to_string();
+    let page = "Open the Device page";
+    assert!(stage.find(Role::Button, page).is_none());
+    stage.click(Role::Heading, &format!("2. {title}"));
+    assert!(stage.find(Role::Button, page).is_some());
+    assert!(stage.find(Role::Button, "Open the Speech recognition (ASR) page").is_none());
+    stage.click(Role::Button, &title);
+    assert!(stage.find(Role::Button, page).is_none());
+    stage.activate(&title);
+    assert!(stage.find(Role::Button, page).is_some());
+    assert!(stage.app.outcomes.is_empty());
+}
+
+#[test]
+fn the_model_count_survives_folding_and_ready_features_still_open_their_settings() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".to_owned()]).unwrap();
+    stage.app.monitor.set_for_test(ReadinessSource::Loaded(serde_json::json!({
+        "translation": {"ready": true},
+        "transcription_send": {"ready": false, "reason": "asr_models", "action": "transcription"},
+        "transcription_receive": {"ready": true}
+    })), Some("not_found"));
+    stage.app.first_run.open_checklist();
+    stage.frames(4);
+    let pill = format!("{} · 1/2", steps::STEP_CURRENT);
+    assert!(stage.says(&pill));
+    stage.click(Role::Button, &steps::STEP_MODELS.to_string());
+    assert!(stage.says(&pill));
+    assert!(stage.find(Role::Button, "Open the Translation page").is_none());
+    stage.expand(steps::STEP_MODELS);
+    stage.activate("Open the Translation page");
+    assert_eq!(stage.app.outcomes.last().unwrap().open_page, Some(PageId::Translation));
 }
