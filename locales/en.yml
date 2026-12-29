@@ -4402,6 +4402,7 @@ cpui:
     # The Quick Chat window (native/ui/src/quick_chat.rs).
     quick_chat:
         not_ready: "You can send once ASTAROT has started"
+        send_failed_short: "Could not send. See details."
         new_line: "New line"
         close: "Close"
         sent: "Sent"

@@ -4388,6 +4388,7 @@ cpui:
     # 入力の小窓（native/ui/src/quick_chat.rs）。
     quick_chat:
         not_ready: "起動が終わると送信できます"
+        send_failed_short: "送信できませんでした（詳細を表示）"
         new_line: "改行"
         close: "閉じる"
         sent: "送信しました"

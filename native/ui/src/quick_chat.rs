@@ -300,7 +300,8 @@ impl QuickChat {
             style.accent = style.accent.alpha(0.0);
         }
         let lines = Lines::of(ui, style.font_size);
-        let (above, below) = (theme.spacing.medium, theme.spacing.small);
+        let failed = matches!(cx.state, QuickChatState::Refused(_) | QuickChatState::NotDelivered(_));
+        let (above, below) = if failed { (10. * cx.scale(), 4. * cx.scale()) } else { (theme.spacing.medium, theme.spacing.small) };
         let around = above + below + (LINE_HEIGHT * cx.scale()).round() + self.tray.max((TRAY_HEIGHT * cx.scale()).round());
         // The text past what the chatbox shows. Told by its color and by the words in the tray.
         let past = past_the_chatbox(draft);
@@ -312,7 +313,7 @@ impl QuickChat {
         self.close_top = above + ((lines.line - tool) / 2.0).round();
         // The close button has the end of the first line, and nothing stands below it.
         let (field, view) = ui.row().w_fill().h_fill().pr(tool + end).children(|ui| {
-            ui.scroll().w_fill().h_fill().min_h(lines.height(1) + above).children_with_response(|ui| {
+            ui.scroll().w_fill().h_fill().min_h(lines.height(if failed { 3 } else { 1 }) + above).children_with_response(|ui| {
                 ui.column().w_fill().pl(theme.spacing.medium).pr(theme.spacing.small).pt(above).pb(below).children(|ui| {
                     ui.with_theme(style, |ui| {
                         let input = ui.text_input(draft).multiline(resting).max_rows(u32::MAX).unframed().w_fill();
@@ -392,7 +393,7 @@ impl QuickChat {
                         if length >= COUNT_FROM {
                             let color =
                                 if length > CHATBOX_MAX_LENGTH { theme.palette.state_warning } else { theme.palette.secondary_text };
-                            ui.text(tr!(own_text::COUNT, length = length, max = CHATBOX_MAX_LENGTH))
+                            ui.text(tr!(own_text::COUNT, length = length, max = CHATBOX_MAX_LENGTH)).mono()
                                 .text_size(theme.typography.readout)
                                 .tabular_nums(true)
                                 .text_color(color)
@@ -403,7 +404,7 @@ impl QuickChat {
                         ui.key("edit", |ui| {
                             if cx.state == QuickChatState::Unconfirmed {
                                 let name = astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string();
-                                let (button, anchor) = tool(ui, theme, scale, theme.palette.state_active, |ui, side| {
+                                let (button, anchor) = tool(ui, theme, scale, TOOL_SIDE, theme.palette.state_active, |ui, side| {
                                     ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
                                 });
                                 ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End);
@@ -436,7 +437,7 @@ impl QuickChat {
             QuickChatState::Unconfirmed => Some(Said::new(Tone::Warning, text::QUICK_CHAT_UNCONFIRMED.to_string())),
             QuickChatState::Refused(words) => Some(Said::new(Tone::Failed, words)),
             QuickChatState::NotDelivered(output) => {
-                Some(Said::new(if output.failed { Tone::Warning } else { Tone::Note }, output.words.as_str()))
+                Some(Said::new(if output.failed { Tone::Failed } else { Tone::Note }, output.words.as_str()))
             }
             // The spinner in the send button's place says it.
             QuickChatState::Sending => None,
@@ -472,14 +473,15 @@ impl QuickChat {
             ui.request_repaint_after(SENDING_SAID_AFTER.saturating_sub(now.saturating_duration_since(since)));
         }
         let gone = ui.animate_with("quick-chat-sent", if sent { 1.0 } else { 0.0 }, theme.motion.normal_motion());
-        let plane = if can_press || sent { theme.palette.state_active } else { theme.palette.field_border };
-        let (button, anchor) = tool(ui, theme, scale, theme.palette.state_active, |ui, side| {
+        let plane = if can_press { theme.palette.on_primary } else if sent { theme.palette.state_active } else { theme.palette.field_border };
+        let (button, anchor) = tool(ui, theme, scale, 32., theme.palette.state_active, |ui, side| {
             ui.stack().children(|ui| {
                 let button = ui
                     .button("")
                     .w(side)
                     .small()
-                    .ghost()
+                    .when(can_press, |button| button.primary())
+                    .when(!can_press, |button| button.ghost())
                     .loading(waited)
                     .aria_label(text::SEND.to_string())
                     .aria_description(description)
@@ -520,7 +522,7 @@ impl QuickChat {
         let name = own_text::CLOSE.to_string();
         let place = ui.row().absolute().top(self.close_top).right(theme.spacing.small);
         let (button, anchor) = place.children(|ui| {
-            tool(ui, theme, cx.scale(), theme.palette.description_text, |ui, side| {
+            tool(ui, theme, cx.scale(), TOOL_SIDE, theme.palette.description_text, |ui, side| {
                 ui.button("").w(side).small().ghost().icon(IconName::Close).aria_label(&name).response()
             })
         });
@@ -584,10 +586,11 @@ fn tool(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     scale: f32,
+    side: f32,
     glyph: Color,
     button: impl FnOnce(&mut Ui<'_>, f32) -> Response,
 ) -> (Response, Response) {
-    let side = (TOOL_SIDE * scale).round();
+    let side = (side * scale).round();
     let mut style = ui.theme();
     style.spacing = 0.0;
     style.control_height_sm = side;
@@ -634,6 +637,17 @@ fn status(ui: &mut Ui<'_>, theme: &SegalTheme, said: &Said, scale: f32) {
         Tone::Warning => (IconName::Warning, p.state_warning),
         Tone::Failed => (IconName::Alert, p.state_failed),
     };
+    if matches!(said.tone, Tone::Failed) {
+        let full = &said.words;
+        ui.row().w_fill().rounded(theme.radii.group).px(theme.spacing.small).py(theme.spacing.xsmall)
+            .bg(segal_cpui::tint_over(p.failed_tint, p.canvas)).gap(theme.spacing.xsmall).items_center().children(|ui| {
+                ui.icon(icon).size((STATUS_ICON * scale).round()).text_color(color);
+                let hint = ui.text(tr!(own_text::SEND_FAILED_SHORT)).truncate().text_size(theme.typography.readout)
+                    .text_color(color).aria_role(Role::Status).aria_label(full).response();
+                ui.tooltip(&hint, full);
+            });
+        return;
+    }
     ui.row().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.small).items_center().children(|ui| {
         ui.icon(icon).size((STATUS_ICON * scale).round()).text_color(color);
         ui.text(&said.words)
