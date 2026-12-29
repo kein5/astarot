@@ -233,6 +233,21 @@ fn enter_sends_and_shift_enter_starts_a_new_line() {
 }
 
 #[test]
+fn the_message_window_buttons_have_distinct_names_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = Stage::new(Shown::Idle, true);
+        let mut labels = std::collections::HashSet::new();
+        for (_, node) in stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button) {
+            let label = node.label().unwrap_or_default();
+            assert!(!label.trim().is_empty());
+            assert!(labels.insert(label.to_owned()), "{language} {label}");
+        }
+        assert!(!labels.is_empty());
+    }
+}
+
+#[test]
 fn where_enter_does_not_send_it_starts_a_new_line_and_the_button_sends() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::new(Shown::Idle, false);
@@ -340,7 +355,7 @@ fn a_refused_message_stays_with_the_reason_and_can_be_sent_again() {
     let mut stage = Stage::new(Shown::Refused, true);
     stage.app.draft = "try again".into();
     stage.frames(2);
-    assert!(stage.says(REFUSAL));
+    assert_eq!(stage.names().iter().filter(|(role, label)| *role == Role::Status && label.contains(REFUSAL)).count(), 1);
     stage.key(Key::Enter);
     assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
 }
@@ -448,7 +463,7 @@ fn a_taken_message_is_told_until_the_next_one_is_typed() {
     let now = stage.now();
     stage.app.screen.sent(now);
     stage.frames(2);
-    assert!(stage.says(&sent), "{:?}", stage.names());
+    assert_eq!(stage.names().iter().filter(|(role, label)| *role == Role::Status && label == &sent).count(), 1);
     stage.wait(1500);
     assert!(!stage.says(&sent), "it goes by itself");
 

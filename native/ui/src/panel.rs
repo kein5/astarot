@@ -159,7 +159,7 @@ pub struct PanelRefusal {
 pub struct PhraseButton {
     pub waiting_for_logs: bool,
     pub slot: &'static str,
-    /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
+    /// Its full words on one line ([`crate::saved_phrases_page::label_of`]).
     pub label: String,
     /// Whether its audio plays in place of reading it aloud.
     pub audio: bool,
