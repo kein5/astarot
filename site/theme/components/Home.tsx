@@ -12,7 +12,6 @@ import {
   type Lang,
   type PluginIllusId,
 } from './HomeDiagrams'
-import { HomeMascot } from './HomeMascot'
 import styles from './Home.module.css'
 
 interface HeroBadge {
@@ -114,10 +113,6 @@ interface HomeFrontmatter {
     linkText: string
     link: string
     steps: OnboardingStep[]
-    closingTitle: string
-    closingText: string
-    closingSecondaryText: string
-    closingSecondaryLink: string
   }
 }
 
@@ -441,8 +436,8 @@ export function HomeSections() {
         </div>
       </section>
 
-      {/* Section 5: 3-Step Onboarding & Safety + Mascot Closing Band */}
-      <section className={`${styles.band} ${styles.bandGround}`}>
+      {/* Section 5: 3-Step Onboarding & Safety */}
+      <section className={`${styles.band} ${styles.bandGround} ${styles.bandLast}`}>
         <div className={styles.container}>
           <div className={styles.sectionHeader}>
             <div>
@@ -467,27 +462,6 @@ export function HomeSections() {
                 </div>
               </article>
             ))}
-          </div>
-
-          <div className={styles.closingBand}>
-            <div className={styles.closingMain}>
-              <div className={styles.closingCopy}>
-                <h2>{onboarding.closingTitle}</h2>
-                <p>{onboarding.closingText}</p>
-              </div>
-              <div className={styles.closingActions}>
-                <DownloadButton install={`/${lang}/guide/install`} />
-                <div className={styles.action}>
-                  <a className={styles.ghostButton} href={withBase(onboarding.closingSecondaryLink)}>
-                    <span>{onboarding.closingSecondaryText}</span>
-                    <span className={styles.arrow} aria-hidden="true">→</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-            <div className={styles.closingMascot}>
-              <HomeMascot />
-            </div>
           </div>
         </div>
       </section>

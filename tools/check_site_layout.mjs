@@ -7,10 +7,10 @@
 // (no extra npm packages). Covers both matched-OS and unsupported-OS / offline DownloadButton
 // fallback notes, which expand wrapping flex rows and previously collapsed a 1fr grid track.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(process.argv[2] ?? join(root, "site/dist"));
@@ -45,17 +45,19 @@ const FAKE_RELEASE = JSON.stringify({
     assets: [
         {
             name: "ASTAROT_0.11.0_x64-setup.exe",
-            browser_download_url: "https://example.invalid/win-setup.exe",
+            browser_download_url:
+                "https://github.com/kein5/astarot/releases/download/v0.11.0/ASTAROT_0.11.0_x64-setup.exe",
             size: 120_000_000,
         },
         {
             name: "ASTAROT_0.11.0_amd64.AppImage",
-            browser_download_url: "https://example.invalid/linux.AppImage",
+            browser_download_url:
+                "https://github.com/kein5/astarot/releases/download/v0.11.0/ASTAROT_0.11.0_amd64.AppImage",
             size: 130_000_000,
         },
         {
             name: "ASTAROT_0.11.0_amd64.deb",
-            browser_download_url: "https://example.invalid/linux.deb",
+            browser_download_url: "https://github.com/kein5/astarot/releases/download/v0.11.0/ASTAROT_0.11.0_amd64.deb",
             size: 125_000_000,
         },
     ],
@@ -104,7 +106,25 @@ function findBrowser() {
     return null;
 }
 
+function indexDistFiles(rootDir) {
+    const map = new Map();
+    for (const entry of readdirSync(rootDir, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const parent = entry.parentPath ?? entry.path;
+        const abs = join(parent, entry.name);
+        const rel = `/${relative(rootDir, abs).split(sep).join("/")}`;
+        map.set(rel, abs);
+        if (rel.endsWith("/index.html")) {
+            const dirRel = rel.slice(0, -"index.html".length);
+            map.set(dirRel, abs);
+            if (dirRel.length > 1) map.set(dirRel.slice(0, -1), abs);
+        }
+    }
+    return map;
+}
+
 function startStaticServer() {
+    const fileMap = indexDistFiles(dist);
     const server = createServer((req, res) => {
         const rawPath = (req.url ?? "/").split("?")[0];
         let rel;
@@ -118,11 +138,8 @@ function startStaticServer() {
         if (rel === BASE || rel.startsWith(`${BASE}/`)) {
             rel = rel.slice(BASE.length) || "/";
         }
-        let filePath = join(dist, rel);
-        if (existsSync(filePath) && statSync(filePath).isDirectory()) {
-            filePath = join(filePath, "index.html");
-        }
-        if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+        const filePath = fileMap.get(rel);
+        if (!filePath) {
             res.writeHead(404);
             res.end("Not found");
             return;
@@ -156,32 +173,44 @@ async function launchBrowser(browserPath) {
         { stdio: ["ignore", "pipe", "pipe"] },
     );
 
-    const wsUrl = await new Promise((resolveUrl, reject) => {
-        let stderr = "";
-        const timeout = setTimeout(() => {
-            reject(new Error(`Browser did not expose DevTools endpoint in time:\n${stderr}`));
-        }, 15_000);
-
-        const onData = (chunk) => {
-            stderr += chunk.toString("utf8");
-            const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-            if (match) {
-                clearTimeout(timeout);
-                resolveUrl(match[1]);
-            }
-        };
-        child.stderr.on("data", onData);
-        child.on("exit", (code) => {
-            clearTimeout(timeout);
-            reject(new Error(`Browser exited early (code ${code}):\n${stderr}`));
-        });
-    });
-
+    let cleaned = false;
     const cleanup = () => {
-        if (!child.killed) child.kill("SIGTERM");
+        if (cleaned) return;
+        cleaned = true;
+        if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
         rmSync(userDataDir, { recursive: true, force: true });
     };
-    return { wsUrl, cleanup };
+
+    try {
+        const wsUrl = await new Promise((resolveUrl, reject) => {
+            let stderr = "";
+            const timeout = setTimeout(() => {
+                reject(new Error(`Browser did not expose DevTools endpoint in time:\n${stderr}`));
+            }, 15_000);
+
+            const onData = (chunk) => {
+                stderr += chunk.toString("utf8");
+                const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+                if (match) {
+                    clearTimeout(timeout);
+                    resolveUrl(match[1]);
+                }
+            };
+            child.stderr.on("data", onData);
+            child.on("error", (err) => {
+                clearTimeout(timeout);
+                reject(err);
+            });
+            child.on("exit", (code) => {
+                clearTimeout(timeout);
+                reject(new Error(`Browser exited early (code ${code}):\n${stderr}`));
+            });
+        });
+        return { wsUrl, cleanup };
+    } catch (err) {
+        cleanup();
+        throw err;
+    }
 }
 
 class CdpClient {
@@ -189,9 +218,25 @@ class CdpClient {
     #nextId = 1;
     #pending = new Map();
     #listeners = new Map();
+    #waiters = new Set();
+    #closedError = null;
 
     constructor(ws) {
         this.#ws = ws;
+        const failAll = (err) => {
+            if (this.#closedError) return;
+            this.#closedError = err;
+            for (const entry of this.#pending.values()) {
+                clearTimeout(entry.timer);
+                entry.reject(err);
+            }
+            this.#pending.clear();
+            for (const rejectWaiter of this.#waiters) rejectWaiter(err);
+            this.#waiters.clear();
+        };
+
+        ws.addEventListener("close", () => failAll(new Error("CDP WebSocket closed unexpectedly")));
+        ws.addEventListener("error", () => failAll(new Error("CDP WebSocket error")));
         ws.addEventListener("message", (event) => {
             const msg = JSON.parse(
                 typeof event.data === "string" ? event.data : Buffer.from(event.data).toString("utf8"),
@@ -200,6 +245,7 @@ class CdpClient {
                 const entry = this.#pending.get(msg.id);
                 if (!entry) return;
                 this.#pending.delete(msg.id);
+                clearTimeout(entry.timer);
                 if (msg.error) entry.reject(new Error(`${msg.error.message} (${msg.error.code})`));
                 else entry.resolve(msg.result);
             } else if (msg.method) {
@@ -214,18 +260,64 @@ class CdpClient {
     static async connect(wsUrl) {
         const ws = new WebSocket(wsUrl);
         await new Promise((resolveOpen, reject) => {
-            ws.addEventListener("open", resolveOpen, { once: true });
-            ws.addEventListener("error", () => reject(new Error(`Failed to open WebSocket: ${wsUrl}`)), { once: true });
+            const timer = setTimeout(() => reject(new Error(`Timed out opening WebSocket: ${wsUrl}`)), 15_000);
+            ws.addEventListener(
+                "open",
+                () => {
+                    clearTimeout(timer);
+                    resolveOpen();
+                },
+                { once: true },
+            );
+            ws.addEventListener(
+                "error",
+                () => {
+                    clearTimeout(timer);
+                    reject(new Error(`Failed to open WebSocket: ${wsUrl}`));
+                },
+                { once: true },
+            );
         });
         return new CdpClient(ws);
     }
 
-    send(method, params = {}, sessionId = undefined) {
+    send(method, params = {}, sessionId = undefined, timeoutMs = 15_000) {
+        if (this.#closedError) return Promise.reject(this.#closedError);
         const id = this.#nextId++;
         const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
         return new Promise((resolveCmd, reject) => {
-            this.#pending.set(id, { resolve: resolveCmd, reject });
+            const timer = setTimeout(() => {
+                this.#pending.delete(id);
+                reject(new Error(`CDP command timed out (${method})`));
+            }, timeoutMs);
+            this.#pending.set(id, { resolve: resolveCmd, reject, timer });
             this.#ws.send(JSON.stringify(payload));
+        });
+    }
+
+    waitForEvent(method, sessionId, timeoutMs = 15_000) {
+        if (this.#closedError) return Promise.reject(this.#closedError);
+        return new Promise((resolveEvent, reject) => {
+            const onDisconnect = (err) => {
+                cleanupWaiter();
+                reject(err);
+            };
+            const timer = setTimeout(() => {
+                cleanupWaiter();
+                reject(new Error(`Timed out waiting for CDP event (${method})`));
+            }, timeoutMs);
+            const off = this.on(method, (params, sid) => {
+                if (sid === sessionId) {
+                    cleanupWaiter();
+                    resolveEvent(params);
+                }
+            });
+            const cleanupWaiter = () => {
+                clearTimeout(timer);
+                off();
+                this.#waiters.delete(onDisconnect);
+            };
+            this.#waiters.add(onDisconnect);
         });
     }
 
@@ -266,8 +358,9 @@ const AUDIT_EXPRESSION = `(() => {
     "main article",
     "[class*='heroBadge-']",
     "[class*='flowNote-']",
-    "[class*='closingBand-'] > *",
-    "[class*='closingMain-'] > *"
+    "[class*='pluginTrust-']",
+    "[class*='stepCard-']",
+    "footer.site-footer p"
   ].join(", ");
 
   for (const el of document.querySelectorAll(selectors)) {
@@ -294,13 +387,21 @@ const AUDIT_EXPRESSION = `(() => {
     }
   }
 
-  const closing = document.querySelector("[class*='closingBand-']");
-  if (!closing) {
-    issues.push("missing closingBand element");
+  if (document.querySelector("[class*='closingBand-']")) {
+    issues.push("unexpected closingBand element");
+  }
+
+  const mainEl = document.querySelector("main");
+  const footer = document.querySelector("footer.site-footer");
+  if (!footer) {
+    issues.push("missing site-footer element");
   } else {
-    const cr = closing.getBoundingClientRect();
-    if (cr.height > 680) {
-      issues.push("closingBand too tall (" + Math.round(cr.width) + "x" + Math.round(cr.height) + ")");
+    const fr = footer.getBoundingClientRect();
+    if (fr.height < 40) {
+      issues.push("site-footer collapsed (" + Math.round(fr.width) + "x" + Math.round(fr.height) + ")");
+    }
+    if (mainEl && fr.top < mainEl.getBoundingClientRect().bottom - 1) {
+      issues.push("site-footer overlaps main");
     }
   }
 
@@ -367,14 +468,7 @@ async function main() {
             });
 
             for (const locale of LOCALES) {
-                const loaded = new Promise((resolveLoad) => {
-                    const off = cdp.on("Page.loadEventFired", (_, sid) => {
-                        if (sid === sessionId) {
-                            off();
-                            resolveLoad();
-                        }
-                    });
-                });
+                const loaded = cdp.waitForEvent("Page.loadEventFired", sessionId);
                 await cdp.send(
                     "Emulation.setDeviceMetricsOverride",
                     { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },

@@ -150,8 +150,4 @@ onboarding:
       label: 手順 3
       title: 経路をオンにして使い始める
       details: 会話の文章や音声は利用統計へ送らず、外部APIの送信有無も画面で管理できます。
-  closingTitle: ASTAROT 0.11.0 を試す
-  closingText: 動作環境の確認から初期設定まで、日本語と英語のガイドで手順を追えます。
-  closingSecondaryText: やりたいことから探す
-  closingSecondaryLink: /ja/guide/tasks
 ---

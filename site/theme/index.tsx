@@ -135,7 +135,7 @@ function SiteFooter({ home = false }: { home?: boolean }) {
   const lang = useLang() === 'ja' ? 'ja' : 'en'
   const words = FOOTER[lang]
   return (
-    <footer className="site-footer">
+    <footer className={home ? 'site-footer site-footer--home' : 'site-footer'}>
       <nav aria-label={words.links}>
         <a href={withBase(`/${lang}/guide/privacy`)}>{words.privacy}</a>
         <a href={withBase(`/${lang}/guide/code-signing`)}>{words.codeSigning}</a>

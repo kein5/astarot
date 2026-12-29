@@ -67,6 +67,8 @@ Tools write `docs/spec/reference/`, the index table of `docs/adr/README.md`, `CH
   node tools/check_site_layout.mjs site/dist
   ```
 
+  `check_site_layout.mjs` uses a local Chrome or Chromium binary (detected from `CHROME_PATH`, `CHROMIUM_PATH`, `PATH` or the Playwright Chromium cache).
+
 ## 6. Checks and pull requests
 
 1. Run `python tools/dev.py check --changed --base origin/main`. For a document it checks the prose, the two languages, the generated lists, the links and the names the text refers to.
