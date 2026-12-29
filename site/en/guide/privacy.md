@@ -8,25 +8,11 @@ Only allow programs you trust. A plugin receives finalized text and runs under y
 
 ### Registration and updates
 
-ASTAROT asks for your permission once before registering a plugin. Registration only copies the executable without running it. Once allowed, you can move the plugin node, change its output destination or use it in another workflow without being asked again.
-
-Updating the plugin program requires your permission again. After an update, the plugin turns off in your other workflows. To use the new version there, select **Use** in the plugin panel and turn on the node.
+ASTAROT verifies hashes and declared nodes before asking for your permission once on registration, and copies nothing until you allow it. Once allowed, moving the plugin node, changing its output destination or using it in another workflow does not ask again. Updating the plugin program requires fresh permission and turns the plugin off in your other workflows until you select **Use** in the plugin panel and turn on the node.
 
 Using the same plugin on both a receiving path (others' speech or screen text) and a sending path to VRChat risks exposing received text to other people in VRChat. ASTAROT warns you if a workflow is wired this way, and assigns each node a separate working folder so text does not mix unintentionally.
 
-### Trying the example and using your own plugin
-
-To try the built-in example:
-
-1. Add a Plugin node to a saved workflow, and wire typed chat to the plugin and the plugin output to a new SRT node.
-2. In the plugin panel, select **Register** on the prefix example, review each confirmation item and select **Allow**.
-3. Turn on the plugin node, then save and apply the workflow.
-4. Turn off VRChat sending, start file recording in an empty folder and type a test line.
-5. Quit ASTAROT to finish the recording. Opening the SRT file shows `[ASTAROT]` at the start of the line.
-
-If you press **Stop all** instead of quitting, the recording of plugin output stays unfinished.
-
-To register your own program, open Settings → Plugins and choose a local `.astarot-plugin` package file or a folder containing `plugin.json` (you can also drag and drop it onto the page). ASTAROT checks the file hashes and declared nodes before asking for permission, and copies nothing until you allow it.
+For step-by-step installation, trying the built-in prefix example and use cases, see [Plugins](../features/plugins).
 
 ### Stop all and rolling back
 

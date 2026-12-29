@@ -68,6 +68,7 @@ const sidebarGroups = [
     ja: '音声経路と連携',
     pages: [
       { path: 'features/io-flow', en: 'Inputs and outputs', ja: '入力と出力' },
+      { path: 'features/plugins', en: 'Plugins', ja: 'プラグイン' },
       { path: 'guide/windows-audio', en: 'Windows audio route', ja: 'Windowsの音声経路' },
       { path: 'guide/linux-audio', en: 'Linux audio route', ja: 'Linuxの音声経路' },
       { path: 'features/integrations', en: 'OBS and WebSocket', ja: 'OBSとWebSocket' },
