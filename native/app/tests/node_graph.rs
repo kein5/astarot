@@ -6141,7 +6141,12 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
     let mut template = vec![ng::stage2::TEMPLATE_NAME_LABEL.to_string()];
     template.extend(WorkflowTemplate::ALL.map(template_name));
     template.push(ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
-    let mut add = vec![ng::stage2::ADD_NODE_TITLE.to_string()];
+    let mut add = [
+        ng::stage2::ADD_NODE_TITLE, ng::stage2::PALETTE_ALL_PORTS, ng::PORT_AUDIO, ng::PORT_TEXT,
+        ng::stage2::PALETTE_EVENT, ng::PORT_IMAGE, ng::stage2::PALETTE_ALL,
+        ng::stage2::PALETTE_RECENT, ng::stage2::PALETTE_FAVORITES,
+    ].map(|label| label.to_string()).to_vec();
+    add.extend(NodeCategory::ALL.map(astarot_ui::node_graph::catalog::category_label));
     for category in NodeCategory::ALL {
         // The recognition services have no nodes here: they run on Windows alone.
         let kinds = ADDABLE_NODE_KINDS.iter().filter(|kind| !is_recognition(kind) || **kind == "core.asr.speechcpp");
@@ -6150,6 +6155,7 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
             add.push(if requires_consent_kind(kind) { format!("{name} ({})", ng::stage2::STATUS_CONFIRM_ARIA) } else { name });
         }
     }
+    add.push(ng::stage2::PALETTE_FAVORITE.to_string());
     for (opener, mut round) in [(ng::stage2::NEW_WORKFLOW, template), (ng::stage2::ADD_NODE, add)] {
         round.extend([stop.clone(), close.clone()]);
         click_access_node(&mut ctx, &mut target, &mut app, &opener.to_string());
@@ -6526,5 +6532,92 @@ fn light_presets_follow_the_window_between_settings_and_graph() {
         app.open_graph_workspace();
         step_frames(&mut ctx, &mut target, &mut app, 4);
     }
+    run.shutdown();
+}
+
+// The canvas behind the dialog can contain the same words.
+fn palette_press(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, label: &str) {
+    let bounds = ctx.accessibility().nodes.iter().rev().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten()
+    }).unwrap_or_else(|| panic!("palette button {label}"));
+    let (x, y) = middle(bounds);
+    click_at(ctx, target, app, x, y);
+}
+
+#[test]
+fn palette_browses_categories_and_searches_across_them() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    for (w, h, scale) in [(1280.,720.,100),(870.,654.,100),(640.,740.,100),(1280.,720.,150),(870.,654.,200)] {
+        let run = TestRealtime::start();
+        run.realtime.backend().core().config().set("UI_SCALING", json!(scale)).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(w,h,1.);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        app.node_graph_mut().add_dialog.open(AddDialogMode::Palette);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        save_offscreen_png(&target, &format!("palette-{w}-{scale}.png"));
+        let glossary = ng::stage2::KIND_GLOSSARY.to_string();
+        let has = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_,n)| n.role() == Role::Button && n.label() == Some(&glossary));
+        assert!(has(&ctx));
+        palette_press(&mut ctx,&mut target,&mut app,&ng::stage2::CAT_UTILITY.to_string());
+        save_offscreen_png(&target, &format!("utility-{w}-{scale}.png"));
+        assert!(!has(&ctx), "{w} {scale}");
+        ctx.input.text = "glossary".into();
+        step_frames(&mut ctx,&mut target,&mut app,1);
+        ctx.input.text.clear();
+        step_frames(&mut ctx,&mut target,&mut app,3);
+        assert_eq!(app.node_graph().add_dialog.query,"glossary");
+        assert!(has(&ctx));
+        ctx.input.push_key(Key::Enter);
+        step_frames(&mut ctx,&mut target,&mut app,2);
+        assert_eq!(app.node_graph().canvas.placing_kind.as_deref(),Some("core.glossary"));
+        run.shutdown();
+    }
+}
+
+#[test]
+fn palette_keeps_the_selected_kind_across_filters_and_reopens_on_all() {
+    use astarot_core::config::keys;
+    use ng::stage2 as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut saved = run.realtime.config().read(keys::THEME);
+    saved.preset = "diurnal".into();
+    run.realtime.config().write(keys::THEME, saved).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    app.node_graph_mut().add_dialog.open(AddDialogMode::Palette);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let has = |ctx: &Context, name: &str| ctx.accessibility().nodes.iter().any(|(_,n)| n.role() == Role::Button && n.label() == Some(name));
+    let mic = display_kind_name("core.mic");
+    let speaker = display_kind_name("core.speaker");
+    let glossary = display_kind_name("core.glossary");
+    let key = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, k| {
+        ctx.input.push_key(k);
+        step_frames(ctx,target,app,3);
+    };
+    save_offscreen_png(&target,"palette-light.png");
+    key(&mut ctx,&mut target,&mut app,Key::Right);
+    assert!(has(&ctx,&mic) && !has(&ctx,&glossary));
+    key(&mut ctx,&mut target,&mut app,Key::Down);
+    palette_press(&mut ctx,&mut target,&mut app,&words::PALETTE_FAVORITE.to_string());
+    palette_press(&mut ctx,&mut target,&mut app,&words::PALETTE_FAVORITES.to_string());
+    assert!(has(&ctx,&speaker) && !has(&ctx,&mic));
+    palette_press(&mut ctx, &mut target, &mut app, &speaker);
+    assert_eq!(app.node_graph().canvas.placing_kind.as_deref(),Some("core.speaker"));
+    key(&mut ctx,&mut target,&mut app,Key::Escape);
+    app.node_graph_mut().add_dialog.open(AddDialogMode::Palette);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    assert!(has(&ctx,&mic) && has(&ctx,&glossary));
+    palette_press(&mut ctx,&mut target,&mut app,&words::PALETTE_RECENT.to_string());
+    assert!(has(&ctx,&speaker) && !has(&ctx,&mic));
+    palette_press(&mut ctx,&mut target,&mut app,&ng::PORT_IMAGE.to_string());
+    assert!(!has(&ctx,&speaker));
+    assert!(app.node_graph().add_dialog.is_open());
     run.shutdown();
 }

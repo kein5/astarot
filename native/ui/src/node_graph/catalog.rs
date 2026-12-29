@@ -17,7 +17,7 @@ use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
     CardIconGlyph, PORT_AUDIO_COLOR, PORT_IMAGE_COLOR, PORT_TEXT_COLOR, PortDirection,
-    draw_kind_icon, fit_text_width,
+    fit_text_width,
 };
 use super::search::{alias_words, normalize_search};
 use super::workflow_name;
@@ -935,7 +935,9 @@ pub enum AddDialogAction {
     Close,
 }
 
-/// Searchable 6-category 2-column Add Node / Link Release modal dialog.
+mod palette;
+
+/// Searchable Add Node / Link Release dialog.
 #[derive(Debug, Default)]
 pub struct AddNodeDialog {
     pub mode: Option<AddDialogMode>,
@@ -947,6 +949,7 @@ pub struct AddNodeDialog {
     /// Registered plugins whose declared nodes appear directly in the catalog (ADR-028 style).
     pub plugins: Vec<Entry>,
     focus_search: bool,
+    browser: palette::Browser,
 }
 
 impl AddNodeDialog {
@@ -955,6 +958,7 @@ impl AddNodeDialog {
     }
 
     pub fn open(&mut self, mode: AddDialogMode) {
+        self.browser.reset();
         self.mode = Some(mode);
         self.query.clear();
         self.focus_search = true;
@@ -1097,9 +1101,8 @@ impl AddNodeDialog {
     }
 
     /// Draws the dialog and adds its controls to `stops`.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops) -> Option<AddDialogAction> {
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops, area: (f32, f32)) -> Option<AddDialogAction> {
         let mode = self.mode.clone()?;
-        let mut action = None;
         let heading = match &mode {
             AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => {
                 ng::stage2::ADD_NODE_TITLE.to_string()
@@ -1115,187 +1118,8 @@ impl AddNodeDialog {
                 (PortDirection::In, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
             },
         };
-        let matching = self.filtered_entries();
-        let choose = |entry: &CatalogEntry, mode: AddDialogMode| match &entry.plugin {
-            Some(choice) => AddDialogAction::ChoosePlugin {
-                choice: choice.clone(),
-                mode,
-            },
-            None => AddDialogAction::ChooseKind {
-                kind: entry.kind.clone(),
-                mode,
-            },
-        };
-
-        // Modal overlay scrim + centered dialog card (580 px max width, 2-column category grid).
-        ui.column()
-            .absolute()
-            .left(0.0)
-            .top(0.0)
-            .fill()
-            .bg(super::graph_ground(theme).alpha(0.62))
-            .items_center()
-            .p(theme.spacing.large)
-            .children(|ui| {
-                ui.column()
-                    .w_fill()
-                    .max_w(600.0)
-                    .h(480.0)
-                    .bg(theme.palette.surface_elevated)
-                    .rounded(theme.radii.control + 4.0)
-                    .p(theme.spacing.medium)
-                    .gap(theme.spacing.small)
-                    .children(segal_cpui::on_raised(theme, |ui| {
-                        let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
-                            &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
-                        stops.add(&close);
-                        if close.clicked() {
-                            action = Some(AddDialogAction::Close);
-                        }
-                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
-                            &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
-                        stops.add(&field);
-                        if std::mem::take(&mut self.focus_search) {
-                            ui.focus(&field);
-                        }
-                        if field.focused() && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
-                            action = Some(AddDialogAction::Close);
-                        }
-                        if field.submitted()
-                            && ui.input().preedit.is_empty()
-                            && let Some(first) = matching.first()
-                        {
-                            action = Some(choose(first, mode.clone()));
-                        }
-
-                        // Categorized 2-column grid.
-                        if matching.is_empty() {
-                            segal_cpui::view!(ui, theme, {
-                                <status_readout tone={ReadoutTone::Info} message={&ng::stage2::ADD_NODE_EMPTY.to_string()} />
-                            });
-                        } else {
-                            segal_cpui::view!(ui, theme, {
-                                <scroll class="size-full">
-                                    <col class="w-full gap-md">
-                                        {
-                                            for cat in NodeCategory::ALL {
-                                                let in_cat: Vec<&CatalogEntry> = matching
-                                                    .iter()
-                                                    .filter(|entry| entry.category == cat)
-                                                    .collect();
-                                                if in_cat.is_empty() {
-                                                    continue;
-                                                }
-                                                segal_cpui::view!(ui, theme, {
-                                                    <col class="w-full gap-xs">
-                                                        {
-                                                            ui.text(category_label(cat))
-                                                                .text_size(theme.typography.description)
-                                                                .font_weight(FontWeight::SEMIBOLD)
-                                                                .text_color(theme.palette.secondary_text);
-
-                                                            for pair in in_cat.chunks(2) {
-                                                                segal_cpui::view!(ui, theme, {
-                                                                    <row class="w-full gap-sm">
-                                                                        {
-                                                                            for entry in pair {
-                                                                                if render_palette_tile(ui, theme, entry, stops) {
-                                                                                    action = Some(choose(entry, mode.clone()));
-                                                                                }
-                                                                            }
-                                                                            if pair.len() == 1 {
-                                                                                ui.column().w_fill().children(|_| {});
-                                                                            }
-                                                                        }
-                                                                    </row>
-                                                                });
-                                                            }
-                                                        }
-                                                    </col>
-                                                });
-                                            }
-                                        }
-                                    </col>
-                                </scroll>
-                            });
-                        }
-                    }));
-            });
-
-        action
+        self.show_browser(ui, theme, stops, &heading, mode, area)
     }
-}
-
-fn render_palette_tile(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &CatalogEntry, stops: &mut TabStops) -> bool {
-    let title = entry.title.clone();
-    let desc = entry.description.clone();
-    let (glyph, icon_color) = kind_visual(&entry.kind, theme);
-    // Registered plugins were already allowed at registration (ADR-023 / Decision 3).
-    let needs_confirm = entry.plugin.is_none() && requires_consent_kind(&entry.kind);
-    let confirm_word = ng::stage2::STATUS_CONFIRM_BADGE.to_string();
-    let aria = if needs_confirm {
-        format!("{title} ({})", ng::stage2::STATUS_CONFIRM_ARIA)
-    } else {
-        title.clone()
-    };
-    let palette = theme.palette;
-    let radius = theme.radii.control;
-    const TILE_KEYS: [Key; 2] = [Key::Enter, Key::Space];
-    let tile_key = match &entry.plugin {
-        Some(choice) => format!(
-            "plugin:{}:{}",
-            choice.entry.manifest.id,
-            choice.declared_node.as_deref().unwrap_or("")
-        ),
-        None => entry.kind.clone(),
-    };
-
-    let hint = format!("{aria}\n{desc}");
-    let resp = ui.key(("ng-add-tile", tile_key), |ui| {
-        ui.canvas(Sizing::FILL, 56.0)
-            .keys(&TILE_KEYS)
-            .aria_role(Role::Button)
-            .aria_label(&aria)
-            .aria_description(&desc)
-            .rounded(radius)
-            .paint(move |p| {
-                let (w, h) = p.size();
-                let hovered = p.response().hovered();
-                let focused = p.response().focused();
-                if focused {
-                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
-                }
-                let bg = if p.response().pressed() { palette.primary_active }
-                    else if hovered { palette.secondary_hover } else { palette.surface_elevated };
-                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
-                draw_kind_icon(p, glyph, (26.0, 28.0), icon_color);
-
-                // Optional confirm pill at top-right.
-                let title_font = Font::ui(13.0).weight(FontWeight::SEMIBOLD);
-                let desc_font = Font::ui(12.0);
-                let badge_reserve = if needs_confirm {
-                    let bw = p.measure(desc_font, &confirm_word).ceil() + 10.0;
-                    let bx = (w - 10.0 - bw).max(60.0);
-                    p.rounded(cpui::Rect::new(bx, 9.0, bw, 17.0), 4.0, palette.state_warning.alpha(0.18));
-                    p.text(desc_font, (bx + 5.0, 9.5), &confirm_word, palette.state_warning);
-                    bw + 8.0
-                } else {
-                    0.0
-                };
-
-                let text_x = 50.0;
-                let max_title_w = (w - text_x - 10.0 - badge_reserve).max(40.0);
-                let fitted_title = segal_cpui::node_card::fit_identifier(p, title_font, &title, max_title_w);
-                p.text(title_font, (text_x, 10.0), &fitted_title, palette.text);
-
-                let max_desc_w = (w - text_x - 10.0).max(40.0);
-                let fitted_desc = fit_text_width(p, desc_font, &desc, max_desc_w);
-                p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
-            })
-    });
-    stops.add(&resp);
-    ui.tooltip(&resp, &hint);
-    resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
 
 /// The program a plugin's confirmation asks about. This is the only time the user is asked for it:
@@ -2861,6 +2685,10 @@ mod tests {
         assert_eq!(all[1].title, "Output sink (Log Out)");
         assert_eq!(all[2].title, "Event source (Emit Ev)");
         assert_eq!(all[3].title, "Event receiver (Recv Ev)");
+        // The palette filter and port glyphs must use the same declared role as Link Release.
+        for (entry, role) in all.iter().zip(["input", "sink", "event_source", "event_sink"]) {
+            assert_eq!(entry.ports(), ports_for_plugin_role(Some(role)));
+        }
 
         // Dragging from a Text output should match text.sink (has Text in), NOT text.input.
         dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {
