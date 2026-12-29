@@ -4143,13 +4143,22 @@ fn a_setting_that_names_a_list_of_models_opens_on_what_can_be_downloaded() {
         open_from_another_page(&run, &mut stage, id, page);
         let view = view(&stage);
         let tree = stage.ctx.accessibility();
-        let in_view = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label().is_some_and(|label| label.starts_with("Review download")))
-            .filter_map(|(_, n)| n.bounds()).filter(|b| view.contains(&b.y0) && view.contains(&b.y1)).count();
+        let in_view: Vec<_> = tree.nodes.iter().filter_map(|(_, node)| {
+            let label = node.label()?;
+            let bounds = node.bounds()?;
+            (node.role() == Role::Button && label.starts_with("Review download")
+                && view.contains(&bounds.y0) && view.contains(&bounds.y1)).then_some((bounds.y0, label))
+        }).collect();
         // Two: the first of the Speech recognition page is the voice activity detector's.
-        assert!(in_view >= 2, "{id}: {in_view} models can be downloaded from what is in view");
-        // The keyboard starts at the list too, and not at the rows over it.
+        assert!(in_view.len() >= 2, "{id}: {} models can be downloaded from what is in view", in_view.len());
+        // Translation has a fixed comparison list. Its first action is on the top model row.
+        let first = if page == PageId::Translation {
+            in_view.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1
+        } else {
+            "Grid"
+        };
         stage.key(Key::Tab);
-        assert_eq!(stage.focused(), Some((Role::Button, "Grid".to_owned())), "{id}");
+        assert_eq!(stage.focused(), Some((Role::Button, first.to_owned())), "{id}");
     }
     assert!(run.link.shutdown(TIMEOUT));
 }
