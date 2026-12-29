@@ -82,7 +82,7 @@ pub struct Schema3GraphDocument {
     pub template_origin: Option<TemplateOrigin>,
 }
 
-/// CLI snapshot of a Schema 3 workflow, including derived runtime fields.
+/// Schema 3 CLI snapshot, including derived runtime fields, independent of the file version.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDocument {

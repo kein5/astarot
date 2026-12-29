@@ -45,9 +45,9 @@ From 0.6.0, local speech recognition is not migrated (decision 4 of #288). If th
 
 From 0.12.0, ASTAROT discards `LOCAL_ASR_MIGRATION` and the old model download consents on load. It does not write them back. Versions through 0.5 may repeat their migration if you open the file with them.
 
-ASTAROT opens Schema 3 workflows. It lists Schema 1 and 2 files as unresolved and leaves them untouched. Save them in Schema 3 with an earlier release before upgrading.
+ASTAROT saves workflows in Schema 4. It upgrades Schema 3 in memory when opening a file and leaves the original untouched until the next save. Readers that only support Schema 3 treat Schema 4 as unresolved. It lists Schema 1 and 2 files as unresolved and leaves them untouched. Save them in Schema 3 with an earlier release before upgrading.
 
-Schema 3 groups the workflow's language slots (`own`, `targets`), translation engines (`engines`), preset (`tab`) and per-route translation preferences (`translate`) under `defaults`. The graph determines active routes and file outputs. The preset and translation preferences apply where the graph leaves them unspecified. ASTAROT reads the defaults from earlier Schema 3 files and writes the grouped form on the next save. CLI snapshots still include the runtime fields.
+Schema 4 groups the workflow's language slots (`own`, `targets`), translation engines (`engines`), preset (`tab`) and per-route translation preferences (`translate`) under `defaults`. The graph determines active routes and file outputs. The preset and translation preferences apply where the graph leaves them unspecified. Only the migration interprets the old route and file switches. CLI snapshots still use Schema 3 and include the runtime fields.
 
 From 0.3 to 0.5, a saved file whose step was behind was migrated at the end of loading (`Config._migrateLocalASR`; the Python versions and the 0.5 series of the Rust core).
 
@@ -532,9 +532,9 @@ API keys are not written to `config.json` (from 0.5.0). They are now stored in t
 
 ## Workflow preferences and consent
 
-Schema 3 stores a node’s optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. So does an [exported file](#the-file-of-an-export). Reading a width never changes a route.
+Schemas 3 and 4 store a node's optional width in `settings.cardWidth` in logical pixels (220–720). The default of 284 omits the key. Duplicating a workflow preserves widths. So does an [exported file](#the-file-of-an-export). Reading a width never changes a route.
 
-A node's card can open its main settings. Which cards are open stays in memory for each workflow until ASTAROT exits, and no file records it. The card and the detail panel read and write one value. Every value is part of the workflow and follows its edits, saving and undo. The translation switch belongs to a route. The device, the language preset, the voice, the pitch and the retrieval blend belong to the node, which holds them in its `settings` in schema 3:
+A node's card can open its main settings. Which cards are open stays in memory for each workflow until ASTAROT exits, and no file records it. The card and the detail panel read and write one value. Every value is part of the workflow and follows its edits, saving and undo. The translation switch belongs to a route. The device, the language preset, the voice, the pitch and the retrieval blend belong to the node, which holds them in its `settings` in Schemas 3 and 4:
 
 | Key | Node | Value |
 |---|---|---|
@@ -748,13 +748,15 @@ IPCでやり取りする主なデータの形と、ディスクに残すファ�
 
 0.12.0からは設定を読み込むときに`LOCAL_ASR_MIGRATION`と旧版のモデル取得の同意を破棄します。保存しても書き戻しません。0.5以前の版で開くと移行処理が再び走ることがあります。
 
-ワークフローはSchema 3のファイルを開けます。Schema 1と2は未解決として一覧に残し、ファイルには手を加えません。更新前に旧版でSchema 3に保存してください。
+ワークフローはSchema 4で保存します。Schema 3のファイルを開くとメモリ上で移行し、次に保存するまで元のファイルは変更しません。Schema 3までの読み手はSchema 4を未解決として扱います。
 
-Schema 3ではワークフローごとの既定値を`defaults`にまとめます。言語枠（`own`と`targets`）、翻訳エンジン（`engines`）、プリセット（`tab`）と経路ごとの翻訳設定（`translate`）が対象です。
+Schema 1と2は未解決として一覧に残し、ファイルには手を加えません。更新前に旧版でSchema 3に保存してください。
+
+Schema 4ではワークフローごとの既定値を`defaults`にまとめます。言語枠（`own`と`targets`）、翻訳エンジン（`engines`）、プリセット（`tab`）と経路ごとの翻訳設定（`translate`）が対象です。
 
 有効な経路とファイル出力はグラフから復元します。グラフからプリセットや翻訳設定が決まらない場合は既定値を使います。
 
-以前のSchema 3からも既定値を読み込み、次に保存するときにまとめます。CLIの応答には引き続き実行時の状態を含めます。
+旧形式の経路とファイル出力のスイッチは移行時だけ解釈します。CLIの応答は引き続きSchema 3で実行時の状態を返します。
 
 0.3 から 0.5 までは、段階が足りない保存ファイルを読み込みの最後に移していた（`Config._migrateLocalASR`。Python の版と Rust の中核の 0.5 系）。
 
@@ -1238,9 +1240,9 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 - Windowsのアンインストーラーで「アプリケーションデータを削除する」を選ぶと、アンインストーラーはインストール先の`secrets.json`から`store_id`を読み、資格情報マネージャーから`ASTAROT/<store_id>/`と0.6.0の`VRCT-VOX/<store_id>/`で始まる汎用の資格情報を消してから、`secrets.json`を消す。消しきれなかった項目があるときは`secrets.json`を残し、もう一度アプリのデータごとアンインストールしたとき（同じフォルダーにもう一度インストールしてから行う）に、同じ`store_id`で残りを消し直せるようにする。ほかの`store_id`の項目（別のインストールや`ASTAROT_CONFIG_DIR`で分けた設定のもの）には触れない。`store_id`がないとき、16桁の小文字の16進でないときは、資格情報を消さない。消せなかった項目があれば、`secrets.json`を残したことと名前の始まりを示して、アンインストールをし直すか、資格情報マネージャーの「Windows資格情報」で消すよう伝える（[Windowsのアンインストールで消すもの](#windowsのアンインストールで消すもの)）。
 ## ワークフローの設定と同意
 
-形式3では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。[書き出したファイル](#書き出したファイルの形式)にも幅が入ります。幅を読み込んでも経路は変わりません。
+形式3と4では各ノードの幅を `settings.cardWidth` に論理ピクセルで保存します。範囲は220〜720です。既定の284では項目を省きます。複製は幅を引き継ぎます。[書き出したファイル](#書き出したファイルの形式)にも幅が入ります。幅を読み込んでも経路は変わりません。
 
-ノードのカードは主な設定を開けます。どのカードを開いているかは、ワークフローごとにASTAROTの終了までメモリに置き、ファイルには記録しません。カードと詳細パネルは同じ1つの値を読み書きします。どの値もワークフローの一部で、編集、保存、取り消しもワークフローに従います。翻訳のスイッチは経路の設定です。デバイス、言語プリセット、声、ピッチ、検索結果の混合率はノードの設定で、スキーマ3のノードの `settings` に入ります。
+ノードのカードは主な設定を開けます。どのカードを開いているかは、ワークフローごとにASTAROTの終了までメモリに置き、ファイルには記録しません。カードと詳細パネルは同じ1つの値を読み書きします。どの値もワークフローの一部で、編集、保存、取り消しもワークフローに従います。翻訳のスイッチは経路の設定です。デバイス、言語プリセット、声、ピッチ、検索結果の混合率はノードの設定で、スキーマ3と4のノードの `settings` に入ります。
 
 | キー | ノード | 値 |
 |---|---|---|

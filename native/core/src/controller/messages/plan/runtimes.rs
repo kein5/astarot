@@ -198,13 +198,22 @@ impl FreeGraph {
     }
 
     /// The same nodes without their runtimes, as the built-in structure knows them.
-    #[cfg(test)]
     pub(super) fn without_runtimes(nodes: &mut [GraphNode]) {
         for node in nodes {
             let feature = feature_of(&node.kind);
             if matches!(feature, RECOGNITION | SPEECH) {
                 node.kind = feature.to_owned();
                 node.version = 1;
+            }
+        }
+    }
+
+    /// Takes the runtimes of the nodes of `from` with the same ids, after a rebuild.
+    pub(super) fn keep_runtimes(&mut self, from: &[GraphNode]) {
+        for node in &mut self.nodes {
+            if let Some(before) = from.iter().find(|before| before.id == node.id && feature_of(&before.kind) == feature_of(&node.kind)) {
+                node.kind.clone_from(&before.kind);
+                node.version = before.version;
             }
         }
     }

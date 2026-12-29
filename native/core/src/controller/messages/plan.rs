@@ -91,6 +91,10 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+/// Workflow files have their own version. CLI snapshots and graph exports stay at 3.
+const WORKFLOW_SCHEMA: u64 = 4;
+const PREVIOUS_WORKFLOW_SCHEMA: u64 = 3;
+
 /// The most characters the name of a workflow can have.
 pub const MAX_NAME_CHARS: usize = 64;
 
@@ -996,7 +1000,7 @@ impl Project {
 
     fn encode(&self) -> Value {
         let mut doc = json!({
-            "schema": free_graph::FREE_GRAPH_SCHEMA,
+            "schema": WORKFLOW_SCHEMA,
             "projectId": self.id,
             "revision": self.revision,
             "name": self.name,
@@ -1032,6 +1036,58 @@ impl Project {
         Self::decode_local(data, None)
     }
 
+    /// One-way upgrade of the old file format. Only Schema 3 gave edits to
+    /// the flat fields precedence on a canonical graph. A custom graph with
+    /// ambiguous edits stays read-only, as it did in the Schema 3 reader.
+    fn migrate_schema3(&mut self, data: &Value, disabled: bool) -> bool {
+        let Ok(files) = serde_json::from_value(data["files"].clone()) else { return false };
+        self.files = files;
+        if !self.valid_files() || data["own"] != self.own.to_stored()
+            || data["targets"] != self.targets.to_stored() || data["engines"] != self.engines.to_stored()
+        {
+            return false;
+        }
+        // Older file-only plans had no standalone marker. Recover only outputs
+        // explicitly on in the co-written bits, once at load, never during editing.
+        if self.graph.edges.is_empty()
+            && self.graph.nodes.iter().all(|n| free_graph::canonical_file_upstream(&n.id).is_some())
+        {
+            for node in &mut self.graph.nodes {
+                let Some((source, _)) = free_graph::canonical_file_upstream(&node.id) else { continue };
+                if let Some(slot) = files::SOURCES.iter().position(|s| *s == source)
+                    && Self::FILE_FORMAT_BITS.iter().any(|(fmt, bit, _)| {
+                        node.id == format!("out.file.{source}.{fmt}") && self.files[slot] & bit != 0
+                    })
+                {
+                    node.settings.entry("standalone".into()).or_insert(json!(true));
+                }
+            }
+        }
+        if disabled {
+            // Removing plugin permissions must never activate another output.
+            let (routes, active, _) = self.graph.derive_runtime_state(&self.routes);
+            return Self::ROUTE_IDS.iter().all(|id| !routes.get(id).on || self.routes.get(id).on)
+                && active.iter().zip(files).all(|(now, old)| now & !old == 0);
+        }
+        if self.is_runtime_in_sync_with_graph() {
+            return true;
+        }
+        if !self.graph.matches_canonical_structure() {
+            return false;
+        }
+        let build = if self.graph.has_legacy_four_tx_nodes() {
+            free_graph::FreeGraph::canonical_legacy_four_tx
+        } else {
+            free_graph::FreeGraph::canonical
+        };
+        let mut graph = build(&self.routes, &self.tab, files, &self.graph.coordinates());
+        graph.keep_runtimes(&self.graph.nodes);
+        graph.requires = std::mem::take(&mut self.graph.requires);
+        graph.template_origin = self.graph.template_origin.take();
+        self.graph = graph;
+        true
+    }
+
     fn decode_local(data: &Value, root: Option<&std::path::Path>) -> Option<Self> {
         let schema = data["schema"].as_u64();
         let collect_node_kinds = || {
@@ -1047,7 +1103,7 @@ impl Project {
             kinds
         };
 
-        if schema == Some(free_graph::FREE_GRAPH_SCHEMA) {
+        if let Some(version @ (PREVIOUS_WORKFLOW_SCHEMA | WORKFLOW_SCHEMA)) = schema {
             const ALLOWED_KEYS: &[&str] = &[
                 "schema",
                 "projectId",
@@ -1070,10 +1126,8 @@ impl Project {
             if !unknown_kinds.is_empty() {
                 return Self::unresolved_stub(data, unknown_kinds);
             }
-            // Earlier Schema 3 files and CLI snapshots expose the defaults at
-            // the top level. Never import route activation or file output bits.
-            let flat = !obj.contains_key("defaults");
-            let keys: &[&str] = if flat {
+            let migrate = version == PREVIOUS_WORKFLOW_SCHEMA;
+            let keys: &[&str] = if migrate {
                 &["tab", "routes", "own", "targets", "engines", "files"]
             } else {
                 &["defaults"]
@@ -1088,7 +1142,7 @@ impl Project {
             });
             if let Some(origin_val) = data.get("templateOrigin") {
                 if !origin_val.is_object() {
-                    return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+                    return Self::unresolved_stub(data, vec![version.to_string()]);
                 }
                 raw_graph_val["templateOrigin"] = origin_val.clone();
             }
@@ -1096,27 +1150,31 @@ impl Project {
                 Ok(g) => g,
                 Err(_) => return Self::unresolved_stub(data, collect_node_kinds()),
             };
-            if let Some(root) = root {
-                parsed_graph.restore_plugins(root);
-            }
+            let disabled = root.is_some_and(|root| parsed_graph.restore_plugins(root));
             match parsed_graph.validate() {
                 Ok(()) => {}
                 Err(free_graph::GraphValidationError::UnknownKinds(kinds)) => {
                     return Self::unresolved_stub(data, kinds);
                 }
                 Err(free_graph::GraphValidationError::Invalid(_)) => {
-                    return Self::unresolved_stub(data, vec![free_graph::FREE_GRAPH_SCHEMA.to_string()]);
+                    return Self::unresolved_stub(data, vec![version.to_string()]);
                 }
             }
-            let defaults = if flat { data } else { &data["defaults"] };
+            let defaults = if migrate { data } else { &data["defaults"] };
             let tab = defaults["tab"].as_str().unwrap_or_default();
             let mut routes = RouteSwitches::default();
-            for id in Self::ROUTE_IDS {
-                let value = if flat { &data["routes"][id]["translate"] } else { &defaults["translate"][id] };
-                let Some(translate) = value.as_bool() else {
+            if migrate {
+                if !RouteSwitches::holds(&data["routes"]) {
                     return Self::unresolved_stub(data, collect_node_kinds());
-                };
-                routes.get_mut(id)?.translate = translate;
+                }
+                routes = RouteSwitches::from_stored(&data["routes"]);
+            } else {
+                for id in Self::ROUTE_IDS {
+                    let Some(translate) = defaults["translate"][id].as_bool() else {
+                        return Self::unresolved_stub(data, collect_node_kinds());
+                    };
+                    routes.get_mut(id)?.translate = translate;
+                }
             }
             let mut project = Self {
                 id: data["projectId"].as_u64()?,
@@ -1132,15 +1190,14 @@ impl Project {
                 unresolved: Vec::new(),
                 config_summary: Box::default(),
             };
-            let normalized = project.workflow_defaults();
-            let valid_defaults = if flat {
-                RouteSwitches::holds(&data["routes"])
-                    && serde_json::from_value::<[u8; 4]>(data["files"].clone()).is_ok()
-                    && ["own", "targets", "engines"].iter().all(|key| defaults[*key] == normalized[*key])
-            } else {
-                *defaults == normalized
-            };
-            if !valid_defaults || !TABS.contains(&tab) || !project.valid_name() {
+            if !TABS.contains(&tab) || !project.valid_name() {
+                return Self::unresolved_stub(data, collect_node_kinds());
+            }
+            if migrate {
+                if !project.migrate_schema3(data, disabled) {
+                    return Self::unresolved_stub(data, collect_node_kinds());
+                }
+            } else if *defaults != project.workflow_defaults() {
                 return Self::unresolved_stub(data, collect_node_kinds());
             }
             let (routes, files, graph_tab) = project.graph.derive_runtime_state(&project.routes);
@@ -1153,7 +1210,7 @@ impl Project {
             let mut check = project.clone();
             check.sync_graph();
             if check.graph != project.graph || !project.valid_files() || !TABS.contains(&project.tab.as_str()) {
-                project.unresolved.push(free_graph::FREE_GRAPH_SCHEMA.to_string());
+                project.unresolved.push(version.to_string());
             }
             project.enforce_consent(false);
             return Some(project);
@@ -2126,7 +2183,7 @@ mod tests {
     }
 
     #[test]
-    fn schema3_preserves_moved_node_coordinates_without_duplicate_runtime_fields() {
+    fn schema4_preserves_moved_node_coordinates_without_duplicate_runtime_fields() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut draft = core.default_project().duplicate("Moved".into());
@@ -2134,7 +2191,7 @@ mod tests {
         assert!(draft.set_node_xy("out.caption", [920, 480]));
         let saved = core.save_project(draft).unwrap();
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
-        assert_eq!(raw["schema"], free_graph::FREE_GRAPH_SCHEMA);
+        assert_eq!(raw["schema"], 4);
         assert!(raw["nodes"].is_array() && raw["edges"].is_array() && raw["requires"].is_object());
         assert_eq!(raw["defaults"], saved.workflow_defaults());
         for key in ["routes", "tab", "files", "own", "targets", "engines"] {
@@ -2184,32 +2241,66 @@ mod tests {
         assert_eq!(loaded, saved);
         assert_eq!(loaded.tab, "2");
         assert!(!loaded.routes.get("mic_chatbox").translate);
+        let mut old = serde_json::to_value(saved.encode_document()).unwrap();
+        let migrated = Project::decode(&old).unwrap();
+        assert_eq!(migrated.encode(), saved.encode());
+        // On an empty graph an old route switch alone cannot safely create a path.
+        old["routes"]["mic_chatbox"]["on"] = json!(true);
+        assert!(!Project::decode(&old).unwrap().unresolved.is_empty());
         let mut doc = saved.encode();
         doc["defaults"]["translate"]["mic_chatbox"] = json!("false");
         assert!(!Project::decode(&doc).unwrap().unresolved.is_empty());
     }
 
     #[test]
-    fn earlier_schema3_imports_defaults_without_rebuilding_the_graph() {
+    fn schema3_migrates_in_memory_and_saves_only_schema4() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
-        let saved = core.save_project(approved(&core, "Compat")).unwrap();
+        let mut draft = approved(&core, "Compat");
+        assert!(draft.set_node_xy("tx.send", [700, 90]));
+        let saved = core.save_project(draft).unwrap();
+        let path = core.project_path(saved.id);
         let mut doc = serde_json::to_value(saved.encode_document()).unwrap();
-        doc["routes"]["mic_chatbox"]["on"] = json!(!saved.routes.get("mic_chatbox").on);
-        doc["files"][0] = json!(files::SRT);
-        doc["tab"] = json!("2");
-        let loaded = Project::decode(&doc).unwrap();
+        assert_eq!(doc["schema"], 3);
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let loaded = core.read_project(saved.id).unwrap();
         assert_eq!(loaded, saved);
-        assert!(loaded.encode().get("routes").is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), doc.to_string());
+
+        // The old reader honored these edits without moving the nodes.
+        doc["routes"]["mic_chatbox"]["on"] = json!(false);
+        doc["routes"]["mic_chatbox"]["translate"] = json!(false);
+        doc["tab"] = json!("2");
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let loaded = core.read_project(saved.id).unwrap();
+        assert!(loaded.unresolved.is_empty());
+        assert!(!loaded.routes.get("mic_chatbox").on);
+        assert!(!loaded.routes.get("mic_chatbox").translate);
+        assert_eq!(loaded.tab, "2");
+        assert_eq!(loaded.graph.coordinates().get("tx.send"), Some(&[700, 90]));
+        let saved = core.save_project(loaded).unwrap();
+        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["schema"], 4);
+        assert_eq!(raw["defaults"]["tab"], "2");
+        assert!(raw.get("routes").is_none() && raw.get("files").is_none());
+        assert_eq!(core.read_project(saved.id).unwrap(), saved);
     }
 
     #[test]
-    fn future_schema4_remains_read_only_unresolved() {
+    fn schema_version_controls_the_layout_and_unknown_versions_stay_read_only() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let path = core.project_path(1);
-        let future = r#"{"schema":4,"projectId":1,"revision":1,"name":"Future","nodes":[{"kind":"core.mic"}]}"#;
-        std::fs::write(&path, future).unwrap();
+        let saved = core.save_project(approved(&core, "Future")).unwrap();
+        let mut flat = serde_json::to_value(saved.encode_document()).unwrap();
+        flat["schema"] = json!(4);
+        assert!(!Project::decode(&flat).unwrap().unresolved.is_empty());
+        let mut doc = saved.encode();
+        doc["schema"] = json!(3);
+        assert!(!Project::decode(&doc).unwrap().unresolved.is_empty());
+        doc["schema"] = json!(5);
+        let future = doc.to_string();
+        std::fs::write(&path, &future).unwrap();
         let copy = core.saved_projects().pop().unwrap();
         assert!(!copy.unresolved.is_empty());
         assert!(!core.can_select_project(&copy));
@@ -2218,7 +2309,7 @@ mod tests {
     }
 
     #[test]
-    fn schema3_persists_added_renamed_and_rewired_nodes_and_rejects_unsafe_saves() {
+    fn schema4_persists_added_renamed_and_rewired_nodes_and_rejects_unsafe_saves() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut draft = core.default_project().duplicate("Custom Graph".into());
@@ -2246,7 +2337,7 @@ mod tests {
     }
 
     #[test]
-    fn schema3_template_origin_round_trips_for_bundled_empty_existing_and_share_export() {
+    fn schema4_template_origin_round_trips_for_bundled_empty_existing_and_share_export() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
 
@@ -2300,7 +2391,7 @@ mod tests {
         assert!(reloaded_empty.graph.nodes.is_empty());
         assert_eq!(reloaded_empty.graph.template_origin, None);
 
-        // 3. Existing schema 3 file without templateOrigin reads cleanly as template_origin = None.
+        // 3. Existing schema 4 file without templateOrigin reads cleanly as template_origin = None.
         let mut existing = core.default_project().duplicate("Existing No Origin".into());
         existing.graph.template_origin = None;
         let saved_existing = core.save_project(existing).unwrap();
@@ -2357,7 +2448,7 @@ mod tests {
     }
 
     #[test]
-    fn schema3_preserves_requires_and_custom_edges_and_rejects_unknown_fields() {
+    fn schema4_preserves_requires_and_custom_edges_and_rejects_unknown_fields() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let draft = approved(&core, "WithRequires");
@@ -2749,7 +2840,7 @@ mod tests {
     }
 
     #[test]
-    fn file_only_plan_requires_a_standalone_marker() {
+    fn schema3_file_only_bits_become_explicit_standalone_markers() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
         let mut plan = core.default_project().duplicate("File".into());
@@ -2760,7 +2851,11 @@ mod tests {
         let mut doc = serde_json::to_value(saved.encode_document()).unwrap();
         doc["nodes"][0]["settings"].as_object_mut().unwrap().remove("standalone");
         let loaded = Project::decode(&doc).unwrap();
-        assert_eq!(loaded.files, [0; 4]);
+        assert_eq!(loaded.files, saved.files);
+        assert_eq!(loaded.encode()["nodes"][0]["settings"]["standalone"], true);
+        assert_eq!(Project::decode(&loaded.encode()).unwrap(), loaded);
+        doc["files"][1] = json!(0);
+        assert_eq!(Project::decode(&doc).unwrap().files, [0; 4]);
     }
 
     #[test]
@@ -3363,7 +3458,8 @@ mod tests {
 
         let saved = core.save_project(legacy).unwrap();
         let path = core.project_path(saved.id);
-        let raw_on_disk = std::fs::read_to_string(&path).unwrap();
+        let raw_on_disk = serde_json::to_string(&saved.encode_document()).unwrap();
+        std::fs::write(&path, &raw_on_disk).unwrap();
         assert!(raw_on_disk.contains("\"tx.mic\"") && raw_on_disk.contains("\"tx.ocr\""));
         assert!(!raw_on_disk.contains("\"tx.send\"") && !raw_on_disk.contains("\"tx.receive\""));
 

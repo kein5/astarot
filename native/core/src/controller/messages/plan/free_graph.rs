@@ -635,7 +635,7 @@ pub struct TemplateOrigin {
     pub version: u32,
 }
 
-/// Free-placement node graph embedded in a schema 3 plan.
+/// Free-placement node graph embedded in Schema 3 and 4 workflows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FreeGraph {
@@ -2037,7 +2037,7 @@ impl FreeGraph {
     /// Single owner for deriving runtime `(routes, files, tab)` purely from this graph.
     ///
     /// Both UI edits (node toggles, consent approval, wiring, deletion, templates, undo/redo,
-    /// inspector changes) and Schema 3 loading use this derivation so the
+    /// inspector changes) and workflow loading use this derivation so the
     /// same graph always produces the exact same runtime `routes`, `files`, and `tab`.
     pub fn derive_runtime_state(
         &self,
@@ -2416,7 +2416,6 @@ impl FreeGraph {
     /// Extracts route/file/tab state implied by a canonical graph's nodes and edges so
     /// `matches_canonical_structure` can compare it against `FreeGraph::canonical`
     /// (or `canonical_legacy_four_tx` for saved pre-multi-input plans).
-    #[cfg(test)]
     pub fn implied_state(&self) -> Option<(RouteSwitches, [u8; 4], String)> {
         let (routes, file_bits, tab) = self.derive_runtime_state(&RouteSwitches::default());
         let has_new = self.nodes.iter().any(|n| n.id == "tx.send")
@@ -2432,7 +2431,6 @@ impl FreeGraph {
 
     /// Returns true if this graph's nodes and edges match the canonical projection of its own
     /// implied route/file/tab state (independent of array order or explicit `enabled: true`).
-    #[cfg(test)]
     pub fn matches_canonical_structure(&self) -> bool {
         let Some((routes, file_bits, tab)) = self.implied_state() else {
             return false;

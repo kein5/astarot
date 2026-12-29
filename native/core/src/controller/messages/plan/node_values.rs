@@ -6,8 +6,7 @@
 //! voices for the others. A node holds the latter with the engine it is of, and never reads with
 //! the voice of another one.
 //!
-//! - They are kept in [`GraphNode::settings`], and so in the workflow's file. The schema stays 3:
-//!   an older version keeps the keys it does not know and uses its common settings.
+//! - They are kept in [`GraphNode::settings`], and so in the workflow's file.
 //! - A node without a value follows the common settings, and a translation the preset of its
 //!   workflow. So does every node of a file written before, of a template and of a new workflow. A
 //!   value that breaks the rules below counts as none.
@@ -1550,7 +1549,7 @@ mod tests {
         assert_eq!(read.graph.nodes.iter().find(|node| node.id == copy).unwrap().own_pitch(), Some(-5));
         // Device overrides stay in the node settings.
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
-        assert_eq!(raw["schema"], 3);
+        assert_eq!(raw["schema"], 4);
         let stored = |id: &str| raw["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap()["settings"].clone();
         assert_eq!(stored("in.mic")["device"], json!({ "auto": false, "id": "pipewire:desk", "name": "desk", "host": "PipeWire" }));
         assert_eq!(stored("in.speaker")["device"], json!({ "auto": true }));
@@ -1727,7 +1726,7 @@ mod tests {
         assert!(!node(&mut plan.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(Some(bad))));
         assert_eq!(plan.node_values().speaker_app, None);
 
-        // Setting SpeakerApp on core.speaker persists in schema 3 and does not leak into shared files.
+        // Setting SpeakerApp on core.speaker persists in the workflow and does not leak into shared files.
         assert!(node(&mut plan.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(Some(vrchat.clone()))));
         assert!(!node(&mut plan.graph, "in.speaker").set_own(&NodeValue::SpeakerApp(Some(vrchat.clone()))));
         assert!(node(&mut plan.graph, "in.speaker").has_own());
