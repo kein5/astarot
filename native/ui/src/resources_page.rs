@@ -473,21 +473,23 @@ impl ResourcesPage {
         });
 
         // 3. What safe mode holds off now, and what it held off in this session.
-        page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
-            setting_group(ui, theme, &text::SECTION_HOLDS.to_string(), |ui| {
-                if snap.safe_mode
-                    && (snap.outlook.is_none()
-                        || (self.test_snapshot.is_none()
-                            && (!self.cached.safe_mode
-                                || self.cached.deduction_gib != snap.deduction_gib)))
-                {
-                    segal_cpui::loading_readout(ui, theme, &usage_text::state::MEASURING.to_string(), 0);
-                } else {
-                    show_holds(ui, theme, page, &snap, &mut action);
-                }
-                show_hold_history(ui, theme, page, &snap.hold_history);
+        if snap.safe_mode || !snap.hold_history.is_empty() {
+            page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
+                setting_group(ui, theme, &text::SECTION_HOLDS.to_string(), |ui| {
+                    if snap.safe_mode
+                        && (snap.outlook.is_none()
+                            || (self.test_snapshot.is_none()
+                                && (!self.cached.safe_mode
+                                    || self.cached.deduction_gib != snap.deduction_gib)))
+                    {
+                        pending_meter(ui, theme);
+                    } else if snap.safe_mode {
+                        show_holds(ui, theme, page, &snap, &mut action);
+                    }
+                    show_hold_history(ui, theme, page, &snap.hold_history);
+                });
             });
-        });
+        }
 
         // 4. The main memory, which has a limit of its own, and the processor.
         setting_group(ui, theme, &text::SECTION_RAM_CPU.to_string(), |ui| {
@@ -499,38 +501,40 @@ impl ResourcesPage {
         });
 
         // 5. External plugins (unmeasured load slot) and serial execution limits (ADR-032).
-        setting_group(ui, theme, &text::SECTION_PLUGINS.to_string(), |ui| {
-            ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
-                let p = snap.plugins;
-                let active_line = tr!(
-                    text::PLUGIN_ACTIVE_SUMMARY,
-                    active = p.active_nodes,
-                    total = p.total_nodes
-                )
-                .to_string();
-                let serial_line = tr!(
-                    text::PLUGIN_SERIAL_LIMIT,
-                    depth = p.max_serial_depth,
-                    limit = p.serial_stage_limit
-                )
-                .to_string();
-                let timeout_line = tr!(
-                    text::PLUGIN_TIMEOUT_LIMIT,
-                    chain_sec = p.chain_timeout_ms / 1000,
-                    stage_sec = p.stage_timeout_ms / 1000
-                )
-                .to_string();
-                ui.text(active_line).w_fill().text_size(theme.typography.body);
-                ui.text(serial_line).w_fill().text_size(theme.typography.body);
-                ui.text(timeout_line).w_fill().text_size(theme.typography.body);
-                quiet_line_with_hint(
-                    ui,
-                    theme,
-                    &text::STATE_UNMEASURED.to_string(),
-                    &text::PLUGIN_UNMEASURED.to_string(),
-                );
+        if snap.plugins.total_nodes > 0 {
+            setting_group(ui, theme, &text::SECTION_PLUGINS.to_string(), |ui| {
+                ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
+                    let p = snap.plugins;
+                    let active_line = tr!(
+                        text::PLUGIN_ACTIVE_SUMMARY,
+                        active = p.active_nodes,
+                        total = p.total_nodes
+                    )
+                    .to_string();
+                    let serial_line = tr!(
+                        text::PLUGIN_SERIAL_LIMIT,
+                        depth = p.max_serial_depth,
+                        limit = p.serial_stage_limit
+                    )
+                    .to_string();
+                    let timeout_line = tr!(
+                        text::PLUGIN_TIMEOUT_LIMIT,
+                        chain_sec = p.chain_timeout_ms / 1000,
+                        stage_sec = p.stage_timeout_ms / 1000
+                    )
+                    .to_string();
+                    ui.text(active_line).w_fill().text_size(theme.typography.body);
+                    ui.text(serial_line).w_fill().text_size(theme.typography.body);
+                    ui.text(timeout_line).w_fill().text_size(theme.typography.body);
+                    quiet_line_with_hint(
+                        ui,
+                        theme,
+                        &text::STATE_UNMEASURED.to_string(),
+                        &text::PLUGIN_UNMEASURED.to_string(),
+                    );
+                });
             });
-        });
+        }
 
         action
     }
@@ -563,6 +567,11 @@ impl ResourcesPage {
                         blocked: None,
                     },
                 );
+                if !snap.safe_mode {
+                    page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
+                        page.tab_stop(&quiet_line_with_hint(ui, theme, &text::HOLDS_OFF.to_string(), &text::HOLDS_OFF_HINT.to_string()));
+                    });
+                }
                 slider_row(
                     ui,
                     theme,
@@ -793,9 +802,14 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
 }
 
 /// Why there is no GPU memory to draw. Answers the "i" beside it, where there is more to say.
+fn pending_meter(ui: &mut Ui<'_>, theme: &SegalTheme) {
+    ui.column().w_fill().h(8. * factor(theme)).rounded(theme.radii.control).bg(theme.palette.border).children(|_| {});
+}
+
 fn show_no_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) -> Option<cpui::Response> {
     let words = if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
-        usage_text::state::MEASURING
+        pending_meter(ui, theme);
+        return None;
     } else if snap.outlook.is_some_and(|o| o.machine.gpu.is_none()) && snap.usage.gpu_name.is_none() {
         return Some(quiet_line_with_hint(ui, theme, &text::NO_SEPARATE_GPU.to_string(), &text::NO_SEPARATE_GPU_HINT.to_string()));
     } else {
@@ -811,7 +825,7 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
         let words = match snap.usage.state {
             UsageState::Unsupported => usage_text::state::UNSUPPORTED,
             UsageState::Failed => usage_text::state::FAILED,
-            _ => usage_text::state::MEASURING,
+            _ => return pending_meter(ui, theme),
         };
         quiet_line(ui, theme, &words.to_string());
         return;
@@ -860,7 +874,11 @@ pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesS
         }
     });
     let Some(data) = data else {
-        show_no_memory(ui, theme, snap);
+        if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
+            quiet_line(ui, theme, &usage_text::state::MEASURING.to_string());
+        } else {
+            show_no_memory(ui, theme, snap);
+        }
         return;
     };
     show_graph_notes(ui, theme, snap, data);
@@ -994,10 +1012,6 @@ fn ago(moment: Instant) -> String {
 /// The features safe mode holds off now and why. What would let one start is behind the "i" of its
 /// row (decided on 2026-12-23).
 fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &ResourcesSnapshot, action: &mut Option<ResourcesAction>) {
-    if !snap.safe_mode {
-        page.tab_stop(&quiet_line_with_hint(ui, theme, &text::HOLDS_OFF.to_string(), &text::HOLDS_OFF_HINT.to_string()));
-        return;
-    }
     if snap.held.is_empty() {
         return quiet_line(ui, theme, &text::HOLDS_NONE.to_string());
     }
@@ -1753,7 +1767,7 @@ fn show_feature_breakdown(
     action: &mut Option<ResourcesAction>,
 ) {
     let Some(outlook) = snap.outlook else {
-        return quiet_line(ui, theme, &usage_text::state::MEASURING.to_string());
+        return pending_meter(ui, theme);
     };
     if !outlook.on.iter().any(|&on| on) {
         quiet_line(ui, theme, &text::NO_ACTIVE_FEATURES.to_string());
