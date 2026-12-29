@@ -217,6 +217,8 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 
 ## Concurrency and locks
 
+[Startup writers](startup-writers.json) lists the requests that must wait for startup under each credential or server lock. The endpoint tests compare this list with the routes in both directions.
+
 - Requests go into a queue, and 3 workers (`DEFAULT_WORKER_COUNT`) process them. Requests that use the same lock run in the order received (FIFO), and each sends its response before the next one starts. Requests with different locks can run in parallel and do not necessarily finish in the order they arrived. This queue does not guarantee order relative to messages that arrive on other paths, such as the microphone or OCR.
 - Each endpoint has a lock. `/set/enable/x` and `/set/disable/x` use the same lock. When a lock is in use, the first request for that lock is held in the queue until a completion signal. While it waits, it does not occupy a worker, and later requests for the same lock cannot overtake it. If the first request still cannot take the lock about 20 seconds after it started waiting, it returns 423 without being processed. The two transcription switches are an exception on disable. They cancel a pending bundled server wait on receipt and stay queued until the lock is free. A request that waits for initialization takes the lock only for a moment on each try (below); those moments do not start the 20 seconds of the request behind it. This timeout response does not wait for the running request to finish. Workers also wake at intervals of at most 0.5 seconds to check for a stop.
 - For translation and transcription engines with API keys, changing or deleting a key of the same service, choosing a model, changing the OpenAI-compatible or Custom Whisper URL and saving a URL and key pair are processed under the same lock in the order received. Requests for different services can run in parallel. Applying the settings and the prepared client also uses a shared lock. The shared lock is not held while the service is being queried ([Changing API keys](cross-cutting.md#changing-api-keys)).
@@ -574,6 +576,8 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 これらは`src-ui/logics/useReceiveRoutes.test.ts`、`src-ui/logics/common/sidecarSession.test.ts`（0.8.x）、`ipcClient.test.ts`で、起動と中核のセッションのイベントを模擬して検証する。
 
 ## 並行性とロック
+
+[起動完了を待つ書き込み](startup-writers.json)に、認証情報とサーバーのロックごとに対象の要求を挙げています。エンドポイントの試験で一覧と実装を双方向に照合します。
 
 - 要求はキューに入り、3本のワーカー（`DEFAULT_WORKER_COUNT`）が処理する。同じロックを使う要求は受信順（FIFO）に実行し、応答を出してから次へ進む。異なるロックの要求は並行に実行でき、届いた順に終わるとは限らない。マイク・OCRなど別経路から届くメッセージとの順序は、このキューでは保証しない。
 - エンドポイントごとにロックがある。`/set/enable/x`と`/set/disable/x`は同じロックを使う。同じロックが使用中なら、そのロックの先頭要求をキューに保持して完了通知を待つ。待機中はワーカーを専有せず、後続の同一ロック要求も追い越させない。先頭要求がロック待ちを始めて約20秒たっても取れなければ、処理せず423を返す。マイク入力と聞き取りをオフにする要求は例外である。受信時に同梱サーバーの起動待ちを取り消し、ロックが空くまでキューに残る。初期化を待つ要求は、試すたびにロックを一瞬だけ取る（下の項目）。その間は、うしろの要求の20秒を数え始めない。この期限切れの応答は、実行中の要求の完了を待たない。ワーカーは停止確認のため最大0.5秒ごとにも起きる。

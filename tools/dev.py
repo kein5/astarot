@@ -69,7 +69,8 @@ RUST_READS = ("DESIGN.md", "LICENSE", "NOTICE.md", "config/pipewire/", "distribu
               "docs/internals/plugin.schema.json", "docs/internals/plugin-compatibility.json",
               "docs/records/core-integration.md",
               "docs/records/rvc-base-artifacts.proposal.json",
-              "docs/spec/reference/error-codes.md", "docs/spec/reference/ipc-endpoints.md", "fonts/", "locales/",
+              "docs/spec/reference/error-codes.md", "docs/spec/reference/ipc-endpoints.md", "docs/spec/startup-writers.json",
+              "fonts/", "locales/",
               "tests/contracts/", "tools/appimage/astarot.desktop", "tools/spec_core_catalog.json", "tools/state_machines/")
 # What check --changed runs for any change. These scopes finish in seconds, and they read files all
 # over the repository (tests/voice reads Rust sources, lock files and pages of the guide), so a list
