@@ -1601,3 +1601,18 @@ fn active_plugin_actions_render_and_trigger_without_hiding_mute_or_stop_all() {
         }]
     );
 }
+
+#[test]
+fn the_message_window_buttons_have_distinct_names_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = with_message(SendRules::default());
+        let mut labels = std::collections::HashSet::new();
+        for (_, node) in stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button) {
+            let label = node.label().unwrap_or_default();
+            assert!(!label.trim().is_empty());
+            assert!(labels.insert(label.to_owned()), "{language} {label}");
+        }
+        assert!(!labels.is_empty());
+    }
+}
