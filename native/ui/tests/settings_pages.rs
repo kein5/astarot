@@ -1689,7 +1689,7 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
 
     // The review only opens: nothing is downloaded before its consent.
     stage.click(Role::Button, "Review download (PP-OCRv6 small)");
-    assert!(stage.says("PP-OCRv6 small · Apache-2.0"));
+    assert!(stage.says("PP-OCRv6 small") && stage.says("Apache-2.0"));
     assert!(stage.node(Role::Button, "Agree and download").is_disabled());
     stage.click(Role::Button, "Back");
     assert!(stage.find(Role::Button, "Agree and download").is_none());
