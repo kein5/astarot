@@ -54,8 +54,6 @@ pub const SLOTS: [&str; 8] =
 pub const MAX_CHARS: usize = 500;
 /// The longest audio a slot takes, in seconds.
 pub const AUDIO_MAX_SECONDS: u32 = 30;
-/// The longest label of a phrase's button on the control panel, in characters.
-pub const LABEL_MAX_CHARS: usize = 80;
 /// How often a recording is asked about while it runs.
 pub const RECORDING_EVERY: Duration = Duration::from_millis(500);
 
@@ -142,16 +140,9 @@ pub fn phrase_problem(text: &str) -> Option<Key> {
     (text.chars().count() > MAX_CHARS).then_some(text::errors::TOO_LONG)
 }
 
-/// What the control panel shows of a phrase: one line, at most [`LABEL_MAX_CHARS`] characters,
-/// cut with an ellipsis.
+/// Keep the full accessible name and tooltip. The panel clips only the painted line.
 pub fn label_of(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let characters: Vec<char> = line.chars().collect();
-    if characters.len() <= LABEL_MAX_CHARS {
-        return line;
-    }
-    let cut: String = characters[..LABEL_MAX_CHARS - 1].iter().collect();
-    format!("{}…", cut.trim_end())
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What the control panel's button shows of a slot: its words, or, for a slot with audio and no
@@ -1158,12 +1149,11 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_label_is_one_line_cut_with_an_ellipsis() {
+    fn the_panel_label_keeps_the_words_that_distinguish_long_phrases() {
         assert_eq!(label_of("  よろしく  お願いします "), "よろしく お願いします");
         let long = "あ".repeat(100);
-        let label = label_of(&long);
-        assert_eq!(label.chars().count(), 80);
-        assert!(label.ends_with('…'));
+        assert_eq!(label_of(&format!("{long} A")), format!("{long} A"));
+        assert_ne!(label_of(&format!("{long} A")), label_of(&format!("{long} B")));
     }
 
     #[test]

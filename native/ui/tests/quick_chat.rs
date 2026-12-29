@@ -340,7 +340,7 @@ fn a_refused_message_stays_with_the_reason_and_can_be_sent_again() {
     let mut stage = Stage::new(Shown::Refused, true);
     stage.app.draft = "try again".into();
     stage.frames(2);
-    assert!(stage.says(REFUSAL));
+    assert_eq!(stage.names().iter().filter(|(role, label)| *role == Role::Status && label.contains(REFUSAL)).count(), 1);
     stage.key(Key::Enter);
     assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
 }
@@ -448,7 +448,7 @@ fn a_taken_message_is_told_until_the_next_one_is_typed() {
     let now = stage.now();
     stage.app.screen.sent(now);
     stage.frames(2);
-    assert!(stage.says(&sent), "{:?}", stage.names());
+    assert_eq!(stage.names().iter().filter(|(role, label)| *role == Role::Status && label == &sent).count(), 1);
     stage.wait(1500);
     assert!(!stage.says(&sent), "it goes by itself");
 
