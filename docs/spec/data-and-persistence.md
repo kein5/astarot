@@ -47,6 +47,8 @@ From 0.12.0, ASTAROT discards `LOCAL_ASR_MIGRATION` and the old model download c
 
 ASTAROT opens Schema 3 workflows. It lists Schema 1 and 2 files as unresolved and leaves them untouched. Save them in Schema 3 with an earlier release before upgrading.
 
+Schema 3 groups the workflow's language slots (`own`, `targets`), translation engines (`engines`), preset (`tab`) and per-route translation preferences (`translate`) under `defaults`. The graph determines active routes and file outputs. The preset and translation preferences apply where the graph leaves them unspecified. ASTAROT reads the defaults from earlier Schema 3 files and writes the grouped form on the next save. CLI snapshots still include the runtime fields.
+
 From 0.3 to 0.5, a saved file whose step was behind was migrated at the end of loading (`Config._migrateLocalASR`; the Python versions and the 0.5 series of the Rust core).
 
 | Step | What versions up to 0.5 did |
@@ -747,6 +749,12 @@ IPCでやり取りする主なデータの形と、ディスクに残すファ�
 0.12.0からは設定を読み込むときに`LOCAL_ASR_MIGRATION`と旧版のモデル取得の同意を破棄します。保存しても書き戻しません。0.5以前の版で開くと移行処理が再び走ることがあります。
 
 ワークフローはSchema 3のファイルを開けます。Schema 1と2は未解決として一覧に残し、ファイルには手を加えません。更新前に旧版でSchema 3に保存してください。
+
+Schema 3ではワークフローごとの既定値を`defaults`にまとめます。言語枠（`own`と`targets`）、翻訳エンジン（`engines`）、プリセット（`tab`）と経路ごとの翻訳設定（`translate`）が対象です。
+
+有効な経路とファイル出力はグラフから復元します。グラフからプリセットや翻訳設定が決まらない場合は既定値を使います。
+
+以前のSchema 3からも既定値を読み込み、次に保存するときにまとめます。CLIの応答には引き続き実行時の状態を含めます。
 
 0.3 から 0.5 までは、段階が足りない保存ファイルを読み込みの最後に移していた（`Config._migrateLocalASR`。Python の版と Rust の中核の 0.5 系）。
 

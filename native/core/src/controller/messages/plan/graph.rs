@@ -1534,9 +1534,11 @@ impl Library<'_> {
         let document = checked.encode_document();
         let before = if dry_run {
             previous
-                .map(serde_json::from_value::<StoredWorkflowDocument>)
-                .transpose()
-                .map_err(|_| Io)?
+                .map(|data| -> Result<_> {
+                    let previous = Project::decode(&data).ok_or(Io)?;
+                    Ok(StoredWorkflowDocument::Schema3(previous.encode_document()))
+                })
+                .transpose()?
         } else {
             None
         };
@@ -1612,8 +1614,7 @@ impl Library<'_> {
                     }));
                 }
                 let p = p.checked()?;
-                let document: StoredWorkflowDocument =
-                    serde_json::from_value(data).map_err(|_| Io)?;
+                let document = StoredWorkflowDocument::Schema3(p.encode_document());
                 let provider_matches = if id == 0 {
                     Some(true)
                 } else {

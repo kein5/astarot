@@ -1136,8 +1136,7 @@ impl FreeGraph {
     }
     /// Reads the registration of each plugin node that a workflow file has on. One whose program
     /// has no permission here, or cannot run where it is, comes back off.
-    pub(crate) fn restore_plugins(&mut self, root: &Path) -> bool {
-        let mut disabled = false;
+    pub(crate) fn restore_plugins(&mut self, root: &Path) {
         for i in 0..self.nodes.len() {
             let n = &self.nodes[i];
             if n.kind != "core.plugin" || n.explicit_enabled() != Some(true) {
@@ -1152,10 +1151,8 @@ impl FreeGraph {
                 self.nodes[i]
                     .settings
                     .insert("enabled".into(), json!(false));
-                disabled = true;
             }
         }
-        disabled
     }
 }
 

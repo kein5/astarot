@@ -1548,15 +1548,15 @@ mod tests {
             speech_inputs: None,
         });
         assert_eq!(read.graph.nodes.iter().find(|node| node.id == copy).unwrap().own_pitch(), Some(-5));
-        // The format is the one an older version reads: only the open settings of a node grew.
+        // Device overrides stay in the node settings.
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(core.project_path(saved.id)).unwrap()).unwrap();
         assert_eq!(raw["schema"], 3);
         let stored = |id: &str| raw["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap()["settings"].clone();
         assert_eq!(stored("in.mic")["device"], json!({ "auto": false, "id": "pipewire:desk", "name": "desk", "host": "PipeWire" }));
         assert_eq!(stored("in.speaker")["device"], json!({ "auto": true }));
         assert_eq!((read.preset_of(TextSource::Speaker), read.preset_of(TextSource::Mic)), ("2", "1"));
-        // An older version reads the preset of the workflow here, and one on every translation.
-        assert_eq!((stored("tx.receive")["languagePreset"].clone(), stored("tx.receive")["tab"].clone(), raw["tab"].clone()), (json!("2"), json!("1"), json!("1")));
+        // The translation node can override the workflow preset.
+        assert_eq!((stored("tx.receive")["languagePreset"].clone(), stored("tx.receive")["tab"].clone(), raw["defaults"]["tab"].clone()), (json!("2"), json!("1"), json!("1")));
         assert_eq!((stored("rvc.self")["pitch"].clone(), stored("rvc.self")["indexRate"].clone()), (json!(3), json!(0.5)));
         // A shared file leaves the devices and the names of this PC behind.
         let shared = read.share();

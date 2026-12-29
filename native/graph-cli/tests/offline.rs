@@ -545,6 +545,15 @@ fn rejected_edits_and_previews_do_not_write() {
     assert_eq!(preview["action"], "mutated");
     assert_eq!(preview["dryRun"], true);
     assert_eq!(preview["document"]["revision"], 2);
+    let stored: Value = serde_json::from_slice(&original).unwrap();
+    assert!(stored["defaults"].is_object());
+    assert!(stored.get("routes").is_none() && stored.get("files").is_none());
+    assert_eq!(preview["before"]["revision"], 1);
+    for snapshot in [&preview["before"], &preview["document"]] {
+        assert_eq!(snapshot["tab"], stored["defaults"]["tab"]);
+        assert!(snapshot["routes"].is_object() && snapshot["files"].is_array());
+        assert!(snapshot.get("defaults").is_none());
+    }
     run(d, &["graph", "add", "1", "unknown.kind"], 3);
     run(
         d,

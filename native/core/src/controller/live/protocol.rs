@@ -82,7 +82,7 @@ pub struct Schema3GraphDocument {
     pub template_origin: Option<TemplateOrigin>,
 }
 
-/// Full saved Schema 3 workflow document (`Project::encode`).
+/// CLI snapshot of a Schema 3 workflow, including derived runtime fields.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDocument {
@@ -121,7 +121,7 @@ pub struct LegacyProjectDocument {
     pub files: Option<[u8; 4]>,
 }
 
-/// Stored workflow document as persisted on disk (Schema 3 or legacy Schema 1/2).
+/// Workflow snapshot in CLI responses, including responses from older servers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StoredWorkflowDocument {

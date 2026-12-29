@@ -1,9 +1,8 @@
 //! Free-placement node graph schema (schema 3) for ASTAROT conversion plans.
 //!
 //! Each saved plan stores explicit node coordinates (`xy`), typed ports, directed edges,
-//! and dependency declarations (`requires`), while co-writing the legacy route/language
-//! fields during the compatibility window. If an older version edits the legacy fields,
-//! decoding prefers the legacy values while preserving any saved node coordinates.
+//! dependency declarations (`requires`) and workflow defaults. The graph determines
+//! which routes and file outputs are active.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -1167,7 +1166,7 @@ impl FreeGraph {
     }
 
     /// Builds the legacy 4-translate canonical graph (`tx.mic`, `tx.chat`, `tx.speaker`, `tx.ocr`)
-    /// so saved pre-multi-input Schema 3 plans continue to validate, reconcile, and sync without
+    /// so saved pre-multi-input Schema 3 plans continue to validate and sync without
     /// rewriting user workflows.
     pub(crate) fn canonical_legacy_four_tx(
         routes: &RouteSwitches,
@@ -2038,7 +2037,7 @@ impl FreeGraph {
     /// Single owner for deriving runtime `(routes, files, tab)` purely from this graph.
     ///
     /// Both UI edits (node toggles, consent approval, wiring, deletion, templates, undo/redo,
-    /// inspector changes) and schema 3 decode/save reconciliation use this derivation so the
+    /// inspector changes) and Schema 3 loading use this derivation so the
     /// same graph always produces the exact same runtime `routes`, `files`, and `tab`.
     pub fn derive_runtime_state(
         &self,
@@ -2417,6 +2416,7 @@ impl FreeGraph {
     /// Extracts route/file/tab state implied by a canonical graph's nodes and edges so
     /// `matches_canonical_structure` can compare it against `FreeGraph::canonical`
     /// (or `canonical_legacy_four_tx` for saved pre-multi-input plans).
+    #[cfg(test)]
     pub fn implied_state(&self) -> Option<(RouteSwitches, [u8; 4], String)> {
         let (routes, file_bits, tab) = self.derive_runtime_state(&RouteSwitches::default());
         let has_new = self.nodes.iter().any(|n| n.id == "tx.send")
@@ -2432,8 +2432,7 @@ impl FreeGraph {
 
     /// Returns true if this graph's nodes and edges match the canonical projection of its own
     /// implied route/file/tab state (independent of array order or explicit `enabled: true`).
-    /// Used during legacy-field reconciliation so custom Stage 2 nodes, edges, or settings are
-    /// never silently discarded when an older version edits the co-written legacy fields.
+    #[cfg(test)]
     pub fn matches_canonical_structure(&self) -> bool {
         let Some((routes, file_bits, tab)) = self.implied_state() else {
             return false;
@@ -2446,8 +2445,7 @@ impl FreeGraph {
         if self.nodes.len() != expected.nodes.len() || self.edges.len() != expected.edges.len() {
             return false;
         }
-        // The consent record is independent of the wiring. A legacy rewrite
-        // rebuilds the canonical graph without transferring this grant.
+        // The consent record is independent of the wiring.
         let mut nodes = self.nodes.clone();
         for node in &mut nodes {
             if node.consent_confirmed() {
