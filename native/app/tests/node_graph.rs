@@ -3896,7 +3896,15 @@ fn sidebar_shortcut_opens_hotkeys_above_resources() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let name = PageId::Hotkeys.label().to_string();
-    for (width, height) in [(870., 654.), (640., 480.)] {
+    // Start from the graph for each click. Probe the center and two pixels inside each edge.
+    for (width, height, fx, fy) in [
+        (870., 654., 0.5, 0.5),
+        (870., 654., 0., 0.5),
+        (870., 654., 1., 0.5),
+        (870., 654., 0.5, 0.),
+        (870., 654., 0.5, 1.),
+        (640., 480., 0.5, 0.5),
+    ] {
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
@@ -3909,10 +3917,14 @@ fn sidebar_shortcut_opens_hotkeys_above_resources() {
         let shortcut = button(&name);
         let resources = button(&ng::sidebar::RESOURCES.to_string());
         assert!(shortcut.y1 <= resources.y0);
-        assert_eq!((shortcut.width(), shortcut.height()), (resources.width(), resources.height()));
-        save_offscreen_png(&target, &format!("hotkeys-{width}.png"));
-        click_access_node(&mut ctx, &mut target, &mut app, &name);
-        assert!(!app.is_graph_workspace());
+        assert_eq!((shortcut.x0, shortcut.x1, shortcut.height()), (resources.x0, resources.x1, resources.height()));
+        if fx == 0.5 && fy == 0.5 {
+            save_offscreen_png(&target, &format!("hotkeys-{width}.png"));
+        }
+        let x = shortcut.x0 + 2. + (shortcut.width() - 4.) * fx;
+        let y = shortcut.y0 + 2. + (shortcut.height() - 4.) * fy;
+        click_at(&mut ctx, &mut target, &mut app, x as f32, y as f32);
+        assert!(!app.is_graph_workspace(), "click at ({x}, {y}) in {shortcut:?}");
         assert_eq!(app.settings_frame().page(), PageId::Hotkeys);
     }
     run.shutdown();
