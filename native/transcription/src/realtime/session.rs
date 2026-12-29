@@ -360,6 +360,7 @@ impl std::fmt::Debug for AuthKey {
 #[derive(Clone)]
 pub struct Session {
     verification: Option<Arc<dyn Verification>>,
+    on_level: Option<Arc<dyn Fn(u32) + Send + Sync>>,
     sounds: Option<crate::sound_events::Observer>,
     preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
@@ -496,6 +497,7 @@ impl Session {
     pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
             verification: None,
+            on_level: None,
             sounds: None,
             preview: None,
             caption_worker: None,
@@ -537,6 +539,12 @@ impl Session {
     /// Optional `Authorization: Bearer` key sent when opening `/v1/realtime` on an external server.
     pub fn with_auth_key(mut self, auth_key: Option<AuthKey>) -> Self {
         self.auth_key = auth_key.filter(|key| !key.as_str().trim().is_empty());
+        self
+    }
+
+    /// Observe the RMS of blocks admitted past the mute boundary.
+    pub fn with_level_observer(mut self, observe: impl Fn(u32) + Send + Sync + 'static) -> Self {
+        self.on_level = Some(Arc::new(observe));
         self
     }
 
@@ -1115,6 +1123,13 @@ impl Session {
                     }
                     if let Some(observer) = &self.sounds {
                         sounds.feed_in(observer, epoch, &frame, 48000, 1);
+                    }
+                    // Measure the input before speech resampling and silence gating. The
+                    // workflow threshold may be lower than the recognition silence floor.
+                    if boundary % 2 == 0 && !awaiting_silence && self.inner.boundary.current() == boundary
+                        && let Some(observe) = &self.on_level
+                    {
+                        observe(pcm::rms(&frame));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
