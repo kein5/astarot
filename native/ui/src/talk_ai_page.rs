@@ -510,41 +510,62 @@ impl TalkAiPage {
         dialog(ui, theme, REVIEW_DIALOG, &consent::TITLE.to_string(), |ui| {
             if pending { segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0); }
             ui.text(output::SENDS.to_string()).w_fill();
-            ui.text(format!("{} · {}", output::MICROPHONE, microphone.1)).w_fill();
             let name = entry["name"].as_str().unwrap_or_default();
-            ui.text(format!("{name} · {}", review.destination)).w_fill();
+            let mut route = vec![
+                (output::MICROPHONE, microphone.1.clone()),
+                (output::REVIEW_AI, format!("{name} · {}", review.destination)),
+            ];
+            let mut outputs = Vec::new();
+            for (purpose, device) in [(output::GAME, game), (output::STREAM, stream)] {
+                if let Some(id) = device {
+                    let label = devices.iter().find(|(key, _)| key == id).map_or(id, |(_, name)| name.as_str());
+                    outputs.push(format!("{purpose} · {label}"));
+                }
+            }
+            if !outputs.is_empty() {
+                let title = if outputs.len() == shared.len() { output::REVIEW_OUTPUTS } else { output::REVIEW_DEVICES };
+                route.push((title, outputs.join("\n")));
+            }
+            ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
+                for (index, (title, value)) in route.into_iter().enumerate() {
+                    if index > 0 {
+                        ui.text("→");
+                    }
+                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
+                        ui.text(title.to_string()).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
+                        ui.text(value).w_fill();
+                    });
+                }
+            });
             if review.provider == "chatgpt_plan" {
                 ui.text(text::chatgpt_plan::CONSENT_NOTE.to_string()).w_fill();
             } else if entry["cloud"] == true {
                 ui.text(consent::CLOUD.to_string()).w_fill();
             }
-            for (purpose, device) in [(output::GAME, game), (output::STREAM, stream)] {
-                if let Some(id) = device {
-                    let label = devices.iter().find(|(key, _)| key == id).map_or(id, |(_, name)| name.as_str());
-                    ui.text(format!("{purpose} · {label}")).w_fill();
-                }
-            }
-            let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
-            focus_when_shown(ui, &cancel);
-            if cancel.clicked() {
-                cancelled = true;
-                return;
-            }
-            // Keep the first target in place. Repeated clicks and Enter must never
-            // land on the final consent, even when both arrive in adjacent frames.
+            // Only a permission already present at frame start can enable Start.
+            let can_start = !public || self.acknowledged;
             if public {
-                ui.text(output::PERMISSION_STEP.to_string()).w_fill();
-                let ack = ui.key("share-answers", |ui| {
-                    ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
+                ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
+                    let step = if self.acknowledged { output::START_STEP } else { output::PERMISSION_STEP };
+                    ui.text(step.to_string()).w_fill();
+                    let ack = ui.key("share-answers", |ui| {
+                        ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
+                    });
+                    if !self.acknowledged && ack.clicked() {
+                        self.acknowledged = true;
+                        ui.request_repaint();
+                    }
                 });
-                if !self.acknowledged {
-                    self.acknowledged = ack.clicked();
-                    return;
-                }
-                ui.text(output::START_STEP.to_string()).w_fill();
             }
-            let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().disabled(pending).response());
-            agreed = !pending && agree.clicked();
+            crate::confirm::answers(ui, theme, |ui| {
+                let cancel = ui.button(consent::CANCEL.to_string()).outline().response();
+                focus_when_shown(ui, &cancel);
+                cancelled = cancel.clicked();
+                if can_start {
+                    let agree = ui.key("start-conversation", |ui| ui.button(consent::AGREE.to_string()).primary().disabled(pending).response());
+                    agreed = !cancelled && !pending && agree.clicked();
+                }
+            });
         });
         if !ui.is_dialog_open(REVIEW_DIALOG) {
             // Dismissal also wins over a device refresh reply arriving in the same frame.
