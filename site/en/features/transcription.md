@@ -4,7 +4,11 @@ route: transcription
 
 # Speech recognition (ASR) and realtime captions
 
-Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download Silero VAD in "Voice activity detection (VAD)" and a recognition model in "Speech recognition". Check the license and size, then agree to download. If no engine is selected, "Local (speech.cpp)" is selected by itself when the download finishes. If you already use a cloud engine, it stays selected.
+ASTAROT turns your voice and other players' voices into text. The settings are under Settings → "Speech recognition (ASR)".
+
+What you and others say appears as text in "Log" in the sidebar, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
+
+Under Settings → "Speech recognition (ASR)" → "On your PC (speech.cpp)", download Silero VAD in "Voice activity detection (VAD)" and a recognition model in "Speech recognition". Check the license and size, then agree to download. If no engine is selected, "Local (speech.cpp)" is selected automatically when the download finishes. If you already use a cloud engine, it stays selected.
 
 ![Download options for Silero VAD and speech recognition models](/screenshots/en/asr-models.webp)
 
@@ -14,17 +18,13 @@ At first, recognition listens for the languages of the language preset. To chang
 
 When you turn on a workflow with the microphone or listening connected, recognition starts too. To start or stop one of them, press the "Mic input" or "Listening" icon on the control panel.
 
-### Microphone captions in a separate process
+## Microphone captions in a separate process
 
 If you run your own speech.cpp server with a recognition model and Silero VAD, select "External server" in Speech recognition settings. Enter its local URL, such as `http://127.0.0.1:8080`, and the model ID. These settings also apply to Listening.
 
 Choose "Allow for captions only" to pass microphone audio through a separate ASTAROT process. Turn on Mic input to start. The captions stay out of chat, speech playback and Talk AI. If the process stops, check the server and turn Mic input on again.
 
 Review access again after an app update or a change of server or model. Choose "Revoke and use direct recognition" to restore the usual message outputs the next time you start Mic input.
-
-Turns your voice and other players' voices into text. The settings are under Settings → "Speech recognition (ASR)".
-
-What you and others say appears as text in "Log" in the sidebar, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
 
 ## What you need
 
@@ -51,9 +51,9 @@ Neither comes with the app: download them, or point to files you have ([Model do
 
 The sizes are those of the file speech.cpp fetches by default. Each recognition model also comes in other file types (quantizations), which you choose when you download it ([Downloading models](../guide/models)).
 
-With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog below downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that tells the language (Qwen3-ASR 1.7B when the GPU has room, otherwise Qwen3-ASR 0.6B) for Listening.
+With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog below downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that detects the language (Qwen3-ASR 1.7B when the GPU has room, otherwise Qwen3-ASR 0.6B) for Listening.
 
-- If you talk with people who don't speak Japanese, choose Qwen3-ASR.
+- If you talk with people who do not speak Japanese, choose Qwen3-ASR.
 - "Detect automatically (auto)" needs a model that can detect the language, such as Qwen3-ASR.
 
 ## Steps
@@ -111,7 +111,7 @@ On Linux it pastes into apps that run as X11/XWayland windows, such as VRChat un
 
 On Windows, the speech recognition used by the control panel's "Mic input" and "Listening" switches is chosen under Settings → "Speech recognition (ASR)" → "Transcription engine used for speech recognition". If you turn transcription on before choosing an engine, a "Choose speech recognition" screen opens.
 
-The engines come in two systems. The choice lists them under the two names, and the page shows each system's settings below it in the same order.
+The engines are grouped into local and API options. The selector lists them under those two headings, and the settings below follow the same order.
 
 - "On your PC (speech.cpp)": with "Local (speech.cpp)", audio is turned into text by a speech.cpp server on your PC, and it never leaves your PC. The switches run realtime captions. It needs a recognition model and Silero VAD ([What you need](#what-you-need)). Download them under "On your PC (speech.cpp)", or register model files of your own ([Use your own models](../guide/custom-models#asr)); a model you registered is marked "Your model".
 - "API (cloud or your own server)": Groq Whisper, OpenAI Whisper, Deepgram and Custom Whisper server. Audio is sent to that service or server to be turned into text. An engine can be chosen once you open its line and register its API key. Custom Whisper server is a Whisper server you provide yourself, marked "Your server" ([Use your own models](../guide/custom-models#whisper-server)). At start the app contacts only the engine you have selected and servers running on your PC; any other engine has its key checked when you select it.
@@ -125,6 +125,10 @@ Local (speech.cpp) transcribes the languages its recognition model supports (30 
 "Bundled server" and "External server" under "ASR server", first in "On your PC (speech.cpp)", are both speech.cpp servers. The external server is a speech.cpp server you start yourself on your PC or on another PC on your LAN. When the external server runs on your PC, audio stays on your PC; when it runs on another PC on your LAN, audio is sent to that PC ([Privacy](../guide/privacy#servers-on-another-pc-on-your-lan)).
 
 On Linux, "Mic input" and "Listening" always run realtime captions, whatever engine is chosen.
+
+## Term dictionary
+
+In Speech recognition settings, search for "Term dictionary". Enter a term with its readings, such as `猫=ねこ`, and press Add. Search by spelling or reading to edit or remove a term. To import a dictionary, enter its HTTPS URL and preview the terms. Applying the preview replaces your terms and turns off the built-in terms. Cancel to keep your dictionary.
 
 ## Check that it works
 
@@ -146,7 +150,3 @@ Telling speakers apart was checked on Windows 11 with conversations of two to si
 :::
 
 See [Troubleshooting](../guide/troubleshooting) for fixes by symptom.
-
-## Term dictionary
-
-In Speech recognition settings, search for “Term dictionary”. Enter a term with its readings, such as `猫=ねこ`, and press Add. Search by spelling or reading to edit or remove a term. To import a dictionary, enter its HTTPS URL and preview the terms. Applying the preview replaces your terms and turns off the built-in terms. Cancel to keep your dictionary.

@@ -53,15 +53,15 @@ flow:
       sub: サイドバーやSteamVR手首ランチャーで切り替え
 pillars:
   kicker: 基本のワークフロー
-  title: 使う場面に合わせて選ぶ3つの軸
+  title: 使う場面に合わせて選べる主な機能
   subtitle: 必要なノードだけを選んで動かせます。
   linkText: やりたいことから探す
   link: /ja/guide/tasks
   items:
     - id: captions
       meta: ASR · 翻訳 · OCR
-      title: 話す・聴く・画面の文字を字幕に
-      details: マイク・スピーカー音声と画面上のチャットを文字にし、翻訳して字幕へ出します。
+      title: 話す・聞く・画面の文字を字幕に
+      details: 同梱のspeech.cppや外部APIでマイク・スピーカー音声と画面上のチャットを文字にし、翻訳して字幕へ出します。
       screenshot:
         src: /screenshots/ja/captions-on-screen.webp
         alt: リアルタイム字幕のノードと表示
@@ -75,7 +75,7 @@ pillars:
     - id: voice
       meta: TTS · RVC · 仮想マイク
       title: テキストを読み上げ、声を変える
-      details: 内蔵TTSやVOICEVOX、RVCによる声の変換を仮想マイクから届けます。
+      details: 同梱のspeech.cppやVOICEVOX・外部TTSエンジンでの読み上げと、RVCで変換した声を仮想マイクから届けます。
       links:
         - text: テキスト読み上げ
           link: /ja/features/tts
@@ -84,7 +84,7 @@ pillars:
     - id: destinations
       meta: VR · デスクトップ · CLI
       title: VRChatを主軸にデスクトップでも
-      details: SteamVR手首ランチャーに加え、通話やOBS配信、音声タイピングにも対応します。
+      details: SteamVR手首ランチャーに加え、通話やOBS配信、音声タイピング、CLI操作にも対応します。
       links:
         - text: 字幕とVR
           link: /ja/features/vr
@@ -95,20 +95,20 @@ pillars:
 plugins:
   kicker: プラグイン拡張
   title: 足りない処理はプラグインノードで差し込む
-  subtitle: 音声・テキスト・画面・常駐イベントの各ポイントに、自分の用途に合わせた7つの使い道を追加できます。
-  linkText: プラグインの仕組みと権限
-  link: /ja/guide/privacy
+  subtitle: 音声・テキスト・画面領域・常駐イベントの各箇所へ、外部プログラムをノードとして追加できます。
+  linkText: プラグインの使い方
+  link: /ja/features/plugins
   bannerTitle: ワークフローへの差し込みポイント
   bannerMeta: 点線枠の位置に外部プログラムをノードとして追加（最大4段の直列接続）
   items:
     - id: tts
       tag: 音声出力
       title: 手持ちの音声エンジンでの読み上げ
-      details: 普段使う合成音声や独自TTSをつなぎ、好みの声で喋らせます。
+      details: 普段使う読み上げソフトや独自TTSをつなぎ、好みの声で読み上げます。
     - id: replace
       tag: テキスト
       title: 言葉の置き換え
-      details: 固有名詞の補正、伏せ字、定型句の展開を翻訳前後で行います。
+      details: 固有名詞の補正、伏せ字、定型句の展開を翻訳前後で処理します。
     - id: mic-eq
       tag: 音声入力
       title: マイクの音作り
@@ -129,7 +129,7 @@ plugins:
       tag: 常駐
       title: 常駐型の小さな自動化
       details: 会話の区切りやトレイ・VRランチャー操作をきっかけに外部通知や定型処理を実行します。
-  trustText: プラグインはお使いのアカウントの権限で動作します。登録時に権限を確認したうえで、信頼できるプログラムだけを組み込んでください。
+  trustText: プラグインはお使いのアカウントの権限で動作し、ファイルやネットワークにもアクセスできます。登録時に権限を確認したうえで、信頼できるプログラムだけを組み込んでください。
   trustLinkText: プライバシーと権限
   trustLink: /ja/guide/privacy
 onboarding:
@@ -139,15 +139,15 @@ onboarding:
   link: /ja/guide/requirements
   steps:
     - step: 1
-      label: 手順 1
+      label: 手順1
       title: OSに合う形式でインストール
       details: MITライセンスのオープンソースとしてWindowsとLinux向けに配布しています。
     - step: 2
-      label: 手順 2
+      label: 手順2
       title: 同意したモデルだけを取得
       details: 初期パッケージにモデルは入れず、提供元・ライセンス・容量を確認してから取得します。
     - step: 3
-      label: 手順 3
+      label: 手順3
       title: 経路をオンにして使い始める
       details: 会話の文章や音声は利用統計へ送らず、外部APIの送信有無も画面で管理できます。
 ---

@@ -15,7 +15,7 @@ The speech settings do not display these codes. If speech fails, work through th
 | `expected_pcm`, `invalid_sample_rate` | The external server did not answer in the form ASTAROT plays | Check that its `/v1/audio/speech` returns `audio/pcm` with the correct `X-Sample-Rate` |
 | `transport_error`, `request_timeout` | ASTAROT could not connect to the server, or the answer did not finish within 30 seconds | Check that the server is running, that the port in its URL is right, and that other apps are not keeping the GPU busy. ASTAROT does not try again by itself, so send the message again |
 | `first_audio_timeout` | No sound came back within 10 seconds | Right after the server starts, wait a little and send the message again. Shorten long sentences, and close other apps that use the GPU |
-| `language_or_text_unavailable` | There is no text to read in a language a server can read | Check "Your language" and the "Translation slot" to read, and that the translation succeeded. If you run external servers for Japanese and for other languages, give each its own port |
+| `language_or_text_unavailable` | No text is available in a language supported by a speech server | Check "Your language" and the "Translation slot" to read, and that the translation succeeded. If you run external servers for Japanese and for other languages, give each its own port |
 | `output_missing`, `output_missing_or_ambiguous`, `output_disconnected` | The output device was not found, or it was disconnected | Press "Refresh devices" and choose the output device again. ASTAROT does not switch to the default device by itself |
 | `output_stalled`, `output_drain_timeout` | The output device stopped taking the sound | On Linux, check that the virtual microphone is still connected in PipeWire. Also check which microphone is chosen in VRChat |
 | `tts_engine_not_ready` | The external speech engine (VOICEVOX, COEIROINK, AivisSpeech or SHAREVOX) did not answer | Start the engine and wait until it finishes starting. Under Settings → "Text to speech (TTS)" → "External servers and engines", check "Engine URL" and press "Check again" |
@@ -35,7 +35,7 @@ Messages are still sent to VRChat's chatbox while text to speech is off or faili
 
 | Code | Message | What to do |
 |---|---|---|
-| `realtime_asr_timeout` | The speech recognition server did not return a result in time. | Turn the switch off and on again. ASTAROT does not reconnect by itself. If it keeps happening, close other apps that use the GPU. |
+| `realtime_asr_timeout` | The speech recognition server did not return a result in time. | Turn the switch off and on again. ASTAROT does not reconnect by itself. If it keeps happening, close other apps that use the GPU |
 | `asr_capture_stream_create_failed` | The microphone could not be opened. | See [The microphone cannot be opened (Windows)](./troubleshooting#the-microphone-cannot-be-opened-windows) |
 | `asr_capture_start_timeout` | No audio arrived from the microphone. | See [The microphone cannot be opened (Windows)](./troubleshooting#the-microphone-cannot-be-opened-windows) |
 | `realtime_capture_failed` | Audio capture stopped. | Check whether the device was unplugged or changed, then turn the switch on again |
@@ -50,8 +50,8 @@ The server that comes with ASTAROT (speech.cpp) runs both text to speech and spe
 
 | Code | Message | What to do |
 |---|---|---|
-| `speech_server_vulkan_missing` | The Vulkan library was not found. | Install or update your GPU driver. On Linux, also install the Vulkan loader (`libvulkan1` or `vulkan-loader`). |
-| `speech_server_device_failed` | The selected inference device could not run the model. | Update your GPU driver. |
+| `speech_server_vulkan_missing` | The Vulkan library was not found. | Install or update your GPU driver. On Linux, also install the Vulkan loader (`libvulkan1` or `vulkan-loader`) |
+| `speech_server_device_failed` | The selected inference device could not run the model. | Update your GPU driver |
 | `speech_server_model_unreadable` | The server could not read one of its model files. | The file is damaged, incomplete or not a GGUF file. If ASTAROT downloaded it, its card says "Cannot be read": download it again there. For a file of your own, choose another file |
 | `speech_server_model_too_new` | A model file needs a newer version of ASTAROT. | The file is not damaged, so downloading it again does not help. Update ASTAROT under Settings → "Updater", or choose another file |
 | `speech_server_model_unsupported` | A model file is a kind of model this version of ASTAROT cannot use. | Choose another file. A later version of ASTAROT may run the model if it is made for speech.cpp. A file made for another program does not work in any version |

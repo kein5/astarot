@@ -4,7 +4,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 コード署名はSignPath.ioが無償で提供し、証明書はSignPath Foundationが発行します。
 
-これまでに公開したWindows版は、コード署名をしていません。署名した版が出るまでは、[インストール](./install#windows)にあるとおり、初めて起動するときにSmartScreenの警告が出ます。
+これまでに公開したWindows版はコード署名をしていません。署名されたバージョンが出るまでは、[インストール](./install#windows)にあるとおり、初めて起動するときにSmartScreenの警告が出ます。
 
 ## 署名するもの
 
@@ -29,7 +29,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 ### 更新の確認
 
-起動したときに、新しい版が出ているかを、ASTAROTの開発者のサーバー（Cloudflare）を通してGitHubへ問い合わせます。問い合わせには、会話、音声、設定を含めません。「設定」→「アップデート」の「起動時に更新を確認する」で止められます。debとrpmで入れた場合は確認しません。
+起動したときに新しいバージョンが出ているかをASTAROTの開発者のサーバー（Cloudflare）経由でGitHubへ問い合わせます。問い合わせには会話、音声、設定を含めません。「設定」→「アップデート」の「起動時に更新を確認する」で止められます。debとrpmで入れた場合は確認しません。
 
 ### ほかのプロジェクトの部品
 

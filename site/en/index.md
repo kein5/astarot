@@ -53,7 +53,7 @@ flow:
       sub: Switch them from the sidebar or the SteamVR wrist launcher
 pillars:
   kicker: Core workflows
-  title: Three axes you combine as needed
+  title: Main capabilities you can combine as needed
   subtitle: Use only the nodes your setup needs.
   linkText: Find what you want to do
   link: /en/guide/tasks
@@ -96,8 +96,8 @@ plugins:
   kicker: Plugins
   title: Plug in the processing your workflow needs
   subtitle: Insert external programs as workflow nodes across audio, text, screen regions and resident automation.
-  linkText: Plugins and permissions
-  link: /en/guide/privacy
+  linkText: How to use plugins
+  link: /en/features/plugins
   bannerTitle: Where plugins fit in a workflow
   bannerMeta: Dashed slots accept plugin nodes (up to 4 serial stages)
   items:
