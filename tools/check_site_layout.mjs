@@ -24,18 +24,21 @@ const PROFILES = [
         userAgent:
             "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
         offline: false,
+        expectedReadyKind: "unsupported",
     },
     {
         name: "linux-matched",
         userAgent:
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         offline: false,
+        expectedReadyKind: "matched",
     },
     {
         name: "desktop-offline",
         userAgent:
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         offline: true,
+        expectedReadyKind: "failed",
     },
 ];
 
@@ -350,6 +353,37 @@ const AUDIT_EXPRESSION = `(() => {
     return false;
   };
 
+  const mainEl = document.querySelector("main");
+  if (!mainEl || isHidden(mainEl)) {
+    issues.push("missing or hidden main element");
+  } else {
+    const mr = mainEl.getBoundingClientRect();
+    if (mr.width < 200 || mr.height < 400) {
+      issues.push("main collapsed (" + Math.round(mr.width) + "x" + Math.round(mr.height) + ")");
+    }
+  }
+
+  const h1 = document.querySelector("main h1");
+  if (!h1 || isHidden(h1)) {
+    issues.push("missing or hidden main h1");
+  } else {
+    const hr = h1.getBoundingClientRect();
+    if (hr.width < 120 || hr.height < 20) {
+      issues.push("main h1 collapsed (" + Math.round(hr.width) + "x" + Math.round(hr.height) + ")");
+    }
+  }
+
+  let visibleArticles = 0;
+  for (const article of document.querySelectorAll("main article")) {
+    if (!isHidden(article)) {
+      const ar = article.getBoundingClientRect();
+      if (ar.width >= 120 && ar.height >= 40) visibleArticles++;
+    }
+  }
+  if (visibleArticles < 13) {
+    issues.push("expected at least 13 visible home articles, got " + visibleArticles);
+  }
+
   const selectors = [
     "main h1",
     "main h2",
@@ -363,10 +397,12 @@ const AUDIT_EXPRESSION = `(() => {
     "footer.site-footer p"
   ].join(", ");
 
+  let measured = 0;
   for (const el of document.querySelectorAll(selectors)) {
     if (isHidden(el)) continue;
     const text = (el.textContent || "").trim();
     if (!text) continue;
+    measured++;
     const rect = el.getBoundingClientRect();
     const tag = el.tagName.toLowerCase();
     const label = tag + (el.className ? "." + String(el.className).split(" ")[0] : "");
@@ -387,20 +423,23 @@ const AUDIT_EXPRESSION = `(() => {
     }
   }
 
+  if (measured === 0) {
+    issues.push("no visible elements measured");
+  }
+
   if (document.querySelector("[class*='closingBand-']")) {
     issues.push("unexpected closingBand element");
   }
 
-  const mainEl = document.querySelector("main");
   const footer = document.querySelector("footer.site-footer");
-  if (!footer) {
-    issues.push("missing site-footer element");
+  if (!footer || isHidden(footer)) {
+    issues.push("missing or hidden site-footer element");
   } else {
     const fr = footer.getBoundingClientRect();
     if (fr.height < 40) {
       issues.push("site-footer collapsed (" + Math.round(fr.width) + "x" + Math.round(fr.height) + ")");
     }
-    if (mainEl && fr.top < mainEl.getBoundingClientRect().bottom - 1) {
+    if (mainEl && !isHidden(mainEl) && fr.top < mainEl.getBoundingClientRect().bottom - 1) {
       issues.push("site-footer overlaps main");
     }
   }
@@ -408,7 +447,65 @@ const AUDIT_EXPRESSION = `(() => {
   return issues;
 })()`;
 
+const DOWNLOAD_STATE_EXPRESSION = `(() => {
+  const root = document.querySelector("[class*='download-']");
+  if (!root) return { status: "missing" };
+  const note = (root.querySelector("[class*='note-']")?.textContent || "").trim();
+  const version = (root.querySelector("[class*='version-']")?.textContent || "").trim();
+  const main = root.querySelector("[class*='main-']");
+  const mainTag = main ? main.tagName.toLowerCase() : "";
+  const href = main && mainTag === "a" ? (main.getAttribute("href") || "") : "";
+
+  const isPending =
+    !note ||
+    note === "最新版を確かめています" ||
+    note === "Checking the latest release" ||
+    note === "GitHub Releasesの最新版のページを開きます" ||
+    note === "Opens the latest release on GitHub Releases";
+  if (isPending) return { status: "loading", note };
+
+  if (version === "v0.11.0") {
+    if (mainTag === "a" && href.includes("/releases/download/v0.11.0/")) {
+      return { status: "matched", note, version, href };
+    }
+    if (mainTag === "button") {
+      return { status: "unsupported", note, version };
+    }
+  }
+
+  if (
+    note.includes("読み込めませんでした") ||
+    note.includes("Could not load the list of files")
+  ) {
+    return { status: "failed", note };
+  }
+
+  return { status: "unexpected", note, version, mainTag, href };
+})()`;
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForDownloadState(cdp, sessionId, expectedKind, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    let last = { status: "unknown" };
+    while (Date.now() < deadline) {
+        const { result, exceptionDetails } = await cdp.send(
+            "Runtime.evaluate",
+            { expression: DOWNLOAD_STATE_EXPRESSION, returnByValue: true },
+            sessionId,
+        );
+        if (exceptionDetails) {
+            return `download state eval error: ${exceptionDetails.text}`;
+        }
+        last = result.value ?? { status: "unknown" };
+        if (last.status === expectedKind) return null;
+        if (last.status !== "loading" && last.status !== "missing") {
+            return `expected DownloadButton state "${expectedKind}", got ${JSON.stringify(last)}`;
+        }
+        await wait(50);
+    }
+    return `timed out waiting for DownloadButton state "${expectedKind}", last: ${JSON.stringify(last)}`;
+}
 
 async function main() {
     const browserPath = findBrowser();
@@ -419,12 +516,16 @@ async function main() {
 
     const { server, port } = await startStaticServer();
     const baseUrl = `http://127.0.0.1:${port}${BASE}`;
-    const { wsUrl, cleanup } = await launchBrowser(browserPath);
-    const cdp = await CdpClient.connect(wsUrl);
+    let cleanup = null;
+    let cdp = null;
     const failures = [];
     let checks = 0;
 
     try {
+        const browser = await launchBrowser(browserPath);
+        cleanup = browser.cleanup;
+        cdp = await CdpClient.connect(browser.wsUrl);
+
         for (const profile of PROFILES) {
             const { browserContextId } = await cdp.send("Target.createBrowserContext");
             const { targetId } = await cdp.send("Target.createTarget", {
@@ -441,6 +542,12 @@ async function main() {
             await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] }, sessionId);
             await cdp.send("Emulation.setUserAgentOverride", { userAgent: profile.userAgent }, sessionId);
 
+            const corsHeaders = [
+                { name: "access-control-allow-origin", value: "*" },
+                { name: "access-control-allow-methods", value: "GET, OPTIONS" },
+                { name: "access-control-allow-headers", value: "accept" },
+            ];
+
             const offFetch = cdp.on("Fetch.requestPaused", async (params, sid) => {
                 if (sid !== sessionId) return;
                 try {
@@ -450,13 +557,23 @@ async function main() {
                             { requestId: params.requestId, errorReason: "Failed" },
                             sessionId,
                         );
+                    } else if (params.request?.method === "OPTIONS") {
+                        await cdp.send(
+                            "Fetch.fulfillRequest",
+                            {
+                                requestId: params.requestId,
+                                responseCode: 204,
+                                responseHeaders: corsHeaders,
+                            },
+                            sessionId,
+                        );
                     } else {
                         await cdp.send(
                             "Fetch.fulfillRequest",
                             {
                                 requestId: params.requestId,
                                 responseCode: 200,
-                                responseHeaders: [{ name: "content-type", value: "application/json" }],
+                                responseHeaders: [{ name: "content-type", value: "application/json" }, ...corsHeaders],
                                 body: Buffer.from(FAKE_RELEASE).toString("base64"),
                             },
                             sessionId,
@@ -469,6 +586,7 @@ async function main() {
 
             for (const locale of LOCALES) {
                 const loaded = cdp.waitForEvent("Page.loadEventFired", sessionId);
+                loaded.catch(() => {});
                 await cdp.send(
                     "Emulation.setDeviceMetricsOverride",
                     { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },
@@ -476,7 +594,10 @@ async function main() {
                 );
                 await cdp.send("Page.navigate", { url: `${baseUrl}/${locale}/` }, sessionId);
                 await loaded;
-                await wait(250);
+                const stateError = await waitForDownloadState(cdp, sessionId, profile.expectedReadyKind);
+                if (stateError) {
+                    failures.push(`[${profile.name}][${locale}] ${stateError}`);
+                }
 
                 for (const width of WIDTHS) {
                     await cdp.send(
@@ -505,8 +626,8 @@ async function main() {
             await cdp.send("Target.disposeBrowserContext", { browserContextId });
         }
     } finally {
-        cdp.close();
-        cleanup();
+        cdp?.close();
+        cleanup?.();
         server.close();
     }
 
