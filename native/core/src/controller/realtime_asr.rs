@@ -3607,14 +3607,6 @@ mod tests {
         assert_eq!(windows.asr_servers_at_launch(), vec![Profile::AsrListening]);
     }
 
-    struct Silent;
-
-    impl crate::dispatch::Output for Silent {
-        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
-        fn received(&self, _: &str, _: &Value) {}
-        fn note(&self, _: &str) {}
-    }
-
     #[test]
     fn a_failed_device_worker_stops_the_source_that_would_keep_the_old_input() {
         let dir = tempfile::tempdir().unwrap();
@@ -4021,19 +4013,7 @@ mod tests {
 
     /// A core that is made and never started, with its settings in `dir`.
     fn core(dir: &std::path::Path) -> Arc<Core> {
-        use crate::config::{Config, Environment, Platform};
-        let env = Environment {
-            version: "0.0.0".into(),
-            state_dir: dir.to_path_buf(),
-            app_dir: dir.join("app"),
-            data_dir: dir.join("data"),
-            platform: Platform::current(),
-            compute_devices: vec![Environment::cpu_device()],
-            devices: None,
-            websocket_token: Some("test-token".into()),
-        };
-        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
-        Core::new(config, Arc::new(crate::log::Log::disabled()), Arc::new(Silent), super::super::Services::default())
+        super::super::test_support::core(dir, super::super::Services::default())
     }
 
     #[test]
