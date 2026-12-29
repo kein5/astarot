@@ -1751,7 +1751,8 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
 
     // A key is typed into a field that hides it; with none saved, the page says so and the
     // service's model waits for one.
-    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.says("Paste a key and press Enter to save or replace it."));
+    assert!(stage.says("Not saved"));
     assert!(stage.node(Role::PasswordInput, "DeepL API key").is_disabled());
     assert!(stage.find(Role::Button, "DeepL API key: Delete the key").is_none(), "no key to delete");
     assert!(stage.find(Role::Button, "DeepL API key: Open the API key management page").is_some());
@@ -1760,7 +1761,7 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     // A key that is saved is said to be, and is not shown: the field stays empty.
     stage.app.config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret-that-is-never-shown")).unwrap();
     stage.frames(2);
-    assert!(stage.says("A key is saved. To change it, paste the new key and press Enter."));
+    assert!(stage.says("Saved"));
     assert!(stage.find(Role::Button, "Gemini API key: Delete the key").is_some());
     assert!(!stage.says("gemini-secret"), "the saved key is never on the screen");
     // Also not in its field, where it would be hidden from sight but still read back.
