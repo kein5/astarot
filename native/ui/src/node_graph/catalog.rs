@@ -1482,7 +1482,6 @@ pub fn show_plugin_consent_body(
             &ng::stage2::PLUGIN_UPDATE_RECONSENT.to_string(),
         );
     }
-    let (first, rest) = sha256.split_at_checked(32).unwrap_or((sha256, ""));
     let capabilities = info.required_capabilities();
     let mut items = vec![
         ng::stage2::PLUGIN_DATA.to_string(),
@@ -1510,39 +1509,14 @@ pub fn show_plugin_consent_body(
     }
     checks.resize(items.len(), false);
 
-    // Keep the trust warning and Allow / Don't allow buttons pinned below the scrollable details so
+    // Keep Allow / Don't allow buttons pinned below the scrollable details so
     // capability-rich protocol v3 manifests never push the action buttons off-screen.
-    let body_max_h = (ui.window_size().1 - 240.0).max(200.0);
+    let body_max_h = (ui.window_size().1 - 180.0 * theme.ui_scaling_percent as f32 / 100.).max(160.0);
     ui.scroll().w_fill().max_h(body_max_h).children(|ui| {
         ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            let mut lines = vec![
-                format!(
-                    "{} {} · {} · {}",
-                    info.id,
-                    info.version,
-                    info.license,
-                    tr!(ng::stage2::PLUGIN_PROTOCOL_LABEL, version = info.protocol)
-                ),
-                info.program.clone(),
-                format!("SHA-256   {first}"),
-                rest.to_owned(),
-            ];
-            if let PluginConsent::Register { program, .. } = plugin
-                && let Some(archive_sha) = &program.archive_sha256
-            {
-                let (a_first, a_rest) = archive_sha
-                    .split_at_checked(32)
-                    .unwrap_or((archive_sha.as_str(), ""));
-                lines.push(format!(
-                    "{}   {a_first}",
-                    ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL
-                ));
-                lines.push(a_rest.to_owned());
-            }
-            for line in lines {
-                ui.text(&line).w_fill().text_size(theme.typography.description);
-            }
-
+            use cpui::IconName;
+            let p = theme.palette;
+            let small = theme.typography.description;
             // Declared nodes, capabilities, actions and bundled files (Decision 3 & Decision 10).
             let node_lines: Vec<String> = plugin_declared_node_lines(info)
                 .into_iter()
@@ -1556,7 +1530,32 @@ pub fn show_plugin_consent_body(
                     }
                 })
                 .collect();
-            consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_NODES, "plugin-consent-node", &node_lines, false);
+            ui.column().w_fill().p(theme.spacing.small).gap(3).rounded(theme.radii.control).bg(p.surface).children(|ui| {
+                ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                    ui.icon(IconName::Layers).size(theme.typography.body).text_color(p.primary);
+                    ui.text(format!("{} {}", info.id, info.version)).font_weight(FontWeight::SEMIBOLD);
+                    ui.row().rounded(small).px(5).border(1., p.border).children(|ui| {
+                        ui.text(format!("{} · {}", info.license, tr!(ng::stage2::PLUGIN_PROTOCOL_LABEL, version = info.protocol))).text_size(small);
+                    });
+                });
+                let mut program = info.program.clone();
+                if !node_lines.is_empty() {
+                    program.push_str(&format!(" · {} · {}", ng::stage2::PLUGIN_DECLARED_NODES, node_lines.join(" · ")));
+                }
+                ui.text(program).w_fill().text_size(small);
+                ui.column().w_fill().p(4).rounded(theme.radii.small).bg(p.canvas).children(|ui| {
+                    ui.text(tr!(ng::stage2::PROGRAM_DIGEST, digest = sha256).to_string()).w_fill().mono().selectable().text_size(small * 0.82);
+                    if let PluginConsent::Register { program, .. } = plugin && let Some(archive_sha) = &program.archive_sha256 {
+                        ui.text(format!("{}   {archive_sha}", ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL)).w_fill().mono().selectable().text_size(small);
+                    }
+                });
+            });
+            let warn = p.state_warning;
+            ui.row().w_fill().gap(5).p(theme.spacing.small).rounded(theme.radii.control).border(1., warn.alpha(0.45))
+                .bg(segal_cpui::tint_over(warn.alpha(0.1), p.surface)).children(|ui| {
+                    ui.icon(IconName::Warning).size(small).text_color(warn);
+                    ui.text(ng::stage2::PLUGIN_TRUST.to_string()).w_fill().text_size(small).text_color(warn);
+                });
 
             if let Some(cap_line) = plugin_declared_capabilities_line(info) {
                 consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_CAPABILITIES, "plugin-consent-cap", &[cap_line], false);
@@ -1581,11 +1580,25 @@ pub fn show_plugin_consent_body(
                 .rounded(theme.radii.control)
                 .border(1.0, theme.palette.border)
                 .p(theme.spacing.small)
-                .gap(theme.spacing.small)
+                .gap(theme.spacing.xsmall)
                 .children(|ui| {
                     for (i, label) in items.iter().enumerate() {
+                        if i > 0 { segal_cpui::separator(ui, theme); }
                         ui.key(("ng-consent-check", i), |ui| {
-                            let resp = crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false);
+                            use ng::stage2 as words;
+                            let headings = [
+                                (IconName::List, words::CONSENT_DATA), (IconName::ShieldCheck, words::CONSENT_RIGHTS),
+                                (IconName::Send, words::CONSENT_SCOPE), (IconName::Refresh, words::CONSENT_AGAIN),
+                            ];
+                            if info.kind != "media" && let Some((icon, title)) = headings.get(i) {
+                                ui.row().w_fill().items_center().gap(4).children(|ui| {
+                                    ui.icon(*icon).size(small).text_color(p.secondary_text);
+                                    ui.text(title.to_string()).w_fill().text_size(small).font_weight(FontWeight::SEMIBOLD);
+                                });
+                            }
+                            let resp = ui.with_theme(cpui::Theme { font_size: small, ..ui.theme() }, |ui| {
+                                crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false)
+                            });
                             if let Some(stops) = stops.as_deref_mut() {
                                 stops.add(&resp);
                             }
@@ -1595,11 +1608,10 @@ pub fn show_plugin_consent_body(
         });
     });
 
-    status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
 
     let all_checked = checks.iter().all(|c| *c);
     let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
-    buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+    buttons.w_fill().justify_end().gap(theme.spacing.small).children(|ui| {
         let cancel = ui
             .button(ng::stage2::PLUGIN_DENY.to_string())
             .small()
