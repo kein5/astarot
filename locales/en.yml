@@ -2773,6 +2773,16 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    targets: "Destinations"
+    none_active: "No known destinations"
+    recording_now: "Recording to files"
+    logging_now: "Logging conversation"
+    mic_target: "Virtual microphone"
+    speakers: "Speakers"
+    captions: "Captions"
+    files: "Workflow files"
+    translator: "Translation"
+    remove: "Stop recording before deleting files. Find logs in the folder set in Advanced and recordings in the workflow folder. You cannot delete external copies here."
     osc: "VRChat chatbox"
     overlay_small: "Captions (single line)"
     overlay_large: "Captions (multiple lines)"

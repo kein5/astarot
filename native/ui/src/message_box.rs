@@ -88,6 +88,31 @@ pub struct Undelivered {
     pub failed: bool,
 }
 
+/// Keep the preview distinct from the eventual receipt.
+pub(crate) fn destinations(link: &CoreLink) -> String {
+    if !link.is_ready() {
+        return String::new();
+    }
+    destination_words(link.backend().core().typed_destinations())
+}
+
+fn destination_words(d: astarot_core::controller::messages::plan::TypedDestinations) -> String {
+    use message_outputs as out;
+    let mut words = Vec::new();
+    if let Some(engine) = d.translation {
+        words.push(format!("{} ({engine})", out::TRANSLATOR));
+    }
+    for (on, name) in [
+        (d.chatbox, out::OSC), (d.speech, out::TTS), (d.virtual_mic, out::MIC_TARGET),
+        (d.speakers, out::SPEAKERS), (d.captions, out::CAPTIONS), (d.vr_log, out::OVERLAY_LARGE),
+        (d.broadcast, out::WEBSOCKET), (d.log, out::LOGGING_NOW), (d.files, out::RECORDING_NOW), (d.append, out::FILES),
+    ] {
+        if on { words.push(name.to_string()); }
+    }
+    if words.is_empty() { return out::NONE_ACTIVE.to_string(); }
+    format!("{} · {}", out::TARGETS, words.join(" · "))
+}
+
 /// The message box over a [`CoreLink`].
 #[derive(Default)]
 pub struct MessageBox {
@@ -328,5 +353,19 @@ mod tests {
             let failed = Undelivered::of(&json!({ "output_failures": [{ "output": output }] })).expect("a failed output");
             assert!(failed.failed && failed.words.contains(&name.to_string()), "{failed:?}");
         }
+    }
+
+    #[test]
+    fn the_preview_distinguishes_external_routes_and_local_files() {
+        use astarot_core::controller::messages::plan::TypedDestinations;
+        let words = destination_words(TypedDestinations {
+            log: true, broadcast: true, virtual_mic: true, files: true, translation: Some("Example".into()), ..Default::default()
+        });
+        for key in [message_outputs::LOGGING_NOW, message_outputs::WEBSOCKET, message_outputs::MIC_TARGET, message_outputs::RECORDING_NOW] {
+            assert!(words.contains(&key.to_string()));
+        }
+        assert!(words.contains("Example"));
+        assert!(!words.contains(&message_outputs::OSC.to_string()));
+        assert_eq!(words.matches(&message_outputs::RECORDING_NOW.to_string()).count(), 1);
     }
 }

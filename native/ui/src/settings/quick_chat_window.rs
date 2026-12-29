@@ -97,6 +97,7 @@ impl SettingsApp {
         let theme = self.theme;
         let mut draft = std::mem::take(&mut self.quick_message.text);
         let before = draft.clone();
+        self.quick_chat.destinations = link.as_deref().map(crate::message_box::destinations).unwrap_or_default();
         let actions = self.quick_chat.show(ui, &QuickChatContext { theme: &theme, enter_sends: rules.enter_sends, state }, &mut draft);
         if draft != before {
             self.quick_message.forget_undelivered();
