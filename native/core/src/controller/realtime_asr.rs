@@ -2186,7 +2186,19 @@ impl Core {
         let verifier = (source == Source::Mic && !external && self.own_voice_on())
             .then(|| bundled.as_ref().and_then(|choice| self.verifier(choice, &options.vocabulary)))
             .flatten();
-        let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
+        let levels = Arc::downgrade(self);
+        let mut session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced)
+            .with_level_observer(move |rms| {
+                if rms == 0 { return }
+                let Some(core) = levels.upgrade() else { return };
+                let current = {
+                    let state = core.realtime().state();
+                    !state.closed && state.requested[i] && state.generation[i] == generation
+                };
+                if current {
+                    core.workflow_audio_level(source, rms);
+                }
+            });
         if source == Source::Speaker {
             let weak = Arc::downgrade(self);
             session = session.with_sound_events(self.sound_observer(Arc::new(move || {

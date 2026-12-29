@@ -233,9 +233,10 @@ impl Default for Limits {
 }
 
 /// The silence that ends an utterance unless the settings choose another (#556). It is shorter
-/// than speech.cpp's and OpenAI's 500 ms: the utterance comes about 100 ms sooner, at the cost of
-/// a pause inside a sentence ending it more often. A saved choice is kept as it is.
-pub const DEFAULT_SILENCE_MS: u32 = 400;
+/// than speech.cpp's and OpenAI's 500 ms and the previous 400 ms default: the utterance comes
+/// sooner, at the cost of a pause inside a sentence ending it more often. A saved choice (such as
+/// 400 ms or 500 ms) is kept as it is.
+pub const DEFAULT_SILENCE_MS: u32 = 350;
 /// The padding speech.cpp keeps before an utterance's speech, and after it within the silence,
 /// by default (`prefix_padding_ms`).
 const MAX_PADDING_MS: u32 = 300;
@@ -360,6 +361,7 @@ impl std::fmt::Debug for AuthKey {
 #[derive(Clone)]
 pub struct Session {
     verification: Option<Arc<dyn Verification>>,
+    on_level: Option<Arc<dyn Fn(u32) + Send + Sync>>,
     sounds: Option<crate::sound_events::Observer>,
     preview: Option<Arc<stream::Preview>>,
     caption_worker: Option<CaptionWorker>,
@@ -496,6 +498,7 @@ impl Session {
     pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
             verification: None,
+            on_level: None,
             sounds: None,
             preview: None,
             caption_worker: None,
@@ -537,6 +540,12 @@ impl Session {
     /// Optional `Authorization: Bearer` key sent when opening `/v1/realtime` on an external server.
     pub fn with_auth_key(mut self, auth_key: Option<AuthKey>) -> Self {
         self.auth_key = auth_key.filter(|key| !key.as_str().trim().is_empty());
+        self
+    }
+
+    /// Observe the RMS of blocks admitted past the mute boundary.
+    pub fn with_level_observer(mut self, observe: impl Fn(u32) + Send + Sync + 'static) -> Self {
+        self.on_level = Some(Arc::new(observe));
         self
     }
 
@@ -1115,6 +1124,13 @@ impl Session {
                     }
                     if let Some(observer) = &self.sounds {
                         sounds.feed_in(observer, epoch, &frame, 48000, 1);
+                    }
+                    // Measure the input before speech resampling and silence gating. The
+                    // workflow threshold may be lower than the recognition silence floor.
+                    if boundary % 2 == 0 && !awaiting_silence && self.inner.boundary.current() == boundary
+                        && let Some(observe) = &self.on_level
+                    {
+                        observe(pcm::rms(&frame));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
@@ -1785,7 +1801,8 @@ mod tests {
         // No threshold unless one is chosen (#392): the server's own applies.
         assert!(turn_detection(None, None).get("threshold").is_none());
         assert_eq!(turn_detection(Some(500), Some(30))["threshold"], 0.3);
-        assert_eq!(sent(None), (400, 200));
+        assert_eq!(sent(None), (350, 175));
+        assert_eq!(sent(Some(400)), (400, 200));
         assert_eq!(sent(Some(500)), (500, 250));
         assert_eq!(sent(Some(300)), (300, 150));
         assert_eq!(sent(Some(100)), (100, 50));

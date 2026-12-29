@@ -354,16 +354,6 @@ impl FirstRun {
 
     #[allow(clippy::too_many_arguments)]
     fn show_uses(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, link: Option<&CoreLink>, found: &Found, outcome: &mut Outcome, close: &mut bool) {
-        ui.text(tr!(text::uses::LEAD)).w_fill().text_size(theme.typography.description);
-
-        // The host saves card visibility locally, even without a core link.
-        if config.read(keys::WORKFLOW_CARD_DISMISSED) {
-            outcome.restore_setup_card = ui
-                .button(tr!(astarot_i18n::keys::node_graph::sidebar::SHOW_SETUP))
-                .outline()
-                .clicked();
-        }
-
         let short = !self.back_to_uses && ui.window_size().1 < 640.0 * theme.ui_scaling_percent as f32 / 100.0;
         let ready = link.is_some_and(CoreLink::is_ready);
         // The language of the screen, in each language's own name: the label is in both on
@@ -373,16 +363,17 @@ impl FirstRun {
         // i18n-exempt: the label stands in both languages, as in the shipping app
         let title = "UI Language / 言語";
         section(ui, theme, Section { number: 1, title, status: None, role: Role::RadioGroup, beside: true }, |ui| {
-            ui.row().gap(theme.spacing.medium).children(|ui| {
+            let off = !ready || self.language.is_pending();
+            let mut initial = None;
+            ui.segmented(&mut language).small().children(|group| {
                 for (id, name) in LANGUAGES {
-                    let words = (*name).to_owned();
-                    let off = !ready || self.language.is_pending();
-                    let radio = ui.radio(&mut language, (*id).to_owned(), &words).disabled(off).response();
-                    if short && !off && id == LANGUAGES[0].0 {
-                        focus_when_shown(ui, &radio);
-                    }
+                    let radio = group.item((*id).to_owned(), name).disabled(off).response();
+                    if id == LANGUAGES[0].0 { initial = Some(radio); }
                 }
             });
+            if short && !off && let Some(radio) = initial {
+                focus_when_shown(ui, &radio);
+            }
         });
         if language != saved
             && let Some(link) = link
@@ -398,10 +389,32 @@ impl FirstRun {
         let mut environment = saved;
         let title = tr!(text::uses::ENVIRONMENT).to_string();
         section(ui, theme, Section { number: 2, title: &title, status: None, role: Role::RadioGroup, beside: false }, |ui| {
-            ui.flow().w_fill().gap_x(theme.spacing.medium).gap_y(theme.spacing.xsmall).children(|ui| {
+            let p = theme.palette;
+            let strip = if ui.available_width() < 3.3 * theme.ui_scaling_percent as f32 { ui.column() } else { ui.row() };
+            strip.w_fill().gap(theme.spacing.small).children(|ui| {
                 for choice in Environment::ALL {
                     let words = choice.label().to_string();
-                    let radio = ui.radio(&mut environment, choice, &words).tooltip(choice.description()).response();
+                    let ink = if environment == choice { p.primary } else { p.secondary_text };
+                    let (radio, card) = ui.column().w_fill().items_center().py(5).rounded(theme.radii.group)
+                        .border(1., if environment == choice { ink } else { p.border }).bg(ink.alpha(0.08))
+                        .children_with_response(|ui| {
+                            ui.canvas(48., 24.).pointer_events_none().paint(|draw| {
+                                if choice != Environment::Vr {
+                                    let x = if choice == Environment::Both { 2. } else { 10. };
+                                    draw.rounded(Rect::new(x,2.,28.,17.),3.,ink);
+                                    draw.rounded(Rect::new(x+1.5,3.5,25.,14.),2.,p.surface);
+                                    draw.rect(Rect::new(x+9.,20.,10.,2.),ink);
+                                }
+                                if choice != Environment::Desktop {
+                                    let x = if choice == Environment::Both { 21. } else { 11. };
+                                    draw.rounded(Rect::new(x,7.,26.,15.),5.,ink);
+                                    draw.rounded(Rect::new(x+1.5,8.5,23.,12.),4.,p.surface);
+                                    for lens in [8.,18.] { draw.rounded(Rect::new(x+lens-2.,12.,4.,4.),2.,ink); }
+                                }
+                            });
+                            ui.radio(&mut environment, choice, &words).tooltip(choice.description()).response()
+                        });
+                    if card.clicked() { environment = choice; ui.focus(&radio); }
                     if short && !ready && choice == Environment::ALL[0] {
                         focus_when_shown(ui, &radio);
                     }
@@ -420,15 +433,39 @@ impl FirstRun {
         let title = tr!(text::uses::PURPOSES).to_string();
         section(ui, theme, Section { number: 3, title: &title, status: None, role: Role::Group, beside: false }, |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                for purpose in Purpose::ALL.into_iter().filter(|purpose| *purpose != Purpose::All) {
-                    let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
-                    // The last use picked stays: something is always picked.
-                    let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
-                    let words = format!("{} — {}", purpose.label(), purpose.description());
-                    let response = wrapped_checkbox(ui, theme, &mut checked, &words, last);
-                    if response.changed() {
-                        toggled = Some(purpose);
-                    }
+                let columns = if ui.available_width() < 3.8 * theme.ui_scaling_percent as f32 { 1 } else { 2 };
+                for pair in Purpose::ALL[..4].chunks(columns) {
+                    ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                        for &purpose in pair {
+                            let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
+                            let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
+                            let words = format!("{} — {}", purpose.label(), purpose.description());
+                            use cpui::IconName;
+                            let (icon, hint) = match purpose {
+                                Purpose::Translation => (IconName::Refresh, text::uses::TRANSLATE),
+                                Purpose::Nonverbal => (IconName::Keyboard, text::uses::SPEAK),
+                                Purpose::VoiceChanger => (IconName::Mic, text::uses::CHANGE),
+                                Purpose::Accessibility => (IconName::List, text::uses::READ),
+                                Purpose::All => continue,
+                            };
+                            let p = theme.palette;
+                            let (response, tile) = ui.column().w_fill().px(8).py(5).rounded(theme.radii.group)
+                                .bg(if checked { p.primary.alpha(0.12) } else { p.surface })
+                                .border(1., if checked { p.primary } else { p.border }).children_with_response(|ui| {
+                                    let response = ui.row().items_center().w_fill().gap(5).children(|ui| {
+                                        ui.icon(icon).size(theme.typography.body).text_color(p.secondary_text);
+                                        ui.text(purpose.label().to_string()).w_fill().font_weight(FontWeight::MEDIUM);
+                                        ui.checkbox(&mut checked, "").aria_label(&words).tooltip(&words).disabled(last).response()
+                                    });
+                                    ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
+                                    response
+                                });
+                            if !last && (response.changed() || tile.clicked() || (tile.released() && tile.hovered())) {
+                                toggled = Some(purpose);
+                                ui.focus(&response);
+                            }
+                        }
+                    });
                 }
                 let mut all = everything;
                 let all_words = tr!(text::uses::EVERYTHING).to_string();
@@ -469,11 +506,20 @@ impl FirstRun {
             wrapped_checkbox(ui, theme, &mut self.display_ticked, &words, false);
         }
 
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            let later = ui.button(tr!(text::LATER)).outline().response();
+        // The host saves card visibility locally, even without a core link.
+        if config.read(keys::WORKFLOW_CARD_DISMISSED) {
+            outcome.restore_setup_card = ui
+                .button(tr!(astarot_i18n::keys::node_graph::sidebar::SHOW_SETUP))
+                .small().link()
+                .clicked();
+        }
+
+        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+            let later = ui.button(tr!(text::LATER)).ghost().response();
             if later.clicked() {
                 *close = true;
             }
+            ui.column().w_fill().children(|_| {});
             let next = ui.button(tr!(text::uses::NEXT)).primary().response();
             // On a short first page, focusing Next would scroll past the title
             // and the language choice. Let the dialog focus its first control.
@@ -801,6 +847,7 @@ fn section(ui: &mut Ui<'_>, theme: &SegalTheme, section: Section<'_>, body: impl
         .bg(theme.palette.surface)
         .border(1.0, theme.palette.border)
         .rounded(theme.radii.group);
+    let style = if status.is_none() { Style::column().w_fill().gap(theme.spacing.xsmall) } else { style };
     block(ui, style, role, title, |ui| {
         // The body has one parent in both places: a control's id comes from its parent, and its
         // focus from its id.
@@ -810,8 +857,9 @@ fn section(ui: &mut Ui<'_>, theme: &SegalTheme, section: Section<'_>, body: impl
                 // One height for the disc and the lines of the words, so that the number and the
                 // state stand at the first line of a name that wraps.
                 let line = (theme.typography.readout * 1.7).round();
-                number_disc(ui, theme, line, number);
-                ui.text(title)
+                if status.is_some() { number_disc(ui, theme, line, number); }
+                let heading = if status.is_none() && beside { text::uses::LEAD.to_string() } else { title.to_owned() };
+                ui.text(heading)
                     .aria_role(Role::Heading)
                     .aria_label(format!("{number}. {title}"))
                     .w_fill()

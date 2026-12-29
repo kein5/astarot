@@ -11,14 +11,6 @@ const KAISER_BETA: f64 = 8.6;
 /// Precompute coefficient tables up to this many phases.
 const MAX_TABLE_PHASES: u64 = 4096;
 
-fn gcd(a: u64, b: u64) -> u64 {
-    if b == 0 {
-        a
-    } else {
-        gcd(b, a % b)
-    }
-}
-
 fn bessel_i0(x: f64) -> f64 {
     let mut sum = 1.0;
     let mut term = 1.0;
@@ -51,7 +43,7 @@ pub(crate) struct Resampler {
 
 impl Resampler {
     pub(crate) fn new(from: u32, to: u32) -> Self {
-        let g = gcd(from as u64, to as u64);
+        let g = num_integer::gcd(from as u64, to as u64);
         let (up, down) = (to as u64 / g, from as u64 / g);
         // Cycles per input sample.
         let cutoff = 0.5 * (to as f64 / from as f64).min(1.0) * ROLLOFF;
