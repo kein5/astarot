@@ -651,6 +651,7 @@ impl UpdaterPage {
         let status = self.status.clone();
         let offered = self.offered.clone();
         let fetched = self.fetch_progress();
+        let stopping = matches!(&self.job, Some(Job::Fetch { cancel, .. }) if cancel.load(Ordering::SeqCst));
         let link_failed = self.link_failed.lock().map(|failed| failed.clone()).unwrap_or_default();
 
         page.section(ui, sections::UPDATER, |ui, page| {
@@ -688,6 +689,10 @@ impl UpdaterPage {
                                             <status_readout tone={ReadoutTone::Info} message={&tr!(text::BY_HAND).to_string()} />
                                         });
                                     }
+                                }
+                                // A progress bar's label is only read aloud. Show the stop request as text.
+                                UpdateStatus::Fetching if stopping => {
+                                    status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::cpui::settings::STOPPING_DOWNLOAD.to_string());
                                 }
                                 UpdateStatus::Fetching => {
                                     let words = match fetched.and_then(percent) {
@@ -772,9 +777,11 @@ impl UpdaterPage {
                                         let installable = offered.as_ref().is_some_and(|offered| offered.installable);
                                         if mode == UpdateMode::Install && (status == UpdateStatus::Fetching || (status == UpdateStatus::Available && installable && self.restart_needed.is_none())) {
                                             if status == UpdateStatus::Fetching {
-                                                let button = ui.button(tr!(text::STOP)).outline().response();
-                                                page.tab_stop(&button);
-                                                stop = button.clicked();
+                                                let button = ui.button(tr!(text::STOP)).outline().disabled(stopping).response();
+                                                if !stopping {
+                                                    page.tab_stop(&button);
+                                                    stop = button.clicked();
+                                                }
                                             } else {
                                                 let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
                                                 let held = busy || saving;
@@ -891,6 +898,7 @@ impl UpdaterPage {
         }
         if stop {
             self.stop_fetch();
+            ui.request_repaint();
         }
         if install {
             let waker = ui.waker();
