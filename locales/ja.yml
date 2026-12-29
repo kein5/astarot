@@ -5185,6 +5185,7 @@ node_graph:
     # How the graph is shown, in the menu of the commands over it.
     view:
         options: "表示の設定"
+        arrange: "ノードを自動配置"
         wheel_zooms: "ホイールで拡大縮小"
         flow: "線に流れを表示"
         flow_still: "線に流れを表示（動きを減らす設定がオン）"
@@ -5529,7 +5530,7 @@ node_graph:
         link_release_image_out: "画像を出すノード"
         placement_banner: "{{kind}}を配置中"
         free_move: "スナップ解除"
-        placement_click: "クリックで決定"
+        placement_click: "クリックで配置、Enterで末尾に追加"
         step_cancel: "中止"
         keyboard_wire_button: "キーボードでノードを接続"
         keyboard_wire_banner: "{{from}} → {{to}}"

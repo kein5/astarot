@@ -1264,7 +1264,7 @@ impl NodeGraphViewState {
                                         self.canvas.tools_rect = strip.map(|strip| strip.rect());
                                         if let Some(strip) = strip
                                             && let Some(command) =
-                                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open)
+                                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open, can_edit_graph)
                                         {
                                             canvas_events.push(command);
                                         }
@@ -2088,6 +2088,11 @@ impl NodeGraphViewState {
                 CanvasEvent::ZoomIn => self.step_zoom(ZOOM_STEP),
                 CanvasEvent::ZoomOut => self.step_zoom(1. / ZOOM_STEP),
                 CanvasEvent::ResetZoom => self.set_zoom(1.),
+                CanvasEvent::Arrange => {
+                    if can_edit_graph {
+                        self.arrange(projects, right_drawer);
+                    }
+                }
                 CanvasEvent::FitView => self.fit_view(project, right_drawer),
                 CanvasEvent::CenterSelection => self.center_on_selected(project),
             }
@@ -2521,6 +2526,40 @@ impl NodeGraphViewState {
         }
     }
 
+    // Place sources first. Keep the project order within a column, including disconnected
+    // nodes. Any cycle left after the last complete layer goes into a single final column.
+    fn arrange(&mut self, projects: &Projects, right_drawer: bool) {
+        let mut project = self.current_project(projects);
+        let mut remaining: std::collections::HashSet<_> = project.graph.nodes.iter().map(|n| n.id.clone()).collect();
+        let mut x = 40;
+        let mut changed = false;
+        while !remaining.is_empty() {
+            let blocked: std::collections::HashSet<_> = project.graph.edges.iter()
+                .filter(|e| remaining.contains(&e.from[0])).map(|e| &e.to[0]).collect();
+            let cycle = remaining.iter().all(|id| blocked.contains(id));
+            let mut y = 40;
+            let mut width = 0;
+            for node in &mut project.graph.nodes {
+                if (!cycle && blocked.contains(&node.id)) || !remaining.remove(&node.id) {
+                    continue;
+                }
+                let card = self.canvas.card(node);
+                if x > 50_000 || y > 50_000 {
+                    return;
+                }
+                changed |= node.xy != [x, y];
+                node.xy = [x, y];
+                width = width.max(card.w.ceil() as i32);
+                y += card.h.ceil() as i32 + 32;
+            }
+            x += width + 80;
+        }
+        self.fit_view(&project, right_drawer);
+        if changed {
+            self.commit_candidate_edit(project, projects);
+        }
+    }
+
     fn align_multi_selected(&mut self, align_left: bool, projects: &Projects) {
         let ids: Vec<String> = self.canvas.multi_selected.iter().cloned().collect();
         if ids.len() < 2 {
@@ -2942,6 +2981,7 @@ impl NodeGraphViewState {
         strip: ToolStrip,
         project: &Project,
         blocked: bool,
+        can_edit_graph: bool,
     ) -> Option<CanvasEvent> {
         let camera = self.canvas.camera;
         let mut command = None;
@@ -2976,6 +3016,9 @@ impl NodeGraphViewState {
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
                 ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {
+                    if ui.menu_item(ng::view::ARRANGE.to_string()).disabled(!can_edit_graph).clicked() {
+                        command = Some(CanvasEvent::Arrange);
+                    }
                     wheel = ui.menu_item(ng::view::WHEEL_ZOOMS.to_string()).checked(self.view_state.wheel_zoom).clicked();
                     // Reduced motion leaves nothing to switch: the item says why.
                     let reduced = theme.motion.reduced;
@@ -4611,6 +4654,46 @@ pub(crate) mod tests {
         left.graph.edges.retain(|e| !ids.contains(&e.from[0].as_str()) && !ids.contains(&e.to[0].as_str()));
         assert_eq!(left.graph.nodes.len(), plan.graph.nodes.len() - ids.len());
         left
+    }
+
+    #[test]
+    fn f2_edits_the_focused_node_and_escape_keeps_its_name() {
+        for width in [1200.0, 540.0] {
+            let mut stage = EditStage::open(|_| {});
+            stage.page.width = width;
+            let before = stage.plan();
+            stage.page.view.canvas.request_focus_node("in.mic".into());
+            stage.frames(4);
+            stage.key(Key::F2);
+            stage.frames(2);
+            let rename = stage.page.view.canvas.inline_rename.as_mut().expect("name field");
+            assert_eq!(rename.node_id, "in.mic");
+            rename.text = "changed".to_owned();
+            stage.key(Key::Escape);
+            assert!(stage.page.view.canvas.inline_rename.is_none());
+            assert_eq!(stage.plan(), before);
+        }
+    }
+
+    #[test]
+    fn arranging_is_stable_and_one_undo_restores_every_node() {
+        let mut stage = EditStage::open(|_| {});
+        let before = stage.plan();
+        stage.page.view.arrange(&stage.page.projects, false);
+        let after = stage.plan();
+        assert_ne!(after, before);
+        assert_eq!(after.graph.edges, before.graph.edges);
+        for (i, n) in after.graph.nodes.iter().enumerate() {
+            let a = stage.page.view.canvas.card(n);
+            for other in &after.graph.nodes[i+1..] {
+                let b = stage.page.view.canvas.card(other);
+                assert!(a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y);
+            }
+        }
+        stage.page.view.arrange(&stage.page.projects, false);
+        assert_eq!(stage.plan(), after);
+        stage.key(Key::Undo);
+        assert_eq!(stage.plan(), before);
     }
 
     #[test]
