@@ -135,7 +135,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
 // LIVE_CLI_* (ADR-029) too: the Python backend had no live CLI control.
-const CORE_ONLY_KEYS: [&str; 78] = [
+const CORE_ONLY_KEYS: [&str; 79] = [
     "HOTKEYS_EXTRA",
     "CHATGPT_PLAN_HOST_ID",
     "CHATGPT_PLAN_CONSENT",
@@ -198,6 +198,7 @@ const CORE_ONLY_KEYS: [&str; 78] = [
     "OBS_SPEAKER",
     "OBS_OCR",
     "OBS_NAMES",
+    "OBS_TEXT_FILE",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
     "AVATAR_PARAMETERS",

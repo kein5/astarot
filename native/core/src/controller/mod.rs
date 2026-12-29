@@ -28,6 +28,7 @@ pub mod live;
 pub mod remote;
 mod lock_order;
 pub mod messages;
+pub mod obs_text;
 mod microphone;
 mod routes;
 mod saved_phrases;
@@ -194,6 +195,7 @@ pub fn run_endpoint(name: &str) -> &'static str {
 
 /// What the endpoints share.
 pub struct Core {
+    obs_text: obs_text::Output,
     pub(crate) plugins: crate::plugin::Host,
     delivery: messages::plan::Delivery,
     config: Arc<Config>,
@@ -280,6 +282,7 @@ impl Core {
         astarot_error_codes::set_cause_sink(Arc::clone(&log) as Arc<dyn astarot_error_codes::CauseSink>);
         let audio = audio_devices::AudioDevices::new(Arc::clone(&config), Arc::clone(&output), Arc::clone(&log), Arc::clone(&services.audio));
         let core = Arc::new(Self {
+            obs_text: Default::default(),
             plugins: Default::default(),
             delivery: Default::default(),
             config,
@@ -427,6 +430,7 @@ impl Core {
             return;
         }
         *done = true;
+        self.close_obs_text();
         self.step("Shutdown");
         let parts = self.subsystems();
         for phase in subsystem::ShutdownPhase::ALL {

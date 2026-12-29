@@ -329,6 +329,9 @@ impl Core {
     /// and OBS servers start from the saved settings, before the settings snapshot.
     pub(crate) fn start_adapters(&self) {
         let Some(adapters) = self.adapters() else { return };
+        if self.config().read(crate::config::keys::OBS_TEXT_FILE) {
+            let _ = self.set_obs_text(true);
+        }
         adapters.avatar.start();
         self.step("Init OSC Receive (Background)");
         let background = Arc::clone(adapters);

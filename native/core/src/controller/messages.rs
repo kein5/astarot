@@ -3290,14 +3290,18 @@ impl Core {
                     let session = voices.map(|v| v.session.as_str()).unwrap_or("");
                     event["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
                 }
-                if config.read(keys::OBS_BROWSER_SOURCE)
+                if (config.read(keys::OBS_BROWSER_SOURCE) || config.read(keys::OBS_TEXT_FILE))
                     && let Some(mut caption) = obs_caption(spec, upstream, &outcomes, speakers, |key| config.read(key))
                 {
                     if config.read(keys::OBS_NAMES) {
                         let session = voices.map(|v| v.session.as_str()).unwrap_or("");
                         caption["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
                     }
-                    if let Some(a) = self.adapters() && a.obs_send(&caption.to_string()).is_err() {
+                    if config.read(keys::OBS_TEXT_FILE) {
+                        self.write_obs_text(super::obs_text::format_caption(&caption), &current);
+                    }
+                    if config.read(keys::OBS_BROWSER_SOURCE) && current()
+                        && let Some(a) = self.adapters() && a.obs_send(&caption.to_string()).is_err() {
                         self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
                     }
                 }

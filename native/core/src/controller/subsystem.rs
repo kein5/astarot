@@ -303,6 +303,8 @@ impl Core {
             safe_mode_holds: _,
             // Dictionaries in memory, made from the settings; nothing runs.
             terms: _,
+            // The caption pipe closes before subsystem shutdown.
+            obs_text: _,
             live: _,
         } = self;
         [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, adapters, messages, vr, steamvr, config]

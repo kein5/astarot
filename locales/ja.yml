@@ -1530,7 +1530,7 @@ config_page:
             label: "WebSocket URL"
             copy: "WebSocket URLをコピー"
         obs_browser_source:
-            section_label: "OBSブラウザソース"
+            section_label: "OBS字幕"
         enable_obs_browser_source:
             label: "OBSブラウザソースを有効化"
             desc: "既定では自分の確定発話の訳だけを表示します。訳がない発話は表示しません。"
@@ -1546,6 +1546,11 @@ config_page:
         obs_names:
             label: "OBSに話者名を表示"
             desc: "表示を許可した声に名前があれば表示します。"
+        obs_text_file:
+            path: "OBS字幕ファイル"
+            copy: "字幕ファイルのパスをコピー"
+            label: "OBS字幕をテキストファイルに出力"
+            desc: "ブラウザ字幕と同じ訳と許可設定を使います。表示時間が過ぎるとファイルを空にします。"
         obs_browser_source_url:
             label: "OBS URL"
             copy: "OBS URLをコピー"

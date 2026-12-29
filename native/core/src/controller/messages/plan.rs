@@ -1329,6 +1329,7 @@ impl Core {
 
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.write_obs_text(String::new(), || true);
         self.live.bump_stop_generation();
         let trimasel = self.take_trimasel_receiver_for_stop();
         self.translation.siwc.stop_with(&self.translation.stop_generation);
@@ -1347,6 +1348,7 @@ impl Core {
     pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
         let next = epoch.wrapping_add(1);
         self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.write_obs_text(String::new(), || true);
         self.live.bump_stop_generation();
         let trimasel = self.take_trimasel_receiver_for_stop();
         self.translation.siwc.stop_with(&self.translation.stop_generation);

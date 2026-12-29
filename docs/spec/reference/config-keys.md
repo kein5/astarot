@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (192)
+## Keys saved in config.json (193)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -106,6 +106,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OBS_SPEAKER` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OBS_OCR` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OBS_NAMES` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `OBS_TEXT_FILE` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `WEBSOCKET_SPEAKER_NAMES` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OSC_IP_ADDRESS` | `String` | str | `"127.0.0.1"` | batched after 2 seconds |  |
 | `OSC_PORT` | `i64` | int, validated by `is_valid_port` | `9000` | batched after 2 seconds |  |
@@ -279,7 +280,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（192件）
+## config.jsonに保存するキー（193件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -371,6 +372,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OBS_SPEAKER` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OBS_OCR` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OBS_NAMES` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `OBS_TEXT_FILE` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `WEBSOCKET_SPEAKER_NAMES` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OSC_IP_ADDRESS` | `String` | str | `"127.0.0.1"` | 2秒後にまとめて |  |
 | `OSC_PORT` | `i64` | int、検証 `is_valid_port` | `9000` | 2秒後にまとめて |  |
