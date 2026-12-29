@@ -125,7 +125,9 @@ pub(super) fn status(ui: &mut Ui<'_>, theme: &SegalTheme, view: &crate::core_lin
     if !locked(view.phase) {
         if let Some(code) = &view.error {
             let tone = if code == "talk_proxy_unattended" { ReadoutTone::Info } else { ReadoutTone::Failed };
-            status_readout(ui, theme, tone, &missing(code));
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={tone} message={&missing(code)} />
+            });
         }
         return;
     }
@@ -139,7 +141,9 @@ pub(super) fn status(ui: &mut Ui<'_>, theme: &SegalTheme, view: &crate::core_lin
         Some("rate_limited") => p::state::RATE_LIMITED,
         _ => p::state::CONNECTING,
     };
-    status_readout(ui, theme, ReadoutTone::Info, &label.to_string());
+    segal_cpui::view!(ui, theme, {
+        <status_readout tone={ReadoutTone::Info} message={&label.to_string()} />
+    });
 }
 
 pub(super) fn button(ui: &mut Ui<'_>, page: &mut PageUi<'_>, label: Key, disabled: bool) -> bool {
@@ -172,7 +176,9 @@ impl TalkAiPage {
             self.proxy.invalidate();
         }
         let now = Instant::now();
-        status_readout(ui, theme, ReadoutTone::Info, &p::LEAD.to_string());
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Info} message={&p::LEAD.to_string()} />
+        });
         let backend = config.read(keys::TALK_AI_PROXY_BACKEND);
         let local = backend == "local";
         let model = config.read(keys::TALK_AI_PROXY_MODEL);
@@ -223,7 +229,9 @@ impl TalkAiPage {
             }
             let speech = config.read_json(keys::SPEECH_SERVER_SETTINGS);
             if let Some(words) = recommendation(&self.proxy.models, &speech["profiles"]["asr"], astarot_i18n::language()) {
-                status_readout(ui, theme, ReadoutTone::Info, &words);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&words} />
+                });
             }
         }
         if button(ui, page, labels::PROXY_LISTENING, false) {
@@ -240,10 +248,14 @@ impl TalkAiPage {
         }
         self.proxy.poll(ui, link, now);
         if let Some(error) = &self.proxy.error {
-            status_readout(ui, theme, ReadoutTone::Failed, error);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={error} />
+            });
         }
         if let Some(error) = self.writes.refusal(ACK) {
-            status_readout(ui, theme, ReadoutTone::Failed, error);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={error} />
+            });
         }
         let Some(ready) = self.proxy.ready.as_ref() else {
             self.proxy.review = None;
@@ -253,9 +265,13 @@ impl TalkAiPage {
             return open;
         };
         if !ready.missing.is_empty() {
-            ui.text(p::NEEDS.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{p::NEEDS.to_string()}</text>
+            });
             for code in &ready.missing {
-                status_readout(ui, theme, ReadoutTone::Warning, &missing(code));
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&missing(code)} />
+                });
                 if code == "talk_proxy_feedback" && button(ui, page, labels::PROXY_DEVICE, false) {
                     open = Some(PageId::Device);
                 }
@@ -370,8 +386,10 @@ impl TalkAiPage {
         let d = &review.details;
         let cloud = d.ready.backend == "openai";
         let name = if cloud { p::backend::OPENAI } else { p::backend::LOCAL };
-        ui.text(consent::TITLE.to_string()).w_fill();
-        ui.text(tr!(consent::WHAT, name = name.to_string())).w_fill();
+        segal_cpui::view!(ui, theme, {
+            <text class="w-full">{consent::TITLE.to_string()}</text>
+            <text class="w-full">{tr!(consent::WHAT, name = name.to_string())}</text>
+        });
         let mut disclosure =
             if d.options["chatbox"] == true { consent::DISCLOSURE_CHATBOX } else { consent::DISCLOSURE_VALUE }.to_string();
         if let Some(name) = &d.avatar {
@@ -385,18 +403,24 @@ impl TalkAiPage {
             (consent::RECORDS, consent::RECORDS_VALUE.to_string()),
             (consent::STOP, consent::STOP_VALUE.to_string()),
         ] {
-            ui.text(title.to_string()).w_fill();
-            ui.text(value).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{title.to_string()}</text>
+                <text class="w-full">{value}</text>
+            });
         }
         if cloud {
-            ui.text(consent::CLOUD.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{consent::CLOUD.to_string()}</text>
+            });
         }
         if button(ui, page, consent::CANCEL, false) {
             self.proxy.review = None;
             return;
         }
         if !d.ready.notice_acknowledged {
-            ui.text(consent::FIRST_TITLE.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{consent::FIRST_TITLE.to_string()}</text>
+            });
             for (check, label) in
                 review.checks.iter_mut().zip([consent::CHECK_AUTOMATIC, consent::CHECK_HEARD, consent::CHECK_LIMITS])
             {

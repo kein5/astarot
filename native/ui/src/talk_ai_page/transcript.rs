@@ -41,23 +41,27 @@ fn line(entry: &Value) -> String {
 
 impl Transcript {
     pub(super) fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: &CoreLink) {
-        setting_group(ui, theme, &words::TITLE.to_string(), |ui| {
-            let toggle = if self.open { words::HIDE } else { words::SHOW };
-            let toggled = page.row(ui, rows::PROXY_TRANSCRIPT, 0.0, |ui, page| {
-                let response = ui.button(toggle.to_string()).response();
-                page.reveal_target(ui, rows::PROXY_TRANSCRIPT, &response);
-                response.clicked()
-            });
-            if toggled {
-                if self.open {
-                    *self = Self::default();
-                } else {
-                    self.open = true;
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&words::TITLE.to_string()}>
+                {
+                    let toggle = if self.open { words::HIDE } else { words::SHOW };
+                    let toggled = page.row(ui, rows::PROXY_TRANSCRIPT, 0.0, |ui, page| {
+                        let response = ui.button(toggle.to_string()).response();
+                        page.reveal_target(ui, rows::PROXY_TRANSCRIPT, &response);
+                        response.clicked()
+                    });
+                    if toggled {
+                        if self.open {
+                            *self = Self::default();
+                        } else {
+                            self.open = true;
+                        }
+                    }
+                    if self.open {
+                        self.contents(ui, theme, page, link);
+                    }
                 }
-            }
-            if self.open {
-                self.contents(ui, theme, page, link);
-            }
+            </setting_group>
         });
     }
 
@@ -75,14 +79,20 @@ impl Transcript {
         self.read.poll(link);
         let view = link.talk_ai();
         let active = view.mode == Some(Mode::Proxy) && view.phase == Phase::Ready;
-        status_readout(ui, theme, ReadoutTone::Info, &words::DESC.to_string());
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Info} message={&words::DESC.to_string()} />
+        });
         if let Some(error) = self.error.as_ref().or(self.read.error.as_ref()) {
-            status_readout(ui, theme, ReadoutTone::Failed, error);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={error} />
+            });
         }
         let Some(entries) = self.read.value["entries"].as_array() else { return };
         let silent = self.read.value["silent"].as_u64().unwrap_or_default();
         let summary = tr!(words::STATUS, count = entries.len(), silent = silent).to_string();
-        ui.text(&summary).w_fill();
+        segal_cpui::view!(ui, theme, {
+            <text class="w-full">{&summary}</text>
+        });
         let lines: Vec<_> = entries.iter().map(line).collect();
         if actions(ui, theme, &lines, silent, |button| page.tab_stop(button)) && !self.clear.is_pending() {
             self.read = Read::default();
@@ -92,34 +102,46 @@ impl Transcript {
         if silent > 0 {
             ui.text(tr!(words::SILENT, count = silent).to_string()).w_fill();
         } else if lines.is_empty() {
-            ui.text(words::EMPTY.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{words::EMPTY.to_string()}</text>
+            });
         }
         for row in lines {
-            ui.text(row).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{row}</text>
+            });
         }
         if active && speaking {
-            ui.text(words::typing::HEARD.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{words::typing::HEARD.to_string()}</text>
+            });
         }
         if active && view.proxy_state.as_deref() == Some("thinking") {
-            ui.text(words::typing::PROXY.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{words::typing::PROXY.to_string()}</text>
+            });
         }
     }
 }
 
 fn actions(ui: &mut Ui<'_>, theme: &SegalTheme, lines: &[String], silent: u64, mut tab: impl FnMut(&cpui::Response)) -> bool {
     let mut clear = false;
-    ui.row().w_fill().flex_wrap().gap(6.).children(|ui| {
-        let mut clicked = |ui: &mut Ui<'_>, label: Key, disabled: bool| {
-            let response = ui.button(label.to_string()).disabled(disabled).response();
-            if !disabled {
-                tab(&response);
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full flex-wrap gap-[6]">
+            {
+                let mut clicked = |ui: &mut Ui<'_>, label: Key, disabled: bool| {
+                    let response = ui.button(label.to_string()).disabled(disabled).response();
+                    if !disabled {
+                        tab(&response);
+                    }
+                    !disabled && response.clicked()
+                };
+                if clicked(ui, words::COPY, lines.is_empty()) {
+                    ui.copy_text(&lines.join("\n"));
+                }
+                clear = clicked(ui, words::CLEAR, lines.is_empty() && silent == 0);
             }
-            !disabled && response.clicked()
-        };
-        if clicked(ui, words::COPY, lines.is_empty()) {
-            ui.copy_text(&lines.join("\n"));
-        }
-        clear = clicked(ui, words::CLEAR, lines.is_empty() && silent == 0);
+        </row>
     });
     use astarot_i18n::keys::cpui::safeguard;
     if clear {
