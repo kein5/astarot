@@ -3915,6 +3915,7 @@ cpui:
             detail: "OpenAI Realtimeが画像を読み取る細かさ"
         # 保存してあるが、選択肢にはない値。
         current_value: "{{value}}（現在の設定）"
+        stopping_download: "ダウンロードを中止しています…"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
         # signature, and then installs it with a button of its own (app_update.install).
         updater:

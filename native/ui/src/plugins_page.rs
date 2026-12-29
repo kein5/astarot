@@ -511,8 +511,8 @@ impl PluginsPage {
             ui.request_repaint_after(POLL_INTERVAL);
         }
 
-        let locked = core.is_none() || self.picker.is_some() || self.active_download.is_some();
-        let downloading = self.active_download.is_some();
+        let download_stopping = self.active_download.as_ref().map(|(cancel, _)| cancel.is_cancelled());
+        let locked = core.is_none() || self.picker.is_some() || download_stopping.is_some();
         let refreshing_catalog_id = self.catalog_refresh.as_ref().map(|(id, _, _)| id.clone());
         let can_drop = !locked && !self.has_pending_consent() && !ui.is_dialog_open(CONSENT_DIALOG);
         let file_hover = can_drop && ui.input().file_hover;
@@ -610,27 +610,28 @@ impl PluginsPage {
                 }
                 if !self.media.is_empty() { ui.request_repaint_after(Duration::from_millis(200)); }
             }
-            if downloading {
+            if let Some(stopping) = download_stopping {
+                let status = if stopping {
+                    astarot_i18n::keys::cpui::settings::STOPPING_DOWNLOAD
+                } else {
+                    t::PLUGIN_CATALOG_DOWNLOADING
+                };
                 ui.row()
                     .w_fill()
                     .flex_wrap()
                     .gap(theme.spacing.small)
                     .items_center()
                     .children(|ui| {
-                        status_readout(
-                            ui,
-                            theme,
-                            ReadoutTone::Info,
-                            &t::PLUGIN_CATALOG_DOWNLOADING.to_string(),
-                        );
+                        status_readout(ui, theme, ReadoutTone::Info, &status.to_string());
                         let stop = ui
                             .button(t::PLUGIN_CATALOG_CANCEL_DOWNLOAD.to_string())
                             .small()
                             .outline()
+                            .disabled(stopping)
                             .response();
-                        page.tab_stop(&stop);
-                        if stop.clicked() {
-                            cancel_download = true;
+                        if !stopping {
+                            page.tab_stop(&stop);
+                            cancel_download = stop.clicked();
                         }
                     });
             }
@@ -2078,6 +2079,47 @@ mod tests {
         );
 
         let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stopping_a_download_waits_for_the_plugin_worker_to_acknowledge_it() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::new(QueuedDialogs::new()),
+            theme: SegalTheme::lilac().with_reduced_motion(true),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960., 720., 1.).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+        let (finish, wait) = std::sync::mpsc::channel();
+        let cancel = PluginCancel::new();
+        app.page.active_download = Some((cancel.clone(), std::thread::spawn(move || {
+            let _ = wait.recv();
+            (false, Err(PluginCatalogError::Cancelled))
+        })));
+        let _ = ctx.frame(&mut target, &mut app);
+        let stop = t::PLUGIN_CATALOG_CANCEL_DOWNLOAD.to_string();
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &stop);
+        assert!(cancel.is_cancelled());
+        let stopping = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Status && n.label() == Some("Stopping the download…")
+        });
+        assert!(stopping(&ctx));
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button && n.label() == Some(&stop) && n.is_disabled()
+        }));
+
+        finish.send(()).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(!stopping(&ctx));
+        assert!(app.page.take_events().is_empty());
+        let _ = link.shutdown(Duration::from_secs(5));
     }
 
     #[test]

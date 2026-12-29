@@ -3927,6 +3927,7 @@ cpui:
             detail: "Image detail for OpenAI Realtime"
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
+        stopping_download: "Stopping the download…"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
         # signature, and then installs it with a button of its own (app_update.install).
         updater:

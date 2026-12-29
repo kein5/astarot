@@ -144,12 +144,14 @@ impl App for Host {
     }
 }
 
-/// An updater that answers as it is told to, at once and without a network.
+/// An updater that answers as it is told to without a network.
 struct FakeUpdater {
     mode: UpdateMode,
     kind: &'static str,
     check: UpdateCheckResult,
     fetch: UpdateFetchResult,
+    /// When set, the fetch waits for this signal before it acknowledges a stop.
+    finish: Option<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
     install: UpdateInstallResult,
     /// The versions a fetch was asked for, in order.
     fetched: Arc<std::sync::Mutex<Vec<String>>>,
@@ -166,6 +168,7 @@ impl FakeUpdater {
             check: UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()), installable: true },
             fetch: UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() },
             install: UpdateInstallResult::Ready { version: "9.9.9".into() },
+            finish: None,
             fetched: Arc::default(),
             installed: Arc::default(),
         }
@@ -188,9 +191,15 @@ impl UpdateService for FakeUpdater {
     fn install_kind(&self) -> &str {
         self.kind
     }
-    fn fetch_update(&self, _: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+    fn fetch_update(&self, _: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), stop: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
         self.fetched.lock().unwrap().push(version.to_owned());
         progress(UpdateFetchProgress { received: 50, total: Some(100) });
+        if let Some(finish) = &self.finish {
+            let _ = finish.lock().unwrap().recv();
+            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                return UpdateFetchResult::Cancelled;
+            }
+        }
         self.fetch.clone()
     }
     fn install_update(&self, version: &str) -> UpdateInstallResult {
@@ -1026,6 +1035,34 @@ fn an_install_that_needs_a_new_start_is_not_offered_again() {
         assert!(stage.says(words), "{reason}: still said after a check");
         assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "{reason}: nothing is offered for download");
     }
+}
+
+#[test]
+fn stopping_a_download_waits_for_the_updater_to_acknowledge_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    let (finish, wait) = std::sync::mpsc::channel();
+    stage.app.updater = Arc::new(FakeUpdater {
+        finish: Some(std::sync::Mutex::new(wait)),
+        ..FakeUpdater::installer()
+    });
+    let fetch = "Download 9.9.9 and check its signature";
+    let stop = "Stop the download";
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    stage.click(Role::Button, fetch);
+    assert!(!stage.node(Role::Button, stop).is_disabled());
+    stage.click(Role::Button, stop);
+    assert!(stage.app.updater_page.is_busy());
+    assert!(!stage.says("The download was stopped"));
+    assert!(stage.find(Role::Status, "Stopping the download…").is_some());
+    assert!(stage.node(Role::Button, stop).is_disabled());
+
+    finish.send(()).unwrap();
+    stage.until_idle();
+    assert!(stage.says("The download was stopped"));
+    assert!(!stage.says("Stopping the download…"));
+    assert!(!stage.node(Role::Button, fetch).is_disabled());
 }
 
 #[test]
