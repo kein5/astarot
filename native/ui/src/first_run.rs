@@ -238,6 +238,14 @@ impl FirstRun {
         self.shown = false;
     }
 
+    /// A closed window is meaningful only once both startup replies have been applied.
+    #[doc(hidden)]
+    pub fn startup_flags_loaded(&self) -> bool {
+        self.pending.is_some() && self.auto_open.is_some()
+            && !self.read_pending.is_pending() && !self.read_auto_open.is_pending()
+            && !self.stop_auto_open.is_pending()
+    }
+
     /// Takes the core's flags as given, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_for_test(&mut self, pending: bool, auto_open: bool) {
