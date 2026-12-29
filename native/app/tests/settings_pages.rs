@@ -298,7 +298,7 @@ impl App for Host {
                     let _ = self.plugins.show(ui, &theme, page, Some(link.backend().core()), self.dialogs.as_ref());
                 }
                 PageId::AboutVrct => {
-                    self.about.show(ui, &theme, page, &config.environment().version, &self.urls);
+                    self.about.show(ui, &theme, page, &config.environment().version, &self.urls, self.dialogs.as_ref());
                 }
                 }
             });
@@ -4498,4 +4498,33 @@ fn extra_hotkeys_register_on_leave_and_never_turn_a_hold_into_a_toggle() {
     stage.frames_until("the preset has its own binding", |stage| {
         stage.app.keys.calls().contains(&"register next_language_preset F7".to_owned())
     });
+}
+
+#[test]
+fn diagnostic_summary_copies_and_saves_the_same_preview_until_refresh() {
+    use astarot_core::errors::{DiagnosticCause, UiErrorCode};
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let log = run.link.backend().core().log();
+    let cause = DiagnosticCause::new("translation.load", "missing");
+    log.diagnostic(UiErrorCode::TranslationModelLoadFailed, &cause);
+    let mut stage = stage_on(&run, PageId::AboutVrct);
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Save summary").is_none());
+    stage.click(Role::Button, "Show summary");
+    stage.click(Role::Button, "Copy summary");
+    let copied = stage.clipboard.clone().unwrap();
+    assert!(copied.contains("translation.load / TRANSLATION_MODEL_LOAD_FAILED / missing / 1"));
+    stage.click(Role::Button, "Save summary");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).unwrap();
+    log.diagnostic(UiErrorCode::TranslationModelLoadFailed, &cause);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("summary.txt");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![path.clone()]));
+    stage.frames_until("the summary was saved", |stage| stage.says("Summary saved."));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), copied);
+    stage.click(Role::Button, "Refresh summary");
+    stage.click(Role::Button, "Copy summary");
+    assert!(stage.clipboard.as_deref().unwrap().contains("translation.load / TRANSLATION_MODEL_LOAD_FAILED / missing / 2"));
 }

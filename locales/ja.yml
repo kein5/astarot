@@ -3954,6 +3954,16 @@ cpui:
             missing_file: "RVCモデルのファイルの場所を確認してください。"
         # The About page (native/ui/src/about_page.rs).
         about:
+            diagnostic_title: "今回の診断要約"
+            diagnostic_desc: "起動後に記録したエラーのうち、コードが登録されているものを数えます。異常終了したかどうかは分かりません。"
+            diagnostic_show: "要約を表示"
+            diagnostic_refresh: "要約を更新"
+            diagnostic_copy: "要約をコピー"
+            diagnostic_save: "要約を保存"
+            diagnostic_saved: "要約を保存しました。"
+            diagnostic_failed: "要約を保存できませんでした。保存先を変えてもう一度お試しください。"
+            diagnostic_total: "エラー {{count}} 件"
+            diagnostic_columns: "処理段階 / エラーコード / 原因 / 件数"
             copy_link: "アドレスをコピー"
             copied: "コピーしました。"
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.

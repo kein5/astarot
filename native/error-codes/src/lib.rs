@@ -7,7 +7,7 @@
 //!   every code its [`Metadata`] at compile time: how it reaches the UI ([`StatusClass`]), whether
 //!   it is a usage event, and, for a code answered with the full error body, its category,
 //!   severity, whether the user must act and its default English message.
-//! - Its [`DiagnosticCause`]: why it happened, for the diagnostic log only, made of fixed names
+//! - Its [`DiagnosticCause`]: why it happened, for local diagnostics, made of fixed names
 //!   and numbers so that nothing private can reach a log through it.
 //!
 //! A crate with codes of its own makes its table with [`code_table!`]. A crate that sees a

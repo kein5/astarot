@@ -3,8 +3,8 @@
 use std::fmt;
 
 /// Why a failure happened: where, the lower layer's own reason, and at most one number from the
-/// OS or the other end. Only the diagnostic log (`error.log`) holds it; the UI and the usage
-/// events get the [`crate::UiErrorCode`] alone.
+/// OS or the other end. Only the diagnostic log holds the detail. The local summary counts
+/// the two fixed names by [`crate::UiErrorCode`]. Usage events get the code alone.
 ///
 /// It cannot carry anything private. The two names are `&'static str`, written in the code,
 /// never text made at run time, and a name with anything but ASCII letters, digits and `_`, `.`,
