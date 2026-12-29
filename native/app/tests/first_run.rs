@@ -656,8 +656,12 @@ mod walkthrough {
 
         // 7. Turn on desktop captions -> Captions step becomes Ready -> open control panel.
         realtime.set_caption_overlay_enabled(true);
-        stage.until("desktop captions enabled and Captions step Ready", |s| {
+        // The core can report Ready before the page redraws. The link can move
+        // below the caption controls, so take its click coordinates from the updated page.
+        let desktop = astarot_i18n::keys::config_page::vr::desktop_overlay::LABEL.to_string();
+        stage.until("desktop captions shown as enabled and Captions step Ready", |s| {
             s.app.setup_progress().step(SetupStepId::Captions).status == StepStatus::Ready
+                && s.find(Role::Switch, &desktop).and_then(|node| node.toggled()) == Some(cpui::accesskit::Toggled::True)
         });
         stage.click(Role::Button, &own_text::OPEN_CONTROL_PANEL.to_string());
         let drained = commands.drain();

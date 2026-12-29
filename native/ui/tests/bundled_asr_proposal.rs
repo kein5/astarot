@@ -222,7 +222,9 @@ fn all_five_states_render_cleanly_in_both_languages_and_narrow_width() {
             let ask = Stage::new(width, 520.0, Some(Phase::Ask), None, true);
             let texts = ask.texts();
             assert!(texts.iter().any(|t| t == &text::TITLE.to_string()), "{lang}@{width}: {texts:?}");
-            assert!(texts.iter().any(|t| t == &text::BODY.to_string()), "{lang}@{width}: {texts:?}");
+            for key in [text::EXTERNAL_SOURCE, text::INTERNAL_SOURCE, text::MIC_INPUT, text::LISTENING_INPUT, text::STOP_THESE] {
+                assert!(texts.contains(&key.to_string()), "{lang}@{width}: {texts:?}");
+            }
             assert!(texts.iter().any(|t| t == &text::NOTE.to_string()), "{lang}@{width}: {texts:?}");
             assert!(texts.iter().any(|t| t == &text::ACCEPT.to_string()), "{lang}@{width}: {texts:?}");
             assert!(texts.iter().any(|t| t == &text::DECLINE.to_string()), "{lang}@{width}: {texts:?}");
