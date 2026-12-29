@@ -150,8 +150,4 @@ onboarding:
       label: Step 3
       title: Turn on a workflow and start
       details: Conversation text and audio are never sent in usage data, and external API usage stays visible in settings.
-  closingTitle: Try ASTAROT 0.11.0
-  closingText: Follow the English or Japanese guide from system requirements through your first workflow.
-  closingSecondaryText: Find what you want to do
-  closingSecondaryLink: /en/guide/tasks
 ---

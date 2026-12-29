@@ -52,6 +52,7 @@ for (const lang of ['en', 'ja']) {
     assert.match(html, /0\.11\.0/)
     const articles = html.match(/<article\b/g) ?? []
     assert.equal(articles.length, 13, `${lang} home should render 3 pillars + 7 plugin cards + 3 onboarding steps`)
+    assert.doesNotMatch(html, /closingBand/, `${lang} home should not render the removed bottom CTA band`)
     assert.doesNotMatch(html, /<video\b[^>]*\sautoplay(?=[\s=>])/i)
   })
 
@@ -174,4 +175,14 @@ test('the manual checker accepts mixed-case tags and rejects a changed redirect 
   assert.equal(changed.status, 1)
   assert.match(changed.stderr, /manual\/install: missing or changed redirect script/)
   assert.doesNotMatch(changed.stderr, /unexpected execution/)
+})
+
+test('home grid layouts do not pair auto tracks with minmax(0, 1fr)', async () => {
+  const css = await readFile(new URL('./components/Home.module.css', import.meta.url), 'utf8')
+  for (const [, tracks] of css.matchAll(/grid-template-columns\s*:\s*([^;]+);/g)) {
+    assert.ok(
+      !(tracks.includes('minmax(0, 1fr)') && /\bauto\b/.test(tracks)),
+      `grid-template-columns "${tracks}" lets an auto track crush minmax(0, 1fr) when a wrapping flex child expands`,
+    )
+  }
 })

@@ -10,6 +10,7 @@ on:
       - 'tools/check_site_anchors.mjs'
       - 'tools/check_site_downloads.mjs'
       - 'tools/check_site_manual.mjs'
+      - 'tools/check_site_layout.mjs'
       - 'tools/site_tokens.mjs'
       - 'DESIGN.md'
       - '.github/workflows/pages.yml'
@@ -55,6 +56,8 @@ jobs:
       - run: node tools/check_site_downloads.mjs
       # The retired manual's pages send readers to the guide pages, which are built in both languages.
       - run: node tools/check_site_manual.mjs site/dist
+      # Home page sections keep readable widths without horizontal overflow across desktop, tablet and mobile viewports.
+      - run: node tools/check_site_layout.mjs site/dist
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

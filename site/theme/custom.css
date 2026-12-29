@@ -511,6 +511,12 @@ body {
   color: var(--rp-c-text-2);
 }
 
+/* The home page's final band already draws a full-width bottom rule into the footer background. */
+.site-footer--home {
+  border-top: 0;
+  padding: 36px 24px 52px;
+}
+
 .site-footer p {
   margin: 0;
 }
