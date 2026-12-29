@@ -732,6 +732,19 @@ fn type_in(stage: &mut Stage, text: &str) {
 }
 
 #[test]
+fn committing_a_composition_does_not_submit_the_message() {
+    let mut stage = with_message(SendRules::default());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.ctx.input.preedit = "へ".into();
+    stage.frames(1);
+    stage.ctx.input.preedit.clear();
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.app.draft.starts_with("hello"));
+}
+
+#[test]
 fn enter_and_the_button_both_ask_to_send_what_is_typed() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
