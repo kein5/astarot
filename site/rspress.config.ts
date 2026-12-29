@@ -87,6 +87,14 @@ const sidebarGroups = [
     ],
   },
   {
+    en: 'API reference',
+    ja: 'APIリファレンス',
+    pages: [
+      { path: 'api/live-cli', en: 'Live CLI reference', ja: 'ライブCLIリファレンス' },
+      { path: 'api/plugins', en: 'Plugin API reference', ja: 'プラグインAPIリファレンス' },
+    ],
+  },
+  {
     en: 'Help and reference',
     ja: '困ったときと資料',
     pages: [
