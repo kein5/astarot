@@ -23,7 +23,7 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
-    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, DRAWER_SECONDS, PORT_OVERHANG, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, DRAWER_SECONDS, PORT_OVERHANG, PORT_RADIUS, PORT_RADIUS_COMPATIBLE, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
     card_drawer_handle, card_height, card_settings_top, card_status_way,
     hit_test_at, paint_card_frame, paint_ghost_card, port_center_at,
 };
@@ -1168,6 +1168,7 @@ impl GraphCanvas {
                                     camera.zoom,
                                     active_wire.as_ref(),
                                     kb_wire.as_ref(),
+                                    wire_preview.as_ref(),
                                 )
                             });
                             if is_pending_focus {
@@ -1236,9 +1237,16 @@ impl GraphCanvas {
                     }
                     // The preview covers the canvas, including any open settings. Track
                     // motion here and count its hover as canvas input, not a popup.
+                    let snap_from = wire_preview.is_some() || active_wire.as_ref().is_some_and(|w| w.from_dir == PortDirection::Out);
+                    let snap_to = wire_preview.is_some() || active_wire.as_ref().is_some_and(|w| w.from_dir == PortDirection::In);
                     let overlay = ui.canvas(Sizing::FILL, Sizing::FILL).track_pointer().paint(|p| {
                         if let Some((from_g, to_g, color, badge)) = temp_wire_preview {
-                            paint_temp_wire(p, from_g, to_g, color, camera);
+                            // The overlay sits above the ports. Stop at their rims, leaving the free end at the pointer.
+                            let mut from = from_g;
+                            let mut to = to_g;
+                            if snap_from { from.0 += PORT_RADIUS_COMPATIBLE; }
+                            if snap_to { to.0 -= PORT_RADIUS_COMPATIBLE; }
+                            paint_temp_wire(p, from, to, color, camera);
                             if let (Some((mode, at_g)), Some(layout)) = (badge, &badge_layout) {
                                 let (x, _) = camera.graph_to_local(at_g.0, at_g.1);
                                 paint_wire_preview_badge(p, &badge_theme, mode, x, layout);
@@ -2208,6 +2216,7 @@ fn render_node_widget(
     zoom: f32,
     active_wire: Option<&WireDragState>,
     kb_wire: Option<&KeyboardWireState>,
+    preview: Option<&WirePreviewTarget>,
 ) -> (Response, RowsUse, bool) {
     let width = node.card_width() as f32;
     let aria = node_aria_label(meta, selected);
@@ -2220,19 +2229,26 @@ fn render_node_widget(
             && let Some(cand) = kw.current()
         {
             if dir == PortDirection::In && cand.to_node == node.id && cand.to_port == port_id {
-                return PortVisualState::KeyboardTarget;
+                return PortVisualState::Target;
             }
             if dir == PortDirection::In && node.id != kw.from_node && pkind == cand.port_kind {
                 return PortVisualState::Compatible;
             }
-            if !(dir == PortDirection::Out && node.id == kw.from_node && port_id == cand.from_port) {
-                return PortVisualState::Incompatible;
+            if dir == PortDirection::Out && node.id == kw.from_node && port_id == cand.from_port {
+                return PortVisualState::Compatible;
             }
+            return PortVisualState::Incompatible;
         }
         if let Some(w) = active_wire {
             let is_origin = w.from_node == node.id && w.from_dir == dir && w.from_port == port_id;
             if is_origin {
                 return PortVisualState::Compatible;
+            }
+            if preview.is_some_and(|target| match dir {
+                PortDirection::In => target.to_node == node.id && target.to_port == port_id,
+                PortDirection::Out => target.from_node == node.id && target.from_port == port_id,
+            }) {
+                return PortVisualState::Target;
             }
             let opposite_dir = w.from_dir != dir;
             if node.id != w.from_node && opposite_dir && pkind == w.port_kind {
@@ -2319,8 +2335,10 @@ fn render_node_widget(
         .children(|ui| {
             let shadow = cpui::BoxShadow::new(14, theme.palette.shadow).offset(0, 4);
             ui.column().absolute().left(PORT_OVERHANG).top(0).w(width).h(full_h).rounded(CARD_RADIUS).box_shadow(shadow).children(|_| {});
+            let pointer = ui.pointer().filter(|_| active_wire.is_none() && kb_wire.is_none());
             let mut canvas = ui
                 .canvas(width + 2. * PORT_OVERHANG, full_h)
+                .track_pointer()
                 .aria_role(Role::Button)
                 .aria_label(&aria)
                 .rounded(theme.radii.control);
@@ -2334,7 +2352,7 @@ fn render_node_widget(
             let resp = canvas.paint(move |p| {
                 let hovered = p.response().hovered();
                 let focused = p.response().focused();
-                let in_ports: Vec<CardPortSpec<'_>> = in_owned
+                let mut in_ports: Vec<CardPortSpec<'_>> = in_owned
                     .iter()
                     .map(|(id, label, color, state, multi)| CardPortSpec {
                         id: id.as_str(),
@@ -2344,7 +2362,7 @@ fn render_node_widget(
                         multi: *multi,
                     })
                     .collect();
-                let out_ports: Vec<CardPortSpec<'_>> = out_owned
+                let mut out_ports: Vec<CardPortSpec<'_>> = out_owned
                     .iter()
                     .map(|(id, label, color, state, multi)| CardPortSpec {
                         id: id.as_str(),
@@ -2354,6 +2372,17 @@ fn render_node_widget(
                         multi: *multi,
                     })
                     .collect();
+
+                if let Some((x, y)) = pointer.filter(|_| hovered) {
+                    let rect = p.response().rect();
+                    let scale = zoom.max(CARD_ZOOM_MIN);
+                    let x = (x - rect.x) / scale - PORT_OVERHANG;
+                    let y = (y - rect.y) / scale;
+                    if let CardHitZone::Port { dir, index } = hit_test_at(width, x, y, in_ports.len(), out_ports.len()) {
+                        let ports = if dir == PortDirection::In { &mut in_ports } else { &mut out_ports };
+                        ports[index].state = PortVisualState::Compatible;
+                    }
+                }
 
                 let font = cpui::Font::ui(theme_copy.typography.subheading).weight(cpui::FontWeight::SEMIBOLD);
                 let label = fitting_name(title, shorter, |name| p.measure(font, name) <= TITLE_W + width - CARD_WIDTH);
@@ -2551,7 +2580,7 @@ fn build_painted_edges(
         })
         .collect();
 
-    // Spread converging edges that enter the same (to_node, to_port) along the vertical capsule
+    // Keep arrivals inside the circular socket even for a thick selected wire
     // and fan their arrival Bezier control points so 3+ wires remain distinct and individually clickable.
     let mut by_in_port: HashMap<(String, String), Vec<usize>> = HashMap::new();
     let mut by_out_port: HashMap<(String, String), Vec<usize>> = HashMap::new();
@@ -2579,9 +2608,10 @@ fn build_painted_edges(
                 .then_with(|| built[a].key.from_port.cmp(&built[b].key.from_port))
         });
         let count = indices.len() as f32;
+        let spacing = 3.5_f32.min((PORT_RADIUS - 2.) * 2. / (count - 1.));
         for (pos, &idx) in indices.iter().enumerate() {
             let slot = pos as f32 - (count - 1.0) * 0.5;
-            built[idx].to.1 += (slot * 3.5).clamp(-5.5, 5.5);
+            built[idx].to.1 += slot * spacing;
             built[idx].in_fan = (slot * 24.0).clamp(-64.0, 64.0);
         }
     }
@@ -3574,6 +3604,23 @@ mod tests {
             classify_wire_preview(&project.graph, "in.chat", "text", &glossary, "text"),
             WirePreviewMode::Connect
         );
+    }
+
+    #[test]
+    fn many_wires_meet_the_same_round_input_without_stacking_at_its_rim() {
+        let mut project = sample_project();
+        for i in 0..6 {
+            let chat = project.graph.add_node("core.chat", [40, 520 + i * 140]).unwrap();
+            project.graph.connect_ports(&chat, "text", "tx.send", "text").unwrap();
+        }
+        let nodes: HashMap<_, _> = project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let center = port_graph_position(nodes["tx.send"], PortDirection::In, "text").unwrap();
+        let edges = build_painted_edges(&project.graph.edges, &nodes, &HashMap::new(), None, None, None, None, false, &SegalTheme::lilac());
+        let mut ys: Vec<_> = edges.iter().filter(|e| e.key.to_node == "tx.send" && e.key.to_port == "text").map(|e| e.to.1).collect();
+        ys.sort_by(f32::total_cmp);
+        assert_eq!(ys.len(), 8);
+        assert!(ys.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(ys.iter().all(|y| (y - center.1).abs() + 1.8 <= PORT_RADIUS));
     }
 
     #[test]

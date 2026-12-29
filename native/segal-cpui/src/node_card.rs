@@ -3,7 +3,7 @@
 //! From the top, in the card's own px:
 //! - Header ([`CARD_HEADER_HEIGHT`]): a darker band from edge to edge with the icon of the kind of
 //!   node, its name and its switch. The name is what the card is taken hold of by.
-//! - Ports ([`CARD_PORTS_TOP`], rows of [`PORT_ROW_HEIGHT`]): a filled circle in the color of its type
+//! - Ports ([`CARD_PORTS_TOP`], rows of [`PORT_ROW_HEIGHT`]): a type-colored circle, ringed for multiple inputs,
 //!   on the edge of the card, inputs on the left and outputs on the right, and its name beside it.
 //! - Settings (only while they are open): a row for each, with its label on the left and its field or
 //!   value on the right ([`CardSettingsLayout`]).
@@ -22,7 +22,7 @@ use cpui::{Color, Corners, CursorIcon, Font, FontWeight, IconName, Key, LineCap,
 pub const CARD_WIDTH: f32 = 284.0;
 /// Extra horizontal padding on each side of the node widget canvas so port circles
 /// centered on `x = 0` and `x = CARD_WIDTH` never clip against the widget bounds.
-pub const PORT_OVERHANG: f32 = 8.0;
+pub const PORT_OVERHANG: f32 = PORT_RADIUS_COMPATIBLE + 4.0;
 /// Total logical width of the node widget canvas (`CARD_WIDTH + 2 * PORT_OVERHANG`).
 pub const CARD_WIDGET_WIDTH: f32 = CARD_WIDTH + PORT_OVERHANG * 2.0;
 
@@ -95,7 +95,8 @@ pub enum PortVisualState {
     Normal,
     Compatible,
     Incompatible,
-    KeyboardTarget,
+    /// The snapped destination of a drag or the current keyboard candidate.
+    Target,
 }
 
 /// Presentation descriptor for a single port row item.
@@ -105,7 +106,7 @@ pub struct CardPortSpec<'a> {
     pub label: &'a str,
     pub color: Color,
     pub state: PortVisualState,
-    /// True for multi-input ports so they render with a distinct non-color shape (vertical capsule).
+    /// An input accepting several wires has a ring around its center dot.
     pub multi: bool,
 }
 
@@ -465,7 +466,7 @@ pub fn paint_card_frame(
         if spec.show_detail {
             let label_alpha = match port.state {
                 PortVisualState::Incompatible => INCOMPATIBLE_PORT_OPACITY,
-                PortVisualState::Compatible | PortVisualState::KeyboardTarget => 1.0,
+                PortVisualState::Compatible | PortVisualState::Target => 1.0,
                 PortVisualState::Normal => content_alpha,
             };
             let max_w = port_label_room(width, idx < spec.out_ports.len());
@@ -480,7 +481,7 @@ pub fn paint_card_frame(
         if spec.show_detail {
             let label_alpha = match port.state {
                 PortVisualState::Incompatible => INCOMPATIBLE_PORT_OPACITY,
-                PortVisualState::Compatible | PortVisualState::KeyboardTarget => 1.0,
+                PortVisualState::Compatible | PortVisualState::Target => 1.0,
                 PortVisualState::Normal => content_alpha,
             };
             let max_w = port_label_room(width, idx < spec.in_ports.len());
@@ -803,36 +804,24 @@ fn paint_port_circle(
 ) {
     let (r, alpha) = match port.state {
         PortVisualState::Compatible => (PORT_RADIUS_COMPATIBLE, 1.0),
-        PortVisualState::KeyboardTarget => (PORT_RADIUS_COMPATIBLE + 1.0, 1.0),
+        PortVisualState::Target => (PORT_RADIUS_COMPATIBLE + 1.0, 1.0),
         PortVisualState::Incompatible => (PORT_RADIUS, INCOMPATIBLE_PORT_OPACITY),
         PortVisualState::Normal => (PORT_RADIUS, card_alpha.max(0.75)),
     };
     let color = port.color.alpha(alpha);
+    let disc = |p: &mut cpui::Painter<'_>, radius: f32, ink| {
+        p.rounded(Rect::new(center.0 - radius, center.1 - radius, 2. * radius, 2. * radius), radius, ink);
+    };
+    if port.state == PortVisualState::Target {
+        disc(p, PORT_OVERHANG, focus_color.alpha(0.45));
+    }
+    // Cover the card border and incoming wires so they cannot fill the gap in the ring.
+    disc(p, r, cutout_bg);
+    disc(p, r, color);
     if port.multi {
-        // Multi-input socket: vertical double-ring capsule (taller than wide, distinct without relying on color alone).
-        let half_w = r * 0.82;
-        let half_h = r * 1.32;
-        if port.state == PortVisualState::KeyboardTarget {
-            let (hw, hh) = (half_w + 3.0, half_h + 3.0);
-            p.rounded(Rect::new(center.0 - hw, center.1 - hh, hw * 2.0, hh * 2.0), hw, focus_color.alpha(0.45));
-        }
-        p.rounded(Rect::new(center.0 - half_w, center.1 - half_h, half_w * 2.0, half_h * 2.0), half_w, color);
-        let ring = 2.0_f32;
-        let (iw, ih) = ((half_w - ring).max(1.0), (half_h - ring).max(1.0));
-        p.rounded(Rect::new(center.0 - iw, center.1 - ih, iw * 2.0, ih * 2.0), iw, cutout_bg);
-        let (cw, ch) = ((iw - 1.5).max(1.0), (ih - 1.5).max(1.0));
-        p.rounded(Rect::new(center.0 - cw, center.1 - ch, cw * 2.0, ch * 2.0), cw, color);
-        return;
+        disc(p, r * 0.70, cutout_bg);
+        disc(p, r * 0.38, color);
     }
-    if port.state == PortVisualState::KeyboardTarget {
-        let halo_r = r + 3.0;
-        p.rounded(
-            Rect::new(center.0 - halo_r, center.1 - halo_r, halo_r * 2.0, halo_r * 2.0),
-            halo_r,
-            focus_color.alpha(0.45),
-        );
-    }
-    p.rounded(Rect::new(center.0 - r, center.1 - r, r * 2.0, r * 2.0), r, color);
 }
 
 fn paint_level_meter(p: &mut cpui::Painter<'_>, x: f32, y: f32, level: f32, active: Color, idle: Color) {
@@ -993,15 +982,16 @@ mod tests {
     }
 
     #[test]
-    fn multi_input_port_paints_taller_capsule_than_single_input_circle() {
+    fn only_multiple_inputs_have_a_gap_inside_the_same_round_outline() {
         use cpui::{App, Context, Offscreen};
 
         struct PortProbe {
+            state: PortVisualState,
             multi: bool,
         }
         impl App for PortProbe {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                let multi = self.multi;
+                let (multi, state) = (self.multi, self.state);
                 let bg = Color::hex(0x181820);
                 ui.canvas(60.0, 60.0).paint(move |p| {
                     p.rect(Rect::new(0.0, 0.0, 60.0, 60.0), bg);
@@ -1009,7 +999,7 @@ mod tests {
                         id: "text",
                         label: "Text",
                         color: Color::hex(0xa855f7),
-                        state: PortVisualState::Normal,
+                        state,
                         multi,
                     };
                     paint_port_circle(p, (30.0, 30.0), &spec, 1.0, Color::hex(0xffffff), bg);
@@ -1017,10 +1007,10 @@ mod tests {
             }
         }
 
-        let measure_span = |multi: bool| -> (u32, u32) {
+        let measure_span = |multi: bool, state| {
             let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
             let mut target = Offscreen::new(60.0, 60.0, 1.0).unwrap();
-            let mut app = PortProbe { multi };
+            let mut app = PortProbe { multi, state };
             let _ = ctx.frame(&mut target, &mut app);
             let shot = target.snapshot();
             let bg = shot.pixels[0];
@@ -1035,14 +1025,21 @@ mod tests {
                     }
                 }
             }
+            let painted = |x: u32, y: u32| shot.pixels[(y * shot.width + x) as usize] != bg;
+            assert!(painted(30, 30));
+            assert!(!painted(min_x, min_y), "rounded outline");
+            let gap = (30..max_x).any(|x| !painted(x, 30));
+            assert_eq!(gap, multi, "{state:?}");
             (max_x - min_x + 1, max_y - min_y + 1)
         };
 
-        let (sw, sh) = measure_span(false);
-        let (mw, mh) = measure_span(true);
-        assert!((sw as i32 - sh as i32).abs() <= 1, "single port is a circle: {sw}x{sh}");
-        assert!(mh > mw + 3, "multi-input port is a taller vertical capsule: {mw}x{mh}");
-        assert!(mh > sh, "multi-input capsule stands taller than single circle: single={sh}, multi={mh}");
+        use PortVisualState::*;
+        for state in [Normal, Compatible, Incompatible, Target] {
+            let (w, h) = measure_span(false, state);
+            assert_eq!(measure_span(true, state), (w, h));
+            assert_eq!(w, h);
+            assert!(w as f32 <= PORT_OVERHANG * 2.0);
+        }
     }
 
     #[test]

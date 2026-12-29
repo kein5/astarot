@@ -659,7 +659,26 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
         last_stop: None,
         notice: None,
     };
-    let nodes_to_fit = app.node_graph().current_project(&base_projects).graph.nodes;
+    let closeup = app.node_graph().current_project(&base_projects);
+    let socket = port_screen_pos(&app, &closeup, &glossary_id, PortDirection::In, "text");
+    ctx.input.pointer = Some(socket);
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "port-hover.png");
+    let glossary = closeup.graph.nodes.iter().find(|n| n.id == glossary_id).unwrap();
+    let center = port_graph_position(glossary, PortDirection::In, "text").unwrap();
+    app.node_graph_mut().canvas.preview_wire_override = Some(WireDragState {
+        from_node: "asr.mic".into(),
+        from_port: "text".into(),
+        from_dir: PortDirection::Out,
+        port_kind: PortKind::Text,
+        current_graph: center,
+    });
+    step_frames(&mut ctx, &mut target, &mut app, 2);
+    save_offscreen_png(&target, "port-snap.png");
+    assert_eq!(app.node_graph().canvas.wire_preview.as_ref().unwrap().to_node, glossary_id);
+    app.node_graph_mut().canvas.preview_wire_override = None;
+    ctx.input.pointer = None;
+    let nodes_to_fit = closeup.graph.nodes;
     app.node_graph_mut().canvas.camera.fit_nodes(&nodes_to_fit, vp.w, vp.h);
     step_frames(&mut ctx, &mut target, &mut app, 2);
 
