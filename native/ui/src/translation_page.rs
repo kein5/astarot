@@ -38,7 +38,7 @@ use astarot_i18n::keys::{main_page, model_downloads as download_text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, setting_row_with_focus};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -568,24 +568,38 @@ impl TranslationPage {
     pub fn show_local(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
         let ready = link.is_some_and(CoreLink::is_ready);
         page.section(ui, sections::TRANSLATION_LOCAL, |ui, page| {
-            setting_group(ui, theme, &tr!(text::local_section::LABEL).to_string(), |ui| {
-                ui.text(tr!(text::local_section::DESC)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-                self.show_model(ui, theme, page, config, link, ready);
-                page.section(ui, sections::TRANSLATION_DOWNLOADS, |ui, page| {
-                    self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        ui.text(tr!(download_text::HELP)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-                        // Nothing is downloaded from here: each row opens its review.
-                        let ids: Vec<String> = self.downloads.models().iter().filter(|model| model.target == "translation").map(|model| model.id.clone()).collect();
-                        if let Some(refusal) = self.downloads.refusal() {
-                            status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                        }
-                        self.downloads.use_devices(config);
-                        let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&ids));
-                        self.downloads.register_scroll_anchors(page);
-                        self.pressed = pressed;
-                    });
-                });
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::local_section::LABEL).to_string()}>
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-muted">{tr!(text::local_section::DESC)}</text>
+                        });
+                        self.show_model(ui, theme, page, config, link, ready);
+                        page.section(ui, sections::TRANSLATION_DOWNLOADS, |ui, page| {
+                            self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        segal_cpui::view!(ui, theme, {
+                                            <text class="w-full text-description text-muted">{tr!(download_text::HELP)}</text>
+                                        });
+                                        // Nothing is downloaded from here: each row opens its review.
+                                        let ids: Vec<String> = self.downloads.models().iter().filter(|model| model.target == "translation").map(|model| model.id.clone()).collect();
+                                        if let Some(refusal) = self.downloads.refusal() {
+                                            segal_cpui::view!(ui, theme, {
+                                                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+                                            });
+                                        }
+                                        self.downloads.use_devices(config);
+                                        let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&ids));
+                                        self.downloads.register_scroll_anchors(page);
+                                        self.pressed = pressed;
+                                    }
+                                </col>
+                            });
+                        });
+                    }
+                </setting_group>
             });
         });
     }
@@ -668,28 +682,34 @@ impl TranslationPage {
         let mut open: Option<&'static str> = None;
 
         page.section(ui, sections::TRANSLATION_API, |ui, page| {
-            setting_group(ui, theme, &tr!(text::api_section::LABEL).to_string(), |ui| {
-                ui.text(tr!(text::api_section::DESC)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-                ui.text(tr!(text::LLM_PRIVACY_LEAD)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-                ui.text(own_text::KEY_HELP.to_string()).w_fill().text_size(theme.typography.description);
-                let saved_keys = config.read(keys::AUTH_KEYS);
-                for service in key_services() {
-                    let has_key = saved_keys.has(service.engine);
-                    let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
-                    let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None, placeholder: None }).get_key {
-                        open = Some(service.page);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::api_section::LABEL).to_string()}>
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-muted">{tr!(text::api_section::DESC)}</text>
+                            <text class="w-full text-description text-muted">{tr!(text::LLM_PRIVACY_LEAD)}</text>
+                            <text class="w-full text-description">{own_text::KEY_HELP.to_string()}</text>
+                        });
+                        let saved_keys = config.read(keys::AUTH_KEYS);
+                        for service in key_services() {
+                            let has_key = saved_keys.has(service.engine);
+                            let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
+                            let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
+                            if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None, placeholder: None }).get_key {
+                                open = Some(service.page);
+                            }
+                            if service.row == rows::GOOGLE_KEY {
+                                self.show_papago(ui, theme, page, config, link, ready, saved_keys.has("Papago_API"), &mut open);
+                            }
+                        }
+                        for service in key_services() {
+                            if let Some(model) = &service.model {
+                                let blocked = (!saved_keys.has(service.engine)).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
+                                self.model_row(ui, theme, page, config, link, ready, model, service.row, blocked);
+                            }
+                        }
                     }
-                    if service.row == rows::GOOGLE_KEY {
-                        self.show_papago(ui, theme, page, config, link, ready, saved_keys.has("Papago_API"), &mut open);
-                    }
-                }
-                for service in key_services() {
-                    if let Some(model) = &service.model {
-                        let blocked = (!saved_keys.has(service.engine)).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
-                        self.model_row(ui, theme, page, config, link, ready, model, service.row, blocked);
-                    }
-                }
+                </setting_group>
             });
             self.show_chatgpt_plan(ui, theme, page, config, link, ready, &mut open);
         });
@@ -702,73 +722,83 @@ impl TranslationPage {
             }
             // The group names the server; its rows say only what they set. "OpenAI-compatible"
             // is one word that does not break, and a narrow window keeps the rows whole.
-            setting_group(ui, theme, &tr!(own_text::COMPATIBLE_TITLE).to_string(), |ui| {
-                let translation = config.translation();
-                let effective_url = self.destination.candidate.clone().unwrap_or_else(|| translation.openai_compatible_url.clone());
-                self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url, Some(example_placeholder("https://api.openai.com/v1")));
-                show_plaintext_lan_warning(ui, theme, &effective_url);
-                let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
-                let pair = self.destination.candidate.clone();
-                // The key waits for a change of the address on its way: the core would check it
-                // with the address saved before.
-                let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
-                let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
-                let key_desc = own_text::COMPATIBLE_KEY_OPTIONAL_DESC.to_string();
-                let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: Some(&key_desc), has_key, page_url: None, pair_url: pair.as_deref(), placeholder: None });
-                self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::COMPATIBLE_URL, rows::COMPATIBLE_KEY);
-                // A request sent now: a key sent with an address notes that address for its
-                // answer; a key sent alone, or a deletion, notes none.
-                if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
-                    self.destination.paired = action.sent_with;
-                }
-                // Explicit connection check (enables keyless local/LAN OpenAI-compatible servers, ADR-030).
-                let compatible_connected = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS)["OpenAI_Compatible"] == true;
-                let checking = self.writes.is_pending(rows::COMPATIBLE_CONNECTION);
-                let can_check = has_key || is_local_or_lan_url(&translation.openai_compatible_url);
-                let check_off = !ready || checking || url_saving || self.writes.is_pending(rows::COMPATIBLE_KEY) || !can_check;
-                let check_label = own_text::COMPATIBLE_CONNECTION.to_string();
-                let mut check_clicked = false;
-                page.row(ui, rows::COMPATIBLE_CONNECTION, 0.0, |ui, page| {
-                    setting_row_with_focus(ui, theme, &check_label, None, |ui| {
-                        let mut focused = false;
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let (tone, words) = if checking {
-                                (ReadoutTone::Info, Some(common_text::connection_check::CHECKING))
-                            } else if compatible_connected {
-                                (ReadoutTone::Active, Some(common_text::connection_check::CONNECTED))
-                            } else {
-                                (ReadoutTone::Warning, Some(common_text::connection_check::DISCONNECTED))
-                            };
-                            if let Some(words) = words {
-                                status_readout(ui, theme, tone, &words.to_string());
-                            }
-                            let btn_words = common_text::connection_check::BUTTON_LABEL.to_string();
-                            let said = [check_label.as_str(), btn_words.as_str()].join(": ");
-                            let button = ui.button(&btn_words).small().outline().disabled(check_off).aria_label(&said).response();
-                            land(ui, page, rows::COMPATIBLE_CONNECTION, &button, check_off);
-                            check_clicked = button.clicked() && !check_off;
-                            focused = button.focused();
-                            said_under(ui, theme, None, self.writes.refusal(rows::COMPATIBLE_CONNECTION));
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(own_text::COMPATIBLE_TITLE).to_string()}>
+                    {
+                        let translation = config.translation();
+                        let effective_url = self.destination.candidate.clone().unwrap_or_else(|| translation.openai_compatible_url.clone());
+                        self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url, Some(example_placeholder("https://api.openai.com/v1")));
+                        show_plaintext_lan_warning(ui, theme, &effective_url);
+                        let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
+                        let pair = self.destination.candidate.clone();
+                        // The key waits for a change of the address on its way: the core would check it
+                        // with the address saved before.
+                        let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
+                        let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
+                        let key_desc = own_text::COMPATIBLE_KEY_OPTIONAL_DESC.to_string();
+                        let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: Some(&key_desc), has_key, page_url: None, pair_url: pair.as_deref(), placeholder: None });
+                        self.destination.cancel_escape(&mut self.texts, &mut self.writes, rows::COMPATIBLE_URL, rows::COMPATIBLE_KEY);
+                        // A request sent now: a key sent with an address notes that address for its
+                        // answer; a key sent alone, or a deletion, notes none.
+                        if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
+                            self.destination.paired = action.sent_with;
+                        }
+                        // Explicit connection check (enables keyless local/LAN OpenAI-compatible servers, ADR-030).
+                        let compatible_connected = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS)["OpenAI_Compatible"] == true;
+                        let checking = self.writes.is_pending(rows::COMPATIBLE_CONNECTION);
+                        let can_check = has_key || is_local_or_lan_url(&translation.openai_compatible_url);
+                        let check_off = !ready || checking || url_saving || self.writes.is_pending(rows::COMPATIBLE_KEY) || !can_check;
+                        let check_label = own_text::COMPATIBLE_CONNECTION.to_string();
+                        let mut check_clicked = false;
+                        page.row(ui, rows::COMPATIBLE_CONNECTION, 0.0, |ui, page| {
+                            setting_row_with_focus(ui, theme, &check_label, None, |ui| {
+                                let mut focused = false;
+                                segal_cpui::view!(ui, theme, {
+                                    <col class="w-full gap-xs">
+                                        {
+                                            let (tone, words) = if checking {
+                                                (ReadoutTone::Info, Some(common_text::connection_check::CHECKING))
+                                            } else if compatible_connected {
+                                                (ReadoutTone::Active, Some(common_text::connection_check::CONNECTED))
+                                            } else {
+                                                (ReadoutTone::Warning, Some(common_text::connection_check::DISCONNECTED))
+                                            };
+                                            if let Some(words) = words {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <status_readout tone={tone} message={&words.to_string()} />
+                                                });
+                                            }
+                                            let btn_words = common_text::connection_check::BUTTON_LABEL.to_string();
+                                            let said = [check_label.as_str(), btn_words.as_str()].join(": ");
+                                            let button = ui.button(&btn_words).small().outline().disabled(check_off).aria_label(&said).response();
+                                            land(ui, page, rows::COMPATIBLE_CONNECTION, &button, check_off);
+                                            check_clicked = button.clicked() && !check_off;
+                                            focused = button.focused();
+                                            said_under(ui, theme, None, self.writes.refusal(rows::COMPATIBLE_CONNECTION));
+                                        }
+                                    </col>
+                                });
+                                focused
+                            });
                         });
-                        focused
-                    });
-                });
-                if check_clicked && let Some(link) = link {
-                    self.writes.send_command(
-                        link,
-                        rows::COMPATIBLE_CONNECTION,
-                        CoreCommand::CheckProviderConnection(ProviderConnectionTarget::OpenAiCompatible),
-                    );
-                    ui.request_repaint();
-                }
-                let model = ModelChoice {
-                    row: rows::COMPATIBLE_MODEL,
-                    target: ModelTarget::Provider(ProviderModelTarget::OpenAiCompatible),
-                    label: own_text::COMPATIBLE_MODEL,
-                    saved: |config| config.translation().openai_compatible_model,
-                    offered: |config| config.read(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST),
-                };
-                self.model_row(ui, theme, page, config, link, ready, &model, rows::COMPATIBLE_KEY, None);
+                        if check_clicked && let Some(link) = link {
+                            self.writes.send_command(
+                                link,
+                                rows::COMPATIBLE_CONNECTION,
+                                CoreCommand::CheckProviderConnection(ProviderConnectionTarget::OpenAiCompatible),
+                            );
+                            ui.request_repaint();
+                        }
+                        let model = ModelChoice {
+                            row: rows::COMPATIBLE_MODEL,
+                            target: ModelTarget::Provider(ProviderModelTarget::OpenAiCompatible),
+                            label: own_text::COMPATIBLE_MODEL,
+                            saved: |config| config.translation().openai_compatible_model,
+                            offered: |config| config.read(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST),
+                        };
+                        self.model_row(ui, theme, page, config, link, ready, &model, rows::COMPATIBLE_KEY, None);
+                    }
+                </setting_group>
             });
         });
         if config.read(keys::EXPERIMENTAL_FEATURES).external_cli_translation_enabled() {
@@ -778,24 +808,34 @@ impl TranslationPage {
         }
 
         if !config.translation().llm_instructions.trim().is_empty() {
-            ui.text(astarot_i18n::keys::config_page::common::INSTRUCTIONS_SET.to_string()).w_fill().text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full text-secondary">{astarot_i18n::keys::config_page::common::INSTRUCTIONS_SET.to_string()}</text>
+            });
         }
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::TRANSLATION_LLM, |ui, page| {
-                setting_group(ui, theme, &tr!(text::SECTION_LABEL_LLM_OPTIONS).to_string(), |ui| {
-                    let translation = config.translation();
-                    // Empty is the right state here, so the field says that and not a number:
-                    // a sample temperature would read as the one the engines are asked with.
-                    self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &translation.llm_temperature, Some(placeholder_text::TEMPERATURE.to_string()));
-                    instructions(ui, page);
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::SECTION_LABEL_LLM_OPTIONS).to_string()}>
+                        {
+                            let translation = config.translation();
+                            // Empty is the right state here, so the field says that and not a number:
+                            // a sample temperature would read as the one the engines are asked with.
+                            self.show_text(ui, theme, page, config, link, ready, rows::TEMPERATURE, text::llm_translation_temperature::LABEL, Some(text::llm_translation_temperature::DESC), &translation.llm_temperature, Some(placeholder_text::TEMPERATURE.to_string()));
+                            instructions(ui, page);
+                        }
+                    </setting_group>
                 });
             });
         });
 
         if let Some(url) = &self.link_failed {
-            status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string()} />
+            });
             // i18n-exempt: a URL to copy
-            ui.text(url).mono().w_fill().text_size(theme.typography.description).selectable();
+            segal_cpui::view!(ui, theme, {
+                <text class="font-mono w-full text-description select-text">{url}</text>
+            });
         }
         if let Some(url) = open {
             self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
@@ -818,10 +858,14 @@ impl TranslationPage {
         let description = description.map(|key| key.to_string());
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, description.as_deref(), |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { blocked: (!ready && link.is_some_and(CoreLink::is_ready)).then_some(common_text::connection_check::CHECKING), range: (id == rows::TEMPERATURE).then_some((0, 2)), id, name: &name, description: description.as_deref(), saved: display.as_deref().unwrap_or(saved), placeholder: placeholder.as_deref(), width: None, disabled: !ready, pending };
-                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                said_under(ui, theme, None, self.texts.problem(id).or(refusal.as_deref()));
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let spec = TextSpec { blocked: (!ready && link.is_some_and(CoreLink::is_ready)).then_some(common_text::connection_check::CHECKING), range: (id == rows::TEMPERATURE).then_some((0, 2)), id, name: &name, description: description.as_deref(), saved: display.as_deref().unwrap_or(saved), placeholder: placeholder.as_deref(), width: None, disabled: !ready, pending };
+                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                        said_under(ui, theme, None, self.texts.problem(id).or(refusal.as_deref()));
+                    }
+                </col>
             });
             focused
         });
@@ -846,17 +890,23 @@ impl TranslationPage {
             ui.column()
         };
         fields.w_fill().gap(theme.spacing.small).children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved, Some(placeholder_text::PAPAGO_ID.to_string()));
-            });
-            ui.column().w_fill().children(|ui| {
-                let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
-                // The core checks the secret with the Client ID it has saved: while a new ID is on its
-                // way, the secret waits, so that it is not checked against the ID before.
-                let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
-                if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None, placeholder: Some(placeholder_text::PAPAGO_SECRET) }).get_key {
-                    *open = Some(page_url);
-                }
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full">
+                    {
+                        self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved, Some(placeholder_text::PAPAGO_ID.to_string()));
+                    }
+                </col>
+                <col class="w-full">
+                    {
+                        let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
+                        // The core checks the secret with the Client ID it has saved: while a new ID is on its
+                        // way, the secret waits, so that it is not checked against the ID before.
+                        let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
+                        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None, placeholder: Some(placeholder_text::PAPAGO_SECRET) }).get_key {
+                            *open = Some(page_url);
+                        }
+                    }
+                </col>
             });
         });
     }
@@ -942,24 +992,30 @@ impl TranslationPage {
         let mut check = false;
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let (tone, words) = match (checking, connected) {
-                    (true, _) => (ReadoutTone::Info, Some(common_text::connection_check::CHECKING)),
-                    (false, Some(true)) => (ReadoutTone::Active, Some(common_text::connection_check::CONNECTED)),
-                    (false, Some(false)) => (ReadoutTone::Warning, Some(common_text::connection_check::DISCONNECTED)),
-                    (false, None) => (ReadoutTone::Info, None),
-                };
-                if let Some(words) = words {
-                    status_readout(ui, theme, tone, &words.to_string());
-                }
-                let words = common_text::connection_check::BUTTON_LABEL.to_string();
-                let said = [label.as_str(), words.as_str()].join(": ");
-                let off = !ready || checking || model_pending || self.writes.is_pending(url_row);
-                let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
-                land(ui, page, connection_row, &button, off);
-                check = button.clicked() && !off;
-                focused = button.focused();
-                said_under(ui, theme, None, self.writes.refusal(connection_row));
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let (tone, words) = match (checking, connected) {
+                            (true, _) => (ReadoutTone::Info, Some(common_text::connection_check::CHECKING)),
+                            (false, Some(true)) => (ReadoutTone::Active, Some(common_text::connection_check::CONNECTED)),
+                            (false, Some(false)) => (ReadoutTone::Warning, Some(common_text::connection_check::DISCONNECTED)),
+                            (false, None) => (ReadoutTone::Info, None),
+                        };
+                        if let Some(words) = words {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={tone} message={&words.to_string()} />
+                            });
+                        }
+                        let words = common_text::connection_check::BUTTON_LABEL.to_string();
+                        let said = [label.as_str(), words.as_str()].join(": ");
+                        let off = !ready || checking || model_pending || self.writes.is_pending(url_row);
+                        let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                        land(ui, page, connection_row, &button, off);
+                        check = button.clicked() && !off;
+                        focused = button.focused();
+                        said_under(ui, theme, None, self.writes.refusal(connection_row));
+                    }
+                </col>
             });
             focused
         });
@@ -993,239 +1049,263 @@ impl TranslationPage {
     /// Sign in with ChatGPT (ChatGPT Plan direct translation, own speech only).
     #[allow(clippy::too_many_arguments)]
     fn show_chatgpt_plan(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, open: &mut Option<&'static str>) {
-        setting_group(ui, theme, &tr!(text::chatgpt_plan::TITLE).to_string(), |ui| {
-            ui.text(tr!(text::chatgpt_plan::DESC)).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-            note(ui, theme, &tr!(text::chatgpt_plan::OWN_SPEECH_NOTE).to_string(), false);
-
-            let saved_consent = config.read(keys::CHATGPT_PLAN_CONSENT);
-            let mut consent = saved_consent;
-            let consent_pending = self.writes.is_pending(rows::CHATGPT_PLAN_CONSENT);
-            let consent_disabled = !ready || consent_pending;
-            ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
-            if consent != saved_consent && !consent_disabled && let Some(link) = link {
-                self.writes.send_command(
-                    link,
-                    rows::CHATGPT_PLAN_CONSENT,
-                    CoreCommand::SetChatgptPlanConsent(Some(StrictBool(consent))),
-                );
-                ui.request_repaint();
-            }
-
-            let status = self.chatgpt_plan_status.as_ref();
-            let signed_in = status.and_then(|s| s.get("signed_in")).and_then(Value::as_bool).unwrap_or(false);
-            let has_direct_scope = status.and_then(|s| s.get("has_direct_scope")).and_then(Value::as_bool).unwrap_or(false);
-            let rate_limited = status.and_then(|s| s.get("rate_limited")).and_then(Value::as_bool).unwrap_or(false);
-            let account_busy = self.writes.is_pending(rows::CHATGPT_PLAN_ACCOUNT);
-
-            let label = text::chatgpt_plan::ACCOUNT_LABEL.to_string();
-            let (mut do_sign_in, mut do_sign_out, mut do_open_usage) = (false, false, false);
-            page.row(ui, rows::CHATGPT_PLAN_ACCOUNT, theme.spacing.xsmall, |ui, page| {
-                setting_row_with_focus(ui, theme, &label, None, |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let (tone, state_text) = if rate_limited {
-                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
-                        } else if signed_in && has_direct_scope {
-                            (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
-                        } else if signed_in {
-                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
-                        } else {
-                            (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
-                        };
-                        status_readout(ui, theme, tone, &state_text.to_string());
-                        ui.row().gap(theme.spacing.small).children(|ui| {
-                            let sign_in_off = !ready || account_busy || !saved_consent;
-                            let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
-                            land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
-                            do_sign_in = sign_in_btn.clicked() && !sign_in_off;
-                            focused |= sign_in_btn.focused();
-
-                            let sign_out_off = !ready || account_busy || !signed_in;
-                            let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
-                            do_sign_out = sign_out_btn.clicked() && !sign_out_off;
-                            focused |= sign_out_btn.focused();
-                        });
-                        let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).small().outline().response();
-                        do_open_usage = usage_btn.clicked();
-                        focused |= usage_btn.focused();
-                        said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&tr!(text::chatgpt_plan::TITLE).to_string()}>
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-description text-muted">{tr!(text::chatgpt_plan::DESC)}</text>
                     });
-                    focused
-                });
-            });
-            if do_sign_in && let Some(link) = link {
-                self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignIn);
-                ui.request_repaint();
-            }
-            if do_sign_out && let Some(link) = link {
-                self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignOut);
-                ui.request_repaint();
-            }
-            if do_open_usage {
-                // i18n-exempt: external ChatGPT usage settings URL
-                *open = Some("https://chatgpt.com/settings/usage");
-            }
+                    note(ui, theme, &tr!(text::chatgpt_plan::OWN_SPEECH_NOTE).to_string(), false);
 
-            let model = ModelChoice {
-                row: rows::CHATGPT_PLAN_MODEL,
-                target: ModelTarget::ChatgptPlan,
-                label: text::chatgpt_plan::MODEL_LABEL,
-                saved: |config| config.translation().chatgpt_plan_model,
-                offered: |config| config.read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST),
-            };
-            let blocked = (!signed_in || !has_direct_scope).then(|| text::chatgpt_plan::SIGN_IN_REQUIRED.to_string());
-            self.model_row(ui, theme, page, config, link, ready, &model, rows::CHATGPT_PLAN_ACCOUNT, blocked);
+                    let saved_consent = config.read(keys::CHATGPT_PLAN_CONSENT);
+                    let mut consent = saved_consent;
+                    let consent_pending = self.writes.is_pending(rows::CHATGPT_PLAN_CONSENT);
+                    let consent_disabled = !ready || consent_pending;
+                    ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
+                    if consent != saved_consent && !consent_disabled && let Some(link) = link {
+                        self.writes.send_command(
+                            link,
+                            rows::CHATGPT_PLAN_CONSENT,
+                            CoreCommand::SetChatgptPlanConsent(Some(StrictBool(consent))),
+                        );
+                        ui.request_repaint();
+                    }
+
+                    let status = self.chatgpt_plan_status.as_ref();
+                    let signed_in = status.and_then(|s| s.get("signed_in")).and_then(Value::as_bool).unwrap_or(false);
+                    let has_direct_scope = status.and_then(|s| s.get("has_direct_scope")).and_then(Value::as_bool).unwrap_or(false);
+                    let rate_limited = status.and_then(|s| s.get("rate_limited")).and_then(Value::as_bool).unwrap_or(false);
+                    let account_busy = self.writes.is_pending(rows::CHATGPT_PLAN_ACCOUNT);
+
+                    let label = text::chatgpt_plan::ACCOUNT_LABEL.to_string();
+                    let (mut do_sign_in, mut do_sign_out, mut do_open_usage) = (false, false, false);
+                    page.row(ui, rows::CHATGPT_PLAN_ACCOUNT, theme.spacing.xsmall, |ui, page| {
+                        setting_row_with_focus(ui, theme, &label, None, |ui| {
+                            let mut focused = false;
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        let (tone, state_text) = if rate_limited {
+                                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_RATE_LIMITED)
+                                        } else if signed_in && has_direct_scope {
+                                            (ReadoutTone::Active, text::chatgpt_plan::STATUS_SIGNED_IN)
+                                        } else if signed_in {
+                                            (ReadoutTone::Warning, text::chatgpt_plan::STATUS_SCOPE_MISSING)
+                                        } else {
+                                            (ReadoutTone::Info, text::chatgpt_plan::STATUS_SIGNED_OUT)
+                                        };
+                                        segal_cpui::view!(ui, theme, {
+                                            <status_readout tone={tone} message={&state_text.to_string()} />
+                                            <row class="gap-sm">
+                                                {
+                                                    let sign_in_off = !ready || account_busy || !saved_consent;
+                                                    let sign_in_btn = ui.button(tr!(text::chatgpt_plan::SIGN_IN)).small().outline().disabled(sign_in_off).response();
+                                                    land(ui, page, rows::CHATGPT_PLAN_ACCOUNT, &sign_in_btn, sign_in_off);
+                                                    do_sign_in = sign_in_btn.clicked() && !sign_in_off;
+                                                    focused |= sign_in_btn.focused();
+
+                                                    let sign_out_off = !ready || account_busy || !signed_in;
+                                                    let sign_out_btn = ui.button(tr!(text::chatgpt_plan::SIGN_OUT)).small().outline().disabled(sign_out_off).response();
+                                                    do_sign_out = sign_out_btn.clicked() && !sign_out_off;
+                                                    focused |= sign_out_btn.focused();
+                                                }
+                                            </row>
+                                        });
+                                        let usage_btn = ui.button(tr!(text::chatgpt_plan::USAGE_LINK)).small().outline().response();
+                                        do_open_usage = usage_btn.clicked();
+                                        focused |= usage_btn.focused();
+                                        said_under(ui, theme, None, self.writes.refusal(rows::CHATGPT_PLAN_ACCOUNT));
+                                    }
+                                </col>
+                            });
+                            focused
+                        });
+                    });
+                    if do_sign_in && let Some(link) = link {
+                        self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignIn);
+                        ui.request_repaint();
+                    }
+                    if do_sign_out && let Some(link) = link {
+                        self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignOut);
+                        ui.request_repaint();
+                    }
+                    if do_open_usage {
+                        // i18n-exempt: external ChatGPT usage settings URL
+                        *open = Some("https://chatgpt.com/settings/usage");
+                    }
+
+                    let model = ModelChoice {
+                        row: rows::CHATGPT_PLAN_MODEL,
+                        target: ModelTarget::ChatgptPlan,
+                        label: text::chatgpt_plan::MODEL_LABEL,
+                        saved: |config| config.translation().chatgpt_plan_model,
+                        offered: |config| config.read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST),
+                    };
+                    let blocked = (!signed_in || !has_direct_scope).then(|| text::chatgpt_plan::SIGN_IN_REQUIRED.to_string());
+                    self.model_row(ui, theme, page, config, link, ready, &model, rows::CHATGPT_PLAN_ACCOUNT, blocked);
+                }
+            </setting_group>
         });
     }
 
     /// Experimental external CLI translation provider settings (shown only when enabled in Experimental Features).
     fn show_external_cli(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool) {
         let cfg = config.read(keys::EXTERNAL_CLI_TRANSLATION).0;
-        setting_group(ui, theme, &tr!(text::external_cli::TITLE).to_string(), |ui| {
-            note(ui, theme, &tr!(text::external_cli::WARNING).to_string(), true);
-            note(ui, theme, &tr!(text::external_cli::OWN_SPEECH_NOTE).to_string(), false);
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&tr!(text::external_cli::TITLE).to_string()}>
+                {
+                    note(ui, theme, &tr!(text::external_cli::WARNING).to_string(), true);
+                    note(ui, theme, &tr!(text::external_cli::OWN_SPEECH_NOTE).to_string(), false);
 
-            let mut consent = cfg.consent_confirmed;
-            let consent_disabled = !ready || self.writes.is_pending(rows::EXTERNAL_CLI_CONSENT);
-            ui.checkbox(&mut consent, tr!(text::external_cli::CONSENT_LABEL)).disabled(consent_disabled);
-            if consent != cfg.consent_confirmed && !consent_disabled && let Some(link) = link {
-                let req = ExternalCliTranslationRequest::from_request(&json!({ "consent_confirmed": consent }));
-                self.writes.send_command(link, rows::EXTERNAL_CLI_CONSENT, CoreCommand::SetExternalCliTranslation(req));
-                ui.request_repaint();
-            }
+                    let mut consent = cfg.consent_confirmed;
+                    let consent_disabled = !ready || self.writes.is_pending(rows::EXTERNAL_CLI_CONSENT);
+                    ui.checkbox(&mut consent, tr!(text::external_cli::CONSENT_LABEL)).disabled(consent_disabled);
+                    if consent != cfg.consent_confirmed && !consent_disabled && let Some(link) = link {
+                        let req = ExternalCliTranslationRequest::from_request(&json!({ "consent_confirmed": consent }));
+                        self.writes.send_command(link, rows::EXTERNAL_CLI_CONSENT, CoreCommand::SetExternalCliTranslation(req));
+                        ui.request_repaint();
+                    }
 
-            let preset_options = cli_preset_options();
-            let preset_chosen = choice_row(
-                ui,
-                theme,
-                page,
-                ChoiceRow {
-                    blocked: None,
-                    id: rows::EXTERNAL_CLI_PRESET,
-                    label: text::external_cli::PRESET_LABEL,
-                    description: None,
-                    value: cfg.preset.as_str(),
-                    options: &preset_options,
-                    disabled: !ready || self.writes.is_pending(rows::EXTERNAL_CLI_PRESET),
-                    refusal: self.writes.refusal(rows::EXTERNAL_CLI_PRESET),
-                },
-            );
-            if let Some(preset) = preset_chosen && let Some(link) = link {
-                let req = ExternalCliTranslationRequest::from_request(&json!({ "preset": preset }));
-                self.writes.send_command(link, rows::EXTERNAL_CLI_PRESET, CoreCommand::SetExternalCliTranslation(req));
-                ui.request_repaint();
-            }
+                    let preset_options = cli_preset_options();
+                    let preset_chosen = choice_row(
+                        ui,
+                        theme,
+                        page,
+                        ChoiceRow {
+                            blocked: None,
+                            id: rows::EXTERNAL_CLI_PRESET,
+                            label: text::external_cli::PRESET_LABEL,
+                            description: None,
+                            value: cfg.preset.as_str(),
+                            options: &preset_options,
+                            disabled: !ready || self.writes.is_pending(rows::EXTERNAL_CLI_PRESET),
+                            refusal: self.writes.refusal(rows::EXTERNAL_CLI_PRESET),
+                        },
+                    );
+                    if let Some(preset) = preset_chosen && let Some(link) = link {
+                        let req = ExternalCliTranslationRequest::from_request(&json!({ "preset": preset }));
+                        self.writes.send_command(link, rows::EXTERNAL_CLI_PRESET, CoreCommand::SetExternalCliTranslation(req));
+                        ui.request_repaint();
+                    }
 
-            self.show_text(
-                ui,
-                theme,
-                page,
-                config,
-                link,
-                ready,
-                rows::EXTERNAL_CLI_EXECUTABLE,
-                text::external_cli::EXECUTABLE_LABEL,
-                Some(text::external_cli::EXECUTABLE_DESC),
-                &cfg.executable,
-                None,
-            );
+                    self.show_text(
+                        ui,
+                        theme,
+                        page,
+                        config,
+                        link,
+                        ready,
+                        rows::EXTERNAL_CLI_EXECUTABLE,
+                        text::external_cli::EXECUTABLE_LABEL,
+                        Some(text::external_cli::EXECUTABLE_DESC),
+                        &cfg.executable,
+                        None,
+                    );
 
-            if cfg.preset.as_str() != "custom" {
-                self.show_text(
-                    ui,
-                    theme,
-                    page,
-                    config,
-                    link,
-                    ready,
-                    rows::EXTERNAL_CLI_MODEL,
-                    text::external_cli::MODEL_LABEL,
-                    Some(text::external_cli::MODEL_DESC),
-                    &cfg.model,
-                    None,
-                );
-            } else {
-                let format_options = vec![
-                    ("codex_jsonl".into(), text::external_cli::FORMAT_CODEX_JSONL.to_string()),
-                    ("claude_json".into(), text::external_cli::FORMAT_CLAUDE_JSON.to_string()),
-                    ("plain".into(), text::external_cli::FORMAT_PLAIN.to_string()),
-                ];
-                let format_chosen = choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow {
-                        blocked: None,
-                        id: rows::EXTERNAL_CLI_FORMAT,
-                        label: text::external_cli::OUTPUT_FORMAT_LABEL,
-                        description: None,
-                        value: cfg.output_format.as_str(),
-                        options: &format_options,
-                        disabled: !ready || self.writes.is_pending(rows::EXTERNAL_CLI_FORMAT),
-                        refusal: self.writes.refusal(rows::EXTERNAL_CLI_FORMAT),
-                    },
-                );
-                if let Some(format) = format_chosen && let Some(link) = link {
-                    let req = ExternalCliTranslationRequest::from_request(&json!({ "output_format": format }));
-                    self.writes.send_command(link, rows::EXTERNAL_CLI_FORMAT, CoreCommand::SetExternalCliTranslation(req));
-                    ui.request_repaint();
-                }
-                let joined_args = cfg.args.join(" ");
-                self.show_text(
-                    ui,
-                    theme,
-                    page,
-                    config,
-                    link,
-                    ready,
-                    rows::EXTERNAL_CLI_ARGS,
-                    text::external_cli::ARGS_LABEL,
-                    Some(text::external_cli::ARGS_DESC),
-                    &joined_args,
-                    None,
-                );
-            }
-
-            let timeout_str = cfg.clamped_timeout_secs().to_string();
-            self.show_text(
-                ui,
-                theme,
-                page,
-                config,
-                link,
-                ready,
-                rows::EXTERNAL_CLI_TIMEOUT,
-                text::external_cli::TIMEOUT_LABEL,
-                Some(text::external_cli::TIMEOUT_DESC),
-                &timeout_str,
-                None,
-            );
-
-            let test_busy = self.writes.is_pending(rows::EXTERNAL_CLI_TEST);
-            let test_label = text::external_cli::TEST_LABEL.to_string();
-            let mut run_test = false;
-            page.row(ui, rows::EXTERNAL_CLI_TEST, theme.spacing.xsmall, |ui, page| {
-                setting_row_with_focus(ui, theme, &test_label, None, |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        if self.external_cli_test_ok && !test_busy && self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none() {
-                            status_readout(ui, theme, ReadoutTone::Active, &text::external_cli::TEST_OK.to_string());
+                    if cfg.preset.as_str() != "custom" {
+                        self.show_text(
+                            ui,
+                            theme,
+                            page,
+                            config,
+                            link,
+                            ready,
+                            rows::EXTERNAL_CLI_MODEL,
+                            text::external_cli::MODEL_LABEL,
+                            Some(text::external_cli::MODEL_DESC),
+                            &cfg.model,
+                            None,
+                        );
+                    } else {
+                        let format_options = vec![
+                            ("codex_jsonl".into(), text::external_cli::FORMAT_CODEX_JSONL.to_string()),
+                            ("claude_json".into(), text::external_cli::FORMAT_CLAUDE_JSON.to_string()),
+                            ("plain".into(), text::external_cli::FORMAT_PLAIN.to_string()),
+                        ];
+                        let format_chosen = choice_row(
+                            ui,
+                            theme,
+                            page,
+                            ChoiceRow {
+                                blocked: None,
+                                id: rows::EXTERNAL_CLI_FORMAT,
+                                label: text::external_cli::OUTPUT_FORMAT_LABEL,
+                                description: None,
+                                value: cfg.output_format.as_str(),
+                                options: &format_options,
+                                disabled: !ready || self.writes.is_pending(rows::EXTERNAL_CLI_FORMAT),
+                                refusal: self.writes.refusal(rows::EXTERNAL_CLI_FORMAT),
+                            },
+                        );
+                        if let Some(format) = format_chosen && let Some(link) = link {
+                            let req = ExternalCliTranslationRequest::from_request(&json!({ "output_format": format }));
+                            self.writes.send_command(link, rows::EXTERNAL_CLI_FORMAT, CoreCommand::SetExternalCliTranslation(req));
+                            ui.request_repaint();
                         }
-                        let off = !ready || test_busy || !cfg.consent_confirmed || cfg.effective_executable().is_empty();
-                        let btn = ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response();
-                        land(ui, page, rows::EXTERNAL_CLI_TEST, &btn, off);
-                        run_test = btn.clicked() && !off;
-                        focused = btn.focused();
-                        said_under(ui, theme, None, self.writes.refusal(rows::EXTERNAL_CLI_TEST));
+                        let joined_args = cfg.args.join(" ");
+                        self.show_text(
+                            ui,
+                            theme,
+                            page,
+                            config,
+                            link,
+                            ready,
+                            rows::EXTERNAL_CLI_ARGS,
+                            text::external_cli::ARGS_LABEL,
+                            Some(text::external_cli::ARGS_DESC),
+                            &joined_args,
+                            None,
+                        );
+                    }
+
+                    let timeout_str = cfg.clamped_timeout_secs().to_string();
+                    self.show_text(
+                        ui,
+                        theme,
+                        page,
+                        config,
+                        link,
+                        ready,
+                        rows::EXTERNAL_CLI_TIMEOUT,
+                        text::external_cli::TIMEOUT_LABEL,
+                        Some(text::external_cli::TIMEOUT_DESC),
+                        &timeout_str,
+                        None,
+                    );
+
+                    let test_busy = self.writes.is_pending(rows::EXTERNAL_CLI_TEST);
+                    let test_label = text::external_cli::TEST_LABEL.to_string();
+                    let mut run_test = false;
+                    page.row(ui, rows::EXTERNAL_CLI_TEST, theme.spacing.xsmall, |ui, page| {
+                        setting_row_with_focus(ui, theme, &test_label, None, |ui| {
+                            let mut focused = false;
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        if self.external_cli_test_ok && !test_busy && self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none() {
+                                            segal_cpui::view!(ui, theme, {
+                                                <status_readout tone={ReadoutTone::Active} message={&text::external_cli::TEST_OK.to_string()} />
+                                            });
+                                        }
+                                        let off = !ready || test_busy || !cfg.consent_confirmed || cfg.effective_executable().is_empty();
+                                        let btn = ui.button(tr!(text::external_cli::TEST_BUTTON)).small().outline().disabled(off).response();
+                                        land(ui, page, rows::EXTERNAL_CLI_TEST, &btn, off);
+                                        run_test = btn.clicked() && !off;
+                                        focused = btn.focused();
+                                        said_under(ui, theme, None, self.writes.refusal(rows::EXTERNAL_CLI_TEST));
+                                    }
+                                </col>
+                            });
+                            focused
+                        });
                     });
-                    focused
-                });
-            });
-            if run_test && let Some(link) = link {
-                self.external_cli_test_ok = false;
-                self.writes.send_command(link, rows::EXTERNAL_CLI_TEST, CoreCommand::TestExternalCliTranslation);
-                ui.request_repaint();
-            }
+                    if run_test && let Some(link) = link {
+                        self.external_cli_test_ok = false;
+                        self.writes.send_command(link, rows::EXTERNAL_CLI_TEST, CoreCommand::TestExternalCliTranslation);
+                        ui.request_repaint();
+                    }
+                }
+            </setting_group>
         });
     }
 
@@ -1243,21 +1323,29 @@ impl TranslationPage {
         let title = text::ctranslate2_weight_type::CONFIRM_TITLE.to_string();
         let mut agreed = self.license_agreed;
         dialog(ui, theme, LICENSE_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(tr!(text::ctranslate2_weight_type::CONFIRM_BODY, weight_type = weight.name, license = weight.license)).w_fill();
-                ui.row().gap(theme.spacing.small).children(|ui| {
-                    if let Some(url) = weight.license_url
-                        && ui.button(tr!(text::ctranslate2_weight_type::LICENSE_LINK)).small().outline().clicked()
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-sm">
                     {
-                        open = Some(url);
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full">{tr!(text::ctranslate2_weight_type::CONFIRM_BODY, weight_type = weight.name, license = weight.license)}</text>
+                            <row class="gap-sm">
+                                {
+                                    if let Some(url) = weight.license_url
+                                        && ui.button(tr!(text::ctranslate2_weight_type::LICENSE_LINK)).small().outline().clicked()
+                                    {
+                                        open = Some(url);
+                                    }
+                                    if ui.button(tr!(text::ctranslate2_weight_type::MODEL_CARD_LINK)).small().outline().clicked() {
+                                        open = Some(weight.model_card_url);
+                                    }
+                                }
+                            </row>
+                        });
+                        ui.checkbox(&mut agreed, tr!(text::ctranslate2_weight_type::CONFIRM_CHECK));
+                        let (no, yes) = (text::ctranslate2_weight_type::CONFIRM_CANCEL.to_string(), text::ctranslate2_weight_type::CONFIRM_SELECT.to_string());
+                        (cancel, agree) = review_buttons(ui, theme.spacing.small, &no, &yes, agreed, !ready);
                     }
-                    if ui.button(tr!(text::ctranslate2_weight_type::MODEL_CARD_LINK)).small().outline().clicked() {
-                        open = Some(weight.model_card_url);
-                    }
-                });
-                ui.checkbox(&mut agreed, tr!(text::ctranslate2_weight_type::CONFIRM_CHECK));
-                let (no, yes) = (text::ctranslate2_weight_type::CONFIRM_CANCEL.to_string(), text::ctranslate2_weight_type::CONFIRM_SELECT.to_string());
-                (cancel, agree) = review_buttons(ui, theme.spacing.small, &no, &yes, agreed, !ready);
+                </col>
             });
         });
         self.license_agreed = agreed;
