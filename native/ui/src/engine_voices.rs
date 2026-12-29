@@ -15,8 +15,8 @@ use astarot_i18n::keys::cpui::settings::tts as own_text;
 use astarot_i18n::keys::node_graph;
 use astarot_i18n::keys::voice_ui::{self, voicevox as voicevox_text};
 use astarot_i18n::{Key, tr};
-use cpui::{Font, FontWeight, Response, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use cpui::{Font, FontWeight, Response, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -270,69 +270,79 @@ pub fn show_terms(
     let restrictions: Vec<&str> = voice.get("restrictions").and_then(Value::as_array)
         .map(|items| items.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let mut open = None;
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        let small = theme.spacing.small;
-        let words = |ui: &mut Ui<'_>| {
-            ui.text(tr!(voicevox_text::CREDIT, credit = credit).to_string())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(theme.typography.description);
-            after_credit(ui, credit);
-        };
-        let url = text(voice, "terms");
-        let copied = archived_on(url);
-        let mut button = |ui: &mut Ui<'_>| {
-            if url.is_empty() {
-                return;
-            }
-            let mut label = tr!(voicevox_text::TERMS, name = speaker).to_string();
-            let mut copy = None;
-            if let Some(date) = &copied {
-                let whole = tr!(voicevox_text::TERMS_ARCHIVED, name = speaker, date = date).to_string();
-                if matches!(place, TermsButton::RowEnd { .. }) && small_button_width(ui, &whole) > ui.available_width() {
-                    copy = Some(whole);
-                } else {
-                    label = whole;
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full gap-xs">
+            {
+                let small = theme.spacing.small;
+                let words = |ui: &mut Ui<'_>| {
+                    ui.text(tr!(voicevox_text::CREDIT, credit = credit).to_string())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(theme.typography.description);
+                    after_credit(ui, credit);
+                };
+                let url = text(voice, "terms");
+                let copied = archived_on(url);
+                let mut button = |ui: &mut Ui<'_>| {
+                    if url.is_empty() {
+                        return;
+                    }
+                    let mut label = tr!(voicevox_text::TERMS, name = speaker).to_string();
+                    let mut copy = None;
+                    if let Some(date) = &copied {
+                        let whole = tr!(voicevox_text::TERMS_ARCHIVED, name = speaker, date = date).to_string();
+                        if matches!(place, TermsButton::RowEnd { .. }) && small_button_width(ui, &whole) > ui.available_width() {
+                            copy = Some(whole);
+                        } else {
+                            label = whole;
+                        }
+                    }
+                    let button = ui.button(&label).small().outline();
+                    let button = match &copy {
+                        Some(whole) => button.aria_label(whole).tooltip(whole).response(),
+                        None => button.response(),
+                    };
+                    stop(&button);
+                    if button.clicked() {
+                        open = Some(url.to_owned());
+                    }
+                };
+                match place {
+                    TermsButton::AfterCredit => {
+                        ui.flow().w_fill().gap(small).items_center().children(|ui| {
+                            words(ui);
+                            button(ui);
+                        });
+                    }
+                    TermsButton::RowEnd { under } => {
+                        let around = if under || copied.is_some() { segal_cpui::style!(theme, "items-end") } else { segal_cpui::style!(theme, "flex-row items-center") };
+                        ui.container(around.w_fill().gap(small)).children(|ui| {
+                            ui.row().w_fill().gap(small).items_center().children(words);
+                            button(ui);
+                        });
+                    }
+                }
+                if let Some((_, condition)) = VOICEVOX_CONDITIONS.iter().find(|(uuid, _)| *uuid == text(voice, "speaker_uuid"))
+                    && let Some(words) = Key::find(&format!("voice_ui.voicevox.conditions.{condition}")).filter(|key| key.variables().is_empty())
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-description">{words.to_string()}</text>
+                    });
+                }
+                for kind in restrictions.iter().filter(|kind| USE_RESTRICTIONS.contains(*kind)) {
+                    if let Some(note) = Key::find(&format!("model_downloads.restriction.{kind}.note")) {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Warning} message={&note.message().arg("names", speaker).to_string()} />
+                        });
+                    }
+                }
+                if restrictions.contains(&NO_VOICE_CONVERSION) {
+                    let (tone, words) = if converted { (ReadoutTone::Warning, voicevox_text::NO_CONVERSION_ACTIVE) } else { (ReadoutTone::Info, voicevox_text::NO_CONVERSION) };
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={tone} message={&words.to_string()} />
+                    });
                 }
             }
-            let button = ui.button(&label).small().outline();
-            let button = match &copy {
-                Some(whole) => button.aria_label(whole).tooltip(whole).response(),
-                None => button.response(),
-            };
-            stop(&button);
-            if button.clicked() {
-                open = Some(url.to_owned());
-            }
-        };
-        match place {
-            TermsButton::AfterCredit => {
-                ui.flow().w_fill().gap(small).items_center().children(|ui| {
-                    words(ui);
-                    button(ui);
-                });
-            }
-            TermsButton::RowEnd { under } => {
-                let around = if under || copied.is_some() { Style::column().items_end() } else { Style::row().items_center() };
-                ui.container(around.w_fill().gap(small)).children(|ui| {
-                    ui.row().w_fill().gap(small).items_center().children(words);
-                    button(ui);
-                });
-            }
-        }
-        if let Some((_, condition)) = VOICEVOX_CONDITIONS.iter().find(|(uuid, _)| *uuid == text(voice, "speaker_uuid"))
-            && let Some(words) = Key::find(&format!("voice_ui.voicevox.conditions.{condition}")).filter(|key| key.variables().is_empty())
-        {
-            ui.text(words.to_string()).w_fill().text_size(theme.typography.description);
-        }
-        for kind in restrictions.iter().filter(|kind| USE_RESTRICTIONS.contains(*kind)) {
-            if let Some(note) = Key::find(&format!("model_downloads.restriction.{kind}.note")) {
-                status_readout(ui, theme, ReadoutTone::Warning, &note.message().arg("names", speaker).to_string());
-            }
-        }
-        if restrictions.contains(&NO_VOICE_CONVERSION) {
-            let (tone, words) = if converted { (ReadoutTone::Warning, voicevox_text::NO_CONVERSION_ACTIVE) } else { (ReadoutTone::Info, voicevox_text::NO_CONVERSION) };
-            status_readout(ui, theme, tone, &words.to_string());
-        }
+        </col>
     });
     open
 }

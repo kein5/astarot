@@ -44,7 +44,7 @@ use astarot_i18n::keys::{config_page, model_downloads as download_text, realtime
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{IconName, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, TrailingControl, setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, TrailingControl, setting_group_with_hint, setting_row_trailing, setting_row_with_focus};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -586,28 +586,34 @@ impl TranscriptionPage {
                 self.show_local_models(ui, theme, page, config, link, ready, now);
                 page.section(ui, sections::TRANSCRIPTION_DOWNLOADS, |ui, page| {
                     self.downloads.wait_for_list(ui, page, rows::DOWNLOADS, ready);
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        describe(ui, theme, &download_text::HELP.to_string());
-                        if let Some(refusal) = self.downloads.refusal() {
-                            status_readout(ui, theme, ReadoutTone::Failed, &refusal);
-                        }
-                        self.downloads.bundled_proposal().show_outcome(ui, theme);
-                        self.downloads.use_devices(config);
-                        let mut action = RowAction::default();
-                        if self.downloads.models().is_empty() {
-                            action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
-                        } else {
-                            // A download that starts, also one started elsewhere, shows its row with Cancel.
-                            let before = std::mem::replace(&mut self.asr_job, self.downloads.has_news_of("asr"));
-                            self.asr_open |= self.asr_job && !before;
-                            // Silero VAD sits first so it is always visible without scrolling past the
-                            // recognition model list; diarization is optional and folded by default.
-                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
-                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
-                            action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
-                        }
-                        self.downloads.register_scroll_anchors(page);
-                        self.pressed = action;
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-xs">
+                            {
+                                describe(ui, theme, &download_text::HELP.to_string());
+                                if let Some(refusal) = self.downloads.refusal() {
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+                                    });
+                                }
+                                self.downloads.bundled_proposal().show_outcome(ui, theme);
+                                self.downloads.use_devices(config);
+                                let mut action = RowAction::default();
+                                if self.downloads.models().is_empty() {
+                                    action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
+                                } else {
+                                    // A download that starts, also one started elsewhere, shows its row with Cancel.
+                                    let before = std::mem::replace(&mut self.asr_job, self.downloads.has_news_of("asr"));
+                                    self.asr_open |= self.asr_job && !before;
+                                    // Silero VAD sits first so it is always visible without scrolling past the
+                                    // recognition model list; diarization is optional and folded by default.
+                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
+                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
+                                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
+                                }
+                                self.downloads.register_scroll_anchors(page);
+                                self.pressed = action;
+                            }
+                        </col>
                     });
                 });
             });
@@ -650,42 +656,58 @@ impl TranscriptionPage {
         // The thresholds apply only to the Whisper engines' results.
         if engine.as_deref().is_some_and(|engine| WHISPER_ENGINES.contains(&engine)) {
             page.section(ui, sections::TRANSCRIPTION_FILTER, |ui, page| {
-                setting_group(ui, theme, &tr!(text::whisper_filter::TITLE).to_string(), |ui| {
-                    describe(ui, theme, &text::whisper_filter::DESC.to_string());
-                    for threshold in thresholds() {
-                        self.show_threshold(ui, theme, page, config, link, ready, &threshold);
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::whisper_filter::TITLE).to_string()}>
+                        {
+                            describe(ui, theme, &text::whisper_filter::DESC.to_string());
+                            for threshold in thresholds() {
+                                self.show_threshold(ui, theme, page, config, link, ready, &threshold);
+                            }
+                        }
+                    </setting_group>
                 });
             });
         }
 
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::TRANSCRIPTION_MIC, |ui, page| {
-                setting_group(ui, theme, &tr!(text::SECTION_LABEL_MIC).to_string(), |ui| {
-                    let on = config.transcription().mic_confirm_before_send;
-                    let row = SwitchRow { id: rows::MIC_CONFIRM_BEFORE_SEND, label: text::mic_confirm_before_send::LABEL, description: Some(text::mic_confirm_before_send::DESC), on, name: "mic_confirm_before_send", blocked: None };
-                    switch_row(ui, theme, page, &mut self.writes, link, row);
-                    self.show_word_filter(ui, theme, page, config, link, ready);
-                    let counts = mic_counts();
-                    for count in &counts {
-                        self.show_count(ui, theme, page, config, link, ready, count, &counts);
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::SECTION_LABEL_MIC).to_string()}>
+                        {
+                            let on = config.transcription().mic_confirm_before_send;
+                            let row = SwitchRow { id: rows::MIC_CONFIRM_BEFORE_SEND, label: text::mic_confirm_before_send::LABEL, description: Some(text::mic_confirm_before_send::DESC), on, name: "mic_confirm_before_send", blocked: None };
+                            switch_row(ui, theme, page, &mut self.writes, link, row);
+                            self.show_word_filter(ui, theme, page, config, link, ready);
+                            let counts = mic_counts();
+                            for count in &counts {
+                                self.show_count(ui, theme, page, config, link, ready, count, &counts);
+                            }
+                        }
+                    </setting_group>
                 });
             });
             page.section(ui, sections::TRANSCRIPTION_SPEAKER, |ui, page| {
-                setting_group(ui, theme, &tr!(text::SECTION_LABEL_SPEAKER).to_string(), |ui| {
-                    let counts = speaker_counts();
-                    for count in &counts {
-                        self.show_count(ui, theme, page, config, link, ready, count, &counts);
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::SECTION_LABEL_SPEAKER).to_string()}>
+                        {
+                            let counts = speaker_counts();
+                            for count in &counts {
+                                self.show_count(ui, theme, page, config, link, ready, count, &counts);
+                            }
+                        }
+                    </setting_group>
                 });
             });
         });
 
         if let Some(url) = &self.link_failed {
-            status_readout(ui, theme, ReadoutTone::Failed, &tr!(download_text::LINK_ERROR).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&tr!(download_text::LINK_ERROR).to_string()} />
+            });
             // i18n-exempt: a URL to copy
-            ui.text(url).mono().w_fill().text_size(theme.typography.description).selectable();
+            segal_cpui::view!(ui, theme, {
+                <text class="font-mono w-full text-description select-text">{url}</text>
+            });
         }
         if let Some(url) = open {
             self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
@@ -714,10 +736,14 @@ impl TranscriptionPage {
                 let (mut focused, mut submitted) = (false, false);
                 page.row(ui, rows::CAPTION_ADDRESS, 0.0, |ui, page| {
                     setting_row_with_focus(ui, theme, &name, None, |ui| {
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_ADDRESS, name: &name, description: None, saved: &display_address, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_ADDRESS) };
-                            (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                            said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_ADDRESS));
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-xs">
+                                {
+                                    let spec = TextSpec { blocked: None, range: None, id: rows::CAPTION_ADDRESS, name: &name, description: None, saved: &display_address, placeholder: Some(&placeholder), width: None, disabled: false, pending: self.writes.is_pending(rows::CAPTION_ADDRESS) };
+                                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                    said_under(ui, theme, None, self.writes.refusal(rows::CAPTION_ADDRESS));
+                                }
+                            </col>
                         });
                         focused
                     });
@@ -781,12 +807,18 @@ impl TranscriptionPage {
                         button.focused()
                     }, |_| {});
                     if checking {
-                        status_readout(ui, theme, ReadoutTone::Info, &common_text::connection_check::CHECKING.to_string());
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&common_text::connection_check::CHECKING.to_string()} />
+                        });
                     } else if let Some(models) = &self.asr_check_models {
                         let words = tr!(own_text::EXTERNAL_ASR_CONNECTED, count = models.len()).to_string();
-                        status_readout(ui, theme, ReadoutTone::Active, &words);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Active} message={&words} />
+                        });
                     } else if let Some(err) = &self.asr_check_error {
-                        status_readout(ui, theme, ReadoutTone::Warning, err);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Warning} message={err} />
+                        });
                     }
                 });
                 if check_clicked {
@@ -1021,7 +1053,9 @@ impl TranscriptionPage {
         self.show_language(ui, theme, page, config, link, ready, true, in_use);
 
         if missing_mic && listening_refusal.is_none() {
-            status_readout(ui, theme, ReadoutTone::Info, &source_models::MIC_REQUIRED.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&source_models::MIC_REQUIRED.to_string()} />
+            });
         }
         if vad_path.is_empty() {
             let (tone, note) = if self.vad_comes_from_node || self.downloads.coming("vad") {
@@ -1029,7 +1063,9 @@ impl TranscriptionPage {
             } else {
                 (ReadoutTone::Warning, own_text::VAD_MISSING_NOTE)
             };
-            status_readout(ui, theme, tone, &note.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={tone} message={&note.to_string()} />
+            });
         }
     }
 
@@ -1067,7 +1103,9 @@ impl TranscriptionPage {
         let covered = fallback.is_some_and(|other| recognition_language::refusal(other, catalog, &preset, saved).is_none());
         let needs_model = unusable.is_some() && !covered;
         if let Some(unusable) = unusable.filter(|_| !covered) {
-            status_readout(ui, theme, ReadoutTone::Warning, &unusable);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&unusable} />
+            });
         } else if let Some(only) = only.filter(|_| fallback.is_none()) {
             describe(ui, theme, &only);
         }
@@ -1193,10 +1231,14 @@ impl TranscriptionPage {
         let placeholder = example_placeholder("http://192.168.0.10:8000/v1");
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { blocked: None, range: None, id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
-                (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
-                said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let spec = TextSpec { blocked: None, range: None, id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
+                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                        said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
+                    }
+                </col>
             });
             focused
         });
@@ -1289,43 +1331,53 @@ impl TranscriptionPage {
         let off = !ready || pending;
         let (mut focused, mut submitted, mut add, mut remove) = (false, false, false, None);
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let heading = if listed.is_empty() { text::mic_word_filter::LIST_EMPTY.to_string() } else { tr!(text::mic_word_filter::LIST, count = listed.len()).to_string() };
-                ui.text(heading).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                for word in &listed {
-                    // The button says which word it removes; a long word wraps.
-                    let words = tr!(text::mic_word_filter::REMOVE_WORD, word = word).to_string();
-                    let button = ui.button(&words).small().outline().disabled(off).aria_description(&description).response();
-                    if !off {
-                        page.tab_stop(&button);
-                    }
-                    if button.clicked() && !off {
-                        remove = Some(word.clone());
-                        // The next word takes the place of the button, and the keyboard with it.
-                        if listed.last() == Some(word) {
-                            self.texts.focus(ui, rows::MIC_WORD_FILTER);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let heading = if listed.is_empty() { text::mic_word_filter::LIST_EMPTY.to_string() } else { tr!(text::mic_word_filter::LIST, count = listed.len()).to_string() };
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-secondary">{heading}</text>
+                        });
+                        for word in &listed {
+                            // The button says which word it removes; a long word wraps.
+                            let words = tr!(text::mic_word_filter::REMOVE_WORD, word = word).to_string();
+                            let button = ui.button(&words).small().outline().disabled(off).aria_description(&description).response();
+                            if !off {
+                                page.tab_stop(&button);
+                            }
+                            if button.clicked() && !off {
+                                remove = Some(word.clone());
+                                // The next word takes the place of the button, and the keyboard with it.
+                                if listed.last() == Some(word) {
+                                    self.texts.focus(ui, rows::MIC_WORD_FILTER);
+                                }
+                            }
+                            focused |= button.focused();
+                        }
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-sm items-center">
+                                {
+                                    let spec = TextSpec { blocked: None, range: None, id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
+                                    let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
+                                    focused |= field_focused;
+                                    submitted = field_submitted;
+                                    let words = text::mic_word_filter::ADD_BUTTON_LABEL.to_string();
+                                    let said = [label.as_str(), words.as_str()].join(": ");
+                                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).aria_description(&description).response();
+                                    if !off {
+                                        page.tab_stop(&button);
+                                    }
+                                    add = button.clicked() && !off;
+                                    focused |= button.focused();
+                                }
+                            </row>
+                        });
+                        said_under(ui, theme, None, refusal.as_deref());
+                        if refusal.is_some() {
+                            note(ui, theme, &config_page::auto_save::LIST_SAVE_FAILED.to_string(), true);
                         }
                     }
-                    focused |= button.focused();
-                }
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = TextSpec { blocked: None, range: None, id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", placeholder: Some(&placeholder), width: None, disabled: !ready, pending };
-                    let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
-                    focused |= field_focused;
-                    submitted = field_submitted;
-                    let words = text::mic_word_filter::ADD_BUTTON_LABEL.to_string();
-                    let said = [label.as_str(), words.as_str()].join(": ");
-                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).aria_description(&description).response();
-                    if !off {
-                        page.tab_stop(&button);
-                    }
-                    add = button.clicked() && !off;
-                    focused |= button.focused();
-                });
-                said_under(ui, theme, None, refusal.as_deref());
-                if refusal.is_some() {
-                    note(ui, theme, &config_page::auto_save::LIST_SAVE_FAILED.to_string(), true);
-                }
+                </col>
             });
             focused
         });
@@ -1406,7 +1458,9 @@ pub(crate) fn row_visible(id: &str, asr: &Value) -> bool {
 
 /// A line under a group's heading that says what the group is for.
 fn describe(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
-    ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+    segal_cpui::view!(ui, theme, {
+        <text class="w-full text-description text-muted">{words}</text>
+    });
 }
 
 /// A line under a row that wraps in a narrow window: what a choice means, or why it waits.
