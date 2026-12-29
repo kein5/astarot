@@ -469,6 +469,43 @@ fn a_new_workflow_opens_with_the_name_of_its_template_and_the_first_free_number(
 }
 
 #[test]
+fn rename_keeps_the_name_above_the_actions_and_cancel_discards_edits() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::with_saved(&["Talk", "Stream"]);
+    desk.press("Talk");
+    desk.row_command("Talk", ng::sidebar::RENAME);
+    let rename = ng::sidebar::RENAME.to_string();
+    let cancel = ng::sidebar::CANCEL.to_string();
+    assert!(desk.stage.says(&ng::sidebar::RENAME_WORKFLOW.to_string()));
+    assert_eq!(desk.stage.focused(), Some((Role::TextInput, rename.clone())));
+    let input = desk.stage.node(Role::TextInput, &rename);
+    assert_eq!(input.value(), Some("Talk"));
+    let field = input.bounds().unwrap();
+    let back = desk.stage.node(Role::Button, &cancel).bounds().unwrap();
+    let apply = desk.stage.node(Role::Button, &rename).bounds().unwrap();
+    assert!(field.y1 <= back.y0 && back.x1 <= apply.x0 && back.y0 == apply.y0);
+    assert!((field.x1 - apply.x1).abs() < 2.);
+
+    desk.stage.key(Key::End);
+    for _ in "Talk".chars() {
+        desk.stage.key(Key::Backspace);
+    }
+    assert!(desk.stage.says(&ng::sidebar::MISSING.to_string()));
+    assert!(desk.stage.node(Role::Button, &rename).is_disabled());
+    desk.stage.type_text("Stream");
+    assert!(desk.stage.says(&ng::sidebar::DUPLICATE.to_string()));
+    assert!(desk.stage.node(Role::Button, &rename).is_disabled());
+    desk.stage.type_text("!");
+    assert!(!desk.stage.node(Role::Button, &rename).is_disabled());
+    desk.stage.click(Role::Button, &cancel);
+    desk.row_command("Talk", ng::sidebar::RENAME);
+    assert_eq!(desk.stage.node(Role::TextInput, &rename).value(), Some("Talk"));
+    desk.stage.key(Key::Escape);
+    assert!(!desk.stage.says(&ng::sidebar::RENAME_WORKFLOW.to_string()));
+    desk.end();
+}
+
+#[test]
 fn a_new_name_too_long_to_save_is_refused_while_it_is_typed() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk"]);

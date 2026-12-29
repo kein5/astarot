@@ -1497,23 +1497,17 @@ impl NodeGraphViewState {
 
     fn ask_for_name(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, id: u64, mut name: String) {
         let mut done = false;
-        ui.dialog(DIALOG).children(|ui| {
-            ui.column().w_fill().gap(cx.theme.spacing.small).children(|ui| {
-                ui.text_input(&mut name)
-                    .aria_label(tr!(words::RENAME))
-                    .w_fill()
-                    .response();
-                let taken = workflow_name::is_taken(&name, &cx.projects.saved, self.session.as_ref(), Some(id));
-                let refusal = workflow_name::refusal(&name, taken);
-                if let Some(refusal) = refusal {
-                    ui.text(refusal.to_string());
-                }
-                done = ui.button(tr!(words::CANCEL)).ghost().clicked();
-                if ui
-                    .button(tr!(words::RENAME))
-                    .disabled(refusal.is_some())
-                    .clicked()
-                {
+        segal_cpui::dialog(ui, cx.theme, DIALOG, &words::RENAME_WORKFLOW.to_string(), |ui| {
+            let input = ui.text_input(&mut name).aria_label(tr!(words::RENAME)).w_fill().response();
+            segal_cpui::focus_when_shown(ui, &input);
+            let taken = workflow_name::is_taken(&name, &cx.projects.saved, self.session.as_ref(), Some(id));
+            let refusal = workflow_name::refusal(&name, taken);
+            if let Some(refusal) = refusal {
+                ui.text(refusal.to_string()).w_fill();
+            }
+            crate::confirm::answers(ui, cx.theme, |ui| {
+                done = ui.button(tr!(words::CANCEL)).outline().clicked();
+                if ui.button(tr!(words::RENAME)).primary().disabled(refusal.is_some()).clicked() {
                     let name = name.trim().to_owned();
                     if id == self.current_plan_id() {
                         self.rename_current_plan(name);
@@ -1974,6 +1968,26 @@ mod stop_results {
         app.1.stopping = false;
         let _ = ctx.frame(&mut target, &mut app);
         assert!(has(&ctx, flow_text::STOP_FAILED));
+
+        // The failure is one entry. Three more leave search hidden, four enable it.
+        use astarot_i18n::keys::node_graph as ng;
+        app.1.problems = (1..=3).map(|i| format!("Problem {i}")).collect();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(!has(&ctx, ng::FILTER_NOTICES));
+        app.1.problems.push("Problem 4".into());
+        app.0.sidebar.focus_filter = true;
+        ctx.set_window_focused(true);
+        for _ in 0..3 { let _ = ctx.frame(&mut target, &mut app); }
+        assert!(has(&ctx, ng::FILTER_NOTICES));
+        ctx.input.text = "xyz-no-match".into();
+        let _ = ctx.frame(&mut target, &mut app);
+        ctx.input.text.clear();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, ng::NO_NOTICE_MATCH));
+        app.1.problems.pop();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(has(&ctx, flow_text::STOP_FAILED));
+        assert!(!has(&ctx, ng::FILTER_NOTICES));
     }
 
     #[test]

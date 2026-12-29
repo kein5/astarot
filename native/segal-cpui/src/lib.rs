@@ -66,7 +66,7 @@ pub use title_bar::{
     TitleBarState, window_border_color, window_frame,
 };
 pub use tokens::{
-    SegalPalette, SegalTheme, SegalTypography, Step, UI_SCALING_MAX, UI_SCALING_MIN, contrast_ratio, tint_over,
+    SegalMotion, SegalPalette, SegalTheme, SegalTypography, Step, UI_SCALING_MAX, UI_SCALING_MIN, contrast_ratio, tint_over,
 };
 pub use widgets::{
     DangerButton, SwitchOptions, ToastPlacement, ToastTone,

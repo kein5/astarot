@@ -1721,7 +1721,19 @@ impl NodeSettings {
                 }
                 // The field says that its list is being read: words under it would move the rows below.
                 let below = row.reason.clone().filter(|_| !row.reads()).or_else(|| row.hint.clone());
-                let below = self.with_source(row, below);
+                let below = if translation {
+                    if row.own {
+                        Some(ng::settings::SOURCE_CUSTOM.to_string())
+                    } else if row.id == SettingId::LanguagePreset && self.plan != 0 {
+                        Some(ng::settings::SOURCE_WORKFLOW.to_string())
+                    } else {
+                        None
+                    }
+                } else {
+                    self.with_source(row, below)
+                };
+                let instructions = (row.id == SettingId::TranslationInstructions)
+                    .then(|| format!("{}\n{}", row.hint.as_deref().unwrap_or_default(), self.whose(row)));
                 let mut show = |ui: &mut Ui<'_>| {
                     self.field(ui, theme, meta, true, row, &row.label, true, &mut actions);
                 };
@@ -1736,8 +1748,22 @@ impl NodeSettings {
                         ui.focus(&switch);
                         ui.request_repaint();
                     }
-                } else if matches!(row.id, SettingId::EngineVoice | SettingId::TranslationInstructions) {
-                    // The style ends the name of a voice, and custom instructions need the full width.
+                } else if let Some(instructions) = instructions {
+                    ui.column().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
+                        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.xsmall).children(|ui| {
+                            ui.text(&row.label);
+                            crate::resources_page::info(ui, theme, &row.label, &instructions);
+                            if let Some(source) = &below {
+                                ui.text(source).text_size(theme.typography.description).text_color(theme.palette.primary);
+                            }
+                            ui.column().w_fill().children(|_| {});
+                            ui.text(ng::settings::INSTRUCTIONS_SAFETY.to_string())
+                                .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        });
+                        ui.column().w_fill().children(show);
+                    });
+                } else if row.id == SettingId::EngineVoice {
+                    // The style ends the name of a voice.
                     layout.stacked_row(ui, &row.label, below.as_deref(), |ui| {
                         ui.column().w_fill().children(show);
                     });
@@ -1771,8 +1797,8 @@ impl NodeSettings {
                     open = self.under_voice(ui, theme, layout, stacked, meta, row);
                 }
             }
-            layout.divider(ui);
             if rows.iter().any(|row| row.own) {
+                layout.divider(ui);
                 let mut follow = false;
                 let (hint, back) = if translation {
                     (ng::settings::OWN_PRESET_HINT, ng::settings::USE_WORKFLOW)
@@ -1794,7 +1820,8 @@ impl NodeSettings {
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
                 }
-            } else if rows.iter().all(|row| self.whose(row) == self.whose(&rows[0])) {
+            } else if !translation && rows.iter().all(|row| self.whose(row) == self.whose(&rows[0])) {
+                layout.divider(ui);
                 ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
                     ui.text(self.whose(&rows[0]).to_string())
                         .w_fill()
@@ -1948,6 +1975,9 @@ impl NodeSettings {
             }
         });
         let response = response.expect("the field is drawn");
+        if panel && row.id == SettingId::LanguagePreset {
+            ui.tooltip(&response, self.words(row));
+        }
         if let Some(value) = changed.filter(|_| !row.disabled) {
             self.give(ui, meta, row.id, value, actions);
         }
