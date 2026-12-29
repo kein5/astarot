@@ -311,7 +311,7 @@ impl BundledAsrProposal {
                         let decline = ui.button(tr!(text::DECLINE)).outline().response();
                         focus_when_shown(ui, &decline);
                         decline_clicked = decline.clicked();
-                        let accept = ui.button(tr!(text::ACCEPT)).primary().disabled(!ready).response();
+                        let accept = ui.button(tr!(text::ACCEPT)).outline().disabled(!ready).response();
                         accept_clicked = accept.clicked() && ready;
                     });
                 }
@@ -320,7 +320,7 @@ impl BundledAsrProposal {
                     status_readout(ui, theme, ReadoutTone::Info, &tr!(text::SWITCHING).to_string());
                     ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
                         let _ = ui.button(tr!(text::DECLINE)).outline().disabled(true).response();
-                        let _ = ui.button(tr!(text::ACCEPT)).primary().disabled(true).response();
+                        let _ = ui.button(tr!(text::ACCEPT)).outline().disabled(true).response();
                     });
                 }
                 Phase::Failed { message } => {
