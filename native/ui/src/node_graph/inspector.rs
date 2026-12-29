@@ -739,32 +739,11 @@ pub(super) fn show_inspector(
                                             }
                                         });
                                 } else if !is_editable_copy {
-                                    ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.control)
-                                        .border(1.0, theme.palette.border).px(theme.spacing.small).py(theme.spacing.xsmall)
-                                        .children(|ui| {
-                                            if meta.kind == "core.asr.speechcpp" {
-                                                let hint = ng::EDIT_NEEDS_DUPLICATE.to_string();
-                                                let title = ng::DUPLICATE_ROW_TITLE.to_string();
-                                                let copy = segal_cpui::text_link_if(ui, theme, &title, Some(&hint), unlocked);
-                                                if copy.clicked() && unlocked {
-                                                    action = Some(InspectorAction::DuplicateToEdit);
-                                                }
-                                                return;
-                                            }
-                                            let copy = rows.action_row(
-                                                ui,
-                                                "duplicate-to-edit",
-                                                &ng::DUPLICATE_ROW_TITLE.to_string(),
-                                                Some(&ng::EDIT_NEEDS_DUPLICATE.to_string()),
-                                                &ng::DUPLICATE_PLAN.to_string(),
-                                                None,
-                                                true,
-                                                !unlocked,
-                                            );
-                                            if copy.clicked() {
-                                                action = Some(InspectorAction::DuplicateToEdit);
-                                            }
-                                        });
+                                    let hint = ng::EDIT_NEEDS_DUPLICATE.to_string();
+                                    let title = ng::DUPLICATE_ROW_TITLE.to_string();
+                                    if segal_cpui::text_link_if(ui, theme, &title, Some(&hint), unlocked).clicked() && unlocked {
+                                        action = Some(InspectorAction::DuplicateToEdit);
+                                    }
                                 }
 
                                 // The rows of the card that are the node's own: the card and this panel
@@ -809,6 +788,13 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
         kind if is_safety_guarded_kind(kind) => (ReadoutTone::Info, ng::GUARD_PRIVACY_NOTICE),
         _ => return,
     };
+    if kind == "core.chatbox" {
+        ui.row().gap(theme.spacing.xsmall).children(|ui| {
+            for label in [ng::CONFIRM_FIXED, ng::FILTER_FIXED] {
+                segal_cpui::components::state_chip(ui, theme, &label.to_string(), ReadoutTone::Info);
+            }
+        });
+    }
     status_readout(ui, theme, tone, &words.to_string());
 }
 
@@ -1489,14 +1475,14 @@ fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&
             rows.divider(ui);
         }
         // The list of models has its own way to the catalog.
-        if !super::node_models::has_list(&meta.kind) {
+        if meta.kind != "core.chatbox" && !super::node_models::has_list(&meta.kind) {
             let catalog = ng::sidebar::CATALOG.to_string();
             if rows.action_row(ui, "open-catalog", &catalog, None, &open, Some(&catalog), false, false).clicked() {
                 *action = Some(InspectorAction::Catalog);
             }
         }
         if let Some(page) = meta.settings_page {
-            if !super::node_models::has_list(&meta.kind) {
+            if meta.kind != "core.chatbox" && !super::node_models::has_list(&meta.kind) {
                 rows.divider(ui);
             }
             let name = page.label().to_string();
