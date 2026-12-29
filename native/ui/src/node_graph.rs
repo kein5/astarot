@@ -370,6 +370,7 @@ pub struct NodeGraphViewState {
     /// Only the startup visit without a saved camera follows initial window growth.
     startup_fit: Option<(f32, f32)>,
     view_state_dirty: bool,
+    view_state_save_failed: bool,
     pub canvas: GraphCanvas,
     /// The main settings of the nodes, on their cards and in the detail panel.
     pub settings: NodeSettings,
@@ -434,6 +435,7 @@ impl Default for NodeGraphViewState {
             needs_initial_fit: true,
             startup_fit: Some((0., 0.)),
             view_state_dirty: false,
+            view_state_save_failed: false,
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
             models: node_models::NodeModels::default(),
@@ -769,6 +771,12 @@ impl NodeGraphViewState {
         self.canvas.view_to_keep()
     }
 
+    /// A failed write leaves the in-memory position ahead of the file. Let the
+    /// next viewport event retry it, without starting a repaint loop on errors.
+    pub(crate) fn observe_view_state_save(&mut self, result: std::io::Result<()>) {
+        self.view_state_save_failed = result.is_err();
+    }
+
     fn record_viewport_dirty(&mut self) {
         // The camera of a new workflow is kept from its first save on.
         let id = self.current_plan_id();
@@ -776,6 +784,11 @@ impl NodeGraphViewState {
             return;
         }
         let vp = self.current_viewport();
+        // A drag can visit the same camera in several layout passes. Keep any other
+        // pending view changes, but only ask to save a given position once.
+        if !self.view_state_save_failed && self.view_state.last_plan_id == id && self.view_state.viewport_for(id) == Some(vp) {
+            return;
+        }
         self.view_state.last_plan_id = id;
         self.view_state.set_viewport(id, vp);
         self.view_state_dirty = true;
@@ -3427,6 +3440,26 @@ pub(crate) mod tests {
         view.discard_edits(&projects);
         assert_eq!(view.current_project(&projects).name, "External again");
         assert_eq!(view.edits().file(), Some(SavedFile::Same));
+    }
+
+    #[test]
+    fn keeping_the_same_view_twice_only_asks_for_one_write() {
+        let mut view = NodeGraphView::new();
+        view.record_viewport_dirty();
+        assert!(std::mem::take(&mut view.view_state_dirty));
+        view.record_viewport_dirty();
+        assert!(!view.view_state_dirty);
+
+        view.canvas.camera.pan_x += 1.;
+        view.record_viewport_dirty();
+        assert!(std::mem::take(&mut view.view_state_dirty));
+        assert_eq!(view.view_state.viewport_for(0), Some(view.current_viewport()));
+
+        // Another workflow can have the same camera. The last opened one still matters.
+        view.view_state.last_plan_id = 1;
+        view.record_viewport_dirty();
+        assert!(view.view_state_dirty);
+        assert_eq!(view.view_state.last_plan_id, 0);
     }
 
     #[test]
