@@ -16,7 +16,7 @@ use astarot_i18n::{
     tr,
 };
 use cpui::{IconName, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, TrailingControl, dialog, focus_when_shown, setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, TrailingControl, dialog, focus_when_shown, setting_group_with_hint, setting_row_trailing, setting_row_with_focus};
 use serde_json::{Value, json};
 
 use crate::way_out::{open_page, told_with_link};
@@ -435,7 +435,9 @@ impl TalkAiPage {
         let mut blocked = false;
         if self.devices.error.is_some() || !self.devices.value["error"].is_null() {
             blocked = true;
-            status_readout(ui, theme, ReadoutTone::Warning, &output::LIST_FAILED.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&output::LIST_FAILED.to_string()} />
+            });
         } else if !self.devices.value.is_null() {
             let mut warned_default = false;
             for (id, system, label) in [
@@ -455,7 +457,9 @@ impl TalkAiPage {
                     } else {
                         tr!(output::SELECTED_MISSING, output = label.to_string()).to_string()
                     };
-                    status_readout(ui, theme, ReadoutTone::Warning, &reason);
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Warning} message={&reason} />
+                    });
                 } else if let Some(identity) = identity {
                     bindings.push(json!({ "system": system, "identity": identity }));
                 }
@@ -465,7 +469,9 @@ impl TalkAiPage {
         }
         let public = !shared.is_empty();
         if public && !blocked {
-            status_readout(ui, theme, ReadoutTone::Warning, &output::WARNING.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&output::WARNING.to_string()} />
+            });
         }
         let codex = (provider == "codex").then(|| CodexReview {
             grant: TalkCodexStartConsent {
@@ -501,7 +507,9 @@ impl TalkAiPage {
         }
         if let Some(reason) = self.start_problem(&review) {
             blocked = true;
-            status_readout(ui, theme, ReadoutTone::Info, &reason);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&reason} />
+            });
         }
         if pending {
             segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0);
@@ -525,7 +533,9 @@ impl TalkAiPage {
                     && matches!(live.error.as_deref(), Some("talk_microphone_failed" | "talk_microphone_missing")))
             {
                 let reason = failure_reason(live.error.as_deref(), Some(&review.provider));
-                status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Failed} message={&reason.to_string()} />
+                });
             }
             let start = ui.button(text::START.to_string()).disabled(blocked || pending).response();
             if pending && self.refreshing.is_some() {
@@ -552,13 +562,19 @@ impl TalkAiPage {
             if pending { segal_cpui::loading_readout(ui, theme, &output::CHECKING.to_string(), 0); }
             if let Some(codex) = &review.codex {
                 use text::codex as cx;
-                ui.text(cx::REVIEW.to_string()).w_fill();
-                ui.text(format!("{} · {}", cx::FOLDER, codex.grant.working_dir)).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full">{cx::REVIEW.to_string()}</text>
+                    <text class="w-full">{format!("{} · {}", cx::FOLDER, codex.grant.working_dir)}</text>
+                });
                 let access = if codex.grant.permission == "workspace_write" { cx::WRITE } else { cx::READ_ONLY };
                 let trigger = if codex.automatic { cx::OPEN_MIC } else { cx::MANUAL };
-                ui.text(format!("{access} · {trigger}")).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full">{format!("{access} · {trigger}")}</text>
+                });
             } else {
-                ui.text(output::SENDS.to_string()).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full">{output::SENDS.to_string()}</text>
+                });
             }
             let name = entry["name"].as_str().unwrap_or_default();
             let mut route = vec![
@@ -576,28 +592,42 @@ impl TalkAiPage {
                 let title = if outputs.len() == shared.len() { output::REVIEW_OUTPUTS } else { output::REVIEW_DEVICES };
                 route.push((title, outputs.join("\n")));
             }
-            ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                for (index, (title, value)) in route.into_iter().enumerate() {
-                    if index > 0 {
-                        ui.text("→");
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full items-center gap-xs">
+                    {
+                        for (index, (title, value)) in route.into_iter().enumerate() {
+                            if index > 0 {
+                                segal_cpui::view!(ui, theme, {
+                                    <text>{"→"}</text>
+                                });
+                            }
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full p-sm gap-xs bg-surface rounded-control">
+                                    <text class="text-secondary text-description">{title.to_string()}</text>
+                                    <text class="w-full">{value}</text>
+                                </col>
+                            });
+                        }
                     }
-                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
-                        ui.text(title.to_string()).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
-                        ui.text(value).w_fill();
-                    });
-                }
+                </row>
             });
             if review.provider == "chatgpt_plan" {
-                ui.text(text::chatgpt_plan::CONSENT_NOTE.to_string()).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full">{text::chatgpt_plan::CONSENT_NOTE.to_string()}</text>
+                });
             } else if entry["cloud"] == true {
-                ui.text(consent::CLOUD.to_string()).w_fill();
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full">{consent::CLOUD.to_string()}</text>
+                });
             }
             // Only a permission already present at frame start can enable Start.
             let can_start = !public || self.acknowledged;
             if public {
                 ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
                     let step = if self.acknowledged { output::START_STEP } else { output::PERMISSION_STEP };
-                    ui.text(step.to_string()).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{step.to_string()}</text>
+                    });
                     let ack = ui.key("share-answers", |ui| {
                         ui.button(output::ACKNOWLEDGE.to_string()).outline().disabled(self.acknowledged).response()
                     });
@@ -805,10 +835,14 @@ impl TalkAiPage {
             let lead_hint = text::LEAD.to_string();
             setting_group_with_hint(ui, theme, &text::providers::TITLE.to_string(), Some(&lead_hint), |ui| {
                 if busy {
-                    status_readout(ui, theme, ReadoutTone::Warning, &text::LOCKED.to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Warning} message={&text::LOCKED.to_string()} />
+                    });
                 }
                 if let Some(error) = &self.catalog.error {
-                    status_readout(ui, theme, ReadoutTone::Failed, error);
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Failed} message={error} />
+                    });
                 } else if let Some(items) = self.catalog.value.as_array() {
                     let options: Vec<_> = items
                         .iter()
@@ -903,19 +937,23 @@ impl TalkAiPage {
                 );
             });
             self.chatgpt_plan_section(ui, theme, page, config, edit, urls);
-            setting_group(ui, theme, &text::behavior::TITLE.to_string(), |ui| {
-                self.field(ui, theme, page, edit, VOICE, labels::VOICE, text::voice::DESC, &config.read(keys::TALK_AI_VOICE), Some(text::voice::DEFAULT.to_string()));
-                self.field(
-                    ui,
-                    theme,
-                    page,
-                    edit,
-                    INSTRUCTIONS,
-                    labels::INSTRUCTIONS,
-                    text::instructions::DESC,
-                    &config.read(keys::TALK_AI_INSTRUCTIONS),
-                    Some(placeholder_text::TALK_AI_INSTRUCTIONS.to_string()),
-                );
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&text::behavior::TITLE.to_string()}>
+                    {
+                        self.field(ui, theme, page, edit, VOICE, labels::VOICE, text::voice::DESC, &config.read(keys::TALK_AI_VOICE), Some(text::voice::DEFAULT.to_string()));
+                        self.field(
+                            ui,
+                            theme,
+                            page,
+                            edit,
+                            INSTRUCTIONS,
+                            labels::INSTRUCTIONS,
+                            text::instructions::DESC,
+                            &config.read(keys::TALK_AI_INSTRUCTIONS),
+                            Some(placeholder_text::TALK_AI_INSTRUCTIONS.to_string()),
+                        );
+                    }
+                </setting_group>
             });
             if let Some(link) = edit {
                 open = open.or(self.answers(ui, theme, page, config, link));
@@ -933,7 +971,9 @@ impl TalkAiPage {
                         } else {
                             tr!(text::status::CONNECTING, name = name).to_string()
                         };
-                        status_readout(ui, theme, ReadoutTone::Info, &state);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&state} />
+                        });
                         let stop = ui.button(text::STOP.to_string()).outline().response();
                         page.tab_stop(&stop);
                         if stop.clicked() { link.control_talk_ai(TalkAction::Stop, live.generation); }
@@ -955,16 +995,22 @@ impl TalkAiPage {
         });
         if proxy_enabled && let Some(link) = link {
             page.section(ui, sections::TALK_AI_PROXY, |ui, page| {
-                setting_group(ui, theme, &text::proxy::TITLE.to_string(), |ui| {
-                    let view = link.talk_ai();
-                    if view.mode == Some(crate::core_link::talk_ai::Mode::Proxy) {
-                        proxy::status(ui, theme, &view);
-                    } else if locked(view.phase) {
-                        status_readout(ui, theme, ReadoutTone::Info, &text::proxy::OTHER_OPEN.to_string());
-                    }
-                    if !locked(view.phase) {
-                        open = open.or(self.proxy_settings(ui, theme, page, config, link));
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&text::proxy::TITLE.to_string()}>
+                        {
+                            let view = link.talk_ai();
+                            if view.mode == Some(crate::core_link::talk_ai::Mode::Proxy) {
+                                proxy::status(ui, theme, &view);
+                            } else if locked(view.phase) {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Info} message={&text::proxy::OTHER_OPEN.to_string()} />
+                                });
+                            }
+                            if !locked(view.phase) {
+                                open = open.or(self.proxy_settings(ui, theme, page, config, link));
+                            }
+                        }
+                    </setting_group>
                 });
                 self.transcript.show(ui, theme, page, link);
             });
@@ -978,7 +1024,9 @@ impl TalkAiPage {
             page.section(ui, sections::TALK_AI_SCREEN, |ui, page| {
                 if !vision || (provider == "vllm_omni" && !config.read(keys::TALK_AI_LOCAL_VISION)) {
                     self.screen_review = None;
-                    status_readout(ui, theme, ReadoutTone::Info, &text::badge::VOICE_ONLY.to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Info} message={&text::badge::VOICE_ONLY.to_string()} />
+                    });
                 } else {
                     self.screen(ui, theme, page, config, link);
                 }
@@ -1019,47 +1067,53 @@ impl TalkAiPage {
         let (mut focused, mut submitted, mut remove) = (false, false, false);
         page.row(ui, id, 0.0, |ui, page| {
             setting_row_with_focus(ui, theme, &name, Some(&hint), |ui| {
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let spec = TextSpec { blocked: None, range: None, id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
-                    (focused, submitted) = if matches!(id, INSTRUCTIONS | proxy::NOTE) {
-                        multiline_field(ui, page, &mut self.fields, spec)
-                    } else {
-                        text_field_with(ui, page, &mut self.fields, spec, key.is_some())
-                    };
-                    if let Some(read) = key {
-                        let configured = read.value["configured"] == true;
-                        if let Some(error) = &read.error {
-                            said_under(ui, theme, None, Some(error));
-                        } else if !read.slot.is_pending() {
-                            let state = if !configured {
-                                text::key::NONE
-                            } else if read.value["stored"] == true {
-                                text::key::STORED
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-xs">
+                        {
+                            let spec = TextSpec { blocked: None, range: None, id, name: &name, description: Some(&hint), saved, placeholder: placeholder.as_deref(), width: None, disabled, pending };
+                            (focused, submitted) = if matches!(id, INSTRUCTIONS | proxy::NOTE) {
+                                multiline_field(ui, page, &mut self.fields, spec)
                             } else {
-                                text::key::MEMORY
+                                text_field_with(ui, page, &mut self.fields, spec, key.is_some())
                             };
-                            ui.text(state.to_string()).w_fill();
+                            if let Some(read) = key {
+                                let configured = read.value["configured"] == true;
+                                if let Some(error) = &read.error {
+                                    said_under(ui, theme, None, Some(error));
+                                } else if !read.slot.is_pending() {
+                                    let state = if !configured {
+                                        text::key::NONE
+                                    } else if read.value["stored"] == true {
+                                        text::key::STORED
+                                    } else {
+                                        text::key::MEMORY
+                                    };
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="w-full">{state.to_string()}</text>
+                                    });
+                                }
+                                if configured {
+                                    let words = text::key::REMOVE.to_string();
+                                    remove = self.fields.delete_key(ui, page, id, &name, &words, disabled || pending).0;
+                                }
+                            }
+                            if key.is_none() && !pending && self.fields.text(id) == Some(saved) {
+                                self.writes.clear_refusal(id);
+                            }
+                            let problem = match (id, self.writes.refusal_code(id)) {
+                                (proxy::NAMES, Some("talk_settings_invalid")) => Some(text::proxy::names::errors::TALK_SETTINGS_INVALID),
+                                (proxy::MODEL, Some("talk_settings_invalid")) => Some(text::proxy::model::errors::TALK_SETTINGS_INVALID),
+                                (proxy::NOTE, Some("talk_settings_invalid")) => Some(text::proxy::instructions::errors::TALK_SETTINGS_INVALID),
+                                (proxy::URL, Some("talk_settings_invalid")) => Some(text::proxy::local_url::errors::TALK_SETTINGS_INVALID),
+                                (MODEL, Some("talk_settings_invalid")) => Some(text::gemini_model::errors::TALK_SETTINGS_INVALID),
+                                (VOICE, Some("talk_settings_invalid")) => Some(text::voice::errors::TALK_SETTINGS_INVALID),
+                                (INSTRUCTIONS, Some("talk_settings_invalid")) => Some(text::instructions::errors::TALK_SETTINGS_INVALID),
+                                _ => None,
+                            }
+                            .map(|key| key.to_string());
+                            said_under(ui, theme, None, self.fields.problem(id).or(problem.as_deref()).or(self.writes.refusal(id)));
                         }
-                        if configured {
-                            let words = text::key::REMOVE.to_string();
-                            remove = self.fields.delete_key(ui, page, id, &name, &words, disabled || pending).0;
-                        }
-                    }
-                    if key.is_none() && !pending && self.fields.text(id) == Some(saved) {
-                        self.writes.clear_refusal(id);
-                    }
-                    let problem = match (id, self.writes.refusal_code(id)) {
-                        (proxy::NAMES, Some("talk_settings_invalid")) => Some(text::proxy::names::errors::TALK_SETTINGS_INVALID),
-                        (proxy::MODEL, Some("talk_settings_invalid")) => Some(text::proxy::model::errors::TALK_SETTINGS_INVALID),
-                        (proxy::NOTE, Some("talk_settings_invalid")) => Some(text::proxy::instructions::errors::TALK_SETTINGS_INVALID),
-                        (proxy::URL, Some("talk_settings_invalid")) => Some(text::proxy::local_url::errors::TALK_SETTINGS_INVALID),
-                        (MODEL, Some("talk_settings_invalid")) => Some(text::gemini_model::errors::TALK_SETTINGS_INVALID),
-                        (VOICE, Some("talk_settings_invalid")) => Some(text::voice::errors::TALK_SETTINGS_INVALID),
-                        (INSTRUCTIONS, Some("talk_settings_invalid")) => Some(text::instructions::errors::TALK_SETTINGS_INVALID),
-                        _ => None,
-                    }
-                    .map(|key| key.to_string());
-                    said_under(ui, theme, None, self.fields.problem(id).or(problem.as_deref()).or(self.writes.refusal(id)));
+                    </col>
                 });
                 focused
             });
@@ -1113,7 +1167,9 @@ impl TalkAiPage {
             self.check.request(link, CoreCommand::CheckTalkAiLocalServer);
         }
         if let Some(error) = &self.check.error {
-            status_readout(ui, theme, ReadoutTone::Failed, error);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={error} />
+            });
         } else {
             let state = if dirty {
                 labels::UNSAVED
@@ -1133,9 +1189,13 @@ impl TalkAiPage {
                     Some("talk_handshake_refused") => text::errors::TALK_HANDSHAKE_REFUSED,
                     _ => state,
                 };
-                status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Failed} message={&reason.to_string()} />
+                });
             } else {
-                status_readout(ui, theme, ReadoutTone::Info, &state.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&state.to_string()} />
+                });
             }
         }
     }
@@ -1148,7 +1208,9 @@ impl TalkAiPage {
         let screen_hint = screen::INTRO.to_string();
         setting_group_with_hint(ui, theme, &screen::TITLE.to_string(), Some(&screen_hint), |ui| {
             if let Some(error) = &self.sources.error {
-                status_readout(ui, theme, ReadoutTone::Failed, error);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Failed} message={error} />
+                });
             }
             let options: Vec<_> = ["window", "vr", "monitor"]
                 .into_iter()
@@ -1194,7 +1256,9 @@ impl TalkAiPage {
                 key.message().arg("px", v.to_string()).to_string()
             });
             if single_shot {
-                status_readout(ui, theme, ReadoutTone::Info, &single_shot_hint(&provider).to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&single_shot_hint(&provider).to_string()} />
+                });
             }
             for (id, label, desc, value, options) in [
                 (rows::SCREEN_INTERVAL_MS, labels::INTERVAL, interval::DESC, ms.to_string(), intervals),
@@ -1273,7 +1337,9 @@ impl TalkAiPage {
                     Some(UiErrorCode::TalkScreenEncodeFailed) => errors::TALK_SCREEN_ENCODE_FAILED,
                     _ => return,
                 };
-                status_readout(ui, theme, ReadoutTone::Warning, &reason.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&reason.to_string()} />
+                });
             }
             return;
         }
@@ -1315,17 +1381,23 @@ impl TalkAiPage {
         }
         let Some(review) = &self.screen_review else { return };
         use text::screen_consent as consent;
-        ui.text(consent::TITLE.to_string()).w_fill();
+        segal_cpui::view!(ui, theme, {
+            <text class="w-full">{consent::TITLE.to_string()}</text>
+        });
         ui.text(tr!(consent::WHAT, name = entry["name"].as_str().unwrap_or_default()).to_string()).w_fill();
-        ui.text(review.destination.clone()).w_fill();
-        ui.text(format!("{} · {label}", consent::SOURCE)).w_fill();
+        segal_cpui::view!(ui, theme, {
+            <text class="w-full">{review.destination.clone()}</text>
+            <text class="w-full">{format!("{} · {label}", consent::SOURCE)}</text>
+        });
         let selected = provider == "gemini" && source == "window";
         let model = &review.model;
         if single_shot {
             ui.text(single_shot_hint(&provider).to_string()).w_fill();
         } else if selected {
             use text::reply;
-            ui.text(model.clone()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{model.clone()}</text>
+            });
             ui.text(tr!(reply::FRAMES, seconds = (ms.max(1000) as f64 / 1000.).to_string())).w_fill();
             let toggle = ui.button(if self.silent {reply::REVOKE} else {reply::SILENT}.to_string()).outline().response();
             page.tab_stop(&toggle);
@@ -1334,18 +1406,26 @@ impl TalkAiPage {
             ui.text(tr!(consent::PICTURES, seconds = (ms as f64 / 1000.).to_string(), px = px.to_string()).to_string()).w_fill();
         }
         if source == "monitor" {
-            ui.text(consent::MONITOR.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{consent::MONITOR.to_string()}</text>
+            });
         }
         if crate::settings::talk_ai::uses_picker() && source != "vr" {
             let pick = if source == "monitor" { consent::PICK_MONITOR } else { consent::PICK_WINDOW };
-            ui.text(pick.to_string()).w_fill();
-            ui.text(consent::CANCEL_PICKER.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{pick.to_string()}</text>
+                <text class="w-full">{consent::CANCEL_PICKER.to_string()}</text>
+            });
         }
         if review.destination.starts_with("ws://") && !astarot_core::net_policy::is_loopback_url(&review.destination) {
-            ui.text(consent::UNENCRYPTED.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{consent::UNENCRYPTED.to_string()}</text>
+            });
         }
         if !single_shot {
-            ui.text(consent::STOP_VALUE.to_string()).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{consent::STOP_VALUE.to_string()}</text>
+            });
         }
         let cancel = ui.key("cancel_screen", |ui| ui.button(text::consent::CANCEL.to_string()).outline().response());
         page.tab_stop(&cancel);
@@ -1388,22 +1468,28 @@ impl TalkAiPage {
         setting_group_with_hint(ui, theme, &cx::TITLE.to_string(), Some(&cx::DESC.to_string()), |ui| {
             // The local CLI checks the account only at start. An idle session has no sign-in result.
             if !busy {
-                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                    let signed_out = edit.is_some_and(|link| {
-                        let live = link.talk_ai();
-                        live.phase == Phase::Failed && live.provider_id.as_deref() == Some("codex")
-                            && live.error.as_deref() == Some("talk_codex_auth_required")
-                    });
-                    let hint = if signed_out { cx::SIGNED_OUT } else { cx::LOGIN };
-                    ui.text(hint.to_string()).w_fill();
-                    let label = cx::COPY.to_string();
-                    let copy = ui.button("").small().outline().icon(IconName::Copy).icon_only()
-                        .aria_label(&label).tooltip(&label).response();
-                    page.tab_stop(&copy);
-                    if copy.clicked() {
-                        // i18n-exempt: literal command for the user's terminal.
-                        ui.copy_text("codex login");
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full items-center gap-sm">
+                        {
+                            let signed_out = edit.is_some_and(|link| {
+                                let live = link.talk_ai();
+                                live.phase == Phase::Failed && live.provider_id.as_deref() == Some("codex")
+                                    && live.error.as_deref() == Some("talk_codex_auth_required")
+                            });
+                            let hint = if signed_out { cx::SIGNED_OUT } else { cx::LOGIN };
+                            segal_cpui::view!(ui, theme, {
+                                <text class="w-full">{hint.to_string()}</text>
+                            });
+                            let label = cx::COPY.to_string();
+                            let copy = ui.button("").small().outline().icon(IconName::Copy).icon_only()
+                                .aria_label(&label).tooltip(&label).response();
+                            page.tab_stop(&copy);
+                            if copy.clicked() {
+                                // i18n-exempt: literal command for the user's terminal.
+                                ui.copy_text("codex login");
+                            }
+                        }
+                    </row>
                 });
             }
             let saved = config.read(keys::TALK_AI_CODEX_CONSENT);
@@ -1431,131 +1517,149 @@ impl TalkAiPage {
         urls: &dyn astarot_platform::UrlOpener,
     ) {
         use text::chatgpt_plan as cp;
-        setting_group(ui, theme, &cp::TITLE.to_string(), |ui| {
-            status_readout(ui, theme, ReadoutTone::Info, &cp::DESC.to_string());
-            status_readout(ui, theme, ReadoutTone::Info, &cp::NO_PAID_FALLBACK_NOTE.to_string());
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&cp::TITLE.to_string()}>
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Info} message={&cp::DESC.to_string()} />
+                        <status_readout tone={ReadoutTone::Info} message={&cp::NO_PAID_FALLBACK_NOTE.to_string()} />
+                    });
 
-            let saved_consent = config.read(keys::TALK_AI_CHATGPT_PLAN_CONSENT);
-            let mut consent = saved_consent;
-            let consent_disabled = edit.is_none() || self.writes.is_pending(CHATGPT_PLAN_CONSENT);
-            ui.checkbox(&mut consent, cp::CONSENT_LABEL.to_string()).disabled(consent_disabled);
-            if consent != saved_consent && !consent_disabled && let Some(link) = edit {
-                self.writes.send_command(
-                    link,
-                    CHATGPT_PLAN_CONSENT,
-                    CoreCommand::SetTalkAiChatgptPlanConsent(Some(StrictBool(consent))),
-                );
-                ui.request_repaint();
-            }
-
-            let signed_in = self.chatgpt_plan.value["signed_in"] == true;
-            let has_direct_scope = self.chatgpt_plan.value["has_direct_scope"] == true;
-            let rate_limited = self.chatgpt_plan.value["rate_limited"] == true;
-            let account_busy = self.writes.is_pending(CHATGPT_PLAN_ACCOUNT);
-
-            let (tone, state_label) = if rate_limited {
-                (ReadoutTone::Warning, cp::STATUS_RATE_LIMITED)
-            } else if signed_in && has_direct_scope {
-                (ReadoutTone::Active, cp::STATUS_SIGNED_IN)
-            } else if signed_in {
-                (ReadoutTone::Warning, cp::STATUS_SCOPE_MISSING)
-            } else {
-                (ReadoutTone::Info, cp::STATUS_SIGNED_OUT)
-            };
-            status_readout(ui, theme, tone, &state_label.to_string());
-            if let Some(error) = &self.chatgpt_plan.error {
-                status_readout(ui, theme, ReadoutTone::Failed, error);
-            }
-
-            let (mut do_sign_in, mut do_sign_out, mut do_reset_limit) = (false, false, false);
-            ui.row().gap(theme.spacing.small).children(|ui| {
-                let sign_in_off = edit.is_none() || account_busy || !saved_consent;
-                let sign_in_btn = ui.button(cp::SIGN_IN.to_string()).small().outline().disabled(sign_in_off).response();
-                if !sign_in_off {
-                    page.tab_stop(&sign_in_btn);
-                }
-                do_sign_in = sign_in_btn.clicked() && !sign_in_off;
-
-                let sign_out_off = edit.is_none() || account_busy || !signed_in;
-                let sign_out_btn = ui.button(cp::SIGN_OUT.to_string()).small().outline().disabled(sign_out_off).response();
-                if !sign_out_off {
-                    page.tab_stop(&sign_out_btn);
-                }
-                do_sign_out = sign_out_btn.clicked() && !sign_out_off;
-
-                if rate_limited {
-                    let reset_off = edit.is_none() || account_busy;
-                    let reset_btn = ui.button(cp::RESET_LIMIT.to_string()).small().outline().disabled(reset_off).response();
-                    if !reset_off {
-                        page.tab_stop(&reset_btn);
+                    let saved_consent = config.read(keys::TALK_AI_CHATGPT_PLAN_CONSENT);
+                    let mut consent = saved_consent;
+                    let consent_disabled = edit.is_none() || self.writes.is_pending(CHATGPT_PLAN_CONSENT);
+                    ui.checkbox(&mut consent, cp::CONSENT_LABEL.to_string()).disabled(consent_disabled);
+                    if consent != saved_consent && !consent_disabled && let Some(link) = edit {
+                        self.writes.send_command(
+                            link,
+                            CHATGPT_PLAN_CONSENT,
+                            CoreCommand::SetTalkAiChatgptPlanConsent(Some(StrictBool(consent))),
+                        );
+                        ui.request_repaint();
                     }
-                    do_reset_limit = reset_btn.clicked() && !reset_off;
-                }
-            });
-            let usage_btn = ui.button(cp::USAGE_LINK.to_string()).small().outline().response();
-            page.tab_stop(&usage_btn);
-            let do_open_usage = usage_btn.clicked();
-            said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_ACCOUNT));
 
-            if do_sign_in && let Some(link) = edit {
-                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignIn);
-                ui.request_repaint();
-            }
-            if do_sign_out && let Some(link) = edit {
-                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignOut);
-                ui.request_repaint();
-            }
-            if do_reset_limit && let Some(link) = edit {
-                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanResetLimit);
-                ui.request_repaint();
-            }
-            if do_open_usage {
-                // i18n-exempt: external ChatGPT usage settings URL
-                let url = "https://chatgpt.com/settings/usage";
-                self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
-                ui.request_repaint();
-            }
-            if let Some(url) = &self.link_failed {
-                status_readout(ui, theme, ReadoutTone::Failed, &astarot_i18n::keys::model_downloads::LINK_ERROR.to_string());
-                // i18n-exempt: a URL to copy
-                ui.text(url).mono().w_fill().text_size(theme.typography.description).selectable();
-            }
+                    let signed_in = self.chatgpt_plan.value["signed_in"] == true;
+                    let has_direct_scope = self.chatgpt_plan.value["has_direct_scope"] == true;
+                    let rate_limited = self.chatgpt_plan.value["rate_limited"] == true;
+                    let account_busy = self.writes.is_pending(CHATGPT_PLAN_ACCOUNT);
 
-            let saved_model = config.read(keys::TALK_AI_CHATGPT_PLAN_MODEL);
-            let mut options = vec![(String::new(), cp::MODEL_DEFAULT.to_string())];
-            for item in self.chatgpt_plan.value["models"].as_array().into_iter().flatten() {
-                if let Some(slug) = item["slug"].as_str().filter(|s| !s.is_empty()) {
-                    let display = item["display_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(slug);
-                    options.push((slug.to_owned(), display.to_owned()));
+                    let (tone, state_label) = if rate_limited {
+                        (ReadoutTone::Warning, cp::STATUS_RATE_LIMITED)
+                    } else if signed_in && has_direct_scope {
+                        (ReadoutTone::Active, cp::STATUS_SIGNED_IN)
+                    } else if signed_in {
+                        (ReadoutTone::Warning, cp::STATUS_SCOPE_MISSING)
+                    } else {
+                        (ReadoutTone::Info, cp::STATUS_SIGNED_OUT)
+                    };
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={tone} message={&state_label.to_string()} />
+                    });
+                    if let Some(error) = &self.chatgpt_plan.error {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={error} />
+                        });
+                    }
+
+                    let (mut do_sign_in, mut do_sign_out, mut do_reset_limit) = (false, false, false);
+                    segal_cpui::view!(ui, theme, {
+                        <row class="gap-sm">
+                            {
+                                let sign_in_off = edit.is_none() || account_busy || !saved_consent;
+                                let sign_in_btn = ui.button(cp::SIGN_IN.to_string()).small().outline().disabled(sign_in_off).response();
+                                if !sign_in_off {
+                                    page.tab_stop(&sign_in_btn);
+                                }
+                                do_sign_in = sign_in_btn.clicked() && !sign_in_off;
+
+                                let sign_out_off = edit.is_none() || account_busy || !signed_in;
+                                let sign_out_btn = ui.button(cp::SIGN_OUT.to_string()).small().outline().disabled(sign_out_off).response();
+                                if !sign_out_off {
+                                    page.tab_stop(&sign_out_btn);
+                                }
+                                do_sign_out = sign_out_btn.clicked() && !sign_out_off;
+
+                                if rate_limited {
+                                    let reset_off = edit.is_none() || account_busy;
+                                    let reset_btn = ui.button(cp::RESET_LIMIT.to_string()).small().outline().disabled(reset_off).response();
+                                    if !reset_off {
+                                        page.tab_stop(&reset_btn);
+                                    }
+                                    do_reset_limit = reset_btn.clicked() && !reset_off;
+                                }
+                            }
+                        </row>
+                    });
+                    let usage_btn = ui.button(cp::USAGE_LINK.to_string()).small().outline().response();
+                    page.tab_stop(&usage_btn);
+                    let do_open_usage = usage_btn.clicked();
+                    said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_ACCOUNT));
+
+                    if do_sign_in && let Some(link) = edit {
+                        self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignIn);
+                        ui.request_repaint();
+                    }
+                    if do_sign_out && let Some(link) = edit {
+                        self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignOut);
+                        ui.request_repaint();
+                    }
+                    if do_reset_limit && let Some(link) = edit {
+                        self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanResetLimit);
+                        ui.request_repaint();
+                    }
+                    if do_open_usage {
+                        // i18n-exempt: external ChatGPT usage settings URL
+                        let url = "https://chatgpt.com/settings/usage";
+                        self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
+                        ui.request_repaint();
+                    }
+                    if let Some(url) = &self.link_failed {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&astarot_i18n::keys::model_downloads::LINK_ERROR.to_string()} />
+                        });
+                        // i18n-exempt: a URL to copy
+                        segal_cpui::view!(ui, theme, {
+                            <text class="font-mono w-full text-description select-text">{url}</text>
+                        });
+                    }
+
+                    let saved_model = config.read(keys::TALK_AI_CHATGPT_PLAN_MODEL);
+                    let mut options = vec![(String::new(), cp::MODEL_DEFAULT.to_string())];
+                    for item in self.chatgpt_plan.value["models"].as_array().into_iter().flatten() {
+                        if let Some(slug) = item["slug"].as_str().filter(|s| !s.is_empty()) {
+                            let display = item["display_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(slug);
+                            options.push((slug.to_owned(), display.to_owned()));
+                        }
+                    }
+                    if !saved_model.is_empty() && !options.iter().any(|(slug, _)| slug == &saved_model) {
+                        options.push((saved_model.clone(), saved_model.clone()));
+                    }
+                    let model_disabled = edit.is_none() || account_busy || !signed_in || !has_direct_scope || self.writes.is_pending(CHATGPT_PLAN_MODEL);
+                    if let Some(chosen) = choice_row(
+                        ui,
+                        theme,
+                        page,
+                        ChoiceRow {
+                            blocked: None,
+                            id: CHATGPT_PLAN_MODEL,
+                            label: cp::MODEL_LABEL,
+                            description: Some(cp::MODEL_DESC),
+                            value: &saved_model,
+                            options: &options,
+                            disabled: model_disabled,
+                            refusal: self.writes.refusal(CHATGPT_PLAN_MODEL),
+                        },
+                    ) && let Some(link) = edit
+                    {
+                        self.writes.send_command(
+                            link,
+                            CHATGPT_PLAN_MODEL,
+                            CoreCommand::SetTalkAiChatgptPlanModel(Option::<TalkAiModelInput>::from_request(&json!(chosen))),
+                        );
+                        ui.request_repaint();
+                    }
                 }
-            }
-            if !saved_model.is_empty() && !options.iter().any(|(slug, _)| slug == &saved_model) {
-                options.push((saved_model.clone(), saved_model.clone()));
-            }
-            let model_disabled = edit.is_none() || account_busy || !signed_in || !has_direct_scope || self.writes.is_pending(CHATGPT_PLAN_MODEL);
-            if let Some(chosen) = choice_row(
-                ui,
-                theme,
-                page,
-                ChoiceRow {
-                    blocked: None,
-                    id: CHATGPT_PLAN_MODEL,
-                    label: cp::MODEL_LABEL,
-                    description: Some(cp::MODEL_DESC),
-                    value: &saved_model,
-                    options: &options,
-                    disabled: model_disabled,
-                    refusal: self.writes.refusal(CHATGPT_PLAN_MODEL),
-                },
-            ) && let Some(link) = edit
-            {
-                self.writes.send_command(
-                    link,
-                    CHATGPT_PLAN_MODEL,
-                    CoreCommand::SetTalkAiChatgptPlanModel(Option::<TalkAiModelInput>::from_request(&json!(chosen))),
-                );
-                ui.request_repaint();
-            }
+            </setting_group>
         });
     }
 
@@ -1571,7 +1675,9 @@ impl TalkAiPage {
         use text::chatgpt_plan as cp;
         let Some(session_id) = session_id else { return };
         if pending_screen_shot {
-            status_readout(ui, theme, ReadoutTone::Info, &cp::SCREEN_ONCE_STAGED.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&cp::SCREEN_ONCE_STAGED.to_string()} />
+            });
         }
         let sending = self.writes.is_pending(CHATGPT_PLAN_TURN);
         let label = cp::TURN_LABEL.to_string();
@@ -1579,29 +1685,33 @@ impl TalkAiPage {
         let mut submit = false;
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let input = ui
-                    .text_input(&mut self.turn_text)
-                    .placeholder(&placeholder)
-                    .disabled(sending)
-                    .aria_label(&label)
-                    .w_fill()
-                    .response();
-                page.tab_stop(&input);
-                focused |= input.focused();
-                if input.submitted() {
-                    submit = true;
-                }
-                let can_send = !sending && !self.turn_text.trim().is_empty();
-                let btn = ui.button(cp::TURN_SEND.to_string()).small().primary().disabled(!can_send).response();
-                if can_send {
-                    page.tab_stop(&btn);
-                }
-                if btn.clicked() && can_send {
-                    submit = true;
-                }
-                focused |= btn.focused();
-                said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_TURN));
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let input = ui
+                            .text_input(&mut self.turn_text)
+                            .placeholder(&placeholder)
+                            .disabled(sending)
+                            .aria_label(&label)
+                            .w_fill()
+                            .response();
+                        page.tab_stop(&input);
+                        focused |= input.focused();
+                        if input.submitted() {
+                            submit = true;
+                        }
+                        let can_send = !sending && !self.turn_text.trim().is_empty();
+                        let btn = ui.button(cp::TURN_SEND.to_string()).small().primary().disabled(!can_send).response();
+                        if can_send {
+                            page.tab_stop(&btn);
+                        }
+                        if btn.clicked() && can_send {
+                            submit = true;
+                        }
+                        focused |= btn.focused();
+                        said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_TURN));
+                    }
+                </col>
             });
             focused
         });
