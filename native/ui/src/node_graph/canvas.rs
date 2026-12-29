@@ -775,6 +775,41 @@ impl GraphCanvas {
         false
     }
 
+    fn over_panel(&self, (x, y): (f32, f32)) -> bool {
+        self.notice_rects.into_iter().chain([self.overlay_rect]).flatten().any(|r| r.contains(x, y))
+    }
+
+    /// The view after this wheel step or pinch. The view commands pass both to the canvas.
+    fn scrolled_view(&self, ui: &mut Ui<'_>, background: &Response, wheel_zoom: bool) -> Option<Camera> {
+        let viewport = background.rect();
+        let pinch = ui.pinch_on(background).or_else(|| {
+            let mut pinch = ui.input().pinch.filter(|p| self.tools_rect.is_some_and(|r| r.contains(p.center.0, p.center.1)))?;
+            pinch.center = (pinch.center.0 - viewport.x, pinch.center.1 - viewport.y);
+            Some(pinch)
+        });
+        let input = ui.input();
+        if self.input_blocked || input.pointer.is_some_and(|at| self.over_panel(at)) {
+            return None;
+        }
+        let mut next = self.camera;
+        if let Some(pinch) = pinch {
+            next.zoom_at(pinch.center.0, pinch.center.1, next.zoom * pinch.factor);
+        }
+        if let Some((x, y)) = input.pointer
+            && viewport.contains(x, y)
+            && (input.scroll.abs() > f32::EPSILON || input.scroll_x.abs() > f32::EPSILON)
+        {
+            if wheel_zoom || input.command {
+                let factor = (-input.scroll / 240.0).clamp(-0.5, 0.5).exp();
+                next.zoom_at(x - viewport.x, y - viewport.y, next.zoom * factor);
+            } else {
+                next.pan_x = (next.pan_x - input.scroll_x).clamp(-PAN_LIMIT, PAN_LIMIT);
+                next.pan_y = (next.pan_y - input.scroll).clamp(-PAN_LIMIT, PAN_LIMIT);
+            }
+        }
+        (next != self.camera).then_some(next)
+    }
+
     /// Renders either the full 2D zoom/pan canvas or the <= 620px vertical lane view.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
@@ -1074,12 +1109,28 @@ impl GraphCanvas {
                 if canvas_needs_keys {
                     bg_canvas = bg_canvas.keys(&CANVAS_KEYS);
                 }
+                // CPUI may draw only once for a wheel step, including one it routes as a pinch.
+                // Resolve it before painting the grid, wires and cards. A menu or a list over a
+                // card needs the hit test below before we know whether the canvas gets the wheel.
+                let bg_resp = bg_canvas.paint(|_| {});
+                let mut pending_view = self.scrolled_view(ui, &bg_resp, wheel_zoom);
+                if let Some(next) = pending_view
+                    && (bg_resp.hovered() || !(settings.state.any_open() || self.menu_open))
+                    && self.placing_kind.is_none() && self.keyboard_wire.is_none() && self.drag.is_none()
+                    && !ui.input().pressed && !ui.input().middle_pressed
+                {
+                    self.camera = next;
+                    events.push(CanvasEvent::CameraChanged);
+                    pending_view = None;
+                }
+                let camera = self.camera;
+
                 // Keep the large grid canvas unchanged while moving a card. Otherwise
                 // one moving endpoint invalidates all the pixels under every other card.
                 let follows = |edge: &PaintedEdge| moving.as_ref().is_some_and(|n| {
                     edge.key.from_node == n.id || edge.key.to_node == n.id
                 });
-                let bg_resp = bg_canvas.paint(|p| {
+                ui.canvas(Sizing::FILL, Sizing::FILL).pointer_events_none().paint(|p| {
                     let (vw, vh) = p.size();
                     paint_dot_grid(p, vw, vh, camera, palette.border);
                     for pe in edges_snapshot.iter().filter(|e| !follows(e) && !e.selected && !e.hovered)
@@ -1286,7 +1337,7 @@ impl GraphCanvas {
                     &edges_snapshot,
                     catalog,
                     selected_id,
-                    wheel_zoom,
+                    pending_view,
                     can_edit_graph,
                     &mut events,
                 );
@@ -1547,7 +1598,7 @@ impl GraphCanvas {
         edges_snapshot: &[PaintedEdge],
         catalog: &[NodeMeta],
         selected_id: Option<&str>,
-        wheel_zoom: bool,
+        pending_view: Option<Camera>,
         can_edit_graph: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
@@ -1560,9 +1611,7 @@ impl GraphCanvas {
             return;
         }
         let pointer = ui.input().pointer;
-        let pointer_over_panel = covered || pointer.is_some_and(|(x, y)| {
-            self.notice_rects.into_iter().chain([self.overlay_rect]).flatten().any(|r| r.contains(x, y))
-        });
+        let pointer_over_panel = covered || pointer.is_some_and(|at| self.over_panel(at));
         let tools_rect = self.tools_rect;
         let over_tools = |(x, y): (f32, f32)| tools_rect.is_some_and(|r| r.contains(x, y));
         let pointer_over_overlay = pointer_over_panel || pointer.is_some_and(over_tools);
@@ -1657,35 +1706,11 @@ impl GraphCanvas {
             return;
         }
 
-        // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
-        // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
-        let pinch = ui.pinch_on(bg_resp).or_else(|| {
-            let mut pinch = ui.input().pinch.filter(|pinch| over_tools(pinch.center))?;
-            pinch.center = (pinch.center.0 - viewport.x, pinch.center.1 - viewport.y);
-            Some(pinch)
-        });
-        if !pointer_over_panel && let Some(pinch) = pinch {
-            let next = self.camera.zoom * pinch.factor;
-            self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
+        // A menu, field or another gesture had first refusal of the wheel or pinch.
+        if !pointer_over_panel && let Some(next) = pending_view {
+            self.camera = next;
             events.push(CanvasEvent::CameraChanged);
-        }
-
-        // 2. Mouse wheel over viewport: bare wheel zooms by default (22%..180%).
-        let scroll_y = ui.input().scroll;
-        let scroll_x = ui.input().scroll_x;
-        if wheel_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
-            let (px, py) = pointer.unwrap_or((viewport.x + viewport.w * 0.5, viewport.y + viewport.h * 0.5));
-            let lx = px - viewport.x;
-            let ly = py - viewport.y;
-            if wheel_zoom || ui.input().command {
-                let factor = (-scroll_y / 240.0).clamp(-0.5, 0.5).exp();
-                let next = self.camera.zoom * factor;
-                self.camera.zoom_at(lx, ly, next);
-            } else {
-                self.camera.pan_x = (self.camera.pan_x - scroll_x).clamp(-PAN_LIMIT, PAN_LIMIT);
-                self.camera.pan_y = (self.camera.pan_y - scroll_y).clamp(-PAN_LIMIT, PAN_LIMIT);
-            }
-            events.push(CanvasEvent::CameraChanged);
+            ui.request_repaint();
         }
 
         // 3. Keyboard navigation & Delete on focused node or selected edge.
@@ -1898,7 +1923,9 @@ impl GraphCanvas {
                         if dx.hypot(dy) > 3.0 {
                             moved = true;
                         }
-                        if still_down && moved {
+                        // The last movement can arrive together with the button release.
+                        let released = if middle { ui.input().middle_released } else { ui.input().released };
+                        if moved && (still_down || released) && !ui.input().cancel {
                             self.camera.pan_x = (start_pan.0 + dx).clamp(-PAN_LIMIT, PAN_LIMIT);
                             self.camera.pan_y = (start_pan.1 + dy).clamp(-PAN_LIMIT, PAN_LIMIT);
                             events.push(CanvasEvent::CameraChanged);

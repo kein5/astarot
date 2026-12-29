@@ -4451,6 +4451,76 @@ fn middle(r: cpui::accesskit::Rect) -> (f32, f32) {
 }
 
 #[test]
+fn the_graph_shows_each_wheel_step_without_waiting_for_another_frame() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    GraphViewState { wheel_zoom: false, ..Default::default() }
+        .save(&run.realtime.config().environment().state_dir).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let vp = app.node_graph().canvas.viewport;
+    let mic = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_, node)| {
+        (node.role() == Role::Button && node.label()?.contains("01 マイク")).then(|| node.bounds()).flatten()
+    }).expect("visible microphone");
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    // Hold the pointer over empty space, so a change of hover cannot mask a missed frame.
+    ctx.input.pointer = Some((vp.x + 420., vp.y + 18.));
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let initial = mic(&ctx);
+    for i in 1..=3 {
+        ctx.input.scroll = -8.;
+        ctx.input.scroll_x = 4.;
+        next_frame(&mut ctx, &mut target, &mut app);
+        let at = mic(&ctx);
+        assert_eq!((at.x0, at.y0), (initial.x0 - f64::from(i * 4), initial.y0 + f64::from(i * 8)));
+    }
+    ctx.input.command = true;
+    for i in 1..=3 {
+        ctx.input.scroll = -12.;
+        next_frame(&mut ctx, &mut target, &mut app);
+        let camera = app.node_graph().canvas.camera;
+        assert!(camera.zoom > 1., "step {i}");
+        assert!((mic(&ctx).width() - initial.width() * f64::from(camera.zoom)).abs() < 0.1);
+        assert_eq!(shown_zoom(&ctx), camera.zoom_percent());
+    }
+    run.shutdown();
+}
+
+#[test]
+fn a_pan_includes_motion_delivered_with_the_button_release() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let vp = app.node_graph().canvas.viewport;
+    let start = (vp.x + 420., vp.y + 18.);
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    for middle in [false, true] {
+        let before = app.node_graph().canvas.camera;
+        ctx.input.pointer = Some(start);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        (ctx.input.pressed, ctx.input.down) = (!middle, !middle);
+        (ctx.input.middle_pressed, ctx.input.middle_down) = (middle, middle);
+        next_frame(&mut ctx, &mut target, &mut app);
+        ctx.input.pointer = Some((start.0 + 8., start.1 + 4.));
+        next_frame(&mut ctx, &mut target, &mut app);
+        ctx.input.pointer = Some((start.0 + 26., start.1 + 15.));
+        (ctx.input.down, ctx.input.released) = (false, !middle);
+        (ctx.input.middle_down, ctx.input.middle_released) = (false, middle);
+        next_frame(&mut ctx, &mut target, &mut app);
+        let after = app.node_graph().canvas.camera;
+        assert_eq!((after.pan_x - before.pan_x, after.pan_y - before.pan_y), (26., 15.));
+    }
+    run.shutdown();
+}
+
+#[test]
 fn view_commands_and_other_ways_to_zoom_share_the_camera() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
