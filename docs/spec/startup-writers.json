@@ -1,0 +1,91 @@
+{
+  "/lock/credential/deepl": [
+    "/set/data/deepl_auth_key",
+    "/delete/data/deepl_auth_key"
+  ],
+  "/lock/credential/google_cloud": [
+    "/set/data/google_cloud_auth_key",
+    "/delete/data/google_cloud_auth_key"
+  ],
+  "/lock/credential/papago": [
+    "/set/data/papago_auth_key",
+    "/delete/data/papago_auth_key",
+    "/set/data/papago_client_id"
+  ],
+  "/lock/credential/plamo": [
+    "/set/data/plamo_auth_key",
+    "/delete/data/plamo_auth_key",
+    "/set/data/selected_plamo_model"
+  ],
+  "/lock/credential/gemini": [
+    "/set/data/gemini_auth_key",
+    "/delete/data/gemini_auth_key",
+    "/set/data/selected_gemini_model"
+  ],
+  "/lock/credential/openai": [
+    "/set/data/openai_auth_key",
+    "/delete/data/openai_auth_key",
+    "/set/data/selected_openai_model"
+  ],
+  "/lock/credential/groq": [
+    "/set/data/groq_auth_key",
+    "/delete/data/groq_auth_key",
+    "/set/data/selected_groq_model"
+  ],
+  "/lock/credential/openrouter": [
+    "/set/data/openrouter_auth_key",
+    "/delete/data/openrouter_auth_key",
+    "/set/data/selected_openrouter_model"
+  ],
+  "/lock/credential/openai_compatible": [
+    "/set/data/openai_compatible_auth_key",
+    "/delete/data/openai_compatible_auth_key",
+    "/set/data/selected_openai_compatible_model",
+    "/set/data/openai_compatible_url",
+    "/set/data/openai_compatible_auth_key_and_url",
+    "/run/openai_compatible_connection"
+  ],
+  "/lock/credential/groq_whisper": [
+    "/set/data/groq_whisper_auth_key",
+    "/delete/data/groq_whisper_auth_key",
+    "/set/data/selected_groq_whisper_model"
+  ],
+  "/lock/credential/openai_whisper": [
+    "/set/data/openai_whisper_auth_key",
+    "/delete/data/openai_whisper_auth_key",
+    "/set/data/selected_openai_whisper_model"
+  ],
+  "/lock/credential/custom_whisper": [
+    "/set/data/custom_whisper_auth_key",
+    "/delete/data/custom_whisper_auth_key",
+    "/set/data/selected_custom_whisper_model",
+    "/set/data/custom_whisper_url",
+    "/set/data/custom_whisper_auth_key_and_url"
+  ],
+  "/lock/credential/deepgram": [
+    "/set/data/deepgram_auth_key",
+    "/delete/data/deepgram_auth_key",
+    "/set/data/selected_deepgram_model"
+  ],
+  "/lock/credential/lmstudio": [
+    "/set/data/selected_lmstudio_model",
+    "/set/data/lmstudio_url",
+    "/run/lmstudio_connection"
+  ],
+  "/lock/credential/ollama": [
+    "/set/data/selected_ollama_model",
+    "/set/data/ollama_url",
+    "/run/ollama_connection"
+  ],
+  "/lock/obs_websocket_lifecycle": [
+    "/set/enable/websocket_server",
+    "/set/disable/websocket_server",
+    "/set/enable/obs_browser_source",
+    "/set/disable/obs_browser_source",
+    "/set/data/websocket_host",
+    "/set/data/websocket_port",
+    "/set/data/obs_browser_source_port",
+    "/set/data/websocket_tls",
+    "/run/regenerate_websocket_auth_token"
+  ]
+}

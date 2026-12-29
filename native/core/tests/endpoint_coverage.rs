@@ -90,16 +90,25 @@ fn every_endpoint_is_specified_and_waits_as_specified() {
 #[test]
 fn the_writes_of_what_start_up_checks_wait_for_it_to_end() {
     let routes = routes();
-    let mut writers = Vec::new();
-    for endpoint in routes.endpoints() {
-        let lock = canonical_lock_key(endpoint);
-        if endpoint.starts_with("/get/") || !(lock.starts_with("/lock/credential/") || lock == "/lock/obs_websocket_lifecycle") {
-            continue;
+    // RV-14: check the independent list first. Losing a lock must not take
+    // the affected operation out of the startup barrier test.
+    let groups: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_str(include_str!("../../../docs/spec/startup-writers.json")).unwrap();
+    let mut writers = BTreeSet::new();
+    for (lock, endpoints) in groups {
+        for endpoint in endpoints {
+            let route = routes.get(&endpoint).unwrap_or_else(|| panic!("missing route {endpoint}"));
+            assert_eq!(canonical_lock_key(&endpoint), lock, "wrong startup lock for {endpoint}");
+            assert!(route.wait_for_init, "{endpoint} runs during start-up");
+            assert!(writers.insert(endpoint.clone()), "duplicate startup writer {endpoint}");
         }
-        assert!(routes.get(endpoint).unwrap().wait_for_init, "{endpoint} runs during start-up");
-        writers.push(endpoint);
     }
-    assert!(writers.len() > 40, "the writers are found by their lock keys: {writers:?}");
+    for endpoint in routes.endpoints().filter(|e| !e.starts_with("/get/")) {
+        let lock = canonical_lock_key(endpoint);
+        if lock.starts_with("/lock/credential/") || lock == "/lock/obs_websocket_lifecycle" {
+            assert!(writers.contains(endpoint), "missing startup contract for {endpoint}");
+        }
+    }
 }
 
 #[test]
