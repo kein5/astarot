@@ -24,7 +24,7 @@ Follow the steps in this order.
 3. The draft
 4. Checks before publishing (tag_name, real PCs and, for a stable release, the beta period's telemetry)
 5. Publishing
-6. Checks after publishing (make_latest, releases/latest, the Worker's latest.json and the asset count)
+6. Immediately open the pull request into `main` for the version bump, changelog section and notes (stable releases and patches). Check publication (make_latest, releases/latest, the Worker's latest.json and the asset count)
 7. Updating the support matrix, the verification records and the README (stable releases and patches), and the user guide (stable releases)
 8. Post-release cleanup (retiring the previous `release/X.(Y-1)` branch)
 
@@ -84,7 +84,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 2. PATCH the draft with `tag_name` and `target_commitish` stated explicitly, then read it back to check. The commands and the values to check are in "Rewrite the tag name just before publishing" in `release-candidates.md`. If a tag with the same name already exists, stop and tell the maintainer.
    Keep `latest.json` in the draft.
-3. Follow [Decide whether to publish](../../docs/internals/release-candidates.md#decide-whether-to-publish) and the Windows and Linux procedures below it. Hash the draft packages before testing. Fill in the [acceptance record](../../docs/internals/platform-verification.md#candidate-acceptance-record) on a separate branch from `main`. Put gaps and support limits under `## 🐞 Known issues` in the beta draft or, for a stable release or patch, in `docs/release-notes/X.Y.Z.md` on `release/X.Y` through a PR. If the candidate commit changes, rebuild both candidates, prepare a new signed draft and repeat the pre-publication checks. Use the updated file for the stable draft body and compare them before publication. Bring that same file back to `main` in step 8.
+3. Follow [Decide whether to publish](../../docs/internals/release-candidates.md#decide-whether-to-publish) and the Windows and Linux procedures below it. Hash the draft packages before testing. Fill in the [acceptance record](../../docs/internals/platform-verification.md#candidate-acceptance-record) on a separate branch from `main`. Put gaps and support limits under `## 🐞 Known issues` in the beta draft or, for a stable release or patch, in `docs/release-notes/X.Y.Z.md` on `release/X.Y` through a PR. If the candidate commit changes, rebuild both candidates, prepare a new signed draft and repeat the pre-publication checks. Use the updated file for the stable draft body and compare them before publication. Bring that same file back to `main` in step 6.
 4. For a stable release, compare the errors during the beta period (`X.Y.Z-beta.N`) with the previous stable release, using the `app_started` and `error` events of ASTAROT's own telemetry system (`vrct-vox-telemetry`). Check that there is no notable rise in the rate of `error` against `app_started`, in the breakdown by `error_code` or in the skew by `os` and `os_version` (the detailed steps are in "Check the beta period's telemetry before publishing" in `release-candidates.md`). If there is a notable rise or a new error with no explanation, hold the release, and check again with the next beta, which fixes the cause. A hotfix has no beta period before it, so check the trend after publishing instead.
 5. Send the record for maintainer review. Immediately before publication, the maintainer checks the final hashes against the manifests and record, the ZIP against the hash built into the installer, and the updater signatures against the final packages. Record the decision. [Stop on a mismatch, rebuild the affected candidate, recreate the signed draft and retest](../../docs/internals/release-candidates.md#rewrite-the-tag-name-just-before-publishing).
 
@@ -94,7 +94,9 @@ The maintainer publishes. When you are asked to publish, publish with a PATCH th
 
 ## 6. After publishing
 
-Check the four points in "Check after publishing" in `release-candidates.md`: the tag's commit, `releases/latest`, the version the update-check Worker returns, and the names and number of the assets. If anything differs, fix it or tell the maintainer.
+Immediately after publishing a stable release or patch, open a pull request into `main` with the version bump, this version's `CHANGELOG.md` section and `docs/release-notes/X.Y.Z.md` from `release/X.Y`. Follow [Check after publishing](../../docs/internals/release-candidates.md#check-after-publishing) and verify all three on `main` after the merge. Skip this pull request for betas.
+
+For every release, without waiting for the merge, check the four points in "Check after publishing" in `release-candidates.md`: the tag's commit, `releases/latest`, the version the update-check Worker returns, and the names and number of the assets. If anything differs, fix it or tell the maintainer.
 
 ## 7. Update the support matrix and the verification records
 
@@ -108,7 +110,7 @@ A beta changes none of them. When you check a beta on a real PC, add it only to 
 
 ## 8. Post-release cleanup
 
-By "After publishing" in `release-candidates.md`, bring `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` back to `main` in a pull request (this can go together with step 7). Keep `release/X.Y` while its series is the latest stable one, and delete the previous series' branch once no more patches are planned for it.
+Keep `release/X.Y` while its series is the latest stable one, and delete the previous series' branch once no more patches are planned for it.
 
 ## 9. Release notes
 

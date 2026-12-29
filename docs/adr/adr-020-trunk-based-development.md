@@ -99,6 +99,8 @@ During migration, workflows and developer tools must work on both `develop` and 
 
 > **Decision note** (2026-12-06, Issue #1792): D4 was settled on writing version bumps, `CHANGELOG.md` sections and release notes on `release/X.Y` (with cross-branch tag discovery and cherry-pick deduplication in `tools/changelog.py`, #1867) and bringing `CHANGELOG.md` and the release notes back to `main` via a pull request after publishing ([CONTRIBUTING.md](../../CONTRIBUTING.md#preparing-a-release)).
 
+> **Decision note** (2026-12-29): The maintainers extended D4. Immediately after publishing a stable release or patch, open the pull request into `main` with the version bump as well as the published changelog section and release notes.
+
 ---
 
 # ADR-020: mainを本線とするトランクベース開発へ移行しrelease/X.Yブランチからリリースを出す（日本語版）
@@ -184,3 +186,5 @@ Status: 採用（2026-12-03、Issue #1792に記録）。2026-12-05の0.8.0公開
 - **D4（版上げと`CHANGELOG.md`の節を書く場所）:** `release/X.Y`で書いて`CHANGELOG.md`とリリースノートをPRで`main`へ戻す案と、`main`で先に書く案の2つが残っています。リリースブランチ移行PRでCHANGELOGの範囲判定とcherry-pick重複除外に必要なツール変更量を見積もったうえで、Issue #1792で決定します。
 
 > **決定の注記**（2026-12-06、Issue #1792）：D4は、版上げ・`CHANGELOG.md`の節・リリースノートを`release/X.Y`で書き（`tools/changelog.py`で別ブランチのタグ探索とcherry-pickの重複除外に対応、#1867）、公開後に`CHANGELOG.md`とリリースノートをPRで`main`へ戻す案に決まりました（[CONTRIBUTING.md](../../CONTRIBUTING.md#リリースの準備)）。
+
+> **決定の注記**（2026-12-29）：保守担当者が D4 に手順を追加しました。正式版またはパッチ版の公開直後に、変更履歴の該当する節とリリースノートに加えて版上げの変更も `main` へ戻す PR を開きます。
