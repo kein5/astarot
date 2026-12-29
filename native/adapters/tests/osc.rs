@@ -485,16 +485,22 @@ fn a_destination_on_another_machine_does_not_receive() {
 }
 
 fn mdns_available() -> bool {
-    match Mdns::start() {
-        Ok(mdns) => {
-            mdns.close();
-            true
-        }
-        Err(error) => {
-            eprintln!("mDNS is not available here ({error}); skipped");
-            false
+    // Windows uses ephemeral sending ports. Elsewhere only a local port conflict
+    // can excuse the test. CI must provide the port, and startup errors must fail.
+    if !cfg!(windows) {
+        use socket2::{Domain, Socket, Type};
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        socket.set_reuse_address(true).unwrap();
+        if let Err(error) = socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 5353)).into()) {
+            if error.kind() == std::io::ErrorKind::AddrInUse && std::env::var_os("CI").is_none() {
+                eprintln!("skipped: UDP 5353 is occupied ({error})");
+                return false;
+            }
+            panic!("cannot bind UDP 5353: {error}");
         }
     }
+    Mdns::start().expect("mDNS startup after port check").close();
+    true
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {

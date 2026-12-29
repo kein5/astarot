@@ -63,7 +63,7 @@ cargo test --locked --manifest-path native/adapters/Cargo.toml
 python tools/dev.py check --scope rust
 ```
 
-The tests use real sockets on 127.0.0.1. The mDNS tests use port 5353 and multicast, and pass without doing anything in an environment where the port cannot be opened. The test of reconnecting the OBS page runs if Node is available (it uses `tests/fixtures/obs_reconnect.mjs`).
+The tests use loopback sockets. The mDNS tests require multicast. Outside CI they skip a local conflict on UDP port 5353. The OBS page tests require Node and both scripts in `tests/fixtures/`.
 
 The next two run only when asked for.
 
@@ -71,7 +71,7 @@ The next two run only when asked for.
 # Mutual discovery with python-zeroconf (name a Python that has zeroconf installed)
 # e.g. uv venv build/dev/zeroconf-venv && uv pip install --python build/dev/zeroconf-venv zeroconf
 ASTAROT_ZEROCONF_PYTHON=build/dev/zeroconf-venv/bin/python \
-cargo test --manifest-path native/adapters/Cargo.toml --test zeroconf_interop
+cargo test --manifest-path native/adapters/Cargo.toml --test zeroconf_interop -- --ignored
 
 # The window search on a real X11 display on Linux (it neither raises a window nor sends keys)
 ASTAROT_X11_WINDOW=<title of a window on display> \
@@ -145,7 +145,7 @@ cargo test --locked --manifest-path native/adapters/Cargo.toml
 python tools/dev.py check --scope rust
 ```
 
-試験は 127.0.0.1 の実際のソケットを使います。mDNS の試験は 5353 番ポートとマルチキャストを使い、ポートを開けない環境では何もせずに通ります。OBS ページの再接続の試験は Node があれば実行します（`tests/fixtures/obs_reconnect.mjs` を使う）。
+試験にはループバックを使います。mDNS の試験にはマルチキャストが必要です。CI の外では UDP ポート5353が使用中なら試験を省きます。OBS のページの試験には Node と `tests/fixtures/` のスクリプト2本が必要です。
 
 次の2つは、指定したときだけ動きます。
 
@@ -153,7 +153,7 @@ python tools/dev.py check --scope rust
 # python-zeroconf との相互の発見（zeroconf の入った Python を指定）
 # 例: uv venv build/dev/zeroconf-venv && uv pip install --python build/dev/zeroconf-venv zeroconf
 ASTAROT_ZEROCONF_PYTHON=build/dev/zeroconf-venv/bin/python \
-cargo test --manifest-path native/adapters/Cargo.toml --test zeroconf_interop
+cargo test --manifest-path native/adapters/Cargo.toml --test zeroconf_interop -- --ignored
 
 # Linux の実際の X11 ディスプレイでのウィンドウ検索（前面に出したりキーを送ったりはしない）
 ASTAROT_X11_WINDOW=<表示中のウィンドウの題名> \
