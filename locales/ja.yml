@@ -4037,6 +4037,9 @@ cpui:
             automatic: "0で自動"
             integer_range: "{{min}}〜{{max}}の整数を入力してください。"
             manual_device: "自動選択をオフにするとデバイスを選べます。"
+            auto_no_mic: "使えるマイクが見つかりません（自動選択中）"
+            auto_no_speaker: "使えるスピーカーが見つかりません（自動選択中）"
+            choose_manual: "手動で選ぶ"
             idle: "動作中の機能はありません。"
             delete_key: "キーを削除"
             # Under the key, while the core keeps an address that it did not save alone: the

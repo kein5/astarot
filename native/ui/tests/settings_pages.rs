@@ -1312,7 +1312,7 @@ fn a_missing_pipewire_speaker_shows_disconnected_while_same_node_name_stays_conn
     let warning = "Select a speaker again or turn on Auto select.";
     stage.app.device.set_for_test(&["PipeWire"], &[], &[("", "NoDevice")], false, None);
     stage.frames(3);
-    assert_eq!(stage.node(Role::ComboBox, choice).value(), Some("System default"));
+    assert!(stage.says("No available speaker (automatic selection)"));
 
     // A legacy beta.1 ephemeral ID matches the stable PipeWire node.name without disconnecting.
     stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
@@ -1373,6 +1373,13 @@ fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
     // nothing was found on a PC whose lists were not read.
     assert_eq!(stage.node(Role::Switch, "Microphone device: Auto select").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Switch, "Speaker device: Auto select").toggled(), Some(Toggled::True));
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
+    assert!(stage.find(Role::ComboBox, "Speaker device: Device").is_none());
+    assert!(stage.says("No available microphone (automatic selection)"));
+    assert!(stage.says("No available speaker (automatic selection)"));
+    stage.app.config.write(keys::AUTO_MIC_SELECT, false).unwrap();
+    stage.app.config.write(keys::AUTO_SPEAKER_SELECT, false).unwrap();
+    stage.frames(3);
     assert_eq!(stage.node(Role::ComboBox, "Microphone device: Device").value(), Some("None found"));
     assert_eq!(stage.node(Role::ComboBox, "Speaker device: Device").value(), Some("None found"));
     assert!(stage.find(Role::Button, "Realtime captions microphone: Change the microphone").is_none(), "recognition listens to this page's choice");

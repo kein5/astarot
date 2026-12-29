@@ -1607,9 +1607,9 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     stage.frames_until("the page has read both lists and the host", |stage| {
         stage.app.device.devices(Source::Speaker).len() == 2
             && stage.app.device.devices(Source::Mic).len() == 2
-            && stage.node(Role::ComboBox, "Microphone device: Host/driver").value() == Some(support::AUDIO_SYSTEM)
+            && stage.says("Speaker A")
     });
-    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
+    assert!(stage.find(Role::ComboBox, "Microphone device: Host/driver").is_none());
     let reads_before_refresh = run.received();
     stage.tab_to(Role::Button, "Microphone device: Refresh devices");
     stage.key(Key::Space);
@@ -1622,15 +1622,15 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     }
     // While the core chooses, the choice takes no change.
     assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
-    assert!(stage.node(Role::ComboBox, device).is_disabled());
-    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    assert!(stage.find(Role::ComboBox, device).is_none());
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
 
     // Auto select off, with the keyboard: the speaker can be chosen, the microphone still not.
     stage.tab_to(Role::Switch, auto);
     stage.key(Key::Space);
     stage.frames_until("the core saves it", |stage| !stage.app.config().read(keys::AUTO_SPEAKER_SELECT));
     stage.frames_until("the choice takes a change", |stage| !stage.node(Role::ComboBox, device).is_disabled());
-    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    assert!(stage.find(Role::ComboBox, "Microphone device: Device").is_none());
     stage.tab_to(Role::ComboBox, device);
     stage.key(Key::Down);
     stage.frames_until("the core saves the speaker", |stage| stage.app.config().read(keys::SELECTED_SPEAKER_DEVICE) == "Speaker B");
