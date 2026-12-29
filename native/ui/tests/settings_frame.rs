@@ -478,6 +478,21 @@ fn the_pages_of_each_use_match_the_saved_presets() {
 // ---- The search ----
 
 #[test]
+fn speech_search_groups_the_first_eight_results_in_the_default_panel() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new();
+    stage.app.absent_sections.clear();
+    stage.click(Role::TextInput, "設定を検索");
+    stage.type_text("音声");
+    let panel = stage.rect(Role::ListBox, "一致する設定");
+    let rows = stage.ctx.accessibility().nodes.into_iter()
+        .filter(|(_, n)| n.role() == Role::ListBoxOption)
+        .filter_map(|(_, n)| n.bounds()).collect::<Vec<_>>();
+    assert!(rows.iter().filter(|b| b.y0 >= panel.y as f64 && b.y1 <= (panel.y + panel.h) as f64 + 0.5).count() >= 8, "{panel:?} {rows:?}");
+    assert!(stage.says("マイク") && stage.says("スピーカー"));
+}
+
+#[test]
 fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new();

@@ -722,7 +722,21 @@ impl SettingsFrame {
                 let name = tr!(search_text::RESULTS).to_string();
                 block(ui, Style::column().w_fill(), Role::ListBox, &name, |ui| {
                     ui.scroll().w_fill().max_h(limit).p(theme.spacing.xsmall).children(|ui| {
+                        let mut previous = None;
                         for entry in results {
+                            if let SearchResult::Setting { entry: setting, .. } = entry {
+                                if previous != Some(setting.page) {
+                                    ui.row().w_fill().px(theme.spacing.small).py(3).items_center().children(|ui| {
+                                        ui.text(setting.page.label()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                                        if previous.is_none() {
+                                            ui.text(tr!(search_text::MATCH_COUNT, count = results.len())).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                                        }
+                                    });
+                                    previous = Some(setting.page);
+                                }
+                            } else {
+                                previous = None;
+                            }
                             let is_selected = selected == Some(entry.id());
                             let row = ui.key(entry.id(), |ui| result_row(ui, theme, entry, &query, is_selected));
                             if row.hovered() {
@@ -1734,40 +1748,75 @@ fn prerequisite(entry: &SettingEntry, usage: &Usage) -> Option<&'static SettingE
     }
 }
 
-/// One result of the search: its page, the setting's name with the words found marked, what it
-/// needs, and its description.
+/// Keep the first matching phrase visible even when it occurs late in a description.
+fn excerpt(words: &str, query: &str) -> String {
+    let parts = search::highlight_parts(words, query);
+    if let Some(&(prefix, false)) = parts.first() && parts.len() > 1 && prefix.chars().count() > 12 {
+        let start = prefix.char_indices().rev().nth(5).map_or(0, |(at, _)| at);
+        return format!("…{}", &words[start..]);
+    }
+    words.to_owned()
+}
+
 fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SearchResult, query: &str, selected: bool) -> Response {
     let label = entry.label_text();
-    let style = Style::column()
-        .w_fill()
-        .px(theme.spacing.small)
-        .py(theme.spacing.xsmall + 2.0)
-        .gap(theme.spacing.xsmall)
-        .rounded(theme.radii.small)
-        .bg(if selected { theme.palette.secondary_hover } else { theme.palette.secondary_hover.alpha(0.0) });
+    let p = theme.palette;
+    let small = theme.typography.description;
+    let style = Style::column().w_fill().px(theme.spacing.small).py(4.5 * scale(theme))
+        .rounded(theme.radii.small).bg(if selected { p.secondary_hover } else { p.secondary_hover.alpha(0.) });
     let (_, response) = block(ui, style, Role::ListBoxOption, &label, |ui| {
         let SearchResult::Setting { entry, required } = *entry else {
-            marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
-            ui.text(tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)).w_fill().text_size(theme.typography.description);
+            marked_text(ui, theme, &label, query, theme.typography.body, p.text);
+            ui.text(tr!(astarot_i18n::keys::cpui::first_run::SIDEBAR_HINT)).w_fill().truncate().text_size(small);
             return;
         };
-        ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-            ui.row().px(theme.spacing.xsmall + 2.0).py(1.0).rounded(theme.radii.small).bg(theme.palette.surface).children(|ui| {
-                ui.text(entry.page.label())
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
-            });
-            marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
-            if let Some(parent) = required.or_else(|| entry.parent()) {
-                ui.text(tr!(search_text::REQUIRES, name = parent.label_text()))
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.state_warning);
+        let scope = match entry.section {
+            sections::TRANSCRIPTION_MIC => Some(search_text::SOURCE_MIC),
+            sections::TRANSCRIPTION_SPEAKER => Some(search_text::SOURCE_SPEAKER),
+            _ => None,
+        };
+        ui.row().w_fill().gap(4).items_center().children(|ui| {
+            marked_text(ui, theme, &label, query, theme.typography.body, p.text);
+            if let Some(scope) = scope {
+                ui.row().px(5).rounded(small).border(1., p.border).children(|ui| {
+                    ui.text(scope.to_string()).text_size(small).text_color(p.secondary_text);
+                });
             }
         });
-        if let Some(description) = entry.description {
-            let words = search::without_variables(&description.to_string());
-            marked_text(ui, theme, &words, query, theme.typography.description, theme.palette.description_text);
+        let full = entry.description.or_else(|| entry.texts.iter().copied().find(|key| {
+            search::highlight_parts(&key.to_string(), query).iter().any(|(_, hit)| *hit)
+        })).or_else(|| entry.texts.first().copied())
+            .map(|key| search::without_variables(&key.to_string())).unwrap_or_else(|| entry.page.label().to_string());
+        let short = match entry.id {
+            "transcription.engine" => Some(search_text::ENGINE_SUMMARY),
+            "transcription.mic_phrase_timeout" => Some(search_text::MIC_WAIT),
+            "transcription.speaker_phrase_timeout" => Some(search_text::SPEAKER_WAIT),
+            "transcription.speaker_record_timeout" | "transcription.mic_record_timeout" => Some(search_text::RECORD_LIMIT),
+            _ => None,
+        };
+        let parent = required.or_else(|| entry.parent());
+        let warning = parent.is_some() || entry.id == "transcription.server";
+        // Keep a match that would otherwise disappear, and never hide prerequisites or stop warnings.
+        let matches = |words: &str| search::highlight_parts(words, query).iter().any(|(_, hit)| *hit);
+        let explained_by_heading = matches(&label) || matches(&entry.page.label().to_string());
+        if !warning && entry.id != "transcription.engine" && (explained_by_heading || !matches(&full)) {
+            return;
         }
+        let words = if let Some(parent) = parent {
+            tr!(search_text::REQUIRES, name = parent.label_text()).to_string()
+        } else if warning {
+            search_text::STOP_ASR.to_string()
+        } else if let Some(summary) = short.map(|key| key.to_string()).filter(|s| {
+            search::highlight_parts(s, query).iter().any(|(_, hit)| *hit) || !search::highlight_parts(&full, query).iter().any(|(_, hit)| *hit)
+        }) {
+            summary
+        } else {
+            excerpt(&full, query)
+        };
+        ui.row().w_fill().items_center().gap(4).children(|ui| {
+            if warning { ui.icon(IconName::Warning).size(small).text_color(p.state_warning); }
+            marked_text(ui, theme, &words, query, small, if warning { p.state_warning } else { p.description_text });
+        });
     });
     response
 }
@@ -1786,12 +1835,21 @@ fn marked_text(ui: &mut Ui<'_>, theme: &SegalTheme, text: &str, query: &str, siz
         }
     })
     .text_size(size)
+    .truncate()
     .w_fill();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_match_stays_in_the_search_excerpt() {
+        let words = "これは前半には見つからない設定の説明です。音声を選びます。";
+        let snippet = excerpt(words, "音声");
+        assert!(snippet.starts_with('…') && snippet.contains("音声"));
+        assert_eq!(excerpt(words, "前半"), words);
+    }
 
     #[test]
     fn a_catalog_loaded_as_focus_moves_does_not_scroll_back_to_the_first_card() {

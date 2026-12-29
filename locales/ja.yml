@@ -456,6 +456,14 @@ config_page:
         results: "一致する設定"
         clear: "検索を消去"
         requires: "要: {{name}}"
+        match_count: "{{count}}件"
+        source_mic: "マイク"
+        source_speaker: "スピーカー"
+        stop_asr: "変更するとマイク入力と聞き取りの字幕が停止"
+        engine_summary: "ローカル（speech.cpp）またはクラウドAPIで音声を認識"
+        mic_wait: "話し終えてから音声を1メッセージにまとめる秒数"
+        speaker_wait: "相手の音声が止まってからまとめる秒数"
+        record_limit: "音声が続いたときに途中で区切る秒数上限"
         no_results: "一致する設定が見つかりませんでした"
     common:
         # The fold each settings page keeps its seldom-changed settings in (AdvancedSection.tsx).
