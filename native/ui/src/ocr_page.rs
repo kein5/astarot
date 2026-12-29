@@ -454,7 +454,6 @@ impl OcrPage {
                             if let Some(refusal) = self.downloads.refusal() {
                                 status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                             }
-                            ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
                             pressed.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(ids)));
                             self.downloads.register_scroll_anchors(page);
                         }
@@ -622,9 +621,6 @@ impl OcrPage {
         );
         let tone = if installed && preferred { ReadoutTone::Active } else { ReadoutTone::Info };
         status_readout(ui, theme, tone, &status);
-        ui.text(tr!(text::detector::MODELS_TITLE)).font_weight(cpui::FontWeight::SEMIBOLD);
-        ui.text(tr!(text::detector::OPTIONAL)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-        ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
         let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&[model]));
         self.downloads.register_scroll_anchors(page);
         Some(pressed)

@@ -2147,7 +2147,22 @@ impl ModelDownloads {
             .filter_map(|(id, _)| ordered.iter().copied().skip(limit).find(|model| &model.id == id));
         // Keep every loaded control in the page's TabStops, including those below the viewport.
         // CPUI reflows the same keyed children when the available width changes.
-        let list = config.is_some_and(|config| config.read(keys::CATALOG_LAYOUT) == "list");
+        let compare = only.is_some() && !ordered.is_empty()
+            && ordered.iter().all(|m| matches!(m.target.as_str(), "translation" | "ocr"));
+        let multiple = ordered.len() > 1;
+        let max_bytes = ordered.iter().map(|m| m.total_bytes).max().unwrap_or_default().max(1);
+        let scale = theme.ui_scaling_percent as f32 / 100.;
+        let wide = compare && ui.available_width() >= 440. * scale;
+        let list = compare || config.is_some_and(|config| config.read(keys::CATALOG_LAYOUT) == "list");
+        if wide && multiple {
+            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                for (key, width) in [(model_catalog::COMPARE_NAME, 0.), (model_catalog::COMPARE_LICENSE, 134.),
+                    (model_catalog::COMPARE_SIZE, 92.), (model_catalog::COMPARE_ACTION, 66.)] {
+                    let label = ui.text(key.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    if width == 0. { label.w_fill(); } else { label.w(width * scale); }
+                }
+            });
+        }
         let min_width = 300.0 * theme.ui_scaling_percent as f32 / 100.0;
         let mut focused = None;
         let mut cancel = None;
@@ -2181,7 +2196,45 @@ impl ModelDownloads {
             };
             let target_has_downloaded = self.models.iter().any(|other| other.target == model.target && self.is_downloaded(&other.id));
             let (_, card_resp) = ui.container(style).children_with_response(|ui| {
-                if !target_has_downloaded && let Some(pick) = picks.for_model(model) {
+                let review = matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed;
+                if compare {
+                    let p = theme.palette;
+                    let size = theme.typography.description;
+                    let fraction = model.total_bytes as f32 / max_bytes as f32;
+                    let nc = model.license.starts_with("CC-BY-NC-");
+                    let ink = if nc { p.state_warning } else if model.license == "MIT" { p.state_active } else { p.secondary_text };
+                    let mut license = model.license.clone();
+                    if nc { license.push_str(&format!(" {}", model_catalog::COMPARE_NC)); }
+                    let row = if wide { ui.row().items_center() } else { ui.column() };
+                    row.w_fill().gap(theme.spacing.small).children(|ui| {
+                        ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                        let badge = ui.column();
+                        let badge = if wide { badge.w(134. * scale) } else { badge.w_fill() };
+                        badge.children(|ui| {
+                            ui.row().bg(ink.alpha(0.12)).rounded(theme.radii.group).px(5).children(|ui| {
+                                ui.text(&license).w_fill().text_size(size).text_color(ink);
+                            });
+                        });
+                        ui.column().w(92. * scale).gap(3).children(|ui| {
+                            ui.text(file_size(model.total_bytes)).text_size(size);
+                            if !multiple { return; }
+                            ui.canvas(cpui::Sizing::FILL, 4.).pointer_events_none().paint(|draw| {
+                                let (w,h) = draw.size();
+                                let color = if fraction < 0.4 { p.state_active } else if fraction < 0.95 { p.primary } else { p.state_warning };
+                                draw.rounded(cpui::Rect::new(0.,0.,w,h),2.,p.track);
+                                draw.rounded(cpui::Rect::new(0.,0.,fraction*w,h),2.,color);
+                            });
+                        });
+                        if !review && wide { ui.column().w(66. * scale).children(|_| {}); }
+                        if review {
+                            let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
+                            let open = ui.button(model_catalog::COMPARE_GET.to_string()).w(66. * scale).small().outline()
+                                .tooltip(&label).aria_label(&label).disabled(busy).response();
+                            if !busy { stops(&open); }
+                            if open.clicked() { action.review = Some(model.id.clone()); }
+                        }
+                    });
+                } else if !target_has_downloaded && let Some(pick) = picks.for_model(model) {
                     ui.text(pick.label()).w_fill().font_weight(FontWeight::SEMIBOLD);
                     ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 } else {
@@ -2196,12 +2249,14 @@ impl ModelDownloads {
                     if id != &model.id { continue; }
                     status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
                 }
-                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    if !model.license.is_empty() {
-                        ui.text(&model.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                    }
-                    ui.text(file_size(model.total_bytes)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                });
+                if !compare {
+                    ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        if !model.license.is_empty() {
+                            ui.text(&model.license).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        }
+                        ui.text(file_size(model.total_bytes)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    });
+                }
                 if model.id == "irodori-v5-pdd2-q8" {
                     ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
                 }
@@ -2283,7 +2338,7 @@ impl ModelDownloads {
                     if stop.clicked() {
                         action.cancel = Some(model.id.clone());
                     }
-                } else if matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed {
+                } else if review && !compare {
                     // Opens the review only: nothing is downloaded before its Start.
                     let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
                     let open = ui.key("card-review", |ui| {

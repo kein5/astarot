@@ -2486,6 +2486,12 @@ model_catalog:
     # A card pressed anywhere names its model after its button's words, in the button's
     # accessible name (#1228, #1254).
     use_named: "Use this model ({{name}})"
+    compare_get: "Get"
+    compare_nc: "Non-commercial"
+    compare_name: "Model"
+    compare_license: "License"
+    compare_size: "Size"
+    compare_action: "Action"
     review_named: "Review download ({{name}})"
     # #517: the files of a model on your PC are checked on the user's press alone, for a file
     # damaged without its size changing. Nothing is downloaded, changed or applied.
