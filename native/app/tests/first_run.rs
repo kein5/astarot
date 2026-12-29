@@ -514,6 +514,8 @@ mod walkthrough {
         let overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlay { state: Arc::clone(&overlay_state) });
 
         let mut services = test_services();
+        // An empty VR font library makes the missing-font notice independent of the host.
+        services.vr.fonts = Arc::new(|_| Arc::new(astarot_core::vr_overlay::fonts::FontLibrary::only(Vec::new())));
         services.audio = Arc::new(support::TwoOfEach);
         services.transcription.capture = Arc::new(|_| Arc::new(SilentCapture) as Arc<dyn CapturePlatform>);
         services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://127.0.0.1:1");
@@ -659,12 +661,13 @@ mod walkthrough {
 
         // 7. Turn on desktop captions -> Captions step becomes Ready -> open control panel.
         realtime.set_caption_overlay_enabled(true);
-        // The core can report Ready before the page redraws. The link can move
-        // below the caption controls, so take its click coordinates from the updated page.
+        // The font check can finish after the switch turns on. Its notice moves the link
+        // down, so wait for both before taking the click coordinates.
         let desktop = astarot_i18n::keys::config_page::vr::desktop_overlay::LABEL.to_string();
-        stage.until("desktop captions shown as enabled and Captions step Ready", |s| {
+        stage.until("desktop captions enabled, Captions step Ready and font notice visible", |s| {
             s.app.setup_progress().step(SetupStepId::Captions).status == StepStatus::Ready
                 && s.find(Role::Switch, &desktop).and_then(|node| node.toggled()) == Some(cpui::accesskit::Toggled::True)
+                && s.says("No installed font can show")
         });
         stage.click(Role::Button, &own_text::OPEN_CONTROL_PANEL.to_string());
         let drained = commands.drain();
