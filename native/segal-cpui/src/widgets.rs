@@ -1940,9 +1940,23 @@ mod tests {
     }
 }
 
-/// Keep the label legible on a disabled primary fill while retaining CPUI's disabled semantics.
+/// Primary action in a review footer.
 pub fn primary_action(ui: &mut Ui<'_>, label: &str, disabled: bool) -> Response {
-    let base = ui.theme();
-    let colors = cpui::Theme { disabled_opacity: 0.8, ..base };
-    ui.with_theme(colors, |ui| ui.button(label).primary().disabled(disabled).response())
+    named_primary(ui, label, label, disabled, false)
+}
+
+/// Keep CPUI's disabled semantics, with independent fill, border and label colors.
+pub fn named_primary(ui: &mut Ui<'_>, label: &str, name: &str, disabled: bool, small: bool) -> Response {
+    let mut colors = ui.theme();
+    if disabled {
+        colors.surface = crate::tokens::DISABLED_PRIMARY;
+        colors.border_strong = crate::tokens::DISABLED_EDGE;
+        colors.foreground = crate::tokens::DISABLED_LABEL;
+        colors.disabled_opacity = 1.;
+    }
+    ui.with_theme(colors, |ui| {
+        let button = ui.button(label).aria_label(name).disabled(disabled);
+        let button = if small { button.small() } else { button };
+        if disabled { button.outline() } else { button.primary() }.response()
+    })
 }
