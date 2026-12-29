@@ -520,7 +520,7 @@ pub(crate) fn review_buttons(ui: &mut Ui<'_>, gap: f32, back: &str, start: &str,
         let back_button = ui.button(back).outline().response();
         ui.focus_on_open(&back_button);
         pressed.0 = back_button.clicked();
-        pressed.1 = ui.button(start).primary().disabled(!agreed || busy).clicked() && agreed;
+        pressed.1 = segal_cpui::widgets::primary_action(ui, start, !agreed || busy).clicked() && agreed && !busy;
     });
     pressed
 }
