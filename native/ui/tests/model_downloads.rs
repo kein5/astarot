@@ -50,9 +50,6 @@ impl App for Host {
         let (_, area) = ui.scroll().fill().p(12.0).bg(theme.palette.canvas).children_with_response(|ui| {
             let mut stops = |button: &cpui::Response| self.stops.add(button);
             if let Some(open) = &mut self.group {
-                if let Some(config) = &self.config {
-                    ModelDownloads::layout_switch(ui, &theme, config, &mut stops);
-                }
                 self.downloads.show_group(ui, &theme, self.config.as_deref(), None, &mut stops, "asr", open);
             } else {
                 self.downloads.show_with_config(ui, &theme, self.config.as_deref(), None, &self.urls, Instant::now(), &mut stops);
@@ -461,7 +458,7 @@ fn a_download_beyond_the_first_page_stays_visible_at_double_size() {
 }
 
 #[test]
-fn a_group_keeps_its_cards_under_its_heading_and_excludes_other_targets() {
+fn a_group_aligns_downloads_under_its_heading_and_excludes_other_targets() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::new(json!({}));
     let mut models = catalog();
@@ -476,9 +473,10 @@ fn a_group_keeps_its_cards_under_its_heading_and_excludes_other_targets() {
     let nodes = stage.nodes();
     let title = nodes.iter().find(|(_, n)| n.label().is_some_and(|label| label.starts_with(&heading))).unwrap().1.bounds().unwrap();
     let button = |name: &str| stage.node(Role::Button, &tr!(model_catalog::REVIEW_NAMED, name = name).to_string()).bounds().unwrap();
-    let left = button("Free Voice");
-    let right = button("Odd Terms");
-    assert!(title.y1 < left.y0 && left.y0 == right.y0 && left.x1 < right.x0);
+    let first = button("Free Voice");
+    let second = button("Odd Terms");
+    assert!(title.y1 < first.y0 && first.y1 < second.y0 && first.x0 == second.x0);
+    assert!(stage.says(&model_catalog::COMPARE_LICENSE.to_string()));
     assert!(!stage.says("NC Translator"));
 }
 
@@ -520,7 +518,7 @@ fn expanding_with_the_keyboard_reaches_the_new_cards_in_order() {
 }
 
 #[test]
-fn the_catalog_switch_reflows_now_and_reopens_with_the_same_choice_in_a_group() {
+fn the_catalog_switch_reflows_now_and_reopens_with_the_same_choice() {
     let _language = astarot_i18n::testing::use_language("en");
     let dir = tempfile::tempdir().unwrap();
     let mut stage = Stage::new(json!({}));
@@ -547,7 +545,6 @@ fn the_catalog_switch_reflows_now_and_reopens_with_the_same_choice_in_a_group() 
     assert_eq!(stage.node(Role::Button, "List").toggled(), Some(Toggled::True));
     stage.app.config.take().unwrap().close();
     stage.app.config = Some(open_config(dir.path()));
-    stage.app.group = Some(true);
     stage.frames(4);
     assert_eq!(stage.app.config.as_ref().unwrap().read(keys::CATALOG_LAYOUT), "list");
     assert!(bounds(&stage, "Free Voice").y1 < bounds(&stage, "NC Translator").y0);
@@ -830,7 +827,7 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
     config.write(keys::CATALOG_LAYOUT, "list".to_owned()).unwrap();
     config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("SpeechCpp".to_owned())).unwrap();
 
-    // 1. Layout switch button ("グリッド") near viewport bottom on TranscriptionPage fires on first click.
+    // 1. Voice activity detection heading near viewport bottom on TranscriptionPage fires on first click.
     let theme = SegalTheme::lilac().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(PageId::Transcription);
@@ -858,9 +855,12 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
     };
     step(&mut ctx, &mut app, 4);
 
-    let grid_label = model_catalog::layout::GRID.to_string();
+    let vad = model_catalog::group::VAD.to_string();
+    let heading = ctx.accessibility().nodes.into_iter()
+        .find(|(_, node)| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with(&vad)))
+        .unwrap().1.label().unwrap().to_owned();
     for _ in 0..10 {
-        if let Some(b) = button_bounds(&ctx, &grid_label)
+        if let Some(b) = button_bounds(&ctx, &heading)
             && b.y1 <= 642.0
             && b.y0 >= 480.0
         {
@@ -870,18 +870,21 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
         ctx.input.scroll = 40.0;
         step(&mut ctx, &mut app, 2);
     }
-    let before_grid = button_bounds(&ctx, &grid_label).expect("grid layout button visible");
-    assert!(before_grid.y0 >= 12.0 && before_grid.y1 <= 642.0, "grid button bounds: {before_grid:?}");
-    let (gx, gy) = (((before_grid.x0 + before_grid.x1) / 2.0) as f32, ((before_grid.y0 + before_grid.y1) / 2.0) as f32);
+    let before_fold = button_bounds(&ctx, &heading).expect("group heading visible");
+    assert!(before_fold.y0 >= 12.0 && before_fold.y1 <= 642.0, "group heading bounds: {before_fold:?}");
+    let (gx, gy) = (((before_fold.x0 + before_fold.x1) / 2.0) as f32, ((before_fold.y0 + before_fold.y1) / 2.0) as f32);
     ctx.input.pointer = Some((gx, gy));
     step(&mut ctx, &mut app, 1);
     (ctx.input.pressed, ctx.input.down) = (true, true);
     step(&mut ctx, &mut app, 1);
-    let after_down = button_bounds(&ctx, &grid_label).expect("grid button still present");
-    assert_eq!(after_down.y0, before_grid.y0, "layout switch must not scroll on pointer press");
+    let after_down = button_bounds(&ctx, &heading).expect("group heading still present");
+    assert_eq!(after_down.y0, before_fold.y0, "group heading must not scroll on pointer press");
     (ctx.input.released, ctx.input.down) = (true, false);
     step(&mut ctx, &mut app, 3);
-    assert_eq!(config.read(keys::CATALOG_LAYOUT), "grid", "grid layout switch must apply on first click");
+    let expanded = ctx.accessibility().nodes.into_iter()
+        .find(|(_, node)| node.role() == Role::Button && node.label() == Some(heading.as_str()))
+        .unwrap().1.is_expanded();
+    assert_eq!(expanded, Some(false), "group must close on first click");
 
     // 2. "Show more" button near the viewport bottom in the paged full catalog fires on first click.
     let mut stage = Stage::new(json!({}));

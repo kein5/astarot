@@ -1807,6 +1807,11 @@ fn the_recognition_models_are_listed_once_they_are_asked_for() {
     assert_eq!(stage.node(Role::Button, heading).is_expanded(), Some(false));
     stage.click(Role::Button, heading);
     assert!(stage.find(Role::Button, model).is_some());
+    assert!(stage.find(Role::Button, "Grid").is_none());
+    for use_for in ["Mic input", "Listening"] {
+        assert!(stage.find(Role::Button, &format!("Use for {use_for} (Model 0)")).is_none());
+        assert!(stage.find(Role::Button, &format!("Use for {use_for} (Model 1)")).is_some());
+    }
     stage.click(Role::Button, heading);
     assert!(stage.find(Role::Button, model).is_none());
 
@@ -2936,6 +2941,8 @@ fn in_app_voicevox_shows_voices_credits_terms_restrictions_and_setup_only_when_o
     assert!(stage.says("雨晴はう's own terms forbid R18 use"));
     assert!(stage.says("\"Speak through voice conversion\" is on, but this voice plays as itself"));
     assert!(stage.says("VOICEVOX in the app"));
+    assert!(stage.find(Role::Button, "Review download (VOICEVOX 15.vvm)").is_some());
+    assert!(stage.find(Role::Button, "Grid").is_none());
     assert!(stage.says("Voices: ずんだもん, もち子さん"));
     assert!(stage.says("Voices whose terms limit their use: もち子さん"));
     assert!(stage.find(Role::TextInput, "Engine URL").is_none(), "in-app VOICEVOX has no external URL");

@@ -4151,14 +4151,14 @@ fn a_setting_that_names_a_list_of_models_opens_on_what_can_be_downloaded() {
         }).collect();
         // Two: the first of the Speech recognition page is the voice activity detector's.
         assert!(in_view.len() >= 2, "{id}: {} models can be downloaded from what is in view", in_view.len());
-        // Translation has a fixed comparison list. Its first action is on the top model row.
-        let first = if page == PageId::Translation {
-            in_view.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1
-        } else {
-            "Grid"
+        // Speech pages start with a collapsible group. Translation starts with the first model.
+        let first = match page {
+            PageId::Transcription => "Voice activity detection (VAD) (",
+            PageId::Tts => "Reading Japanese (",
+            _ => in_view.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1,
         };
         stage.key(Key::Tab);
-        assert_eq!(stage.focused(), Some((Role::Button, first.to_owned())), "{id}");
+        assert!(matches!(stage.focused(), Some((Role::Button, label)) if label.starts_with(first)), "{id}: {:?}", stage.focused());
     }
     assert!(run.link.shutdown(TIMEOUT));
 }

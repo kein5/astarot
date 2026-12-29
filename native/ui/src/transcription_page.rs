@@ -582,7 +582,6 @@ impl TranscriptionPage {
                         if self.downloads.models().is_empty() {
                             action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
                         } else {
-                            ModelDownloads::layout_switch(ui, theme, config, &mut |control| page.tab_stop(control));
                             // A download that starts, also one started elsewhere, shows its row with Cancel.
                             let before = std::mem::replace(&mut self.asr_job, self.downloads.has_news_of("asr"));
                             self.asr_open |= self.asr_job && !before;

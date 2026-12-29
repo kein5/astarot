@@ -2101,7 +2101,7 @@ impl ModelDownloads {
         action
     }
 
-    /// Draws the selected models or a paged catalog in the saved layout.
+    /// Compares a selection in rows. Only the full, paged catalog uses the saved layout.
     /// The page draws the review by calling
     /// [`Self::after_rows`] once a frame with what its rows answered, after all of them.
     pub fn show_rows(
@@ -2147,8 +2147,7 @@ impl ModelDownloads {
             .filter_map(|(id, _)| ordered.iter().copied().skip(limit).find(|model| &model.id == id));
         // Keep every loaded control in the page's TabStops, including those below the viewport.
         // CPUI reflows the same keyed children when the available width changes.
-        let compare = only.is_some() && !ordered.is_empty()
-            && ordered.iter().all(|m| matches!(m.target.as_str(), "translation" | "ocr"));
+        let compare = only.is_some();
         let multiple = ordered.len() > 1;
         let max_bytes = ordered.iter().map(|m| m.total_bytes).max().unwrap_or_default().max(1);
         let scale = theme.ui_scaling_percent as f32 / 100.;
@@ -2197,6 +2196,8 @@ impl ModelDownloads {
             let target_has_downloaded = self.models.iter().any(|other| other.target == model.target && self.is_downloaded(&other.id));
             let (_, card_resp) = ui.container(style).children_with_response(|ui| {
                 let review = matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed;
+                let pick = picks.for_model(model).filter(|_| !target_has_downloaded);
+                let title = pick.map_or_else(|| model.name.clone(), |pick| pick.label());
                 if compare {
                     let p = theme.palette;
                     let size = theme.typography.description;
@@ -2205,9 +2206,10 @@ impl ModelDownloads {
                     let ink = if nc { p.state_warning } else if model.license == "MIT" { p.state_active } else { p.secondary_text };
                     let mut license = model.license.clone();
                     if nc { license.push_str(&format!(" {}", model_catalog::COMPARE_NC)); }
-                    let row = if wide { ui.row().items_center() } else { ui.column() };
+                    // A recommendation can wrap or disappear after download. Anchor the name at the top.
+                    let row = if wide { ui.row().items_start() } else { ui.column() };
                     row.w_fill().gap(theme.spacing.small).children(|ui| {
-                        ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                        ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
                         let badge = ui.column();
                         let badge = if wide { badge.w(134. * scale) } else { badge.w_fill() };
                         badge.children(|ui| {
@@ -2234,11 +2236,11 @@ impl ModelDownloads {
                             if open.clicked() { action.review = Some(model.id.clone()); }
                         }
                     });
-                } else if !target_has_downloaded && let Some(pick) = picks.for_model(model) {
-                    ui.text(pick.label()).w_fill().font_weight(FontWeight::SEMIBOLD);
-                    ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 } else {
-                    ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
+                    ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
+                }
+                if let Some(pick) = pick {
+                    ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 }
                 if self.companion_error.as_ref().is_some_and(|(id, _)| id == &model.id)
                     && let Some(error) = self.companion_error()
@@ -2350,7 +2352,7 @@ impl ModelDownloads {
                     if open.clicked() {
                         action.review = Some(model.id.clone());
                     }
-                } else if config.is_some() {
+                } else if !review && config.is_some() {
                     let target_busy = link.is_some_and(|link| link.backend().core().model_target_busy(&model.target));
                     let can_apply = link.is_some_and(CoreLink::is_ready) && !busy && !target_busy;
                     if model.target == "asr" {
