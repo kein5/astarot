@@ -1484,21 +1484,31 @@ impl NodeGraphViewState {
         segal_cpui::dialog(ui, cx.theme, DIALOG, &question, |ui| {
             let theme = cx.theme;
             if let Some(before) = &request.stopping {
-                ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                    for (label, value) in [(flow_text::SWITCH_STOP, name(before)), (flow_text::SWITCH_START, after)] {
-                        if label == flow_text::SWITCH_START {
-                            ui.text("→");
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full items-center gap-sm">
+                        {
+                            for (label, value) in [(flow_text::SWITCH_STOP, name(before)), (flow_text::SWITCH_START, after)] {
+                                if label == flow_text::SWITCH_START {
+                                    segal_cpui::view!(ui, theme, {
+                                        <text>{"→"}</text>
+                                    });
+                                }
+                                segal_cpui::view!(ui, theme, {
+                                    <col class="w-full p-sm gap-xs bg-surface rounded-control">
+                                        <text class="text-description text-secondary">{label.to_string()}</text>
+                                        <text class="w-full">{value}</text>
+                                    </col>
+                                });
+                            }
                         }
-                        ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
-                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                            ui.text(value).w_fill();
-                        });
-                    }
+                    </row>
                 });
             }
             if request.dirty {
                 ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
-                    ui.text(tr!(words::UNSAVED)).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{tr!(words::UNSAVED)}</text>
+                    });
                 });
             }
             crate::confirm::answers(ui, theme, |ui| {

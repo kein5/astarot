@@ -465,40 +465,48 @@ impl Band {
                     let (w, h) = painter.size();
                     segal_cpui::paint_item_mark(painter, theme, mark, (((w - size) / 2.).round(), ((h - size) / 2.).round()), size, turn);
                 });
-                ui.column().w_fill().gap(2.0).children(|ui| {
-                    let spoken = [Some(self.title.as_str()), Some(self.detail.as_str()), self.hint.as_deref(), usage]
-                        .into_iter().flatten().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · ");
-                    let status = |ui: &mut Ui<'_>| ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                        ui.text(&self.title).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD)
-                            .aria_role(Role::Status).aria_label(&spoken);
-                        if let Some(hint) = &self.hint {
-                            ui.text(hint).text_size(theme.typography.description).text_color(p.secondary_text);
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-[2.0]">
+                        {
+                            let spoken = [Some(self.title.as_str()), Some(self.detail.as_str()), self.hint.as_deref(), usage]
+                                .into_iter().flatten().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · ");
+                            let status = |ui: &mut Ui<'_>| ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                ui.text(&self.title).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD)
+                                    .aria_role(Role::Status).aria_label(&spoken);
+                                if let Some(hint) = &self.hint {
+                                    ui.text(hint).text_size(theme.typography.description).text_color(p.secondary_text);
+                                }
+                            });
+                            if let Some((ram, full)) = ram.zip(usage) {
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full items-center gap-xs">
+                                        {
+                                            ui.column().w_fill().children(status);
+                                            let badge = ui.row().rounded_full().bg(p.surface).px(theme.spacing.small).py(2.0)
+                                                .children_with_response(|ui| {
+                                                    ui.text(ram).mono().text_size(theme.typography.description).text_color(p.secondary_text);
+                                                }).1;
+                                            ui.tooltip(&badge, full);
+                                        }
+                                    </row>
+                                });
+                            } else {
+                                status(ui);
+                            }
+                            if !self.detail.is_empty() {
+                                ui.text(&self.detail).w_fill().text_size(theme.typography.description)
+                                    .text_color(if warns { self.mark.color(theme) } else { p.secondary_text });
+                            }
+                            if let Some(usage) = usage.filter(|_| ram.is_none()) {
+                                ui.text(usage).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
+                            }
+                            if let Some((way, label)) = self.way.as_ref().and_then(|way| Some((way, super::idle::way_label(way)?)))
+                                && segal_cpui::text_link(ui, theme, &label, None).clicked()
+                            {
+                                open = Some(way.clone());
+                            }
                         }
-                    });
-                    if let Some((ram, full)) = ram.zip(usage) {
-                        ui.row().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
-                            ui.column().w_fill().children(status);
-                            let badge = ui.row().rounded_full().bg(p.surface).px(theme.spacing.small).py(2.0)
-                                .children_with_response(|ui| {
-                                    ui.text(ram).mono().text_size(theme.typography.description).text_color(p.secondary_text);
-                                }).1;
-                            ui.tooltip(&badge, full);
-                        });
-                    } else {
-                        status(ui);
-                    }
-                    if !self.detail.is_empty() {
-                        ui.text(&self.detail).w_fill().text_size(theme.typography.description)
-                            .text_color(if warns { self.mark.color(theme) } else { p.secondary_text });
-                    }
-                    if let Some(usage) = usage.filter(|_| ram.is_none()) {
-                        ui.text(usage).w_fill().text_size(theme.typography.description).text_color(p.secondary_text);
-                    }
-                    if let Some((way, label)) = self.way.as_ref().and_then(|way| Some((way, super::idle::way_label(way)?)))
-                        && segal_cpui::text_link(ui, theme, &label, None).clicked()
-                    {
-                        open = Some(way.clone());
-                    }
+                    </col>
                 });
             });
         open
@@ -623,16 +631,20 @@ pub(super) fn show_inspector(
                     if panel.w >= 300. * scale {
                         kind_tile(ui, theme, &meta.kind, 36., scale);
                     }
-                    ui.column().w_fill().gap(2.0).children(|ui| {
-                        ui.text(&heading_name)
-                            .text_size(theme.typography.subheading)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .w_fill();
-                        let sub = kind_description(&meta.kind);
-                        ui.text(&sub)
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text)
-                            .w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-[2.0]">
+                            {
+                                ui.text(&heading_name)
+                                    .text_size(theme.typography.subheading)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .w_fill();
+                                let sub = kind_description(&meta.kind);
+                                ui.text(&sub)
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text)
+                                    .w_fill();
+                            }
+                        </col>
                     });
                     let mut node_on = meta.enabled;
                     let toggle_resp = scaled_switch(
@@ -665,12 +677,16 @@ pub(super) fn show_inspector(
                 });
 
             let state = |ui: &mut Ui<'_>, action: &mut Option<InspectorAction>| {
-                ui.column().w_fill().items_center().children(|ui| {
-                    ui.column().w_fill().max_w(rows.max_width).children(|ui| {
-                        if let Some(way) = band.show(ui, theme, usage.as_deref(), ram.as_deref()) {
-                            *action = Some(way);
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full items-center">
+                        {
+                            ui.column().w_fill().max_w(rows.max_width).children(|ui| {
+                                if let Some(way) = band.show(ui, theme, usage.as_deref(), ram.as_deref()) {
+                                    *action = Some(way);
+                                }
+                            });
                         }
-                    });
+                    </col>
                 });
             };
             if tall {
@@ -692,7 +708,9 @@ pub(super) fn show_inspector(
                                 // Enter opens this panel. Keep the full name in the scrollable
                                 // body so a long plugin name cannot displace the close button.
                                 if in_body && heading_name != meta.title {
-                                    ui.text(&meta.title).w_fill().text_size(theme.typography.body);
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="w-full text-body">{&meta.title}</text>
+                                    });
                                 }
                                 if !tall {
                                     state(ui, &mut action);
@@ -702,7 +720,9 @@ pub(super) fn show_inspector(
                                 }
                                 if !resolved {
                                     let kinds = project.unresolved.join(", ");
-                                    status_readout(ui, theme, ReadoutTone::Warning, &tr!(ng::UNRESOLVED_NOTICE, kinds = kinds).to_string());
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Warning} message={&tr!(ng::UNRESOLVED_NOTICE, kinds = kinds).to_string()} />
+                                    });
                                     return;
                                 }
                                 let can_edit = is_editable_copy && unlocked;
@@ -789,13 +809,19 @@ fn guard_notice(ui: &mut Ui<'_>, theme: &SegalTheme, kind: &str) {
         _ => return,
     };
     if kind == "core.chatbox" {
-        ui.row().gap(theme.spacing.xsmall).children(|ui| {
-            for label in [ng::CONFIRM_FIXED, ng::FILTER_FIXED] {
-                segal_cpui::components::state_chip(ui, theme, &label.to_string(), ReadoutTone::Info);
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="gap-xs">
+                {
+                    for label in [ng::CONFIRM_FIXED, ng::FILTER_FIXED] {
+                        segal_cpui::components::state_chip(ui, theme, &label.to_string(), ReadoutTone::Info);
+                    }
+                }
+            </row>
         });
     }
-    status_readout(ui, theme, tone, &words.to_string());
+    segal_cpui::view!(ui, theme, {
+        <status_readout tone={tone} message={&words.to_string()} />
+    });
 }
 
 /// Interactive region selector, quick bounds presets, and capture permission flow for `core.screen_region`.
@@ -992,8 +1018,10 @@ fn screen_region_section(
         } else {
             (ReadoutTone::Warning, ng::settings::REGION_PERMISSION_REQUIRED)
         };
-        ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-            status_readout(ui, theme, tone, &msg.to_string());
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full py-xs">
+                <status_readout tone={tone} message={&msg.to_string()} />
+            </col>
         });
 
         rows.divider(ui);
@@ -1043,11 +1071,15 @@ fn screen_region_section(
 
         rows.divider(ui);
         let os_note = screen_region_os_note();
-        ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
-            ui.text(os_note.to_string())
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.secondary_text);
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full py-xs">
+                {
+                    ui.text(os_note.to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                }
+            </row>
         });
     });
 }
@@ -1194,50 +1226,56 @@ fn connected_inputs_section(
                         ui.canvas(mark_side, mark_side).pointer_events_none().paint(move |p| {
                             segal_cpui::paint_mark_in(p, upstream_mark, mark_color, (0.0, 0.0), mark_side, 0.0);
                         });
-                        ui.column().w_fill().gap(2.0).children(|ui| {
-                            ui.text(upstream_title)
-                                .w_fill()
-                                .text_size(theme.typography.body)
-                                .line_clamp(2)
-                                .tooltip(upstream_title);
-                            if let Some(port_name) = &port_suffix {
-                                ui.text(port_name)
-                                    .w_fill()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.secondary_text)
-                                    .truncate();
-                            }
-                        });
-                        ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                            let jump = ui
-                                .button(&jump_label)
-                                .small()
-                                .ghost()
-                                .aria_label(&jump_aria)
-                                .response();
-                            if jump.clicked() {
-                                *action = Some(InspectorAction::SelectNode(upstream_id.to_owned()));
-                            }
-                            let disc = ui
-                                .button(&disconnect_label)
-                                .small()
-                                .ghost()
-                                .disabled(!can_edit)
-                                .aria_label(&disconnect_aria)
-                                .response();
-                            if disc.clicked() && can_edit {
-                                let now = ui.input().time.unwrap_or_else(std::time::Instant::now);
-                                let pointer = ui.input().pointer.filter(|&(x, y)| disc.rect().contains(x, y));
-                                if let Some(point) = pointer {
-                                    if last_disconnect.as_ref().is_some_and(|press| press.blocks(project.id, &meta.id, now, point)) {
-                                        return;
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-[2.0]">
+                                {
+                                    ui.text(upstream_title)
+                                        .w_fill()
+                                        .text_size(theme.typography.body)
+                                        .line_clamp(2)
+                                        .tooltip(upstream_title);
+                                    if let Some(port_name) = &port_suffix {
+                                        ui.text(port_name)
+                                            .w_fill()
+                                            .text_size(theme.typography.description)
+                                            .text_color(theme.palette.secondary_text)
+                                            .truncate();
                                     }
-                                    *last_disconnect = Some(DisconnectPress {
-                                        plan: project.id, node: meta.id.clone(), at: now, rect: disc.rect(),
-                                    });
                                 }
-                                *action = Some(InspectorAction::DisconnectEdge(edge_key.clone()));
-                            }
+                            </col>
+                            <row class="gap-xs items-center">
+                                {
+                                    let jump = ui
+                                        .button(&jump_label)
+                                        .small()
+                                        .ghost()
+                                        .aria_label(&jump_aria)
+                                        .response();
+                                    if jump.clicked() {
+                                        *action = Some(InspectorAction::SelectNode(upstream_id.to_owned()));
+                                    }
+                                    let disc = ui
+                                        .button(&disconnect_label)
+                                        .small()
+                                        .ghost()
+                                        .disabled(!can_edit)
+                                        .aria_label(&disconnect_aria)
+                                        .response();
+                                    if disc.clicked() && can_edit {
+                                        let now = ui.input().time.unwrap_or_else(std::time::Instant::now);
+                                        let pointer = ui.input().pointer.filter(|&(x, y)| disc.rect().contains(x, y));
+                                        if let Some(point) = pointer {
+                                            if last_disconnect.as_ref().is_some_and(|press| press.blocks(project.id, &meta.id, now, point)) {
+                                                return;
+                                            }
+                                            *last_disconnect = Some(DisconnectPress {
+                                                plan: project.id, node: meta.id.clone(), at: now, rect: disc.rect(),
+                                            });
+                                        }
+                                        *action = Some(InspectorAction::DisconnectEdge(edge_key.clone()));
+                                    }
+                                }
+                            </row>
                         });
                     });
             });
@@ -1278,8 +1316,10 @@ fn delay_pairing_section(
     if meta.kind == AUDIO_DELAY_KIND {
         let paired_caption = project.graph.nodes.iter().find(|n| n.kind == CAPTION_DELAY_KIND);
         rows.section(ui, &ng::settings::DELAY_PAIRING_SECTION.to_string(), |ui| {
-            ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                status_readout(ui, theme, ReadoutTone::Info, &ng::settings::DELAY_PAIRING_AUDIO_GUIDE.to_string());
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full py-xs">
+                    <status_readout tone={ReadoutTone::Info} message={&ng::settings::DELAY_PAIRING_AUDIO_GUIDE.to_string()} />
+                </col>
             });
             if let Some(cap) = paired_caption {
                 rows.divider(ui);
@@ -1318,8 +1358,10 @@ fn delay_pairing_section(
     let current_audio_ms = paired_audio.map(GraphNode::audio_delay_ms);
 
     rows.section(ui, &ng::settings::DELAY_PAIRING_SECTION.to_string(), |ui| {
-        ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-            status_readout(ui, theme, ReadoutTone::Info, &ng::settings::DELAY_PAIRING_GUIDE.to_string());
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full py-xs">
+                <status_readout tone={ReadoutTone::Info} message={&ng::settings::DELAY_PAIRING_GUIDE.to_string()} />
+            </col>
         });
 
         rows.divider(ui);
@@ -1384,11 +1426,15 @@ fn delay_pairing_section(
         }
 
         rows.divider(ui);
-        ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
-            ui.text(ng::settings::DELAY_PAIRING_NOTE_UNWIRED.to_string())
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.secondary_text);
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full py-xs">
+                {
+                    ui.text(ng::settings::DELAY_PAIRING_NOTE_UNWIRED.to_string())
+                        .w_fill()
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.secondary_text);
+                }
+            </row>
         });
     });
 }
@@ -1497,23 +1543,27 @@ fn layout_section(ui: &mut Ui<'_>, rows: &InspectorRowLayout<'_>, node: Option<&
 
 /// The commands on the node: a copy (+36 px, starts off), a connection without a drag, and Delete.
 fn commands(ui: &mut Ui<'_>, theme: &SegalTheme, meta: &NodeMeta, unlocked: bool, action: &mut Option<InspectorAction>) {
-    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-        let copy = ui.button(tr!(ng::stage2::INSPECTOR_DUPLICATE_NODE)).small().outline().disabled(!unlocked);
-        if copy.clicked() && unlocked {
-            *action = Some(InspectorAction::DuplicateNode(meta.id.clone()));
-        }
-        let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
-        if ui.button("").icon(IconName::Link).icon_only().small().outline().disabled(!unlocked)
-            .aria_label(&connect).tooltip(&connect).clicked() && unlocked {
-            *action = Some(InspectorAction::Connect(meta.id.clone()));
-        }
-        ui.column().w_fill().children(|_| {});
-        let delete = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
-            ui.button(tr!(ng::stage2::INSPECTOR_DELETE_NODE)).small().outline().disabled(!unlocked).response()
-        });
-        if delete.clicked() && unlocked {
-            *action = Some(InspectorAction::DeleteNode(meta.id.clone()));
-        }
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full gap-sm items-center">
+            {
+                let copy = ui.button(tr!(ng::stage2::INSPECTOR_DUPLICATE_NODE)).small().outline().disabled(!unlocked);
+                if copy.clicked() && unlocked {
+                    *action = Some(InspectorAction::DuplicateNode(meta.id.clone()));
+                }
+                let connect = ng::stage2::KEYBOARD_WIRE_BUTTON.to_string();
+                if ui.button("").icon(IconName::Link).icon_only().small().outline().disabled(!unlocked)
+                    .aria_label(&connect).tooltip(&connect).clicked() && unlocked {
+                    *action = Some(InspectorAction::Connect(meta.id.clone()));
+                }
+                ui.column().w_fill().children(|_| {});
+                let delete = ui.with_theme(danger_theme(&ui.theme(), theme), |ui| {
+                    ui.button(tr!(ng::stage2::INSPECTOR_DELETE_NODE)).small().outline().disabled(!unlocked).response()
+                });
+                if delete.clicked() && unlocked {
+                    *action = Some(InspectorAction::DeleteNode(meta.id.clone()));
+                }
+            }
+        </row>
     });
 }
 

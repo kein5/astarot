@@ -1,5 +1,5 @@
 //! Language assignments share the model profiles of the speech server.
-use super::{Config, CoreLink, InspectorRowLayout, ReadoutTone, SegalTheme, Ui, Value, status_readout, tts_page, tts_text, voice_text as text};
+use super::{Config, CoreLink, InspectorRowLayout, ReadoutTone, SegalTheme, Ui, Value, tts_page, tts_text, voice_text as text};
 use crate::core_link::voice_settings::TtsPatch;
 use crate::setting_rows::Writes;
 use astarot_core::voice_settings::SPEECH_LANGUAGES;
@@ -90,7 +90,9 @@ impl Editor {
             let engine = self.model == "japanese" && super::voices_of(kind).is_some();
             let label = text::ROUTING_VOICE.to_string();
             if engine {
-                status_readout(ui, theme, ReadoutTone::Warning, &text::ROUTING_ENGINE.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&text::ROUTING_ENGINE.to_string()} />
+                });
             } else if !self.model.is_empty() {
                 layout.stacked_row(ui, &label, None, |ui| {
                     typing = ui.text_input(&mut self.voice).small().w_fill().disabled(off).aria_label(&label).response().focused();
@@ -98,7 +100,9 @@ impl Editor {
             }
             let invalid = !self.model.is_empty() && tts_page::voice_to_save(&self.voice).is_none();
             if invalid {
-                status_readout(ui, theme, ReadoutTone::Warning, &tts_text::VOICE_INVALID.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&tts_text::VOICE_INVALID.to_string()} />
+                });
             }
             if ui.button(text::ROUTING_SAVE.to_string()).small().outline().disabled(off || invalid).clicked() {
                 if engine {
@@ -107,7 +111,9 @@ impl Editor {
                 self.pending = self.patch(&saved);
             }
             if let Some(message) = self.writes.refusal("tts.voice") {
-                status_readout(ui, theme, ReadoutTone::Warning, message);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={message} />
+                });
             }
             if self.pending.is_some() || self.writes.has_pending() {
                 ui.request_repaint_after(std::time::Duration::from_millis(50));

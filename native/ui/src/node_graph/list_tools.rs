@@ -77,67 +77,71 @@ impl ListTools {
         let lit = ui.animate("find-workflows-focus", f32::from(self.typing));
         let mut close = false;
         let mut keys = false;
-        ui.row().w_fill().justify_end().children(|ui| {
-            let width = side + (ui.available_width() - side).max(0.) * grown;
-            let base = ui.theme();
-            let (ground, edge) = (theme.palette.surface, theme.palette.field_border.mix(base.accent, lit));
-            let shell = ui.row().w(width).h(side).items_center().justify_end().rounded(base.radius).when(grown > 0., |shell| {
-                // The ground comes in while it still has the shape of the button.
-                let shown = (4. * grown).min(1.);
-                let shell = shell.bg(ground.alpha(shown)).border(1., edge.alpha(shown));
-                if lit > 0. { shell.ring(3., base.ring.alpha(base.ring.a * lit)) } else { shell }
-            });
-            let ((field, button), shell) = shell.children_with_response(|ui| {
-                let field = self.query.as_mut().map(|query| {
-                    // It is cut at the box's edge while the box is narrower than what it holds.
-                    ui.column().w_fill().h(side).justify_center().overflow_hidden().pl(FIELD_INSET).children(|ui| {
-                        ui.text_input(query)
-                            .small()
-                            .unframed()
-                            .clearable()
-                            .w_fill()
-                            .disabled(blocked)
-                            .placeholder(&name)
-                            .aria_label(&name)
-                            .response()
-                    })
-                });
-                let mut open = field.is_some();
-                let mut colors = tool_buttons(ui, theme, column);
-                // The field is the ground of the button while it is open.
-                colors.secondary = colors.secondary.alpha(0.);
-                let button = ui.with_theme(colors, |ui| {
-                    ui.toggle(&mut open, "").icon(IconName::Search).icon_only().disabled(blocked).aria_label(&name).tooltip(&name).response()
-                });
-                (field, button)
-            });
-            if let Some(field) = field {
-                // The field has no room of its own around its text: a press there is one in it.
-                if focus == Some(Focus::Field) || (shell.clicked() && !blocked) {
-                    ui.focus(&field);
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full justify-end">
+                {
+                    let width = side + (ui.available_width() - side).max(0.) * grown;
+                    let base = ui.theme();
+                    let (ground, edge) = (theme.palette.surface, theme.palette.field_border.mix(base.accent, lit));
+                    let shell = ui.row().w(width).h(side).items_center().justify_end().rounded(base.radius).when(grown > 0., |shell| {
+                        // The ground comes in while it still has the shape of the button.
+                        let shown = (4. * grown).min(1.);
+                        let shell = shell.bg(ground.alpha(shown)).border(1., edge.alpha(shown));
+                        if lit > 0. { shell.ring(3., base.ring.alpha(base.ring.a * lit)) } else { shell }
+                    });
+                    let ((field, button), shell) = shell.children_with_response(|ui| {
+                        let field = self.query.as_mut().map(|query| {
+                            // It is cut at the box's edge while the box is narrower than what it holds.
+                            ui.column().w_fill().h(side).justify_center().overflow_hidden().pl(FIELD_INSET).children(|ui| {
+                                ui.text_input(query)
+                                    .small()
+                                    .unframed()
+                                    .clearable()
+                                    .w_fill()
+                                    .disabled(blocked)
+                                    .placeholder(&name)
+                                    .aria_label(&name)
+                                    .response()
+                            })
+                        });
+                        let mut open = field.is_some();
+                        let mut colors = tool_buttons(ui, theme, column);
+                        // The field is the ground of the button while it is open.
+                        colors.secondary = colors.secondary.alpha(0.);
+                        let button = ui.with_theme(colors, |ui| {
+                            ui.toggle(&mut open, "").icon(IconName::Search).icon_only().disabled(blocked).aria_label(&name).tooltip(&name).response()
+                        });
+                        (field, button)
+                    });
+                    if let Some(field) = field {
+                        // The field has no room of its own around its text: a press there is one in it.
+                        if focus == Some(Focus::Field) || (shell.clicked() && !blocked) {
+                            ui.focus(&field);
+                        }
+                        // CPUI takes the keyboard out of the field on Escape.
+                        close = !blocked && field.lost_focus() && ui.input().preedit.is_empty() && ui.input().keys.contains(&Key::Escape);
+                        if field.changed() || field.focused() != self.typing {
+                            self.typing = field.focused();
+                            ui.request_repaint();
+                        }
+                    } else {
+                        self.typing = false;
+                    }
+                    if focus == Some(Focus::Button) {
+                        ui.focus(&button);
+                    }
+                    keys = self.typing || button.focused();
+                    if button.changed() && !blocked {
+                        if self.query.is_some() {
+                            close = true;
+                        } else {
+                            // What it finds is seen at once, also in a list that was folded.
+                            *self = Self { query: Some(String::new()), focus: Some(Focus::Field), ..Self::default() };
+                            ui.request_repaint();
+                        }
+                    }
                 }
-                // CPUI takes the keyboard out of the field on Escape.
-                close = !blocked && field.lost_focus() && ui.input().preedit.is_empty() && ui.input().keys.contains(&Key::Escape);
-                if field.changed() || field.focused() != self.typing {
-                    self.typing = field.focused();
-                    ui.request_repaint();
-                }
-            } else {
-                self.typing = false;
-            }
-            if focus == Some(Focus::Button) {
-                ui.focus(&button);
-            }
-            keys = self.typing || button.focused();
-            if button.changed() && !blocked {
-                if self.query.is_some() {
-                    close = true;
-                } else {
-                    // What it finds is seen at once, also in a list that was folded.
-                    *self = Self { query: Some(String::new()), focus: Some(Focus::Field), ..Self::default() };
-                    ui.request_repaint();
-                }
-            }
+            </row>
         });
         if close {
             (self.query, self.focus) = (None, Some(Focus::Button));

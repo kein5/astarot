@@ -538,13 +538,17 @@ fn age_of(at: Instant) -> String {
 /// One entry under the bell: its icon, its words, and how long ago it was.
 fn entry(ui: &mut Ui<'_>, theme: &SegalTheme, tone: NoticeTone, at: Option<Instant>, body: impl FnOnce(&mut Ui<'_>)) {
     let (icon, color) = tone_mark(theme, tone);
-    ui.row().w_fill().px(8.).py(8.).gap(10.).items_start().children(|ui| {
-        ui.icon(icon).size(16).text_color(color).mt(1);
-        ui.column().w_fill().gap(3.).children(body);
-        if let Some(at) = at {
-            ui.text(age_of(at)).truncate().layout_priority(2.0)
-                .text_size(theme.typography.description).text_color(theme.palette.description_text);
-        }
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full px-[8] py-[8] gap-[10] items-start">
+            {
+                ui.icon(icon).size(16).text_color(color).mt(1);
+                ui.column().w_fill().gap(3.).children(body);
+                if let Some(at) = at {
+                    ui.text(age_of(at)).truncate().layout_priority(2.0)
+                        .text_size(theme.typography.description).text_color(theme.palette.description_text);
+                }
+            }
+        </row>
     });
 }
 

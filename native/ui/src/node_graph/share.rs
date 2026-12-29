@@ -151,14 +151,22 @@ fn languages<'a>(list: impl Iterator<Item = &'a LanguageChoice>) -> String {
 
 /// A name with what stands beside it and under it.
 fn fact(ui: &mut Ui<'_>, theme: &SegalTheme, name: &str, beside: &str, lines: &[String]) {
-    ui.column().w_fill().children(|ui| {
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            ui.text(name).font_weight(FontWeight::SEMIBOLD);
-            ui.text(beside).text_color(theme.palette.secondary_text);
-        });
-        for line in lines {
-            ui.text(line).w_fill().text_color(theme.palette.secondary_text);
-        }
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full">
+            {
+                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                    segal_cpui::view!(ui, theme, {
+                        <text class="font-semibold">{name}</text>
+                        <text class="text-secondary">{beside}</text>
+                    });
+                });
+                for line in lines {
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-secondary">{line}</text>
+                    });
+                }
+            }
+        </col>
     });
 }
 
