@@ -73,8 +73,7 @@ impl ListTools {
         let name = words::FIND.to_string();
         let focus = if blocked { None } else { self.focus.take() };
         let side = column.tool_side(ui);
-        let motion = cpui::Motion::new(if theme.motion.reduced { 0. } else { theme.motion.normal });
-        let grown = ui.animate_with("find-workflows", f32::from(self.query.is_some()), motion);
+        let grown = ui.animate_with("find-workflows", f32::from(self.query.is_some()), theme.motion.normal_motion());
         let lit = ui.animate("find-workflows-focus", f32::from(self.typing));
         let mut close = false;
         let mut keys = false;

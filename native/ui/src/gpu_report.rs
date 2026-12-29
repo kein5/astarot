@@ -347,11 +347,9 @@ impl GpuReport {
         let running = view.phase != Phase::Idle;
         let (mut start, mut stop, mut copy, mut report_issue) = (false, false, false, false);
         ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            // What the check is for, how it measures, what its result holds, and what to know
-            // before the press.
-            for words in [text::DESC, text::WHAT, text::PRIVACY, text::BEFORE] {
-                ui.text(words.to_string()).text_size(small).text_color(quiet);
-            }
+            // Concise summary line; detailed measurement, privacy and precondition notes live on
+            // the section's info hint.
+            ui.text(text::DESC.to_string()).text_size(small).text_color(quiet);
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                 // Not while a stop waits for its answer either: the core's stop names no check,
                 // and one of the check before could stop the next.

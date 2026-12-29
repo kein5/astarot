@@ -1,0 +1,955 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "program": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "os": {
+      "type": "string"
+    },
+    "arch": {
+      "type": "string"
+    },
+    "protocol": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "kind": {
+      "type": "string"
+    },
+    "program_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeclaredNode"
+      },
+      "maxItems": 32
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeclaredFile"
+      },
+      "maxItems": 64
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PluginCapability"
+      },
+      "uniqueItems": true
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeclaredAction"
+      },
+      "maxItems": 16
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "program",
+    "license",
+    "os",
+    "arch",
+    "protocol",
+    "kind"
+  ],
+  "$defs": {
+    "DeclaredNode": {
+      "description": "One node declared by a `protocol: 2` or `protocol: 3` plugin manifest.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string",
+          "default": ""
+        },
+        "category": {
+          "$ref": "#/$defs/NodeCategoryTag",
+          "default": "extension"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ParamSpecWire"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "NodeCategoryTag": {
+      "description": "Where a declared plugin node appears in the \"Add a node\" catalog.",
+      "type": "string",
+      "enum": [
+        "input",
+        "transform",
+        "sink",
+        "extension"
+      ]
+    },
+    "ParamSpecWire": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "default": {
+              "type": "string",
+              "default": ""
+            },
+            "max_length": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "placeholder": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "key",
+            "label"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "int"
+            },
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "default": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "min": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "max": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "step": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "key",
+            "label",
+            "default"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "float"
+            },
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "default": {
+              "$ref": "#/$defs/FiniteF64"
+            },
+            "min": {
+              "$ref": "#/$defs/FiniteF64"
+            },
+            "max": {
+              "$ref": "#/$defs/FiniteF64"
+            },
+            "step": {
+              "$ref": "#/$defs/FiniteF64"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "key",
+            "label",
+            "default"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bool"
+            },
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "default": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "key",
+            "label",
+            "default"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "select"
+            },
+            "key": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "default": {
+              "type": "string"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ParamOption"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "key",
+            "label",
+            "default",
+            "options"
+          ]
+        }
+      ]
+    },
+    "FiniteF64": {
+      "description": "A finite IEEE-754 `f64` with `-0.0` normalized to `0.0`, providing sound `Eq`.",
+      "type": "number",
+      "format": "double"
+    },
+    "ParamOption": {
+      "description": "One selectable choice for a `select` parameter.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "label"
+      ]
+    },
+    "DeclaredFile": {
+      "description": "One bundled data file declared by a `protocol: 2` plugin manifest.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ]
+    },
+    "PluginCapability": {
+      "description": "Explicit capability declared by a `protocol: 3` plugin manifest (ADR-034).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "audio_ai",
+            "window_region",
+            "live_voice",
+            "post_speech",
+            "synthesis",
+            "gpu"
+          ]
+        },
+        {
+          "description": "Long-lived stdio NDJSON process kept running while the workflow is applied.",
+          "type": "string",
+          "const": "resident"
+        },
+        {
+          "description": "Actively generates receiver-side text entering the workflow graph (`text.input`).",
+          "type": "string",
+          "const": "input"
+        },
+        {
+          "description": "Emits or subscribes to workflow and lifecycle events (`event.source` / `event.sink`).",
+          "type": "string",
+          "const": "event"
+        },
+        {
+          "description": "Declares bounded, parameterless safe actions callable from desktop and VR UI.",
+          "type": "string",
+          "const": "actions"
+        },
+        {
+          "description": "Declares outbound or local network communication beyond local file processing.",
+          "type": "string",
+          "const": "network"
+        }
+      ]
+    },
+    "DeclaredAction": {
+      "description": "One bounded, parameterless safe action declared by a `protocol: 3` resident plugin (ADR-034, Issue #2793).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string",
+          "default": ""
+        },
+        "vr_menu": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "text.final"
+          ]
+        },
+        "nodes": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        },
+        "program_sha256": {
+          "type": "null"
+        },
+        "capabilities": {
+          "maxItems": 0
+        },
+        "actions": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 2
+        },
+        "kind": {
+          "enum": [
+            "text.final",
+            "text.sink"
+          ]
+        },
+        "nodes": {
+          "minItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "text.final",
+                  "text.sink"
+                ]
+              },
+              "category": {
+                "not": {
+                  "const": "input"
+                }
+              }
+            }
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "capabilities": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes",
+        "capabilities"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "const": "media"
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "const": "audio.tts"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "contains": {
+            "const": "synthesis"
+          },
+          "items": {
+            "enum": [
+              "synthesis",
+              "gpu",
+              "network"
+            ]
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes",
+        "capabilities"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "const": "media"
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "const": "audio.post"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "contains": {
+            "const": "post_speech"
+          },
+          "items": {
+            "enum": [
+              "post_speech",
+              "gpu",
+              "network"
+            ]
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes",
+        "capabilities"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "const": "media"
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "const": "audio.mic"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "contains": {
+            "const": "live_voice"
+          },
+          "items": {
+            "enum": [
+              "live_voice",
+              "gpu",
+              "network"
+            ]
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes",
+        "capabilities"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "const": "media"
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "const": "screen.region"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "contains": {
+            "const": "window_region"
+          },
+          "items": {
+            "enum": [
+              "window_region",
+              "gpu",
+              "network"
+            ]
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes",
+        "capabilities"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "const": "media"
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "const": "audio.recognize"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "contains": {
+            "const": "audio_ai"
+          },
+          "items": {
+            "enum": [
+              "audio_ai",
+              "gpu",
+              "network"
+            ]
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes",
+        "capabilities"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "const": "media"
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "const": "audio.convert"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "contains": {
+            "const": "audio_ai"
+          },
+          "items": {
+            "enum": [
+              "audio_ai",
+              "gpu",
+              "network"
+            ]
+          }
+        },
+        "actions": {
+          "maxItems": 0
+        },
+        "files": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "required": [
+        "nodes"
+      ],
+      "properties": {
+        "protocol": {
+          "const": 3
+        },
+        "kind": {
+          "enum": [
+            "text.final",
+            "text.sink",
+            "text.input",
+            "event.source",
+            "event.sink",
+            "resident"
+          ]
+        },
+        "nodes": {
+          "minItems": 1,
+          "items": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "text.final",
+                  "text.sink",
+                  "text.input",
+                  "event.source",
+                  "event.sink"
+                ]
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "items": {
+            "enum": [
+              "network",
+              "resident",
+              "input",
+              "event",
+              "actions"
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "nodes": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "text.input"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capabilities"
+            ],
+            "properties": {
+              "capabilities": {
+                "allOf": [
+                  {
+                    "contains": {
+                      "const": "resident"
+                    }
+                  },
+                  {
+                    "contains": {
+                      "const": "input"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "nodes": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "event.source"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capabilities"
+            ],
+            "properties": {
+              "capabilities": {
+                "allOf": [
+                  {
+                    "contains": {
+                      "const": "resident"
+                    }
+                  },
+                  {
+                    "contains": {
+                      "const": "event"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "nodes": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "event.sink"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capabilities"
+            ],
+            "properties": {
+              "capabilities": {
+                "allOf": [
+                  {
+                    "contains": {
+                      "const": "resident"
+                    }
+                  },
+                  {
+                    "contains": {
+                      "const": "event"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "resident"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capabilities"
+            ],
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "resident"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "actions"
+            ],
+            "properties": {
+              "actions": {
+                "minItems": 1
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capabilities"
+            ],
+            "properties": {
+              "capabilities": {
+                "allOf": [
+                  {
+                    "contains": {
+                      "const": "resident"
+                    }
+                  },
+                  {
+                    "contains": {
+                      "const": "actions"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,7 @@ pub const MAX_PARAM_OPTION_VALUE_CHARS: usize = 64;
 pub const MAX_PARAM_OPTIONS: usize = 64;
 
 /// A finite IEEE-754 `f64` with `-0.0` normalized to `0.0`, providing sound `Eq`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy)]
 pub struct FiniteF64(f64);
 
@@ -58,6 +59,7 @@ impl<'de> Deserialize<'de> for FiniteF64 {
 }
 
 /// One selectable choice for a `select` parameter.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ParamOption {
@@ -103,49 +105,64 @@ pub struct ParamSpec {
     pub kind: ParamKind,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum ParamSpecWire {
+#[cfg_attr(test, schemars(deny_unknown_fields))]
+pub(super) enum ParamSpecWire {
     String {
         key: String,
         label: String,
+        #[cfg_attr(test, schemars(default))]
         #[serde(skip_serializing_if = "String::is_empty")]
         description: String,
+        #[cfg_attr(test, schemars(default))]
         default: String,
+        #[cfg_attr(test, schemars(default, with = "usize"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         max_length: Option<usize>,
+        #[cfg_attr(test, schemars(default))]
         #[serde(skip_serializing_if = "String::is_empty")]
         placeholder: String,
     },
     Int {
         key: String,
         label: String,
+        #[cfg_attr(test, schemars(default))]
         #[serde(skip_serializing_if = "String::is_empty")]
         description: String,
         default: i64,
+        #[cfg_attr(test, schemars(default, with = "i64"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         min: Option<i64>,
+        #[cfg_attr(test, schemars(default, with = "i64"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         max: Option<i64>,
+        #[cfg_attr(test, schemars(default, with = "i64"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         step: Option<i64>,
     },
     Float {
         key: String,
         label: String,
+        #[cfg_attr(test, schemars(default))]
         #[serde(skip_serializing_if = "String::is_empty")]
         description: String,
         default: FiniteF64,
+        #[cfg_attr(test, schemars(default, with = "FiniteF64"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         min: Option<FiniteF64>,
+        #[cfg_attr(test, schemars(default, with = "FiniteF64"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         max: Option<FiniteF64>,
+        #[cfg_attr(test, schemars(default, with = "FiniteF64"))]
         #[serde(skip_serializing_if = "Option::is_none")]
         step: Option<FiniteF64>,
     },
     Bool {
         key: String,
         label: String,
+        #[cfg_attr(test, schemars(default))]
         #[serde(skip_serializing_if = "String::is_empty")]
         description: String,
         default: bool,
@@ -153,6 +170,7 @@ enum ParamSpecWire {
     Select {
         key: String,
         label: String,
+        #[cfg_attr(test, schemars(default))]
         #[serde(skip_serializing_if = "String::is_empty")]
         description: String,
         default: String,

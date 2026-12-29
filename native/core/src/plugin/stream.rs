@@ -11,16 +11,17 @@ use std::{
     time::Duration,
 };
 
+pub(super) const MEDIA_KINDS: &[(&str, Capability)] = &[
+    ("audio.tts", Capability::Synthesis),
+    ("audio.post", Capability::PostSpeech),
+    ("audio.mic", Capability::LiveVoice),
+    ("screen.region", Capability::WindowRegion),
+    ("audio.recognize", Capability::AudioAi),
+    ("audio.convert", Capability::AudioAi),
+];
+
 pub(crate) fn capability(kind: &str) -> Option<Capability> {
-    Some(match kind {
-        "audio.tts" => Capability::Synthesis,
-        "audio.post" => Capability::PostSpeech,
-        "audio.mic" => Capability::LiveVoice,
-        "screen.region" => Capability::WindowRegion,
-        "audio.recognize" => Capability::AudioAi,
-        "audio.convert" => Capability::AudioAi,
-        _ => return None,
-    })
+    MEDIA_KINDS.iter().find(|(name, _)| *name == kind).map(|(_, cap)| *cap)
 }
 
 mod effect;

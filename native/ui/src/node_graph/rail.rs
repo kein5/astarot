@@ -593,6 +593,7 @@ pub(super) mod tests {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut shown = Shown::new((1280., 720.), 100);
         shown.0.theme = SegalTheme::lilac();
+        shown.1.set_theme(shown.0.theme.to_cpui_theme());
         // The sample keeps the chatbox off until its sending is allowed.
         let graph = &mut shown.0.projects.saved[0].graph;
         graph.nodes.iter_mut().find(|node| node.kind == "core.chatbox").unwrap().confirm_consent();
@@ -619,7 +620,7 @@ pub(super) mod tests {
         let flows = |shown: &mut Shown| {
             shown.3 += Duration::from_millis(400);
             shown.1.input.time = Some(shown.3);
-            shown.1.frame(&mut shown.2, &mut shown.0).wake.is_some()
+            shown.1.frame(&mut shown.2, &mut shown.0).repaint
         };
         shown.frames(3);
         let (count, told) = says(&shown);

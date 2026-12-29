@@ -943,6 +943,46 @@ impl DevicePage {
                 auto_pressed = response.changed() && !disabled;
                 focused |= response.focused();
 
+                if auto {
+                    let current = devices.iter().find(|(id, name)| {
+                        *id == selected_key && id != NO_DEVICE && name != &none_found && self.devices[source.at()].iter().any(|(key, _)| !key.is_empty() && astarot_core::controller::audio_devices::same_device_id(source.in_core(), key, id))
+                    });
+                    let missing = list_ready && current.is_none();
+                    let mut line = |ui: &mut Ui<'_>| {
+                        ui.row().w_fill().items_center().gap(theme.spacing.xsmall).flex_wrap().children(|ui| {
+                            if missing {
+                                let key = if source == Source::Mic { feedback::AUTO_NO_MIC } else { feedback::AUTO_NO_SPEAKER };
+                                status_readout(ui, theme, ReadoutTone::Warning, &key.to_string());
+                                let enabled = ready && !auto_pending;
+                                let manual = segal_cpui::text_link_if(ui, theme, &feedback::CHOOSE_MANUAL.to_string(), description.as_deref(), enabled);
+                                if enabled {
+                                    page.tab_stop(&manual);
+                                    auto_pressed |= manual.clicked();
+                                }
+                                focused |= manual.focused();
+                            } else if let Some((_, name)) = current.filter(|_| list_ready) {
+                                ui.text(name).truncate().tooltip(name);
+                            } else {
+                                ui.text(&none_found);
+                            }
+                            let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
+                            let again = Again { words: feedback::REFRESH_DEVICES, disabled: reading || !ready };
+                            let refresh = again_button(ui, page, &label, description.as_deref(), again);
+                            if refresh.clicked() && !again.disabled {
+                                self.asked = false;
+                                ui.request_repaint();
+                            }
+                            focused |= refresh.focused();
+                        });
+                    };
+                    if missing || failed {
+                        segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, line);
+                    } else {
+                        line(ui);
+                    }
+                    said_under(ui, theme, None, self.writes.refusal(source.auto_id()).or(self.writes.refusal(source.device_id())));
+                    return;
+                }
                 if source == Source::Mic {
                     let disabled = !ready || chosen_by_core || self.writes.is_pending("device.mic_host") || self.mic_hosts.is_empty();
                     let mut chosen = host.clone();

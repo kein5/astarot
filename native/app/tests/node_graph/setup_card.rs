@@ -163,21 +163,25 @@ fn two_presses_at_one_place_never_put_the_card_away() {
 #[test]
 fn whole_rows_stay_above_the_card_at_double_scale() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    let run = TestRealtime::isolated(false, |_| {});
-    let (mut app, mut ctx, mut target) = stage(&run, 6, 200, 720.);
-    for (open, expected) in [(false, 4), (true, 3)] {
-        if open {
-            unfold(&mut ctx, &mut target, &mut app);
+    // At 200% the Hotkeys button and gap take 44 px. With that much extra
+    // height the original four and three complete rows must still fit.
+    for (height, folded, expanded) in [(720., 3, 2), (764., 4, 3)] {
+        let run = TestRealtime::isolated(false, |_| {});
+        let (mut app, mut ctx, mut target) = stage(&run, 6, 200, height);
+        for (open, expected) in [(false, folded), (true, expanded)] {
+            if open {
+                unfold(&mut ctx, &mut target, &mut app);
+            }
+            save_offscreen_png(&target, &format!("setup-rows-at-double-scale-{height}-{open}.png"));
+            let (head, _) = arrow(&ctx).unwrap();
+            let rows: Vec<_> = ctx.accessibility().nodes.iter().filter_map(|(_, n)|
+                (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
+            ).collect();
+            let whole = rows.iter().filter(|row| row.y0 >= 0. && row.y1 <= head.y0).count();
+            assert_eq!(whole, expected, "height {height}, open {open}: {rows:?} {head:?}");
         }
-        save_offscreen_png(&target, &format!("setup-rows-at-double-scale-{open}.png"));
-        let (head, _) = arrow(&ctx).unwrap();
-        let rows: Vec<_> = ctx.accessibility().nodes.iter().filter_map(|(_, n)|
-            (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
-        ).collect();
-        let whole = rows.iter().filter(|row| row.y0 >= 0. && row.y1 <= head.y0).count();
-        assert_eq!(whole, expected, "open {open}: {rows:?} {head:?}");
+        run.shutdown();
     }
-    run.shutdown();
 }
 
 /// Downloads of a recognition model and a VAD model. Each waits before its first byte, and before

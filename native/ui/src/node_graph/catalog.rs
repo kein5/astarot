@@ -1939,12 +1939,15 @@ pub fn show_consent_dialog(
         (ng::stage2::CONSENT_TITLE, ng::stage2::CONSENT_CANCEL, ng::stage2::CONSENT_CONFIRM)
     };
 
-    ui.scroll()
+    ui.column()
         .fill()
         .bg(super::graph_ground(theme).alpha(0.68))
-        .items_center()
-        .p(theme.spacing.large)
         .children(|ui| {
+            ui.scroll()
+                .fill()
+                .items_center()
+                .p(theme.spacing.large)
+                .children(|ui| {
             ui.column()
                 .w_fill()
                 .max_w(480.0)
@@ -1958,10 +1961,14 @@ pub fn show_consent_dialog(
                         .text_size(theme.typography.subheading)
                         .font_weight(FontWeight::SEMIBOLD);
                     if !is_plugin {
-                        let target = tr!(ng::stage2::CONSENT_TARGET_META, node = pending.node_name.as_str(), plan = pending.plan_name.as_str());
-                        ui.text(&target.to_string()).w_fill()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text);
+                        ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                            ui.row().rounded(theme.radii.group).bg(theme.palette.selected).px(theme.spacing.small).items_center().gap(4.).children(|ui| {
+                                ui.icon(cpui::IconName::Code).size(theme.typography.body);
+                                ui.text(&pending.node_name);
+                            });
+                            ui.text(tr!(ng::stage2::CONSENT_WORKFLOW, name = pending.plan_name.as_str()))
+                                .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        });
                     }
 
                     if let Some(plugin) = pending.plugin.as_ref().filter(|_| is_plugin) {
@@ -2039,6 +2046,12 @@ pub fn show_consent_dialog(
                             .p(theme.spacing.small)
                             .gap(theme.spacing.small)
                             .children(|ui| {
+                                ui.row().w_fill().items_center().children(|ui| {
+                                    ui.text(ng::stage2::REVIEW_ALL.to_string()).w_fill();
+                                    let checked = pending.checks.iter().filter(|c| **c).count();
+                                    let count = tr!(ng::stage2::CHECKS_DONE, checked = checked, total = items.len()).to_string();
+                                    segal_cpui::components::state_chip(ui, theme, &count, ReadoutTone::Info);
+                                });
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
                                         stops.add(&crate::first_run::wrapped_checkbox(ui, theme, &mut pending.checks[i], label, false));
@@ -2049,8 +2062,7 @@ pub fn show_consent_dialog(
                         status_readout(ui, theme, ReadoutTone::Info, &note);
 
                         let all_checked = pending.checks.iter().all(|c| *c);
-                        let buttons = if ui.window_size().0 < 360.0 { ui.column() } else { ui.row() };
-                        buttons.w_fill().gap(theme.spacing.small).children(|ui| {
+                        crate::confirm::answers(ui, theme, |ui| {
                             let cancel = ui
                                 .button(cancel.to_string())
                                 .small()
@@ -2060,13 +2072,8 @@ pub fn show_consent_dialog(
                             if cancel.clicked() {
                                 action = Some(ConsentAction::Cancelled);
                             }
-                            let confirm = ui
-                                .button(confirm.to_string())
-                                .small()
-                                .when(all_checked, |b| b.primary())
-                                .when(!all_checked, |b| b.outline())
-                                .disabled(!all_checked)
-                                .response();
+                            let label = confirm.to_string();
+                            let confirm = segal_cpui::widgets::named_primary(ui, &label, &label, !all_checked, true);
                             if all_checked {
                                 stops.add(&confirm);
                             }
@@ -2076,8 +2083,14 @@ pub fn show_consent_dialog(
                                 });
                             }
                         });
+                        if !all_checked {
+                            ui.row().w_fill().justify_end().children(|ui| {
+                                ui.text(tr!(ng::stage2::CHECK_TO_ENABLE, total = items.len())).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            });
+                        }
                     }
                 });
+            });
         });
 
     action

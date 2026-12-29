@@ -1,0 +1,310 @@
+{
+  "nodes": [
+    {
+      "kind": "text.final",
+      "protocols": [
+        1,
+        2,
+        3
+      ],
+      "minimumCapabilities": [],
+      "inputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "text.sink",
+      "protocols": [
+        2,
+        3
+      ],
+      "minimumCapabilities": [],
+      "inputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "kind": "text.input",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "resident",
+        "input"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "event.source",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "resident",
+        "event"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "event",
+          "kind": "Event",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "event.sink",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "resident",
+        "event"
+      ],
+      "inputs": [
+        {
+          "id": "event",
+          "kind": "Event",
+          "cardinality": "Multi"
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "kind": "audio.tts",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "synthesis"
+      ],
+      "inputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "audio.post",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "post_speech"
+      ],
+      "inputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "audio.mic",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "live_voice"
+      ],
+      "inputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "screen.region",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "window_region"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "audio.recognize",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "audio_ai"
+      ],
+      "inputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "text",
+          "kind": "Text",
+          "cardinality": "Multi"
+        }
+      ]
+    },
+    {
+      "kind": "audio.convert",
+      "protocols": [
+        3
+      ],
+      "minimumCapabilities": [
+        "audio_ai"
+      ],
+      "inputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Single"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "audio",
+          "kind": "Audio",
+          "cardinality": "Multi"
+        }
+      ]
+    }
+  ],
+  "rejected": [
+    {
+      "manifest": {
+        "id": "org.example.demo",
+        "version": "1",
+        "program": "demo.exe",
+        "license": "MIT",
+        "os": "linux",
+        "arch": "x86_64",
+        "protocol": 1,
+        "kind": "text.sink"
+      },
+      "reason": "invalid plugin.json: base fields (id, version, program, license, os, arch, protocol, kind) are invalid or do not match this platform"
+    },
+    {
+      "manifest": {
+        "id": "org.example.demo",
+        "version": "1",
+        "program": "demo.exe",
+        "license": "MIT",
+        "os": "linux",
+        "arch": "x86_64",
+        "protocol": 2,
+        "kind": "text.final",
+        "nodes": [
+          {
+            "id": "demo",
+            "name": "Demo",
+            "description": "",
+            "category": "input",
+            "kind": "text.final"
+          }
+        ]
+      },
+      "reason": "invalid plugin.json: protocol 2 node 'demo' cannot use input category"
+    },
+    {
+      "manifest": {
+        "id": "org.example.demo",
+        "version": "1",
+        "program": "demo.exe",
+        "license": "MIT",
+        "os": "linux",
+        "arch": "x86_64",
+        "protocol": 3,
+        "kind": "resident",
+        "nodes": [
+          {
+            "id": "demo",
+            "name": "Demo",
+            "description": "",
+            "category": "extension",
+            "kind": "text.final"
+          }
+        ]
+      },
+      "reason": "invalid plugin.json: manifest kind 'resident' requires the 'resident' capability"
+    },
+    {
+      "manifest": {
+        "id": "org.example.demo",
+        "version": "1",
+        "program": "demo.exe",
+        "license": "MIT",
+        "os": "linux",
+        "arch": "x86_64",
+        "protocol": 3,
+        "kind": "media",
+        "nodes": [
+          {
+            "id": "demo",
+            "name": "Demo",
+            "description": "",
+            "category": "extension",
+            "kind": "audio.tts"
+          }
+        ]
+      },
+      "reason": "invalid plugin.json: invalid media grants"
+    }
+  ]
+}

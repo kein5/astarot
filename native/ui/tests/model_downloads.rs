@@ -301,7 +301,7 @@ fn a_running_download_shows_its_progress_and_offers_no_other_review() {
         "downloaded": { "nc": { "model": "somewhere" } },
     });
     let stage = Stage::new(state);
-    assert!(stage.says("Downloading model… · 15.0 MiB / 30.0 MiB"), "{:?}", stage.names());
+    assert!(stage.says("Downloading model… · 50% · 15.0 / 30.0 MiB"), "{:?}", stage.names());
     assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ProgressIndicator));
     assert_eq!(stage.named(Role::Button, &tr!(text::CANCEL_NAMED, name = "Free Voice").to_string()).len(), 1);
     // The downloaded model says so and has no review; the remaining one waits for the download.

@@ -3465,6 +3465,16 @@ fn stop_all_hotkey_offers_recovery_without_automatically_restarting_translation(
     run.shutdown();
 }
 
+fn asks_to_switch(ctx: &Context, before: &str, after: &str) -> bool {
+    let tree = ctx.accessibility();
+    let title = flow_text::SWITCH_TITLE.to_string();
+    let labels: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Label)
+        .filter_map(|(_, n)| n.label().or(n.value())).collect();
+    let pair = |key: astarot_i18n::Key, name: &str| labels.windows(2).any(|w| w == [key.to_string().as_str(), name]);
+    tree.nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&title))
+        && pair(flow_text::SWITCH_STOP, before) && pair(flow_text::SWITCH_START, after)
+}
+
 #[test]
 fn workflow_keyboard_order_collapse_and_cancel_start() {
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -3556,7 +3566,7 @@ fn workflow_keyboard_order_collapse_and_cancel_start() {
     assert_eq!(focused_label(&ctx),"字幕B");
     press!(Space);
     save_offscreen_png(&target,"switch.png");
-    assert!(ctx.accessibility().nodes.iter().any(|(_,n)| n.label().is_some_and(|s|s.contains("字幕A") && s.contains("字幕B"))));
+    assert!(asks_to_switch(&ctx, &a.name, &b.name));
     press!(Escape);
     assert_eq!(core.running_workflow().unwrap().id,a.id);
     assert_eq!(focused_label(&ctx),"字幕B");
@@ -3634,7 +3644,7 @@ fn only_a_confirmed_workflow_switch_retires_the_stop_warning() {
         let bell = if has(ctx, ng::UNREAD_NOTIFICATIONS) { ng::UNREAD_NOTIFICATIONS } else { ng::NOTIFICATIONS };
         click_access_node(ctx, target, app, &bell.to_string());
         let tree = ctx.accessibility();
-        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
+        assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
         assert_eq!(tree.nodes.iter().filter(|(_, n)| {
             n.label().or(n.value()) == Some(&ng::sidebar::REPORT.to_string())
         }).count(), expected);
@@ -3876,14 +3886,8 @@ fn stop_report_lists_all_five_results() {
     for key in [ng::sidebar::ROUTES,ng::sidebar::DOWNLOADS,ng::sidebar::SERVERS,ng::sidebar::TRANSLATION,ng::sidebar::CONNECTIONS] {
         assert!(tree.nodes.iter().any(|(_,n)| n.label().or_else(||n.value()).is_some_and(|s|s.contains(&key.to_string()) && s.contains(&ng::sidebar::STOPPED.to_string()))),"{key}");
     }
-    ctx.input.text = "xyz-no-match".into();
-    step_frames(&mut ctx,&mut target,&mut app,1);
-    ctx.input.text.clear();
-    step_frames(&mut ctx,&mut target,&mut app,3);
-    assert_eq!(app.node_graph().canvas.camera.zoom, previous);
-    save_offscreen_png(&target, "history-filter.png");
-    let empty = ng::NO_NOTICE_MATCH.to_string();
-    assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(&empty)));
+    // Five rows make one notification. The filter appears at five notifications.
+    assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some(&ng::FILTER_NOTICES.to_string())));
     ctx.input.push_key(Key::Escape);
     step_frames(&mut ctx,&mut target,&mut app,3);
     click_access_node(&mut ctx,&mut target,&mut app,&ng::NOTIFICATIONS.to_string());
@@ -4343,7 +4347,7 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     let (x, y) = middle(switch);
     click_at(&mut ctx, &mut target, &mut app, x, y);
     let asks = |ctx: &Context| {
-        ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains("字幕A") && label.contains("字幕B")))
+        asks_to_switch(ctx, &other.name, &saved.name)
     };
     assert!(asks(&ctx), "the question names both workflows");
     ctx.input.push_key(cpui::Key::Escape);
@@ -5764,7 +5768,7 @@ fn bottom_bar_and_view_tools_are_disabled_under_a_dialog_while_stop_stays_enable
     click_graph_control(&mut ctx, &mut target, &mut host, bell_bounds);
     for _ in 0..4 { let _ = ctx.frame(&mut target, &mut host); }
     assert!(host.view.template_dialog.open);
-    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::FILTER_NOTICES.to_string())));
+    assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.label() != Some(&ng::CLOSE_NOTIFICATIONS.to_string())));
 
     // Close the dialog with Escape: everything returns to enabled.
     ctx.input.push_key(Key::Escape);
