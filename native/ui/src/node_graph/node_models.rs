@@ -324,16 +324,26 @@ impl NodeModels {
             } else {
                 (words::MIC_TITLE, words::COMMON_MIC)
             };
-            ui.row().w_fill().items_center().flex_wrap().children(|ui| {
-                ui.column().w_fill().children(|ui| {
-                    crate::resources_page::quiet_line_with_hint(ui, theme, &heading.to_string(), &hint.to_string());
-                });
-                if segal_cpui::text_link(ui, theme, &ng::sidebar::CATALOG.to_string(), None).clicked() {
-                    *action = Some(InspectorAction::Catalog);
-                }
-            });
-            ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.control).px(theme.spacing.xsmall).children(|ui| {
-                ui.key(list.of.target, |ui| self.list(ui, theme, stacked, list, false));
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full items-center flex-wrap">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full">
+                                {
+                                    crate::resources_page::quiet_line_with_hint(ui, theme, &heading.to_string(), &hint.to_string());
+                                }
+                            </col>
+                        });
+                        if segal_cpui::text_link(ui, theme, &ng::sidebar::CATALOG.to_string(), None).clicked() {
+                            *action = Some(InspectorAction::Catalog);
+                        }
+                    }
+                </row>
+                <col class="w-full bg-surface rounded-control px-xs">
+                    {
+                        ui.key(list.of.target, |ui| self.list(ui, theme, stacked, list, false));
+                    }
+                </col>
             });
             if segal_cpui::text_link(ui, theme, &words::RECOGNITION_SETTINGS.to_string(), None).clicked() {
                 *action = Some(settings);
@@ -359,9 +369,11 @@ impl NodeModels {
                     *action = Some(InspectorAction::Catalog);
                 }
             };
-            let around = if stacked { Style::column().items_end() } else { Style::row().items_center() };
+            let around = if stacked { segal_cpui::style!(theme, "items-end") } else { segal_cpui::style!(theme, "flex-row items-center") };
             ui.container(around.w_fill().py(theme.spacing.xsmall).gap(theme.spacing.small)).children(|ui| {
-                ui.text(whose.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full text-description text-secondary">{whose.to_string()}</text>
+                });
                 open(ui);
             });
         });
@@ -403,10 +415,14 @@ impl NodeModels {
         let mut marks: Vec<bool> = choices.models.iter().map(|model| model.state == ChoiceState::Selected).collect();
         let gpu_max = (target == "asr").then(|| choices.models.iter().take(shown).filter(|m| m.memory.on_gpu)
             .filter_map(|m| m.memory.bytes).max()).flatten().filter(|&n| n > 0);
-        ui.column().w_fill().gap(0.0).children(|ui| {
-            for (model, mark) in choices.models.iter().zip(&mut marks).take(shown) {
-                ui.key(("model-choice", &model.id), |ui| self.row(ui, theme, stacked, list, model, mark, gpu_max));
-            }
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-[0.0]">
+                {
+                    for (model, mark) in choices.models.iter().zip(&mut marks).take(shown) {
+                        ui.key(("model-choice", &model.id), |ui| self.row(ui, theme, stacked, list, model, mark, gpu_max));
+                    }
+                }
+            </col>
         });
         let more = choices.models.len() - choices.first;
         if more > 0 {
@@ -421,7 +437,9 @@ impl NodeModels {
                 }
                 if gpu_max.is_some() {
                     ui.column().w_fill().children(|_| {});
-                    ui.text(words::GPU_BAR.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="text-description text-secondary">{words::GPU_BAR.to_string()}</text>
+                    });
                 }
             });
         }
@@ -475,49 +493,53 @@ impl NodeModels {
             about.extend(model.warning.clone());
             let radio = ui.radio(mark, true, "").aria_label(&model.name).aria_description(about.join(&sep))
                 .disabled(!chosen && !usable).response();
-            ui.column().w_fill().gap(2.0).children(|ui| {
-                let asr = list.of.target == "asr";
-                let line = if asr { ui.row() } else { ui.flow() };
-                line.w_fill().gap(xsmall).items_center().children(|ui| {
-                    let name = ui.text(&model.name).text_size(theme.typography.body).font_weight(FontWeight::MEDIUM);
-                    if asr { name.w_fill().truncate().tooltip(&model.name); } else { name.response(); }
-                    if show_recommended {
-                        ui.text(recommended::BADGE.to_string()).text_size(theme.typography.description).text_color(p.state_active);
-                    }
-                });
-                if !model.facts.is_empty() {
-                    ui.flow().w_fill().gap(small).items_center().children(|ui| {
-                        for fact in &model.facts {
-                            ui.text(fact).text_size(theme.typography.description).text_color(p.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-[2.0]">
+                    {
+                        let asr = list.of.target == "asr";
+                        let line = if asr { ui.row() } else { ui.flow() };
+                        line.w_fill().gap(xsmall).items_center().children(|ui| {
+                            let name = ui.text(&model.name).text_size(theme.typography.body).font_weight(FontWeight::MEDIUM);
+                            if asr { name.w_fill().truncate().tooltip(&model.name); } else { name.response(); }
+                            if show_recommended {
+                                ui.text(recommended::BADGE.to_string()).text_size(theme.typography.description).text_color(p.state_active);
+                            }
+                        });
+                        if !model.facts.is_empty() {
+                            ui.flow().w_fill().gap(small).items_center().children(|ui| {
+                                for fact in &model.facts {
+                                    ui.text(fact).text_size(theme.typography.description).text_color(p.secondary_text);
+                                }
+                            });
                         }
-                    });
-                }
-                if model.memory.on_gpu && let Some((bytes, max)) = model.memory.bytes.zip(gpu_max) {
-                    let ratio = bytes as f32 / max as f32;
-                    let ink = if ratio <= 0.4 { p.success } else if ratio <= 0.7 { p.primary } else { p.state_warning };
-                    ui.canvas(cpui::Sizing::FILL, 3.0).pointer_events_none().paint(|painter| {
-                        let (w, h) = painter.size();
-                        painter.rect(cpui::Rect::new(0., 0., w, h), p.track);
-                        painter.rect(cpui::Rect::new(0., 0., w * ratio, h), ink);
-                    });
-                }
-                if let ChoiceState::Working { fraction, words: arrived, .. } = &model.state {
-                    note(ui, arrived, p.text);
-                    progress(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::model_downloads::PROGRESS.to_string(), *fraction);
-                }
-                if model.state == ChoiceState::Unreadable {
-                    note(ui, &state, p.state_warning);
-                }
-                if let Some(problem) = &model.problem {
-                    note(ui, problem, p.state_failed);
-                }
-                if let Some(warning) = &model.warning {
-                    ui.text(model_catalog::hardware_warning::BADGE.to_string()).text_size(theme.typography.description)
-                        .text_color(p.state_warning).tooltip(warning);
-                }
-                if stacked {
-                    ui.row().w_fill().justify_end().children(&mut trailing);
-                }
+                        if model.memory.on_gpu && let Some((bytes, max)) = model.memory.bytes.zip(gpu_max) {
+                            let ratio = bytes as f32 / max as f32;
+                            let ink = if ratio <= 0.4 { p.success } else if ratio <= 0.7 { p.primary } else { p.state_warning };
+                            ui.canvas(cpui::Sizing::FILL, 3.0).pointer_events_none().paint(|painter| {
+                                let (w, h) = painter.size();
+                                painter.rect(cpui::Rect::new(0., 0., w, h), p.track);
+                                painter.rect(cpui::Rect::new(0., 0., w * ratio, h), ink);
+                            });
+                        }
+                        if let ChoiceState::Working { fraction, words: arrived, .. } = &model.state {
+                            note(ui, arrived, p.text);
+                            progress(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::model_downloads::PROGRESS.to_string(), *fraction);
+                        }
+                        if model.state == ChoiceState::Unreadable {
+                            note(ui, &state, p.state_warning);
+                        }
+                        if let Some(problem) = &model.problem {
+                            note(ui, problem, p.state_failed);
+                        }
+                        if let Some(warning) = &model.warning {
+                            ui.text(model_catalog::hardware_warning::BADGE.to_string()).text_size(theme.typography.description)
+                                .text_color(p.state_warning).tooltip(warning);
+                        }
+                        if stacked {
+                            ui.row().w_fill().justify_end().children(&mut trailing);
+                        }
+                    }
+                </col>
             });
             if !stacked {
                 trailing(ui);

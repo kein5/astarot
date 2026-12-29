@@ -13,7 +13,7 @@ use astarot_i18n::keys::node_graph::{resources as words, sidebar};
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
 use cpui::{Font, FontWeight, IconName, Rect, Sizing, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme};
 
 use super::node_models::{feature_of, is_listening};
 use super::search::{NodeMeta, build_node_catalog};
@@ -148,18 +148,22 @@ fn parts(uses: &[Use], resource: Resource, theme: &SegalTheme) -> Vec<BarSegment
 fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: impl FnOnce(&mut Ui<'_>)) {
     let inset = theme.spacing.medium + theme.spacing.xsmall;
     ui.column().w_fill().p(inset).gap(theme.spacing.small).bg(theme.palette.surface).rounded(theme.radii.group).children(|ui| {
-        ui.row().w_fill().items_center().flex_wrap().children(|ui| {
-            ui.text(title).w_fill()
-            .aria_role(Role::Heading)
-            .aria_label(title)
-            .text_size(theme.typography.readout)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.palette.secondary_text);
-            if stopped {
-                ui.column().w(172. * theme.ui_scaling_percent as f32 / 100.).children(|ui| {
-                    quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
-                });
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full items-center flex-wrap">
+                {
+                    ui.text(title).w_fill()
+                    .aria_role(Role::Heading)
+                    .aria_label(title)
+                    .text_size(theme.typography.readout)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.palette.secondary_text);
+                    if stopped {
+                        ui.column().w(172. * theme.ui_scaling_percent as f32 / 100.).children(|ui| {
+                            quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
+                        });
+                    }
+                }
+            </row>
         });
         body(ui);
     });
@@ -175,22 +179,26 @@ impl NodeGraphViewState {
     pub(super) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) -> Option<cpui::Response> {
         let theme = cx.theme;
         let (mut open, mut first) = (None, None);
-        ui.row().w_fill().justify_end().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-            // Do not offer a dead link in builds without the resource page.
-            if let Some(page) = PageId::from_id("resources") {
-                let label = sidebar::RESOURCE_SETTINGS.to_string();
-                let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
-                first.get_or_insert(button);
-                if button.clicked() && !blocked {
-                    self.sidebar.leave_resources_for_settings();
-                    actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full justify-end flex-wrap gap-sm items-center">
+                {
+                    // Do not offer a dead link in builds without the resource page.
+                    if let Some(page) = PageId::from_id("resources") {
+                        let label = sidebar::RESOURCE_SETTINGS.to_string();
+                        let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
+                        first.get_or_insert(button);
+                        if button.clicked() && !blocked {
+                            self.sidebar.leave_resources_for_settings();
+                            actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
+                        }
+                    }
+                    let catalog = segal_cpui::text_link(ui, theme, &sidebar::CATALOG.to_string(), None);
+                    first.get_or_insert(catalog);
+                    if catalog.clicked() && !blocked {
+                        actions.push(NodeGraphAction::OpenSetting("models.catalog"));
+                    }
                 }
-            }
-            let catalog = segal_cpui::text_link(ui, theme, &sidebar::CATALOG.to_string(), None);
-            first.get_or_insert(catalog);
-            if catalog.clicked() && !blocked {
-                actions.push(NodeGraphAction::OpenSetting("models.catalog"));
-            }
+            </row>
         });
         let snap = std::mem::take(&mut self.resources);
         // What runs is what uses the memory. With nothing on, the open workflow says what it would.
@@ -216,7 +224,9 @@ impl NodeGraphViewState {
         card(ui, theme, &title.to_string(), false, |ui| {
             show_memory(ui, theme, &snap, data.as_ref(), resource);
             if let Some(reason) = self.preview_refusal {
-                status_readout(ui, theme, ReadoutTone::Warning, &preview_notice(reason));
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&preview_notice(reason)} />
+                });
             }
         });
         if let Some(uses) = &uses {
@@ -226,7 +236,9 @@ impl NodeGraphViewState {
                 let ruler = data.as_ref().map(|data| Ruler::own(data, resource));
                 open = breakdown(ui, theme, uses, ruler.as_ref());
                 if uses.is_empty() {
-                    ui.text(words::NONE.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-description text-muted">{words::NONE.to_string()}</text>
+                    });
 
                 }
             }));
@@ -247,8 +259,10 @@ impl NodeGraphViewState {
                         stage_sec = plugin_summary.stage_timeout_ms / 1000
                     )
                     .to_string();
-                    ui.text(serial).w_fill().text_size(theme.typography.body);
-                    ui.text(timeout).w_fill().text_size(theme.typography.body);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-body">{serial}</text>
+                        <text class="w-full text-body">{timeout}</text>
+                    });
                     ui.text(words::PLUGIN_LIMITS_UNMEASURED.to_string())
                         .w_fill()
                         .text_size(small)
@@ -288,99 +302,109 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
     let largest = uses.iter().map(displayed).max().unwrap_or(0).max(1);
     // The bars end at one place, whatever the rows say.
     let state_width = uses.iter().map(|each| ui.font_system().measure(Font::ui(small), &said(each.state)).ceil() + 1.).fold(0., f32::max);
-    ui.column().w_fill().children(|ui| {
-        for (index, each) in uses.iter().enumerate() {
-            if index > 0 {
-                ui.canvas(Sizing::FILL, 1.).paint(|painter| {
-                    let (w, h) = painter.size();
-                    painter.rect(Rect::new(0., 0., w, h), p.border.alpha(0.6));
-                });
-            }
-            let on = each.state == State::Running;
-            let title = each.title();
-            let color = catalog::kind_visual(&each.kind, theme).1;
-            let bytes = ruler.map_or(each.load.vram, |ruler| ruler.of_load(each.load));
-            let ram = each.load.vram == 0 || ruler.is_some_and(|r| r.resource == Resource::Ram);
-            let amount = if !each.measured && each.load == Load::default() {
-                text::STATE_UNMEASURED.to_string()
-            } else if ram && each.load.ram > 0 {
-                format!("{} {}", astarot_i18n::keys::resource_usage::short::RAM, format_bytes(Some(each.load.ram)))
-            } else {
-                format!("{} {}", astarot_i18n::keys::resource_usage::short::VRAM, format_bytes(Some(bytes)))
-            };
-            let shared = each.shares_server && each.nodes > 1;
-            let shared_note = shared.then(|| astarot_i18n::keys::node_graph::multi_input::SHARED_SERVER_SUMMARY.to_string());
-            let name = |ui: &mut Ui<'_>| {
-                let row = ui.row().gap(theme.spacing.small + theme.spacing.xsmall).items_center();
-                (if wide { row } else { row.w_fill() }).children(|ui| {
-                    inspector::kind_tile(ui, theme, &each.kind, TILE, scale);
-                    let column = ui.row().items_center().gap(theme.spacing.xsmall);
-                    (if wide { column.w((NAME * scale).round()) } else { column.w_fill() }).children(|ui| {
-                        let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
-                        ui.tooltip(&shown, shared_note.as_ref().map_or_else(|| title.clone(), |note| format!("{title}\n{note}")));
-                        if let Some(note) = &shared_note {
-                            ui.row().bg(p.surface_elevated).rounded_full().px(theme.spacing.xsmall).children(|ui| {
-                                ui.text(words::SHARED.to_string()).aria_label(note).text_size(small).text_color(p.secondary_text);
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full">
+            {
+                for (index, each) in uses.iter().enumerate() {
+                    if index > 0 {
+                        ui.canvas(Sizing::FILL, 1.).paint(|painter| {
+                            let (w, h) = painter.size();
+                            painter.rect(Rect::new(0., 0., w, h), p.border.alpha(0.6));
+                        });
+                    }
+                    let on = each.state == State::Running;
+                    let title = each.title();
+                    let color = catalog::kind_visual(&each.kind, theme).1;
+                    let bytes = ruler.map_or(each.load.vram, |ruler| ruler.of_load(each.load));
+                    let ram = each.load.vram == 0 || ruler.is_some_and(|r| r.resource == Resource::Ram);
+                    let amount = if !each.measured && each.load == Load::default() {
+                        text::STATE_UNMEASURED.to_string()
+                    } else if ram && each.load.ram > 0 {
+                        format!("{} {}", astarot_i18n::keys::resource_usage::short::RAM, format_bytes(Some(each.load.ram)))
+                    } else {
+                        format!("{} {}", astarot_i18n::keys::resource_usage::short::VRAM, format_bytes(Some(bytes)))
+                    };
+                    let shared = each.shares_server && each.nodes > 1;
+                    let shared_note = shared.then(|| astarot_i18n::keys::node_graph::multi_input::SHARED_SERVER_SUMMARY.to_string());
+                    let name = |ui: &mut Ui<'_>| {
+                        let row = ui.row().gap(theme.spacing.small + theme.spacing.xsmall).items_center();
+                        (if wide { row } else { row.w_fill() }).children(|ui| {
+                            inspector::kind_tile(ui, theme, &each.kind, TILE, scale);
+                            let column = ui.row().items_center().gap(theme.spacing.xsmall);
+                            (if wide { column.w((NAME * scale).round()) } else { column.w_fill() }).children(|ui| {
+                                let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
+                                ui.tooltip(&shown, shared_note.as_ref().map_or_else(|| title.clone(), |note| format!("{title}\n{note}")));
+                                if let Some(note) = &shared_note {
+                                    ui.row().bg(p.surface_elevated).rounded_full().px(theme.spacing.xsmall).children(|ui| {
+                                        ui.text(words::SHARED.to_string()).aria_label(note).text_size(small).text_color(p.secondary_text);
+                                    });
+                                }
+                            });
+                        });
+                    };
+                    let bar = |ui: &mut Ui<'_>| {
+                        ui.canvas(Sizing::FILL, (8. * scale).round()).pointer_events_none().paint(|painter| {
+                            let (w, h) = painter.size();
+                            painter.rounded(Rect::new(0., 0., w, h), h * 0.5, p.track);
+                            let part = (displayed(each) as f64 / largest as f64) as f32 * w;
+                            if part > 0. {
+                                painter.rounded(Rect::new(0., 0., part, h), (h.min(part)) * 0.5, color.alpha(if on { 1. } else { 0.4 }));
+                            }
+                        });
+                    };
+                    let state = |ui: &mut Ui<'_>| {
+                        let tint = if each.state == State::Held { p.state_warning } else { p.secondary_text };
+                        ui.column().w(state_width).children(|ui| {
+                            ui.text(said(each.state)).text_size(small).text_color(tint).truncate();
+                        });
+                    };
+                    let figure = |ui: &mut Ui<'_>| {
+                        ui.column().min_w((AMOUNT * scale).round()).items_end().children(|ui| {
+                            let shown = ui.text(&amount).mono().text_size(small).response();
+                            if !each.measured && each.load != Load::default() {
+                                ui.tooltip(&shown, text::UNMEASURED_HINT.to_string());
+                            }
+                        });
+                    };
+                    let mut button = |ui: &mut Ui<'_>| {
+                        let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
+                        let button = ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).response();
+                        if button.clicked() {
+                            open = Some(each.node.clone());
+                        }
+                    };
+                    ui.key(("model-use", &each.node), |ui| {
+                        if wide {
+                            ui.row().w_fill().min_h((ROW * scale).round()).gap(theme.spacing.small + theme.spacing.xsmall).items_center().children(|ui| {
+                                name(ui);
+                                bar(ui);
+                                state(ui);
+                                figure(ui);
+                                button(ui);
+                            });
+                        } else {
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full py-sm gap-xs">
+                                    <row class="w-full gap-sm items-center">
+                                        {
+                                            name(ui);
+                                            button(ui);
+                                        }
+                                    </row>
+                                    <row class="w-full gap-sm items-center">
+                                        {
+                                            bar(ui);
+                                            state(ui);
+                                            figure(ui);
+                                        }
+                                    </row>
+                                </col>
                             });
                         }
                     });
-                });
-            };
-            let bar = |ui: &mut Ui<'_>| {
-                ui.canvas(Sizing::FILL, (8. * scale).round()).pointer_events_none().paint(|painter| {
-                    let (w, h) = painter.size();
-                    painter.rounded(Rect::new(0., 0., w, h), h * 0.5, p.track);
-                    let part = (displayed(each) as f64 / largest as f64) as f32 * w;
-                    if part > 0. {
-                        painter.rounded(Rect::new(0., 0., part, h), (h.min(part)) * 0.5, color.alpha(if on { 1. } else { 0.4 }));
-                    }
-                });
-            };
-            let state = |ui: &mut Ui<'_>| {
-                let tint = if each.state == State::Held { p.state_warning } else { p.secondary_text };
-                ui.column().w(state_width).children(|ui| {
-                    ui.text(said(each.state)).text_size(small).text_color(tint).truncate();
-                });
-            };
-            let figure = |ui: &mut Ui<'_>| {
-                ui.column().min_w((AMOUNT * scale).round()).items_end().children(|ui| {
-                    let shown = ui.text(&amount).mono().text_size(small).response();
-                    if !each.measured && each.load != Load::default() {
-                        ui.tooltip(&shown, text::UNMEASURED_HINT.to_string());
-                    }
-                });
-            };
-            let mut button = |ui: &mut Ui<'_>| {
-                let label = tr!(words::OPEN_NODE, name = title.clone()).to_string();
-                let button = ui.button(words::OPEN.to_string()).ghost().small().aria_label(&label).response();
-                if button.clicked() {
-                    open = Some(each.node.clone());
                 }
-            };
-            ui.key(("model-use", &each.node), |ui| {
-                if wide {
-                    ui.row().w_fill().min_h((ROW * scale).round()).gap(theme.spacing.small + theme.spacing.xsmall).items_center().children(|ui| {
-                        name(ui);
-                        bar(ui);
-                        state(ui);
-                        figure(ui);
-                        button(ui);
-                    });
-                } else {
-                    ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
-                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                            name(ui);
-                            button(ui);
-                        });
-                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                            bar(ui);
-                            state(ui);
-                            figure(ui);
-                        });
-                    });
-                }
-            });
-        }
+            }
+        </col>
     });
     open
 }
