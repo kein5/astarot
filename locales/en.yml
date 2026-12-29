@@ -2254,6 +2254,8 @@ model_downloads:
     back: "Back"
     cancel: "Cancel download"
     cancel_named: "Cancel download ({{name}})"
+    retry_review: "Review before retrying"
+    settings_unchanged: "Settings have not changed."
     progress: "Model download progress"
     blocked: "Stop the target server or input before applying. If settings are being saved, wait until saving finishes."
     notice_irodori: "Japanese TTS for speech.cpp 0.9.0. MIT model and codec, with Apache-2.0 codec base. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."

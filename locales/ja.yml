@@ -2248,6 +2248,8 @@ model_downloads:
     back: "戻る"
     cancel: "ダウンロードを取消"
     cancel_named: "ダウンロードを取消（{{name}}）"
+    retry_review: "再取得の内容を確認"
+    settings_unchanged: "設定は変わっていません。"
     progress: "モデルのダウンロード進捗"
     blocked: "対象のサーバーや音声入力を停止してから適用してください。設定の保存中は保存が終わるまでお待ちください。"
     notice_irodori: "speech.cpp 0.9.0用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
