@@ -96,8 +96,8 @@ plugins:
   kicker: Plugins
   title: Plug in the processing your workflow needs
   subtitle: Insert external programs as workflow nodes across audio, text, screen regions and resident automation.
-  linkText: Plugins and permissions
-  link: /en/guide/privacy
+  linkText: How to use plugins
+  link: /en/features/plugins
   bannerTitle: Where plugins fit in a workflow
   bannerMeta: Dashed slots accept plugin nodes (up to 4 serial stages)
   items:

@@ -96,8 +96,8 @@ plugins:
   kicker: プラグイン拡張
   title: 足りない処理はプラグインノードで差し込む
   subtitle: 音声・テキスト・画面領域・常駐イベントの各箇所へ、外部プログラムをノードとして追加できます。
-  linkText: プラグインの仕組みと権限
-  link: /ja/guide/privacy
+  linkText: プラグインの使い方
+  link: /ja/features/plugins
   bannerTitle: ワークフローへの差し込みポイント
   bannerMeta: 点線枠の位置に外部プログラムをノードとして追加（最大4段の直列接続）
   items:
