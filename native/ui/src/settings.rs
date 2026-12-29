@@ -4828,8 +4828,7 @@ impl SettingsApp {
 
         // What the app is, where it comes from, and the notices it owes.
         if page.id() == PageId::AboutVrct {
-            let version = self.platform.updater.current_version().to_owned();
-            self.about.show(ui, theme, page, &version, self.platform.urls.as_ref());
+            self.about.show(ui, theme, page, self.platform.updater.current_version(), self.platform.urls.as_ref(), self.platform.dialogs.as_ref());
         }
 
         // The captions of the headset, and starting with SteamVR.

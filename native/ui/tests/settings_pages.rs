@@ -111,7 +111,7 @@ impl App for Host {
                     self.appearance.show_more(ui, &theme, page, &config, None);
                 }
                 PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),
-                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
+                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls, &self.dialogs),
                 PageId::AdvancedSettings => {
                     self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
                     self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls, &self.dialogs);

@@ -7,7 +7,7 @@
 //! the UI rolls back to. The codes, their default English messages and their categories are a
 //! contract with the UI (`native/ui/src/notices.rs`) and with
 //! `docs/spec/reference/error-codes.md`; their wire strings never change. Why a failure happened
-//! goes to the diagnostic log alone, as a [`DiagnosticCause`] ([`crate::log::Log::diagnostic`]).
+//! goes in full only to the diagnostic log, as a [`DiagnosticCause`] ([`crate::log::Log::diagnostic`]).
 //!
 //! [`src-python/errors.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/errors.py
 

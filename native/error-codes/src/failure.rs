@@ -6,7 +6,7 @@ use crate::DiagnosticCause;
 
 /// The two halves of a failure that a crate below the core sees on a thread of its own: the code
 /// of its own table that its owner is told (`C`, a type `code_table!` makes), and the cause that
-/// only the diagnostic log gets. [`Failure::report`] writes the pair through the process-wide sink.
+/// the diagnostic log records. [`Failure::report`] writes the pair through the process-wide sink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure<C> {
     pub code: C,

@@ -3966,6 +3966,16 @@ cpui:
             missing_file: "Check the location of the RVC model file."
         # The About page (native/ui/src/about_page.rs).
         about:
+            diagnostic_title: "Diagnostic summary for this run"
+            diagnostic_desc: "Only errors with a known code appear here. This summary cannot tell you whether the app crashed."
+            diagnostic_show: "Show summary"
+            diagnostic_refresh: "Refresh summary"
+            diagnostic_copy: "Copy summary"
+            diagnostic_save: "Save summary"
+            diagnostic_saved: "Summary saved."
+            diagnostic_failed: "Could not save the summary. Choose another location and try again."
+            diagnostic_total: "Errors ({{count}})"
+            diagnostic_columns: "Stage / Error code / Cause / Count"
             copy_link: "Copy the address"
             copied: "Copied."
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
