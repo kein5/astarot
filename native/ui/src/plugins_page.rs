@@ -39,6 +39,7 @@ pub const CONSENT_DIALOG: &str = "plugins-consent";
 const PICKER_KEY: &str = "settings-plugins";
 const EXAMPLE_ID: &str = "org.astarot.prefix";
 const FAILED_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 type LoadOutput = io::Result<(
     Vec<Entry>,
@@ -196,6 +197,16 @@ impl PluginsPage {
             || self.catalog_refresh.is_some()
             || self.official_check.is_some()
             || self.active_download.is_some()
+    }
+
+    pub(crate) fn menu_count(&mut self, ui: &mut Ui<'_>, core: Option<&Arc<Core>>) -> usize {
+        let count = self.registered_count(core);
+        // Only the listing can update the menu here. The page collects catalog
+        // and download results in show(), and schedules its own frames there.
+        if self.loading.is_some() {
+            ui.request_repaint_after(POLL_INTERVAL);
+        }
+        count
     }
 
     /// Number of currently registered plugins, for the Settings menu summary.
@@ -497,7 +508,7 @@ impl PluginsPage {
             }
         }
         if self.is_loading() {
-            ui.request_repaint_after(Duration::from_millis(50));
+            ui.request_repaint_after(POLL_INTERVAL);
         }
 
         let locked = core.is_none() || self.picker.is_some() || self.active_download.is_some();
@@ -2086,6 +2097,37 @@ mod tests {
         assert_eq!(page.registered_count(Some(&core)), 1);
         assert!(!page.is_loading());
         let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_menu_polls_the_count_but_leaves_downloads_to_the_plugins_page() {
+        struct Menu(PluginsPage);
+        impl cpui::App for Menu {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                assert_eq!(self.0.menu_count(ui, None), 0);
+            }
+        }
+
+        let mut menu = Menu(PluginsPage::new());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        let mut target = Offscreen::new(320., 240., 1.).unwrap();
+        let now = Instant::now();
+        ctx.input.time = Some(now);
+        let (done, wait) = std::sync::mpsc::channel();
+        menu.0.loading = Some((0, std::thread::spawn(move || {
+            let _ = wait.recv();
+            Err(io::Error::other("scan failed"))
+        })));
+        assert_eq!(ctx.frame(&mut target, &mut menu).wake, Some(now + Duration::from_millis(50)));
+        done.send(()).unwrap();
+        let (_, scan) = menu.0.loading.take().unwrap();
+        assert!(scan.join().unwrap().is_err());
+
+        menu.0.active_download = Some((PluginCancel::new(), std::thread::spawn(|| {
+            (false, Err(PluginCatalogError::Cancelled))
+        })));
+        assert_eq!(ctx.frame(&mut target, &mut menu).wake, None);
+        assert!(menu.0.is_loading(), "the page still has a result to collect");
     }
 
     #[test]
