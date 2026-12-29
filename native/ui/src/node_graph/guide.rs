@@ -56,13 +56,17 @@ impl Guide {
 
     fn say(&self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         let size = Self::size(theme);
-        ui.row().gap(theme.spacing.medium).items_center().children(|ui| {
-            let said = ui.text(&self.words).text_size(size).font_weight(FontWeight::MEDIUM).truncate()
-                .aria_role(Role::Status).aria_label(&self.words);
-            if let Some(more) = &self.more {
-                said.aria_description(more);
-                ui.text(more).text_size(size).text_color(theme.palette.secondary_text).truncate();
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="gap-md items-center">
+                {
+                    let said = ui.text(&self.words).text_size(size).font_weight(FontWeight::MEDIUM).truncate()
+                        .aria_role(Role::Status).aria_label(&self.words);
+                    if let Some(more) = &self.more {
+                        said.aria_description(more);
+                        ui.text(more).text_size(size).text_color(theme.palette.secondary_text).truncate();
+                    }
+                }
+            </row>
         });
     }
 
@@ -71,16 +75,24 @@ impl Guide {
         let mut ended = false;
         ui.flow().gap(theme.spacing.medium).gap_y(2.).items_center().children(|ui| {
             for (caps, does) in &self.keys {
-                ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                    for cap in *caps {
-                        ui.kbd(cap);
-                    }
-                    ui.text(does).text_size(Self::size(theme)).text_color(theme.palette.secondary_text).truncate();
+                segal_cpui::view!(ui, theme, {
+                    <row class="gap-xs items-center">
+                        {
+                            for cap in *caps {
+                                ui.kbd(cap);
+                            }
+                            ui.text(does).text_size(Self::size(theme)).text_color(theme.palette.secondary_text).truncate();
+                        }
+                    </row>
                 });
             }
-            ui.row().items_center().children(|ui| {
-                ui.kbd(ESCAPE);
-                ended = ui.button(words::STEP_CANCEL.to_string()).small().ghost().clicked();
+            segal_cpui::view!(ui, theme, {
+                <row class="items-center">
+                    {
+                        ui.kbd(ESCAPE);
+                        ended = ui.button(words::STEP_CANCEL.to_string()).small().ghost().clicked();
+                    }
+                </row>
             });
         });
         ended

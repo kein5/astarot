@@ -34,8 +34,8 @@ use astarot_i18n::keys::{model_catalog, model_downloads as text};
 use astarot_i18n::keys::cpui::settings::translation::APPLYING;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
-use cpui::{FontWeight, Ui};
-use segal_cpui::{FieldWork, ReadoutTone, SegalTheme, dialog, fold, progress, separator, status_readout};
+use cpui::Ui;
+use segal_cpui::{FieldWork, ReadoutTone, SegalTheme, dialog, fold, progress};
 use serde_json::{Value, json};
 
 use astarot_core::config::{Config, keys};
@@ -1941,7 +1941,9 @@ impl ModelDownloads {
         let label = layout::LABEL.to_string();
         ui.key("catalog-layout-switch", |ui| {
             ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                ui.text(&label).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description text-secondary">{&label}</text>
+                });
                 ui.toggle_group(&mut selected).small().outline().aria_label(&label).children(|group| {
                     let grid = group.item("grid", layout::GRID.to_string()).response();
                     let list = group.item("list", layout::LIST.to_string()).response();
@@ -2025,9 +2027,13 @@ impl ModelDownloads {
             self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
         }
-        ui.text(tr!(text::HELP)).text_size(theme.typography.description).text_color(theme.palette.description_text);
+        segal_cpui::view!(ui, theme, {
+            <text class="text-description text-muted">{tr!(text::HELP)}</text>
+        });
         if let Some(refusal) = self.refusal() {
-            status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+            });
         }
         self.bundled_proposal.show_outcome(ui, theme);
         if let Some(config) = config {
@@ -2041,21 +2047,25 @@ impl ModelDownloads {
     /// The button that has the probe the warnings read measure the PC again, on the user's press,
     /// and what it is doing meanwhile.
     pub fn show_hardware_refresh(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, stops: &mut dyn FnMut(&cpui::Response)) {
-        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-            let probing = self.hardware.phase == "probing" || self.hardware_refresh.is_pending();
-            let off = probing || link.is_none_or(|link| !link.is_ready());
-            let refresh = ui.button(tr!(text::HARDWARE_REFRESH)).small().outline().disabled(off).response();
-            if !off {
-                stops(&refresh);
-            }
-            if refresh.clicked()
-                && let Some(link) = link
-            {
-                self.refresh_hardware(link);
-            }
-            if probing {
-                segal_cpui::loading_readout(ui, theme, &tr!(text::HARDWARE_PROBING).to_string(), 0);
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full gap-sm items-center">
+                {
+                    let probing = self.hardware.phase == "probing" || self.hardware_refresh.is_pending();
+                    let off = probing || link.is_none_or(|link| !link.is_ready());
+                    let refresh = ui.button(tr!(text::HARDWARE_REFRESH)).small().outline().disabled(off).response();
+                    if !off {
+                        stops(&refresh);
+                    }
+                    if refresh.clicked()
+                        && let Some(link) = link
+                    {
+                        self.refresh_hardware(link);
+                    }
+                    if probing {
+                        segal_cpui::loading_readout(ui, theme, &tr!(text::HARDWARE_PROBING).to_string(), 0);
+                    }
+                }
+            </row>
         });
     }
 
@@ -2095,11 +2105,17 @@ impl ModelDownloads {
         let mut action = RowAction::default();
         ui.key(("model-group", target), |ui| {
             fold(ui, theme, &heading, open, |ui| {
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    if let Some(help) = &help {
-                        ui.text(help).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
-                    }
-                    action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-xs">
+                        {
+                            if let Some(help) = &help {
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="w-full text-description text-muted">{help}</text>
+                                });
+                            }
+                            action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
+                        }
+                    </col>
                 });
             });
         });
@@ -2123,7 +2139,9 @@ impl ModelDownloads {
                 self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
                 return Default::default();
             }
-            ui.text(tr!(text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <text class="text-description text-secondary">{tr!(text::LOADING)}</text>
+            });
             return RowAction::default();
         }
         let busy = self.is_busy();
@@ -2134,7 +2152,9 @@ impl ModelDownloads {
         if let Some(ids) = only
             && self.jobs.iter().any(|(id, job)| job.is_active() && !ids.contains(id))
         {
-            status_readout(ui, theme, ReadoutTone::Info, &tr!(text::errors::DOWNLOAD_BUSY).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&tr!(text::errors::DOWNLOAD_BUSY).to_string()} />
+            });
         }
         // Limit the full Advanced list. Always keep an active job and its Cancel button visible.
         const PAGE: usize = 12;
@@ -2159,12 +2179,16 @@ impl ModelDownloads {
         let wide = compare && ui.available_width() >= 440. * scale;
         let list = compare || config.is_some_and(|config| config.read(keys::CATALOG_LAYOUT) == "list");
         if wide && multiple {
-            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                for (key, width) in [(model_catalog::COMPARE_NAME, 0.), (model_catalog::COMPARE_LICENSE, 134.),
-                    (model_catalog::COMPARE_SIZE, 92.), (model_catalog::COMPARE_ACTION, 66.)] {
-                    let label = ui.text(key.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                    if width == 0. { label.w_fill(); } else { label.w(width * scale); }
-                }
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full gap-sm">
+                    {
+                        for (key, width) in [(model_catalog::COMPARE_NAME, 0.), (model_catalog::COMPARE_LICENSE, 134.),
+                            (model_catalog::COMPARE_SIZE, 92.), (model_catalog::COMPARE_ACTION, 66.)] {
+                            let label = ui.text(key.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            if width == 0. { label.w_fill(); } else { label.w(width * scale); }
+                        }
+                    }
+                </row>
             });
         }
         let show_activity = only.is_none() && ordered.iter().any(|model| self.jobs.get(&model.id).is_some_and(|job| job.is_active() || job.phase == "failed"));
@@ -2193,7 +2217,7 @@ impl ModelDownloads {
             let files_changed = job.is_some_and(|job| {
                 job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded"))
             });
-            let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall);
+            let style = segal_cpui::style!(theme, "w-full gap-xs");
             let style = if list {
                 style.py(theme.spacing.small)
             } else {
@@ -2203,7 +2227,9 @@ impl ModelDownloads {
             let (_, card_resp) = ui.container(style).children_with_response(|ui| {
                 let pick = picks.for_model(model).filter(|_| !target_has_downloaded);
                 if model.id == "irodori-v5-pdd2-q8" {
-                    ui.text(text::summary::IRODORI_V5_PDD2.to_string()).w_fill().text_size(theme.typography.description);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-description">{text::summary::IRODORI_V5_PDD2.to_string()}</text>
+                    });
                 }
                 let reviewable = matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed;
                 let header = if wide {
@@ -2215,7 +2241,9 @@ impl ModelDownloads {
                 };
                 header.w_fill().gap(theme.spacing.small).children(|ui| {
                     let title = pick.filter(|_| warning.is_none()).map_or_else(|| model.name.clone(), |pick| pick.label());
-                    ui.text(&title).w_fill().font_weight(FontWeight::SEMIBOLD);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full font-semibold">{&title}</text>
+                    });
                     if compare {
                         let p = theme.palette;
                         let size = theme.typography.description;
@@ -2250,7 +2278,9 @@ impl ModelDownloads {
                                     ui.text(&model.license).text_size(theme.typography.description).text_color(color);
                                 });
                             }
-                            ui.text(file_size(model.total_bytes)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description text-secondary">{file_size(model.total_bytes)}</text>
+                            });
                         });
                     }
                     if status == ModelStatus::Working {
@@ -2297,16 +2327,22 @@ impl ModelDownloads {
                     show_warning(ui, theme, warning);
                 }
                 if let Some(pick) = pick {
-                    ui.text(picks.card_reason(pick)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full text-description text-secondary">{picks.card_reason(pick)}</text>
+                    });
                 }
                 if self.companion_error.as_ref().is_some_and(|(id, _)| id == &model.id)
                     && let Some(error) = self.companion_error()
                 {
-                    status_readout(ui, theme, ReadoutTone::Warning, &error);
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Warning} message={&error} />
+                    });
                 }
                 for (id, code) in self.apply_results.values().filter_map(|result| result.failure.as_ref()) {
                     if id != &model.id { continue; }
-                    status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Failed} message={&error_words(code)} />
+                    });
                 }
                 if !model.voices.is_empty() {
                     let sep = tr!(astarot_i18n::keys::companion::LIST_SEPARATOR).to_string();
@@ -2330,7 +2366,9 @@ impl ModelDownloads {
                 match status {
                     ModelStatus::Working => {
                         if let Some(job) = job {
-                            status_readout(ui, theme, job.tone(), &job.words());
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={job.tone()} message={&job.words()} />
+                            });
                             if job.is_active() && job.phase != "cancelling" {
                                 let fraction = (job.total_bytes > 0).then(|| job.received_bytes as f64 / job.total_bytes as f64);
                                 progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), fraction);
@@ -2339,35 +2377,51 @@ impl ModelDownloads {
                     }
                     ModelStatus::Unreadable => {
                         if let Some(error) = job.filter(|job| job.phase == "failed").and_then(Job::error_words) {
-                            status_readout(ui, theme, ReadoutTone::Failed, &error);
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&error} />
+                            });
                         }
                         if let Some(key) = status.key() {
-                            status_readout(ui, theme, status.tone(), &key.to_string());
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={status.tone()} message={&key.to_string()} />
+                            });
                         }
-                        ui.text(tr!(model_catalog::UNREADABLE)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full text-description text-secondary">{tr!(model_catalog::UNREADABLE)}</text>
+                        });
                     }
                     ModelStatus::NotDownloaded => {
                         if let Some(job) = job {
                             if job.phase == "failed" {
                                 ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(segal_cpui::tint_over(theme.palette.failed_tint, theme.palette.surface)).rounded(theme.radii.control).children(|ui| {
                                     let error = job.error_words().map_or_else(|| job.words(), |cause| format!("{} {cause}", job.words()));
-                                    status_readout(ui, theme, ReadoutTone::Failed, &error);
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Failed} message={&error} />
+                                    });
                                     if job.action == "download" && job.error_code.is_none() {
-                                        ui.text(text::SETTINGS_UNCHANGED.to_string()).w_fill().text_size(theme.typography.description);
+                                        segal_cpui::view!(ui, theme, {
+                                            <text class="w-full text-description">{text::SETTINGS_UNCHANGED.to_string()}</text>
+                                        });
                                     }
                                 });
                             } else {
-                                status_readout(ui, theme, job.tone(), &job.words());
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={job.tone()} message={&job.words()} />
+                                });
                             }
                         }
                     }
                     _ => {
                         if let Some(key) = status.key() {
-                            status_readout(ui, theme, status.tone(), &key.to_string());
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={status.tone()} message={&key.to_string()} />
+                            });
                         }
                         if let Some(job) = job.filter(|job| job.phase == "failed") {
                             if let Some(error) = job.error_words() {
-                                status_readout(ui, theme, ReadoutTone::Failed, &error);
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&error} />
+                                });
                             }
                         }
                     }
@@ -2380,7 +2434,9 @@ impl ModelDownloads {
                         let need_speaker = !matches!(status, ModelStatus::InUseSpeaker | ModelStatus::InUseBoth);
                         if need_mic || need_speaker {
                             if target_busy {
-                                status_readout(ui, theme, ReadoutTone::Info, &error_words("model_target_busy"));
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Info} message={&error_words("model_target_busy")} />
+                                });
                             }
                             // The button of what this model is recommended for stands out.
                             let for_speaker = !need_mic || picks.only_for_listening(model);
@@ -2417,7 +2473,9 @@ impl ModelDownloads {
                         && matches!(model.target.as_str(), "vad" | "diarization" | "japanese" | "multilingual")
                     {
                         if target_busy {
-                            status_readout(ui, theme, ReadoutTone::Info, &error_words("model_target_busy"));
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Info} message={&error_words("model_target_busy")} />
+                            });
                         }
                         let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
                         let button = ui.key("card-use", |ui| {
@@ -2445,7 +2503,9 @@ impl ModelDownloads {
                     ui.key(("model-card", &model.id), |ui| {
                         card(ui, model, index);
                         if list {
-                            separator(ui, theme);
+                            segal_cpui::view!(ui, theme, {
+                                <separator />
+                            });
                         }
                     });
                 }
@@ -2594,122 +2654,172 @@ impl ModelDownloads {
         let (mut back, mut start) = (false, false);
         let title = tr!(text::WARNING_TITLE).to_string();
         dialog(ui, theme, REVIEW_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(&model.name).w_fill().font_weight(FontWeight::SEMIBOLD);
-                let mut hosts = Vec::new();
-                for source in &model.sources {
-                    let host = source.split_once("://").map_or(source.as_str(), |(_, rest)| rest.split('/').next().unwrap_or_default());
-                    if !hosts.contains(&host) {
-                        hosts.push(host);
-                    }
-                }
-                let mut metrics = [(text::REVIEW_SIZE, file_size(model.total_bytes)), (text::REVIEW_LICENSE, model.license.clone()), (text::REVIEW_HOST, hosts.join(" · "))];
-                if let Some(w) = &warning && let (Some(need), Some(have)) = (w.required, w.available) {
-                    ui.text(format!("{} · {}", model.license, hosts.join(" · "))).w_fill().text_size(theme.typography.description);
-                    metrics[1] = (text::MEMORY_NEED, model_hardware::gib(need));
-                    let mut amount = model_hardware::gib(have);
-                    if let Some(bytes) = w.reserve {
-                        amount.push_str(&format!("\n{}", tr!(text::RESERVE_AMOUNT, size = model_hardware::gib(bytes))));
-                    }
-                    metrics[2] = (text::MEMORY_HAVE, amount);
-                }
-                ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                    for (label, value) in metrics {
-                        ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
-                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                            ui.text(if value.is_empty() { "—" } else { &value }).w_fill().font_weight(FontWeight::SEMIBOLD);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-sm">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="w-full font-semibold">{&model.name}</text>
                         });
-                    }
-                });
-                if review.auto_apply.is_some() {
-                    ui.text(tr!(text::APPLY_AFTER_DOWNLOAD)).text_size(theme.typography.description);
-                }
-                if let Some(companion) = &companion {
-                    ui.text(companion.summary());
-                    let note = if review.companion_vad.as_ref().is_some_and(|cv| cv.check_only) {
-                        text::CHECK_VAD
-                    } else {
-                        text::WITH_VAD
-                    };
-                    ui.text(note.to_string()).text_size(theme.typography.description);
-                }
-                if warning.is_some() || !model.restrictions.is_empty() {
-                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
-                        // Only a guide: the download can still be agreed to and started.
-                        if let Some(warning) = &warning {
-                            show_warning(ui, theme, warning);
-                        }
-                        for kind in &model.restrictions {
-                            let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
-                            let title = model.restriction_words(known, "title").unwrap_or_default();
-                            let note = model.restriction_words(known, "note").unwrap_or_default();
-                            status_readout(ui, theme, ReadoutTone::Warning, &title);
-                            ui.text(note).w_fill().text_size(theme.typography.description);
-                        }
-                    });
-                }
-                if let Some(notice) = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty()) {
-                    ui.text(notice.to_string()).text_size(theme.typography.description);
-                }
-                let connection =
-                    if model.target == "voicevox" { text::CONNECTION_NOTICE_VOICEVOX } else { text::CONNECTION_NOTICE };
-                ui.text(connection.to_string()).text_size(theme.typography.description);
-
-                let breakdown = tr!(text::BREAKDOWN).to_string();
-                let listed: Vec<&CatalogModel> = std::iter::once(&model).chain(companion.as_ref()).collect();
-                fold(ui, theme, &breakdown, &mut breakdown_open, |ui| {
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        for entry in &listed {
-                            if companion.is_some() {
-                                ui.text(&entry.name).font_weight(FontWeight::SEMIBOLD).text_size(theme.typography.description);
-                            }
-                            if !entry.provider.is_empty() {
-                                ui.text(tr!(text::PROVIDER, provider = &entry.provider)).text_size(theme.typography.description);
-                            }
-                            ui.text(tr!(text::SOURCE)).text_size(theme.typography.description);
-                            links(ui, theme, urls, &entry.sources, &mut review.link_error);
-                            ui.text(tr!(text::LICENSE_LINKS)).text_size(theme.typography.description);
-                            links(ui, theme, urls, &entry.licenses, &mut review.link_error);
-                            ui.text(tr!(text::DESTINATION)).text_size(theme.typography.description);
-                            ui.text(&entry.destination).mono().text_size(theme.typography.description).selectable();
-                            for (filename, size) in &entry.artifacts {
-                                let exact = tr!(text::EXACT_BYTES, bytes = grouped(*size)).to_string();
-                                let line = format!("{filename} · {exact} ({})", file_size(*size));
-                                ui.text(line).mono().text_size(theme.typography.description);
+                        let mut hosts = Vec::new();
+                        for source in &model.sources {
+                            let host = source.split_once("://").map_or(source.as_str(), |(_, rest)| rest.split('/').next().unwrap_or_default());
+                            if !hosts.contains(&host) {
+                                hosts.push(host);
                             }
                         }
-                        ui.text(tr!(text::NO_START)).text_size(theme.typography.description);
-                    });
-                });
-                if let Some(url) = &review.link_error {
-                    segal_cpui::components::status_banner(ui, theme, ReadoutTone::Failed, |ui| {
-                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::LINK_ERROR).to_string());
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            ui.text(url).w_fill().mono().text_size(theme.typography.description).selectable();
-                            if ui.button(text::COPY_ADDRESS.to_string()).small().outline().clicked() {
-                                ui.copy_text(url);
+                        let mut metrics = [(text::REVIEW_SIZE, file_size(model.total_bytes)), (text::REVIEW_LICENSE, model.license.clone()), (text::REVIEW_HOST, hosts.join(" · "))];
+                        if let Some(w) = &warning && let (Some(need), Some(have)) = (w.required, w.available) {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="w-full text-description">{format!("{} · {}", model.license, hosts.join(" · "))}</text>
+                            });
+                            metrics[1] = (text::MEMORY_NEED, model_hardware::gib(need));
+                            let mut amount = model_hardware::gib(have);
+                            if let Some(bytes) = w.reserve {
+                                amount.push_str(&format!("\n{}", tr!(text::RESERVE_AMOUNT, size = model_hardware::gib(bytes))));
                             }
+                            metrics[2] = (text::MEMORY_HAVE, amount);
+                        }
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-sm">
+                                {
+                                    for (label, value) in metrics {
+                                        segal_cpui::view!(ui, theme, {
+                                            <col class="w-full p-sm gap-xs bg-surface rounded-control">
+                                                <text class="text-description text-secondary">{label.to_string()}</text>
+                                                <text class="w-full font-semibold">{if value.is_empty() { "—" } else { &value }}</text>
+                                            </col>
+                                        });
+                                    }
+                                }
+                            </row>
                         });
-                    });
-                }
-
-                crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
-                // One more box per restriction, each ticked on its own. A kind without words
-                // has no box, so it can never be acknowledged.
-                for kind in model.restrictions.iter().filter(|kind| RESTRICTIONS.contains(&kind.as_str())) {
-                    let Some(words) = model.restriction_words(kind, "acknowledge") else { continue };
-                    let mut ticked = review.acknowledged.contains(kind);
-                    if crate::first_run::wrapped_checkbox(ui, theme, &mut ticked, &words, false).changed() {
-                        if ticked {
-                            review.acknowledged.insert(kind.clone());
-                        } else {
-                            review.acknowledged.remove(kind);
+                        if review.auto_apply.is_some() {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description">{tr!(text::APPLY_AFTER_DOWNLOAD)}</text>
+                            });
                         }
+                        if let Some(companion) = &companion {
+                            segal_cpui::view!(ui, theme, {
+                                <text>{companion.summary()}</text>
+                            });
+                            let note = if review.companion_vad.as_ref().is_some_and(|cv| cv.check_only) {
+                                text::CHECK_VAD
+                            } else {
+                                text::WITH_VAD
+                            };
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description">{note.to_string()}</text>
+                            });
+                        }
+                        if warning.is_some() || !model.restrictions.is_empty() {
+                            segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                                // Only a guide: the download can still be agreed to and started.
+                                if let Some(warning) = &warning {
+                                    show_warning(ui, theme, warning);
+                                }
+                                for kind in &model.restrictions {
+                                    let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
+                                    let title = model.restriction_words(known, "title").unwrap_or_default();
+                                    let note = model.restriction_words(known, "note").unwrap_or_default();
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Warning} message={&title} />
+                                        <text class="w-full text-description">{note}</text>
+                                    });
+                                }
+                            });
+                        }
+                        if let Some(notice) = Key::find(&format!("model_downloads.notice_{}", model.notice)).filter(|key| key.variables().is_empty()) {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description">{notice.to_string()}</text>
+                            });
+                        }
+                        let connection =
+                            if model.target == "voicevox" { text::CONNECTION_NOTICE_VOICEVOX } else { text::CONNECTION_NOTICE };
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-description">{connection.to_string()}</text>
+                        });
+
+                        let breakdown = tr!(text::BREAKDOWN).to_string();
+                        let listed: Vec<&CatalogModel> = std::iter::once(&model).chain(companion.as_ref()).collect();
+                        fold(ui, theme, &breakdown, &mut breakdown_open, |ui| {
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        for entry in &listed {
+                                            if companion.is_some() {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="font-semibold text-description">{&entry.name}</text>
+                                                });
+                                            }
+                                            if !entry.provider.is_empty() {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="text-description">{tr!(text::PROVIDER, provider = &entry.provider)}</text>
+                                                });
+                                            }
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="text-description">{tr!(text::SOURCE)}</text>
+                                            });
+                                            links(ui, theme, urls, &entry.sources, &mut review.link_error);
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="text-description">{tr!(text::LICENSE_LINKS)}</text>
+                                            });
+                                            links(ui, theme, urls, &entry.licenses, &mut review.link_error);
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="text-description">{tr!(text::DESTINATION)}</text>
+                                                <text class="font-mono text-description select-text">{&entry.destination}</text>
+                                            });
+                                            for (filename, size) in &entry.artifacts {
+                                                let exact = tr!(text::EXACT_BYTES, bytes = grouped(*size)).to_string();
+                                                let line = format!("{filename} · {exact} ({})", file_size(*size));
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="font-mono text-description">{line}</text>
+                                                });
+                                            }
+                                        }
+                                        segal_cpui::view!(ui, theme, {
+                                            <text class="text-description">{tr!(text::NO_START)}</text>
+                                        });
+                                    }
+                                </col>
+                            });
+                        });
+                        if let Some(url) = &review.link_error {
+                            segal_cpui::components::status_banner(ui, theme, ReadoutTone::Failed, |ui| {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&tr!(text::LINK_ERROR).to_string()} />
+                                    <row class="w-full items-center gap-sm">
+                                        {
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="w-full font-mono text-description select-text">{url}</text>
+                                            });
+                                            if ui.button(text::COPY_ADDRESS.to_string()).small().outline().clicked() {
+                                                ui.copy_text(url);
+                                            }
+                                        }
+                                    </row>
+                                });
+                            });
+                        }
+
+                        crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
+                        // One more box per restriction, each ticked on its own. A kind without words
+                        // has no box, so it can never be acknowledged.
+                        for kind in model.restrictions.iter().filter(|kind| RESTRICTIONS.contains(&kind.as_str())) {
+                            let Some(words) = model.restriction_words(kind, "acknowledge") else { continue };
+                            let mut ticked = review.acknowledged.contains(kind);
+                            if crate::first_run::wrapped_checkbox(ui, theme, &mut ticked, &words, false).changed() {
+                                if ticked {
+                                    review.acknowledged.insert(kind.clone());
+                                } else {
+                                    review.acknowledged.remove(kind);
+                                }
+                            }
+                        }
+                        let agreed = can_start(&model, review.consent, &review.acknowledged);
+                        let (back_words, start_words) = (text::BACK.to_string(), text::START.to_string());
+                        (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, agreed, busy);
                     }
-                }
-                let agreed = can_start(&model, review.consent, &review.acknowledged);
-                let (back_words, start_words) = (text::BACK.to_string(), text::START.to_string());
-                (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, agreed, busy);
+                </col>
             });
         });
         self.breakdown_open = breakdown_open;
@@ -2735,8 +2845,10 @@ pub fn warning_words(warning: &Warning) -> String {
 /// The warning of a model that may be too heavy: its mark, and why.
 fn show_warning(ui: &mut Ui<'_>, theme: &SegalTheme, warning: &Warning) {
     use astarot_i18n::keys::model_catalog::hardware_warning as words;
-    status_readout(ui, theme, ReadoutTone::Warning, &tr!(words::BADGE).to_string());
-    ui.text(warning_words(warning)).text_size(theme.typography.description);
+    segal_cpui::view!(ui, theme, {
+        <status_readout tone={ReadoutTone::Warning} message={&tr!(words::BADGE).to_string()} />
+        <text class="text-description">{warning_words(warning)}</text>
+    });
 }
 
 /// The links of a list, a paragraph each: a long address goes on in the next line. A link that

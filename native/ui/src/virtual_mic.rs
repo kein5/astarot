@@ -370,14 +370,20 @@ impl VirtualMic {
     pub fn show_entry(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> bool {
         let found = self.status.as_ref().is_some_and(|status| !status.cables.is_empty());
         let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let words = if found { text::entry::FOUND } else { text::entry::MISSING };
-            ui.text(words.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
-            let button = ui.button(tr!(text::entry::OPEN)).small().outline().response();
-            focused = button.focused();
-            if button.clicked() {
-                self.open_guide(ui);
-            }
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-xs">
+                {
+                    let words = if found { text::entry::FOUND } else { text::entry::MISSING };
+                    segal_cpui::view!(ui, theme, {
+                        <text class="text-description text-muted">{words.to_string()}</text>
+                    });
+                    let button = ui.button(tr!(text::entry::OPEN)).small().outline().response();
+                    focused = button.focused();
+                    if button.clicked() {
+                        self.open_guide(ui);
+                    }
+                }
+            </col>
         });
         focused
     }
@@ -415,121 +421,137 @@ impl VirtualMic {
         let link_failed = self.link_failed;
         let title = if cable.is_none() { text::install::GUIDE_TITLE } else { text::TITLE }.to_string();
         dialog(ui, theme, GUIDE_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(tr!(text::PURPOSE)).w_fill().text_size(small);
-                ui.text(tr!(text::NOT_NEEDED)).text_size(small);
-                let Some(cable) = &cable else {
-                    use cpui::IconName;
-                    use text::install as guide;
-                    let p = theme.palette;
-                    let gap = theme.spacing.small;
-                    let looking = if status.list_failed { guide::LIST_ERROR } else { guide::SEARCHING };
-                    let ink = if status.list_failed { p.state_warning } else { p.primary };
-                    ui.row().w_fill().items_center().gap(gap).p(gap).rounded(theme.radii.control)
-                        .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.45)).children(|ui| {
-                            ui.icon(if status.list_failed { IconName::Warning } else { IconName::Locate }).size(small).text_color(ink);
-                            ui.text(looking.to_string()).w_fill().text_size(small).text_color(ink).aria_role(Role::Status);
-                        });
-                    let wide = ui.available_width() >= 438. * theme.ui_scaling_percent as f32 / 100.;
-                    let steps = if wide { ui.row().items_stretch() } else { ui.column() };
-                    steps.w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        for (icon, color, title, literal, detail) in [
-                            (IconName::ArrowDown, p.primary, guide::ZIP_TITLE, "", guide::ZIP_DETAIL),
-                            (IconName::ShieldCheck, p.state_warning, guide::ADMIN_TITLE, "VBCABLE_Setup_x64.exe", guide::ADMIN_DETAIL),
-                            (IconName::Refresh, p.success, guide::DRIVER_TITLE, "Install Driver", guide::DRIVER_DETAIL),
-                        ] {
-                            if !literal.is_empty() && wide {
-                                ui.column().justify_center().children(|ui| { ui.icon(IconName::ChevronRight).size(small).text_color(quiet); });
-                            }
-                            ui.column().w_fill().items_center().p(theme.spacing.xsmall).gap(theme.spacing.xsmall)
-                                .bg(p.surface).rounded(theme.radii.control).border(1., p.border).children(|ui| {
-                                    ui.icon(icon).size(theme.typography.title).text_color(color);
-                                    ui.text(title.to_string()).w_fill().text_align(cpui::Align::Center).text_size(small).font_weight(FontWeight::SEMIBOLD);
-                                    if !literal.is_empty() {
-                                        ui.text(literal).mono().w_fill().text_align(cpui::Align::Center).text_size(small * 0.9).selectable();
-                                    }
-                                    ui.text(detail.to_string()).w_fill().text_size(small).text_align(cpui::Align::Center);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-sm">
+                    {
+                        ui.text(tr!(text::PURPOSE)).w_fill().text_size(small);
+                        ui.text(tr!(text::NOT_NEEDED)).text_size(small);
+                        let Some(cable) = &cable else {
+                            use cpui::IconName;
+                            use text::install as guide;
+                            let p = theme.palette;
+                            let gap = theme.spacing.small;
+                            let looking = if status.list_failed { guide::LIST_ERROR } else { guide::SEARCHING };
+                            let ink = if status.list_failed { p.state_warning } else { p.primary };
+                            ui.row().w_fill().items_center().gap(gap).p(gap).rounded(theme.radii.control)
+                                .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.45)).children(|ui| {
+                                    ui.icon(if status.list_failed { IconName::Warning } else { IconName::Locate }).size(small).text_color(ink);
+                                    ui.text(looking.to_string()).w_fill().text_size(small).text_color(ink).aria_role(Role::Status);
                                 });
-                        }
-                    });
-                    ui.text(format!("{} {}", guide::THIRD_PARTY, guide::EARLY)).w_fill().text_size(small).text_color(quiet);
-                    if link_failed {
-                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_downloads::LINK_ERROR).to_string());
-                        // i18n-exempt: a URL to copy
-                        ui.text(VB_CABLE_URL).mono().text_size(small).selectable();
-                    }
-                    ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
-                        close = ui.button(tr!(text::CLOSE)).outline().clicked();
-                        let page = ui.button(tr!(text::install::OPEN_PAGE)).icon(IconName::ExternalLink).primary().response();
-                        focus_when_shown(ui, &page);
-                        open_page = page.clicked();
-                    });
-                    return;
-                };
-                let (playback, recording) = (&cable.playback_label, &cable.recording_label);
-
-                let p = theme.palette;
-                let gap = theme.spacing.small;
-                let on_cable = status.output_is(cable);
-                let adjust = !on_cable && self.offers_output_setting;
-                if status.cables.len() > 1 {
-                    let options: Vec<(String, String)> =
-                        status.cables.iter().map(|cable| (cable.playback.clone(), cable.playback_label.clone())).collect();
-                    ui.select(&mut chosen, &options).w_fill().disabled(running).aria_label(tr!(text::found::CHOOSE));
-                }
-                signal_path(ui, theme, playback, recording, on_cable);
-                ui.column().w_fill().p(gap).gap(theme.spacing.xsmall).rounded(theme.radii.control)
-                    .bg(segal_cpui::tint_over(p.primary.alpha(0.08), p.surface)).border(1., p.primary.alpha(0.4)).children(|ui| {
-                    step(ui, theme, 1, text::found::ROUTE_SETUP);
-                    let output = if on_cable {
-                        tr!(text::found::OUTPUT_SET, playback = playback).to_string()
-                    } else {
-                        tr!(text::found::OUTPUT_UNSET, playback = playback).to_string()
-                    };
-                    ui.text(output).w_fill().text_size(small);
-                    if adjust {
-                        let open = ui.button(tr!(text::found::OPEN_TTS)).small().primary().disabled(running).response();
-                        focus_when_shown(ui, &open);
-                        open_tts = open.clicked();
-                    }
-                });
-
-                step(ui, theme, 2, text::test::HEADING);
-                ui.row().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    ui.icon(cpui::IconName::Warning).size(small).text_color(p.state_warning);
-                    ui.text(tr!(text::test::HEARD_BY_OTHERS)).w_fill().text_size(small).text_color(p.state_warning);
-                });
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let words = if running { text::test::RUNNING } else { text::test::START };
-                    let play = ui.button(words.to_string()).icon(cpui::IconName::Play).small()
-                        .when(on_cable, |b| b.primary()).when(!on_cable, |b| b.outline())
-                        .tooltip(tr!(text::test::WHAT, playback = playback, recording = recording).to_string()).disabled(running).response();
-                    if !adjust { focus_when_shown(ui, &play); }
-                    start = play.clicked();
-                    let meter = tr!(text::test::METER, recording = recording).to_string();
-                    match &check {
-                        // The level as it is now; before the first line, that the test runs.
-                        Check::Running => match live_level {
-                            Some(level) => level_meter(ui, theme, &meter, level),
-                            None => {
-                                progress(ui, theme, ReadoutTone::Info, &meter, None);
+                            let wide = ui.available_width() >= 438. * theme.ui_scaling_percent as f32 / 100.;
+                            let steps = if wide { ui.row().items_stretch() } else { ui.column() };
+                            steps.w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                                for (icon, color, title, literal, detail) in [
+                                    (IconName::ArrowDown, p.primary, guide::ZIP_TITLE, "", guide::ZIP_DETAIL),
+                                    (IconName::ShieldCheck, p.state_warning, guide::ADMIN_TITLE, "VBCABLE_Setup_x64.exe", guide::ADMIN_DETAIL),
+                                    (IconName::Refresh, p.success, guide::DRIVER_TITLE, "Install Driver", guide::DRIVER_DETAIL),
+                                ] {
+                                    if !literal.is_empty() && wide {
+                                        ui.column().justify_center().children(|ui| { ui.icon(IconName::ChevronRight).size(small).text_color(quiet); });
+                                    }
+                                    ui.column().w_fill().items_center().p(theme.spacing.xsmall).gap(theme.spacing.xsmall)
+                                        .bg(p.surface).rounded(theme.radii.control).border(1., p.border).children(|ui| {
+                                            ui.icon(icon).size(theme.typography.title).text_color(color);
+                                            ui.text(title.to_string()).w_fill().text_align(cpui::Align::Center).text_size(small).font_weight(FontWeight::SEMIBOLD);
+                                            if !literal.is_empty() {
+                                                ui.text(literal).mono().w_fill().text_align(cpui::Align::Center).text_size(small * 0.9).selectable();
+                                            }
+                                            ui.text(detail.to_string()).w_fill().text_size(small).text_align(cpui::Align::Center);
+                                        });
+                                }
+                            });
+                            ui.text(format!("{} {}", guide::THIRD_PARTY, guide::EARLY)).w_fill().text_size(small).text_color(quiet);
+                            if link_failed {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&tr!(model_downloads::LINK_ERROR).to_string()} />
+                                });
+                                // i18n-exempt: a URL to copy
+                                ui.text(VB_CABLE_URL).mono().text_size(small).selectable();
                             }
-                        },
-                        Check::Done(result) => level_meter(ui, theme, &meter, result.level()),
-                        _ => level_meter(ui, theme, &meter, 0.0),
-                    }
-                    if matches!(check, Check::Idle) {
-                        ui.text(text::found::ROUTE_IDLE.to_string()).text_size(small).text_color(quiet);
-                    }
-                });
-                check_outcome(ui, theme, &check, playback, recording);
+                            ui.flow().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
+                                close = ui.button(tr!(text::CLOSE)).outline().clicked();
+                                let page = ui.button(tr!(text::install::OPEN_PAGE)).icon(IconName::ExternalLink).primary().response();
+                                focus_when_shown(ui, &page);
+                                open_page = page.clicked();
+                            });
+                            return;
+                        };
+                        let (playback, recording) = (&cable.playback_label, &cable.recording_label);
 
-                step(ui, theme, 3, text::vrchat::HEADING);
-                ui.text(tr!(text::vrchat::SELECT, recording = recording)).text_size(small);
-                ui.text(tr!(text::vrchat::CONFIRM)).text_size(small);
-                ui.row().w_fill().justify_end().children(|ui| {
-                    close = ui.button(tr!(text::DONE)).outline().disabled(running).clicked();
-                });
+                        let p = theme.palette;
+                        let gap = theme.spacing.small;
+                        let on_cable = status.output_is(cable);
+                        let adjust = !on_cable && self.offers_output_setting;
+                        if status.cables.len() > 1 {
+                            let options: Vec<(String, String)> =
+                                status.cables.iter().map(|cable| (cable.playback.clone(), cable.playback_label.clone())).collect();
+                            ui.select(&mut chosen, &options).w_fill().disabled(running).aria_label(tr!(text::found::CHOOSE));
+                        }
+                        signal_path(ui, theme, playback, recording, on_cable);
+                        ui.column().w_fill().p(gap).gap(theme.spacing.xsmall).rounded(theme.radii.control)
+                            .bg(segal_cpui::tint_over(p.primary.alpha(0.08), p.surface)).border(1., p.primary.alpha(0.4)).children(|ui| {
+                            step(ui, theme, 1, text::found::ROUTE_SETUP);
+                            let output = if on_cable {
+                                tr!(text::found::OUTPUT_SET, playback = playback).to_string()
+                            } else {
+                                tr!(text::found::OUTPUT_UNSET, playback = playback).to_string()
+                            };
+                            ui.text(output).w_fill().text_size(small);
+                            if adjust {
+                                let open = ui.button(tr!(text::found::OPEN_TTS)).small().primary().disabled(running).response();
+                                focus_when_shown(ui, &open);
+                                open_tts = open.clicked();
+                            }
+                        });
+
+                        step(ui, theme, 2, text::test::HEADING);
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-xs">
+                                {
+                                    ui.icon(cpui::IconName::Warning).size(small).text_color(p.state_warning);
+                                    ui.text(tr!(text::test::HEARD_BY_OTHERS)).w_fill().text_size(small).text_color(p.state_warning);
+                                }
+                            </row>
+                            <row class="w-full gap-sm items-center">
+                                {
+                                    let words = if running { text::test::RUNNING } else { text::test::START };
+                                    let play = ui.button(words.to_string()).icon(cpui::IconName::Play).small()
+                                        .when(on_cable, |b| b.primary()).when(!on_cable, |b| b.outline())
+                                        .tooltip(tr!(text::test::WHAT, playback = playback, recording = recording).to_string()).disabled(running).response();
+                                    if !adjust { focus_when_shown(ui, &play); }
+                                    start = play.clicked();
+                                    let meter = tr!(text::test::METER, recording = recording).to_string();
+                                    match &check {
+                                        // The level as it is now; before the first line, that the test runs.
+                                        Check::Running => match live_level {
+                                            Some(level) => level_meter(ui, theme, &meter, level),
+                                            None => {
+                                                progress(ui, theme, ReadoutTone::Info, &meter, None);
+                                            }
+                                        },
+                                        Check::Done(result) => level_meter(ui, theme, &meter, result.level()),
+                                        _ => level_meter(ui, theme, &meter, 0.0),
+                                    }
+                                    if matches!(check, Check::Idle) {
+                                        ui.text(text::found::ROUTE_IDLE.to_string()).text_size(small).text_color(quiet);
+                                    }
+                                }
+                            </row>
+                        });
+                        check_outcome(ui, theme, &check, playback, recording);
+
+                        step(ui, theme, 3, text::vrchat::HEADING);
+                        ui.text(tr!(text::vrchat::SELECT, recording = recording)).text_size(small);
+                        ui.text(tr!(text::vrchat::CONFIRM)).text_size(small);
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full justify-end">
+                                {
+                                    close = ui.button(tr!(text::DONE)).outline().disabled(running).clicked();
+                                }
+                            </row>
+                        });
+                    }
+                </col>
             });
         });
         // Escape closes the dialog inside its own drawing. Not while the test runs: its answer
@@ -573,11 +595,19 @@ impl VirtualMic {
 }
 
 fn step(ui: &mut Ui<'_>, theme: &SegalTheme, number: u8, label: Key) {
-    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-        ui.row().px(5).rounded(theme.typography.body).border(1., theme.palette.border).children(|ui| {
-            ui.text(number.to_string()).text_size(theme.typography.description);
-        });
-        ui.heading(label.to_string()).w_fill().text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full items-center gap-sm">
+            {
+                ui.row().px(5).rounded(theme.typography.body).border(1., theme.palette.border).children(|ui| {
+                    segal_cpui::view!(ui, theme, {
+                        <text class="text-description">{number.to_string()}</text>
+                    });
+                });
+                segal_cpui::view!(ui, theme, {
+                    <heading class="w-full text-body font-semibold">{label.to_string()}</heading>
+                });
+            }
+        </row>
     });
 }
 
@@ -636,14 +666,20 @@ fn check_outcome(ui: &mut Ui<'_>, theme: &SegalTheme, check: &Check, playback: &
                 }
                 message.to_string()
             });
-            status_readout(ui, theme, ReadoutTone::Failed, &words);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&words} />
+            });
         }
         Check::Done(result) if result.stopped => status_readout(ui, theme, ReadoutTone::Info, &tr!(text::test::STOPPED).to_string()),
         Check::Done(result) if result.heard => {
-            status_readout(ui, theme, ReadoutTone::Active, &tr!(text::test::HEARD, recording = recording).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Active} message={&tr!(text::test::HEARD, recording = recording).to_string()} />
+            });
         }
         Check::Done(_) => {
-            status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::test::NOT_HEARD, recording = recording).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&tr!(text::test::NOT_HEARD, recording = recording).to_string()} />
+            });
             ui.text(tr!(text::test::HINT_VOLUME, playback = playback, recording = recording)).text_size(small);
             ui.text(tr!(text::test::HINT_RESTART)).text_size(small);
         }

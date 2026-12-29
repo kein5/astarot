@@ -32,7 +32,7 @@ use astarot_i18n::keys::cpui::settings::ocr as own_text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_group_with_hint, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_group_with_hint};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -465,7 +465,9 @@ impl OcrPage {
                         None => segal_cpui::loading_readout(ui, theme, &text::readiness::CHECKING.to_string(), 0),
                         Some(ids) => {
                             if let Some(refusal) = self.downloads.refusal() {
-                                status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+                                });
                             }
                             pressed.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(ids)));
                             self.downloads.register_scroll_anchors(page);
@@ -476,71 +478,79 @@ impl OcrPage {
         }
 
         page.section(ui, sections::OCR_DETECTION, |ui, page| {
-            setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
-                if let Some(found) = self.show_detector(ui, theme, page, config, link) {
-                    pressed.merge(found);
-                }
-                let vr = self.capture.as_ref().is_some_and(|capture| texts_of(capture, "available_sources").iter().any(|source| source == "vr"));
-                if page.arrives_at(rows::VR_REGION) {
-                    self.edit_vr = true;
-                } else if page.arrives_at(rows::REGION) {
-                    self.edit_vr = false;
-                }
-                if vr {
-                    ui.segmented(&mut self.edit_vr).small().aria_label(text::region::LABEL)
-                        .aria_description(text::region::SOURCE_SWITCH).children(|group| {
-                        for (value, title) in [(false, text::region::DESKTOP_TAB), (true, text::region::VR_TAB)] {
-                            let button = group.item(value, title).response();
-                            page.tab_stop(&button);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::DETECTION).to_string()}>
+                    {
+                        if let Some(found) = self.show_detector(ui, theme, page, config, link) {
+                            pressed.merge(found);
                         }
-                    });
-                }
-                self.show_region(ui, theme, page, config, link, vr && self.edit_vr);
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::CHATBOX_FILTER,
-                        label: text::chatbox_filter::LABEL,
-                        description: Some(text::chatbox_filter::DESC),
-                        on: config.read(keys::OCR_CHATBOX_FILTER),
-                        name: "ocr_chatbox_filter",
-                        blocked: None,
-                    },
-                );
+                        let vr = self.capture.as_ref().is_some_and(|capture| texts_of(capture, "available_sources").iter().any(|source| source == "vr"));
+                        if page.arrives_at(rows::VR_REGION) {
+                            self.edit_vr = true;
+                        } else if page.arrives_at(rows::REGION) {
+                            self.edit_vr = false;
+                        }
+                        if vr {
+                            ui.segmented(&mut self.edit_vr).small().aria_label(text::region::LABEL)
+                                .aria_description(text::region::SOURCE_SWITCH).children(|group| {
+                                for (value, title) in [(false, text::region::DESKTOP_TAB), (true, text::region::VR_TAB)] {
+                                    let button = group.item(value, title).response();
+                                    page.tab_stop(&button);
+                                }
+                            });
+                        }
+                        self.show_region(ui, theme, page, config, link, vr && self.edit_vr);
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::CHATBOX_FILTER,
+                                label: text::chatbox_filter::LABEL,
+                                description: Some(text::chatbox_filter::DESC),
+                                on: config.read(keys::OCR_CHATBOX_FILTER),
+                                name: "ocr_chatbox_filter",
+                                blocked: None,
+                            },
+                        );
+                    }
+                </setting_group>
             });
         });
         let shown = page.advanced(ui, |ui, page| {
             page.section(ui, sections::OCR_CAPTURE, |ui, page| {
-                setting_group(ui, theme, &tr!(text::CAPTURE_TARGET).to_string(), |ui| {
-                    let saved: String = config.read(keys::OCR_WINDOW_TITLE);
-                    let pending = self.writes.is_pending(rows::WINDOW_TITLE);
-                    let refusal = self.writes.refusal(rows::WINDOW_TITLE).map(str::to_owned);
-                    let typed = text_row(
-                        ui,
-                        theme,
-                        page,
-                        &mut self.texts,
-                        TextRow {
-                            blocked: None,
-                            range: None,
-                            id: rows::WINDOW_TITLE,
-                            label: text::window_title::LABEL,
-                            description: Some(text::window_title::DESC),
-                            saved: &saved,
-                            placeholder: Some(example_placeholder("VRChat")),
-                            width: 240.0,
-                            disabled: !ready,
-                            pending,
-                            refusal: refusal.as_deref(),
-                        },
-                    );
-                    if let Some(typed) = typed {
-                        self.save_window_title(&typed, config, link);
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::CAPTURE_TARGET).to_string()}>
+                        {
+                            let saved: String = config.read(keys::OCR_WINDOW_TITLE);
+                            let pending = self.writes.is_pending(rows::WINDOW_TITLE);
+                            let refusal = self.writes.refusal(rows::WINDOW_TITLE).map(str::to_owned);
+                            let typed = text_row(
+                                ui,
+                                theme,
+                                page,
+                                &mut self.texts,
+                                TextRow {
+                                    blocked: None,
+                                    range: None,
+                                    id: rows::WINDOW_TITLE,
+                                    label: text::window_title::LABEL,
+                                    description: Some(text::window_title::DESC),
+                                    saved: &saved,
+                                    placeholder: Some(example_placeholder("VRChat")),
+                                    width: 240.0,
+                                    disabled: !ready,
+                                    pending,
+                                    refusal: refusal.as_deref(),
+                                },
+                            );
+                            if let Some(typed) = typed {
+                                self.save_window_title(&typed, config, link);
+                            }
+                        }
+                    </setting_group>
                 });
             });
             page.section(ui, sections::OCR_PERFORMANCE, |ui, page| {
@@ -565,12 +575,18 @@ impl OcrPage {
         let (tone, words) = status_words(self.readiness.as_ref(), self.capture.as_ref());
         let ready = link.is_some_and(CoreLink::is_ready);
         let mut again = false;
-        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-            status_readout(ui, theme, tone, &words);
-            let disabled = !ready || self.readiness_read.is_pending();
-            let response = ui.button("").icon(cpui::IconName::Refresh).tooltip(text::models::REFRESH.to_string()).aria_label(text::models::REFRESH.to_string()).small().outline().disabled(disabled).response();
-            land(ui, page, rows::STATUS, &response, disabled);
-            again = response.clicked() && !disabled;
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full gap-sm items-center">
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={tone} message={&words} />
+                    });
+                    let disabled = !ready || self.readiness_read.is_pending();
+                    let response = ui.button("").icon(cpui::IconName::Refresh).tooltip(text::models::REFRESH.to_string()).aria_label(text::models::REFRESH.to_string()).small().outline().disabled(disabled).response();
+                    land(ui, page, rows::STATUS, &response, disabled);
+                    again = response.clicked() && !disabled;
+                }
+            </row>
         });
         if again && let Some(link) = link {
             self.ask_readiness(link);
@@ -641,7 +657,9 @@ impl OcrPage {
             },
         );
         let tone = if installed && preferred { ReadoutTone::Active } else { ReadoutTone::Info };
-        status_readout(ui, theme, tone, &status);
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={tone} message={&status} />
+        });
         let pressed = self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&[model]));
         self.downloads.register_scroll_anchors(page);
         Some(pressed)
@@ -705,34 +723,46 @@ impl OcrPage {
                         if button.clicked() && !off { changed = Some(center); }
                     });
                 });
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    for edge in Edge::ALL {
-                        let edge_label = edge.label().to_string();
-                        let slider_id = edge.slider_id(vr);
-                        let said_name = [label.as_str(), edge_label.as_str()].join(": ");
-                        let said = |percent: i64| format!("{percent}%");
-                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                            ui.text(&edge_label).text_size(theme.typography.description);
-                            let spec = SliderSpec {
-                                blocked: None,
-                                id: slider_id,
-                                name: &said_name,
-                                description: Some(&description),
-                                value: percent_of(shown, edge),
-                                min: edge.min(),
-                                max: 100,
-                                step: 1,
-                                said: &said,
-                                disabled: !ready || pending,
-                            };
-                            let slid = slider_field(ui, page, &mut self.sliders, spec);
-                            focused |= slid.focused;
-                            if let Some(percent) = slid.save {
-                                changed = Some(region_with(saved, edge, percent));
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-xs">
+                        {
+                            for edge in Edge::ALL {
+                                let edge_label = edge.label().to_string();
+                                let slider_id = edge.slider_id(vr);
+                                let said_name = [label.as_str(), edge_label.as_str()].join(": ");
+                                let said = |percent: i64| format!("{percent}%");
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full gap-sm items-center">
+                                        {
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="text-description">{&edge_label}</text>
+                                            });
+                                            let spec = SliderSpec {
+                                                blocked: None,
+                                                id: slider_id,
+                                                name: &said_name,
+                                                description: Some(&description),
+                                                value: percent_of(shown, edge),
+                                                min: edge.min(),
+                                                max: 100,
+                                                step: 1,
+                                                said: &said,
+                                                disabled: !ready || pending,
+                                            };
+                                            let slid = slider_field(ui, page, &mut self.sliders, spec);
+                                            focused |= slid.focused;
+                                            if let Some(percent) = slid.save {
+                                                changed = Some(region_with(saved, edge, percent));
+                                            }
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="text-secondary">{said(slid.shown)}</text>
+                                            });
+                                        }
+                                    </row>
+                                });
                             }
-                            ui.text(said(slid.shown)).text_color(theme.palette.secondary_text);
-                        });
-                    }
+                        }
+                    </col>
                 });
             });
             said_under(ui, theme, None, self.writes.refusal(row));

@@ -21,7 +21,7 @@ use astarot_core::protocol::input::{FromRequest, RealtimeSettingsChange};
 use astarot_i18n::keys::model_downloads::bundled_asr_proposal as text;
 use astarot_i18n::tr;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_readout, text_link};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, text_link};
 use serde_json::{Value, json};
 
 use crate::way_out::open_page;
@@ -208,10 +208,14 @@ impl BundledAsrProposal {
     pub fn show_outcome(&self, ui: &mut Ui<'_>, theme: &SegalTheme) {
         match self.outcome {
             Some(Outcome::Switched) => {
-                status_readout(ui, theme, ReadoutTone::Active, &tr!(text::SWITCHED).to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Active} message={&tr!(text::SWITCHED).to_string()} />
+                });
             }
             Some(Outcome::KeptExternal) => {
-                status_readout(ui, theme, ReadoutTone::Info, &tr!(text::KEPT_EXTERNAL).to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&tr!(text::KEPT_EXTERNAL).to_string()} />
+                });
             }
             None => {}
         }
@@ -283,10 +287,16 @@ impl BundledAsrProposal {
                                 .border(1., if next { color.alpha(0.5) } else { p.border })
                                 .bg(if next { segal_cpui::tint_over(color.alpha(0.1), p.surface) } else { p.surface }).children(|ui| {
                                     ui.icon(icon).size(theme.typography.title).text_color(color);
-                                    ui.column().w_fill().children(|ui| {
-                                        ui.text(label.to_string()).w_fill().text_size(small).text_color(color);
-                                        ui.text(server.to_string()).w_fill().font_weight(cpui::FontWeight::SEMIBOLD);
-                                        ui.text(hint.to_string()).w_fill().text_size(small).text_color(color);
+                                    segal_cpui::view!(ui, theme, {
+                                        <col class="w-full">
+                                            {
+                                                ui.text(label.to_string()).w_fill().text_size(small).text_color(color);
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="w-full font-semibold">{server.to_string()}</text>
+                                                });
+                                                ui.text(hint.to_string()).w_fill().text_size(small).text_color(color);
+                                            }
+                                        </col>
                                     });
                                 });
                         }
@@ -307,24 +317,34 @@ impl BundledAsrProposal {
                         .w_fill()
                         .text_size(theme.typography.description)
                         .text_color(theme.palette.secondary_text);
-                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
-                        let decline = ui.button(tr!(text::DECLINE)).outline().response();
-                        focus_when_shown(ui, &decline);
-                        decline_clicked = decline.clicked();
-                        let accept = ui.button(tr!(text::ACCEPT)).outline().disabled(!ready).response();
-                        accept_clicked = accept.clicked() && ready;
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full flex-wrap gap-sm justify-end">
+                            {
+                                let decline = ui.button(tr!(text::DECLINE)).outline().response();
+                                focus_when_shown(ui, &decline);
+                                decline_clicked = decline.clicked();
+                                let accept = ui.button(tr!(text::ACCEPT)).outline().disabled(!ready).response();
+                                accept_clicked = accept.clicked() && ready;
+                            }
+                        </row>
                     });
                 }
                 Phase::Switching => {
-                    ui.text(tr!(text::BODY)).w_fill();
-                    status_readout(ui, theme, ReadoutTone::Info, &tr!(text::SWITCHING).to_string());
-                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
-                        let _ = ui.button(tr!(text::DECLINE)).outline().disabled(true).response();
-                        let _ = ui.button(tr!(text::ACCEPT)).outline().disabled(true).response();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{tr!(text::BODY)}</text>
+                        <status_readout tone={ReadoutTone::Info} message={&tr!(text::SWITCHING).to_string()} />
+                        <row class="w-full flex-wrap gap-sm justify-end">
+                            {
+                                let _ = ui.button(tr!(text::DECLINE)).outline().disabled(true).response();
+                                let _ = ui.button(tr!(text::ACCEPT)).outline().disabled(true).response();
+                            }
+                        </row>
                     });
                 }
                 Phase::Failed { message } => {
-                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::FAILED).to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Failed} message={&tr!(text::FAILED).to_string()} />
+                    });
                     ui.text(message)
                         .w_fill()
                         .text_size(theme.typography.description)
@@ -332,17 +352,21 @@ impl BundledAsrProposal {
                     if has_open_page {
                         open_page_clicked = text_link(ui, theme, &open_page(PageId::Transcription), None).clicked();
                     }
-                    ui.row().w_fill().flex_wrap().gap(theme.spacing.small).justify_end().children(|ui| {
-                        let decline = ui.button(tr!(text::DECLINE)).outline().response();
-                        if !ready {
-                            focus_when_shown(ui, &decline);
-                        }
-                        decline_clicked = decline.clicked();
-                        let retry = ui.button(tr!(text::RETRY)).primary().disabled(!ready).response();
-                        if ready {
-                            focus_when_shown(ui, &retry);
-                        }
-                        accept_clicked = retry.clicked() && ready;
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full flex-wrap gap-sm justify-end">
+                            {
+                                let decline = ui.button(tr!(text::DECLINE)).outline().response();
+                                if !ready {
+                                    focus_when_shown(ui, &decline);
+                                }
+                                decline_clicked = decline.clicked();
+                                let retry = ui.button(tr!(text::RETRY)).primary().disabled(!ready).response();
+                                if ready {
+                                    focus_when_shown(ui, &retry);
+                                }
+                                accept_clicked = retry.clicked() && ready;
+                            }
+                        </row>
                     });
                 }
             });

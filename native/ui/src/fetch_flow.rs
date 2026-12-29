@@ -262,10 +262,12 @@ impl Fetch {
     }
 
     pub fn show_missing(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, ready: bool, stops: &mut dyn FnMut(&cpui::Response), words: [astarot_i18n::Key; 3]) {
-        use segal_cpui::{ReadoutTone, status_readout};
+        use segal_cpui::ReadoutTone;
         let [loading, failed, empty] = words;
         if self.catalog == Catalog::Failed {
-            status_readout(ui, theme, ReadoutTone::Failed, &failed.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&failed.to_string()} />
+            });
             let retry = ui.button(astarot_i18n::keys::model_downloads::CATALOG_RETRY.to_string()).disabled(!ready).response();
             if ready {
                 stops(&retry);
@@ -275,7 +277,9 @@ impl Fetch {
                 }
             }
         } else if self.catalog == Catalog::Loaded {
-            ui.text(empty.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <text class="text-description text-secondary">{empty.to_string()}</text>
+            });
         } else {
             segal_cpui::loading_readout(ui, theme, &loading.to_string(), 3);
         }

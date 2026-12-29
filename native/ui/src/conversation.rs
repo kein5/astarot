@@ -127,7 +127,9 @@ impl Editor {
                     && *id == entry.id
                     && who == label
                 {
-                    ui.text(tr!(t::RENAME, label = label)).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{tr!(t::RENAME, label = label)}</text>
+                    });
                     let cancel = ui.row().w_fill().items_center().children(|ui| {
                         ui.text_input(draft)
                             .w_fill()
@@ -149,17 +151,23 @@ impl Editor {
                         self.draft = None;
                     }
                 } else {
-                    ui.row().w_fill().items_center().children(|ui| {
-                        ui.text(format!("{speaker}  {name}")).w_fill();
-                        if button(
-                            ui,
-                            IconName::Edit,
-                            tr!(t::RENAME, label = label).to_string(),
-                            busy,
-                        ) {
-                            self.draft = Some((entry.id, label.clone(), name));
-                            ui.request_repaint();
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full items-center">
+                            {
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="w-full">{format!("{speaker}  {name}")}</text>
+                                });
+                                if button(
+                                    ui,
+                                    IconName::Edit,
+                                    tr!(t::RENAME, label = label).to_string(),
+                                    busy,
+                                ) {
+                                    self.draft = Some((entry.id, label.clone(), name));
+                                    ui.request_repaint();
+                                }
+                            }
+                        </row>
                     });
                 }
             });

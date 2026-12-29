@@ -32,7 +32,7 @@ use astarot_i18n::keys::voice_ui::voicevox as voicevox_text;
 use astarot_i18n::keys::{voice as voice_text, voice_ui};
 use astarot_i18n::tr;
 use cpui::{Key, Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, status_readout, text_link, working_field};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, text_link, working_field};
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
@@ -1710,9 +1710,15 @@ impl NodeSettings {
         let translation = meta.kind == "core.translate";
         layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
             if meta.replaced_by.is_some() {
-                ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                    let words = if translation { ng::settings::ONE_TRANSLATES } else { ng::settings::ONE_RUNS };
-                    status_readout(ui, theme, ReadoutTone::Warning, &words.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full py-xs">
+                        {
+                            let words = if translation { ng::settings::ONE_TRANSLATES } else { ng::settings::ONE_RUNS };
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Warning} message={&words.to_string()} />
+                            });
+                        }
+                    </col>
                 });
             }
             for (index, row) in rows.iter().enumerate() {
@@ -1749,18 +1755,30 @@ impl NodeSettings {
                         ui.request_repaint();
                     }
                 } else if let Some(instructions) = instructions {
-                    ui.column().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
-                        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.xsmall).children(|ui| {
-                            ui.text(&row.label);
-                            crate::resources_page::info(ui, theme, &row.label, &instructions);
-                            if let Some(source) = &below {
-                                ui.text(source).text_size(theme.typography.description).text_color(theme.palette.primary);
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full py-xs gap-xs">
+                            {
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full items-center flex-wrap gap-xs">
+                                        {
+                                            segal_cpui::view!(ui, theme, {
+                                                <text>{&row.label}</text>
+                                            });
+                                            crate::resources_page::info(ui, theme, &row.label, &instructions);
+                                            if let Some(source) = &below {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="text-description text-primary">{source}</text>
+                                                });
+                                            }
+                                            ui.column().w_fill().children(|_| {});
+                                            ui.text(ng::settings::INSTRUCTIONS_SAFETY.to_string())
+                                                .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                                        }
+                                    </row>
+                                });
+                                ui.column().w_fill().children(show);
                             }
-                            ui.column().w_fill().children(|_| {});
-                            ui.text(ng::settings::INSTRUCTIONS_SAFETY.to_string())
-                                .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                        });
-                        ui.column().w_fill().children(show);
+                        </col>
                     });
                 } else if row.id == SettingId::EngineVoice {
                     // The style ends the name of a voice.
@@ -1780,17 +1798,23 @@ impl NodeSettings {
                     }
                 }
                 if let Some(problem) = self.problem_of(row) {
-                    status_readout(ui, theme, ReadoutTone::Failed, &problem);
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Failed} message={&problem} />
+                    });
                 }
                 if row.id == SettingId::SpeakerApp {
                     let refresh = ng::settings::SPEAKER_APP_REFRESH.to_string();
                     let off = !self.was_ready || self.apps.loading();
-                    ui.row().w_fill().justify_end().py(theme.spacing.xsmall).children(|ui| {
-                        if ui.button(&refresh).small().outline().disabled(off).clicked() {
-                            self.apps.asked = false;
-                            self.apps.wanted = true;
-                            ui.request_repaint();
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full justify-end py-xs">
+                            {
+                                if ui.button(&refresh).small().outline().disabled(off).clicked() {
+                                    self.apps.asked = false;
+                                    self.apps.wanted = true;
+                                    ui.request_repaint();
+                                }
+                            }
+                        </row>
                     });
                 }
                 if row.id == SettingId::EngineVoice {
@@ -1822,11 +1846,15 @@ impl NodeSettings {
                 }
             } else if !translation && rows.iter().all(|row| self.whose(row) == self.whose(&rows[0])) {
                 layout.divider(ui);
-                ui.row().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                    ui.text(self.whose(&rows[0]).to_string())
-                        .w_fill()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.secondary_text);
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full py-xs">
+                        {
+                            ui.text(self.whose(&rows[0]).to_string())
+                                .w_fill()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text);
+                        }
+                    </row>
                 });
             }
         });
@@ -1854,8 +1882,12 @@ impl NodeSettings {
             let mut link = None;
             if let Some(voice) = engine_voices::listed(engine_voices::voices(answer), value) {
                 let converted = self.values.voice.get("conversion").and_then(Value::as_str) == Some("on");
-                ui.column().w_fill().py(theme.spacing.xsmall).children(|ui| {
-                    link = engine_voices::show_terms(ui, theme, voice, converted, TermsButton::RowEnd { under: stacked }, |ui, credit| credit_hint(ui, theme, credit), &mut |_| ());
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full py-xs">
+                        {
+                            link = engine_voices::show_terms(ui, theme, voice, converted, TermsButton::RowEnd { under: stacked }, |ui, credit| credit_hint(ui, theme, credit), &mut |_| ());
+                        }
+                    </col>
                 });
             }
             self.link = link.or(self.link.take());

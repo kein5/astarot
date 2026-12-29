@@ -236,42 +236,46 @@ impl QuickChat {
         let corners = if OWN_CORNERS && !ui.window_maximized() { theme.radii.dialog } else { 0.0 };
         ui.column().fill().bg(theme.palette.surface).rounded(corners).children(|ui| {
             // Only a window the system keeps smaller than its content scrolls as a whole.
-            ui.scroll().fill().children(|ui| {
-                let ((), window) = ui.column().w_fill().min_h(height).children_with_response(|ui| {
-                    let field = self.field(ui, cx, draft, held);
-                    // The field had the keyboard only from this frame (Tab moved it there), or text came
-                    // with the Enter: the field took the text and the Enter's line break at its caret.
-                    // Where that place can be told, the line break is taken out and the message sent;
-                    // where it cannot, nothing is guessed: the line break stays, and nothing is sent.
-                    let mut send = held;
-                    // While a message waits for its answer the field takes no edit, so there is no line
-                    // break to take out.
-                    if enter_sends
-                        && !held
-                        && !cx.sending()
-                        && field.focused()
-                        && let Some(sent) = without_enter(&before, draft, &typed)
+            segal_cpui::view!(ui, theme, {
+                <scroll class="size-full">
                     {
-                        *draft = sent;
-                        send = true;
+                        let ((), window) = ui.column().w_fill().min_h(height).children_with_response(|ui| {
+                            let field = self.field(ui, cx, draft, held);
+                            // The field had the keyboard only from this frame (Tab moved it there), or text came
+                            // with the Enter: the field took the text and the Enter's line break at its caret.
+                            // Where that place can be told, the line break is taken out and the message sent;
+                            // where it cannot, nothing is guessed: the line break stays, and nothing is sent.
+                            let mut send = held;
+                            // While a message waits for its answer the field takes no edit, so there is no line
+                            // break to take out.
+                            if enter_sends
+                                && !held
+                                && !cx.sending()
+                                && field.focused()
+                                && let Some(sent) = without_enter(&before, draft, &typed)
+                            {
+                                *draft = sent;
+                                send = true;
+                            }
+                            if *draft != before {
+                                // The check mark is the last message's, not this text's. The next frame measures
+                                // the text.
+                                self.sent_at = None;
+                                ui.request_repaint();
+                            }
+                            length_line(ui, theme, draft, cx.scale());
+                            send |= self.tray(ui, cx, draft, now, corners, &mut actions);
+                            if send && cx.can_send() && !draft.trim().is_empty() {
+                                actions.push(QuickChatAction::Send);
+                            }
+                            // After the tray, so that Tab goes from the text to the send button first.
+                            if self.close_button(ui, cx) {
+                                actions.push(QuickChatAction::Close);
+                            }
+                        });
+                        self.ground(ui, &window);
                     }
-                    if *draft != before {
-                        // The check mark is the last message's, not this text's. The next frame measures
-                        // the text.
-                        self.sent_at = None;
-                        ui.request_repaint();
-                    }
-                    length_line(ui, theme, draft, cx.scale());
-                    send |= self.tray(ui, cx, draft, now, corners, &mut actions);
-                    if send && cx.can_send() && !draft.trim().is_empty() {
-                        actions.push(QuickChatAction::Send);
-                    }
-                    // After the tray, so that Tab goes from the text to the send button first.
-                    if self.close_button(ui, cx) {
-                        actions.push(QuickChatAction::Close);
-                    }
-                });
-                self.ground(ui, &window);
+                </scroll>
             });
             // The window's edge, over all of it: what is behind the window may be as dark.
             let edge = ui.row().absolute().inset(0).border(1, theme.palette.dialog_border).rounded(corners);
@@ -381,43 +385,55 @@ impl QuickChat {
                         status(ui, theme, said, scale);
                     }
                 });
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    ui.key("said", |ui| {
-                        ui.row().w_fill().children(|ui| {
-                            if !narrow && let Some(said) = &said {
-                                status(ui, theme, said, scale);
-                            }
-                        });
-                    });
-                    ui.key("count", |ui| {
-                        if length >= COUNT_FROM {
-                            let color =
-                                if length > CHATBOX_MAX_LENGTH { theme.palette.state_warning } else { theme.palette.secondary_text };
-                            ui.text(tr!(own_text::COUNT, length = length, max = CHATBOX_MAX_LENGTH)).mono()
-                                .text_size(theme.typography.readout)
-                                .tabular_nums(true)
-                                .text_color(color)
-                                .aria_label(tr!(studio::CHATBOX_LENGTH, length = length, max = CHATBOX_MAX_LENGTH));
-                        }
-                    });
-                    ui.row().children(|ui| {
-                        ui.key("edit", |ui| {
-                            if cx.state == QuickChatState::Unconfirmed {
-                                let name = astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string();
-                                let (button, anchor) = tool(ui, theme, scale, TOOL_SIDE, theme.palette.state_active, |ui, side| {
-                                    ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full gap-sm items-center">
+                        {
+                            ui.key("said", |ui| {
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full">
+                                        {
+                                            if !narrow && let Some(said) = &said {
+                                                status(ui, theme, said, scale);
+                                            }
+                                        }
+                                    </row>
                                 });
-                                ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End);
-                                self.has_keyboard |= button.focused();
-                                if button.clicked() {
-                                    actions.push(QuickChatAction::Edit);
-                                    self.focus_next = true;
+                            });
+                            ui.key("count", |ui| {
+                                if length >= COUNT_FROM {
+                                    let color =
+                                        if length > CHATBOX_MAX_LENGTH { theme.palette.state_warning } else { theme.palette.secondary_text };
+                                    ui.text(tr!(own_text::COUNT, length = length, max = CHATBOX_MAX_LENGTH)).mono()
+                                        .text_size(theme.typography.readout)
+                                        .tabular_nums(true)
+                                        .text_color(color)
+                                        .aria_label(tr!(studio::CHATBOX_LENGTH, length = length, max = CHATBOX_MAX_LENGTH));
                                 }
-                                self.controls.push(anchor.rect());
-                            }
-                        });
-                        send = self.send_button(ui, cx, draft, now, waited, said.as_ref());
-                    });
+                            });
+                            segal_cpui::view!(ui, theme, {
+                                <row>
+                                    {
+                                        ui.key("edit", |ui| {
+                                            if cx.state == QuickChatState::Unconfirmed {
+                                                let name = astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string();
+                                                let (button, anchor) = tool(ui, theme, scale, TOOL_SIDE, theme.palette.state_active, |ui, side| {
+                                                    ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
+                                                });
+                                                ui.tooltip_with(&anchor, &name).focus_trigger(&button).side(Side::Top).align(Align::End);
+                                                self.has_keyboard |= button.focused();
+                                                if button.clicked() {
+                                                    actions.push(QuickChatAction::Edit);
+                                                    self.focus_next = true;
+                                                }
+                                                self.controls.push(anchor.rect());
+                                            }
+                                        });
+                                        send = self.send_button(ui, cx, draft, now, waited, said.as_ref());
+                                    }
+                                </row>
+                            });
+                        }
+                    </row>
                 });
             });
         self.tray = tray.rect().h;
@@ -618,11 +634,17 @@ fn enter_keys(ui: &mut Ui<'_>, theme: &SegalTheme, enter_sends: bool) {
 fn key_caps(ui: &mut Ui<'_>, theme: &SegalTheme, keys: &[(&[&str], &str)]) {
     ui.row().flex_wrap().gap_x(theme.spacing.small + theme.spacing.xsmall).gap_y(theme.spacing.xsmall).items_center().children(|ui| {
         for (keys, does) in keys {
-            ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                for key in *keys {
-                    ui.kbd(key);
-                }
-                ui.text(does).text_size(theme.typography.description);
+            segal_cpui::view!(ui, theme, {
+                <row class="gap-xs items-center">
+                    {
+                        for key in *keys {
+                            ui.kbd(key);
+                        }
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-description">{does}</text>
+                        });
+                    }
+                </row>
             });
         }
     });
@@ -648,15 +670,19 @@ fn status(ui: &mut Ui<'_>, theme: &SegalTheme, said: &Said, scale: f32) {
             });
         return;
     }
-    ui.row().w_fill().py(theme.spacing.xsmall).gap(theme.spacing.small).items_center().children(|ui| {
-        ui.icon(icon).size((STATUS_ICON * scale).round()).text_color(color);
-        ui.text(&said.words)
-            .w_fill()
-            .text_size(theme.typography.readout)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(color)
-            .aria_role(Role::Status)
-            .aria_label(said.spoken.as_ref().unwrap_or(&said.words));
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full py-xs gap-sm items-center">
+            {
+                ui.icon(icon).size((STATUS_ICON * scale).round()).text_color(color);
+                ui.text(&said.words)
+                    .w_fill()
+                    .text_size(theme.typography.readout)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .aria_role(Role::Status)
+                    .aria_label(said.spoken.as_ref().unwrap_or(&said.words));
+            }
+        </row>
     });
 }
 

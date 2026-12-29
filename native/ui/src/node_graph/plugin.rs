@@ -12,7 +12,7 @@ use astarot_core::{
 };
 use astarot_i18n::{keys::node_graph::{self as ng, stage2 as t}, tr};
 use cpui::Key;
-use segal_cpui::{SegalTheme, SwitchOptions, scaled_switch, status_readout};
+use segal_cpui::{SegalTheme, SwitchOptions, scaled_switch};
 use std::{
     collections::{BTreeSet, HashMap},
     io::ErrorKind,
@@ -276,7 +276,9 @@ impl Panel {
         let locked = !enabled;
         let cause = self.cause(&core, p, m);
         if self.crossing.1.contains(&m.id) {
-            status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_CROSSING.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&t::PLUGIN_CROSSING.to_string()} />
+            });
         }
         let entries = self.cached_entries();
         let node = p.graph.nodes.iter().find(|n| n.id == m.id);
@@ -418,7 +420,9 @@ impl Panel {
         });
         if !m.enabled {
             let advice = cause.filter(|_| p.plugin_refusal(&m.id).is_some());
-            ui.text(&advice.unwrap_or_else(|| t::PLUGIN_WIRE.to_string())).w_fill();
+            segal_cpui::view!(ui, theme, {
+                <text class="w-full">{&advice.unwrap_or_else(|| t::PLUGIN_WIRE.to_string())}</text>
+            });
         }
     }
 
@@ -695,7 +699,9 @@ impl Panel {
                                 })
                                 .and_then(|d| d.problem.as_deref())
                             {
-                                status_readout(ui, theme, ReadoutTone::Failed, problem);
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={problem} />
+                                });
                             }
                         }
                     }

@@ -33,8 +33,8 @@ use astarot_i18n::keys::cpui::settings::user_models as own;
 use astarot_i18n::keys::{model_catalog, model_downloads as download_text, path_picker, user_models as text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
-use cpui::{FontWeight, Ui};
-use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, separator, setting_group, status_readout};
+use cpui::Ui;
+use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, status_readout};
 use serde_json::{Value, json};
 
 use crate::bundled_asr_proposal::{BundledAsrProposal, USER_MODELS_DIALOG_KEY, is_external_asr_server};
@@ -578,244 +578,292 @@ impl UserModels {
         let mut pick: Option<(String, String)> = None;
 
         page.section(ui, sections::USER_MODELS, |ui, page| {
-            setting_group(ui, theme, &tr!(own::TITLE).to_string(), |ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    if let Some(code) = &self.unreadable {
-                        status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
-                    }
-                    if let Some(code) = &self.refusal {
-                        status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
-                    }
-                    self.bundled_proposal.show_outcome(ui, theme);
-                    if self.models.is_empty() {
-                        ui.text(tr!(own::NONE)).text_size(small).text_color(quiet);
-                    }
-                    let mut missing = false;
-                    for (index, model) in self.models.iter().enumerate() {
-                        let expected = expected_of(config, &model.target);
-                        let status = status_of(model, expected.as_ref());
-                        let group = group_words(&model.target);
-                        ui.key(("user-model", model.id.as_str()), |ui| {
-                            ui.column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.xsmall).children(|ui| {
-                                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                    ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
-                                    ui.text(&group).text_size(small).text_color(theme.palette.secondary_text);
-                                    ui.text(text::BADGE.to_string()).text_size(small).text_color(theme.palette.secondary_text);
-                                    let tone = if matches!(status, Status::Missing | Status::Changed) { ReadoutTone::Warning } else { ReadoutTone::Info };
-                                    segal_cpui::components::state_chip(ui, theme, &status.key().to_string(), tone);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(own::TITLE).to_string()}>
+                    <col class="w-full gap-sm">
+                        {
+                            if let Some(code) = &self.unreadable {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&error_words(code)} />
                                 });
-                                let roles = uses.iter().find(|model_use| model_use.target == model.target).map(|model_use| model_use.files.clone()).unwrap_or_default();
-                                for (role, path) in &model.paths {
-                                    if !roles.is_empty() && !roles.iter().any(|(name, _)| name == role) {
-                                        continue;
-                                    }
-                                    let label = Key::find(&format!("user_models.file.{role}")).map_or_else(|| role.clone(), |key| key.to_string());
-                                    ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                                        ui.text(label).text_size(small);
-                                        ui.text(path).w_fill().mono().text_size(small).selectable();
-                                    });
-                                }
-                                if !matches!(status, Status::Missing) {
-                                    ui.text(format!("{}: {}", text::SIZE, file_size(model.total_bytes))).text_size(small);
-                                }
-                                match status {
-                                    Status::Missing => missing = true,
-                                    Status::Changed => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::CHANGED.to_string()),
-                                    _ => {}
-                                }
-                                if self.removing.as_deref() == Some(model.id.as_str()) {
-                                    ui.key("confirm", |ui| {
-                                        ui.text(tr!(text::REMOVE_CONFIRM)).text_size(small);
-                                        ui.row().gap(theme.spacing.small).children(|ui| {
-                                            let back = ui.button(tr!(download_text::BACK)).small().outline().response();
-                                            page.tab_stop(&back);
-                                            if matches!(&focus_target, Some(FocusTarget::Back(id)) if id == &model.id) {
-                                                ui.focus(&back);
-                                            }
-                                            let label = tr!(text::REMOVE_CONFIRM_LABEL, name = &model.name).to_string();
-                                            let off = !ready || busy;
-                                            let confirm = danger_button(
-                                                ui,
-                                                theme,
-                                                tr!(text::REMOVE_DO),
-                                                DangerButton { small: true, disabled: off, idle: false, name: Some(&label) },
-                                            );
-                                            if !off {
-                                                page.tab_stop(&confirm);
-                                            }
-                                            let escaped = (back.focused() || confirm.focused())
-                                                && ui.input().preedit.is_empty()
-                                                && ui.take_key(cpui::Key::Escape);
-                                            if back.clicked() || escaped {
-                                                self.removing = None;
-                                                self.focus_after = Some(FocusAfter::Remove(model.id.clone()));
-                                                if back.clicked() {
-                                                    page.hold_repeat(ui);
-                                                }
-                                                ui.request_repaint();
-                                            } else if confirm.clicked() && !off {
-                                                let next = self.models.get(index + 1).map(|m| m.id.clone());
-                                                let prev = index.checked_sub(1).and_then(|i| self.models.get(i)).map(|m| m.id.clone());
-                                                self.focus_after = Some(FocusAfter::AfterRemove { removed: model.id.clone(), next, prev });
-                                                page.hold_repeat(ui);
-                                                remove = Some(model.id.clone());
-                                            }
-                                        });
-                                    });
-                                } else {
-                                    ui.key("actions", |ui| {
-                                        ui.row().gap(theme.spacing.small).children(|ui| {
-                                            let mut use_focused = false;
-                                            if status != Status::InUse {
-                                                let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
-                                                let off = !ready || busy || status != Status::Registered || expected.is_none();
-                                                let button = ui.key("use", |ui| {
-                                                    segal_cpui::widgets::named_primary(ui, &text::USE.to_string(), &label, off, true)
+                            }
+                            if let Some(code) = &self.refusal {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&error_words(code)} />
+                                });
+                            }
+                            self.bundled_proposal.show_outcome(ui, theme);
+                            if self.models.is_empty() {
+                                ui.text(tr!(own::NONE)).text_size(small).text_color(quiet);
+                            }
+                            let mut missing = false;
+                            for (index, model) in self.models.iter().enumerate() {
+                                let expected = expected_of(config, &model.target);
+                                let status = status_of(model, expected.as_ref());
+                                let group = group_words(&model.target);
+                                ui.key(("user-model", model.id.as_str()), |ui| {
+                                    segal_cpui::view!(ui, theme, {
+                                        <col class="w-full gap-xs py-xs">
+                                            {
+                                                ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                                    segal_cpui::view!(ui, theme, {
+                                                        <text class="font-semibold">{&model.name}</text>
+                                                    });
+                                                    ui.text(&group).text_size(small).text_color(theme.palette.secondary_text);
+                                                    ui.text(text::BADGE.to_string()).text_size(small).text_color(theme.palette.secondary_text);
+                                                    let tone = if matches!(status, Status::Missing | Status::Changed) { ReadoutTone::Warning } else { ReadoutTone::Info };
+                                                    segal_cpui::components::state_chip(ui, theme, &status.key().to_string(), tone);
                                                 });
-                                                if !off {
-                                                    page.tab_stop(&button);
-                                                    if matches!(&focus_target, Some(FocusTarget::UseOrRemove(id)) if id == &model.id) {
-                                                        ui.focus(&button);
-                                                        use_focused = true;
+                                                let roles = uses.iter().find(|model_use| model_use.target == model.target).map(|model_use| model_use.files.clone()).unwrap_or_default();
+                                                for (role, path) in &model.paths {
+                                                    if !roles.is_empty() && !roles.iter().any(|(name, _)| name == role) {
+                                                        continue;
                                                     }
+                                                    let label = Key::find(&format!("user_models.file.{role}")).map_or_else(|| role.clone(), |key| key.to_string());
+                                                    segal_cpui::view!(ui, theme, {
+                                                        <row class="w-full gap-sm">
+                                                            {
+                                                                ui.text(label).text_size(small);
+                                                                ui.text(path).w_fill().mono().text_size(small).selectable();
+                                                            }
+                                                        </row>
+                                                    });
                                                 }
-                                                if button.clicked()
-                                                    && !off
-                                                    && let Some(expected) = &expected
-                                                {
-                                                    self.focus_after = Some(FocusAfter::AfterApply(model.id.clone()));
-                                                    page.hold_repeat(ui);
-                                                    apply = Some((model.id.clone(), expected.clone()));
+                                                if !matches!(status, Status::Missing) {
+                                                    ui.text(format!("{}: {}", text::SIZE, file_size(model.total_bytes))).text_size(small);
+                                                }
+                                                match status {
+                                                    Status::Missing => missing = true,
+                                                    Status::Changed => status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::CHANGED.to_string()),
+                                                    _ => {}
+                                                }
+                                                if self.removing.as_deref() == Some(model.id.as_str()) {
+                                                    ui.key("confirm", |ui| {
+                                                        ui.text(tr!(text::REMOVE_CONFIRM)).text_size(small);
+                                                        segal_cpui::view!(ui, theme, {
+                                                            <row class="gap-sm">
+                                                                {
+                                                                    let back = ui.button(tr!(download_text::BACK)).small().outline().response();
+                                                                    page.tab_stop(&back);
+                                                                    if matches!(&focus_target, Some(FocusTarget::Back(id)) if id == &model.id) {
+                                                                        ui.focus(&back);
+                                                                    }
+                                                                    let label = tr!(text::REMOVE_CONFIRM_LABEL, name = &model.name).to_string();
+                                                                    let off = !ready || busy;
+                                                                    let confirm = danger_button(
+                                                                        ui,
+                                                                        theme,
+                                                                        tr!(text::REMOVE_DO),
+                                                                        DangerButton { small: true, disabled: off, idle: false, name: Some(&label) },
+                                                                    );
+                                                                    if !off {
+                                                                        page.tab_stop(&confirm);
+                                                                    }
+                                                                    let escaped = (back.focused() || confirm.focused())
+                                                                        && ui.input().preedit.is_empty()
+                                                                        && ui.take_key(cpui::Key::Escape);
+                                                                    if back.clicked() || escaped {
+                                                                        self.removing = None;
+                                                                        self.focus_after = Some(FocusAfter::Remove(model.id.clone()));
+                                                                        if back.clicked() {
+                                                                            page.hold_repeat(ui);
+                                                                        }
+                                                                        ui.request_repaint();
+                                                                    } else if confirm.clicked() && !off {
+                                                                        let next = self.models.get(index + 1).map(|m| m.id.clone());
+                                                                        let prev = index.checked_sub(1).and_then(|i| self.models.get(i)).map(|m| m.id.clone());
+                                                                        self.focus_after = Some(FocusAfter::AfterRemove { removed: model.id.clone(), next, prev });
+                                                                        page.hold_repeat(ui);
+                                                                        remove = Some(model.id.clone());
+                                                                    }
+                                                                }
+                                                            </row>
+                                                        });
+                                                    });
+                                                } else {
+                                                    ui.key("actions", |ui| {
+                                                        segal_cpui::view!(ui, theme, {
+                                                            <row class="gap-sm">
+                                                                {
+                                                                    let mut use_focused = false;
+                                                                    if status != Status::InUse {
+                                                                        let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
+                                                                        let off = !ready || busy || status != Status::Registered || expected.is_none();
+                                                                        let button = ui.key("use", |ui| {
+                                                                            segal_cpui::widgets::named_primary(ui, &text::USE.to_string(), &label, off, true)
+                                                                        });
+                                                                        if !off {
+                                                                            page.tab_stop(&button);
+                                                                            if matches!(&focus_target, Some(FocusTarget::UseOrRemove(id)) if id == &model.id) {
+                                                                                ui.focus(&button);
+                                                                                use_focused = true;
+                                                                            }
+                                                                        }
+                                                                        if button.clicked()
+                                                                            && !off
+                                                                            && let Some(expected) = &expected
+                                                                        {
+                                                                            self.focus_after = Some(FocusAfter::AfterApply(model.id.clone()));
+                                                                            page.hold_repeat(ui);
+                                                                            apply = Some((model.id.clone(), expected.clone()));
+                                                                        }
+                                                                    }
+                                                                    let label = tr!(text::REMOVE_NAMED, name = &model.name).to_string();
+                                                                    let off = !ready || busy;
+                                                                    let button = ui.key("remove", |ui| {
+                                                                        ui.button(tr!(text::REMOVE)).small().outline().disabled(off).aria_label(&label).response()
+                                                                    });
+                                                                    if !off {
+                                                                        page.tab_stop(&button);
+                                                                        let land_here = matches!(&focus_target, Some(FocusTarget::Remove(id)) if id == &model.id)
+                                                                            || (!use_focused && matches!(&focus_target, Some(FocusTarget::UseOrRemove(id)) if id == &model.id));
+                                                                        if land_here {
+                                                                            ui.focus(&button);
+                                                                        }
+                                                                    }
+                                                                    if button.clicked() && !off {
+                                                                        self.removing = Some(model.id.clone());
+                                                                        self.focus_after = Some(FocusAfter::Back(model.id.clone()));
+                                                                        page.hold_repeat(ui);
+                                                                        ui.request_repaint();
+                                                                    }
+                                                                }
+                                                            </row>
+                                                        });
+                                                    });
                                                 }
                                             }
-                                            let label = tr!(text::REMOVE_NAMED, name = &model.name).to_string();
-                                            let off = !ready || busy;
-                                            let button = ui.key("remove", |ui| {
-                                                ui.button(tr!(text::REMOVE)).small().outline().disabled(off).aria_label(&label).response()
-                                            });
-                                            if !off {
-                                                page.tab_stop(&button);
-                                                let land_here = matches!(&focus_target, Some(FocusTarget::Remove(id)) if id == &model.id)
-                                                    || (!use_focused && matches!(&focus_target, Some(FocusTarget::UseOrRemove(id)) if id == &model.id));
-                                                if land_here {
-                                                    ui.focus(&button);
-                                                }
-                                            }
-                                            if button.clicked() && !off {
-                                                self.removing = Some(model.id.clone());
-                                                self.focus_after = Some(FocusAfter::Back(model.id.clone()));
-                                                page.hold_repeat(ui);
-                                                ui.request_repaint();
-                                            }
-                                        });
+                                        </col>
                                     });
-                                }
-                            });
-                        });
-                        separator(ui, theme);
-                    }
-                    if missing {
-                        segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
-                            status_readout(ui, theme, ReadoutTone::Warning, &text::status_help::MISSING.to_string());
-                        });
-                    }
-                });
+                                });
+                                segal_cpui::view!(ui, theme, {
+                                    <separator />
+                                });
+                            }
+                            if missing {
+                                segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, |ui| {
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Warning} message={&text::status_help::MISSING.to_string()} />
+                                    });
+                                });
+                            }
+                        }
+                    </col>
+                </setting_group>
             });
 
             // The form: a use, a name, and the files that use takes.
-            setting_group(ui, theme, &tr!(text::REGISTER_TITLE).to_string(), |ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.text(tr!(text::REGISTER_HELP)).text_size(small).text_color(quiet);
-                    ui.text(tr!(text::TERMS_HELP)).text_size(small);
-                    if uses.is_empty() {
-                        ui.text(tr!(download_text::LOADING)).text_size(small).text_color(quiet);
-                        return;
-                    }
-                    if !uses.iter().any(|model_use| model_use.target == self.target) {
-                        self.target = uses[0].target.clone();
-                    }
-                    let off = !ready || busy;
-                    let mut submitted = false;
-                    let fields = if ui.available_width() >= 420. * theme.ui_scaling_percent as f32 / 100. { ui.row() } else { ui.column() };
-                    fields.w_fill().gap(theme.spacing.small).children(|ui| {
-                        ui.column().w_fill().children(|ui| {
-                            ui.text(tr!(own::TARGET)).text_size(small);
-                            let choices: Vec<(String, String)> = uses.iter().map(|model_use| (model_use.target.clone(), group_words(&model_use.target))).collect();
-                            let mut chosen = self.target.clone();
-                            let label = tr!(own::TARGET).to_string();
-                            let select = ui.select(&mut chosen, choices.as_slice()).w_fill().disabled(off).aria_label(&label).response();
-                            if !off {
-                                page.reveal_target(ui, "models.user_models", &select);
-                                if matches!(focus_target, Some(FocusTarget::FormTarget)) {
-                                    ui.focus(&select);
-                                }
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::REGISTER_TITLE).to_string()}>
+                    <col class="w-full gap-sm">
+                        {
+                            ui.text(tr!(text::REGISTER_HELP)).text_size(small).text_color(quiet);
+                            ui.text(tr!(text::TERMS_HELP)).text_size(small);
+                            if uses.is_empty() {
+                                ui.text(tr!(download_text::LOADING)).text_size(small).text_color(quiet);
+                                return;
                             }
-                            if chosen != self.target {
-                                self.target = chosen;
-                                self.paths.clear();
-                                self.problem = None;
+                            if !uses.iter().any(|model_use| model_use.target == self.target) {
+                                self.target = uses[0].target.clone();
                             }
-                        });
-                        ui.column().w_fill().children(|ui| {
-                            let name_label = tr!(text::NAME).to_string();
-                            ui.text(&name_label).text_size(small);
-                            let before = self.name.clone();
-                            let name = ui.text_input(&mut self.name).disabled(off).aria_label(&name_label).placeholder(tr!(text::NAME_PLACEHOLDER)).w_fill().response();
-                            if !off {
-                                page.tab_stop(&name);
-                            }
-                            submitted |= name.submitted();
-                            if self.name.chars().count() > NAME_LIMIT {
-                                self.name = self.name.chars().take(NAME_LIMIT).collect();
-                            }
-                            if self.name != before {
-                                self.problem = None;
-                            }
+                            let off = !ready || busy;
+                            let mut submitted = false;
+                            let fields = if ui.available_width() >= 420. * theme.ui_scaling_percent as f32 / 100. { ui.row() } else { ui.column() };
+                            fields.w_fill().gap(theme.spacing.small).children(|ui| {
+                                segal_cpui::view!(ui, theme, {
+                                    <col class="w-full">
+                                        {
+                                            ui.text(tr!(own::TARGET)).text_size(small);
+                                            let choices: Vec<(String, String)> = uses.iter().map(|model_use| (model_use.target.clone(), group_words(&model_use.target))).collect();
+                                            let mut chosen = self.target.clone();
+                                            let label = tr!(own::TARGET).to_string();
+                                            let select = ui.select(&mut chosen, choices.as_slice()).w_fill().disabled(off).aria_label(&label).response();
+                                            if !off {
+                                                page.reveal_target(ui, "models.user_models", &select);
+                                                if matches!(focus_target, Some(FocusTarget::FormTarget)) {
+                                                    ui.focus(&select);
+                                                }
+                                            }
+                                            if chosen != self.target {
+                                                self.target = chosen;
+                                                self.paths.clear();
+                                                self.problem = None;
+                                            }
+                                        }
+                                    </col>
+                                    <col class="w-full">
+                                        {
+                                            let name_label = tr!(text::NAME).to_string();
+                                            ui.text(&name_label).text_size(small);
+                                            let before = self.name.clone();
+                                            let name = ui.text_input(&mut self.name).disabled(off).aria_label(&name_label).placeholder(tr!(text::NAME_PLACEHOLDER)).w_fill().response();
+                                            if !off {
+                                                page.tab_stop(&name);
+                                            }
+                                            submitted |= name.submitted();
+                                            if self.name.chars().count() > NAME_LIMIT {
+                                                self.name = self.name.chars().take(NAME_LIMIT).collect();
+                                            }
+                                            if self.name != before {
+                                                self.problem = None;
+                                            }
 
-                        });
-                    });
-                    let model_use = uses.iter().find(|model_use| model_use.target == self.target).cloned().unwrap_or_else(|| uses[0].clone());
+                                        }
+                                    </col>
+                                });
+                            });
+                            let model_use = uses.iter().find(|model_use| model_use.target == self.target).cloned().unwrap_or_else(|| uses[0].clone());
 
-                    for (role, suffix) in &model_use.files {
-                        let field_label = Key::find(&format!("user_models.file_field.{role}"))
-                            .map_or_else(|| role.clone(), |key| key.message().arg("kind", suffix.clone()).to_string());
-                        ui.text(&field_label).text_size(small);
-                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                            let path = self.paths.entry(role.clone()).or_default();
-                            let before = path.clone();
-                            let field = ui.text_input(path).disabled(off).aria_label(&field_label).placeholder(tr!(placeholder_text::USER_MODEL_FILE, kind = suffix.as_str())).w_fill().response();
-                            if *path != before {
-                                self.problem = None;
+                            for (role, suffix) in &model_use.files {
+                                let field_label = Key::find(&format!("user_models.file_field.{role}"))
+                                    .map_or_else(|| role.clone(), |key| key.message().arg("kind", suffix.clone()).to_string());
+                                ui.text(&field_label).text_size(small);
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full gap-sm items-center">
+                                        {
+                                            let path = self.paths.entry(role.clone()).or_default();
+                                            let before = path.clone();
+                                            let field = ui.text_input(path).disabled(off).aria_label(&field_label).placeholder(tr!(placeholder_text::USER_MODEL_FILE, kind = suffix.as_str())).w_fill().response();
+                                            if *path != before {
+                                                self.problem = None;
+                                            }
+                                            if !off {
+                                                page.tab_stop(&field);
+                                            }
+                                            submitted |= field.submitted();
+                                            let words = tr!(path_picker::CHOOSE_FILE_FOR, field = &field_label).to_string();
+                                            let choose_off = off || !dialogs.is_available();
+                                            let choose = ui.button(tr!(path_picker::CHOOSE_FILE)).small().outline().disabled(choose_off).aria_label(&words).response();
+                                            if !choose_off {
+                                                page.tab_stop(&choose);
+                                            }
+                                            if choose.clicked() && !choose_off {
+                                                pick = Some((role.clone(), suffix.clone()));
+                                            }
+                                        }
+                                    </row>
+                                });
                             }
+                            if self.picker_problem {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&path_picker::FILE_PICKER_UNAVAILABLE.to_string()} />
+                                });
+                            }
+                            let button = segal_cpui::widgets::primary_action(ui, &text::REGISTER.to_string(), off);
                             if !off {
-                                page.tab_stop(&field);
+                                page.tab_stop(&button);
                             }
-                            submitted |= field.submitted();
-                            let words = tr!(path_picker::CHOOSE_FILE_FOR, field = &field_label).to_string();
-                            let choose_off = off || !dialogs.is_available();
-                            let choose = ui.button(tr!(path_picker::CHOOSE_FILE)).small().outline().disabled(choose_off).aria_label(&words).response();
-                            if !choose_off {
-                                page.tab_stop(&choose);
+                            register = (button.clicked() || submitted) && !off;
+                            if let Some(problem) = self.problem {
+                                let kind = model_use.files.iter().find(|(role, _)| problem.starts_with(role.as_str())).map(|(_, suffix)| suffix.clone()).unwrap_or_default();
+                                let words = Key::find(&format!("user_models.problem.{problem}")).map_or_else(|| problem.to_owned(), |key| key.message().arg("kind", kind).to_string());
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&words} />
+                                });
                             }
-                            if choose.clicked() && !choose_off {
-                                pick = Some((role.clone(), suffix.clone()));
-                            }
-                        });
-                    }
-                    if self.picker_problem {
-                        status_readout(ui, theme, ReadoutTone::Failed, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
-                    }
-                    let button = segal_cpui::widgets::primary_action(ui, &text::REGISTER.to_string(), off);
-                    if !off {
-                        page.tab_stop(&button);
-                    }
-                    register = (button.clicked() || submitted) && !off;
-                    if let Some(problem) = self.problem {
-                        let kind = model_use.files.iter().find(|(role, _)| problem.starts_with(role.as_str())).map(|(_, suffix)| suffix.clone()).unwrap_or_default();
-                        let words = Key::find(&format!("user_models.problem.{problem}")).map_or_else(|| problem.to_owned(), |key| key.message().arg("kind", kind).to_string());
-                        status_readout(ui, theme, ReadoutTone::Failed, &words);
-                    }
-                });
+                        }
+                    </col>
+                </setting_group>
             });
         });
 

@@ -1420,85 +1420,89 @@ impl GraphCanvas {
                     .px(theme.spacing.small - super::GRAPH_LINE)
                     .py(theme.spacing.small)
                     .children_with_response(|ui| {
-                        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    for (lane, heading_key) in lanes {
-                        let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
-                        if lane_nodes.is_empty() {
-                            continue;
-                        }
-                        ui.text(heading_key.to_string())
-                            .text_size(theme.typography.description)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.palette.secondary_text);
-                        for meta in lane_nodes {
-                            let is_selected = selected_id == Some(meta.id.as_str());
-                            let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
-                            let kw_port = kw_target
-                                .as_ref()
-                                .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
-                            let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
-                            let incoming_names: Vec<&str> = project
-                                .graph
-                                .edges
-                                .iter()
-                                .filter(|e| e.to[0] == meta.id)
-                                .filter_map(|e| catalog.iter().find(|m| m.id == e.from[0]).map(|m| m.title.as_str()))
-                                .collect();
-                            let incoming_text = (!incoming_names.is_empty()).then(|| {
-                                tr!(ng::multi_input::VERTICAL_INPUTS, list = incoming_names.join(&sep)).to_string()
-                            });
-                            let base_aria = node_aria_label(meta, is_selected);
-                            let mut aria = if let Some(plabel) = kw_port {
-                                format!("{base_aria} · → {plabel}")
-                            } else {
-                                base_aria
-                            };
-                            if let Some(inc) = &incoming_text {
-                                aria = format!("{aria}\n{inc}");
-                            }
-                            let short_status = &meta.status_line;
-                            let label = if let Some(plabel) = kw_port {
-                                format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
-                            } else {
-                                format!("{:02}  {} · {}", meta.number, meta.title, short_status)
-                            };
-                            let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
-                                let resp = ui.button(&label)
-                                    .tooltip(&aria)
-                                    .small()
-                                    .when(is_selected || kw_port.is_some(), |b| b.primary())
-                                    .when(!is_selected && kw_port.is_none(), |b| b.outline())
-                                    .w_fill()
-                                    .tab_stop(is_roving)
-                                    .aria_label(&aria)
-                                    .response();
-                                if let Some(inc) = &incoming_text {
-                                    ui.text(inc)
-                                        .w_fill()
-                                        .ml(theme.spacing.small)
-                                        .text_size(theme.typography.description)
-                                        .text_color(theme.palette.description_text)
-                                        .truncate();
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-sm">
+                                {
+                            for (lane, heading_key) in lanes {
+                                let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
+                                if lane_nodes.is_empty() {
+                                    continue;
                                 }
-                                resp
-                            });
-                            if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
-                                ui.focus(&resp);
-                                self.pending_focus = None;
+                                ui.text(heading_key.to_string())
+                                    .text_size(theme.typography.description)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.palette.secondary_text);
+                                for meta in lane_nodes {
+                                    let is_selected = selected_id == Some(meta.id.as_str());
+                                    let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
+                                    let kw_port = kw_target
+                                        .as_ref()
+                                        .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
+                                    let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
+                                    let incoming_names: Vec<&str> = project
+                                        .graph
+                                        .edges
+                                        .iter()
+                                        .filter(|e| e.to[0] == meta.id)
+                                        .filter_map(|e| catalog.iter().find(|m| m.id == e.from[0]).map(|m| m.title.as_str()))
+                                        .collect();
+                                    let incoming_text = (!incoming_names.is_empty()).then(|| {
+                                        tr!(ng::multi_input::VERTICAL_INPUTS, list = incoming_names.join(&sep)).to_string()
+                                    });
+                                    let base_aria = node_aria_label(meta, is_selected);
+                                    let mut aria = if let Some(plabel) = kw_port {
+                                        format!("{base_aria} · → {plabel}")
+                                    } else {
+                                        base_aria
+                                    };
+                                    if let Some(inc) = &incoming_text {
+                                        aria = format!("{aria}\n{inc}");
+                                    }
+                                    let short_status = &meta.status_line;
+                                    let label = if let Some(plabel) = kw_port {
+                                        format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
+                                    } else {
+                                        format!("{:02}  {} · {}", meta.number, meta.title, short_status)
+                                    };
+                                    let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
+                                        let resp = ui.button(&label)
+                                            .tooltip(&aria)
+                                            .small()
+                                            .when(is_selected || kw_port.is_some(), |b| b.primary())
+                                            .when(!is_selected && kw_port.is_none(), |b| b.outline())
+                                            .w_fill()
+                                            .tab_stop(is_roving)
+                                            .aria_label(&aria)
+                                            .response();
+                                        if let Some(inc) = &incoming_text {
+                                            ui.text(inc)
+                                                .w_fill()
+                                                .ml(theme.spacing.small)
+                                                .text_size(theme.typography.description)
+                                                .text_color(theme.palette.description_text)
+                                                .truncate();
+                                        }
+                                        resp
+                                    });
+                                    if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
+                                        ui.focus(&resp);
+                                        self.pending_focus = None;
+                                    }
+                                    if is_roving {
+                                        self.entry = Some(resp);
+                                    }
+                                    if resp.clicked() {
+                                        self.roving_focus_id = Some(meta.id.clone());
+                                        events.push(CanvasEvent::SelectNode {
+                                            id: meta.id.clone(),
+                                            focus_inspector: false,
+                                        });
+                                    }
+                                    row_resps.push((meta.id.clone(), resp));
+                                }
                             }
-                            if is_roving {
-                                self.entry = Some(resp);
-                            }
-                            if resp.clicked() {
-                                self.roving_focus_id = Some(meta.id.clone());
-                                events.push(CanvasEvent::SelectNode {
-                                    id: meta.id.clone(),
-                                    focus_inspector: false,
-                                });
-                            }
-                            row_resps.push((meta.id.clone(), resp));
-                        }
-                    }
+                                }
+                            </col>
                         });
                     })
                     .1

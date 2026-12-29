@@ -27,7 +27,7 @@ use astarot_i18n::keys::config_page::{others as text, side_menu_labels, vrchat a
 use astarot_i18n::keys::vrchat_presence as presence_text;
 use astarot_i18n::tr;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout, text_link};
+use segal_cpui::{ReadoutTone, SegalTheme, text_link};
 use serde_json::Value;
 
 use astarot_core::dispatch::CoreCommand;
@@ -268,42 +268,50 @@ impl VrchatPage {
         let writes = &mut self.writes;
         let (send_format, received_format) = (&mut self.send_format, &mut self.received_format);
         page.section(ui, sections::VRCHAT_CHATBOX, |ui, page| {
-            setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_CHATBOX).to_string(), |ui| {
-                // Whether a message sent now can arrive: the first thing to check on this page.
-                status_readout(ui, theme, presence.tone(), &presence.words());
-                if presence == Presence::NotFound {
-                    ui.text(tr!(presence_text::NOT_FOUND_HINT)).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                }
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    link,
-                    SwitchRow {
-                        id: "vrchat.send_message_to_vrc",
-                        label: text::send_message_to_vrc::LABEL,
-                        description: Some(text::send_message_to_vrc::DESC),
-                        on: config.read(keys::SEND_MESSAGE_TO_VRC),
-                        name: "send_message_to_vrc",
-                        blocked: None,
-                    },
-                );
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    link,
-                    SwitchRow {
-                        id: "vrchat.send_only_translated_messages",
-                        label: text::send_only_translated_messages::LABEL,
-                        description: None,
-                        on: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
-                        name: "send_only_translated_messages",
-                        blocked: None,
-                    },
-                );
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(page_text::SECTION_LABEL_CHATBOX).to_string()}>
+                    {
+                        // Whether a message sent now can arrive: the first thing to check on this page.
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={presence.tone()} message={&presence.words()} />
+                        });
+                        if presence == Presence::NotFound {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description text-muted">{tr!(presence_text::NOT_FOUND_HINT)}</text>
+                            });
+                        }
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            writes,
+                            link,
+                            SwitchRow {
+                                id: "vrchat.send_message_to_vrc",
+                                label: text::send_message_to_vrc::LABEL,
+                                description: Some(text::send_message_to_vrc::DESC),
+                                on: config.read(keys::SEND_MESSAGE_TO_VRC),
+                                name: "send_message_to_vrc",
+                                blocked: None,
+                            },
+                        );
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            writes,
+                            link,
+                            SwitchRow {
+                                id: "vrchat.send_only_translated_messages",
+                                label: text::send_only_translated_messages::LABEL,
+                                description: None,
+                                on: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
+                                name: "send_only_translated_messages",
+                                blocked: None,
+                            },
+                        );
+                    }
+                </setting_group>
             });
         });
 
@@ -374,26 +382,34 @@ impl VrchatPage {
                 });
             });
             page.section(ui, sections::VRCHAT_FORMATS, |ui, page| {
-                setting_group(ui, theme, &tr!(text::SECTION_LABEL_MESSAGE_FORMATS).to_string(), |ui| {
-                    send_format.show(ui, theme, page, config, link, writes);
-                    received_format.show(ui, theme, page, config, link, writes);
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::SECTION_LABEL_MESSAGE_FORMATS).to_string()}>
+                        {
+                            send_format.show(ui, theme, page, config, link, writes);
+                            received_format.show(ui, theme, page, config, link, writes);
+                        }
+                    </setting_group>
                 });
             });
             // What is set on other pages, with the way there, for the pages that have it.
             if offered.contains(&PageId::AdvancedSettings) || offered.contains(&PageId::Tts) {
-                setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_ELSEWHERE).to_string(), |ui| {
-                    if offered.contains(&PageId::AdvancedSettings) {
-                        let (label, desc, action) = (tr!(page_text::osc_pointer::LABEL).to_string(), tr!(page_text::osc_pointer::DESC).to_string(), tr!(page_text::osc_pointer::ACTION).to_string());
-                        if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
-                            open = Some(PageId::AdvancedSettings);
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(page_text::SECTION_LABEL_ELSEWHERE).to_string()}>
+                        {
+                            if offered.contains(&PageId::AdvancedSettings) {
+                                let (label, desc, action) = (tr!(page_text::osc_pointer::LABEL).to_string(), tr!(page_text::osc_pointer::DESC).to_string(), tr!(page_text::osc_pointer::ACTION).to_string());
+                                if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
+                                    open = Some(PageId::AdvancedSettings);
+                                }
+                            }
+                            if offered.contains(&PageId::Tts) {
+                                let (label, desc, action) = (tr!(page_text::SECTION_LABEL_TTS_OUTPUT).to_string(), tr!(page_text::TTS_OUTPUT_POINTER).to_string(), tr!(page_text::TTS_OUTPUT_ACTION).to_string());
+                                if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
+                                    open = Some(PageId::Tts);
+                                }
+                            }
                         }
-                    }
-                    if offered.contains(&PageId::Tts) {
-                        let (label, desc, action) = (tr!(page_text::SECTION_LABEL_TTS_OUTPUT).to_string(), tr!(page_text::TTS_OUTPUT_POINTER).to_string(), tr!(page_text::TTS_OUTPUT_ACTION).to_string());
-                        if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
-                            open = Some(PageId::Tts);
-                        }
-                    }
+                    </setting_group>
                 });
             }
         });
@@ -403,12 +419,16 @@ impl VrchatPage {
 
         // Reading VRChat's chatbox has a page of its own: this page ends with the way there.
         let chat_reading = tr!(side_menu_labels::OCR).to_string();
-        setting_group(ui, theme, &chat_reading, |ui| {
-            let response = text_link(ui, theme, &tr!(astarot_i18n::keys::cpui::OPEN_PAGE, page = &chat_reading).to_string(), None);
-            page.tab_stop(&response);
-            if response.clicked() {
-                open = Some(PageId::Ocr);
-            }
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&chat_reading}>
+                {
+                    let response = text_link(ui, theme, &tr!(astarot_i18n::keys::cpui::OPEN_PAGE, page = &chat_reading).to_string(), None);
+                    page.tab_stop(&response);
+                    if response.clicked() {
+                        open = Some(PageId::Ocr);
+                    }
+                }
+            </setting_group>
         });
         open
     }
