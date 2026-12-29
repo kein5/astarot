@@ -1771,3 +1771,34 @@ fn idle_settings_top_bar_keeps_mute_and_apply_notice_and_hides_stop_and_diagnost
     config.close();
     err_config.close();
 }
+
+#[test]
+fn light_theme_settings_survive_reopening_the_config_and_window() {
+    for (saved, id) in [("Paper", "paper"), ("paper", "paper"), ("diurnal", "paper"), ("tabloid", "tabloid"), ("papyrus", "papyrus")] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_temp_config(dir.path());
+        let mut value = config.read(keys::THEME);
+        let custom = value.custom.clone();
+        value.preset = saved.into();
+        if saved == "Paper" {
+            config.close();
+            let file = dir.path().join("config.json");
+            let legacy = serde_json::json!({ "THEME": value });
+            std::fs::write(file, legacy.to_string()).unwrap();
+        } else {
+            config.write(keys::THEME, value).unwrap();
+            config.close();
+        }
+        drop(config);
+
+        let reopened = open_temp_config(dir.path());
+        let app = SettingsApp::new(Arc::clone(&reopened), Platform::noop("test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let preset = PRESETS.iter().find(|preset| preset.id == id).unwrap();
+        assert_eq!(app.theme().palette, SegalPalette::from_colors(preset.colors), "{saved}");
+        assert!(!app.theme().to_cpui_theme().is_dark());
+        assert_eq!(reopened.read(keys::THEME).custom, custom);
+        reopened.close();
+    }
+}

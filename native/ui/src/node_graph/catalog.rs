@@ -212,7 +212,7 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::SpeakerOut
         | CardIconGlyph::AudioGain
         | CardIconGlyph::AudioDelay
-        | CardIconGlyph::AudioMixer => PORT_AUDIO_COLOR,
+        | CardIconGlyph::AudioMixer => port_kind_color(PortKind::Audio, theme),
         CardIconGlyph::Trimasel
         | CardIconGlyph::TextInput
         | CardIconGlyph::Ocr
@@ -231,11 +231,11 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::LanguageDetect
         | CardIconGlyph::RandomChoice
         | CardIconGlyph::File
-        | CardIconGlyph::FileAppend => PORT_TEXT_COLOR,
+        | CardIconGlyph::FileAppend => port_kind_color(PortKind::Text, theme),
         CardIconGlyph::TriggerHotkey | CardIconGlyph::TriggerInterval | CardIconGlyph::TriggerAudioLevel => theme.palette.speaker_c,
-        CardIconGlyph::Asr | CardIconGlyph::Caption | CardIconGlyph::CaptionDelay => Color::hex(0x60a5fa),
-        CardIconGlyph::Speech | CardIconGlyph::Glossary => Color::hex(0x34d399),
-        CardIconGlyph::VoiceChanger => Color::hex(0xf472b6),
+        CardIconGlyph::Asr | CardIconGlyph::Caption | CardIconGlyph::CaptionDelay => if theme.palette.is_light() { Color::hex(0x2259a0) } else { Color::hex(0x60a5fa) },
+        CardIconGlyph::Speech | CardIconGlyph::Glossary => if theme.palette.is_light() { Color::hex(0x106745) } else { Color::hex(0x34d399) },
+        CardIconGlyph::VoiceChanger => if theme.palette.is_light() { Color::hex(0x9b2663) } else { Color::hex(0xf472b6) },
         CardIconGlyph::TalkAi
         | CardIconGlyph::AvatarLink
         | CardIconGlyph::Chatbox
@@ -248,10 +248,10 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
 /// Port color fixed strictly by [`PortKind`] (Audio = teal, Text = purple, Image = sky blue).
 pub fn port_kind_color(kind: PortKind, theme: &SegalTheme) -> Color {
     match kind {
-        PortKind::Audio => PORT_AUDIO_COLOR,
-        PortKind::Text => PORT_TEXT_COLOR,
+        PortKind::Audio => if theme.palette.is_light() { Color::hex(0x08635c) } else { PORT_AUDIO_COLOR },
+        PortKind::Text => if theme.palette.is_light() { Color::hex(0x6338aa) } else { PORT_TEXT_COLOR },
         PortKind::Event => theme.palette.speaker_c,
-        PortKind::Image => PORT_IMAGE_COLOR,
+        PortKind::Image => if theme.palette.is_light() { Color::hex(0x075c86) } else { PORT_IMAGE_COLOR },
     }
 }
 

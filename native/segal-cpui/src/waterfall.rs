@@ -9,7 +9,7 @@ use cpui::accesskit::Role;
 use cpui::{Color, Font, LineCap, Painter, Path, Rect, Response, Sizing, StrokeStyle, Ui};
 
 use crate::compact_text::centered_line_top;
-use crate::{SegalPalette, SegalTheme, Step, contrast_ratio, sentence_prefix};
+use crate::{SegalPalette, SegalTheme, contrast_ratio, sentence_prefix};
 
 /// The narrowest the bars may be beside the names at 100% scaling. Below it the names go above.
 const BESIDE: f32 = 180.;
@@ -345,8 +345,8 @@ fn tint_of(palette: &SegalPalette) -> Color {
 
 /// The ink of the theme that reads best on `fill`.
 fn ink_on(palette: &SegalPalette, fill: Color) -> Color {
-    let dark = palette.neutral.get(Step::S900);
-    if contrast_ratio(dark, fill) >= contrast_ratio(palette.text, fill) { dark } else { palette.text }
+    let opposite = palette.graph_ground();
+    if contrast_ratio(opposite, fill) >= contrast_ratio(palette.text, fill) { opposite } else { palette.text }
 }
 
 fn outline(rect: Rect, radius: f32) -> Path {

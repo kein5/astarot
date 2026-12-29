@@ -1548,6 +1548,10 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     let span = |stage: &Stage, role, name| stage.node(role, name).bounds().map(|at| (at.x0.round(), at.x1.round()));
     assert_eq!(span(&stage, Role::Button, "Theme  Graphite"), span(&stage, Role::ComboBox, "UI language"));
     stage.click(Role::Button, "Theme  Graphite");
+    assert!(stage.says("Dark") && stage.says("Light"));
+    for name in ["Diurnal", "Tabloid", "Papyrus"] {
+        assert_eq!(stage.node(Role::Button, name).toggled(), Some(Toggled::False));
+    }
     // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));

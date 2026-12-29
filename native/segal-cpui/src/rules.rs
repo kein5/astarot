@@ -2,6 +2,8 @@
 //! the presets and in the sweep of the user's own two colors. A test names the rule it checks;
 //! a failure lists every theme and pair that falls short, not only the first.
 
+#![allow(deprecated)] // These tests check the assignment of scale steps to roles.
+
 use cpui::{Color, Theme};
 
 use crate::color::{Oklch, Rgb, hue_apart, to_oklch};
@@ -295,12 +297,23 @@ fn every_role_is_a_step_of_a_scale_or_a_kept_color() {
     let mut found = Findings::default();
     for case in cases() {
         let p = case.theme.palette;
-        let kept = [p.state_warning, p.state_failed, p.danger, p.danger_active, p.speaker_a, p.speaker_b, p.speaker_c, p.speaker_d];
+        let light = case.colors.is_light();
+        let kept = [
+            p.state_warning,
+            p.state_failed,
+            p.danger,
+            p.danger_active,
+            p.speaker_a,
+            p.speaker_b,
+            p.speaker_c,
+            p.speaker_d,
+        ];
         for (name, color, origin) in roles(&p) {
             let holds = match origin {
                 Origin::Brand => in_scale(p.brand, color),
                 Origin::Neutral => in_scale(p.neutral, color),
                 Origin::Kept => kept.contains(&opaque(color)),
+                Origin::OnPrimary if light => color == p.neutral.get(Step::S50),
                 Origin::OnPrimary => {
                     let (on, base) = (oklch(color), oklch(p.neutral.get(Step::S700)));
                     color == p.neutral.get(Step::S700)
@@ -311,13 +324,24 @@ fn every_role_is_a_step_of_a_scale_or_a_kept_color() {
             };
             found.expect(holds, || format!("{}: {name} is not a {origin:?} color", case.name));
         }
-        // The warning, failed and destructive colors are the same in every theme; a speaker's
-        // color keeps its hue, and only its lightness moves.
+        // In dark themes the warning, failed and destructive colors are identical; in light themes
+        // danger stays fixed while warning and failed darken within their hues for light grounds.
         let same = KeptColors::LILAC;
-        let fixed = [p.state_warning, p.state_failed, p.danger, p.danger_active];
-        found.expect(fixed == [same.state_warning, same.state_failed, same.danger, same.danger_active], || {
-            format!("{}: a kept color moved", case.name)
-        });
+        if light {
+            found.expect([p.danger, p.danger_active] == [same.danger, same.danger_active], || {
+                format!("{}: a danger fill moved", case.name)
+            });
+            for (color, default) in [(p.state_warning, same.state_warning), (p.state_failed, same.state_failed)] {
+                found.expect(hue_apart(oklch(color).hue, oklch(default).hue) <= 3.0, || {
+                    format!("{}: a status hue moved", case.name)
+                });
+            }
+        } else {
+            let fixed = [p.state_warning, p.state_failed, p.danger, p.danger_active];
+            found.expect(fixed == [same.state_warning, same.state_failed, same.danger, same.danger_active], || {
+                format!("{}: a kept color moved", case.name)
+            });
+        }
         for (speaker, default) in [p.speaker_a, p.speaker_b, p.speaker_c, p.speaker_d].into_iter().zip([
             same.speaker_a,
             same.speaker_b,
@@ -436,6 +460,7 @@ fn every_state_has_its_own_look() {
     let mut found = Findings::default();
     for case in cases() {
         let (p, t) = (case.theme.palette, case.theme.to_cpui_theme());
+        let light = case.colors.is_light();
         let lighter = |what: &str, a: Color, b: Color| (luminance(a) > luminance(b), format!("{}: {what}", case.name));
         let danger = danger_theme(&t, &case.theme);
         let danger_pressed = danger.muted.mix(danger.foreground, OUTLINE_PRESS);
@@ -444,12 +469,24 @@ fn every_state_has_its_own_look() {
             lighter("the primary fill over its pressed look", t.accent, t.accent_active),
             lighter("the surface over the canvas", t.surface, t.background),
             lighter("the raised fill over the surface", t.secondary, t.surface),
-            lighter("the fill under the pointer over the raised fill", t.muted, t.secondary),
-            // The danger button sinks under the pointer, as the destructive confirmation does, and
-            // CPUI lightens it toward its words when it is pressed.
+            if light {
+                lighter("the raised fill over the fill under the pointer", t.secondary, t.muted)
+            } else {
+                lighter("the fill under the pointer over the raised fill", t.muted, t.secondary)
+            },
+            // The danger button sinks under the pointer, as the destructive confirmation does;
+            // CPUI mixes it toward its words when pressed (lighter in dark mode, darker in light).
             lighter("the danger button at rest over its look under the pointer", t.surface, danger.muted),
-            lighter("the danger button pressed over its look under the pointer", danger_pressed, danger.muted),
-            lighter("the focus over the primary fill", p.focus, p.primary),
+            if light {
+                lighter("the danger button under the pointer over its pressed look", danger.muted, danger_pressed)
+            } else {
+                lighter("the danger button pressed over its look under the pointer", danger_pressed, danger.muted)
+            },
+            if light {
+                lighter("the primary fill over the focus", p.primary, p.focus)
+            } else {
+                lighter("the focus over the primary fill", p.focus, p.primary)
+            },
         ] {
             found.expect(holds, || what);
         }
@@ -462,27 +499,50 @@ fn every_state_has_its_own_look() {
     found.assert_none();
 }
 
-/// Rule 7: dark is not the light theme turned over. Every theme is dark; a layer nearer the user
-/// is lighter, as light falls on it, and the shadow under it darker than every ground. The canvas
-/// is not black, and the text of the presets is not pure white.
+/// Rule 7: layers rise toward the light (rail -> canvas -> surface -> raised) and the shadow
+/// under them is darker than every ground. Dark themes report `is_dark()`, avoid pure black canvas
+/// and pure white text; light themes report `!is_dark()`, avoid pure white canvas and pure black
+/// text.
 #[test]
-fn every_theme_is_dark_and_its_layers_rise_toward_the_light() {
+fn every_theme_reports_its_mode_and_separates_its_layers() {
     let mut found = Findings::default();
     for case in cases() {
         let (p, t) = (case.theme.palette, case.theme.to_cpui_theme());
-        found.expect(t.is_dark(), || format!("{}: not dark", case.name));
+        let light = case.colors.is_light();
+        found.expect(t.is_dark() == !light, || format!("{}: is_dark mismatch", case.name));
         let layers = [("rail", p.rail), ("canvas", p.canvas), ("surface", p.surface), ("raised", p.surface_elevated)];
         for pair in layers.windows(2) {
             found.expect(luminance(pair[1].1) > luminance(pair[0].1), || format!("{}: {} under {}", case.name, pair[1].0, pair[0].0));
         }
-        // A tooltip has no edge of its own: it is lighter than every pane and the gaps between them.
-        found.expect(luminance(t.tooltip) > luminance(p.surface), || format!("{}: the tooltip is lost on a pane", case.name));
-        found.expect(luminance(p.secondary_hover) > luminance(t.tooltip), || format!("{}: the tooltip is lost on a raised panel", case.name));
-        found.expect(luminance(p.dialog) >= luminance(p.surface), || format!("{}: the dialog under the surface", case.name));
-        found.expect(luminance(opaque(p.shadow)) < luminance(p.rail), || format!("{}: the shadow is not the darkest", case.name));
-        found.expect(rgb(p.canvas) != [0, 0, 0], || format!("{}: a black canvas", case.name));
-        if case.preset {
-            found.expect(rgb(p.text) != [255, 255, 255], || format!("{}: pure white text", case.name));
+        // A tooltip has no edge of its own: it is distinct from every pane and the gaps between them.
+        found.expect(luminance(t.tooltip) > luminance(p.surface), || {
+            format!("{}: the tooltip is lost on a pane", case.name)
+        });
+        if light {
+            found.expect(luminance(p.secondary_hover) < luminance(t.tooltip), || {
+                format!("{}: the tooltip is lost on a raised panel", case.name)
+            });
+        } else {
+            found.expect(luminance(p.secondary_hover) > luminance(t.tooltip), || {
+                format!("{}: the tooltip is lost on a raised panel", case.name)
+            });
+        }
+        found.expect(luminance(p.dialog) >= luminance(p.surface), || {
+            format!("{}: the dialog under the surface", case.name)
+        });
+        found.expect(luminance(opaque(p.shadow)) < luminance(p.rail), || {
+            format!("{}: the shadow is not the darkest", case.name)
+        });
+        if light {
+            found.expect(rgb(p.canvas) != [255, 255, 255], || format!("{}: a pure white canvas", case.name));
+            if case.preset {
+                found.expect(rgb(p.text) != [0, 0, 0], || format!("{}: pure black text", case.name));
+            }
+        } else {
+            found.expect(rgb(p.canvas) != [0, 0, 0], || format!("{}: a black canvas", case.name));
+            if case.preset {
+                found.expect(rgb(p.text) != [255, 255, 255], || format!("{}: pure white text", case.name));
+            }
         }
     }
     found.assert_none();
@@ -637,5 +697,31 @@ fn the_widgets_make_no_color_of_their_own() {
         for line in code.lines().filter(|line| line.contains(".mix(")) {
             assert!(line.contains("strength)"), "{file} mixes a color: {}", line.trim());
         }
+    }
+}
+
+#[test]
+fn light_settings_and_graph_text_meet_normal_text_contrast() {
+    for preset in PRESETS.iter().filter(|preset| preset.colors.is_light()) {
+        let p = SegalPalette::from_colors(preset.colors);
+        let mut least = f32::MAX;
+        let mut check = |what: &str, ink, ground| {
+            let ratio = contrast_ratio(ink, ground);
+            assert!(ratio >= 4.5, "{} {what}: {ratio:.3}", preset.id);
+            least = least.min(ratio);
+        };
+        for bg in [p.canvas, p.surface, p.rail, p.surface_elevated, p.selected, p.graph_ground()] {
+            check("text", p.text, bg);
+            check("secondary", p.secondary_text, bg);
+            check("description", p.description_text, bg);
+        }
+        for bg in [p.primary, p.primary_hover, p.primary_active] {
+            check("button", p.on_primary, bg);
+        }
+        let settings = SegalTheme::from_colors(preset.colors).to_settings_cpui_theme();
+        check("disabled setting", tint_over(settings.foreground.alpha(settings.disabled_opacity), p.surface), p.surface);
+        check("inactive port", tint_over(p.secondary_text.alpha(crate::tokens::LIGHT_INACTIVE_OPACITY), p.surface), p.surface);
+        check("inactive title", tint_over(p.text.alpha(crate::tokens::LIGHT_INACTIVE_OPACITY), p.rail), p.rail);
+        eprintln!("{} minimum contrast {least:.3}", preset.name());
     }
 }
