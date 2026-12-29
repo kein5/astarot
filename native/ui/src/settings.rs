@@ -2519,7 +2519,8 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::PersistViewState(state) => {
-                    let _ = state.save(&self.config.environment().state_dir);
+                    let result = state.save(&self.config.environment().state_dir);
+                    self.node_graph.observe_view_state_save(result);
                 }
                 NodeGraphAction::Quit => self.ending = Some(Ending::Quit),
                 NodeGraphAction::Restart => self.ending = Some(Ending::Restart),

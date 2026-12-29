@@ -834,15 +834,8 @@ impl GraphCanvas {
             return events;
         }
 
-        // During a drag, only the displayed graph changes. Release commits one edit.
-        let mut preview;
-        let project = if let Some(DragGesture::Resize { id, width, .. }) = &self.drag {
-            preview = project.clone();
-            if let Some(node) = preview.graph.nodes.iter_mut().find(|n| &n.id == id) { node.set_card_width(*width); }
-            &preview
-        } else { project };
         // Resolve this frame's pointer before building either cards or wire endpoints.
-        // Only the moving node needs a temporary copy. The workflow changes once on release.
+        // Only the node being moved or resized needs a copy. Release commits one edit.
         let camera = self.camera;
         let viewport = self.viewport;
         let snap_at = |raw, size, except: Option<&str>| {
@@ -883,7 +876,14 @@ impl GraphCanvas {
         }
         let mut nodes_by_id: HashMap<&str, &GraphNode> =
             project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        if let Some(node) = &moving {
+        let mut resized;
+        if let Some(DragGesture::Resize { id, width, .. }) = &self.drag
+            && let Some(node) = nodes_by_id.get_mut(id.as_str())
+        {
+            resized = (**node).clone();
+            resized.set_card_width(*width);
+            *node = &resized;
+        } else if let Some(node) = &moving {
             nodes_by_id.insert(&node.id, node);
         }
         let meta_by_id: HashMap<&str, &NodeMeta> =
@@ -1608,16 +1608,24 @@ impl GraphCanvas {
             }
         }
 
-        if let Some(DragGesture::Resize { id, origin, start, width }) = self.drag.clone() {
+        if let Some(DragGesture::Resize { id, origin, start, width }) = &mut self.drag {
             if !can_edit_graph || ui.take_key(Key::Escape) || ui.input().secondary {
                 self.drag = None;
             } else {
-                let width = pointer.map_or(width, |(x,_)| (start + ((x - origin) / self.camera.zoom).round() as i32).clamp(GraphNode::MIN_WIDTH, GraphNode::MAX_WIDTH));
+                let next = pointer.map_or(*width, |(x, _)| {
+                    (*start + ((x - *origin) / self.camera.zoom).round() as i32)
+                        .clamp(GraphNode::MIN_WIDTH, GraphNode::MAX_WIDTH)
+                });
                 if ui.input().down {
-                    self.drag = Some(DragGesture::Resize { id, origin, start, width });
+                    if *width == next {
+                        return;
+                    }
+                    *width = next;
                 } else {
+                    if next != *start {
+                        events.push(CanvasEvent::ResizeNode { id: id.clone(), width: next });
+                    }
                     self.drag = None;
-                    if width != start { events.push(CanvasEvent::ResizeNode { id, width }); }
                 }
             }
             ui.request_repaint();

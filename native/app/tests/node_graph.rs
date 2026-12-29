@@ -2906,6 +2906,76 @@ fn sidebar_does_not_claim_idle_after_backend_exit() {
 }
 
 #[test]
+fn a_pan_retries_the_same_position_after_a_failed_save() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let state_dir = run.realtime.config().environment().state_dir.clone();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1600., 950., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    let vp = app.node_graph().canvas.viewport;
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    ctx.input.pointer = Some((vp.x + 420., vp.y + 18.));
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    next_frame(&mut ctx, &mut target, &mut app);
+    ctx.input.pressed = false;
+
+    // Block replacement of the view file only while the pointer moves.
+    let path = GraphViewState::path_in(&state_dir);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    ctx.input.pointer = Some((vp.x + 448., vp.y + 30.));
+    next_frame(&mut ctx, &mut target, &mut app);
+    let camera = app.node_graph().canvas.camera;
+    assert_eq!([camera.pan_x, camera.pan_y], [68., 72.]);
+    std::fs::remove_dir(&path).unwrap();
+
+    // The same pan position must still reach disk once the path is writable.
+    next_frame(&mut ctx, &mut target, &mut app);
+    let saved = GraphViewState::load(&state_dir).viewport_for(0).expect("pan saved on retry");
+    assert_eq!(saved.pan, [camera.pan_x, camera.pan_y]);
+    run.shutdown();
+}
+
+#[test]
+fn a_resize_pauses_with_the_pointer_and_resumes_on_the_next_move() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.theme = host.theme.with_reduced_motion(true);
+    host.audience = LiveAudienceSummary::default();
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut host);
+    }
+    host.view.canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    let _ = ctx.frame(&mut target, &mut host);
+    let mic = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten()
+    }).expect("visible microphone");
+    let initial = mic(&ctx);
+    let x = initial.x1 as f32 - segal_cpui::node_card::PORT_OVERHANG - 2.;
+    let y = initial.y0 as f32 + 20.;
+    ctx.input.pointer = Some((x, y));
+    let _ = ctx.frame(&mut target, &mut host);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(&mut target, &mut host);
+    for dx in [30., 55.] {
+        ctx.input.pointer = Some((x + dx, y));
+        assert!(ctx.pointer_moved());
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(mic(&ctx).width(), initial.width() + f64::from(dx));
+        assert!(!ctx.frame(&mut target, &mut host).repaint, "the grip has stopped");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn resize_keeps_both_ends_and_commits_once() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
