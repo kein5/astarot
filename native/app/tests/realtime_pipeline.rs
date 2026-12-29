@@ -866,7 +866,9 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     );
 
     // The old settings control cannot acquire a second recorder for the same plan.
-    let again = realtime.link().request("/set/enable/transcription_send", None);
+    let again = realtime.link().request_command(astarot_core::dispatch::CoreCommand::EnableTranscriptionSend(
+        astarot_core::protocol::input::TranscriptionOn::plain(),
+    ));
     wait_until(Duration::from_secs(5), "repeat start answered", || realtime.link().take_reply(again).is_some());
     assert_eq!(fake_capture.opened().len(), 1);
 
@@ -2443,10 +2445,11 @@ fn mic_input_turned_on_from_the_tray_opens_the_panel_where_it_cannot_start() {
     // realtime_models_unavailable, the app opens the Control Panel and localizes the error with
     // a direct link to Settings -> Speech recognition (ASR).
     let mut set_slot = astarot_ui::RequestSlot::new();
-    set_slot.send(
+    let payload = json!({ "server": "external", "base_url": gone, "model": "haas-ja" });
+    let change = <Option<astarot_core::protocol::input::RealtimeSettingsChange> as astarot_core::protocol::input::FromRequest>::from_request(&payload);
+    set_slot.send_command(
         &link,
-        "/set/data/realtime_asr_settings",
-        Some(&json!({ "server": "external", "base_url": gone, "model": "haas-ja" })),
+        astarot_core::dispatch::CoreCommand::SetRealtimeAsrSettings(change),
     );
     wait_until(Duration::from_secs(10), "settings updated", || set_slot.poll(&link).is_some());
     wait_until(Duration::from_secs(10), "readiness unblocked", || {

@@ -163,14 +163,14 @@ Every PC uses the same inputs and the same models, checked with SHA-256 after th
 The SHA-256 values of the inputs are below. The tool compares the inputs with the same values (`INPUTS` in the tool), and `tests/devtools/test_pipeline_latency_real.py` keeps the two lists equal.
 
 ```
-311b8c48cc5a1879e17483e8e528105c4a48a274c288d3bdda79dbed6e026f81  clip0.wav
-0c854d1dfa74d4683bb1707d6a6ab501016782aaee68ccc097a39fd1e0852cbf  clip1.wav
-8e73a92dbe19b63e7655b69ba3658ff07f15f56ffbc7c1f6bc5dc7da1063b01d  clip2.wav
-1edb5214b04a7491b43c1c548e081618e2cb6cf80271ee5fb5952ef7fd487aae  clip3.wav
-bd7e8d909097e43e53ac0f5f3e87dcf33fcd6ada82f077a21e0e66b5e7ab9912  clip4.wav
-34822f755f988456461ffa722664daffdd8229307eac7a50c2cd166846899821  clip5.wav
-e64d770924f2fad354e114032977abd3ef0204e20f276d2e52ff8e80986c300e  clip6.wav
-dc39540143ace64b680bdaa0331b7706c487f5226bffcf41396dc71ff88331eb  texts.txt
+6bccdaf99e1023c85a58ef58174fcee0d5e3a863146e508346fe5e06ae93eafb  clip0.wav
+9686ec4e2fa4ae3880b3ed9b2941b363918b59fa6b03264d896af10bf920c208  clip1.wav
+175b4ea721c60c01ebf7cc7257724138ffae5590263b7d1fb53d04791795ef66  clip2.wav
+1f05892f5c822ea3a332c1c90dd2f03cdf29a2a24846f7f83538e567b41b955a  clip3.wav
+e8331fa7036ef46309d77afc13d91499ace049c7c7195104198e4a0ba0a8462b  clip4.wav
+e22852e082ce081caac777bea0d00ebfc99c3b7fe0266173b35bb29c6a50cf8a  clip5.wav
+de86ab47ba76e6f43d8e30273f4f6e220d2bd20468489f192f154d2037242294  clip6.wav
+1ec9190e779e385972d2b54b16bee4728592715bf11a4e1071db2eae8ba6a7c9  texts.txt
 ```
 
 ### The key for sending
@@ -386,14 +386,14 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
 入力のSHA-256は次のとおりです。道具も同じ値（道具の`INPUTS`）と入力を比べ、`tests/devtools/test_pipeline_latency_real.py`が2つの一覧を同じに保ちます。
 
 ```
-311b8c48cc5a1879e17483e8e528105c4a48a274c288d3bdda79dbed6e026f81  clip0.wav
-0c854d1dfa74d4683bb1707d6a6ab501016782aaee68ccc097a39fd1e0852cbf  clip1.wav
-8e73a92dbe19b63e7655b69ba3658ff07f15f56ffbc7c1f6bc5dc7da1063b01d  clip2.wav
-1edb5214b04a7491b43c1c548e081618e2cb6cf80271ee5fb5952ef7fd487aae  clip3.wav
-bd7e8d909097e43e53ac0f5f3e87dcf33fcd6ada82f077a21e0e66b5e7ab9912  clip4.wav
-34822f755f988456461ffa722664daffdd8229307eac7a50c2cd166846899821  clip5.wav
-e64d770924f2fad354e114032977abd3ef0204e20f276d2e52ff8e80986c300e  clip6.wav
-dc39540143ace64b680bdaa0331b7706c487f5226bffcf41396dc71ff88331eb  texts.txt
+6bccdaf99e1023c85a58ef58174fcee0d5e3a863146e508346fe5e06ae93eafb  clip0.wav
+9686ec4e2fa4ae3880b3ed9b2941b363918b59fa6b03264d896af10bf920c208  clip1.wav
+175b4ea721c60c01ebf7cc7257724138ffae5590263b7d1fb53d04791795ef66  clip2.wav
+1f05892f5c822ea3a332c1c90dd2f03cdf29a2a24846f7f83538e567b41b955a  clip3.wav
+e8331fa7036ef46309d77afc13d91499ace049c7c7195104198e4a0ba0a8462b  clip4.wav
+e22852e082ce081caac777bea0d00ebfc99c3b7fe0266173b35bb29c6a50cf8a  clip5.wav
+de86ab47ba76e6f43d8e30273f4f6e220d2bd20468489f192f154d2037242294  clip6.wav
+1ec9190e779e385972d2b54b16bee4728592715bf11a4e1071db2eae8ba6a7c9  texts.txt
 ```
 
 ### 送る鍵

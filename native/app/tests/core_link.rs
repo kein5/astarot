@@ -22,11 +22,13 @@ use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
+use astarot_core::dispatch::{CoreCommand, CoreSwitch};
 use astarot_core::errors::UiErrorCode;
+use astarot_core::protocol::input::{FromRequest, HotkeysChange, Int};
 use astarot_core::ui_snapshot::{Changed, UiChange};
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
-use astarot_ui::core_link::{CoreError, CoreLink, Hooks, RequestSlot, Watch, endpoint};
+use astarot_ui::core_link::{CoreError, CoreLink, Hooks, RequestSlot, Watch};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::{RealtimeController, RealtimePhase, SettingsApp};
 use cpui::{App, Context, Key, Offscreen, Ui, Waker, Window};
@@ -361,7 +363,8 @@ fn cpui_keeps_quick_chat_cleared_after_editing_a_newer_hotkey_table() {
     assert_eq!(run.saved()["QUICK_CHAT_HOTKEY_MIGRATED"], false);
 
     for chord in [json!(["Alt", "Q"]), Value::Null] {
-        let id = run.link.request(&endpoint::set_data("hotkeys"), Some(&json!({"open_quick_chat": chord})));
+        let change = Option::<HotkeysChange>::from_request(&json!({"open_quick_chat": chord}));
+        let id = run.link.request_command(CoreCommand::SetHotkeys(change));
         assert!(run.reply(id).outcome.is_ok());
         let saved = run.saved();
         assert_eq!(saved["HOTKEYS"].get("open_quick_chat"), Some(&chord));
@@ -379,10 +382,10 @@ fn cpui_keeps_quick_chat_cleared_after_editing_a_newer_hotkey_table() {
 fn cpui_waits_for_a_quick_chat_edit_after_another_hotkey_changes() {
     let run = Run::start(json!({"NEWEST_SAVING_VERSION": "9.0.0", "HOTKEYS": {"future_action": null}}));
     run.ready();
-    let other = run.link.request(&endpoint::set_data("hotkeys"), Some(&json!({"stop_voice": ["F7"]})));
+    let other = run.link.request_command(CoreCommand::SetHotkeys(Option::<HotkeysChange>::from_request(&json!({"stop_voice": ["F7"]}))));
     assert!(run.reply(other).outcome.is_ok());
     assert_eq!(run.saved()["QUICK_CHAT_HOTKEY_MIGRATED"], false);
-    let shortcut = run.link.request(&endpoint::set_data("hotkeys"), Some(&json!({"open_quick_chat": ["Alt", "Q"]})));
+    let shortcut = run.link.request_command(CoreCommand::SetHotkeys(Option::<HotkeysChange>::from_request(&json!({"open_quick_chat": ["Alt", "Q"]}))));
     assert!(run.reply(shortcut).outcome.is_ok());
     assert_eq!(run.saved()["QUICK_CHAT_HOTKEY_MIGRATED"], true);
     assert!(run.link.shutdown(TIMEOUT));
@@ -398,7 +401,7 @@ fn cpui_assigns_quick_chat_once_and_keeps_a_later_clear() {
         assert_eq!(first["QUICK_CHAT_HOTKEY_MIGRATED"], true);
         assert_eq!(first["HOTKEYS"]["open_quick_chat"], json!(["Ctrl", "Shift", "Q"]));
         assert!(first["HOTKEYS"].as_object().unwrap().iter().all(|(action, keys)| action == "open_quick_chat" || keys.is_null()));
-        let clear = run.link.request(&endpoint::set_data("hotkeys"), Some(&json!({"open_quick_chat": null})));
+        let clear = run.link.request_command(CoreCommand::SetHotkeys(Option::<HotkeysChange>::from_request(&json!({"open_quick_chat": null}))));
         assert!(run.reply(clear).outcome.is_ok());
         assert!(run.link.shutdown(TIMEOUT));
         let again = Run::start(run.saved());
@@ -426,9 +429,9 @@ fn cpui_keeps_custom_shortcuts_and_never_takes_another_actions_chord() {
             assert_eq!(saved["HOTKEYS"][action], *chord);
         }
         // Freeing the chord later does not give CPUI another chance to take it.
-        let clear = run.link.request(&endpoint::set_data("hotkeys"), Some(&json!({
+        let clear = run.link.request_command(CoreCommand::SetHotkeys(Option::<HotkeysChange>::from_request(&json!({
             "open_quick_chat": null, "toggle_translation": null, "talk_ai_resume": null, "saved_phrase_8": null
-        })));
+        }))));
         assert!(run.reply(clear).outcome.is_ok());
         assert!(run.link.shutdown(TIMEOUT));
         let again = Run::start(run.saved());
@@ -460,7 +463,7 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
     let woken = run.wakes();
     assert!(before > 0);
 
-    let id = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(130)));
+    let id = link.request_command(CoreCommand::SetUiScaling(Int(Some(130))));
     let reply = run.reply(id);
     assert_eq!(reply.outcome, Ok(json!(130)));
     assert_eq!(reply.endpoint, "/set/data/ui_scaling");
@@ -477,7 +480,7 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
     assert!(!changed.touches(Changed::COMPANION | Changed::QUICK_CHAT | Changed::WINDOWS | Changed::STATUS), "{changed:?}");
 
     // A read is answered at a later generation and changes no slice.
-    let read = run.reply(link.request(&endpoint::get_data("ui_scaling"), None));
+    let read = run.reply(link.request_command(CoreCommand::GetUiScaling));
     assert_eq!(read.outcome, Ok(json!(130)));
     assert!(read.generation > reply.generation);
     assert!(!watch.poll(link).touches(Changed::APPEARANCE));
@@ -496,7 +499,7 @@ fn a_watch_taken_to_another_link_reads_everything_there_once() {
     second.ready();
     // The first link is ahead of the second in its numbers: every answer is a generation.
     while first.link.generation() <= second.link.generation() + 3 {
-        first.reply(first.link.request(&endpoint::get_data("ui_language"), None));
+        first.reply(first.link.request_command(CoreCommand::GetUiLanguage));
     }
     let everything = Watch::new().poll(&second.link);
 
@@ -511,7 +514,7 @@ fn a_watch_taken_to_another_link_reads_everything_there_once() {
     assert!(watch.poll(&second.link).is_empty(), "once");
 
     // On the link it is at, only what changed.
-    let reply = second.reply(second.link.request(&endpoint::set_data("ui_scaling"), Some(&json!(130))));
+    let reply = second.reply(second.link.request_command(CoreCommand::SetUiScaling(Int(Some(130)))));
     assert_eq!(reply.outcome, Ok(json!(130)));
     let changed = watch.poll(&second.link);
     assert!(changed.contains(Changed::APPEARANCE | Changed::SETTINGS), "{changed:?}");
@@ -529,7 +532,7 @@ fn a_screen_may_call_the_link_while_it_reads_the_slices() {
     let link = &run.link;
     // An endpoint the core answers at once is heard by the link on this thread, inside the read.
     let (scaling, stopped, generation) = link.with_slices(|slices| {
-        let stopped = link.request(&endpoint::run("stop_voice"), None);
+        let stopped = link.request_command(CoreCommand::StopVoice);
         (slices.appearance.ui_scaling, stopped, link.generation())
     });
     assert_eq!(scaling, 110);
@@ -550,7 +553,7 @@ struct Page {
 fn frame(page: &mut Page, link: &CoreLink, chosen: Option<Value>) {
     let changed = page.watch.poll(link);
     if let Some(size) = chosen {
-        page.scaling.send(link, &endpoint::set_data("ui_scaling"), Some(&size));
+        page.scaling.send_command(link, CoreCommand::SetUiScaling(Int::from_request(&size)));
         page.shown = size;
     }
     if let Some(reply) = page.scaling.poll(link) {
@@ -572,7 +575,7 @@ fn a_control_ends_on_the_cores_value_after_a_change_it_passed_over_while_pending
 
     // Another writer changes the setting, and in the frame that hears of it the user chooses a
     // size the core refuses: the frame keeps the choice and passes over the change.
-    assert_eq!(run.reply(link.request(&endpoint::set_data("ui_scaling"), Some(&json!(150)))).outcome, Ok(json!(150)));
+    assert_eq!(run.reply(link.request_command(CoreCommand::SetUiScaling(Int(Some(150))))).outcome, Ok(json!(150)));
     frame(&mut page, link, Some(json!("large")));
     eventually(
         "the choice is answered",
@@ -588,7 +591,7 @@ fn a_control_ends_on_the_cores_value_after_a_change_it_passed_over_while_pending
 
     // A choice the core takes, and another writer's value right after it.
     frame(&mut page, link, Some(json!(120)));
-    let other = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(160)));
+    let other = link.request_command(CoreCommand::SetUiScaling(Int(Some(160))));
     eventually(
         "both are answered",
         || {
@@ -672,8 +675,8 @@ fn starting_a_link_sends_nothing_and_turns_nothing_on() {
     assert_eq!(run.received(), Vec::<String>::new(), "the snapshot sent a request");
 
     // The same record hears a request once a caller sends one, also one that carries no id.
-    run.link.send(&endpoint::get_data("ui_language"), None);
-    let named = run.link.request(&endpoint::get_data("ui_scaling"), None);
+    run.link.send_command(CoreCommand::GetUiLanguage);
+    let named = run.link.request_command(CoreCommand::GetUiScaling);
     assert!(run.reply(named).outcome.is_ok());
     assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
     assert_eq!(run.received(), ["/get/data/ui_language", "/get/data/ui_scaling"]);
@@ -762,12 +765,11 @@ fn any_endpoints_result_or_error_comes_back_to_the_request_that_asked() {
     let link = &run.link;
 
     // All at once, each under its own id.
-    let read = link.request(&endpoint::get_data("ui_language"), None);
-    let refused = link.request(&endpoint::set_data("ui_scaling"), Some(&json!("large")));
-    let unknown = link.request("/get/data/no_such_setting", None);
-    let switched = link.request(&endpoint::set_enabled("auto_clear_message_box", false), None);
+    let read = link.request_command(CoreCommand::GetUiLanguage);
+    let refused = link.request_command(CoreCommand::SetUiScaling(Int::from_request(&json!("large"))));
+    let switched = link.request_command(CoreCommand::SetSwitch { switch: CoreSwitch::AutoClearMessageBox, enabled: false });
     // An endpoint the core answers at once does so before the call returns.
-    let stopped = link.request(&endpoint::run("stop_voice"), None);
+    let stopped = link.request_command(CoreCommand::StopVoice);
     assert!(!link.is_pending(stopped));
 
     assert_eq!(run.reply(read).outcome, Ok(json!("ja")));
@@ -781,18 +783,12 @@ fn any_endpoints_result_or_error_comes_back_to_the_request_that_asked() {
     assert_eq!(message.as_deref(), Some("UI scaling must be a number"));
     assert_eq!(result["error_code"], UiErrorCode::GeneralException.as_str());
 
-    let missing = run.reply(unknown);
-    assert_eq!(missing.endpoint, "/get/data/no_such_setting");
-    let error = missing.outcome.expect_err("an endpoint the core does not have");
-    assert_eq!((error.status(), error.error_code()), (Some(404), None));
-    assert_eq!(error.to_string(), "Invalid endpoint");
-
     assert_eq!(run.reply(switched).outcome, Ok(json!(false)));
     assert!(!link.with_slices(|slices| slices.quick_chat.clear_on_send));
     assert!(run.reply(stopped).outcome.is_ok());
 
     // Each answer is given once.
-    for id in [read, refused, unknown, switched, stopped] {
+    for id in [read, refused, switched, stopped] {
         assert!(!link.is_pending(id));
         assert_eq!(link.take_reply(id), None);
     }
@@ -868,7 +864,7 @@ fn the_answer_to_an_earlier_choice_does_not_come_after_a_later_one() {
     let steps = [110, 120, 130, 140, 150];
     let sent: Vec<_> = steps
         .iter()
-        .map(|percent| scaling.send(link, &endpoint::set_data("ui_scaling"), Some(&json!(percent))))
+        .map(|percent| scaling.send_command(link, CoreCommand::SetUiScaling(Int(Some(*percent)))))
         .collect();
     assert!(scaling.is_pending());
     let mut reply = None;
@@ -908,8 +904,8 @@ fn a_slot_is_answered_only_by_the_link_its_request_was_sent_to() {
     first.ready();
     second.ready();
     let mut slot = RequestSlot::new();
-    let sent = slot.send(&first.link, &endpoint::get_data("ui_language"), None);
-    let other = second.link.request(&endpoint::get_data("ui_language"), None);
+    let sent = slot.send_command(&first.link, CoreCommand::GetUiLanguage);
+    let other = second.link.request_command(CoreCommand::GetUiLanguage);
     assert_eq!(sent, other, "each link numbers its requests from one");
     eventually(
         "both are answered",
@@ -925,7 +921,7 @@ fn a_slot_is_answered_only_by_the_link_its_request_was_sent_to() {
 
     // The other link holds an answer under the same number: it is not the slot's. Asked there,
     // the slot leaves its own request behind on the link it went to.
-    let sent = slot.send(&first.link, &endpoint::get_data("ui_language"), None);
+    let sent = slot.send_command(&first.link, CoreCommand::GetUiLanguage);
     eventually("the slot's request is answered", || !first.link.is_pending(sent), String::new);
     assert!(slot.is_pending(), "the answer is not taken yet");
     assert_eq!(slot.poll(&second.link), None);
@@ -936,9 +932,9 @@ fn a_slot_is_answered_only_by_the_link_its_request_was_sent_to() {
     assert!(!slot.reads_again(false), "once");
 
     // A slot that goes on to another link gives up its request on the link it was sent to.
-    let left = slot.send(&first.link, &endpoint::get_data("ui_scaling"), None);
-    let kept = second.link.request(&endpoint::get_data("ui_scaling"), None);
-    let moved = slot.send(&second.link, &endpoint::get_data("ui_scaling"), None);
+    let left = slot.send_command(&first.link, CoreCommand::GetUiScaling);
+    let kept = second.link.request_command(CoreCommand::GetUiScaling);
+    let moved = slot.send_command(&second.link, CoreCommand::GetUiScaling);
     assert!(!first.link.is_pending(left));
     assert!(first.link.backend().dispatcher().wait_idle(TIMEOUT));
     assert_eq!(first.link.take_reply(left), None);
@@ -971,7 +967,7 @@ fn stopping_holds_the_caller_no_longer_than_its_limit_and_loses_no_setting() {
     let answers = || run.endpoints().iter().filter(|endpoint| *endpoint == "/get/data/ui_language").count();
     let before = answers();
     run.gate.hold("/get/data/ui_language");
-    let busy = link.request(&endpoint::get_data("ui_language"), None);
+    let busy = link.request_command(CoreCommand::GetUiLanguage);
     eventually("the worker is busy", || answers() > before, String::new);
 
     let limit = Duration::from_millis(300);
@@ -1075,7 +1071,7 @@ fn the_runs_end_answers_every_request_and_leaves_nothing_waiting() {
 
     // Sent right before the end: each is answered by the core or by the end, never left.
     let sent: Vec<_> = (0..40)
-        .map(|_| link.request(&endpoint::get_data("ui_language"), None))
+        .map(|_| link.request_command(CoreCommand::GetUiLanguage))
         .collect();
     let began = Instant::now();
     assert!(link.shutdown(TIMEOUT), "the core did not stop in time");
@@ -1096,12 +1092,12 @@ fn the_runs_end_answers_every_request_and_leaves_nothing_waiting() {
 
     // After the end a request is answered at once, and a slot does not stay pending.
     let woken = run.wakes();
-    let late = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(150)));
+    let late = link.request_command(CoreCommand::SetUiScaling(Int(Some(150))));
     assert!(!link.is_pending(late));
     assert_eq!(link.take_reply(late).map(|reply| reply.outcome), Some(Err(CoreError::RunEnded { exit_code: -1 })));
     assert!(run.wakes() > woken);
     let mut slot = RequestSlot::new();
-    slot.send(link, &endpoint::run("stop_voice"), None);
+    slot.send_command(link, CoreCommand::StopVoice);
     assert!(slot.poll(link).is_some_and(|reply| reply.outcome.is_err()));
     assert!(!slot.is_pending());
     // Stopping again does not wait.
@@ -1113,8 +1109,8 @@ fn a_run_stopped_during_its_start_up_still_answers_what_was_sent() {
     let run = Run::start(json!({}));
     let link = &run.link;
     let sent = [
-        link.request(&endpoint::get_data("ui_language"), None),
-        link.request(&endpoint::set_enabled("translation", true), None),
+        link.request_command(CoreCommand::GetUiLanguage),
+        link.request_command(CoreCommand::EnableTranslation),
     ];
     link.shutdown(TIMEOUT);
     eventually("the link hears the end", || link.exit_code().is_some(), String::new);
@@ -1170,7 +1166,7 @@ fn the_voice_pipeline_and_the_screens_share_one_link() {
 
     // The controller's own requests and a screen's go out side by side, and each hears its own.
     let mut language = RequestSlot::new();
-    language.send(&link, &endpoint::get_data("ui_language"), None);
+    language.send_command(&link, CoreCommand::GetUiLanguage);
     realtime.set_send_to_chatbox(true);
     realtime.stop_mic_pipeline();
     let mut reply = None;
@@ -1186,7 +1182,7 @@ fn the_voice_pipeline_and_the_screens_share_one_link() {
     assert!(!realtime.snapshot().mic_active);
 
     // The controller's end is the link's end.
-    let pending = link.request(&endpoint::get_data("ui_scaling"), None);
+    let pending = link.request_command(CoreCommand::GetUiScaling);
     realtime.shutdown();
     eventually("the link hears the end", || link.exit_code().is_some(), String::new);
     assert!(link.take_reply(pending).is_some());
@@ -1463,7 +1459,7 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
 
     // A change made through the core reaches the page as a change of its slice.
     app.given.clear();
-    let sent = run.link.request(&endpoint::set_data("ui_scaling"), Some(&json!(150)));
+    let sent = run.link.request_command(CoreCommand::SetUiScaling(Int(Some(150))));
     assert!(run.reply(sent).outcome.is_ok());
     draw(&mut ctx, &mut app);
     assert!(app.given.iter().any(|(_, changed)| changed.touches(Changed::APPEARANCE)), "{:?}", app.given);

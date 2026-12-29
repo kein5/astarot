@@ -801,6 +801,9 @@ impl Core {
                 UiErrorCode::ValidationConfigValueInvalid,
                 lang.as_ref().map(|UiLanguageInput(code)| json!(code)),
             ),
+            CoreCommand::SetUiScaling(value) => {
+                set_integer_or_message(self, keys::UI_SCALING, "UI scaling must be a number", *value)
+            }
             CoreCommand::SetSendMessageButtonType(button) => store_typed(
                 self,
                 keys::SEND_MESSAGE_BUTTON_TYPE,
@@ -1326,6 +1329,8 @@ impl Core {
             CoreCommand::GetTalkAiChatgptPlanStatus => self.talk_ai_chatgpt_plan_status_reply(),
             CoreCommand::GetTalkAiProxyReadiness => self.talk_ai_proxy_readiness_reply(),
             CoreCommand::GetTalkAiProxyTranscript => self.talk_ai_proxy_transcript_reply(),
+            CoreCommand::GetUiLanguage => ok(self.config().read_json(keys::UI_LANGUAGE)),
+            CoreCommand::GetUiScaling => ok(self.config().read_json(keys::UI_SCALING)),
         }
     }
 
@@ -1451,6 +1456,9 @@ impl Core {
             CoreSwitch::LoggerFeature => self.set_logger(enabled),
             CoreSwitch::OscQuery => with_adapters(&|a| a.set_osc_query(enabled)),
             CoreSwitch::SafeMode => super::settings::set_switch(self, keys::SAFE_MODE, enabled),
+            CoreSwitch::AutoClearMessageBox => {
+                super::settings::set_switch(self, keys::AUTO_CLEAR_MESSAGE_BOX, enabled)
+            }
         }
     }
 
