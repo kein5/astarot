@@ -363,16 +363,17 @@ impl FirstRun {
         // i18n-exempt: the label stands in both languages, as in the shipping app
         let title = "UI Language / 言語";
         section(ui, theme, Section { number: 1, title, status: None, role: Role::RadioGroup, beside: true }, |ui| {
-            ui.row().gap(theme.spacing.medium).children(|ui| {
+            let off = !ready || self.language.is_pending();
+            let mut initial = None;
+            ui.segmented(&mut language).small().children(|group| {
                 for (id, name) in LANGUAGES {
-                    let words = (*name).to_owned();
-                    let off = !ready || self.language.is_pending();
-                    let radio = ui.radio(&mut language, (*id).to_owned(), &words).disabled(off).response();
-                    if short && !off && id == LANGUAGES[0].0 {
-                        focus_when_shown(ui, &radio);
-                    }
+                    let radio = group.item((*id).to_owned(), name).disabled(off).response();
+                    if id == LANGUAGES[0].0 { initial = Some(radio); }
                 }
             });
+            if short && !off && let Some(radio) = initial {
+                focus_when_shown(ui, &radio);
+            }
         });
         if language != saved
             && let Some(link) = link
@@ -509,15 +510,16 @@ impl FirstRun {
         if config.read(keys::WORKFLOW_CARD_DISMISSED) {
             outcome.restore_setup_card = ui
                 .button(tr!(astarot_i18n::keys::node_graph::sidebar::SHOW_SETUP))
-                .outline()
+                .small().link()
                 .clicked();
         }
 
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            let later = ui.button(tr!(text::LATER)).outline().response();
+        ui.row().w_fill().items_center().flex_wrap().gap(theme.spacing.small).children(|ui| {
+            let later = ui.button(tr!(text::LATER)).ghost().response();
             if later.clicked() {
                 *close = true;
             }
+            ui.column().w_fill().children(|_| {});
             let next = ui.button(tr!(text::uses::NEXT)).primary().response();
             // On a short first page, focusing Next would scroll past the title
             // and the language choice. Let the dialog focus its first control.
@@ -856,8 +858,8 @@ fn section(ui: &mut Ui<'_>, theme: &SegalTheme, section: Section<'_>, body: impl
                 // state stand at the first line of a name that wraps.
                 let line = (theme.typography.readout * 1.7).round();
                 if status.is_some() { number_disc(ui, theme, line, number); }
-                let lead = text::uses::LEAD.to_string();
-                ui.text(if status.is_none() && beside { &lead } else { title })
+                let heading = if status.is_none() && beside { text::uses::LEAD.to_string() } else { title.to_owned() };
+                ui.text(heading)
                     .aria_role(Role::Heading)
                     .aria_label(format!("{number}. {title}"))
                     .w_fill()

@@ -2918,7 +2918,7 @@ first_run_setup:
     # The first step (#1572): the UI language, where the app is used and what for. They are the
     # same choices as "Used for" in the settings menu.
     uses:
-        lead: "ASTAROTの使い方を選んでください。あとから、設定のメニューの「用途」で変えられます。"
+        lead: "使い方は設定の「用途」で変更できます。"
         environment: "どこでASTAROTを使いますか"
         purposes: "何に使いますか。いくつ選んでもかまいません。"
         translate: "声を翻訳して字幕やチャットに表示"
