@@ -4660,6 +4660,7 @@ node_graph:
         expand: "Expand workflows"
         menu: "Actions for"
         rename: "Rename"
+        rename_workflow: "Rename workflow"
         remove: "Delete workflow"
         delete_question: "Delete {{name}}?"
         undo_delete: "Undo last deletion"
