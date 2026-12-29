@@ -7,8 +7,8 @@ installLink: Installation instructions
 description: How to use ASTAROT, a desktop app that connects speech recognition, translation, text to speech, voice conversion and chat reading in a node graph you can extend with plugins.
 hero:
   name: ASTAROT
-  headline: Wire your own voice and text routes
-  tagline: A desktop app that connects speech recognition, translation, text to speech, voice conversion and chat reading in a node graph. Its main use today is voice chat in VRChat, and it works for calls and streaming too.
+  headline: Connect speech recognition, translation and text to speech with nodes
+  tagline: A desktop app where you build your own processing flow from audio input to captions and output. It also supports voice conversion, chat reading and plugins. Its main use today is VRChat voice chat, and it works for calls and streaming too.
   secondaryText: First setup
   secondaryLink: /en/guide/first-setup
   badges:
