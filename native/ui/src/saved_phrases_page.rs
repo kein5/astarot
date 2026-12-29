@@ -37,7 +37,7 @@ use astarot_i18n::keys::path_picker;
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, HotkeyService, PickKind, PickRequest};
 use cpui::{Color, IconName, Response, Theme, Ui, accesskit::Role};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout, tint_over};
+use segal_cpui::{ReadoutTone, SegalTheme, tint_over};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -585,7 +585,9 @@ impl SavedPhrasesPage {
                             .response();
                         let _ = info;
                         if !hotkeys.is_supported() {
-                            status_readout(ui, theme, ReadoutTone::Warning, &hotkeys::UNSUPPORTED.to_string());
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Warning} message={&hotkeys::UNSUPPORTED.to_string()} />
+                            });
                         } else if hotkeys_page.is_paused() {
                             let notice = hotkeys_text::DISABLED_NOTICE.to_string();
                             ui.text(&notice)
@@ -598,7 +600,9 @@ impl SavedPhrasesPage {
                     });
                     crate::hotkeys_page::desktop_controls(ui, theme, page, hotkeys);
                     if self.picker_missing {
-                        status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Warning} message={&path_picker::FILE_PICKER_UNAVAILABLE.to_string()} />
+                        });
                     }
 
                     // Compact 8-row list surface separated by 1 px hairlines.
@@ -653,20 +657,24 @@ impl SavedPhrasesPage {
                                                         .text_size(status_size)
                                                         .text_color(if is_open { p.text } else { p.description_text });
                                                 });
-                                                ui.column().w_fill().children(|ui| {
-                                                    let spec = TextSpec {
-                                                        blocked: None,
-                                                        range: None,
-                                                        id,
-                                                        name: &label,
-                                                        description: None,
-                                                        saved: &slot.text,
-                                                        placeholder: Some(&placeholder),
-                                                        width: None,
-                                                        disabled: !ready,
-                                                        pending: self.writes.is_pending(id),
-                                                    };
-                                                    (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                                segal_cpui::view!(ui, theme, {
+                                                    <col class="w-full">
+                                                        {
+                                                            let spec = TextSpec {
+                                                                blocked: None,
+                                                                range: None,
+                                                                id,
+                                                                name: &label,
+                                                                description: None,
+                                                                saved: &slot.text,
+                                                                placeholder: Some(&placeholder),
+                                                                width: None,
+                                                                disabled: !ready,
+                                                                pending: self.writes.is_pending(id),
+                                                            };
+                                                            (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                                                        }
+                                                    </col>
                                                 });
                                                 // Fixed-width audio badge column (when any slot has audio) so all 8 inputs align vertically.
                                                 if any_audio {
@@ -906,99 +914,103 @@ impl SavedPhrasesPage {
                     }
                     ui.text(&summary_text).text_size(text_size).text_color(summary_color);
                 });
-                ui.row().items_center().gap(2.0).children(|ui| {
-                    let locked = !ready || busy || recording_here;
-                    if slot.audio.is_some() && !recording_here {
-                        ui.key("play", |ui| {
-                            let play_off = locked || playing;
-                            let play_tip = text::audio::PLAY.to_string();
-                            let play_aria = tr!(text::audio::PLAY_FOR, number = number).to_string();
-                            let play = icon_button(ui, IconName::Play, play_off, &play_aria, &play_tip, Some(full_status));
-                            if !play_off {
-                                page.tab_stop(&play);
+                segal_cpui::view!(ui, theme, {
+                    <row class="items-center gap-[2.0]">
+                        {
+                            let locked = !ready || busy || recording_here;
+                            if slot.audio.is_some() && !recording_here {
+                                ui.key("play", |ui| {
+                                    let play_off = locked || playing;
+                                    let play_tip = text::audio::PLAY.to_string();
+                                    let play_aria = tr!(text::audio::PLAY_FOR, number = number).to_string();
+                                    let play = icon_button(ui, IconName::Play, play_off, &play_aria, &play_tip, Some(full_status));
+                                    if !play_off {
+                                        page.tab_stop(&play);
+                                    }
+                                    if play.clicked() && !play_off
+                                        && let Some(link) = link
+                                    {
+                                        self.play_audio(link, id);
+                                    }
+                                });
                             }
-                            if play.clicked() && !play_off
-                                && let Some(link) = link
-                            {
-                                self.play_audio(link, id);
-                            }
-                        });
-                    }
 
-                    let choose = ui.key("choose", |ui| {
-                        let choose_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(id));
-                        let choose_words = path_picker::CHOOSE_FILE.to_string();
-                        let choose_aria = [label.as_str(), choose_words.as_str()].join(": ");
-                        let choose = icon_button(ui, IconName::Folder, choose_off, &choose_aria, &choose_words, Some(full_status));
-                        if !choose_off {
-                            page.tab_stop(&choose);
-                        }
-                        if choose.clicked() && !choose_off {
-                            let request = PickRequest::new(PickKind::File).title(choose_words.clone()).filter(FileFilter::new("WAV", &["wav"]));
-                            if dialogs.request(picker(id), request).is_err() && !dialogs.is_pending(&picker(id)) {
-                                self.picker_missing = true;
-                            }
-                        }
-                        choose
-                    });
-
-                    if recording_here {
-                        ui.key("stop", |ui| {
-                            let stop_off = !ready || self.record.is_pending();
-                            let stop_tip = text::audio::STOP.to_string();
-                            let stop_aria = tr!(text::audio::STOP_FOR, number = number).to_string();
-                            let stop = icon_button(ui, IconName::Stop, stop_off, &stop_aria, &stop_tip, Some(full_status));
-                            if !stop_off {
-                                page.tab_stop(&stop);
-                            }
-                            if stop.clicked() && !stop_off {
-                                if self.record_after_save == Some(id) {
-                                    self.record_after_save = None;
-                                } else if let Some(link) = link {
-                                    link.send_command(CoreCommand::StopSavedPhrasesRecording);
+                            let choose = ui.key("choose", |ui| {
+                                let choose_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(id));
+                                let choose_words = path_picker::CHOOSE_FILE.to_string();
+                                let choose_aria = [label.as_str(), choose_words.as_str()].join(": ");
+                                let choose = icon_button(ui, IconName::Folder, choose_off, &choose_aria, &choose_words, Some(full_status));
+                                if !choose_off {
+                                    page.tab_stop(&choose);
                                 }
-                            }
-                        });
-                    } else {
-                        ui.key("record", |ui| {
-                            let record_off = !ready || busy || recording_elsewhere || slot.text.trim().is_empty();
-                            let record_tip = text::audio::RECORD.to_string();
-                            let record_aria = tr!(text::audio::RECORD_FOR, number = number).to_string();
-                            let record = icon_button(ui, IconName::Mic, record_off, &record_aria, &record_tip, Some(full_status));
-                            if !record_off {
-                                page.tab_stop(&record);
-                            }
-                            if record.clicked()
-                                && !record_off
-                                && let Some(link) = link
-                            {
-                                if self.writes.is_pending(id) || self.texts.is_changed(id) {
-                                    self.recording.failed = None;
-                                    self.record_after_save = Some(id);
-                                } else {
-                                    self.start_recording(link, id);
+                                if choose.clicked() && !choose_off {
+                                    let request = PickRequest::new(PickKind::File).title(choose_words.clone()).filter(FileFilter::new("WAV", &["wav"]));
+                                    if dialogs.request(picker(id), request).is_err() && !dialogs.is_pending(&picker(id)) {
+                                        self.picker_missing = true;
+                                    }
                                 }
-                            }
-                        });
-                    }
+                                choose
+                            });
 
-                    if slot.audio.is_some() {
-                        ui.key("remove", |ui| {
-                            let remove_tip = text::audio::REMOVE.to_string();
-                            let remove_aria = tr!(text::audio::REMOVE_FOR, number = number).to_string();
-                            let remove = icon_button(ui, IconName::Close, locked, &remove_aria, &remove_tip, Some(full_status));
-                            if !locked {
-                                page.tab_stop(&remove);
+                            if recording_here {
+                                ui.key("stop", |ui| {
+                                    let stop_off = !ready || self.record.is_pending();
+                                    let stop_tip = text::audio::STOP.to_string();
+                                    let stop_aria = tr!(text::audio::STOP_FOR, number = number).to_string();
+                                    let stop = icon_button(ui, IconName::Stop, stop_off, &stop_aria, &stop_tip, Some(full_status));
+                                    if !stop_off {
+                                        page.tab_stop(&stop);
+                                    }
+                                    if stop.clicked() && !stop_off {
+                                        if self.record_after_save == Some(id) {
+                                            self.record_after_save = None;
+                                        } else if let Some(link) = link {
+                                            link.send_command(CoreCommand::StopSavedPhrasesRecording);
+                                        }
+                                    }
+                                });
+                            } else {
+                                ui.key("record", |ui| {
+                                    let record_off = !ready || busy || recording_elsewhere || slot.text.trim().is_empty();
+                                    let record_tip = text::audio::RECORD.to_string();
+                                    let record_aria = tr!(text::audio::RECORD_FOR, number = number).to_string();
+                                    let record = icon_button(ui, IconName::Mic, record_off, &record_aria, &record_tip, Some(full_status));
+                                    if !record_off {
+                                        page.tab_stop(&record);
+                                    }
+                                    if record.clicked()
+                                        && !record_off
+                                        && let Some(link) = link
+                                    {
+                                        if self.writes.is_pending(id) || self.texts.is_changed(id) {
+                                            self.recording.failed = None;
+                                            self.record_after_save = Some(id);
+                                        } else {
+                                            self.start_recording(link, id);
+                                        }
+                                    }
+                                });
                             }
-                            if remove.clicked()
-                                && !locked
-                                && let Some(link) = link
-                            {
-                                self.change_audio(link, id, CoreCommand::RemoveSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot: id })));
-                                page.hand_over(ui, &choose);
+
+                            if slot.audio.is_some() {
+                                ui.key("remove", |ui| {
+                                    let remove_tip = text::audio::REMOVE.to_string();
+                                    let remove_aria = tr!(text::audio::REMOVE_FOR, number = number).to_string();
+                                    let remove = icon_button(ui, IconName::Close, locked, &remove_aria, &remove_tip, Some(full_status));
+                                    if !locked {
+                                        page.tab_stop(&remove);
+                                    }
+                                    if remove.clicked()
+                                        && !locked
+                                        && let Some(link) = link
+                                    {
+                                        self.change_audio(link, id, CoreCommand::RemoveSavedPhrasesAudio(Some(SavedPhraseSlotRequest { slot: id })));
+                                        page.hand_over(ui, &choose);
+                                    }
+                                });
                             }
-                        });
-                    }
+                        }
+                    </row>
                 });
             });
     }
