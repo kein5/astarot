@@ -702,7 +702,14 @@ pub(super) fn show_inspector(
                                     plugins.show(ui, theme, &rows, panel.w, project, meta, can_edit, &mut action);
                                 }
                                 models.show(ui, theme, &rows, rows.stacks_in(panel.w), meta, &mut action);
-                                if !is_editable_copy {
+                                if !is_editable_copy && meta.kind == "core.asr.speechcpp" {
+                                    ui.row().w_fill().justify_end().children(|ui| {
+                                        if segal_cpui::text_link_if(ui, theme, &ng::DUPLICATE_ROW_TITLE.to_string(),
+                                            Some(&ng::EDIT_NEEDS_DUPLICATE.to_string()), unlocked).clicked() {
+                                            action = Some(InspectorAction::DuplicateToEdit);
+                                        }
+                                    });
+                                } else if !is_editable_copy {
                                     ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.control)
                                         .border(1.0, theme.palette.border).px(theme.spacing.small).py(theme.spacing.xsmall)
                                         .children(|ui| {

@@ -295,6 +295,42 @@ impl NodeModels {
             ui.request_repaint();
         }
         let lists = std::mem::take(&mut self.lists);
+        if let [list] = lists.as_slice() && list.of.target == "asr" {
+            let settings = InspectorAction::OpenCommonSettingsPage(crate::settings_frame::PageId::Transcription);
+            if let Some(instead) = &list.instead {
+                let hint = tr!(words::NOT_USED, instead = instead.as_str()).to_string();
+                ui.row().w_fill().items_center().bg(theme.palette.warning_tint).px(theme.spacing.small)
+                    .rounded(theme.radii.small).gap(theme.spacing.xsmall).children(|ui| {
+                        ui.icon(IconName::Warning).size(theme.typography.body).text_color(theme.palette.state_warning);
+                        ui.text(words::EXTERNAL_ACTIVE.to_string()).w_fill().text_color(theme.palette.state_warning)
+                            .text_size(theme.typography.description).tooltip(&hint);
+                        if segal_cpui::text_link(ui, theme, &words::SERVER_SETTINGS.to_string(), Some(&hint)).clicked() {
+                            *action = Some(settings.clone());
+                        }
+                    });
+            }
+            let (heading, hint) = if list.of.listening {
+                (words::LISTENING_TITLE, words::COMMON_LISTENING)
+            } else {
+                (words::MIC_TITLE, words::COMMON_MIC)
+            };
+            ui.row().w_fill().items_center().flex_wrap().children(|ui| {
+                ui.column().w_fill().children(|ui| {
+                    crate::resources_page::quiet_line_with_hint(ui, theme, &heading.to_string(), &hint.to_string());
+                });
+                if segal_cpui::text_link(ui, theme, &ng::sidebar::CATALOG.to_string(), None).clicked() {
+                    *action = Some(InspectorAction::Catalog);
+                }
+            });
+            ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.control).px(theme.spacing.xsmall).children(|ui| {
+                ui.key(list.of.target, |ui| self.list(ui, theme, stacked, list, false));
+            });
+            if segal_cpui::text_link(ui, theme, &words::RECOGNITION_SETTINGS.to_string(), None).clicked() {
+                *action = Some(settings);
+            }
+            self.lists = lists;
+            return;
+        }
         layout.section(ui, &words::SECTION.to_string(), |ui| {
             for (index, list) in lists.iter().enumerate() {
                 if index > 0 {
@@ -325,7 +361,7 @@ impl NodeModels {
     fn list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stacked: bool, list: &ModelList, named: bool) {
         let choices = &list.choices;
         let target = list.of.target;
-        let (small, xsmall) = (theme.spacing.small, theme.spacing.xsmall);
+        let xsmall = theme.spacing.xsmall;
         if named && let Some(name) = Key::find(&format!("model_catalog.group.{target}")) {
             ui.text(name.to_string()).w_fill().text_size(theme.typography.description).font_weight(FontWeight::MEDIUM)
                 .text_color(theme.palette.secondary_text);
@@ -333,7 +369,9 @@ impl NodeModels {
         let mut notes = Vec::new();
         notes.extend(list.route.clone().map(|route| (ReadoutTone::Info, route)));
         notes.extend(choices.refusal.clone().map(|refusal| (ReadoutTone::Failed, refusal)));
-        notes.extend(list.instead.as_ref().map(|instead| (ReadoutTone::Info, tr!(words::NOT_USED, instead = instead).to_string())));
+        if target != "asr" {
+            notes.extend(list.instead.as_ref().map(|instead| (ReadoutTone::Info, tr!(words::NOT_USED, instead = instead).to_string())));
+        }
         notes.extend(match &choices.locked {
             Some(locked) => Some((ReadoutTone::Info, locked.clone())),
             None => choices.elsewhere.then(|| (ReadoutTone::Info, error_words("download_busy"))),
@@ -353,15 +391,17 @@ impl NodeModels {
         let shown = if whole { choices.models.len() } else { choices.first };
         // One radio button for each row: a press chooses a model, and an arrow key never does.
         let mut marks: Vec<bool> = choices.models.iter().map(|model| model.state == ChoiceState::Selected).collect();
+        let gpu_max = (target == "asr").then(|| choices.models.iter().take(shown).filter(|m| m.memory.on_gpu)
+            .filter_map(|m| m.memory.bytes).max()).flatten().filter(|&n| n > 0);
         ui.column().w_fill().gap(0.0).children(|ui| {
             for (model, mark) in choices.models.iter().zip(&mut marks).take(shown) {
-                ui.key(("model-choice", &model.id), |ui| self.row(ui, theme, stacked, list, model, mark));
+                ui.key(("model-choice", &model.id), |ui| self.row(ui, theme, stacked, list, model, mark, gpu_max));
             }
         });
         let more = choices.models.len() - choices.first;
         if more > 0 {
             let label = if whole { words::FEWER.to_string() } else { tr!(words::MORE, count = more).to_string() };
-            ui.row().w_fill().px(xsmall).pb(small).children(|ui| {
+            ui.row().w_fill().px(xsmall).pb(xsmall).items_center().flex_wrap().children(|ui| {
                 let icon = if whole { IconName::ChevronUp } else { IconName::ChevronDown };
                 if ui.button(label).icon(icon).small().ghost().clicked() {
                     if !self.open.remove(target) {
@@ -369,11 +409,15 @@ impl NodeModels {
                     }
                     ui.request_repaint();
                 }
+                if gpu_max.is_some() {
+                    ui.column().w_fill().children(|_| {});
+                    ui.text(words::GPU_BAR.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
             });
         }
     }
 
-    fn row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stacked: bool, list: &ModelList, model: &ModelChoice, mark: &mut bool) {
+    fn row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stacked: bool, list: &ModelList, model: &ModelChoice, mark: &mut bool, gpu_max: Option<u64>) {
         let p = theme.palette;
         let (small, xsmall) = (theme.spacing.small, theme.spacing.xsmall);
         let chosen = model.state == ChoiceState::Selected;
@@ -422,8 +466,11 @@ impl NodeModels {
             let radio = ui.radio(mark, true, "").aria_label(&model.name).aria_description(about.join(&sep))
                 .disabled(!chosen && !usable).response();
             ui.column().w_fill().gap(2.0).children(|ui| {
-                ui.flow().w_fill().gap(xsmall).items_center().children(|ui| {
-                    ui.text(&model.name).text_size(theme.typography.body).font_weight(FontWeight::MEDIUM);
+                let asr = list.of.target == "asr";
+                let line = if asr { ui.row() } else { ui.flow() };
+                line.w_fill().gap(xsmall).items_center().children(|ui| {
+                    let name = ui.text(&model.name).text_size(theme.typography.body).font_weight(FontWeight::MEDIUM);
+                    if asr { name.w_fill().truncate().tooltip(&model.name); } else { name.response(); }
                     if show_recommended {
                         ui.text(recommended::BADGE.to_string()).text_size(theme.typography.description).text_color(p.state_active);
                     }
@@ -433,6 +480,15 @@ impl NodeModels {
                         for fact in &model.facts {
                             ui.text(fact).text_size(theme.typography.description).text_color(p.secondary_text);
                         }
+                    });
+                }
+                if model.memory.on_gpu && let Some((bytes, max)) = model.memory.bytes.zip(gpu_max) {
+                    let ratio = bytes as f32 / max as f32;
+                    let ink = if ratio <= 0.4 { p.success } else if ratio <= 0.7 { p.primary } else { p.state_warning };
+                    ui.canvas(cpui::Sizing::FILL, 3.0).pointer_events_none().paint(|painter| {
+                        let (w, h) = painter.size();
+                        painter.rect(cpui::Rect::new(0., 0., w, h), p.track);
+                        painter.rect(cpui::Rect::new(0., 0., w * ratio, h), ink);
                     });
                 }
                 if let ChoiceState::Working { fraction, words: arrived, .. } = &model.state {
