@@ -58,6 +58,8 @@ Resident plugins start when a workflow is applied with an `init` frame and must 
 
 ## TRIMASEL
 
+The VR Keyboard node is dedicated to TRIMASEL, an app for Japanese input. It receives text when you confirm it in TRIMASEL. The protocol accepts UTF-8 text in any language.
+
 Add VR Keyboard (`core.trimasel_input`) under Input in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
 
 While an applied workflow contains an enabled `core.trimasel_input` node, the core binds an OS-native local IPC receiver for confirmed text submitted by TRIMASEL (Linux: `$XDG_RUNTIME_DIR/astarot/trimasel-input.sock`, Windows: `\\.\pipe\astarot-trimasel-input-<SID>` with `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce`). Received lines are word-filtered and routed strictly along enabled graph paths from the node; `Stop all`, workflow switching, or shutdown closes the receiver immediately. See [ADR-044](../adr/adr-044-trimasel-input.md) for Protocol 2 framing, limits, and security checks.
@@ -671,6 +673,8 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 常駐プラグインはワークフロー適用時に`init`フレームで起動し、`RESIDENT_INIT_TIMEOUT`（2秒）以内に`{"type":"ready"}`を返す必要があります。双方向とも1行の上限は65,536バイトです。ホストは`text`・`event`・`action`フレームを送り、`result`・`action_result`および自発的な`input`・`event`・`notify`フレームを受け取ります。`text.input`ノードは既定で受信側入力（スピーカー聞き取りやOCRと同じ扱い）に厳密分類し、グラフ検証と実行時経路解決の双方でVRChatチャット・読み上げ・仮想マイクへの到達を拒否します。受信した文には文字数制限・制御文字除去・ノード単位レート制限・ワークフロー世代と停止状態の検査・ワードフィルターを適用します。`Event`フレームは送信元種別（`"core"`と`"plugin"`）を分離し、プラグインがコアイベントを詐称したり同意を回避したりできないようにします。「すべて停止」・ワークフロー切り替え・配線変更の保存・更新や削除・アプリ終了時は常駐プロセスグループを即座に終了し、自動再起動はしません。異常終了・ハンドシェイク失敗・時間切れ・フレーム上限超過・未宣言capability違反はそのノードに障害を記録し、ワークフローを再適用するまでその枝だけを止めます。稼働中の常駐プラグインの操作はコントロールパネルとタスクトレイへ表示し、VRオーバーレイメニューには`vr_menu: true`の操作とVR通知欄の障害・状態通知だけを出します（Issue #2793）。登録・同意・更新・削除はデスクトップ専用です。
 
 ## TRIMASEL
+
+「VRキーボード」は日本語入力支援アプリのTRIMASELで確定したテキストを受け取る専用ノードです。通信にはUTF-8を使い、テキストの言語は限定しません。
 
 ワークフローの「入力」に「VRキーボード」（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
 

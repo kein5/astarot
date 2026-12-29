@@ -5585,7 +5585,7 @@ node_graph:
         kind_speaker_listen: "スピーカー聞き取り"
         kind_caption_overlay: "字幕オーバーレイ"
         kind_trimasel_input: "VRキーボード"
-        desc_trimasel_input: "TRIMASELで確定したテキストをローカルIPCで受け取り、ワークフローへ流します。"
+        desc_trimasel_input: "TRIMASEL（日本語入力支援アプリ）で確定したテキストを受け取ります。"
         kind_vrchat_chat: "VRChatチャット送信"
         kind_srt_file: "SRT字幕ファイル"
         kind_asr_short: "音声認識"

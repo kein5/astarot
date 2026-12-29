@@ -2558,7 +2558,10 @@ mod tests {
 
     #[test]
     fn trimasel_input_is_searchable_in_inputs_and_outputs_text_only() {
-        for (lang, name) in [("en", "VR Keyboard"), ("ja", "VRキーボード")] {
+        for (lang, name, purpose) in [
+            ("en", "VR Keyboard", "Japanese input"),
+            ("ja", "VRキーボード", "日本語入力"),
+        ] {
             let _language = astarot_i18n::testing::use_language(lang);
             let mut dialog = AddNodeDialog::default();
             dialog.open(AddDialogMode::Palette);
@@ -2568,7 +2571,8 @@ mod tests {
             }
             assert_eq!(category_for_kind("core.trimasel_input"), NodeCategory::Input);
             assert_eq!(display_kind_name("core.trimasel_input"), name);
-            assert!(kind_description("core.trimasel_input").contains("TRIMASEL"));
+            let description = kind_description("core.trimasel_input");
+            assert!(description.contains("TRIMASEL") && description.contains(purpose), "{description}");
             assert!(!dialog.filtered_kinds().contains(&"core.trimasel"));
         }
     }
