@@ -3413,7 +3413,8 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let wav = dir.path().join("hello.wav");
     silent_wav(&wav, 500);
-    assert!(stage.says("No audio file. The phrase is read aloud."));
+    stage.click(Role::Button, "Audio settings for saved phrase 2");
+    assert!(stage.says("No audio (reads phrase aloud)"));
     stage.click(Role::Button, "Audio for saved phrase 2: Choose file");
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav.clone()]));
@@ -3423,8 +3424,12 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     eventually("the audio's change is answered", || !stage.app.saved_phrases.waits(&run.link));
     assert_eq!(phrases(&stage)["saved_phrase_2"]["audio"]["name"], "hello.wav", "nothing waited while the audio was taken in");
     stage.frames_until("the core keeps the audio", |stage| phrases(stage)["saved_phrase_2"]["audio"]["name"] == "hello.wav");
-    stage.frames_until("the row says it plays", |stage| stage.says("hello.wav (0.5 s) plays instead of reading the phrase aloud."));
+    stage.frames_until("the row says it plays", |stage| stage.says("hello.wav · 0.5s"));
     std::fs::remove_file(&wav).expect("the chosen file is only read");
+
+    // Audition plays the slot's audio through the core; with TTS off, the refusal is shown inline.
+    stage.click(Role::Button, "Play the audio of saved phrase 2");
+    stage.frames_until("the speech-off refusal appears", |stage| stage.says("Text to speech (TTS) is off"));
 
     // Removed: read aloud again.
     stage.click(Role::Button, "Remove the audio of saved phrase 2");
@@ -3432,7 +3437,9 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     // Recording needs words: an empty slot cannot record. The page takes the removal's answer
     // in a frame after the core has saved it.
     stage.frames_until("the slot can record again", |stage| !stage.node(Role::Button, "Record the voice of saved phrase 2").is_disabled());
+    stage.click(Role::Button, "Audio settings for saved phrase 1");
     assert!(stage.node(Role::Button, "Record the voice of saved phrase 1").is_disabled());
+    stage.click(Role::Button, "Audio settings for saved phrase 2");
 
     // New words, and Record pressed before they are saved: the recording waits for the save.
     // The page left before then, the recording does not start, there or on coming back.
@@ -3463,6 +3470,34 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
 }
 
 #[test]
+fn saved_phrases_fits_all_eight_slots_within_the_default_window_even_with_one_drawer_open() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let run = Run::start_with(|settings, _| {
+        settings["UI_LANGUAGE"] = serde_json::json!("ja");
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    stage.target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    stage.frames(4);
+
+    let slot8_label = astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::slot::LABEL, number = 8).to_string();
+    let slot8_bounds = stage.node(Role::TextInput, &slot8_label).bounds().expect("slot 8 bounds");
+    assert!(slot8_bounds.y1 <= 654.0, "slot 8 collapsed bottom {} exceeds 654px", slot8_bounds.y1);
+
+    let toggle8 = astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::audio::TOGGLE_FOR, number = 8).to_string();
+    stage.click(Role::Button, &toggle8);
+    let choose8 = format!(
+        "{}: {}",
+        astarot_i18n::tr!(astarot_i18n::keys::config_page::saved_phrases::audio::LABEL, number = 8),
+        astarot_i18n::keys::path_picker::CHOOSE_FILE
+    );
+    let choose8_bounds = stage.node(Role::Button, &choose8).bounds().expect("slot 8 drawer bounds");
+    assert!(choose8_bounds.y1 <= 654.0, "slot 8 expanded drawer bottom {} exceeds 654px", choose8_bounds.y1);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
@@ -3474,6 +3509,7 @@ fn removing_a_phrases_audio_leaves_the_keyboard_on_choosing_another() {
     let dir = tempfile::tempdir().expect("tempdir");
     let wav = dir.path().join("hello.wav");
     silent_wav(&wav, 500);
+    stage.click(Role::Button, "Audio settings for saved phrase 2");
     let choose = "Audio for saved phrase 2: Choose file";
     stage.click(Role::Button, choose);
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
