@@ -448,6 +448,14 @@ config_page:
         results: "Matching settings"
         clear: "Clear search"
         requires: "Requires: {{name}}"
+        match_count: "{{count}} results"
+        source_mic: "Mic"
+        source_speaker: "Speaker"
+        stop_asr: "Changing servers stops captions for both inputs."
+        engine_summary: "Recognize speech locally or through a cloud API"
+        mic_wait: "Silence after you speak before combining speech into a message"
+        speaker_wait: "Silence after the other speaker stops before grouping speech"
+        record_limit: "Maximum seconds per recording of continuous speech"
         no_results: "No matching settings found"
     common:
         # The fold each settings page keeps its seldom-changed settings in (AdvancedSection.tsx).
