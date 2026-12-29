@@ -36,11 +36,9 @@ struct Inner {
     default_monitor: Mutex<String>,
     outputs: Mutex<Vec<String>>,
     played: Mutex<Vec<Arc<Mutex<Played>>>>,
-    output_fails: AtomicBool,
     gate: Arc<FakeGate>,
     worker: Mutex<PathBuf>,
     served: Served,
-    nvidia: AtomicBool,
     no_target: AtomicBool,
     passthrough: Mutex<Vec<Option<String>>>,
     captures: Mutex<usize>,
@@ -117,10 +115,6 @@ impl FakeVoice {
         *self.0.outputs.lock().unwrap() = outputs.iter().map(|s| s.to_string()).collect();
     }
 
-    pub fn fail_outputs(&self, fail: bool) {
-        self.0.output_fails.store(fail, Ordering::SeqCst);
-    }
-
     pub fn played(&self) -> Vec<Played> {
         self.0.played.lock().unwrap().iter().map(|p| p.lock().unwrap().clone()).collect()
     }
@@ -136,10 +130,6 @@ impl FakeVoice {
 
     pub fn fetched(&self) -> Vec<String> {
         self.0.served.fetched()
-    }
-
-    pub fn set_nvidia(&self, present: bool) {
-        self.0.nvidia.store(present, Ordering::SeqCst);
     }
 
     /// What the runtime setup offers, in place of the pinned runtime (before the start).
@@ -159,10 +149,6 @@ impl FakeVoice {
     /// Captures fail to start with `code` (`None`: they start).
     pub fn fail_capture(&self, code: Option<&str>) {
         *self.0.capture_fails.lock().unwrap() = code.map(str::to_owned);
-    }
-
-    pub fn fail_monitor(&self, fail: bool) {
-        self.set_monitor_fault(if fail { MonitorFault::Missing } else { MonitorFault::None });
     }
 
     pub fn set_monitor_fault(&self, fault: MonitorFault) {
@@ -192,9 +178,6 @@ pub fn source(name: &str) -> Source {
 
 impl FakeVoice {
     fn open(&self, device: &str, rate: u32, channels: u16) -> Result<Box<dyn Output>> {
-        if self.0.output_fails.load(Ordering::SeqCst) {
-            return Err(Error::new(astarot_audio_routing::Code::OutputMissing));
-        }
         let played = Arc::new(Mutex::new(Played { device: device.into(), rate, channels, ..Played::default() }));
         self.0.played.lock().unwrap().push(played.clone());
         Ok(Box::new(Recorder::new(played)))
@@ -418,7 +401,7 @@ impl VoicePlatform for FakeVoice {
         Arc::new(self.0.served.clone())
     }
     fn nvidia_driver(&self) -> bool {
-        self.0.nvidia.load(Ordering::SeqCst)
+        false
     }
     fn runtime_target(&self) -> Option<Target> {
         if self.0.no_target.load(Ordering::SeqCst) { None } else { Some(Target::Windows) }

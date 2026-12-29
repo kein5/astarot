@@ -103,26 +103,21 @@ impl Route {
     pub(crate) fn is_sink(&self) -> bool {
         self.role == PluginNodeRole::Sink
     }
-    #[allow(dead_code)]
     pub(crate) fn is_input(&self) -> bool {
         self.role == PluginNodeRole::Input
     }
-    #[allow(dead_code)]
     pub(crate) fn is_event_source(&self) -> bool {
         self.role == PluginNodeRole::EventSource
     }
-    #[allow(dead_code)]
     pub(crate) fn is_event_sink(&self) -> bool {
         self.role == PluginNodeRole::EventSink
     }
     pub(crate) fn is_resident(&self) -> bool {
         self.entry.manifest.is_resident()
     }
-    #[allow(dead_code)]
     pub(crate) fn subscribed_events(&self) -> &[String] {
         &self.subscribed_events
     }
-    #[allow(dead_code)]
     pub(crate) fn event_targets(&self) -> Vec<String> {
         self.destinations
             .iter()
@@ -1024,7 +1019,6 @@ impl FreeGraph {
             .collect()
     }
     /// All enabled resident plugin routes in this workflow graph (ADR-034).
-    #[allow(dead_code)]
     pub(crate) fn resident_plugin_routes(&self) -> Vec<Route> {
         let mut routes: Vec<Route> = self
             .plugin_routes()
