@@ -2269,7 +2269,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             eprintln!("short search {panel:?} {field:?} {first:?}");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0);
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 34. });
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 54. });
             assert!(first.y1 <= (panel.y + panel.h) as f64);
             let stop = button(&flow_text::STOP_ALL.to_string());
             assert_eq!(stop.height(), if scale == 200 { 38. } else { 32. });
@@ -2378,7 +2378,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             let first = button("01  ");
             assert!(field.y0 >= panel.y as f64 && field.y1 <= first.y0, "{shot} {field:?}");
             assert!(first.y1 <= (panel.y + panel.h) as f64, "{shot} {first:?}");
-            assert_eq!(first.height(), if scale == 200 { 68. } else { 26. }, "{shot}");
+            assert_eq!(first.height(), if scale == 200 { 100. } else { 46. }, "{shot}");
             click_graph_control(&mut ctx, &mut target, &mut host, field);
             assert_eq!(focused_label(&ctx), ng::SEARCH_LIST.to_string());
             ctx.input.push_key(Key::Down);

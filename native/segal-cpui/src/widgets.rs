@@ -1944,3 +1944,24 @@ mod tests {
         bench.tab_to(Role::Button, CLOSE);
     }
 }
+
+/// Primary action in a review footer.
+pub fn primary_action(ui: &mut Ui<'_>, label: &str, disabled: bool) -> Response {
+    named_primary(ui, label, label, disabled, false)
+}
+
+/// Keep CPUI's disabled semantics, with independent fill, border and label colors.
+pub fn named_primary(ui: &mut Ui<'_>, label: &str, name: &str, disabled: bool, small: bool) -> Response {
+    let mut colors = ui.theme();
+    if disabled {
+        colors.surface = crate::tokens::DISABLED_PRIMARY;
+        colors.border_strong = crate::tokens::DISABLED_EDGE;
+        colors.foreground = crate::tokens::DISABLED_LABEL;
+        colors.disabled_opacity = 1.;
+    }
+    ui.with_theme(colors, |ui| {
+        let button = ui.button(label).aria_label(name).disabled(disabled);
+        let button = if small { button.small() } else { button };
+        if disabled { button.outline() } else { button.primary() }.response()
+    })
+}

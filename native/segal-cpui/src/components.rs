@@ -946,6 +946,32 @@ pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, te
     ui.add(Readout { theme, tone, text });
 }
 
+/// Group important messages without adding a stripe beside them.
+pub fn status_banner<R>(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let p = theme.palette;
+    let tint = match tone {
+        ReadoutTone::Warning => p.warning_tint,
+        ReadoutTone::Failed => p.failed_tint,
+        _ => p.primary.alpha(0.12),
+    };
+    ui.column().w_fill().bg(crate::tint_over(tint, p.surface)).border(1., tint)
+        .rounded(theme.radii.control).p(theme.spacing.small).gap(theme.spacing.xsmall).children(body)
+}
+
+/// A short state label, with the state in words as well as color.
+pub fn state_chip(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, tone: ReadoutTone) {
+    let p = theme.palette;
+    let ink = match tone {
+        ReadoutTone::Warning => p.state_warning,
+        ReadoutTone::Failed => p.state_failed,
+        ReadoutTone::Active => p.state_active,
+        ReadoutTone::Info => p.secondary_text,
+    };
+    ui.row().bg(crate::tint_over(ink.alpha(0.12), p.surface)).rounded(theme.radii.group).px(theme.spacing.small).py(2.).children(|ui| {
+        ui.text(words).text_size(theme.typography.description).text_color(ink);
+    });
+}
+
 /// How high a line of a readout is for its text.
 const READOUT_LINE: f32 = 1.35;
 
@@ -971,7 +997,14 @@ impl Widget for Readout<'_> {
             if alert {
                 // As high as a line, so that it stands beside the first one of words that wrap.
                 ui.row().h((size * READOUT_LINE).round()).items_center().children(|ui| {
-                    ui.icon(IconName::Warning).size(size + 1.0).text_color(color);
+                    if matches!(tone, ReadoutTone::Failed) {
+                        let side = size + 1.;
+                        ui.row().w(side).h(side).border(1., color).rounded(side / 2.).center().children(|ui| {
+                            ui.icon(IconName::Close).size(side * 0.72).text_color(color);
+                        });
+                    } else {
+                        ui.icon(IconName::Warning).size(size + 1.0).text_color(color);
+                    }
                 });
             }
             words = Some(ui.text(text).w_fill().aria_role(Role::Status).aria_label(text).text_size(size).text_color(color).response());

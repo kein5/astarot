@@ -765,3 +765,14 @@ mod tests {
         ));
     }
 }
+
+/// Disabled primary actions stay opaque. The label is two steps lighter
+/// than #aeb0c0 to clear 5.2:1 against the neutral fill.
+pub const DISABLED_PRIMARY: Color = Color::hex(0x3b3c46);
+pub const DISABLED_EDGE: Color = Color::hex(0x505160);
+pub const DISABLED_LABEL: Color = Color::hex(0xb0b2c2);
+
+#[test]
+fn disabled_action_contrast() {
+    assert!(contrast_ratio(DISABLED_LABEL, DISABLED_PRIMARY) >= 5.2);
+}
