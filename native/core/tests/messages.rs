@@ -3553,6 +3553,11 @@ fn triggers_caption_delay_audio_utilities_and_explicit_screen_region_enforce_saf
     project.graph.connect_ports(&region_id, "text", &cap_delay_id, "text").unwrap();
     project.graph.connect_ports(&cap_delay_id, "text", &caption_id, "text").unwrap();
 
+    assert!(matches!(
+        project.graph.connect_ports(&lvl_id, "event", &region_id, "event"),
+        Err(GraphEditError::SafetyGuardBypass(_))
+    ));
+
     // Safety guard A: interval timer -> screen_region MUST be refused (no continuous monitoring).
     let interval_id = project.graph.add_node(TRIGGER_INTERVAL_KIND, [40, 440]).unwrap();
     project.graph.nodes.iter_mut().find(|n| n.id == interval_id).unwrap().set_own(&NodeValue::TriggerIntervalMs(1000));

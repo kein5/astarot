@@ -3102,3 +3102,16 @@ fn check_own_voice_review(sound: Sound) {
     assert_eq!(run.ui.ok("/get/data/experimental_features", None)["own_voice"], false);
     run.ui.stop();
 }
+
+#[test]
+fn realtime_mic_blocks_fire_the_workflow_level_trigger() {
+    let run = start(Platform::Linux, json!({"SEND_MESSAGE_TO_VRC": true}), true);
+    run.asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    common::fake_capture::apply_mic_level_workflow(&run.ui);
+    assert!(run.capture.opened().is_empty());
+    run.ui.ok("/set/enable/transcription_send", None);
+    eventually("microphone open", || run.capture.running(Source::Mic) == 1);
+    run.capture.hear(Source::Mic, &[speech(300)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(4)).as_deref(), Some("level"));
+    run.ui.stop();
+}

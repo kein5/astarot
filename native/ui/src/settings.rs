@@ -3022,8 +3022,9 @@ impl SettingsApp {
         self.glossary.poll(link, &mut self.notices);
         // The saved phrases' keys are bound while their feature is on, and only then.
         let served = crate::hotkeys_page::served_actions(&self.config);
-        if self.served_bound != served {
-            if !self.served_bound.is_empty() {
+        let workflow_changed = self.hotkeys_page.follow_workflow(link);
+        if workflow_changed || self.served_bound != served {
+            if workflow_changed || !self.served_bound.is_empty() {
                 self.hotkeys_page.rebind(&self.config, self.platform.hotkeys.as_ref());
             }
             self.served_bound = served;
@@ -3830,6 +3831,12 @@ impl SettingsApp {
             AppCommand::StopAll => self.ask_stop_from_outside(),
             AppCommand::HotkeyConflict { binding, conflicted } => {
                 self.hotkeys_page.keymap_changed(&self.config, binding, conflicted);
+                CommandEffect::None
+            }
+            AppCommand::Hotkey(action) if action.0.starts_with("workflow:") => {
+                if let Some(link) = self.core_link.as_deref() {
+                    self.hotkeys_page.fire_workflow(link, &action);
+                }
                 CommandEffect::None
             }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
