@@ -97,6 +97,9 @@ pub struct CaptionStyle {
     pub border_rgba: [u8; 4],
     /// Unpremultiplied RGBA color of the caption glyphs.
     pub text_rgba: [u8; 4],
+    /// Colors for the leading non-whitespace characters. Wrapping drops spaces at
+    /// line breaks. A None entry (e.g. a separator) uses the normal text color.
+    pub prefix_colors: Vec<Option<[u8; 4]>>,
     /// Unpremultiplied RGBA color of the 1px drop shadow behind glyphs.
     pub shadow_rgba: [u8; 4],
     /// Pill corner radius in logical pixels.
@@ -121,6 +124,7 @@ impl Default for CaptionStyle {
             // A translucent slate backdrop.
             background_rgba: [18, 20, 26, 224],
             border_rgba: [92, 104, 128, 180],
+            prefix_colors: Vec::new(),
             text_rgba: [248, 250, 252, 255],
             shadow_rgba: [0, 0, 0, 185],
             corner_radius: 14.0,
@@ -801,6 +805,7 @@ fn render_text_into_surface(
     let charmap = font.charmap();
     let glyph_metrics = font.glyph_metrics(&coords).scale(font_size);
 
+    let mut colors = style.prefix_colors.iter().copied();
     for (idx, line) in lines.iter().enumerate() {
         let line_w = measure_text_width(font, &coords, font_size, line);
         let start_x = ((surface.width as f32 - line_w) * 0.5).max(style.pad_x);
@@ -815,6 +820,7 @@ fn render_text_into_surface(
             start_x + 1.0,
             baseline_y + 1.0,
             style.shadow_rgba,
+            &mut std::iter::empty(),
         );
         draw_glyph_run(
             surface,
@@ -825,6 +831,7 @@ fn render_text_into_surface(
             start_x,
             baseline_y,
             style.text_rgba,
+            &mut colors,
         );
     }
 }
@@ -838,10 +845,12 @@ fn draw_glyph_run(
     line: &str,
     origin_x: f32,
     baseline_y: f32,
-    rgba: [u8; 4],
+    default: [u8; 4],
+    colors: &mut impl Iterator<Item = Option<[u8; 4]>>,
 ) {
     let mut cursor_x = origin_x;
     for ch in line.chars() {
+        let rgba = if ch.is_whitespace() { default } else { colors.next().flatten().unwrap_or(default) };
         let gid = charmap.map(ch);
         let offset = Vector::new(cursor_x.fract(), baseline_y.fract());
         if let Some(image) = Render::new(&[Source::Outline])
@@ -890,6 +899,19 @@ mod tests {
             .expect("repo root")
             .join("fonts")
             .join("NotoSansJP[wght].ttf")
+    }
+
+    #[test]
+    fn prefix_colors_cross_line_breaks_without_tinting_the_caption_body() {
+        let mut renderer = CaptionRenderer::new().with_style(CaptionStyle {
+            prefix_colors: vec![Some([255, 0, 0, 255]), Some([0, 255, 0, 255])],
+            ..CaptionStyle::default()
+        });
+        let surface = renderer.render_caption("A  \nB  C", 300, 130, 1.0, true, Some(&repo_noto_sans_jp()));
+        let pixels = surface.pixels_bgra.chunks_exact(4);
+        assert!(pixels.clone().any(|p| p[2] > 200 && p[1] < 50));
+        assert!(pixels.clone().any(|p| p[1] > 200 && p[2] < 50));
+        assert!(pixels.clone().any(|p| p[0] > 200 && p[1] > 200 && p[2] > 200));
     }
 
     #[test]

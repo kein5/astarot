@@ -2,7 +2,7 @@
 
 [日本語版](#エラーの規約日本語版)
 
-How the Rust crates (`native/`) represent a failure (#1350). A failure has two halves, kept apart: a stable code that the UI branches on and the usage events count, and a cause that says why it happened and goes to the diagnostic log only. How the UI shows a code is in [Cross-cutting behavior](cross-cutting.md#error-handling), and the codes answered with the full error body are listed in the [error code list](reference/error-codes.md).
+How the Rust crates (`native/`) represent a failure (#1350). A failure has two halves, kept apart: a stable code that the UI branches on and the usage events count, and a cause that says why it happened and goes in full only to the diagnostic log. How the UI shows a code is in [Cross-cutting behavior](cross-cutting.md#error-handling), and the codes answered with the full error body are listed in the [error code list](reference/error-codes.md).
 
 ## The two halves of a failure
 
@@ -82,6 +82,12 @@ A cause goes to `error.log`, except a cause of the app's own commands (the last 
 
 The core's log writes each of its two files on a thread of its own (#1797). A writer hands its line to the file's queue and goes on, so a write that stalls holds up no writer and no line of the other file, only the lines behind it in its queue. A line that comes while 4 MiB of lines or more for its file wait or are being written is dropped, and so is every line after it until the file has caught up; the file then gets a line that says how many were dropped. The end of a run waits up to 2 seconds for the queues to be written before the UI hears that the run ended (`Log::flush` in `native/core/src/log.rs`, called from `Backend::finish`). Write a cause after the failure has been told and after anything others wait for all the same, as the process-wide reporter writes to standard error until the core points it at its log: realtime recognition keeps the cause with its failed state and writes it as the session thread's last step, after the session has said that it ended, and a failed capture only keeps its cause. A cause written that late can still be lost when the app exits before the session's thread has handed it to the log, or when the disk does not take the queues within those 2 seconds.
 
+## Local diagnostic summary
+
+In Settings → About ASTAROT, the user can preview the current run's diagnostic summary. Each core log counts calls to `Log::diagnostic` by origin, registered `UiErrorCode` and reason in memory. The counts start at zero even when the log files continue an earlier run. The preview adds the app version and OS family. It omits details, unregistered codes and all log text. It cannot establish whether the app crashed.
+
+Copy and Save use the exact text on screen until the user refreshes it. The app sends nothing from this summary and keeps no history of summaries.
+
 ## Adding a failure
 
 1. If the user is told about it or the UI acts on it, add a row to the core's table with its family. For a `Reply` row, also add the UI's route (`native/i18n/src/errors.rs`) and the `backend_errors.<code>` string in `locales/en.yml` and `locales/ja.yml` ([Cross-cutting behavior](cross-cutting.md#error-handling)).
@@ -105,7 +111,7 @@ What the checks do not catch: where the core reads a code it got from another cr
 
 # エラーの規約（日本語版）
 
-Rustのクレート（`native/`）が失敗をどう表すかを決める（#1350）。失敗は2つに分けて持つ。UIが分岐に使い利用状況の通知が数える安定したコードと、なぜ起きたかを言い診断のログにだけ行く原因である。UIがコードをどう見せるかは[横断的な振る舞い](cross-cutting.md#エラーの扱い)にあり、エラーの本体で答えるコードは[エラーコード一覧](reference/error-codes.md)にある。
+Rustのクレート（`native/`）が失敗をどう表すかを決める（#1350）。失敗は2つに分けて持つ。UIが分岐に使い利用状況の通知が数える安定したコードと、診断のログにだけ詳細を残す原因である。UIがコードをどう見せるかは[横断的な振る舞い](cross-cutting.md#エラーの扱い)にあり、エラーの本体で答えるコードは[エラーコード一覧](reference/error-codes.md)にある。
 
 ## 失敗の2つの部分
 
@@ -184,6 +190,12 @@ Rustのクレート（`native/`）が失敗をどう表すかを決める（#135
 - 中核の処理以外で起きた失敗は CPUI が `logs/startup.log` に記録します（`native/app/src/startup_log.rs`）。
 
 中核のログは、2つのファイルをそれぞれ専用のスレッドで書く（#1797）。書き手は行をそのファイルの待ち行列に渡して先へ進むので、詰まった書き込みが待たせるのは、その待ち行列で後ろにある行だけである。書き手も、もう一方のファイルの行も待たない。そのファイルで待っている行と書いている途中の行が4 MiB以上あるあいだに来た行は捨てる。一度捨てたら、ファイルが追いつくまで、あとの行も捨てる。追いついたら、捨てた行の数を1行でファイルに書く。実行の終わりには、UIが終わりを聞く前に、待ち行列の行が書かれるのを2秒まで待つ（`native/core/src/log.rs`の`Log::flush`を`Backend::finish`から呼ぶ）。それでも、原因は、失敗を伝えたあと、ほかが待つことを済ませたあとで書く。プロセス全体の報告先は、中核が自分のログに向けるまでは標準エラー出力に書くためである。リアルタイム認識は、原因を失敗の状態と一緒に持ち、セッションが終わったと知らせたあとのスレッドの最後の手順で書く。失敗した録音は原因を残すだけで書かない。これほど遅く書く原因は、セッションのスレッドがログに渡す前にアプリが終わったときと、ディスクがその2秒のうちに待ち行列を書き終えられなかったときには、失われることがある。
+
+## 端末内の診断要約
+
+「設定」→「ASTAROTについて」で起動後に記録したエラーの要約を確認できる。中核のログごとに、処理段階、登録済みの`UiErrorCode`、原因の組み合わせ別に`Log::diagnostic`の呼び出しをメモリ上で数える。ログファイルを引き継いでも件数はゼロから数える。表示にはアプリの版とOSの種類を加える。詳細、未登録のコード、ログの本文は含めない。異常終了したかどうかは判断できない。
+
+利用者が要約を更新するまで、コピーと保存には画面に表示した同じ文面を使う。アプリは要約を送信せず、履歴も残さない。
 
 ## 失敗を足すとき
 

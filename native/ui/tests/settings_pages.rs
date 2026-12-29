@@ -111,7 +111,7 @@ impl App for Host {
                     self.appearance.show_more(ui, &theme, page, &config, None);
                 }
                 PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),
-                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
+                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls, &self.dialogs),
                 PageId::AdvancedSettings => {
                     self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
                     self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls, &self.dialogs);
@@ -1051,11 +1051,22 @@ fn stopping_a_download_waits_for_the_updater_to_acknowledge_it() {
     stage.click(Role::Button, "Check for updates");
     stage.until_idle();
     stage.click(Role::Button, fetch);
+    // The first progress event inserts a line above Stop. Wait for that layout before
+    // taking the hit target, otherwise the button can move between press and release.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !stage.app.updater_page.fetch_progress().is_some_and(|p| p.total == Some(100) && p.received == 50) {
+        assert!(Instant::now() < deadline, "the fake updater did not report progress");
+        stage.frames(1);
+        std::thread::yield_now();
+    }
+    stage.frames(3);
     assert!(!stage.node(Role::Button, stop).is_disabled());
     stage.click(Role::Button, stop);
     assert!(stage.app.updater_page.is_busy());
     assert!(!stage.says("The download was stopped"));
-    assert!(stage.find(Role::Status, "Stopping the download…").is_some());
+    assert_eq!(stage.nodes().iter().filter(|(_, n)| {
+        n.role() == Role::Status && n.label() == Some("Stopping the download…")
+    }).count(), 1);
     assert!(stage.node(Role::Button, stop).is_disabled());
 
     finish.send(()).unwrap();
@@ -1663,6 +1674,7 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     stage.app.config.write(keys::HOTKEYS, saved).expect("hotkeys");
     stage.frames(3);
     assert!(stage.says("Hotkeys pause while this page has focus."));
+    assert!(stage.says("Use Stop all"));
     assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
     // The two keys that stop and mute, plus Quick Chat (which carries the default key), are shown
     // directly without opening "More settings".

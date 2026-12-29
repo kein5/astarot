@@ -157,9 +157,10 @@ pub struct PanelRefusal {
 /// A saved phrase's button on the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhraseButton {
+    pub draft: bool,
     pub waiting_for_logs: bool,
     pub slot: &'static str,
-    /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
+    /// Its full words on one line ([`crate::saved_phrases_page::label_of`]).
     pub label: String,
     /// Whether its audio plays in place of reading it aloud.
     pub audio: bool,
@@ -183,6 +184,7 @@ pub struct ControlPanel {
     stops: TabStops,
     /// Whether the message box had the keyboard in the last frame.
     message_focused: bool,
+    composing: bool,
     /// Whether it says why messages do not go to VRChat.
     chat_told: bool,
     pub(crate) logs_failed: bool,
@@ -201,6 +203,7 @@ impl ControlPanel {
         Self {
             stops: TabStops::new().closed(),
             message_focused: false,
+            composing: false,
             chat_told: false,
             logs_failed: false,
             kept: workflows::Kept::default(),
@@ -512,7 +515,9 @@ impl ControlPanel {
                             actions.push(PanelAction::MessageLeft);
                         }
                         self.message_focused = focused;
-                        let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
+                        let preedit = !ui.input().preedit.is_empty();
+                        let composing = std::mem::replace(&mut self.composing, preedit) || preedit;
+                        let can_send = !composing && cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
                         if message.rules.show_button {
                             let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
                                 .button(tr!(astarot_i18n::keys::quick_chat::SEND))
@@ -552,7 +557,9 @@ impl ControlPanel {
                 card(ui, theme, |ui| {
                     for phrase in cx.phrases {
                         let number = crate::saved_phrases_page::slot_number(phrase.slot).unwrap_or(0);
-                        let name = if phrase.audio {
+                        let name = if phrase.draft {
+                            tr!(companion::SAVED_PHRASE_DRAFT, number = number, text = phrase.label.as_str())
+                        } else if phrase.audio {
                             tr!(companion::SAVED_PHRASE_SEND_AUDIO, number = number, text = phrase.label.as_str())
                         } else {
                             tr!(companion::SAVED_PHRASE_SEND, number = number, text = phrase.label.as_str())

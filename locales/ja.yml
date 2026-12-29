@@ -1206,11 +1206,11 @@ config_page:
     hotkeys:
         input_placeholder: "キーを押してください…"
         unassigned_placeholder: "未割り当て"
-        focus_notice: "このページが手前にある間、ホットキーは一時停止します。"
+        focus_notice: "この画面が手前にある間はホットキーが休止します。右下から全停止できます。"
         assign_key: "割り当て"
         change_key: "変更"
         app_conflict: "他アプリと競合"
-        disabled_notice: "このページを開いている間、ホットキーは一時停止します。"
+        disabled_notice: "この画面が手前にある間はホットキーが休止します。右下から全停止できます。"
         section_label_quick_chat: "入力の小窓"
         section_label_toggles: "ウィンドウと機能の切り替え"
         section_label_stop: "停止とミュート"
@@ -1256,6 +1256,12 @@ config_page:
 
     # 定型文（#445）: 8つの枠。それぞれをホットキーかコントロールパネルから送る。
     saved_phrases:
+        draft: "下書きに入れる（文字のみ）"
+        examples: "例文"
+        typing: "文字で話します"
+        wait: "少し待って"
+        no_thanks: "違います"
+        help: "助けを呼んでください"
         lead: "登録した文を、ホットキーかコントロールパネルから、入力して送るときと同じように送ります。"
         lead_details: "翻訳、チャットボックスへの送信、読み上げは、メイン画面から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。定型文には{{seconds}}秒までのWAVファイルを付けられます。付けると、読み上げの代わりにその音を、声質変換（RVC）を通さずにそのまま流します。読み上げと同じく、テキスト読み上げがオンの間だけ流します。文がなくファイルだけの定型文は、音だけを流します。「録音」は、いまのテキスト読み上げが読むとおりに文を録って残します。テキスト読み上げがボイスチェンジャーを通す設定なら、変換した声を残します。録る間は何も流しません。"
         section_label: "文とホットキー"
@@ -3142,6 +3148,7 @@ companion:
     quit: "ASTAROTを終了"
     # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
     saved_phrases: "定型文"
+    saved_phrase_draft: "定型文{{number}}を下書きに入れる: {{text}}"
     saved_phrase_send: "定型文{{number}}を送る: {{text}}"
     # 読み上げの代わりに音声を流す定型文（#1746）。
     saved_phrase_send_audio: "定型文{{number}}を音声つきで送る: {{text}}"
@@ -3954,6 +3961,16 @@ cpui:
             missing_file: "RVCモデルのファイルの場所を確認してください。"
         # The About page (native/ui/src/about_page.rs).
         about:
+            diagnostic_title: "今回の診断要約"
+            diagnostic_desc: "起動後に記録したエラーのうち、コードが登録されているものを数えます。異常終了したかどうかは分かりません。"
+            diagnostic_show: "要約を表示"
+            diagnostic_refresh: "要約を更新"
+            diagnostic_copy: "要約をコピー"
+            diagnostic_save: "要約を保存"
+            diagnostic_saved: "要約を保存しました。"
+            diagnostic_failed: "要約を保存できませんでした。保存先を変えてもう一度お試しください。"
+            diagnostic_total: "エラー {{count}} 件"
+            diagnostic_columns: "処理段階 / エラーコード / 原因 / 件数"
             copy_link: "アドレスをコピー"
             copied: "コピーしました。"
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.

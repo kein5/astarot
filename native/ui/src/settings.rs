@@ -2516,7 +2516,8 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::PersistViewState(state) => {
-                    let _ = state.save(&self.config.environment().state_dir);
+                    let result = state.save(&self.config.environment().state_dir);
+                    self.node_graph.observe_view_state_save(result);
                 }
                 NodeGraphAction::Quit => self.ending = Some(Ending::Quit),
                 NodeGraphAction::Restart => self.ending = Some(Ending::Restart),
@@ -3509,11 +3510,12 @@ impl SettingsApp {
         }
         // The saved phrases with words or audio, while their feature is on.
         let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
+            let modes = self.config.read(keys::SAVED_PHRASES);
             crate::saved_phrases_page::SLOTS
                 .iter()
                 .zip(crate::saved_phrases_page::slots(&self.config))
                 .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
-                .map(|(id, slot)| crate::panel::PhraseButton { waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .map(|(id, slot)| crate::panel::PhraseButton { draft: modes.get(id).is_some_and(|s| s.draft && !s.text.trim().is_empty()), waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
                 .collect()
         } else {
             Vec::new()
@@ -4827,8 +4829,7 @@ impl SettingsApp {
 
         // What the app is, where it comes from, and the notices it owes.
         if page.id() == PageId::AboutVrct {
-            let version = self.platform.updater.current_version().to_owned();
-            self.about.show(ui, theme, page, &version, self.platform.urls.as_ref());
+            self.about.show(ui, theme, page, self.platform.updater.current_version(), self.platform.urls.as_ref(), self.platform.dialogs.as_ref());
         }
 
         // The captions of the headset, and starting with SteamVR.

@@ -844,6 +844,11 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
 
     assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None, "no window is asked for");
     eventually("the phrase reaches the core", || sent(&run) == 1);
+    let change = <Option<astarot_core::protocol::input::SavedPhrasesChange> as astarot_core::protocol::input::FromRequest>::from_request(&json!({ "saved_phrase_3": { "text": "待って", "draft": true } }));
+    ask(astarot_core::dispatch::CoreCommand::SetSavedPhrases(change));
+    assert_eq!(app.apply_command(hotkey("saved_phrase_3")), CommandEffect::None);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(sent(&run), 1, "draft slots never send");
     // An empty slot sends nothing.
     assert_eq!(app.apply_command(hotkey("saved_phrase_2")), CommandEffect::None);
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));

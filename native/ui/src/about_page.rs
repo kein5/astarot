@@ -6,7 +6,7 @@
 //! and its links, the VOICEVOX credits, and VRChat's disclaimer. The pictures of the shipping
 //! page are left out; the names stand in their place.
 //!
-//! - Nothing on the page is a setting, and nothing is asked of the core or the network.
+//! - Nothing on the page is a setting, and the diagnostic summary stays local.
 //! - A link opens in the browser, through the list of addresses the app may open. A link that
 //!   could not be opened shows its address to copy.
 //! - VRChat's disclaimer is shown in the language of the screen, with its English original
@@ -15,11 +15,13 @@
 use astarot_i18n::keys::config_page::{about_vrct as text, common as common_text};
 use astarot_i18n::keys::cpui::settings::about as own_text;
 use astarot_i18n::{Key, tr};
-use astarot_platform::UrlOpener;
+use astarot_platform::{DialogService, UrlOpener};
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, fold};
 
 use crate::settings_frame::{PageUi, sections};
+
+mod diagnostics;
 
 /// What the app is, in the words under its name. Never translated: it spells the name out.
 // i18n-exempt: the app's name spelled out
@@ -50,6 +52,7 @@ pub fn upstream_documents_url(language: &str) -> &'static str {
 /// The page's own state: whether the fold of the disclaimer is open, and a link that failed.
 #[derive(Debug, Default)]
 pub struct AboutPage {
+    diagnostics: diagnostics::Diagnostics,
     original_open: bool,
     credits_open: bool,
     /// The link pressed last, whether it could not be opened, and whether its address was
@@ -69,8 +72,8 @@ impl AboutPage {
         Self::default()
     }
 
-    /// Draws the page. `version` is the app's own.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, version: &str, urls: &dyn UrlOpener) {
+    /// Draws the page.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, version: &str, urls: &dyn UrlOpener, dialogs: &dyn DialogService) {
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
         let language = astarot_i18n::language();
@@ -149,6 +152,8 @@ impl AboutPage {
                     </col>
                 </setting_group>
             });
+
+            self.diagnostics.show(ui, theme, page, version, dialogs);
 
             segal_cpui::view!(ui, theme, {
                 <setting_group title={&tr!(text::ORIGINAL_HEADING).to_string()}>

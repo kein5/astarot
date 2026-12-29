@@ -105,6 +105,24 @@ pub struct MessageBox {
     undelivered: Option<Undelivered>,
     /// Numbers the messages of this run, for their ids.
     count: u64,
+    repeat: RepeatGuard,
+}
+
+/// CPUI exposes key presses without a release event. A burst ends after a quiet interval.
+/// Keep only a fingerprint here, even when the user clears the draft.
+#[derive(Default)]
+struct RepeatGuard(Option<(u64, Instant)>);
+
+impl RepeatGuard {
+    fn accepts(&mut self, text: &str, now: Instant) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let id = hash.finish();
+        self.0.replace((id, now)).is_none_or(|(last, at)| {
+            last != id || now.saturating_duration_since(at) >= Duration::from_millis(800)
+        })
+    }
 }
 
 impl MessageBox {
@@ -193,6 +211,9 @@ impl MessageBox {
             self.text.clear();
             return false;
         }
+        if !self.repeat.accepts(&self.text, Instant::now()) {
+            return false;
+        }
         self.failure = None;
         self.undelivered = None;
         self.count += 1;
@@ -276,6 +297,18 @@ fn failure_words(status: Option<u16>, code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holding_a_key_extends_the_guard_without_blocking_new_words() {
+        let mut guard = RepeatGuard::default();
+        let start = Instant::now();
+        assert!(guard.accepts("one", start));
+        for ms in (100..=5000).step_by(100) {
+            assert!(!guard.accepts("one", start + Duration::from_millis(ms)));
+        }
+        assert!(guard.accepts("two", start + Duration::from_millis(5010)));
+        assert!(guard.accepts("two", start + Duration::from_millis(6010)));
+    }
 
     #[test]
     fn the_length_is_counted_in_utf16_units_as_the_chatbox_counts_it() {

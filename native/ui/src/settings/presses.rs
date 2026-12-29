@@ -173,6 +173,15 @@ impl SettingsApp {
             }
             return;
         }
+        let phrases = self.config.read(keys::SAVED_PHRASES);
+        if let Some(phrase) = phrases.get(slot).filter(|s| s.draft && !s.text.trim().is_empty()) {
+            if !self.message.text.is_empty() {
+                self.message.text.push(' ');
+            }
+            self.message.text.push_str(&phrase.text);
+            self.platform.commands.send(AppCommand::OpenControlPanel);
+            return;
+        }
         self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
     }
 

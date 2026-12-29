@@ -2405,11 +2405,40 @@ pub fn normalized_query(query: &str) -> Option<String> {
 /// The settings `query` finds while `language` is shown, in the order of [`SETTINGS`]. An empty
 /// query finds none. `shown` leaves out the settings of a section the screen does not draw now.
 pub fn search(query: &str, language: &str, shown: impl Fn(&SettingEntry) -> bool) -> Vec<&'static SettingEntry> {
-    let Some(query) = normalized_query(query) else {
-        return Vec::new();
-    };
-    let english = language != DEFAULT_LANGUAGE;
-    SETTINGS.iter().filter(|entry| shown(entry) && entry.matches(&query, english)).collect()
+    SearchMatches::default().search(query, language, shown)
+}
+
+/// Only the text match is stable across frames. A section can appear or disappear
+/// while the same query is open, so always ask the caller which rows are visible.
+#[derive(Debug, Default)]
+pub(super) struct SearchMatches {
+    language: String,
+    query: String,
+    hits: Vec<Option<bool>>,
+}
+
+impl SearchMatches {
+    pub(super) fn search(&mut self, query: &str, language: &str, shown: impl Fn(&SettingEntry) -> bool) -> Vec<&'static SettingEntry> {
+        let Some(query) = normalized_query(query) else {
+            return Vec::new();
+        };
+        if self.language != language || self.query != query {
+            self.hits.resize(SETTINGS.len(), None);
+            // A text missing a substring cannot contain a longer query with that prefix.
+            let extends = self.language == language && query.starts_with(&self.query);
+            for hit in &mut self.hits {
+                if !extends || *hit != Some(false) {
+                    *hit = None;
+                }
+            }
+            language.clone_into(&mut self.language);
+            self.query = query;
+        }
+        let english = language != DEFAULT_LANGUAGE;
+        SETTINGS.iter().zip(&mut self.hits).filter_map(|(entry, hit)| {
+            (shown(entry) && *hit.get_or_insert_with(|| entry.matches(&self.query, english))).then_some(entry)
+        }).collect()
+    }
 }
 
 /// `text` cut where `query` stands in it, normalized in NFKC and without regard to case: each
@@ -2487,6 +2516,21 @@ mod tests {
 
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
+    }
+
+    #[test]
+    fn cached_matches_follow_typing_visibility_and_language_changes() {
+        let mut cache = SearchMatches::default();
+        for language in ["ja", "en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            for query in ["音声", "m", "Ｍｉ", "mic", "mi", "", "フォント", "音声"] {
+                for visible in [false, true, false] {
+                    let shown = |entry: &SettingEntry| visible || entry.page == PageId::Transcription;
+                    let expected = search(query, language, shown);
+                    assert_eq!(cache.search(query, language, shown), expected, "{language} {query}");
+                }
+            }
+        }
     }
 
     #[test]
