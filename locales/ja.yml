@@ -4702,6 +4702,7 @@ node_graph:
         expand: "一覧を広げる"
         menu: "操作"
         rename: "名前を変更"
+        rename_workflow: "ワークフローの名前を変更"
         remove: "ワークフローを削除"
         delete_question: "「{{name}}」を削除しますか？"
         undo_delete: "直前の削除を取り消す"
