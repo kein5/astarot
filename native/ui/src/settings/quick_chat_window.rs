@@ -120,6 +120,12 @@ impl SettingsApp {
                     self.quick_sent_at = None;
                     ui.request_repaint();
                 }
+                QuickChatAction::StopAll => {
+                    self.platform.commands.send(AppCommand::StopAll);
+                    self.quick_chat_closed();
+                    ui.close_window();
+                    return;
+                }
                 QuickChatAction::Close => {
                     self.quick_chat_closed();
                     ui.close_window();
