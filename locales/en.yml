@@ -321,6 +321,10 @@ common_warning:
 
 main_page:
     backend_disconnected: "Engine disconnected"
+    engine_ended: "The engine stopped. Restart ASTAROT to reconnect."
+    restart_panel: "Restart ASTAROT"
+    open_startup_logs: "Open startup log folder"
+    no_startup_logs: "Could not open the startup log folder."
     translation: "Translation"
     transcription_send: "Mic input"
     # Under Mic input while Mute is on (#1529): Mute silences the app's voice, the recognition goes on.
