@@ -367,7 +367,9 @@ fn a_model_is_applied_while_mic_input_listens_through_another_server() {
     assert_eq!(opens(&run), opened, "the same recording goes on");
 
     // The offer says that the switch ends this session.
-    assert!(run.stage.says(&bundled_asr_proposal::INPUTS_STOP.to_string()));
+    for key in [bundled_asr_proposal::STOP_THESE, bundled_asr_proposal::MIC_INPUT, bundled_asr_proposal::LISTENING_INPUT] {
+        assert!(run.stage.says(&key.to_string()), "{key:?}");
+    }
     run.stage.click(Role::Button, &switch);
     run.stage.frames_until("Mic input turns off with the switch", |_| realtime.snapshot().phase == RealtimePhase::Stopped);
 }
