@@ -1160,11 +1160,27 @@ fn a_row_whose_words_do_not_fit_has_them_all_in_its_tooltip() {
     };
     rest(&mut stage, PageId::Resources);
     assert!(!tip(&stage), "everything is on the row: {:?}", stage.labels(Role::Tooltip));
+    assert_eq!(stage.node(Role::Link, &label(PageId::Resources)).description(), Some("Safe mode on"));
+    stage.app.config.write(keys::SAFE_MODE, false).expect("safe mode");
+    stage.frames(2);
+    rest(&mut stage, PageId::Resources);
+    assert_eq!(stage.node(Role::Link, &label(PageId::Resources)).description(), Some("Safe mode off"));
+    assert!(!tip(&stage), "the updated value also fits");
     let title = "A window with a name that is far longer than the menu is wide";
     stage.app.config.write(keys::OCR_WINDOW_TITLE, title.to_string()).expect("title");
     stage.frames(2);
     rest(&mut stage, PageId::Ocr);
-    assert!(tip(&stage) && stage.says(title));
+    // The link's accessible description alone must not satisfy this check.
+    let nodes = stage.nodes();
+    let (_, bubble) = nodes.iter().find(|(_, node)| node.role() == Role::Tooltip).expect("truncated window title");
+    let words = bubble.value().or_else(|| {
+        nodes.iter().filter(|(id, _)| bubble.children().contains(id)).find_map(|(_, node)| node.value())
+    }).expect("tooltip text");
+    let name = label(PageId::Ocr);
+    let link = stage.node(Role::Link, &name);
+    let value = link.description().expect("window summary");
+    assert!(value.contains(title));
+    assert_eq!(words, format!("{name}\n{value}"));
 }
 
 #[test]
