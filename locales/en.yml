@@ -4120,6 +4120,9 @@ cpui:
             automatic: "0 = automatic"
             integer_range: "Enter an integer from {{min}} to {{max}}."
             manual_device: "Turn off automatic selection to choose a device."
+            auto_no_mic: "No available microphone (automatic selection)"
+            auto_no_speaker: "No available speaker (automatic selection)"
+            choose_manual: "Choose manually"
             idle: "Nothing is running."
             delete_key: "Delete the key"
             # Under the key, while the core keeps an address that it did not save alone: the
