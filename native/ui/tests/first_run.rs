@@ -559,6 +559,41 @@ fn step2_stays_inside_its_dialog_at_every_ui_size() {
 }
 
 #[test]
+fn purpose_tiles_share_a_size_when_the_title_and_hint_wrap() {
+    use segal_cpui::{FontConfig, FontStrategy};
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/NotoSansJP[wght].ttf");
+    let fonts = FontConfig::default().with_strategy(FontStrategy::FontFile { path, fallback_os: true }).to_cpui_font_set();
+    for lang in ["en", "ja"] {
+        let _language = astarot_i18n::testing::use_language(lang);
+        let mut stage = Stage::new(Found { desktop_captions: Some(false), ..Found::default() });
+        stage.target = Offscreen::with_fonts(870., 654., 1., &fonts).unwrap();
+        stage.app.config.write(keys::USAGE_PRESETS, vec!["translation".into(), "accessibility".into()]).unwrap();
+        stage.frames(6);
+
+        // Trace the fill down the empty strip between each checkbox and its tile's right border.
+        let shot = stage.target.snapshot();
+        let tiles = ["translation", "nonverbal", "voice_changer", "accessibility"].map(|id| {
+            let b = stage.find(Role::CheckBox, &stage.purpose(id)).unwrap().bounds().unwrap();
+            let x = b.x1.round() as usize + 1;
+            let y = b.y0.round() as usize;
+            let pixel = |row: usize| shot.pixels[row * shot.width as usize + x];
+            let fill = pixel(y);
+            let top = (0..y).rev().find(|&row| pixel(row) != fill).unwrap();
+            let bottom = (y..shot.height as usize).find(|&row| pixel(row) != fill).unwrap();
+            (x, top, bottom)
+        });
+        for tile in tiles {
+            assert!((tile.2 - tile.1).abs_diff(tiles[0].2 - tiles[0].1) <= 1, "{lang}: {tiles:?}");
+        }
+        for [left, right] in [[tiles[0], tiles[1]], [tiles[2], tiles[3]]] {
+            assert!(left.0 < right.0 && left.1.abs_diff(right.1) <= 1, "{lang}: {tiles:?}");
+        }
+        assert_eq!((tiles[0].0, tiles[1].0), (tiles[2].0, tiles[3].0));
+    }
+}
+
+#[test]
 fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
     use segal_cpui::FontConfig;
 
