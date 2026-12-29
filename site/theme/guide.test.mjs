@@ -188,3 +188,14 @@ test('home grid layouts do not pair auto tracks with minmax(0, 1fr)', async () =
     )
   }
 })
+
+test('home and guide notice boxes do not use left-edge accent bars', async () => {
+  for (const rel of ['./components/Home.module.css', './custom.css']) {
+    const css = await readFile(new URL(rel, import.meta.url), 'utf8')
+    assert.doesNotMatch(
+      css,
+      /\bborder-(?:left|inline-start)(?:-width|-color)?\s*:/,
+      `${rel} should use full-perimeter borders or surface fill instead of a left-edge bar`,
+    )
+  }
+})
