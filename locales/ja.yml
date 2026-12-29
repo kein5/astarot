@@ -321,6 +321,10 @@ common_warning:
 
 main_page:
     backend_disconnected: "エンジンとの接続が切れました"
+    engine_ended: "エンジンが終了しました。再接続するにはASTAROTを再起動してください。"
+    restart_panel: "ASTAROTを再起動"
+    open_startup_logs: "起動ログフォルダーを開く"
+    no_startup_logs: "起動ログフォルダーを開けませんでした。"
     translation: "翻訳"
     transcription_send: "マイク入力"
     # ミュート中のマイク入力の下（#1529）。ミュートはASTAROTの声を止めるだけで、認識は続く。
