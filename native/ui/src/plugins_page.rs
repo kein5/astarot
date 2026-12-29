@@ -571,10 +571,14 @@ impl PluginsPage {
                         let access = if choice.network || choice.gpu { t::PLUGIN_MEDIA_OPEN } else { t::PLUGIN_MEDIA_OFFLINE };
                         let route = if matches!(choice.kind.as_str(),"audio.mic"|"audio.convert"|"audio.recognize") { t::PLUGIN_MEDIA_MIC } else if choice.virtual_mic { t::PLUGIN_MEDIA_VIRTUAL } else { t::PLUGIN_MEDIA_LOCAL };
                         let summary = format!("{} · {} · {} · {}", choice.name, choice.kind, access, route);
-                        status_readout(ui, theme, ReadoutTone::Warning, &summary);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Warning} message={&summary} />
+                        });
                         if choice.kind == "screen.region" {
                             let prompt = t::PLUGIN_MEDIA_REGION.to_string();
-                            ui.text(&prompt).w_fill();
+                            segal_cpui::view!(ui, theme, {
+                                <text class="w-full">{&prompt}</text>
+                            });
                             let field = ui.text_input(&mut self.region).aria_label(&prompt).disabled(running).w_fill().response();
                             page.tab_stop(&field);
                         }
@@ -625,11 +629,17 @@ impl PluginsPage {
                 .border(1., border).border_dashed().rounded(theme.radii.group).p(theme.spacing.small)
                 .children(|ui| {
                     ui.icon(cpui::IconName::Plus).size(theme.typography.title).text_color(theme.palette.primary);
-                    ui.column().w_fill().children(|ui| {
-                        let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_ADD_SOURCE.to_string(), &t::PLUGIN_MANAGE_DESC.to_string());
-                        page.tab_stop(&info);
-                        let hint = if file_hover { t::PLUGIN_DROP_ACTIVE } else { t::PLUGIN_DROP_SHORT };
-                        ui.text(hint.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full">
+                            {
+                                let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_ADD_SOURCE.to_string(), &t::PLUGIN_MANAGE_DESC.to_string());
+                                page.tab_stop(&info);
+                                let hint = if file_hover { t::PLUGIN_DROP_ACTIVE } else { t::PLUGIN_DROP_SHORT };
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="w-full text-description text-secondary">{hint.to_string()}</text>
+                                });
+                            }
+                        </col>
                     });
                     let choose_pkg = ui
                         .button(t::PLUGIN_PACKAGE.to_string()).aria_label(t::PLUGIN_CHOOSE_PACKAGE.to_string())
@@ -653,35 +663,47 @@ impl PluginsPage {
                     }
                 });
 
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                let registered = t::PLUGIN_REGISTERED_SECTION.to_string();
-                let title = entries.as_ref().map_or_else(|| registered.clone(), |list| format!("{registered} ({})", list.len()));
-                ui.text(title).w_fill().font_weight(cpui::FontWeight::MEDIUM);
-                if !entries.as_ref().is_some_and(|list| list.iter().any(|entry| entry.manifest.id == EXAMPLE_ID)) {
-                    let register = ui.button(t::PLUGIN_ADD_EXAMPLE.to_string()).small().link()
-                        .aria_label(t::PLUGIN_REGISTER.to_string()).disabled(locked).response();
-                    page.tab_stop(&register);
-                    register_example = register.clicked() && !locked;
-                }
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full items-center gap-sm">
+                    {
+                        let registered = t::PLUGIN_REGISTERED_SECTION.to_string();
+                        let title = entries.as_ref().map_or_else(|| registered.clone(), |list| format!("{registered} ({})", list.len()));
+                        ui.text(title).w_fill().font_weight(cpui::FontWeight::MEDIUM);
+                        if !entries.as_ref().is_some_and(|list| list.iter().any(|entry| entry.manifest.id == EXAMPLE_ID)) {
+                            let register = ui.button(t::PLUGIN_ADD_EXAMPLE.to_string()).small().link()
+                                .aria_label(t::PLUGIN_REGISTER.to_string()).disabled(locked).response();
+                            page.tab_stop(&register);
+                            register_example = register.clicked() && !locked;
+                        }
+                    }
+                </row>
             });
 
             ui.column().w_fill().bg(theme.palette.surface).rounded(theme.radii.group).p(theme.spacing.small).children(|ui| {
                 if checking {
-                    status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_CHECKING.to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Info} message={&t::PLUGIN_CHECKING.to_string()} />
+                    });
                 }
                 if load_failed {
-                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                        status_readout(ui, theme, ReadoutTone::Failed, &t::PLUGIN_LOAD_FAILED.to_string());
-                        let retry = ui
-                            .button(t::PLUGIN_RETRY.to_string())
-                            .small()
-                            .outline()
-                            .disabled(locked || checking)
-                            .response();
-                        page.tab_stop(&retry);
-                        if retry.clicked() && !locked && !checking {
-                            retry_load = true;
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-sm">
+                            {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Failed} message={&t::PLUGIN_LOAD_FAILED.to_string()} />
+                                });
+                                let retry = ui
+                                    .button(t::PLUGIN_RETRY.to_string())
+                                    .small()
+                                    .outline()
+                                    .disabled(locked || checking)
+                                    .response();
+                                page.tab_stop(&retry);
+                                if retry.clicked() && !locked && !checking {
+                                    retry_load = true;
+                                }
+                            }
+                        </col>
                     });
                 } else if let Some(entries) = &entries {
                     if entries.is_empty() {
@@ -690,229 +712,259 @@ impl PluginsPage {
                             .text_size(theme.typography.description)
                             .text_color(theme.palette.description_text);
                     } else {
-                        ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                            for entry in entries {
-                                let status = statuses.get(&entry.manifest.id);
-                                let is_deleting = deleting.as_ref() == Some(entry);
-                                let declared = plugin_declared_node_lines(&entry.manifest);
-                                ui.key(("settings-plugin-entry", &entry.manifest.id), |ui| {
-                                    ui.column()
-                                        .w_fill()
-                                        .bg(theme.palette.surface)
-                                        .rounded(theme.radii.control)
-                                        .border(1.0, theme.palette.border)
-                                        .p(theme.spacing.small)
-                                        .gap(theme.spacing.xsmall)
-                                        .children(|ui| {
-                                            let meta = format!(
-                                                "{} {} · {} · {}",
-                                                entry.manifest.id,
-                                                entry.manifest.version,
-                                                entry.manifest.license,
-                                                tr!(t::PLUGIN_PROTOCOL_LABEL, version = entry.manifest.protocol)
-                                            );
-                                            ui.text(&meta)
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-md">
+                                {
+                                    for entry in entries {
+                                        let status = statuses.get(&entry.manifest.id);
+                                        let is_deleting = deleting.as_ref() == Some(entry);
+                                        let declared = plugin_declared_node_lines(&entry.manifest);
+                                        ui.key(("settings-plugin-entry", &entry.manifest.id), |ui| {
+                                            ui.column()
                                                 .w_fill()
-                                                .font_weight(FontWeight::SEMIBOLD);
-                                            ui.text(&entry.manifest.program)
-                                                .w_fill()
-                                                .mono()
-                                                .text_size(theme.typography.description)
-                                                .text_color(theme.palette.secondary_text);
-
-                                            match status {
-                                                Some(Ok(())) => {
-                                                    status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_READY.to_string());
-                                                }
-                                                Some(Err(Refusal::Revoked(reason))) => {
-                                                    let msg = format!(
-                                                        "{} ({reason})",
-                                                        t::PLUGIN_STATUS_REVOKED
+                                                .bg(theme.palette.surface)
+                                                .rounded(theme.radii.control)
+                                                .border(1.0, theme.palette.border)
+                                                .p(theme.spacing.small)
+                                                .gap(theme.spacing.xsmall)
+                                                .children(|ui| {
+                                                    let meta = format!(
+                                                        "{} {} · {} · {}",
+                                                        entry.manifest.id,
+                                                        entry.manifest.version,
+                                                        entry.manifest.license,
+                                                        tr!(t::PLUGIN_PROTOCOL_LABEL, version = entry.manifest.protocol)
                                                     );
-                                                    status_readout(ui, theme, ReadoutTone::Failed, &msg);
-                                                }
-                                                Some(Err(Refusal::NotAllowed(_))) | Some(Err(Refusal::Capability)) => {
-                                                    status_readout(ui, theme, ReadoutTone::Warning, &t::PLUGIN_MISSING.to_string());
-                                                }
-                                                Some(Err(_)) => {
-                                                    status_readout(ui, theme, ReadoutTone::Failed, &t::PLUGIN_STATUS_DAMAGED.to_string());
-                                                }
-                                                None => {
-                                                    status_readout(ui, theme, ReadoutTone::Info, &t::PLUGIN_CHECKING.to_string());
-                                                }
-                                            }
-                                            if let Some(adv) = advisories.get(&entry.manifest.id) {
-                                                match adv.severity {
-                                                    RevocationSeverity::Yanked => {
-                                                        status_readout(
-                                                            ui,
-                                                            theme,
-                                                            ReadoutTone::Warning,
-                                                            &t::PLUGIN_ADVISORY_YANKED.to_string(),
-                                                        );
-                                                    }
-                                                    RevocationSeverity::Deprecated => {
-                                                        status_readout(
-                                                            ui,
-                                                            theme,
-                                                            ReadoutTone::Info,
-                                                            &t::PLUGIN_ADVISORY_DEPRECATED.to_string(),
-                                                        );
-                                                    }
-                                                    RevocationSeverity::Revoked => {}
-                                                }
-                                            }
-
-                                            ui.column().w_fill().gap(2.0).children(|ui| {
-                                                ui.text(tr!(t::PLUGIN_DECLARED_NODES))
-                                                    .w_fill()
-                                                    .text_size(theme.typography.description)
-                                                    .font_weight(FontWeight::SEMIBOLD);
-                                                for (idx, (name, kind)) in declared.iter().enumerate() {
-                                                    ui.key(("declared-node", idx), |ui| {
-                                                        let desc = entry
-                                                            .manifest
-                                                            .nodes
-                                                            .get(idx)
-                                                            .map(|n| n.description.trim())
-                                                            .filter(|d| !d.is_empty());
-                                                        let line = match desc {
-                                                            Some(desc) => format!("{name} · {kind} — {desc}"),
-                                                            None => format!("{name} · {kind}"),
-                                                        };
-                                                        ui.text(&line)
-                                                            .w_fill()
-                                                            .text_size(theme.typography.description)
-                                                            .text_color(theme.palette.secondary_text);
-                                                    });
-                                                }
-                                            });
-
-                                            if let Some(cap_line) = plugin_declared_capabilities_line(&entry.manifest) {
-                                                ui.column().w_fill().gap(2.0).children(|ui| {
-                                                    ui.text(tr!(t::PLUGIN_DECLARED_CAPABILITIES))
+                                                    ui.text(&meta)
                                                         .w_fill()
-                                                        .text_size(theme.typography.description)
                                                         .font_weight(FontWeight::SEMIBOLD);
-                                                    ui.text(&cap_line)
+                                                    ui.text(&entry.manifest.program)
                                                         .w_fill()
+                                                        .mono()
                                                         .text_size(theme.typography.description)
                                                         .text_color(theme.palette.secondary_text);
-                                                });
-                                            }
 
-                                            let action_lines = plugin_declared_action_lines(&entry.manifest);
-                                            if !action_lines.is_empty() {
-                                                ui.column().w_fill().gap(2.0).children(|ui| {
-                                                    ui.text(tr!(t::PLUGIN_DECLARED_ACTIONS))
-                                                        .w_fill()
-                                                        .text_size(theme.typography.description)
-                                                        .font_weight(FontWeight::SEMIBOLD);
-                                                    for (idx, line) in action_lines.iter().enumerate() {
-                                                        ui.key(("declared-action", idx), |ui| {
-                                                            ui.text(line)
-                                                                .w_fill()
-                                                                .text_size(theme.typography.description)
-                                                                .text_color(theme.palette.secondary_text);
-                                                        });
-                                                    }
-                                                });
-                                            }
-
-                                            if !entry.manifest.files.is_empty() {
-                                                ui.column().w_fill().gap(2.0).children(|ui| {
-                                                    ui.text(tr!(t::PLUGIN_BUNDLED_FILES))
-                                                        .w_fill()
-                                                        .text_size(theme.typography.description)
-                                                        .font_weight(FontWeight::SEMIBOLD);
-                                                    for (idx, file) in entry.manifest.files.iter().enumerate() {
-                                                        ui.key(("bundled-file", idx), |ui| {
-                                                            let short = &file.sha256[..file.sha256.len().min(12)];
-                                                            ui.text(&format!("{} · {short}…", file.path))
-                                                                .w_fill()
-                                                                .mono()
-                                                                .text_size(theme.typography.description)
-                                                                .text_color(theme.palette.secondary_text);
-                                                        });
-                                                    }
-                                                });
-                                            }
-
-                                            ui.row()
-                                                .w_fill()
-                                                .flex_wrap()
-                                                .gap(theme.spacing.small)
-                                                .children(|ui| {
-                                                    if matches!(status, Some(Err(Refusal::NotAllowed(_))) | Some(Err(Refusal::Capability))) {
-                                                        let allow = ui
-                                                            .button(t::PLUGIN_ALLOW_EXISTING.to_string())
-                                                            .small()
-                                                            .primary()
-                                                            .disabled(locked)
-                                                            .response();
-                                                        page.tab_stop(&allow);
-                                                        if allow.clicked() && !locked {
-                                                            allow_existing = Some(entry.clone());
+                                                    match status {
+                                                        Some(Ok(())) => {
+                                                            segal_cpui::view!(ui, theme, {
+                                                                <status_readout tone={ReadoutTone::Info} message={&t::PLUGIN_READY.to_string()} />
+                                                            });
+                                                        }
+                                                        Some(Err(Refusal::Revoked(reason))) => {
+                                                            let msg = format!(
+                                                                "{} ({reason})",
+                                                                t::PLUGIN_STATUS_REVOKED
+                                                            );
+                                                            segal_cpui::view!(ui, theme, {
+                                                                <status_readout tone={ReadoutTone::Failed} message={&msg} />
+                                                            });
+                                                        }
+                                                        Some(Err(Refusal::NotAllowed(_))) | Some(Err(Refusal::Capability)) => {
+                                                            segal_cpui::view!(ui, theme, {
+                                                                <status_readout tone={ReadoutTone::Warning} message={&t::PLUGIN_MISSING.to_string()} />
+                                                            });
+                                                        }
+                                                        Some(Err(_)) => {
+                                                            segal_cpui::view!(ui, theme, {
+                                                                <status_readout tone={ReadoutTone::Failed} message={&t::PLUGIN_STATUS_DAMAGED.to_string()} />
+                                                            });
+                                                        }
+                                                        None => {
+                                                            segal_cpui::view!(ui, theme, {
+                                                                <status_readout tone={ReadoutTone::Info} message={&t::PLUGIN_CHECKING.to_string()} />
+                                                            });
                                                         }
                                                     }
-                                                    if entry.manifest.id != EXAMPLE_ID {
-                                                        let update_pkg = ui
-                                                            .button(t::PLUGIN_REPLACE_PACKAGE.to_string())
-                                                            .small()
-                                                            .outline()
-                                                            .disabled(locked)
-                                                            .response();
-                                                        page.tab_stop(&update_pkg);
-                                                        if update_pkg.clicked() && !locked {
-                                                            pick = Some((PickerMode::Package, Some(entry.clone())));
-                                                        }
-                                                        let update_dir = ui
-                                                            .button(t::PLUGIN_REPLACE_FOLDER.to_string())
-                                                            .small()
-                                                            .outline()
-                                                            .disabled(locked)
-                                                            .response();
-                                                        page.tab_stop(&update_dir);
-                                                        if update_dir.clicked() && !locked {
-                                                            pick = Some((PickerMode::Folder, Some(entry.clone())));
-                                                        }
-                                                    }
-                                                    let remove = ui
-                                                        .button(
-                                                            if is_deleting {
-                                                                t::PLUGIN_DELETE_CONFIRM
-                                                            } else {
-                                                                t::PLUGIN_REMOVE
+                                                    if let Some(adv) = advisories.get(&entry.manifest.id) {
+                                                        match adv.severity {
+                                                            RevocationSeverity::Yanked => {
+                                                                status_readout(
+                                                                    ui,
+                                                                    theme,
+                                                                    ReadoutTone::Warning,
+                                                                    &t::PLUGIN_ADVISORY_YANKED.to_string(),
+                                                                );
                                                             }
-                                                            .to_string(),
-                                                        )
-                                                        .small()
-                                                        .outline()
-                                                        .disabled(locked)
-                                                        .response();
-                                                    page.tab_stop(&remove);
-                                                    if remove.clicked() && !locked {
-                                                        if is_deleting {
-                                                            confirm_delete = Some(entry.clone());
-                                                        } else {
-                                                            ask_delete = Some(entry.clone());
+                                                            RevocationSeverity::Deprecated => {
+                                                                status_readout(
+                                                                    ui,
+                                                                    theme,
+                                                                    ReadoutTone::Info,
+                                                                    &t::PLUGIN_ADVISORY_DEPRECATED.to_string(),
+                                                                );
+                                                            }
+                                                            RevocationSeverity::Revoked => {}
                                                         }
                                                     }
-                                                    if is_deleting {
-                                                        let cancel = ui
-                                                            .button(t::CONSENT_CANCEL.to_string())
-                                                            .small()
-                                                            .outline()
-                                                            .response();
-                                                        page.tab_stop(&cancel);
-                                                        if cancel.clicked() {
-                                                            cancel_delete = true;
-                                                        }
+
+                                                    segal_cpui::view!(ui, theme, {
+                                                        <col class="w-full gap-[2.0]">
+                                                            {
+                                                                ui.text(tr!(t::PLUGIN_DECLARED_NODES))
+                                                                    .w_fill()
+                                                                    .text_size(theme.typography.description)
+                                                                    .font_weight(FontWeight::SEMIBOLD);
+                                                                for (idx, (name, kind)) in declared.iter().enumerate() {
+                                                                    ui.key(("declared-node", idx), |ui| {
+                                                                        let desc = entry
+                                                                            .manifest
+                                                                            .nodes
+                                                                            .get(idx)
+                                                                            .map(|n| n.description.trim())
+                                                                            .filter(|d| !d.is_empty());
+                                                                        let line = match desc {
+                                                                            Some(desc) => format!("{name} · {kind} — {desc}"),
+                                                                            None => format!("{name} · {kind}"),
+                                                                        };
+                                                                        ui.text(&line)
+                                                                            .w_fill()
+                                                                            .text_size(theme.typography.description)
+                                                                            .text_color(theme.palette.secondary_text);
+                                                                    });
+                                                                }
+                                                            }
+                                                        </col>
+                                                    });
+
+                                                    if let Some(cap_line) = plugin_declared_capabilities_line(&entry.manifest) {
+                                                        segal_cpui::view!(ui, theme, {
+                                                            <col class="w-full gap-[2.0]">
+                                                                {
+                                                                    ui.text(tr!(t::PLUGIN_DECLARED_CAPABILITIES))
+                                                                        .w_fill()
+                                                                        .text_size(theme.typography.description)
+                                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                                    ui.text(&cap_line)
+                                                                        .w_fill()
+                                                                        .text_size(theme.typography.description)
+                                                                        .text_color(theme.palette.secondary_text);
+                                                                }
+                                                            </col>
+                                                        });
                                                     }
+
+                                                    let action_lines = plugin_declared_action_lines(&entry.manifest);
+                                                    if !action_lines.is_empty() {
+                                                        segal_cpui::view!(ui, theme, {
+                                                            <col class="w-full gap-[2.0]">
+                                                                {
+                                                                    ui.text(tr!(t::PLUGIN_DECLARED_ACTIONS))
+                                                                        .w_fill()
+                                                                        .text_size(theme.typography.description)
+                                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                                    for (idx, line) in action_lines.iter().enumerate() {
+                                                                        ui.key(("declared-action", idx), |ui| {
+                                                                            ui.text(line)
+                                                                                .w_fill()
+                                                                                .text_size(theme.typography.description)
+                                                                                .text_color(theme.palette.secondary_text);
+                                                                        });
+                                                                    }
+                                                                }
+                                                            </col>
+                                                        });
+                                                    }
+
+                                                    if !entry.manifest.files.is_empty() {
+                                                        segal_cpui::view!(ui, theme, {
+                                                            <col class="w-full gap-[2.0]">
+                                                                {
+                                                                    ui.text(tr!(t::PLUGIN_BUNDLED_FILES))
+                                                                        .w_fill()
+                                                                        .text_size(theme.typography.description)
+                                                                        .font_weight(FontWeight::SEMIBOLD);
+                                                                    for (idx, file) in entry.manifest.files.iter().enumerate() {
+                                                                        ui.key(("bundled-file", idx), |ui| {
+                                                                            let short = &file.sha256[..file.sha256.len().min(12)];
+                                                                            ui.text(&format!("{} · {short}…", file.path))
+                                                                                .w_fill()
+                                                                                .mono()
+                                                                                .text_size(theme.typography.description)
+                                                                                .text_color(theme.palette.secondary_text);
+                                                                        });
+                                                                    }
+                                                                }
+                                                            </col>
+                                                        });
+                                                    }
+
+                                                    ui.row()
+                                                        .w_fill()
+                                                        .flex_wrap()
+                                                        .gap(theme.spacing.small)
+                                                        .children(|ui| {
+                                                            if matches!(status, Some(Err(Refusal::NotAllowed(_))) | Some(Err(Refusal::Capability))) {
+                                                                let allow = ui
+                                                                    .button(t::PLUGIN_ALLOW_EXISTING.to_string())
+                                                                    .small()
+                                                                    .primary()
+                                                                    .disabled(locked)
+                                                                    .response();
+                                                                page.tab_stop(&allow);
+                                                                if allow.clicked() && !locked {
+                                                                    allow_existing = Some(entry.clone());
+                                                                }
+                                                            }
+                                                            if entry.manifest.id != EXAMPLE_ID {
+                                                                let update_pkg = ui
+                                                                    .button(t::PLUGIN_REPLACE_PACKAGE.to_string())
+                                                                    .small()
+                                                                    .outline()
+                                                                    .disabled(locked)
+                                                                    .response();
+                                                                page.tab_stop(&update_pkg);
+                                                                if update_pkg.clicked() && !locked {
+                                                                    pick = Some((PickerMode::Package, Some(entry.clone())));
+                                                                }
+                                                                let update_dir = ui
+                                                                    .button(t::PLUGIN_REPLACE_FOLDER.to_string())
+                                                                    .small()
+                                                                    .outline()
+                                                                    .disabled(locked)
+                                                                    .response();
+                                                                page.tab_stop(&update_dir);
+                                                                if update_dir.clicked() && !locked {
+                                                                    pick = Some((PickerMode::Folder, Some(entry.clone())));
+                                                                }
+                                                            }
+                                                            let remove = ui
+                                                                .button(
+                                                                    if is_deleting {
+                                                                        t::PLUGIN_DELETE_CONFIRM
+                                                                    } else {
+                                                                        t::PLUGIN_REMOVE
+                                                                    }
+                                                                    .to_string(),
+                                                                )
+                                                                .small()
+                                                                .outline()
+                                                                .disabled(locked)
+                                                                .response();
+                                                            page.tab_stop(&remove);
+                                                            if remove.clicked() && !locked {
+                                                                if is_deleting {
+                                                                    confirm_delete = Some(entry.clone());
+                                                                } else {
+                                                                    ask_delete = Some(entry.clone());
+                                                                }
+                                                            }
+                                                            if is_deleting {
+                                                                let cancel = ui
+                                                                    .button(t::CONSENT_CANCEL.to_string())
+                                                                    .small()
+                                                                    .outline()
+                                                                    .response();
+                                                                page.tab_stop(&cancel);
+                                                                if cancel.clicked() {
+                                                                    cancel_delete = true;
+                                                                }
+                                                            }
+                                                        });
                                                 });
                                         });
-                                });
-                            }
+                                    }
+                                }
+                            </col>
                         });
                     }
                 }
@@ -923,425 +975,439 @@ impl PluginsPage {
                 theme,
                 &t::PLUGIN_SOURCES.to_string(),
                 |ui| {
-                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                        if checking_official || official_result.is_some() {
-                            ui.text(t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string()).w_fill().text_size(theme.typography.description);
-                        }
-                        if official_metadata_expired {
-                            status_readout(
-                                ui,
-                                theme,
-                                ReadoutTone::Warning,
-                                &t::PLUGIN_OFFICIAL_METADATA_EXPIRED.to_string(),
-                            );
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-sm">
+                            {
+                                if checking_official || official_result.is_some() {
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="w-full text-description">{t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string()}</text>
+                                    });
+                                }
+                                if official_metadata_expired {
+                                    status_readout(
+                                        ui,
+                                        theme,
+                                        ReadoutTone::Warning,
+                                        &t::PLUGIN_OFFICIAL_METADATA_EXPIRED.to_string(),
+                                    );
+                                }
 
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_OFFICIAL_REGISTRY_SECTION.to_string(), &t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string());
-                            page.tab_stop(&info);
-                            let check_btn = ui
-                                .button(
-                                    if checking_official {
-                                        t::PLUGIN_OFFICIAL_CHECKING
-                                    } else {
-                                        t::PLUGIN_OFFICIAL_CHECK
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full items-center gap-sm">
+                                        {
+                                            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &t::PLUGIN_OFFICIAL_REGISTRY_SECTION.to_string(), &t::PLUGIN_OFFICIAL_REGISTRY_DESC.to_string());
+                                            page.tab_stop(&info);
+                                            let check_btn = ui
+                                                .button(
+                                                    if checking_official {
+                                                        t::PLUGIN_OFFICIAL_CHECKING
+                                                    } else {
+                                                        t::PLUGIN_OFFICIAL_CHECK
+                                                    }
+                                                    .to_string(),
+                                                )
+                                                .small()
+                                                .outline()
+                                                .disabled(locked || checking_official)
+                                                .response();
+                                            page.tab_stop(&check_btn);
+                                            if check_btn.clicked() && !locked && !checking_official {
+                                                check_official = true;
+                                            }
+
+                                        }
+                                    </row>
+                                });
+                                if let Some(res) = &official_result {
+                                    if !res.updates.is_empty() {
+                                        status_readout(
+                                            ui,
+                                            theme,
+                                            ReadoutTone::Info,
+                                            &tr!(
+                                                t::PLUGIN_OFFICIAL_UPDATES_BANNER,
+                                                count = res.updates.len()
+                                            )
+                                            .to_string(),
+                                        );
                                     }
-                                    .to_string(),
-                                )
-                                .small()
-                                .outline()
-                                .disabled(locked || checking_official)
-                                .response();
-                            page.tab_stop(&check_btn);
-                            if check_btn.clicked() && !locked && !checking_official {
-                                check_official = true;
-                            }
+                                    if res.snapshot.offers.is_empty() {
+                                        ui.text(tr!(t::PLUGIN_OFFICIAL_EMPTY))
+                                            .w_fill()
+                                            .text_size(theme.typography.description)
+                                            .text_color(theme.palette.description_text);
+                                    } else {
+                                        for offer in &res.snapshot.offers {
+                                            let installed = entries
+                                                .as_ref()
+                                                .and_then(|list| {
+                                                    list.iter()
+                                                        .find(|e| e.manifest.id == offer.plugin_id)
+                                                })
+                                                .cloned();
+                                            let installable = offer.is_installable();
+                                            ui.key(
+                                                ("official-offer", &offer.plugin_id, &offer.version),
+                                                |ui| {
+                                                    ui.column()
+                                                        .w_fill()
+                                                        .bg(theme.palette.surface)
+                                                        .rounded(theme.radii.control)
+                                                        .border(1.0, theme.palette.border)
+                                                        .p(theme.spacing.small)
+                                                        .gap(2.0)
+                                                        .children(|ui| {
+                                                            let badge = if offer.official {
+                                                                format!("[{}] ", t::PLUGIN_OFFICIAL_BADGE)
+                                                            } else {
+                                                                String::new()
+                                                            };
+                                                            let header = format!(
+                                                                "{badge}{} ({}) v{} · {} · {} B",
+                                                                offer.name,
+                                                                offer.plugin_id,
+                                                                offer.version,
+                                                                offer.license,
+                                                                offer.archive_bytes
+                                                            );
+                                                            ui.text(&header)
+                                                                .w_fill()
+                                                                .font_weight(FontWeight::SEMIBOLD);
+                                                            if !offer.summary.is_empty() {
+                                                                ui.text(&offer.summary)
+                                                                    .w_fill()
+                                                                    .text_size(
+                                                                        theme.typography.description,
+                                                                    )
+                                                                    .text_color(
+                                                                        theme.palette.secondary_text,
+                                                                    );
+                                                            }
+                                                            if let Some(existing) = &installed {
+                                                                let status_text = if existing
+                                                                    .manifest
+                                                                    .version
+                                                                    != offer.version
+                                                                {
+                                                                    tr!(
+                                                                        t::PLUGIN_CATALOG_UPDATE_AVAILABLE,
+                                                                        current = existing
+                                                                            .manifest
+                                                                            .version
+                                                                            .as_str(),
+                                                                        next = offer.version.as_str()
+                                                                    )
+                                                                    .to_string()
+                                                                } else {
+                                                                    tr!(
+                                                                        t::PLUGIN_CATALOG_INSTALLED,
+                                                                        version = existing
+                                                                            .manifest
+                                                                            .version
+                                                                            .as_str()
+                                                                    )
+                                                                    .to_string()
+                                                                };
+                                                                status_readout(
+                                                                    ui,
+                                                                    theme,
+                                                                    ReadoutTone::Info,
+                                                                    &status_text,
+                                                                );
+                                                            }
+                                                            let btn_label = if installed.is_some() {
+                                                                t::PLUGIN_CATALOG_UPDATE
+                                                            } else {
+                                                                t::PLUGIN_CATALOG_GET
+                                                            }
+                                                            .to_string();
+                                                            let action_btn = ui
+                                                                .button(btn_label)
+                                                                .small()
+                                                                .outline()
+                                                                .disabled(locked || !installable)
+                                                                .response();
+                                                            page.tab_stop(&action_btn);
+                                                            if action_btn.clicked()
+                                                                && !locked
+                                                                && installable
+                                                            {
+                                                                request_offer = Some((
+                                                                    offer.clone(),
+                                                                    installed.clone(),
+                                                                ));
+                                                            }
+                                                        });
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full items-center gap-sm">
+                                        {
+                                            let title = format!("{} ({})", t::PLUGIN_EXTERNAL_CATALOGS_SECTION, external_catalogs.len());
+                                            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &title, &t::PLUGIN_EXTERNAL_CATALOGS_DESC.to_string());
+                                            page.tab_stop(&info);
+                                            let label = if self.catalog_form { t::PLUGIN_HIDE_FORM } else { t::PLUGIN_SHOW_FORM };
+                                            let toggle = ui.button(label.to_string()).small().link().disabled(locked).response();
+                                            page.tab_stop(&toggle);
+                                            if toggle.clicked() && !locked { self.catalog_form = !self.catalog_form; }
+                                        }
+                                    </row>
+                                });
+                                if self.catalog_form {
+                                    ui.text(tr!(t::PLUGIN_EXTERNAL_CATALOGS_DESC))
+                                        .w_fill()
+                                        .text_size(theme.typography.description)
+                                        .text_color(theme.palette.description_text);
 
-                        });
-                        if let Some(res) = &official_result {
-                            if !res.updates.is_empty() {
-                                status_readout(
-                                    ui,
-                                    theme,
-                                    ReadoutTone::Info,
-                                    &tr!(
-                                        t::PLUGIN_OFFICIAL_UPDATES_BANNER,
-                                        count = res.updates.len()
-                                    )
-                                    .to_string(),
-                                );
-                            }
-                            if res.snapshot.offers.is_empty() {
-                                ui.text(tr!(t::PLUGIN_OFFICIAL_EMPTY))
-                                    .w_fill()
-                                    .text_size(theme.typography.description)
-                                    .text_color(theme.palette.description_text);
-                            } else {
-                                for offer in &res.snapshot.offers {
-                                    let installed = entries
-                                        .as_ref()
-                                        .and_then(|list| {
-                                            list.iter()
-                                                .find(|e| e.manifest.id == offer.plugin_id)
-                                        })
-                                        .cloned();
-                                    let installable = offer.is_installable();
-                                    ui.key(
-                                        ("official-offer", &offer.plugin_id, &offer.version),
-                                        |ui| {
+                                    ui.row()
+                                        .w_fill()
+                                        .flex_wrap()
+                                        .gap(theme.spacing.small)
+                                        .items_center()
+                                        .children(|ui| {
+                                            let name_resp = ui
+                                                .text_input(&mut catalog_name_input)
+                                                .small()
+                                                .w_fill()
+                                                .placeholder(t::PLUGIN_CATALOG_NAME_PLACEHOLDER.to_string())
+                                                .disabled(locked)
+                                                .response();
+                                            page.tab_stop(&name_resp);
+                                            let url_resp = ui
+                                                .text_input(&mut catalog_url_input)
+                                                .small()
+                                                .w_fill()
+                                                .placeholder(t::PLUGIN_CATALOG_URL_PLACEHOLDER.to_string())
+                                                .disabled(locked)
+                                                .response();
+                                            page.tab_stop(&url_resp);
+                                            let add_btn = ui
+                                                .button(t::PLUGIN_CATALOG_ADD.to_string())
+                                                .small()
+                                                .outline()
+                                                .disabled(locked || catalog_url_input.trim().is_empty())
+                                                .response();
+                                            page.tab_stop(&add_btn);
+                                            if add_btn.clicked() && !locked {
+                                                add_catalog = true;
+                                            }
+                                        });
+
+                                }
+                                if !external_catalogs.is_empty() {
+                                    for cat in &external_catalogs {
+                                        let is_refreshing =
+                                            refreshing_catalog_id.as_deref() == Some(cat.id.as_str());
+                                        let snapshot = catalog_snapshots.get(&cat.id);
+                                        ui.key(("external-catalog", &cat.id), |ui| {
                                             ui.column()
                                                 .w_fill()
                                                 .bg(theme.palette.surface)
                                                 .rounded(theme.radii.control)
                                                 .border(1.0, theme.palette.border)
                                                 .p(theme.spacing.small)
-                                                .gap(2.0)
+                                                .gap(theme.spacing.xsmall)
                                                 .children(|ui| {
-                                                    let badge = if offer.official {
-                                                        format!("[{}] ", t::PLUGIN_OFFICIAL_BADGE)
-                                                    } else {
-                                                        String::new()
-                                                    };
-                                                    let header = format!(
-                                                        "{badge}{} ({}) v{} · {} · {} B",
-                                                        offer.name,
-                                                        offer.plugin_id,
-                                                        offer.version,
-                                                        offer.license,
-                                                        offer.archive_bytes
-                                                    );
-                                                    ui.text(&header)
+                                                    ui.text(&cat.name)
                                                         .w_fill()
                                                         .font_weight(FontWeight::SEMIBOLD);
-                                                    if !offer.summary.is_empty() {
-                                                        ui.text(&offer.summary)
-                                                            .w_fill()
-                                                            .text_size(
-                                                                theme.typography.description,
-                                                            )
-                                                            .text_color(
-                                                                theme.palette.secondary_text,
-                                                            );
-                                                    }
-                                                    if let Some(existing) = &installed {
-                                                        let status_text = if existing
-                                                            .manifest
-                                                            .version
-                                                            != offer.version
-                                                        {
-                                                            tr!(
-                                                                t::PLUGIN_CATALOG_UPDATE_AVAILABLE,
-                                                                current = existing
-                                                                    .manifest
-                                                                    .version
-                                                                    .as_str(),
-                                                                next = offer.version.as_str()
-                                                            )
-                                                            .to_string()
+                                                    ui.text(&cat.url)
+                                                        .w_fill()
+                                                        .mono()
+                                                        .text_size(theme.typography.description)
+                                                        .text_color(theme.palette.secondary_text);
+
+                                                    ui.row()
+                                                        .w_fill()
+                                                        .flex_wrap()
+                                                        .gap(theme.spacing.small)
+                                                        .children(|ui| {
+                                                            let refresh_btn = ui
+                                                                .button(
+                                                                    if is_refreshing {
+                                                                        t::PLUGIN_CATALOG_REFRESHING
+                                                                    } else {
+                                                                        t::PLUGIN_CATALOG_REFRESH
+                                                                    }
+                                                                    .to_string(),
+                                                                )
+                                                                .small()
+                                                                .outline()
+                                                                .disabled(
+                                                                    locked
+                                                                        || refreshing_catalog_id.is_some(),
+                                                                )
+                                                                .response();
+                                                            page.tab_stop(&refresh_btn);
+                                                            if refresh_btn.clicked()
+                                                                && !locked
+                                                                && refreshing_catalog_id.is_none()
+                                                            {
+                                                                refresh_catalog = Some(cat.id.clone());
+                                                            }
+                                                            let remove_btn = ui
+                                                                .button(t::PLUGIN_CATALOG_REMOVE.to_string())
+                                                                .small()
+                                                                .outline()
+                                                                .disabled(locked || is_refreshing)
+                                                                .response();
+                                                            page.tab_stop(&remove_btn);
+                                                            if remove_btn.clicked()
+                                                                && !locked
+                                                                && !is_refreshing
+                                                            {
+                                                                remove_catalog = Some(cat.id.clone());
+                                                            }
+                                                        });
+
+                                                    if let Some(snap) = snapshot {
+                                                        if snap.offers.is_empty() {
+                                                            ui.text(tr!(t::PLUGIN_CATALOG_NO_PLUGINS))
+                                                                .w_fill()
+                                                                .text_size(theme.typography.description)
+                                                                .text_color(theme.palette.description_text);
                                                         } else {
-                                                            tr!(
-                                                                t::PLUGIN_CATALOG_INSTALLED,
-                                                                version = existing
-                                                                    .manifest
-                                                                    .version
-                                                                    .as_str()
-                                                            )
-                                                            .to_string()
-                                                        };
-                                                        status_readout(
-                                                            ui,
-                                                            theme,
-                                                            ReadoutTone::Info,
-                                                            &status_text,
-                                                        );
-                                                    }
-                                                    let btn_label = if installed.is_some() {
-                                                        t::PLUGIN_CATALOG_UPDATE
-                                                    } else {
-                                                        t::PLUGIN_CATALOG_GET
-                                                    }
-                                                    .to_string();
-                                                    let action_btn = ui
-                                                        .button(btn_label)
-                                                        .small()
-                                                        .outline()
-                                                        .disabled(locked || !installable)
-                                                        .response();
-                                                    page.tab_stop(&action_btn);
-                                                    if action_btn.clicked()
-                                                        && !locked
-                                                        && installable
-                                                    {
-                                                        request_offer = Some((
-                                                            offer.clone(),
-                                                            installed.clone(),
-                                                        ));
+                                                            for offer in &snap.offers {
+                                                                let installed = entries
+                                                                    .as_ref()
+                                                                    .and_then(|list| {
+                                                                        list.iter().find(|e| {
+                                                                            e.manifest.id
+                                                                                == offer.plugin_id
+                                                                        })
+                                                                    })
+                                                                    .cloned();
+                                                                let installable = offer.is_installable();
+                                                                ui.key(
+                                                                    (
+                                                                        "catalog-offer",
+                                                                        &offer.plugin_id,
+                                                                        &offer.version,
+                                                                    ),
+                                                                    |ui| {
+                                                                        ui.column()
+                                                                            .w_fill()
+                                                                            .rounded(theme.radii.control)
+                                                                            .border(
+                                                                                1.0,
+                                                                                theme.palette.border,
+                                                                            )
+                                                                            .p(theme.spacing.xsmall)
+                                                                            .gap(2.0)
+                                                                            .children(|ui| {
+                                                                                let header = format!(
+                                                                                    "{} ({}) v{} · {} · {} B",
+                                                                                    offer.name,
+                                                                                    offer.plugin_id,
+                                                                                    offer.version,
+                                                                                    offer.license,
+                                                                                    offer.archive_bytes
+                                                                                );
+                                                                                ui.text(&header)
+                                                                                    .w_fill()
+                                                                                    .font_weight(
+                                                                                        FontWeight::SEMIBOLD,
+                                                                                    );
+                                                                                if !offer.summary.is_empty() {
+                                                                                    ui.text(&offer.summary)
+                                                                                        .w_fill()
+                                                                                        .text_size(
+                                                                                            theme
+                                                                                                .typography
+                                                                                                .description,
+                                                                                        )
+                                                                                        .text_color(
+                                                                                            theme
+                                                                                                .palette
+                                                                                                .secondary_text,
+                                                                                        );
+                                                                                }
+                                                                                if let Some(existing) =
+                                                                                    &installed
+                                                                                {
+                                                                                    let status_text = if existing
+                                                                                        .manifest
+                                                                                        .version
+                                                                                        != offer.version
+                                                                                    {
+                                                                                        tr!(
+                                                                                            t::PLUGIN_CATALOG_UPDATE_AVAILABLE,
+                                                                                            current = existing
+                                                                                                .manifest
+                                                                                                .version
+                                                                                                .as_str(),
+                                                                                            next = offer
+                                                                                                .version
+                                                                                                .as_str()
+                                                                                        )
+                                                                                        .to_string()
+                                                                                    } else {
+                                                                                        tr!(
+                                                                                            t::PLUGIN_CATALOG_INSTALLED,
+                                                                                            version = existing
+                                                                                                .manifest
+                                                                                                .version
+                                                                                                .as_str()
+                                                                                        )
+                                                                                        .to_string()
+                                                                                    };
+                                                                                    status_readout(
+                                                                                        ui,
+                                                                                        theme,
+                                                                                        ReadoutTone::Info,
+                                                                                        &status_text,
+                                                                                    );
+                                                                                }
+                                                                                if !installable {
+                                                                                    status_readout(
+                                                                                        ui,
+                                                                                        theme,
+                                                                                        ReadoutTone::Warning,
+                                                                                        &t::PLUGIN_CATALOG_UNSUPPORTED
+                                                                                            .to_string(),
+                                                                                    );
+                                                                                }
+                                                                                let btn_label =
+                                                                                    if installed.is_some() {
+                                                                                        t::PLUGIN_CATALOG_UPDATE
+                                                                                    } else {
+                                                                                        t::PLUGIN_CATALOG_GET
+                                                                                    }
+                                                                                    .to_string();
+                                                                                let action_btn = ui
+                                                                                    .button(btn_label)
+                                                                                    .small()
+                                                                                    .outline()
+                                                                                    .disabled(
+                                                                                        locked
+                                                                                            || !installable,
+                                                                                    )
+                                                                                    .response();
+                                                                                page.tab_stop(&action_btn);
+                                                                                if action_btn.clicked()
+                                                                                    && !locked
+                                                                                    && installable
+                                                                                {
+                                                                                    request_offer = Some((
+                                                                                        offer.clone(),
+                                                                                        installed.clone(),
+                                                                                    ));
+                                                                                }
+                                                                            });
+                                                                    },
+                                                                );
+                                                            }
+                                                        }
                                                     }
                                                 });
-                                        },
-                                    );
+                                        });
+                                    }
                                 }
                             }
-                        }
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            let title = format!("{} ({})", t::PLUGIN_EXTERNAL_CATALOGS_SECTION, external_catalogs.len());
-                            let info = crate::resources_page::quiet_line_with_hint(ui, theme, &title, &t::PLUGIN_EXTERNAL_CATALOGS_DESC.to_string());
-                            page.tab_stop(&info);
-                            let label = if self.catalog_form { t::PLUGIN_HIDE_FORM } else { t::PLUGIN_SHOW_FORM };
-                            let toggle = ui.button(label.to_string()).small().link().disabled(locked).response();
-                            page.tab_stop(&toggle);
-                            if toggle.clicked() && !locked { self.catalog_form = !self.catalog_form; }
-                        });
-                        if self.catalog_form {
-                            ui.text(tr!(t::PLUGIN_EXTERNAL_CATALOGS_DESC))
-                                .w_fill()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.description_text);
-
-                            ui.row()
-                                .w_fill()
-                                .flex_wrap()
-                                .gap(theme.spacing.small)
-                                .items_center()
-                                .children(|ui| {
-                                    let name_resp = ui
-                                        .text_input(&mut catalog_name_input)
-                                        .small()
-                                        .w_fill()
-                                        .placeholder(t::PLUGIN_CATALOG_NAME_PLACEHOLDER.to_string())
-                                        .disabled(locked)
-                                        .response();
-                                    page.tab_stop(&name_resp);
-                                    let url_resp = ui
-                                        .text_input(&mut catalog_url_input)
-                                        .small()
-                                        .w_fill()
-                                        .placeholder(t::PLUGIN_CATALOG_URL_PLACEHOLDER.to_string())
-                                        .disabled(locked)
-                                        .response();
-                                    page.tab_stop(&url_resp);
-                                    let add_btn = ui
-                                        .button(t::PLUGIN_CATALOG_ADD.to_string())
-                                        .small()
-                                        .outline()
-                                        .disabled(locked || catalog_url_input.trim().is_empty())
-                                        .response();
-                                    page.tab_stop(&add_btn);
-                                    if add_btn.clicked() && !locked {
-                                        add_catalog = true;
-                                    }
-                                });
-
-                        }
-                        if !external_catalogs.is_empty() {
-                            for cat in &external_catalogs {
-                                let is_refreshing =
-                                    refreshing_catalog_id.as_deref() == Some(cat.id.as_str());
-                                let snapshot = catalog_snapshots.get(&cat.id);
-                                ui.key(("external-catalog", &cat.id), |ui| {
-                                    ui.column()
-                                        .w_fill()
-                                        .bg(theme.palette.surface)
-                                        .rounded(theme.radii.control)
-                                        .border(1.0, theme.palette.border)
-                                        .p(theme.spacing.small)
-                                        .gap(theme.spacing.xsmall)
-                                        .children(|ui| {
-                                            ui.text(&cat.name)
-                                                .w_fill()
-                                                .font_weight(FontWeight::SEMIBOLD);
-                                            ui.text(&cat.url)
-                                                .w_fill()
-                                                .mono()
-                                                .text_size(theme.typography.description)
-                                                .text_color(theme.palette.secondary_text);
-
-                                            ui.row()
-                                                .w_fill()
-                                                .flex_wrap()
-                                                .gap(theme.spacing.small)
-                                                .children(|ui| {
-                                                    let refresh_btn = ui
-                                                        .button(
-                                                            if is_refreshing {
-                                                                t::PLUGIN_CATALOG_REFRESHING
-                                                            } else {
-                                                                t::PLUGIN_CATALOG_REFRESH
-                                                            }
-                                                            .to_string(),
-                                                        )
-                                                        .small()
-                                                        .outline()
-                                                        .disabled(
-                                                            locked
-                                                                || refreshing_catalog_id.is_some(),
-                                                        )
-                                                        .response();
-                                                    page.tab_stop(&refresh_btn);
-                                                    if refresh_btn.clicked()
-                                                        && !locked
-                                                        && refreshing_catalog_id.is_none()
-                                                    {
-                                                        refresh_catalog = Some(cat.id.clone());
-                                                    }
-                                                    let remove_btn = ui
-                                                        .button(t::PLUGIN_CATALOG_REMOVE.to_string())
-                                                        .small()
-                                                        .outline()
-                                                        .disabled(locked || is_refreshing)
-                                                        .response();
-                                                    page.tab_stop(&remove_btn);
-                                                    if remove_btn.clicked()
-                                                        && !locked
-                                                        && !is_refreshing
-                                                    {
-                                                        remove_catalog = Some(cat.id.clone());
-                                                    }
-                                                });
-
-                                            if let Some(snap) = snapshot {
-                                                if snap.offers.is_empty() {
-                                                    ui.text(tr!(t::PLUGIN_CATALOG_NO_PLUGINS))
-                                                        .w_fill()
-                                                        .text_size(theme.typography.description)
-                                                        .text_color(theme.palette.description_text);
-                                                } else {
-                                                    for offer in &snap.offers {
-                                                        let installed = entries
-                                                            .as_ref()
-                                                            .and_then(|list| {
-                                                                list.iter().find(|e| {
-                                                                    e.manifest.id
-                                                                        == offer.plugin_id
-                                                                })
-                                                            })
-                                                            .cloned();
-                                                        let installable = offer.is_installable();
-                                                        ui.key(
-                                                            (
-                                                                "catalog-offer",
-                                                                &offer.plugin_id,
-                                                                &offer.version,
-                                                            ),
-                                                            |ui| {
-                                                                ui.column()
-                                                                    .w_fill()
-                                                                    .rounded(theme.radii.control)
-                                                                    .border(
-                                                                        1.0,
-                                                                        theme.palette.border,
-                                                                    )
-                                                                    .p(theme.spacing.xsmall)
-                                                                    .gap(2.0)
-                                                                    .children(|ui| {
-                                                                        let header = format!(
-                                                                            "{} ({}) v{} · {} · {} B",
-                                                                            offer.name,
-                                                                            offer.plugin_id,
-                                                                            offer.version,
-                                                                            offer.license,
-                                                                            offer.archive_bytes
-                                                                        );
-                                                                        ui.text(&header)
-                                                                            .w_fill()
-                                                                            .font_weight(
-                                                                                FontWeight::SEMIBOLD,
-                                                                            );
-                                                                        if !offer.summary.is_empty() {
-                                                                            ui.text(&offer.summary)
-                                                                                .w_fill()
-                                                                                .text_size(
-                                                                                    theme
-                                                                                        .typography
-                                                                                        .description,
-                                                                                )
-                                                                                .text_color(
-                                                                                    theme
-                                                                                        .palette
-                                                                                        .secondary_text,
-                                                                                );
-                                                                        }
-                                                                        if let Some(existing) =
-                                                                            &installed
-                                                                        {
-                                                                            let status_text = if existing
-                                                                                .manifest
-                                                                                .version
-                                                                                != offer.version
-                                                                            {
-                                                                                tr!(
-                                                                                    t::PLUGIN_CATALOG_UPDATE_AVAILABLE,
-                                                                                    current = existing
-                                                                                        .manifest
-                                                                                        .version
-                                                                                        .as_str(),
-                                                                                    next = offer
-                                                                                        .version
-                                                                                        .as_str()
-                                                                                )
-                                                                                .to_string()
-                                                                            } else {
-                                                                                tr!(
-                                                                                    t::PLUGIN_CATALOG_INSTALLED,
-                                                                                    version = existing
-                                                                                        .manifest
-                                                                                        .version
-                                                                                        .as_str()
-                                                                                )
-                                                                                .to_string()
-                                                                            };
-                                                                            status_readout(
-                                                                                ui,
-                                                                                theme,
-                                                                                ReadoutTone::Info,
-                                                                                &status_text,
-                                                                            );
-                                                                        }
-                                                                        if !installable {
-                                                                            status_readout(
-                                                                                ui,
-                                                                                theme,
-                                                                                ReadoutTone::Warning,
-                                                                                &t::PLUGIN_CATALOG_UNSUPPORTED
-                                                                                    .to_string(),
-                                                                            );
-                                                                        }
-                                                                        let btn_label =
-                                                                            if installed.is_some() {
-                                                                                t::PLUGIN_CATALOG_UPDATE
-                                                                            } else {
-                                                                                t::PLUGIN_CATALOG_GET
-                                                                            }
-                                                                            .to_string();
-                                                                        let action_btn = ui
-                                                                            .button(btn_label)
-                                                                            .small()
-                                                                            .outline()
-                                                                            .disabled(
-                                                                                locked
-                                                                                    || !installable,
-                                                                            )
-                                                                            .response();
-                                                                        page.tab_stop(&action_btn);
-                                                                        if action_btn.clicked()
-                                                                            && !locked
-                                                                            && installable
-                                                                        {
-                                                                            request_offer = Some((
-                                                                                offer.clone(),
-                                                                                installed.clone(),
-                                                                            ));
-                                                                        }
-                                                                    });
-                                                            },
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        });
-                                });
-                            }
-                        }
+                        </col>
                     });
                 },
             );
@@ -1524,14 +1590,18 @@ impl PluginsPage {
             if let Some(pending) = self.pending_consent.as_mut() {
                 let title = t::PLUGIN_ALLOW_TITLE.to_string();
                 dialog(ui, theme, CONSENT_DIALOG, &title, |ui| {
-                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                        decision = show_plugin_consent_body(
-                            ui,
-                            theme,
-                            None,
-                            &pending.asked,
-                            &mut pending.checks,
-                        );
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-sm">
+                            {
+                                decision = show_plugin_consent_body(
+                                    ui,
+                                    theme,
+                                    None,
+                                    &pending.asked,
+                                    &mut pending.checks,
+                                );
+                            }
+                        </col>
                     });
                 });
             } else {
