@@ -988,17 +988,54 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_upload_reconnects_once_then_reports() {
+    fn a_failing_upload_retries_the_picture_on_one_new_connection() {
         let vr = FakeVr::running();
-        let overlay = overlay(&vr, Arc::new(Mutex::new(Vec::new())));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let overlay = overlay(&vr, events.clone());
         overlay.start();
         wait("connected", || overlay.initialized());
-        vr.with(|s| s.fail_raw = true);
+        let before = vr.with(|s| {
+            s.fail_raw_once = true;
+            s.captions.clear();
+            s.connects
+        });
         let token = overlay.publication_token(Surface::Large);
-        // The reconnect itself fails to make the overlays (setOverlayRaw fails during init).
-        let result = overlay.update_image(Surface::Large, &[0; 4], 1, 1, token, &|| true);
-        assert!(result.is_err() || result == Ok(false));
+        assert_eq!(overlay.update_image(Surface::Large, &[7; 24], 3, 2, token, &|| true), Ok(true));
         overlay.shutdown();
+        vr.with(|s| {
+            assert_eq!(s.connects, before + 1);
+            // The two 1x1 clears belong to initialization of the new windows.
+            let sizes: Vec<_> = s.captions.iter().map(|&(_, w, h)| (w, h)).collect();
+            assert_eq!(sizes, [(3, 2), (1, 1), (1, 1), (3, 2)]);
+            assert_ne!(s.captions[0].0, s.captions[3].0, "retry used the retired handle");
+        });
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failing_upload_reconnects_once_then_reports() {
+        let vr = FakeVr::running();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let overlay = overlay(&vr, events.clone());
+        overlay.start();
+        wait("connected", || overlay.initialized());
+        let before = vr.with(|s| {
+            s.fail_raw = true;
+            s.captions.clear();
+            s.connects
+        });
+        let token = overlay.publication_token(Surface::Large);
+        // The failed initialization cancels this publication and reports the failure.
+        assert_eq!(overlay.update_image(Surface::Large, &[7; 24], 3, 2, token, &|| true), Ok(false));
+        wait("runtime failure", || !events.lock().unwrap().is_empty());
+        overlay.shutdown();
+        assert_eq!(*events.lock().unwrap(), [Event::Failure("runtime")]);
+        vr.with(|s| {
+            assert_eq!(s.connects, before + 1);
+            let sizes: Vec<_> = s.captions.iter().map(|&(_, w, h)| (w, h)).collect();
+            assert_eq!(sizes, [(3, 2)]);
+            assert_eq!(s.sessions_open, 0);
+        });
     }
 
     #[test]
