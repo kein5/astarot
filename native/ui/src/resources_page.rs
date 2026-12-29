@@ -621,7 +621,7 @@ fn quiet_line(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
 
 /// An "i" beside `words` with `hint` in its tooltip, which the pointer and the keyboard open. It
 /// has the size of the one in a settings row and takes the keyboard like the one of a heading.
-fn info(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
+pub(crate) fn info(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) -> cpui::Response {
     let side = (theme.typography.description + 2.0).max(12.0);
     let shown = ui.canvas(side, side).rounded(side * 0.5).focusable().aria_role(Role::Button).aria_label(words).aria_description(hint).paint(|painter| {
         let at = painter.response();

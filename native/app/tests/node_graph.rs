@@ -469,6 +469,16 @@ fn default_plan_opens_at_fit_view_selects_moves_zooms_pans_saves_and_restores_on
     assert!(app.node_graph().metrics.right_drawer);
     assert!((app.node_graph().metrics.canvas_w - canvas_w_before).abs() < 0.5, "overlay must not push canvas");
     assert!((app.node_graph().metrics.drawer_w - 398.0).abs() < 1.0);
+    let tree = ctx.accessibility();
+    let visible = |key: astarot_i18n::Key| tree.nodes.iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some(&key.to_string()));
+    assert!(visible(ng::settings::TRANSLATION_DEFAULTS));
+    assert!(visible(ng::settings::INSTRUCTIONS_SAFETY));
+    assert!(!visible(ng::DUPLICATE_ROW_TITLE) && !visible(ng::settings::COMMON_OF_DEFAULT));
+    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.description() == Some(&ng::EDIT_NEEDS_DUPLICATE.to_string())));
+    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Button
+        && n.description().is_some_and(|d| d.contains(&ng::settings::COMMON_OF_DEFAULT.to_string())
+            && d.contains(&ng::settings::TRANSLATION_INSTRUCTIONS_INHERIT_HINT.to_string()))));
     save_offscreen_png(&target, "03-panel-open-right-1280x720.png");
 
     // 3. Wheel zoom alone zooms around cursor (Decision 366 Q2) and keeps emergency stop visible.
