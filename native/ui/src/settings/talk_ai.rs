@@ -209,6 +209,16 @@ impl Indicator {
         self.band = None;
     }
 
+    /// Whether a pill open or main-window restore requested by [`Self::decide`] is still awaiting
+    /// its first painted frame within [`GRACE`].
+    fn awaiting_handover(&self, now: Instant) -> bool {
+        let recent = |time: Instant| now.saturating_duration_since(time) < GRACE;
+        if let Some(start) = self.restoring {
+            return recent(start);
+        }
+        self.pill.is_none() && self.opening.is_some_and(recent)
+    }
+
     fn decide(
         &mut self,
         now: Instant,
@@ -288,6 +298,10 @@ impl SettingsApp {
     /// Called between frames, after pending stops. A pill can keep an existing
     /// conversation visible but cannot authorize a connection or a microphone.
     pub fn sync_talk_band(&mut self, main_visible: bool) {
+        self.sync_talk_band_at(main_visible, Instant::now());
+    }
+
+    fn sync_talk_band_at(&mut self, main_visible: bool, now: Instant) {
         let Some(link) = &self.core_link else { return };
         let view = link.talk_ai();
         self.avatar.sync(link, &self.config, &view, self.talk_indicator.monitor, self.ended);
@@ -295,13 +309,14 @@ impl SettingsApp {
             return;
         }
         let indicator = &self.talk_indicator;
-        let recent = |time: Instant| time.elapsed() < GRACE;
+        let recent = |time: Instant| now.saturating_duration_since(time) < GRACE;
         let shown = main_visible && !self.hidden_in_tray && !self.closed_to_tray && !self.main_minimized;
         let current = indicator.drawn.is_some_and(|(generation, _)| generation == view.generation);
         let band = shown && current && indicator.band.is_some_and(recent);
         let pill = indicator.pill_generation == view.generation && indicator.pill.is_some_and(recent);
         let waiting_for_first_frame = shown && !current && view.phase == Phase::Starting;
-        if self.ended || link.talk_start_failed(view.generation) || !(band || pill || waiting_for_first_frame) {
+        let handover = current && indicator.awaiting_handover(now);
+        if self.ended || link.talk_start_failed(view.generation) || !(band || pill || waiting_for_first_frame || handover) {
             link.control_talk_ai(TalkAction::Stop, view.generation);
         } else if band && let Some((generation, phase)) = indicator.drawn {
             link.talk_band_shown(generation, phase);
@@ -309,6 +324,36 @@ impl SettingsApp {
                 link.screen_band_shown(generation, source.clone());
             }
         }
+    }
+
+    fn decide_talk_indicator(
+        &mut self,
+        now: Instant,
+        view: &Snapshot,
+        main_visible: bool,
+        open: bool,
+        unavailable: bool,
+    ) -> Action {
+        let hidden = self.hidden_in_tray || self.closed_to_tray;
+        let shown = main_visible && !hidden && !self.main_minimized;
+        let lost_tray = hidden && !self.platform.tray.is_available();
+        if unavailable {
+            self.talk_indicator.pill = None;
+        }
+        let current = self.talk_indicator.drawn.is_some_and(|(generation, _)| generation == view.generation);
+        // A pill cannot authorize an initial start before the main band has drawn for this generation.
+        if view.phase == Phase::Starting && !current && !shown {
+            self.talk_indicator.band = None;
+            self.talk_indicator.awaiting_band = None;
+            return if open { Action::Close } else { Action::Wait };
+        }
+        self.talk_indicator.decide(
+            now,
+            shown,
+            open,
+            open && unavailable,
+            lost_tray,
+        )
     }
 
     pub(super) fn update_talk(&mut self, app: &mut AppControl<'_>) -> Option<Duration> {
@@ -329,19 +374,13 @@ impl SettingsApp {
             self.talk_indicator.last_poll = Some(Instant::now());
             link.refresh_talk_ai();
         }
-        let hidden = self.hidden_in_tray || self.closed_to_tray;
-        let shown = app.is_window_visible(Window::MAIN) && !hidden && !self.main_minimized;
-        let lost_tray = hidden && !self.platform.tray.is_available();
         let unavailable = !open || !app.is_window_visible(window()) || app.is_window_minimized(window());
-        if unavailable {
-            self.talk_indicator.pill = None;
-        }
-        match self.talk_indicator.decide(
+        match self.decide_talk_indicator(
             Instant::now(),
-            shown,
+            &view,
+            app.is_window_visible(Window::MAIN),
             open,
-            open && unavailable,
-            lost_tray,
+            unavailable,
         ) {
             Action::Open => {
                 let mut options = self.main_window_options.clone().unwrap_or_default();
@@ -378,7 +417,405 @@ impl SettingsApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cpui::{Context, Offscreen, accesskit::Role};
+    use astarot_core::config::{Environment, Platform as CorePlatform};
+    use cpui::{Context, Offscreen, Options, accesskit::Role};
+
+    struct ShownTray;
+    impl astarot_platform::TrayService for ShownTray {
+        fn is_available(&self) -> bool { true }
+        fn set_state(&self, _: astarot_platform::TrayState) {}
+        fn set_tooltip(&self, _: &str) {}
+        fn set_visible(&self, _: bool) {}
+    }
+
+    struct HideableChrome;
+    impl astarot_platform::WindowChrome for HideableChrome {
+        fn sync(
+            &self,
+            _: astarot_platform::ChromeMetrics,
+            _: &Arc<dyn Fn() + Send + Sync>,
+        ) -> astarot_platform::ChromeInput {
+            astarot_platform::ChromeInput::default()
+        }
+        fn hide_window(&self) -> bool { true }
+        fn show_window(&self) -> bool { true }
+    }
+
+    struct PillHost(SettingsApp);
+    impl App for PillHost {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.0.talk_frame(ui, true);
+        }
+    }
+
+    fn ready_link() -> (tempfile::TempDir, Arc<CoreLink>, Arc<std::sync::Mutex<Vec<String>>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.11.0-ui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Linux,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let mut options = astarot_core::backend::Options::new(env);
+        options.logs = false;
+        let endpoints = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&endpoints);
+        let hooks = crate::core_link::Hooks {
+            line: Some(Arc::new(move |line| {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(line)
+                    && let Some(endpoint) = value["endpoint"].as_str()
+                {
+                    seen.lock().unwrap().push(endpoint.to_owned());
+                }
+            })),
+            ui_line: None,
+            exit: None,
+        };
+        let link = CoreLink::start(options, hooks);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !link.is_ready() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(link.is_ready(), "core link ready");
+        (dir, link, endpoints)
+    }
+
+    fn active_snapshot(mode: Mode) -> Snapshot {
+        Snapshot {
+            generation: astarot_platform::TalkTarget::allocate().unwrap(),
+            phase: Phase::Ready,
+            mode: Some(mode),
+            session_id: Some(1),
+            provider_id: Some("openai".into()),
+            provider_name: Some("OpenAI".into()),
+            proxy_state: (mode == Mode::Proxy).then(|| "listening".into()),
+            sending_audio: mode == Mode::Direct,
+            share_output: mode == Mode::Proxy,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn closing_to_tray_or_minimizing_keeps_conversation_alive_until_pill_draws() {
+        #[derive(Clone, Copy, Debug)]
+        enum HideKind {
+            HideToTray,
+            CloseToTray,
+            Minimize,
+        }
+        for mode in [Mode::Direct, Mode::Proxy] {
+            for kind in [HideKind::HideToTray, HideKind::CloseToTray, HideKind::Minimize] {
+                let (_dir, link, endpoints) = ready_link();
+                let snapshot = active_snapshot(mode);
+                let generation = snapshot.generation;
+                link.set_talk_ai_for_test(snapshot);
+
+                let mut platform = Platform::noop("0.11.0-ui-test", false);
+                platform.tray = Arc::new(ShownTray);
+                if matches!(kind, HideKind::HideToTray) {
+                    platform.chrome = Arc::new(HideableChrome);
+                }
+                let config = Arc::clone(link.backend().core().config());
+                let mut app = SettingsApp::new(config, platform, FontConfig::default())
+                    .with_core_link(Arc::clone(&link))
+                    .with_main_window_options(Options::new("ASTAROT"))
+                    .with_close_config_on_exit(false)
+                    .with_bench_disabled();
+
+                let mut ctx = Context::new(app.theme().to_cpui_theme());
+                let mut target = Offscreen::new(900., 700., 1.).unwrap();
+                let _ = ctx.frame(&mut target, &mut app);
+                app.sync_talk_band(true);
+                assert_eq!(link.talk_ai().phase, Phase::Ready, "{mode:?} {kind:?} before hide");
+
+                let main_visible = match kind {
+                    HideKind::HideToTray => {
+                        assert!(!app.close_requested(Window::MAIN));
+                        assert!(app.hidden_in_tray);
+                        true
+                    }
+                    HideKind::CloseToTray => {
+                        assert!(app.close_requested(Window::MAIN));
+                        assert!(app.closed_to_tray);
+                        false
+                    }
+                    HideKind::Minimize => {
+                        app.main_minimized = true;
+                        true
+                    }
+                };
+
+                // Same turn as SettingsApp::update: update_talk requests opening the pill,
+                // and sync_talk_band runs before CPUI creates or paints the pill window.
+                let t0 = Instant::now();
+                let view = link.talk_ai();
+                assert_eq!(
+                    app.decide_talk_indicator(t0, &view, main_visible, false, true),
+                    Action::Open,
+                    "{mode:?} {kind:?}"
+                );
+                app.sync_talk_band_at(main_visible, t0);
+                // Another update tick before the pill paints its first frame still waits.
+                assert_eq!(
+                    app.decide_talk_indicator(t0 + TICK, &view, main_visible, true, false),
+                    Action::Wait,
+                    "{mode:?} {kind:?} second tick before pill frame"
+                );
+                app.sync_talk_band_at(main_visible, t0 + TICK);
+                assert!(link.backend().dispatcher().wait_idle(Duration::from_secs(5)));
+                assert_eq!(
+                    link.talk_ai().phase,
+                    Phase::Ready,
+                    "{mode:?} {kind:?}: stopped before the pill drew its first frame; endpoints={:?}",
+                    endpoints.lock().unwrap()
+                );
+                let stop_endpoint = match mode {
+                    Mode::Direct => "/set/disable/talk_ai",
+                    Mode::Proxy => "/set/disable/talk_ai_proxy",
+                };
+                assert!(
+                    !endpoints.lock().unwrap().iter().any(|e| e == stop_endpoint),
+                    "{mode:?} {kind:?}: issued {stop_endpoint} before pill painted"
+                );
+
+                // Once the pill paints its first frame, the conversation stays open past opening GRACE.
+                let mut pill_ctx = Context::new(app.theme().to_cpui_theme());
+                let mut pill_target = Offscreen::new(420., 150., 1.).unwrap();
+                let mut host = PillHost(app);
+                let _ = pill_ctx.frame(&mut pill_target, &mut host);
+                let mut app = host.0;
+                assert!(app.talk_indicator.pill.is_some(), "{mode:?} {kind:?} pill painted");
+                assert_eq!(app.talk_indicator.pill_generation, generation);
+                let t1 = Instant::now();
+                app.sync_talk_band_at(main_visible, t1);
+                assert_eq!(link.talk_ai().phase, Phase::Ready, "{mode:?} {kind:?} right after pill frame");
+                app.talk_indicator.pill = Some(t1 + GRACE);
+                assert_eq!(
+                    app.decide_talk_indicator(t1 + GRACE, &view, main_visible, true, false),
+                    Action::Wait,
+                    "{mode:?} {kind:?} after opening GRACE with live pill"
+                );
+                app.sync_talk_band_at(main_visible, t1 + GRACE);
+                assert_eq!(link.talk_ai().phase, Phase::Ready, "{mode:?} {kind:?} after opening GRACE");
+
+                // Restoring the main window closes the pill once the band paints, and hiding
+                // a second time opens the pill again without stopping.
+                app.hidden_in_tray = false;
+                app.closed_to_tray = false;
+                app.main_minimized = false;
+                let _ = ctx.frame(&mut target, &mut app);
+                let t2 = Instant::now();
+                assert_eq!(
+                    app.decide_talk_indicator(t2, &view, true, true, false),
+                    Action::Close,
+                    "{mode:?} {kind:?} close pill after band returns"
+                );
+                app.sync_talk_band_at(true, t2);
+                assert_eq!(link.talk_ai().phase, Phase::Ready, "{mode:?} {kind:?} after restore");
+
+                match kind {
+                    HideKind::HideToTray => { assert!(!app.close_requested(Window::MAIN)); }
+                    HideKind::CloseToTray => { assert!(app.close_requested(Window::MAIN)); }
+                    HideKind::Minimize => { app.main_minimized = true; }
+                }
+                let t3 = Instant::now();
+                assert_eq!(
+                    app.decide_talk_indicator(t3, &view, main_visible, false, true),
+                    Action::Open,
+                    "{mode:?} {kind:?} second hide"
+                );
+                app.sync_talk_band_at(main_visible, t3);
+                assert_eq!(link.talk_ai().phase, Phase::Ready, "{mode:?} {kind:?} second hide");
+
+                // Stopping from the tray menu still ends the conversation.
+                app.apply_command(AppCommand::Talk(TalkAction::Stop, generation));
+                app.sync_talk_band_at(main_visible, t3);
+                assert!(link.backend().dispatcher().wait_idle(Duration::from_secs(5)));
+                assert!(
+                    endpoints.lock().unwrap().iter().any(|e| e == stop_endpoint),
+                    "{mode:?} {kind:?}: tray stop did not send {stop_endpoint}"
+                );
+                assert_eq!(link.talk_ai().phase, Phase::Idle, "{mode:?} {kind:?} after tray stop");
+                assert!(link.shutdown(Duration::from_secs(5)));
+            }
+        }
+    }
+
+    #[test]
+    fn handover_restores_main_window_if_pill_fails_and_stops_when_restore_expires() {
+        for pill_opened in [false, true] {
+            let (_dir, link, endpoints) = ready_link();
+            link.set_talk_ai_for_test(active_snapshot(Mode::Proxy));
+            let mut platform = Platform::noop("0.11.0-ui-test", false);
+            platform.tray = Arc::new(ShownTray);
+            platform.chrome = Arc::new(HideableChrome);
+            let config = Arc::clone(link.backend().core().config());
+            let mut app = SettingsApp::new(config, platform, FontConfig::default())
+                .with_core_link(Arc::clone(&link))
+                .with_close_config_on_exit(false)
+                .with_bench_disabled();
+
+            let mut ctx = Context::new(app.theme().to_cpui_theme());
+            let mut target = Offscreen::new(900., 700., 1.).unwrap();
+            let _ = ctx.frame(&mut target, &mut app);
+            assert!(!app.close_requested(Window::MAIN));
+
+            let view = link.talk_ai();
+            let t0 = Instant::now();
+            assert_eq!(app.decide_talk_indicator(t0, &view, true, false, true), Action::Open);
+            app.sync_talk_band_at(true, t0);
+            assert_eq!(link.talk_ai().phase, Phase::Ready);
+
+            // Either the pill failed to open, or it opened and never painted within GRACE.
+            let t_restore = if pill_opened { t0 + GRACE } else { t0 + TICK };
+            assert_eq!(
+                app.decide_talk_indicator(t_restore, &view, true, pill_opened, !pill_opened),
+                Action::Restore,
+                "pill_opened={pill_opened}"
+            );
+            // Main window gets GRACE to restore and paint before stopping.
+            app.sync_talk_band_at(true, t_restore);
+            assert_eq!(link.talk_ai().phase, Phase::Ready, "kept alive while restoring");
+            app.sync_talk_band_at(true, t_restore + GRACE - Duration::from_millis(1));
+            assert_eq!(link.talk_ai().phase, Phase::Ready, "still within restore grace");
+
+            // Once restore grace expires without a painted band or pill, Stop fires.
+            assert_eq!(
+                app.decide_talk_indicator(t_restore + GRACE, &view, true, pill_opened, !pill_opened),
+                Action::Stop
+            );
+            app.sync_talk_band_at(true, t_restore + GRACE);
+            assert!(link.backend().dispatcher().wait_idle(Duration::from_secs(5)));
+            assert_eq!(link.talk_ai().phase, Phase::Idle);
+            assert!(endpoints.lock().unwrap().iter().any(|e| e == "/set/disable/talk_ai_proxy"));
+            assert!(link.shutdown(Duration::from_secs(5)));
+        }
+
+        // If the main window restores and paints its band within GRACE, the conversation recovers
+        // and can still be ended from the tray menu while the main window is shown.
+        let (_dir, link, endpoints) = ready_link();
+        let snapshot = active_snapshot(Mode::Proxy);
+        let generation = snapshot.generation;
+        link.set_talk_ai_for_test(snapshot);
+        let mut platform = Platform::noop("0.11.0-ui-test", false);
+        platform.tray = Arc::new(ShownTray);
+        platform.chrome = Arc::new(HideableChrome);
+        let config = Arc::clone(link.backend().core().config());
+        let mut app = SettingsApp::new(config, platform, FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        let mut target = Offscreen::new(900., 700., 1.).unwrap();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(!app.close_requested(Window::MAIN));
+
+        let view = link.talk_ai();
+        let t0 = Instant::now();
+        assert_eq!(app.decide_talk_indicator(t0, &view, true, false, true), Action::Open);
+        assert_eq!(app.decide_talk_indicator(t0 + TICK, &view, true, false, true), Action::Restore);
+        app.sync_talk_band_at(true, t0 + TICK);
+        assert_eq!(link.talk_ai().phase, Phase::Ready);
+
+        // Main window comes back and paints before restore grace expires.
+        app.apply_command(AppCommand::ShowMainWindow);
+        let _ = ctx.frame(&mut target, &mut app);
+        let t_back = Instant::now();
+        assert_eq!(app.decide_talk_indicator(t_back, &view, true, false, true), Action::Wait);
+        assert!(app.talk_indicator.restoring.is_none());
+        assert!(app.talk_indicator.opening.is_none());
+        app.sync_talk_band_at(true, t_back);
+        assert_eq!(link.talk_ai().phase, Phase::Ready);
+
+        // Tray menu "End proxy conversation" while main window is visible still ends it.
+        app.apply_command(AppCommand::Talk(TalkAction::Stop, generation));
+        app.sync_talk_band_at(true, t_back);
+        assert!(link.backend().dispatcher().wait_idle(Duration::from_secs(5)));
+        assert_eq!(link.talk_ai().phase, Phase::Idle);
+        assert!(endpoints.lock().unwrap().iter().any(|e| e == "/set/disable/talk_ai_proxy"));
+        assert!(link.shutdown(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn handover_does_not_authorize_unindicated_start_or_audio_or_override_exit() {
+        let (_dir, link, endpoints) = ready_link();
+        let mut platform = Platform::noop("0.11.0-ui-test", false);
+        platform.tray = Arc::new(ShownTray);
+        platform.chrome = Arc::new(HideableChrome);
+        let config = Arc::clone(link.backend().core().config());
+        let mut app = SettingsApp::new(config, platform, FontConfig::default())
+            .with_core_link(Arc::clone(&link))
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        // 1. An unindicated Phase::Starting hidden before first frame must not open a pill and must cancel.
+        assert!(link.start_talk_ai(crate::core_link::talk_ai::Consent::Audio {
+            provider: "openai",
+            destination: "https://api.openai.com/v1",
+        }));
+        app.main_minimized = true;
+        let t0 = Instant::now();
+        let view = link.talk_ai();
+        assert_eq!(app.decide_talk_indicator(t0, &view, true, false, true), Action::Wait);
+        assert!(app.talk_indicator.opening.is_none());
+        app.sync_talk_band_at(true, t0);
+        assert_eq!(link.talk_ai().phase, Phase::Idle, "unindicated start cancelled");
+
+        // 2. Handover or pill must not authorize /set/enable/talk_ai_audio when Ready without audio_started.
+        app.main_minimized = false;
+        let mut ready = active_snapshot(Mode::Direct);
+        ready.sending_audio = false;
+        let generation = ready.generation;
+        link.set_talk_ai_for_test(ready);
+        app.talk_indicator.drawn = Some((generation, Phase::Connecting));
+        app.talk_indicator.band = Some(t0);
+        app.main_minimized = true;
+        let view = link.talk_ai();
+        assert_eq!(app.decide_talk_indicator(t0, &view, true, false, true), Action::Open);
+        app.sync_talk_band_at(true, t0);
+        assert!(link.backend().dispatcher().wait_idle(Duration::from_secs(5)));
+        assert_eq!(link.talk_ai().phase, Phase::Ready);
+        assert!(
+            !endpoints.lock().unwrap().iter().any(|e| e == "/set/enable/talk_ai_audio"),
+            "handover must not authorize microphone audio"
+        );
+
+        // 3. Ending the app stops immediately even while awaiting handover.
+        app.ended = true;
+        app.sync_talk_band_at(true, t0);
+        assert!(link.backend().dispatcher().wait_idle(Duration::from_secs(5)));
+        assert_eq!(link.talk_ai().phase, Phase::Idle);
+        assert!(endpoints.lock().unwrap().iter().any(|e| e == "/set/disable/talk_ai"));
+        assert!(link.shutdown(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn awaiting_handover_respects_state_and_grace_boundaries() {
+        let t0 = Instant::now();
+        let mut indicator = Indicator::default();
+        assert!(!indicator.awaiting_handover(t0));
+
+        // Opening pill without a painted pill frame holds for < GRACE only.
+        indicator.opening = Some(t0);
+        assert!(indicator.awaiting_handover(t0));
+        assert!(indicator.awaiting_handover(t0 + GRACE - Duration::from_millis(1)));
+        assert!(!indicator.awaiting_handover(t0 + GRACE));
+
+        // Once the pill has painted, opening handover ends immediately.
+        indicator.pill = Some(t0);
+        assert!(!indicator.awaiting_handover(t0));
+
+        // Restoring the main window holds for < GRACE from restoring start.
+        indicator.restoring = Some(t0 + TICK);
+        assert!(indicator.awaiting_handover(t0 + TICK));
+        assert!(indicator.awaiting_handover(t0 + TICK + GRACE - Duration::from_millis(1)));
+        assert!(!indicator.awaiting_handover(t0 + TICK + GRACE));
+    }
 
     #[test]
     fn minimize_and_restore_waits_for_the_band_to_paint() {

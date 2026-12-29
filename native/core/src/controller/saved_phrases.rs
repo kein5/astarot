@@ -136,7 +136,7 @@ impl Core {
         stored
     }
 
-    fn import_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::ImportSavedPhraseAudioRequest>) -> Reply {
+    pub(crate) fn import_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::ImportSavedPhraseAudioRequest>) -> Reply {
         let Some(crate::protocol::input::actions::ImportSavedPhraseAudioRequest { slot, path }) = request else {
             return refused(400, REQUEST_INVALID.as_str());
         };
@@ -189,7 +189,7 @@ impl Core {
         Ok(())
     }
 
-    fn record_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::SavedPhraseSlotRequest>) -> Reply {
+    pub(crate) fn record_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::SavedPhraseSlotRequest>) -> Reply {
         let Some(crate::protocol::input::actions::SavedPhraseSlotRequest { slot }) = request else {
             return refused(400, REQUEST_INVALID.as_str());
         };
@@ -207,7 +207,7 @@ impl Core {
         voice.start_saved_phrase_recording(self, slot, text, language)
     }
 
-    fn remove_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::SavedPhraseSlotRequest>) -> Reply {
+    pub(crate) fn remove_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::SavedPhraseSlotRequest>) -> Reply {
         let Some(crate::protocol::input::actions::SavedPhraseSlotRequest { slot }) = request else {
             return refused(400, REQUEST_INVALID.as_str());
         };
@@ -218,7 +218,7 @@ impl Core {
         ok(self.set_saved_phrase_audio(slot, None))
     }
 
-    fn play_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::PlaySavedPhraseAudioRequest>) -> Reply {
+    pub(crate) fn play_saved_phrase_audio(&self, request: Option<crate::protocol::input::actions::PlaySavedPhraseAudioRequest>) -> Reply {
         // The speech's generation at the request's admission (`Core::stamp_voice`): a Stop speech
         // while it waited, or while the file is read, refuses it, as it refuses typed text.
         let Some(crate::protocol::input::actions::PlaySavedPhraseAudioRequest { slot, voice_generation: stamped }) = request else {
@@ -248,6 +248,13 @@ impl Core {
     pub(crate) fn stop_saved_phrases_recording(&self) -> Reply {
         match self.voice() {
             Some(voice) => ok(voice.stop_saved_phrase_recording()),
+            None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
+        }
+    }
+
+    pub(crate) fn saved_phrases_recording_reply(&self) -> Reply {
+        match self.voice() {
+            Some(voice) => ok(voice.saved_phrase_recording()),
             None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
         }
     }

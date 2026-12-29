@@ -19,12 +19,16 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{
+    EnginesChoice, FromRequest, TabNoChoice, TargetLanguagesChoice, YourLanguagesChoice,
+};
 use astarot_i18n::errors;
 use astarot_i18n::keys::config_page::translation as translation_text;
 use segal_cpui::NamedOption;
 use serde_json::{Map, Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 
 mod rows;
 
@@ -196,14 +200,16 @@ pub struct LanguageSettings {
     refresh_failed: bool,
 }
 
-const READS: [&str; 6] = [
-    "selected_tab_no",
-    "selected_your_languages",
-    "selected_target_languages",
-    "selected_translation_engines",
-    "selectable_translation_engines",
-    "selectable_language_list",
-];
+fn read_command(index: usize) -> CoreCommand {
+    match index {
+        0 => CoreCommand::GetSelectedTabNo,
+        1 => CoreCommand::GetSelectedYourLanguages,
+        2 => CoreCommand::GetSelectedTargetLanguages,
+        3 => CoreCommand::GetSelectedTranslationEngines,
+        4 => CoreCommand::GetSelectableTranslationEngines,
+        _ => CoreCommand::GetSelectableLanguageList,
+    }
+}
 
 fn choice(value: Option<&Value>, tab: &str, slot: &str) -> Option<(Language, bool)> {
     let choice = value?.get(tab)?.get(slot)?;
@@ -322,9 +328,9 @@ impl LanguageSettings {
         // Not while a change is on its way: its answer is followed by a read of its own.
         if !self.write.is_pending() && self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
             self.asked = Some(now);
-            for (index, name) in READS.iter().enumerate() {
+            for index in 0..self.reads.len() {
                 if !self.reads[index].is_pending() {
-                    self.reads[index].send(link, &endpoint::get_data(name), None);
+                    self.reads[index].send_command(link, read_command(index));
                 }
             }
         }
@@ -392,22 +398,22 @@ impl LanguageSettings {
     }
 
     /// Sends a change, unless one is on its way or the core's choices are not in yet.
-    fn change(&mut self, link: &CoreLink, endpoint: &str, value: Option<Value>) -> bool {
+    fn change(&mut self, link: &CoreLink, command: CoreCommand) -> bool {
         if self.write.is_pending() || self.settling || !self.is_loaded() || !link.is_ready() {
             return false;
         }
         self.refusal = None;
-        self.write.send(link, endpoint, value.as_ref());
+        self.write.send_command(link, command);
         true
     }
 
     /// Chooses a preset, 0 to 2.
     pub fn set_preset(&mut self, link: &CoreLink, preset: usize) -> bool {
-        let Some(name) = PRESETS.get(preset) else { return false };
+        let Some(&name) = PRESETS.get(preset) else { return false };
         if self.saved.tab.as_deref() == Some(name) {
             return false;
         }
-        self.change(link, &endpoint::set_data("selected_tab_no"), Some(json!(name)))
+        self.change(link, CoreCommand::SetSelectedTabNo(Some(TabNoChoice(name))))
     }
 
     /// `slot` of the preset in use changed by `edit`, and nothing else: the core keeps every
@@ -422,21 +428,31 @@ impl LanguageSettings {
     /// Chooses your language of the preset in use, by its key.
     pub fn set_yours(&mut self, link: &CoreLink, key: &str) -> bool {
         let (Some(tab), Some(language)) = (self.saved.tab.clone(), self.language(key)) else { return false };
-        let value = Self::with_slot(self.saved.yours.as_ref(), &tab, "1", |slot| {
+        let Some(value) = Self::with_slot(self.saved.yours.as_ref(), &tab, "1", |slot| {
             slot.insert("language".into(), json!(language.language));
             slot.insert("country".into(), json!(language.country));
-        });
-        value.is_some() && self.change(link, &endpoint::set_data("selected_your_languages"), value)
+        }) else {
+            return false;
+        };
+        self.change(
+            link,
+            CoreCommand::SetSelectedYourLanguages(Option::<YourLanguagesChoice>::from_request(&value)),
+        )
     }
 
     /// Chooses the language of a target, 0 to 2, by its key.
     pub fn set_target(&mut self, link: &CoreLink, target: usize, key: &str) -> bool {
         let (Some(tab), Some(slot), Some(language)) = (self.saved.tab.clone(), PRESETS.get(target), self.language(key)) else { return false };
-        let value = Self::with_slot(self.saved.targets.as_ref(), &tab, slot, |entry| {
+        let Some(value) = Self::with_slot(self.saved.targets.as_ref(), &tab, slot, |entry| {
             entry.insert("language".into(), json!(language.language));
             entry.insert("country".into(), json!(language.country));
-        });
-        value.is_some() && self.change(link, &endpoint::set_data("selected_target_languages"), value)
+        }) else {
+            return false;
+        };
+        self.change(
+            link,
+            CoreCommand::SetSelectedTargetLanguages(Option::<TargetLanguagesChoice>::from_request(&value)),
+        )
     }
 
     /// Adds the next target, or removes the last one. A removed target keeps its language.
@@ -449,15 +465,20 @@ impl LanguageSettings {
         let found = if add { later.clone().find(|(_, (_, used))| !used) } else { later.clone().filter(|(_, (_, used))| *used).last() };
         let Some((target, _)) = found.filter(|(target, _)| *target < PRESETS.len()) else { return false };
         let Some(tab) = self.saved.tab.clone() else { return false };
-        let value = Self::with_slot(self.saved.targets.as_ref(), &tab, PRESETS[target], |entry| {
+        let Some(value) = Self::with_slot(self.saved.targets.as_ref(), &tab, PRESETS[target], |entry| {
             entry.insert("enable".into(), json!(add));
-        });
-        value.is_some() && self.change(link, &endpoint::set_data("selected_target_languages"), value)
+        }) else {
+            return false;
+        };
+        self.change(
+            link,
+            CoreCommand::SetSelectedTargetLanguages(Option::<TargetLanguagesChoice>::from_request(&value)),
+        )
     }
 
     /// Exchanges your language with the first target of the preset in use.
     pub fn swap(&mut self, link: &CoreLink) -> bool {
-        self.change(link, &endpoint::run("swap_your_language_and_target_language"), None)
+        self.change(link, CoreCommand::SwapYourLanguageAndTargetLanguage)
     }
 
     fn engine_change(&self, id: &str) -> Option<Value> {
@@ -469,7 +490,10 @@ impl LanguageSettings {
     /// Chooses the translator of the preset in use.
     pub fn set_engine(&mut self, link: &CoreLink, id: &str) -> bool {
         let Some(change) = self.engine_change(id) else { return false };
-        self.change(link, &endpoint::set_data("selected_translation_engines"), Some(change))
+        self.change(
+            link,
+            CoreCommand::SetSelectedTranslationEngines(Option::<EnginesChoice>::from_request(&change)),
+        )
     }
 
     /// Takes the core's answers as given, for a screen drawn without a core.

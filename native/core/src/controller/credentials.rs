@@ -210,6 +210,50 @@ impl Core {
     }
 
     /// `delGroqWhisperAuthKey` and the other recognition services.
+    pub(crate) fn delete_credential_command(&self, provider: crate::dispatch::CredentialProvider) -> Reply {
+        use crate::dispatch::CredentialProvider;
+        match provider {
+            CredentialProvider::DeepL => self.delete_translation_key("DeepL_API", None),
+            CredentialProvider::GoogleCloud => self.delete_translation_key("Google_Cloud_API", None),
+            CredentialProvider::Papago => self.delete_translation_key("Papago_API", None),
+            CredentialProvider::OpenAiCompatible => self.delete_translation_key(
+                "OpenAI_Compatible",
+                Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
+            ),
+            CredentialProvider::Plamo
+            | CredentialProvider::Gemini
+            | CredentialProvider::OpenAi
+            | CredentialProvider::Groq
+            | CredentialProvider::OpenRouter => {
+                let spec = TRANSLATION
+                    .iter()
+                    .find(|t| t.name == provider.as_str())
+                    .expect("translation provider spec");
+                self.delete_translation_key(spec.engine, Some((spec.list, spec.selected)))
+            }
+            CredentialProvider::GroqWhisper
+            | CredentialProvider::OpenAiWhisper
+            | CredentialProvider::CustomWhisper
+            | CredentialProvider::Deepgram => {
+                let service = TRANSCRIPTION
+                    .iter()
+                    .find(|s| s.name == provider.as_str())
+                    .expect("transcription provider spec");
+                self.delete_transcription_key(service)
+            }
+            CredentialProvider::LmStudio | CredentialProvider::Ollama => Reply::status(404, "Not found"),
+        }
+    }
+
+    pub(crate) fn remote_secret_status_command(&self, target: crate::dispatch::RemoteSecretTarget) -> Reply {
+        let key = match target {
+            crate::dispatch::RemoteSecretTarget::RealtimeAsr => REALTIME_ASR_SECRET,
+            crate::dispatch::RemoteSecretTarget::TtsJapanese => TTS_JAPANESE_SECRET,
+            crate::dispatch::RemoteSecretTarget::TtsMultilingual => TTS_MULTILINGUAL_SECRET,
+        };
+        speech_secret_status(self.config(), key)
+    }
+
     fn delete_transcription_key(&self, service: &Transcription) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_key(keys::TRANSCRIPTION_AUTH_KEYS, service.engine, None).is_err() {
@@ -247,6 +291,16 @@ impl Core {
             return Reply::status(500, "Internal error");
         }
         ok(self.config().read_json(key))
+    }
+
+    pub(crate) fn set_openai_compatible_url(&self, url: Option<ApiUrlInput>) -> Reply {
+        let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
+        self.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, url)
+    }
+
+    pub(crate) fn set_custom_whisper_url(&self, url: Option<ApiUrlInput>) -> Reply {
+        let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
+        self.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, url)
     }
 }
 

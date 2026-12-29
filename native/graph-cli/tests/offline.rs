@@ -19,9 +19,10 @@ fn run(dir: &Path, args: &[&str], code: i32) -> Value {
     assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["ok"], code == 0);
-    assert_eq!(result["schema"], "astarot-cli-1");
+    assert_eq!(result["schema"], "astarot-cli-2");
     assert!(!dir.join("unused").exists());
     if code == 0 {
+        assert!(result["warnings"].is_array(), "cli-2 requires warnings array: {result}");
         result["data"].clone()
     } else {
         result["error"].clone()
@@ -42,12 +43,24 @@ fn run_stdin(dir: &Path, args: &[&str], stdin_bytes: &[u8], code: i32) -> Value 
     assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["ok"], code == 0);
-    assert_eq!(result["schema"], "astarot-cli-1");
+    assert_eq!(result["schema"], "astarot-cli-2");
     if code == 0 {
+        assert!(result["warnings"].is_array(), "cli-2 requires warnings array: {result}");
         result["data"].clone()
     } else {
         result["error"].clone()
     }
+}
+
+fn added_node_id(write: &Value) -> String {
+    assert_eq!(write["action"], "mutated");
+    assert_eq!(write["dryRun"], false);
+    write["outcomes"][0]["nodeId"].as_str().unwrap().to_owned()
+}
+
+fn connect_outcome(write: &Value) -> &str {
+    assert_eq!(write["action"], "mutated");
+    write["outcomes"][0]["outcome"].as_str().unwrap()
 }
 
 fn validate(dir: &Path, bytes: &[u8], code: i32) {
@@ -70,11 +83,14 @@ fn round_trip_preserves_schema3_graph_edits_and_portable_fields() {
     let config = br#"{"SELECTED_TAB_NO":"3","AUTH_KEYS":{"key":"never-copy"}}"#;
     fs::write(d.join("config.json"), config).unwrap();
     let p = run(d, &["plan", "save", "default", "--name", "会話"], 0);
-    assert_eq!(p["tab"], "3");
+    assert_eq!(p["action"], "saved");
+    assert_eq!(p["dryRun"], false);
+    let doc = &p["document"];
+    assert_eq!(doc["tab"], "3");
     assert!(!p.to_string().contains("never-copy"));
-    assert_eq!(p["schema"], 3);
-    assert!(p["nodes"].as_array().is_some_and(|n| !n.is_empty()));
-    assert!(p["edges"].as_array().is_some_and(|e| !e.is_empty()));
+    assert_eq!(doc["schema"], 3);
+    assert!(doc["nodes"].as_array().is_some_and(|n| !n.is_empty()));
+    assert!(doc["edges"].as_array().is_some_and(|e| !e.is_empty()));
 
     run(
         d,
@@ -88,7 +104,7 @@ fn round_trip_preserves_schema3_graph_edits_and_portable_fields() {
         0,
     );
 
-    // Add a Schema 3 file node, wire it, and verify generated nodeId & connectOutcome.
+    // Add a Schema 3 file node, wire it, and verify generated nodeId & connect outcome in `outcomes`.
     let added = run(
         d,
         &[
@@ -103,15 +119,15 @@ fn round_trip_preserves_schema3_graph_edits_and_portable_fields() {
         ],
         0,
     );
-    let srt_id = added["nodeId"].as_str().unwrap().to_owned();
+    let srt_id = added_node_id(&added);
     let connected = run(
         d,
         &["graph", "connect", "1", "in.chat:text", &format!("{srt_id}:text")],
         0,
     );
-    assert_eq!(connected["connectOutcome"], "added");
-    assert_eq!(connected["engines"]["2"], "DeepL_API");
-    assert_eq!(connected["schema"], 3);
+    assert_eq!(connect_outcome(&connected), "added");
+    assert_eq!(connected["document"]["engines"]["2"], "DeepL_API");
+    assert_eq!(connected["document"]["schema"], 3);
 
     // Schema 3 graph json (plain and --with-ports) validates directly via stdin.
     let graph = command(d).args(["graph", "json", "1"]).output().unwrap().stdout;
@@ -139,9 +155,10 @@ fn round_trip_preserves_schema3_graph_edits_and_portable_fields() {
     run(d, &["plan", "save", "1", "--preset", path], 4);
     run(d, &["plan", "validate", path], 0);
     let copy = run(d, &["plan", "apply", "--preset", path, "--name", "copy"], 0);
-    assert_eq!(copy["projectId"], 2);
+    assert_eq!(copy["action"], "imported");
+    assert_eq!(copy["document"]["projectId"], 2);
     assert!(
-        copy["nodes"]
+        copy["document"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -164,13 +181,13 @@ fn multi_input_single_edge_removal_preserves_siblings_coords_and_settings() {
         &["graph", "add", "1", "core.glossary", "--xy", "610,220", "--name", "Terms"],
         0,
     );
-    let gl_id = gl["nodeId"].as_str().unwrap().to_owned();
+    let gl_id = added_node_id(&gl);
     run(d, &["graph", "node", "set", "1", "tx.send", "languagePreset=2"], 0);
     run(d, &["graph", "node", "mv", "1", "tx.send", "715", "-40"], 0);
     let c1 = run(d, &["graph", "connect", "1", "asr.mic:text", &format!("{gl_id}:text")], 0);
-    assert_eq!(c1["connectOutcome"], "added");
+    assert_eq!(connect_outcome(&c1), "added");
     let c2 = run(d, &["graph", "connect", "1", &format!("{gl_id}:text"), "out.caption:text"], 0);
-    assert_eq!(c2["connectOutcome"], "added");
+    assert_eq!(connect_outcome(&c2), "added");
 
     // Caption's `text` port now has both the existing edge(s) and our new glossary edge.
     let before = run(d, &["graph", "json", "1"], 0);
@@ -219,7 +236,7 @@ fn rate_limit_and_debounce_nodes_can_be_added_configured_and_exported() {
         &["graph", "add", "1", "core.rate_limit", "--xy", "420,120"],
         0,
     );
-    let rl_id = rl["nodeId"].as_str().unwrap().to_owned();
+    let rl_id = added_node_id(&rl);
     run(d, &["graph", "node", "set", "1", &rl_id, "intervalMs=2500"], 0);
     run(d, &["graph", "node", "set", "1", &rl_id, "overflow=queue"], 0);
 
@@ -228,7 +245,7 @@ fn rate_limit_and_debounce_nodes_can_be_added_configured_and_exported() {
         &["graph", "add", "1", "core.debounce", "--xy", "640,120"],
         0,
     );
-    let db_id = db["nodeId"].as_str().unwrap().to_owned();
+    let db_id = added_node_id(&db);
     run(d, &["graph", "node", "set", "1", &db_id, "windowMs=3000"], 0);
     run(d, &["graph", "node", "set", "1", &db_id, "mode=any"], 0);
 
@@ -248,10 +265,10 @@ fn rate_limit_and_debounce_nodes_can_be_added_configured_and_exported() {
     run(d, &["plan", "save", "1", "--preset", path], 0);
     run(d, &["plan", "validate", path], 0);
     let imported = run(d, &["plan", "apply", "--preset", path, "--name", "FlowCopy"], 0);
-    let imported_rl = imported["nodes"].as_array().unwrap().iter().find(|n| n["kind"] == "core.rate_limit").unwrap();
+    let imported_rl = imported["document"]["nodes"].as_array().unwrap().iter().find(|n| n["kind"] == "core.rate_limit").unwrap();
     assert_eq!(imported_rl["settings"]["intervalMs"], 2500);
     assert_eq!(imported_rl["settings"]["overflow"], "queue");
-    let imported_db = imported["nodes"].as_array().unwrap().iter().find(|n| n["kind"] == "core.debounce").unwrap();
+    let imported_db = imported["document"]["nodes"].as_array().unwrap().iter().find(|n| n["kind"] == "core.debounce").unwrap();
     assert_eq!(imported_db["settings"]["windowMs"], 3000);
     assert_eq!(imported_db["settings"]["mode"], "any");
 }
@@ -263,22 +280,22 @@ fn text_shaping_and_phrase_source_nodes_roundtrip_via_cli() {
     run(d, &["plan", "save", "default", "--name", "TextShaping"], 0);
 
     let rep = run(d, &["graph", "add", "1", "core.text_replace", "--xy", "300,120"], 0);
-    let rep_id = rep["nodeId"].as_str().unwrap().to_owned();
+    let rep_id = added_node_id(&rep);
     run(d, &["graph", "node", "set", "1", &rep_id, "find=VRChat"], 0);
     run(d, &["graph", "node", "set", "1", &rep_id, "replace=VRC"], 0);
     run(d, &["graph", "node", "set", "1", &rep_id, "maxChars=120"], 0);
 
     let tpl = run(d, &["graph", "add", "1", "core.text_template", "--xy", "500,120"], 0);
-    let tpl_id = tpl["nodeId"].as_str().unwrap().to_owned();
+    let tpl_id = added_node_id(&tpl);
     run(d, &["graph", "node", "set", "1", &tpl_id, "template=[{time}] {text}"], 0);
 
     let sp = run(d, &["graph", "add", "1", "core.text_split", "--xy", "700,120"], 0);
-    let sp_id = sp["nodeId"].as_str().unwrap().to_owned();
+    let sp_id = added_node_id(&sp);
     run(d, &["graph", "node", "set", "1", &sp_id, "maxChars=144"], 0);
     run(d, &["graph", "node", "set", "1", &sp_id, "intervalMs=250"], 0);
 
     let ph = run(d, &["graph", "add", "1", "core.phrase_source", "--xy", "100,240"], 0);
-    let ph_id = ph["nodeId"].as_str().unwrap().to_owned();
+    let ph_id = added_node_id(&ph);
     run(d, &["graph", "node", "set", "1", &ph_id, "phrase=BRB"], 0);
 
     let preset = d.join("text-shaping.json");
@@ -286,7 +303,7 @@ fn text_shaping_and_phrase_source_nodes_roundtrip_via_cli() {
     run(d, &["plan", "save", "1", "--preset", path], 0);
     run(d, &["plan", "validate", path], 0);
     let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
-    let nodes = imported["nodes"].as_array().unwrap();
+    let nodes = imported["document"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.text_replace").unwrap()["settings"]["maxChars"], 120);
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.text_template").unwrap()["settings"]["template"], "[{time}] {text}");
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.text_split").unwrap()["settings"]["intervalMs"], 250);
@@ -300,24 +317,25 @@ fn flow_control_nodes_configure_and_roundtrip_via_cli() {
     run(d, &["plan", "save", "default", "--name", "FlowControls"], 0);
 
     let sl = run(d, &["graph", "add", "1", "core.sleep", "--xy", "300,120"], 0);
-    run(d, &["graph", "node", "set", "1", sl["nodeId"].as_str().unwrap(), "delayMs=1200"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&sl), "delayMs=1200"], 0);
     let cnt = run(d, &["graph", "add", "1", "core.counter", "--xy", "450,120"], 0);
-    run(d, &["graph", "node", "set", "1", cnt["nodeId"].as_str().unwrap(), "every=3"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&cnt), "every=3"], 0);
     let gt = run(d, &["graph", "add", "1", "core.toggle_gate", "--xy", "600,120"], 0);
-    run(d, &["graph", "node", "set", "1", gt["nodeId"].as_str().unwrap(), "open=false"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&gt), "open=false"], 0);
     let sw = run(d, &["graph", "add", "1", "core.switch", "--xy", "750,120"], 0);
-    run(d, &["graph", "node", "set", "1", sw["nodeId"].as_str().unwrap(), "matchBy=language"], 0);
-    run(d, &["graph", "node", "set", "1", sw["nodeId"].as_str().unwrap(), "pattern=Japanese"], 0);
+    let sw_id = added_node_id(&sw);
+    run(d, &["graph", "node", "set", "1", &sw_id, "matchBy=language"], 0);
+    run(d, &["graph", "node", "set", "1", &sw_id, "pattern=Japanese"], 0);
     let _ld = run(d, &["graph", "add", "1", "core.language_detect", "--xy", "900,120"], 0);
     let rn = run(d, &["graph", "add", "1", "core.random_choice", "--xy", "1050,120"], 0);
-    run(d, &["graph", "node", "set", "1", rn["nodeId"].as_str().unwrap(), "candidates=a|b|c"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&rn), "candidates=a|b|c"], 0);
 
     let preset = d.join("flow-controls.json");
     let path = preset.to_str().unwrap();
     run(d, &["plan", "save", "1", "--preset", path], 0);
     run(d, &["plan", "validate", path], 0);
     let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
-    let nodes = imported["nodes"].as_array().unwrap();
+    let nodes = imported["document"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.sleep").unwrap()["settings"]["delayMs"], 1200);
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.counter").unwrap()["settings"]["every"], 3);
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.toggle_gate").unwrap()["settings"]["open"], false);
@@ -332,32 +350,33 @@ fn triggers_audio_utilities_and_screen_region_roundtrip_via_cli() {
     run(d, &["plan", "save", "default", "--name", "TriggersAudioRegion"], 0);
 
     let hk = run(d, &["graph", "add", "1", "core.trigger.hotkey", "--xy", "100,400"], 0);
-    run(d, &["graph", "node", "set", "1", hk["nodeId"].as_str().unwrap(), "hotkey=Ctrl+Shift+F9"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&hk), "hotkey=Ctrl+Shift+F9"], 0);
     let iv = run(d, &["graph", "add", "1", "core.trigger.interval", "--xy", "250,400"], 0);
-    run(d, &["graph", "node", "set", "1", iv["nodeId"].as_str().unwrap(), "intervalMs=5000"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&iv), "intervalMs=5000"], 0);
     let al = run(d, &["graph", "add", "1", "core.trigger.audio_level", "--xy", "400,400"], 0);
-    run(d, &["graph", "node", "set", "1", al["nodeId"].as_str().unwrap(), "thresholdDb=-18"], 0);
-    run(d, &["graph", "node", "set", "1", al["nodeId"].as_str().unwrap(), "cooldownMs=1500"], 0);
+    let al_id = added_node_id(&al);
+    run(d, &["graph", "node", "set", "1", &al_id, "thresholdDb=-18"], 0);
+    run(d, &["graph", "node", "set", "1", &al_id, "cooldownMs=1500"], 0);
     let cd = run(d, &["graph", "add", "1", "core.caption_delay", "--xy", "550,400"], 0);
-    run(d, &["graph", "node", "set", "1", cd["nodeId"].as_str().unwrap(), "delayMs=750"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&cd), "delayMs=750"], 0);
     let ag = run(d, &["graph", "add", "1", "core.audio_gain", "--xy", "700,400"], 0);
-    run(d, &["graph", "node", "set", "1", ag["nodeId"].as_str().unwrap(), "gainDb=-6"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&ag), "gainDb=-6"], 0);
     let ad = run(d, &["graph", "add", "1", "core.audio_delay", "--xy", "850,400"], 0);
-    run(d, &["graph", "node", "set", "1", ad["nodeId"].as_str().unwrap(), "delayMs=250"], 0);
+    run(d, &["graph", "node", "set", "1", &added_node_id(&ad), "delayMs=250"], 0);
     let _am = run(d, &["graph", "add", "1", "core.audio_mixer", "--xy", "1000,400"], 0);
     let sr = run(d, &["graph", "add", "1", "core.screen_region", "--xy", "1150,400"], 0);
-    let sr_id = sr["nodeId"].as_str().unwrap();
-    run(d, &["graph", "node", "set", "1", sr_id, "regionX=100"], 0);
-    run(d, &["graph", "node", "set", "1", sr_id, "regionY=150"], 0);
-    run(d, &["graph", "node", "set", "1", sr_id, "regionW=500"], 0);
-    run(d, &["graph", "node", "set", "1", sr_id, "regionH=400"], 0);
+    let sr_id = added_node_id(&sr);
+    run(d, &["graph", "node", "set", "1", &sr_id, "regionX=100"], 0);
+    run(d, &["graph", "node", "set", "1", &sr_id, "regionY=150"], 0);
+    run(d, &["graph", "node", "set", "1", &sr_id, "regionW=500"], 0);
+    run(d, &["graph", "node", "set", "1", &sr_id, "regionH=400"], 0);
 
     let preset = d.join("pr4-nodes.json");
     let path = preset.to_str().unwrap();
     run(d, &["plan", "save", "1", "--preset", path], 0);
     run(d, &["plan", "validate", path], 0);
     let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
-    let nodes = imported["nodes"].as_array().unwrap();
+    let nodes = imported["document"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.trigger.hotkey").unwrap()["settings"]["hotkey"], "Ctrl+Shift+F9");
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.trigger.interval").unwrap()["settings"]["intervalMs"], 5000);
     assert_eq!(nodes.iter().find(|n| n["kind"] == "core.trigger.audio_level").unwrap()["settings"]["thresholdDb"], -18);
@@ -472,8 +491,9 @@ fn consent_cannot_be_forged_and_batch_failure_preserves_original_file() {
         {"op": "duplicateNode", "id": "$new0", "offset": [20, 20]}
     ]);
     let saved = run_stdin(d, &["graph", "batch", "1", "-"], ok_batch.to_string().as_bytes(), 0);
-    assert_eq!(saved["revision"], 2);
-    let plugins: Vec<&Value> = saved["nodes"]
+    assert_eq!(saved["action"], "mutated");
+    assert_eq!(saved["document"]["revision"], 2);
+    let plugins: Vec<&Value> = saved["document"]["nodes"]
         .as_array()
         .unwrap()
         .iter()
@@ -522,7 +542,9 @@ fn rejected_edits_and_previews_do_not_write() {
     let path = d.join("1.astarot-graph.json");
     let original = fs::read(&path).unwrap();
     let preview = run(d, &["graph", "set", "1", "plan.name=next", "--dry-run"], 0);
-    assert_eq!(preview["after"]["revision"], 2);
+    assert_eq!(preview["action"], "mutated");
+    assert_eq!(preview["dryRun"], true);
+    assert_eq!(preview["document"]["revision"], 2);
     run(d, &["graph", "add", "1", "unknown.kind"], 3);
     run(
         d,
@@ -656,7 +678,10 @@ fn conflicting_selectors_require_an_explicit_id_or_name() {
     }
     assert_eq!(run(d, &["plan", "show", "id:0"], 0)["projectId"], 0);
     for (selector, id) in [("name:default", 3), ("id:2", 2), ("name:2", 1)] {
-        assert_eq!(run(d, &["graph", "set", selector, "translate.tab=2"], 0)["projectId"], id);
+        assert_eq!(
+            run(d, &["graph", "set", selector, "translate.tab=2"], 0)["document"]["projectId"],
+            id
+        );
     }
 }
 
@@ -699,7 +724,10 @@ fn broken_default_does_not_hide_a_saved_plan_or_block_an_edit() {
 fn option_values_do_not_trigger_help_and_an_engine_mismatch_warns() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    assert_eq!(run(d, &["plan", "save", "default", "--name", "-h"], 0)["name"], "-h");
+    assert_eq!(
+        run(d, &["plan", "save", "default", "--name", "-h"], 0)["document"]["name"],
+        "-h"
+    );
     let help = command(d).arg("-h").output().unwrap();
     assert!(help.status.success());
     assert!(String::from_utf8(help.stdout).unwrap().contains("translation engine"));
@@ -720,7 +748,7 @@ fn a_case_alias_cannot_block_all_future_saves() {
     fs::write(&alias, b"keep").unwrap();
     let expected = if d.join("1.astarot-graph.json").exists() { 2 } else { 1 };
     assert_eq!(
-        run(d, &["plan", "save", "default", "--name", "new"], 0)["projectId"],
+        run(d, &["plan", "save", "default", "--name", "new"], 0)["document"]["projectId"],
         expected
     );
     assert_eq!(fs::read(alias).unwrap(), b"keep");
@@ -757,8 +785,9 @@ fn default_tab_falls_back_without_discarding_other_settings() {
             &["plan", "save", "default", "--name", "copy"],
         ] {
             let result = run(d, args, 0);
-            assert_eq!(result["tab"], expected);
-            assert_eq!(result["routes"]["mic_chatbox"]["on"], false);
+            let doc = &result["document"];
+            assert_eq!(doc["tab"], expected);
+            assert_eq!(doc["routes"]["mic_chatbox"]["on"], false);
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), config);
     }
@@ -776,8 +805,14 @@ fn broken_high_ids_do_not_block_copies_or_imports() {
     for id in [1, 3, u64::MAX] {
         fs::write(d.join(format!("{id}.astarot-graph.json")), b"{").unwrap();
     }
-    assert_eq!(run(d, &["plan", "save", "default", "--name", "copy"], 0)["projectId"], 2);
-    assert_eq!(run(d, &["plan", "apply", "--preset", path], 0)["projectId"], 4);
+    assert_eq!(
+        run(d, &["plan", "save", "default", "--name", "copy"], 0)["document"]["projectId"],
+        2
+    );
+    assert_eq!(
+        run(d, &["plan", "apply", "--preset", path], 0)["document"]["projectId"],
+        4
+    );
     let plans = run(d, &["plan", "list"], 0);
     for id in [1, 3, u64::MAX] {
         assert!(plans.as_array().unwrap().iter().any(|p| p["id"] == id && p["broken"] == true));
@@ -800,7 +835,7 @@ fn case_aliases_participate_in_name_resolution_only_if_openable() {
         assert_eq!(run(d, &["plan", "show", "id:1"], 0)["revision"], 1);
         assert_eq!(run(d, &["plan", "show", "id:2"], 0)["revision"], 1);
     } else {
-        assert_eq!(run(d, &edit, 0)["projectId"], 2);
+        assert_eq!(run(d, &edit, 0)["document"]["projectId"], 2);
     }
 }
 
@@ -815,7 +850,7 @@ fn a_held_lock_is_distinct_from_a_stale_revision_and_other_io_errors() {
     let edit = ["graph", "set", "1", "plan.name=two", "--expected-rev", "1"];
     assert_eq!(run(d, &edit, 6)["code"], "LockTimeout");
     drop(lock);
-    assert_eq!(run(d, &edit, 0)["revision"], 2);
+    assert_eq!(run(d, &edit, 0)["document"]["revision"], 2);
     assert_eq!(run(d, &edit, 4)["code"], "RevisionConflict");
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
@@ -830,9 +865,10 @@ fn unknown_engine_only_resets_its_own_tab() {
     fs::write(d.join("config.json"), config).unwrap();
     for args in [&["plan", "show", "default"][..], &["plan", "save", "default", "--name", "copy"]] {
         let plan = run(d, args, 0);
-        assert_eq!(plan["engines"]["1"], "CTranslate2");
-        assert_eq!(plan["engines"]["2"], "DeepL_API");
-        assert_eq!(plan["engines"]["3"], "CTranslate2");
+        let doc = &plan["document"];
+        assert_eq!(doc["engines"]["1"], "CTranslate2");
+        assert_eq!(doc["engines"]["2"], "DeepL_API");
+        assert_eq!(doc["engines"]["3"], "CTranslate2");
     }
     assert_eq!(fs::read(d.join("config.json")).unwrap(), config);
 }
@@ -869,14 +905,14 @@ fn text_replace_regex_mode_roundtrips_and_rejects_invalid_patterns() {
     let d = tmp.path();
     run(d, &["plan", "save", "default", "--name", "regex-test"], 0);
     let added = run(d, &["graph", "add", "1", "core.text_replace", "--xy", "300,120"], 0);
-    let id = added["nodeId"].as_str().unwrap().to_owned();
+    let id = added_node_id(&added);
 
     run(d, &["graph", "node", "set", "1", &id, "useRegex=true"], 0);
     run(d, &["graph", "node", "set", "1", &id, "find=(\\w+)-(\\d+)"], 0);
     run(d, &["graph", "node", "set", "1", &id, "replace=$2:$1"], 0);
 
     let shown = run(d, &["plan", "show", "1"], 0);
-    let node = shown["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap();
+    let node = shown["document"]["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap();
     assert_eq!(node["settings"]["useRegex"], true);
     assert_eq!(node["settings"]["find"], "(\\w+)-(\\d+)");
 
@@ -890,7 +926,7 @@ fn text_replace_regex_mode_roundtrips_and_rejects_invalid_patterns() {
     run(d, &["plan", "save", "1", "--preset", preset_str], 0);
     run(d, &["plan", "validate", preset_str], 0);
     let imported = run(d, &["plan", "apply", "--preset", preset_str, "--name", "Copy"], 0);
-    assert!(imported["nodes"]
+    assert!(imported["document"]["nodes"]
         .as_array()
         .unwrap()
         .iter()
@@ -904,7 +940,7 @@ fn local_file_append_and_osc_send_validate_boundaries_and_strip_host_on_preset_e
     run(d, &["plan", "save", "default", "--name", "LocalSinks"], 0);
 
     let fa = run(d, &["graph", "add", "1", "core.file_append", "--xy", "600,120"], 0);
-    let fa_id = fa["nodeId"].as_str().unwrap().to_owned();
+    let fa_id = added_node_id(&fa);
     run(d, &["graph", "node", "set", "1", &fa_id, "appendFile=notes.csv"], 0);
     run(d, &["graph", "node", "set", "1", &fa_id, "appendFormat=csv"], 0);
     // Path traversal & disallowed extensions are rejected.
@@ -918,7 +954,7 @@ fn local_file_append_and_osc_send_validate_boundaries_and_strip_host_on_preset_e
     );
 
     let osc = run(d, &["graph", "add", "1", "core.osc_send", "--xy", "600,260"], 0);
-    let osc_id = osc["nodeId"].as_str().unwrap().to_owned();
+    let osc_id = added_node_id(&osc);
     run(d, &["graph", "node", "set", "1", &osc_id, "oscHost=192.168.1.42"], 0);
     run(d, &["graph", "node", "set", "1", &osc_id, "oscPort=9001"], 0);
     run(d, &["graph", "node", "set", "1", &osc_id, "oscAddress=/astarot/ping"], 0);
@@ -939,7 +975,7 @@ fn local_file_append_and_osc_send_validate_boundaries_and_strip_host_on_preset_e
     run(d, &["plan", "save", "1", "--preset", path], 0);
     run(d, &["plan", "validate", path], 0);
     let imported = run(d, &["plan", "apply", "--preset", path, "--name", "Copy"], 0);
-    let nodes = imported["nodes"].as_array().unwrap();
+    let nodes = imported["document"]["nodes"].as_array().unwrap();
     let imp_fa = nodes.iter().find(|n| n["kind"] == "core.file_append").unwrap();
     assert_eq!(imp_fa["settings"]["appendFile"], "notes.csv");
     assert_eq!(imp_fa["settings"]["appendFormat"], "csv");

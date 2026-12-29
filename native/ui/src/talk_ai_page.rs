@@ -1,6 +1,14 @@
 //! Talk AI settings. Only explicit confirmation can start a conversation.
 //! The output choice and sharing acknowledgement expire with this visit or start.
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::{CoreCommand, TalkAiKeySlot};
+use astarot_core::protocol::input::{
+    FromRequest, ProxyNamesInput, StrictBool, TalkAiInstructionsInput, TalkAiKeyInput,
+    TalkAiLocalUrlInput, TalkAiModelInput, TalkAiProviderInput, TalkAiProxyInstructionsInput,
+    TalkAiProxyLocalUrlInput, TalkAiProxyModelInput, TalkAiScreenDetailInput,
+    TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest,
+    TalkAiTurnRequest, TalkAiVoiceInput, VoiceOutputDevicesQuery,
+};
 use astarot_i18n::{
     Key,
     keys::{config_page::common::connection_check, cpui::settings::placeholders as placeholder_text, cpui::settings::talk_ai as labels, talk_ai as text},
@@ -11,7 +19,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, setting_grou
 use serde_json::{Value, json};
 
 use crate::way_out::{open_page, told_with_link};
-use crate::core_link::{CoreLink, RequestSlot, endpoint, talk_ai::Phase};
+use crate::core_link::{CoreLink, RequestSlot, talk_ai::Phase};
 use crate::setting_rows::{
     ChoiceRow, SwitchRow, TextSpec, Texts, Writes, choice_row, example_placeholder, key_placeholder, multiline_field, refusal_words, said_under, switch_row,
     text_field_with,
@@ -109,32 +117,6 @@ const CHATGPT_PLAN_MODEL: &str = rows::CHATGPT_PLAN_MODEL;
 const CHATGPT_PLAN_TURN: &str = "talk_ai_turn";
 const CHATGPT_PLAN_SCREEN_ONCE: &str = "talk_ai_capture_screen_once";
 
-pub(super) fn endpoint_name(id: &str) -> &str {
-    match id {
-        rows::PROVIDER => "talk_ai_provider",
-        rows::LOCAL_URL => "talk_ai_local_url",
-        rows::LOCAL_VISION => "talk_ai_local_vision",
-        rows::OPENAI_KEY => "talk_ai_auth_key",
-        rows::GEMINI_KEY => "talk_ai_gemini_auth_key",
-        rows::GEMINI_MODEL => "talk_ai_gemini_model",
-        rows::CHATGPT_PLAN_MODEL => "talk_ai_chatgpt_plan_model",
-        rows::VOICE => "talk_ai_voice",
-        rows::INSTRUCTIONS => "talk_ai_instructions",
-        rows::PROXY_NAMES => "talk_ai_proxy_names",
-        rows::PROXY_INSTRUCTIONS => "talk_ai_proxy_instructions",
-        rows::PROXY_BACKEND => "talk_ai_proxy_backend",
-        rows::PROXY_LOCAL_URL => "talk_ai_proxy_local_url",
-        rows::PROXY_MODEL => "talk_ai_proxy_model",
-        rows::SCREEN_INTERVAL_MS => "talk_ai_screen_interval_ms",
-        rows::SCREEN_LONG_EDGE => "talk_ai_screen_long_edge",
-        rows::SCREEN_DETAIL => "talk_ai_screen_detail",
-        rows::AVATAR_MODEL => "talk_ai_avatar_model",
-        rows::AVATAR_CORNER => "talk_ai_avatar_corner",
-        rows::AVATAR_SIZE => "talk_ai_avatar_size",
-        other => other,
-    }
-}
-
 fn locked(phase: Phase) -> bool {
     !matches!(phase, Phase::Idle | Phase::Failed)
 }
@@ -156,10 +138,10 @@ impl Read {
         }
     }
 
-    fn request(&mut self, link: &CoreLink, endpoint: &str) {
+    fn request(&mut self, link: &CoreLink, command: CoreCommand) {
         self.error = None;
         self.value = Value::Null;
-        self.slot.send(link, endpoint, None);
+        self.slot.send_command(link, command);
     }
 }
 
@@ -323,7 +305,7 @@ impl TalkAiPage {
     fn read_outputs(&mut self, link: &CoreLink, action: Refresh) {
         self.refreshing = Some(action);
         self.devices.error = None;
-        self.devices.slot.send(link, "/get/data/voice_output_devices", Some(&json!({"talk_ai": true})));
+        self.devices.slot.send_command(link, CoreCommand::GetVoiceOutputDevices(VoiceOutputDevicesQuery { talk_ai: true }));
     }
 
     fn reset_answers(&mut self) {
@@ -621,21 +603,24 @@ impl TalkAiPage {
         self.writes.poll(link);
         if !self.open {
             self.devices = Read::default();
-            self.devices.slot.send(link, "/get/data/voice_output_devices", Some(&json!({"talk_ai": true})));
-            self.sources.request(link, "/get/data/talk_ai_screen_sources");
+            self.devices.slot.send_command(link, CoreCommand::GetVoiceOutputDevices(VoiceOutputDevicesQuery { talk_ai: true }));
+            self.sources.request(link, CoreCommand::GetTalkAiScreenSources);
         }
         if !self.open || self.writes.take_ended(rows::LOCAL_VISION) {
-            self.catalog.request(link, "/get/data/talk_ai_catalog");
+            self.catalog.request(link, CoreCommand::GetTalkAiCatalog);
         }
         self.devices.poll(link);
         self.catalog.poll(link);
         self.sources.poll(link);
-        for (id, read) in [(OPENAI_KEY, &mut self.openai), (GEMINI_KEY, &mut self.gemini)] {
+        for (id, slot, read) in [
+            (OPENAI_KEY, TalkAiKeySlot::OpenAi, &mut self.openai),
+            (GEMINI_KEY, TalkAiKeySlot::Gemini, &mut self.gemini),
+        ] {
             if self.writes.take_ended(id) || !self.open {
                 if id == OPENAI_KEY {
                     self.proxy.invalidate();
                 }
-                read.request(link, &endpoint::get_data(endpoint_name(id)));
+                read.request(link, CoreCommand::GetTalkAiAuthKey(slot));
             }
             read.poll(link);
         }
@@ -644,8 +629,8 @@ impl TalkAiPage {
             || self.writes.take_ended(CHATGPT_PLAN_CONSENT)
             || self.writes.take_ended(CHATGPT_PLAN_MODEL)
         {
-            self.chatgpt_plan.request(link, "/get/data/talk_ai_chatgpt_plan_status");
-            self.catalog.request(link, "/get/data/talk_ai_catalog");
+            self.chatgpt_plan.request(link, CoreCommand::GetTalkAiChatgptPlanStatus);
+            self.catalog.request(link, CoreCommand::GetTalkAiCatalog);
         }
         self.chatgpt_plan.poll(link);
         if self.writes.take_ended(CHATGPT_PLAN_TURN) && self.writes.refusal(CHATGPT_PLAN_TURN).is_none() {
@@ -677,7 +662,11 @@ impl TalkAiPage {
                 self.fields.set_problem(id, Some(tr!(text::proxy::names::errors::OVER_LIMIT, count = names.len()).to_string()));
                 return;
             }
-            self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&json!(names)));
+            self.writes.send_command(
+                link,
+                id,
+                CoreCommand::SetTalkAiProxyNames(Option::<ProxyNamesInput>::from_request(&json!(names))),
+            );
             return;
         }
         if matches!(id, INSTRUCTIONS | proxy::NOTE) {
@@ -688,7 +677,26 @@ impl TalkAiPage {
                 return;
             }
         }
-        if self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&json!(value))) && matches!(id, OPENAI_KEY | GEMINI_KEY) {
+        let payload = json!(value);
+        let command = match id {
+            URL => CoreCommand::SetTalkAiLocalUrl(Option::<TalkAiLocalUrlInput>::from_request(&payload)),
+            MODEL => CoreCommand::SetTalkAiGeminiModel(Option::<TalkAiModelInput>::from_request(&payload)),
+            VOICE => CoreCommand::SetTalkAiVoice(Option::<TalkAiVoiceInput>::from_request(&payload)),
+            INSTRUCTIONS => CoreCommand::SetTalkAiInstructions(Option::<TalkAiInstructionsInput>::from_request(&payload)),
+            OPENAI_KEY => CoreCommand::SetTalkAiAuthKey {
+                slot: TalkAiKeySlot::OpenAi,
+                input: Option::<TalkAiKeyInput>::from_request(&payload),
+            },
+            GEMINI_KEY => CoreCommand::SetTalkAiAuthKey {
+                slot: TalkAiKeySlot::Gemini,
+                input: Option::<TalkAiKeyInput>::from_request(&payload),
+            },
+            proxy::NOTE => CoreCommand::SetTalkAiProxyInstructions(Option::<TalkAiProxyInstructionsInput>::from_request(&payload)),
+            proxy::MODEL => CoreCommand::SetTalkAiProxyModel(Option::<TalkAiProxyModelInput>::from_request(&payload)),
+            proxy::URL => CoreCommand::SetTalkAiProxyLocalUrl(Option::<TalkAiProxyLocalUrlInput>::from_request(&payload)),
+            _ => return,
+        };
+        if self.writes.send_command(link, id, command) && matches!(id, OPENAI_KEY | GEMINI_KEY) {
             self.fields.sent(id);
         }
     }
@@ -747,7 +755,11 @@ impl TalkAiPage {
                             refusal: self.writes.refusal(PROVIDER),
                         },
                     ) && let Some(link) = edit
-                        && self.writes.send(link, PROVIDER, &endpoint::set_data(endpoint_name(PROVIDER)), Some(&json!(next)))
+                        && self.writes.send_command(
+                            link,
+                            PROVIDER,
+                            CoreCommand::SetTalkAiProvider(Option::<TalkAiProviderInput>::from_request(&json!(next))),
+                        )
                     {
                         // The core clears the voice with the provider change. Never submit
                         // the previous voice on focus loss in this same frame.
@@ -970,7 +982,8 @@ impl TalkAiPage {
         if remove && let Some(link) = edit {
             self.fields.focus(ui, id);
             self.fields.forget(id);
-            self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&Value::Null));
+            let slot = if id == GEMINI_KEY { TalkAiKeySlot::Gemini } else { TalkAiKeySlot::OpenAi };
+            self.writes.send_command(link, id, CoreCommand::SetTalkAiAuthKey { slot, input: Some(TalkAiKeyInput::Clear) });
         } else if let Some(value) = self.fields.settle(id, saved, focused, submitted)
             && !disabled
             && (key.is_none() || !pending)
@@ -993,7 +1006,7 @@ impl TalkAiPage {
             if button.clicked()
                 && let Some(link) = edit
             {
-                self.check.request(link, "/run/check_talk_ai_local_server");
+                self.check.request(link, CoreCommand::CheckTalkAiLocalServer);
             }
         }
         if let Some(error) = &self.check.error {
@@ -1114,7 +1127,13 @@ impl TalkAiPage {
                 ) && let Some(link) = edit
                 {
                     let data = next.parse::<i64>().map(Value::from).unwrap_or(Value::String(next));
-                    self.writes.send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&data));
+                    let command = match id {
+                        rows::SCREEN_INTERVAL_MS => CoreCommand::SetTalkAiScreenIntervalMs(Option::<TalkAiScreenIntervalMsInput>::from_request(&data)),
+                        rows::SCREEN_LONG_EDGE => CoreCommand::SetTalkAiScreenLongEdge(Option::<TalkAiScreenLongEdgeInput>::from_request(&data)),
+                        rows::SCREEN_DETAIL => CoreCommand::SetTalkAiScreenDetail(Option::<TalkAiScreenDetailInput>::from_request(&data)),
+                        _ => continue,
+                    };
+                    self.writes.send_command(link, id, command);
                 }
             }
             if let Some(link) = link {
@@ -1237,17 +1256,17 @@ impl TalkAiPage {
         if !opening && agree.clicked() {
             if is_chatgpt_plan {
                 if let Some(session_id) = live.session_id {
-                    self.writes.send(
+                    let payload = json!({
+                        "session_id": session_id,
+                        "destination": review.destination,
+                        "source": source,
+                        "consent": { "screen": true },
+                        "indicator_visible": true,
+                    });
+                    self.writes.send_command(
                         link,
                         CHATGPT_PLAN_SCREEN_ONCE,
-                        "/run/talk_ai_capture_screen_once",
-                        Some(&json!({
-                            "session_id": session_id,
-                            "destination": review.destination,
-                            "source": source,
-                            "consent": { "screen": true },
-                            "indicator_visible": true,
-                        })),
+                        CoreCommand::CaptureTalkAiScreenOnce(TalkAiScreenStartRequest::from_request(&payload)),
                     );
                 }
             } else {
@@ -1279,11 +1298,10 @@ impl TalkAiPage {
             let consent_disabled = edit.is_none() || self.writes.is_pending(CHATGPT_PLAN_CONSENT);
             ui.checkbox(&mut consent, cp::CONSENT_LABEL.to_string()).disabled(consent_disabled);
             if consent != saved_consent && !consent_disabled && let Some(link) = edit {
-                self.writes.send(
+                self.writes.send_command(
                     link,
                     CHATGPT_PLAN_CONSENT,
-                    "/set/data/talk_ai_chatgpt_plan_consent",
-                    Some(&json!(consent)),
+                    CoreCommand::SetTalkAiChatgptPlanConsent(Some(StrictBool(consent))),
                 );
                 ui.request_repaint();
             }
@@ -1338,15 +1356,15 @@ impl TalkAiPage {
             said_under(ui, theme, None, self.writes.refusal(CHATGPT_PLAN_ACCOUNT));
 
             if do_sign_in && let Some(link) = edit {
-                self.writes.send(link, CHATGPT_PLAN_ACCOUNT, "/run/talk_ai_chatgpt_plan_sign_in", None);
+                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignIn);
                 ui.request_repaint();
             }
             if do_sign_out && let Some(link) = edit {
-                self.writes.send(link, CHATGPT_PLAN_ACCOUNT, "/run/talk_ai_chatgpt_plan_sign_out", None);
+                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanSignOut);
                 ui.request_repaint();
             }
             if do_reset_limit && let Some(link) = edit {
-                self.writes.send(link, CHATGPT_PLAN_ACCOUNT, "/run/talk_ai_chatgpt_plan_reset_limit", None);
+                self.writes.send_command(link, CHATGPT_PLAN_ACCOUNT, CoreCommand::TalkAiChatgptPlanResetLimit);
                 ui.request_repaint();
             }
             if do_open_usage {
@@ -1389,11 +1407,10 @@ impl TalkAiPage {
                 },
             ) && let Some(link) = edit
             {
-                self.writes.send(
+                self.writes.send_command(
                     link,
                     CHATGPT_PLAN_MODEL,
-                    "/set/data/talk_ai_chatgpt_plan_model",
-                    Some(&json!(chosen)),
+                    CoreCommand::SetTalkAiChatgptPlanModel(Option::<TalkAiModelInput>::from_request(&json!(chosen))),
                 );
                 ui.request_repaint();
             }
@@ -1448,11 +1465,11 @@ impl TalkAiPage {
         });
         if submit && !sending && !self.turn_text.trim().is_empty() {
             let text = self.turn_text.trim().to_owned();
-            self.writes.send(
+            let payload = json!({ "session_id": session_id, "text": text });
+            self.writes.send_command(
                 link,
                 CHATGPT_PLAN_TURN,
-                "/set/data/talk_ai_turn",
-                Some(&json!({ "session_id": session_id, "text": text })),
+                CoreCommand::SendTalkAiTurn(Option::<TalkAiTurnRequest>::from_request(&payload)),
             );
             ui.request_repaint();
         }

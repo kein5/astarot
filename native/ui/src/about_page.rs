@@ -51,6 +51,7 @@ pub fn upstream_documents_url(language: &str) -> &'static str {
 #[derive(Debug, Default)]
 pub struct AboutPage {
     original_open: bool,
+    credits_open: bool,
     /// The link pressed last, whether it could not be opened, and whether its address was
     /// copied: its address is shown under it, to copy, as the browser may not open.
     last_link: Option<LastLink>,
@@ -82,7 +83,13 @@ impl AboutPage {
         let mut links = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, links: &[(String, &'static str)]| {
             ui.row().w_fill().flex_wrap().gap(theme.spacing.small).children(|ui| {
                 for (name, url) in links {
-                    let button = ui.button(name).small().outline().response();
+                    let short = match *url {
+                        UPSTREAM_REPOSITORY_URL => text::UPSTREAM_CODE.to_string(),
+                        UPSTREAM_DOCUMENTS_URL | UPSTREAM_DOCUMENTS_URL_JA => text::UPSTREAM_GUIDE.to_string(),
+                        _ => name.clone(),
+                    };
+                    let button = ui.button(short).aria_label(name).small();
+                    let button = if matches!(*url, ISSUES_URL | LICENSES_URL) { button.outline() } else { button.ghost() }.response();
                     page.tab_stop(&button);
                     if button.clicked() {
                         opened = Some(url);
@@ -113,10 +120,10 @@ impl AboutPage {
             // i18n-exempt: the app's name
             setting_group(ui, theme, "ASTAROT", |ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.text(SUBTITLE).text_size(small).text_color(quiet);
                     if !version.is_empty() {
                         ui.text(tr!(common_text::VERSION, version = version)).font_weight(FontWeight::SEMIBOLD);
                     }
+                    ui.text(SUBTITLE).text_size(small).text_color(quiet);
                     ui.text(tr!(text::SUMMARY));
                     ui.text(tr!(text::FORK_NOTICE)).text_size(small);
                     links(ui, page, &LINKS.map(|(name, url)| (name.to_string(), url)));
@@ -124,17 +131,33 @@ impl AboutPage {
             });
 
             setting_group(ui, theme, &tr!(text::ORIGINAL_HEADING).to_string(), |ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.text(tr!(text::ORIGINAL_DESC));
-                    links(ui, page, &[
-                        (text::image_links::PROJECT_LINK_DOCUMENTS.to_string(), upstream_documents_url(language)),
-                        (text::image_links::PROJECT_LINK_VRCT_GITHUB.to_string(), UPSTREAM_REPOSITORY_URL),
-                    ]);
+                let wide = ui.available_width() >= 500. * theme.ui_scaling_percent as f32 / 100.;
+                let row = if wide { ui.row().items_center() } else { ui.column() };
+                row.w_fill().gap(theme.spacing.small).children(|ui| {
+                    ui.text(tr!(text::ORIGINAL_DESC)).w_fill().text_size(small);
+                    let area = ui.column();
+                    let area = if wide { area.w(220. * theme.ui_scaling_percent as f32 / 100.) } else { area.w_fill() };
+                    area.children(|ui| {
+                        links(ui, page, &[
+                            (text::image_links::PROJECT_LINK_DOCUMENTS.to_string(), upstream_documents_url(language)),
+                            (text::image_links::PROJECT_LINK_VRCT_GITHUB.to_string(), UPSTREAM_REPOSITORY_URL),
+                        ]);
+                    });
                 });
             });
 
             setting_group(ui, theme, &tr!(text::VOICEVOX_HEADING).to_string(), |ui| {
-                ui.text(tr!(text::VOICEVOX)).text_size(small);
+                ui.text(text::VOICEVOX.to_string()).w_fill().text_size(small);
+                let credits = text::VOICE_CREDITS.to_string();
+                let count = credits.lines().count();
+                let summary = tr!(text::CREDITS_SUMMARY, count = count).to_string();
+                fold(ui, theme, &summary, &mut self.credits_open, |ui| {
+                    ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                        for name in credits.lines() {
+                            ui.text(name).text_size(small);
+                        }
+                    });
+                });
             });
 
             // VRChat's disclaimer: in the language of the screen, and its English original

@@ -1,4 +1,4 @@
-//! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-1`).
+//! Command-line workflow editor and live controller for ASTAROT (`astarot-cli-2`).
 mod mcp;
 
 use astarot_core::controller::live::{
@@ -120,7 +120,7 @@ impl Error {
                     3,
                     "ValidationFailed",
                     cli_text::errors::VALIDATION_FAILED.text_for(lang).to_owned(),
-                    Some(CliErrorDetails::ValidationIssues(issues)),
+                    Some(CliErrorDetails::ValidationIssues { issues }),
                 ),
                 GraphEditError(reason) => (
                     3,
@@ -197,7 +197,7 @@ impl Error {
             },
         };
         if json_mode {
-            let envelope = CliErrorEnvelope::v1(code, message, details);
+            let envelope = CliErrorEnvelope::v2(code, message, details);
             let _ = writeln!(
                 io::stdout(),
                 "{}",
@@ -205,7 +205,7 @@ impl Error {
             );
         } else {
             eprintln!("{code}: {message}");
-            if let Some(CliErrorDetails::ValidationIssues(issues)) = details {
+            if let Some(CliErrorDetails::ValidationIssues { issues }) = details {
                 for issue in issues {
                     eprintln!("{}", Value::String(issue));
                 }
@@ -710,7 +710,7 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
                     total_bytes,
                     max_package_bytes: astarot_core::plugin::MAX_PACKAGE_BYTES,
                 };
-                let envelope = CliSuccessEnvelope::v1(data, Vec::new());
+                let envelope = CliSuccessEnvelope::v2(data, Vec::new());
                 println!(
                     "{}",
                     serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
@@ -760,7 +760,7 @@ fn run_plugin(a: &Args, json_mode: bool) -> Result<()> {
                     program_sha256: packed.candidate.sha256.clone(),
                     total_bytes: packed.candidate.total_bytes(),
                 };
-                let envelope = CliSuccessEnvelope::v1(data, Vec::new());
+                let envelope = CliSuccessEnvelope::v2(data, Vec::new());
                 println!(
                     "{}",
                     serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
@@ -1170,7 +1170,12 @@ fn run_live(
     if matches!(cmd, LiveCommandKind::Watch) {
         return client
             .watch(|event| {
-                let line = serde_json::to_string(&event).map_err(|_| PlanError::Io)?;
+                let line = if json_mode {
+                    let envelope = CliSuccessEnvelope::v2(event, Vec::new());
+                    serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
+                } else {
+                    serde_json::to_string(&event).map_err(|_| PlanError::Io)?
+                };
                 let mut stdout = io::stdout().lock();
                 writeln!(stdout, "{line}").map_err(|_| PlanError::Io)?;
                 stdout.flush().map_err(|_| PlanError::Io)?;
@@ -1317,7 +1322,7 @@ fn run_live(
     }
 
     let text = if json_mode {
-        let envelope = CliSuccessEnvelope::v1(response, warnings);
+        let envelope = CliSuccessEnvelope::v2(response, warnings);
         serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
     } else if is_list_plans
         && let LiveResponse::Plans(rows) = &response
@@ -1402,8 +1407,7 @@ fn run(args: Vec<String>, json_mode: bool, active_lang: &mut &'static str) -> Re
     }
     if update && !a.dry {
         let saved_doc = match &response {
-            Response::WorkflowSaved(doc) => Some(doc),
-            Response::WorkflowMutated(mutated) => Some(&mutated.document),
+            Response::WorkflowWrite(write) => Some(&write.document),
             _ => None,
         };
         if let Some(doc) = saved_doc
@@ -1418,7 +1422,7 @@ fn run(args: Vec<String>, json_mode: bool, active_lang: &mut &'static str) -> Re
         }
     }
     let text = if json_mode {
-        let envelope = CliSuccessEnvelope::v1(response, warnings);
+        let envelope = CliSuccessEnvelope::v2(response, warnings);
         serde_json::to_string(&envelope).map_err(|_| PlanError::Io)?
     } else if let Response::Plans(rows) = response {
         format_plan_table(&rows)
@@ -1525,12 +1529,14 @@ mod tests {
         let request = rename(selected, "changed");
         let result = execute(&library, &args, request, observed);
         assert!(matches!(result, Err(Error::Plan(PlanError::RevisionConflict))), "{result:?}");
-        let Response::Plan(astarot_core::controller::live::PlanDocumentResponse::Saved(plan)) =
+        let Response::Plan(plan) =
             library.execute(Request::GetPlan(2), None, false).unwrap()
         else {
             panic!()
         };
-        let astarot_core::controller::live::StoredWorkflowDocument::Schema3(doc) = plan.document else {
+        let Some(astarot_core::controller::live::StoredWorkflowDocument::Schema3(doc)) =
+            plan.document
+        else {
             panic!()
         };
         assert_eq!(doc.name, "target");

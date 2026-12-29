@@ -48,7 +48,7 @@ impl SpeakerNames {
     }
 }
 
-fn set_names(core: &Core, request: Option<crate::protocol::input::actions::SpeakerNamesRequest>) -> Reply {
+pub(crate) fn set_names(core: &Core, request: Option<crate::protocol::input::actions::SpeakerNamesRequest>) -> Reply {
     let Some(crate::protocol::input::actions::SpeakerNamesRequest { namespace, names }) = request else {
         return Reply::status(400, json!({ "error_code": INVALID.as_str() }));
     };

@@ -29,16 +29,16 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::Value;
 
+use astarot_core::dispatch::CoreCommand;
 use crate::caption_look::CaptionLook;
 use crate::desktop_captions::DesktopCaptions;
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::setting_rows::{SwitchRow, Writes, switch_row};
 use crate::settings_frame::{Environment, PageUi, sections};
 
 /// How long after SteamVR did not answer it is asked again, while the page is shown.
 pub const STEAMVR_RETRY: Duration = Duration::from_secs(3);
 /// The line the core sends when what SteamVR holds changed, or SteamVR came or went.
-const STEAMVR_LINE: &str = "/run/steamvr_auto_launch";
 
 /// Whether SteamVR starts the app, as SteamVR holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,7 +159,7 @@ impl CaptionsPage {
             self.steamvr_supported = answer.as_bool().or(self.steamvr_supported);
         }
         if self.steamvr_supported.is_none() && !self.supported_read.is_pending() {
-            self.supported_read.send(link, &endpoint::get_data("steamvr_auto_launch_supported"), None);
+            self.supported_read.send_command(link, CoreCommand::GetSteamvrAutoLaunchSupported);
         }
     }
 
@@ -194,7 +194,7 @@ impl CaptionsPage {
         // What the core said by itself since (SteamVR came or went, or its setting changed) is
         // a sign to read again, and not the value: a line and an answer carry nothing that
         // says which of them is newer.
-        if let Some(said) = link.latest_push(STEAMVR_LINE).filter(|said| said.seq > self.steamvr_seq) {
+        if let Some(said) = link.latest_event(crate::core_link::LatestPush::SteamVrAutoLaunch).filter(|said| said.seq > self.steamvr_seq) {
             self.steamvr_seq = said.seq;
             self.read_due = true;
         }
@@ -218,7 +218,7 @@ impl CaptionsPage {
         if self.steamvr_supported == Some(true) && self.read_due {
             // A read on its way was sent before the sign: it is given up for a new one.
             self.read_due = false;
-            self.steamvr_read.send(link, &endpoint::get_data("steamvr_auto_launch"), None);
+            self.steamvr_read.send_command(link, CoreCommand::GetSteamvrAutoLaunch);
         }
         let retry_wait = self.retry_at.map(|due| due.saturating_duration_since(now));
         [sample_wait, retry_wait].into_iter().flatten().min()
@@ -256,6 +256,7 @@ impl CaptionsPage {
         link: Option<&CoreLink>,
         desktop: Option<bool>,
         now: Instant,
+        font: impl FnOnce(&mut Ui<'_>, &mut PageUi<'_>),
     ) {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
@@ -273,6 +274,7 @@ impl CaptionsPage {
         {
             self.desktop.show_switch(ui, theme, page, on, ready);
         }
+        font(ui, page);
         page.advanced(ui, |ui, page| {
             if !in_sight {
                 // Used on the desktop alone: what belongs to the headset is kept here.
@@ -339,26 +341,23 @@ impl CaptionsPage {
                 ] {
                     switch_row(ui, theme, page, writes, link, SwitchRow { id, label, description: None, on: config.read(key), name, blocked: None });
                 }
-            });
-        });
-
-        page.section(ui, sections::VR_LAUNCHER, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_LAUNCHER).to_string(), |ui| {
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    link,
-                    SwitchRow {
-                        id: "vr.launcher",
-                        label: text::launcher::LABEL,
-                        description: Some(text::launcher::DESC),
-                        on: config.read(keys::VR_LAUNCHER),
-                        name: "vr_launcher",
-                        blocked: None,
-                    },
-                );
+                page.section(ui, sections::VR_LAUNCHER, |ui, page| {
+                    switch_row(
+                        ui,
+                        theme,
+                        page,
+                        writes,
+                        link,
+                        SwitchRow {
+                            id: "vr.launcher",
+                            label: text::launcher::LABEL,
+                            description: Some(text::launcher::DESC),
+                            on: config.read(keys::VR_LAUNCHER),
+                            name: "vr_launcher",
+                            blocked: None,
+                        },
+                    );
+                });
             });
         });
 

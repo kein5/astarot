@@ -11,7 +11,7 @@ use serde_json::{Number, Value, json};
 /// `/set/data/path_logs`: `null` resets to the default log folder; a string names a custom folder
 /// (filesystem checks still run in the handler).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LogDirectoryInput {
+pub enum LogDirectoryInput {
     Default,
     Custom(String),
 }
@@ -48,7 +48,7 @@ impl FromRequest for Option<StrictString> {
 
 /// `/set/data/send_message_button_type`: one of [`SEND_MESSAGE_BUTTON_TYPES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SendMessageButtonTypeInput(pub &'static str);
+pub struct SendMessageButtonTypeInput(pub &'static str);
 
 impl FromRequest for Option<SendMessageButtonTypeInput> {
     fn from_request(data: &Value) -> Self {
@@ -63,7 +63,7 @@ impl FromRequest for Option<SendMessageButtonTypeInput> {
 
 /// `/set/data/ui_language`: one of [`UI_LANGUAGES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct UiLanguageInput(pub &'static str);
+pub struct UiLanguageInput(pub &'static str);
 
 impl FromRequest for Option<UiLanguageInput> {
     fn from_request(data: &Value) -> Self {
@@ -104,7 +104,7 @@ impl FromRequest for Option<CatalogLayoutInput> {
 
 /// `/set/data/llm_translation_temperature`: empty or decimal in `0..=2` with at most 2 places.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LlmTemperatureInput(pub String);
+pub struct LlmTemperatureInput(pub String);
 
 impl FromRequest for Option<LlmTemperatureInput> {
     fn from_request(data: &Value) -> Self {
@@ -140,7 +140,7 @@ impl FromRequest for Option<OcrPortalRestoreTokenInput> {
 
 /// `/set/data/ocr_poll_interval_ms`: strict integer in `100..=5000`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OcrPollIntervalMsInput(pub i64);
+pub struct OcrPollIntervalMsInput(pub i64);
 
 impl FromRequest for Option<OcrPollIntervalMsInput> {
     fn from_request(data: &Value) -> Self {
@@ -152,7 +152,7 @@ impl FromRequest for Option<OcrPollIntervalMsInput> {
 
 /// `/set/data/ocr_min_confidence`: finite JSON number in `0.1..=0.99`, preserving number form.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct OcrMinConfidenceInput(pub Number);
+pub struct OcrMinConfidenceInput(pub Number);
 
 impl FromRequest for Option<OcrMinConfidenceInput> {
     fn from_request(data: &Value) -> Self {
@@ -164,7 +164,7 @@ impl FromRequest for Option<OcrMinConfidenceInput> {
 
 /// `/set/data/ocr_bubble_min_text_length`: strict integer in `1..=50`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OcrBubbleMinTextLengthInput(pub i64);
+pub struct OcrBubbleMinTextLengthInput(pub i64);
 
 impl FromRequest for Option<OcrBubbleMinTextLengthInput> {
     fn from_request(data: &Value) -> Self {

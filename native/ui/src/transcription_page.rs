@@ -28,6 +28,14 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
+use astarot_core::dispatch::{
+    CoreCommand, ProviderModelTarget, ProviderUrlTarget, TranscriptionCountField,
+    WhisperThresholdField,
+};
+use astarot_core::protocol::input::{
+    ApiUrlInput, FromRequest, Int, Measure, ModelsSource, RealtimeSettingsChange,
+    SpeechServerSettingsChange, Text, WordFilterList,
+};
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::transcription as text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
@@ -39,7 +47,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::recognition_language;
 use crate::setting_rows::{
@@ -129,8 +137,7 @@ struct Service {
     /// Where the user gets a key.
     page: Option<&'static str>,
     model_row: &'static str,
-    /// The model's name in its endpoint (`/set/data/<name>`).
-    model_name: &'static str,
+    model_target: ProviderModelTarget,
     model_label: Key,
     saved: fn(&Config) -> Option<String>,
     offered: fn(&Config) -> Vec<Value>,
@@ -146,7 +153,7 @@ fn services() -> [Service; 4] {
             key_description: None,
             page: Some("https://console.groq.com/keys"),
             model_row: rows::GROQ_MODEL,
-            model_name: "selected_groq_whisper_model",
+            model_target: ProviderModelTarget::GroqWhisper,
             model_label: text::select_groq_whisper_model::LABEL,
             saved: |config| config.transcription().groq_whisper_model,
             offered: |config| config.offered().groq_whisper_models,
@@ -159,7 +166,7 @@ fn services() -> [Service; 4] {
             key_description: None,
             page: Some("https://platform.openai.com/api-keys"),
             model_row: rows::OPENAI_MODEL,
-            model_name: "selected_openai_whisper_model",
+            model_target: ProviderModelTarget::OpenAiWhisper,
             model_label: text::select_openai_whisper_model::LABEL,
             saved: |config| config.transcription().openai_whisper_model,
             offered: |config| config.offered().openai_whisper_models,
@@ -172,7 +179,7 @@ fn services() -> [Service; 4] {
             key_description: None,
             page: Some("https://console.deepgram.com/"),
             model_row: rows::DEEPGRAM_MODEL,
-            model_name: "selected_deepgram_model",
+            model_target: ProviderModelTarget::Deepgram,
             model_label: text::select_deepgram_model::LABEL,
             saved: |config| config.transcription().deepgram_model,
             offered: |config| config.offered().deepgram_models,
@@ -185,7 +192,7 @@ fn services() -> [Service; 4] {
             key_description: Some(text::custom_whisper_auth_key::DESC),
             page: None,
             model_row: rows::CUSTOM_MODEL,
-            model_name: "selected_custom_whisper_model",
+            model_target: ProviderModelTarget::CustomWhisper,
             model_label: text::select_custom_whisper_model::LABEL,
             saved: |config| config.transcription().custom_whisper_model,
             offered: |config| config.offered().custom_whisper_models,
@@ -196,8 +203,7 @@ fn services() -> [Service; 4] {
 /// One of the four thresholds of the Whisper filter: a number the slider holds in hundredths.
 struct Threshold {
     row: &'static str,
-    /// Its name in its endpoint.
-    name: &'static str,
+    field: WhisperThresholdField,
     label: Key,
     description: Key,
     saved: fn(&Config) -> f64,
@@ -208,11 +214,11 @@ struct Threshold {
 fn thresholds() -> [Threshold; 4] {
     use text::whisper_filter::*;
     [
-        Threshold { row: rows::MIC_AVG_LOGPROB, name: "mic_avg_logprob", label: mic_avg_logprob::LABEL, description: mic_avg_logprob::DESC, saved: |config| config.transcription().mic_avg_logprob, min: -200, max: 0 },
-        Threshold { row: rows::MIC_NO_SPEECH_PROB, name: "mic_no_speech_prob", label: mic_no_speech_prob::LABEL, description: mic_no_speech_prob::DESC, saved: |config| config.transcription().mic_no_speech_prob, min: 0, max: 100 },
+        Threshold { row: rows::MIC_AVG_LOGPROB, field: WhisperThresholdField::MicAvgLogprob, label: mic_avg_logprob::LABEL, description: mic_avg_logprob::DESC, saved: |config| config.transcription().mic_avg_logprob, min: -200, max: 0 },
+        Threshold { row: rows::MIC_NO_SPEECH_PROB, field: WhisperThresholdField::MicNoSpeechProb, label: mic_no_speech_prob::LABEL, description: mic_no_speech_prob::DESC, saved: |config| config.transcription().mic_no_speech_prob, min: 0, max: 100 },
         Threshold {
             row: rows::SPEAKER_AVG_LOGPROB,
-            name: "speaker_avg_logprob",
+            field: WhisperThresholdField::SpeakerAvgLogprob,
             label: speaker_avg_logprob::LABEL,
             description: speaker_avg_logprob::DESC,
             saved: |config| config.transcription().speaker_avg_logprob,
@@ -221,7 +227,7 @@ fn thresholds() -> [Threshold; 4] {
         },
         Threshold {
             row: rows::SPEAKER_NO_SPEECH_PROB,
-            name: "speaker_no_speech_prob",
+            field: WhisperThresholdField::SpeakerNoSpeechProb,
             label: speaker_no_speech_prob::LABEL,
             description: speaker_no_speech_prob::DESC,
             saved: |config| config.transcription().speaker_no_speech_prob,
@@ -245,8 +251,7 @@ pub fn said_hundredths(value: i64) -> String {
 /// One of the six timeouts and counts, chosen in whole numbers.
 struct Count {
     row: &'static str,
-    /// Its name in its endpoint.
-    name: &'static str,
+    field: TranscriptionCountField,
     label: Key,
     description: Key,
     saved: fn(&Config) -> i64,
@@ -255,9 +260,9 @@ struct Count {
 
 fn mic_counts() -> [Count; 3] {
     [
-        Count { row: rows::MIC_RECORD_TIMEOUT, name: "mic_record_timeout", label: text::mic_record_timeout::LABEL, description: text::mic_record_timeout::DESC, saved: |config| config.transcription().mic_record_timeout, max: 30 },
-        Count { row: rows::MIC_PHRASE_TIMEOUT, name: "mic_phrase_timeout", label: text::mic_phrase_timeout::LABEL, description: text::mic_phrase_timeout::DESC, saved: |config| config.transcription().mic_phrase_timeout, max: 30 },
-        Count { row: rows::MIC_MAX_PHRASES, name: "mic_max_phrases", label: text::mic_max_phrase::LABEL, description: text::mic_max_phrase::DESC, saved: |config| config.transcription().mic_max_phrases, max: 30 },
+        Count { row: rows::MIC_RECORD_TIMEOUT, field: TranscriptionCountField::MicRecordTimeout, label: text::mic_record_timeout::LABEL, description: text::mic_record_timeout::DESC, saved: |config| config.transcription().mic_record_timeout, max: 30 },
+        Count { row: rows::MIC_PHRASE_TIMEOUT, field: TranscriptionCountField::MicPhraseTimeout, label: text::mic_phrase_timeout::LABEL, description: text::mic_phrase_timeout::DESC, saved: |config| config.transcription().mic_phrase_timeout, max: 30 },
+        Count { row: rows::MIC_MAX_PHRASES, field: TranscriptionCountField::MicMaxPhrases, label: text::mic_max_phrase::LABEL, description: text::mic_max_phrase::DESC, saved: |config| config.transcription().mic_max_phrases, max: 30 },
     ]
 }
 
@@ -265,7 +270,7 @@ fn speaker_counts() -> [Count; 3] {
     [
         Count {
             row: rows::SPEAKER_RECORD_TIMEOUT,
-            name: "speaker_record_timeout",
+            field: TranscriptionCountField::SpeakerRecordTimeout,
             label: text::speaker_record_timeout::LABEL,
             description: text::speaker_record_timeout::DESC,
             saved: |config| config.transcription().speaker_record_timeout,
@@ -273,7 +278,7 @@ fn speaker_counts() -> [Count; 3] {
         },
         Count {
             row: rows::SPEAKER_PHRASE_TIMEOUT,
-            name: "speaker_phrase_timeout",
+            field: TranscriptionCountField::SpeakerPhraseTimeout,
             label: text::speaker_phrase_timeout::LABEL,
             description: text::speaker_phrase_timeout::DESC,
             saved: |config| config.transcription().speaker_phrase_timeout,
@@ -281,7 +286,7 @@ fn speaker_counts() -> [Count; 3] {
         },
         Count {
             row: rows::SPEAKER_MAX_PHRASES,
-            name: "speaker_max_phrases",
+            field: TranscriptionCountField::SpeakerMaxPhrases,
             label: text::speaker_max_phrase::LABEL,
             description: text::speaker_max_phrase::DESC,
             saved: |config| config.transcription().speaker_max_phrases,
@@ -504,13 +509,15 @@ impl TranscriptionPage {
             self.asr_destination.sent = Some(typed.to_owned());
             self.asr_check_models = None;
             self.asr_check_error = None;
-            if self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "base_url": typed }))) {
+            let change = Option::<RealtimeSettingsChange>::from_request(&json!({ "base_url": typed }));
+            if self.writes.send_command(link, id, CoreCommand::SetRealtimeAsrSettings(change)) {
                 self.texts.sent(id);
             }
             return;
         }
         if id == rows::CAPTION_MODEL {
-            if self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "model": typed.trim() }))) {
+            let change = Option::<RealtimeSettingsChange>::from_request(&json!({ "model": typed.trim() }));
+            if self.writes.send_command(link, id, CoreCommand::SetRealtimeAsrSettings(change)) {
                 self.texts.sent(id);
             }
             return;
@@ -527,7 +534,12 @@ impl TranscriptionPage {
             self.texts.forget(rows::CUSTOM_KEY);
             self.destination.candidate = None;
             self.destination.sent = Some(typed.to_owned());
-            if self.writes.send(link, id, &endpoint::set_data("custom_whisper_url"), Some(&json!(typed))) {
+            let url = Option::<ApiUrlInput>::from_request(&json!(typed));
+            if self.writes.send_command(
+                link,
+                id,
+                CoreCommand::SetProviderUrl { target: ProviderUrlTarget::CustomWhisper, url },
+            ) {
                 self.texts.sent(id);
             }
             return;
@@ -754,7 +766,7 @@ impl TranscriptionPage {
                     });
                 });
                 if check_clicked {
-                    self.asr_check.send(link, &endpoint::get_data("realtime_asr_models"), Some(&json!({ "source": "mic" })));
+                    self.asr_check.send_command(link, CoreCommand::GetRealtimeAsrModels(Some(ModelsSource::MIC)));
                     ui.request_repaint();
                 }
             }
@@ -772,7 +784,8 @@ impl TranscriptionPage {
                     refusal: None,
                 };
                 if let Some(chosen) = choice_row(ui, theme, page, row) {
-                    self.writes.send(link, rows::CAPTION_MODEL, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "model": chosen })));
+                    let change = Option::<RealtimeSettingsChange>::from_request(&json!({ "model": chosen }));
+                    self.writes.send_command(link, rows::CAPTION_MODEL, CoreCommand::SetRealtimeAsrSettings(change));
                     ui.request_repaint();
                 }
             }
@@ -847,7 +860,8 @@ impl TranscriptionPage {
         if let Some(chosen) = choice_row(ui, theme, page, row)
             && let Some(link) = link
         {
-            self.writes.send(link, rows::SERVER, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "server": chosen })));
+            let change = Option::<RealtimeSettingsChange>::from_request(&json!({ "server": chosen }));
+            self.writes.send_command(link, rows::SERVER, CoreCommand::SetRealtimeAsrSettings(change));
         }
         if let Some(link) = link.filter(|_| ready) {
             self.caption_access(ui, theme, page, config, link);
@@ -969,15 +983,11 @@ impl TranscriptionPage {
             && let Some(link) = link
         {
             if chosen.is_empty() {
-                self.writes.send(
-                    link,
-                    rows::LISTENING_MODEL,
-                    &endpoint::set_data("speech_server_settings"),
-                    Some(&json!({
-                        "profiles": { "asr": { "listening_model": "" } },
-                        "expected_listening_model": saved_listening,
-                    })),
-                );
+                let change = Option::<SpeechServerSettingsChange>::from_request(&json!({
+                    "profiles": { "asr": { "listening_model": "" } },
+                    "expected_listening_model": saved_listening,
+                }));
+                self.writes.send_command(link, rows::LISTENING_MODEL, CoreCommand::SetSpeechServerSettings(change));
             } else if !servers_busy && downloaded.iter().any(|(id, _)| *id == chosen) {
                 self.choose_listening_model(link, &chosen, config, now);
             }
@@ -1041,7 +1051,8 @@ impl TranscriptionPage {
             && let Some(link) = link
         {
             let change = if chosen == recognition_language::PRESET { json!({ "follow_preset": true }) } else { json!({ "language": chosen, "follow_preset": false }) };
-            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): change })));
+            let parsed = Option::<RealtimeSettingsChange>::from_request(&json!({ (input): change }));
+            self.writes.send_command(link, id, CoreCommand::SetRealtimeAsrSettings(parsed));
             ui.request_repaint();
         }
         if !realtime.bundled() { return; }
@@ -1064,7 +1075,8 @@ impl TranscriptionPage {
         if let Some(chosen) = choice_row(ui, theme, page, row)
             && let Some(link) = link
         {
-            self.writes.send(link, id, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ (input): { "fallback_model": chosen } })));
+            let parsed = Option::<RealtimeSettingsChange>::from_request(&json!({ (input): { "fallback_model": chosen } }));
+            self.writes.send_command(link, id, CoreCommand::SetRealtimeAsrSettings(parsed));
             ui.request_repaint();
         }
         if needs_model && !candidates.iter().any(|m| recognition_language::refusal(m, catalog, &preset, saved).is_none())
@@ -1136,7 +1148,7 @@ impl TranscriptionPage {
         }
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link
-            && self.writes.send(link, rows::ENGINE, &endpoint::set_data("selected_transcription_engine"), Some(&json!(chosen)))
+            && self.writes.send_command(link, rows::ENGINE, CoreCommand::SetSelectedTranscriptionEngine(Text(chosen.clone())))
         {
             self.engine_asked = Some(chosen);
             self.engine_not_chosen = false;
@@ -1200,7 +1212,11 @@ impl TranscriptionPage {
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link
         {
-            self.writes.send(link, service.model_row, &endpoint::set_data(service.model_name), Some(&json!(chosen)));
+            self.writes.send_command(
+                link,
+                service.model_row,
+                CoreCommand::SetProviderModel { target: service.model_target, model: Text(chosen) },
+            );
             ui.request_repaint();
         }
     }
@@ -1226,7 +1242,11 @@ impl TranscriptionPage {
         if let Some(value) = slider_row(ui, theme, page, &mut self.sliders, row)
             && let Some(link) = link
         {
-            self.writes.send(link, threshold.row, &endpoint::set_data(threshold.name), Some(&json!(value as f64 / 100.0)));
+            self.writes.send_command(
+                link,
+                threshold.row,
+                CoreCommand::SetWhisperThreshold { field: threshold.field, value: Measure(Some(value as f64 / 100.0)) },
+            );
             ui.request_repaint();
         }
     }
@@ -1296,14 +1316,14 @@ impl TranscriptionPage {
             } else {
                 let mut whole = listed.clone();
                 whole.extend(added);
-                if self.writes.send(link, rows::MIC_WORD_FILTER, &endpoint::set_data("mic_word_filter"), Some(&json!(whole))) {
+                if self.writes.send_command(link, rows::MIC_WORD_FILTER, CoreCommand::SetMicWordFilter(Some(WordFilterList(whole)))) {
                     self.texts.sent(rows::MIC_WORD_FILTER);
                 }
             }
             ui.request_repaint();
         } else if let Some(word) = remove {
-            let whole: Vec<&String> = listed.iter().filter(|listed| **listed != word).collect();
-            self.writes.send(link, rows::MIC_WORD_FILTER, &endpoint::set_data("mic_word_filter"), Some(&json!(whole)));
+            let whole: Vec<String> = listed.into_iter().filter(|listed| *listed != word).collect();
+            self.writes.send_command(link, rows::MIC_WORD_FILTER, CoreCommand::SetMicWordFilter(Some(WordFilterList(whole))));
             ui.request_repaint();
         }
     }
@@ -1341,7 +1361,11 @@ impl TranscriptionPage {
         }
         self.count_problem = None;
         if let Some(link) = link {
-            self.writes.send(link, count.row, &endpoint::set_data(count.name), Some(&json!(chosen)));
+            self.writes.send_command(
+                link,
+                count.row,
+                CoreCommand::SetTranscriptionCount { field: count.field, value: Int(Some(chosen)) },
+            );
             ui.request_repaint();
         }
     }

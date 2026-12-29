@@ -504,7 +504,7 @@ fn get_settings(core: &Core) -> Reply {
 
 /// The change a window sent, read at the boundary ([`crate::protocol::input`]): `None` when it
 /// was refused.
-fn set_settings(core: &Core, change: Option<SpeechServerSettingsChange>) -> Reply {
+pub(crate) fn set_settings(core: &Core, change: Option<SpeechServerSettingsChange>) -> Reply {
     let Some(change) = change else {
         return refused(400, Code::SpeechServerSettingsInvalid.as_str());
     };

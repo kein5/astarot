@@ -126,10 +126,13 @@ impl AvatarControls {
         for push in &pushes {
             if on && push.endpoint == CONTROL_LINE && push.status == 200 && push.result["action"] == "phrase" {
                 // Each edge is a separate input, even if two presses arrive in one frame.
-                link.send("/run/send_message_box", Some(&serde_json::json!({
+                let payload = serde_json::json!({
                     "id": format!("avatar-{}", push.seq),
-                    "avatar_phrase": push.result["slot"], "epoch": push.result["epoch"]
-                })));
+                    "avatar_phrase": push.result["slot"],
+                    "epoch": push.result["epoch"],
+                });
+                let request = <astarot_core::protocol::input::SendMessageBoxRequest as astarot_core::protocol::input::FromRequest>::from_request(&payload);
+                link.send_command(astarot_core::dispatch::CoreCommand::SendMessageBox(request));
             }
         }
         self.take(pushes, on);

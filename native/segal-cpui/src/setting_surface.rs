@@ -2,7 +2,7 @@
 use crate::tokens::SegalTheme;
 use cpui::{FontWeight, Ui, accesskit::Role};
 
-/// Group rows by heading and spacing without drawing a box or dividing lines.
+/// Group rows by heading and spacing on a rounded surface card.
 pub fn setting_group(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
     ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
         // The heading starts where its card does, under the page's own name.

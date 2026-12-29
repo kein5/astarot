@@ -21,12 +21,14 @@ pub mod keyboard;
 
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::SendMessageBoxRequest;
 use astarot_i18n::Key;
 use astarot_i18n::keys::main_page::message_log;
 use astarot_i18n::keys::{backend_errors, common_error, message_outputs};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 
 /// How many characters VRChat's chatbox shows, in UTF-16 units.
 pub const CHATBOX_MAX_LENGTH: usize = 144;
@@ -197,8 +199,15 @@ impl MessageBox {
         // Unique among the messages of every run: the time of day and this run's count.
         let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let id = format!("cpui-message-{}-{}", since_epoch.as_millis(), self.count);
-        let request = json!({ "id": id, "message": self.text });
-        self.send.send(link, &endpoint::run("send_message_box"), Some(&request));
+        self.send.send_command(
+            link,
+            CoreCommand::SendMessageBox(SendMessageBoxRequest::Text {
+                id: json!(id),
+                message: self.text.clone(),
+                voice_generation: None,
+                saved_phrase: None,
+            }),
+        );
         self.sent = Some(self.text.clone());
         if rules.clear_on_send {
             self.text.clear();
@@ -217,7 +226,7 @@ impl MessageBox {
         } else if self.typing_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= TYPING_EVERY) {
             self.typing_asked = Some(now);
             self.typing = true;
-            link.send(&endpoint::run("typing_message_box"), None);
+            link.send_command(CoreCommand::TypingMessageBox);
         }
     }
 
@@ -228,7 +237,7 @@ impl MessageBox {
 
     fn stop_typing(&mut self, link: &CoreLink) {
         if std::mem::take(&mut self.typing) && link.is_ready() {
-            link.send(&endpoint::run("stop_typing_message_box"), None);
+            link.send_command(CoreCommand::StopTypingMessageBox);
         }
     }
 }

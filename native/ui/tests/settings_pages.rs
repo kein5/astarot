@@ -97,13 +97,14 @@ impl App for Host {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
                 PageId::Vr => {
-                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now());
+                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
+                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now(), |ui, page| {
+                        self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
+                    });
                     if let Some(on) = self.captions.take_desktop_toggle() {
                         self.desktop_toggles.push(on);
                         self.desktop = Some(on);
                     }
-                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
-                    self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
                 }
                 PageId::Appearance => {
                     self.restart |= self.appearance.show_look(ui, &theme, page, &config, None);
@@ -1097,6 +1098,16 @@ fn the_about_page_says_what_the_app_is_and_opens_its_links() {
     assert!(stage.says("Version 0.8.0"));
     assert!(stage.says("an independent fork of VRCT"));
     assert!(stage.says("Original VRCT") && stage.says("VOICEVOX"));
+    use astarot_i18n::keys::config_page::about_vrct as about;
+    let credits = about::VOICE_CREDITS.to_string();
+    let count = credits.lines().count();
+    let summary = astarot_i18n::tr!(about::CREDITS_SUMMARY, count = count).to_string();
+    assert!(!stage.says(credits.lines().last().unwrap()));
+    stage.click(Role::Button, &summary);
+    for credit in credits.lines() {
+        assert!(stage.says(credit), "{credit}");
+    }
+    stage.click(Role::Button, &summary);
     // In English the disclaimer is its own original: no fold repeats it.
     assert!(stage.says("not endorsed by VRChat"));
     assert!(stage.find(Role::Button, "English original").is_none());
@@ -1688,7 +1699,7 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
 
     // The review only opens: nothing is downloaded before its consent.
     stage.click(Role::Button, "Review download (PP-OCRv6 small)");
-    assert!(stage.says("PP-OCRv6 small · Apache-2.0"));
+    assert!(stage.says("PP-OCRv6 small") && stage.says("Apache-2.0"));
     assert!(stage.node(Role::Button, "Agree and download").is_disabled());
     stage.click(Role::Button, "Back");
     assert!(stage.find(Role::Button, "Agree and download").is_none());

@@ -15,7 +15,7 @@ const MAX_SPEAKER_NAMESPACE: usize = 128;
 
 /// `/run/send_message_box`: either a regular typed/phrase message or an avatar menu phrase.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum SendMessageBoxRequest {
+pub enum SendMessageBoxRequest {
     AvatarPhrase {
         slot: Option<usize>,
         epoch: Option<u64>,
@@ -66,7 +66,7 @@ fn is_speaker_label(label: &str) -> bool {
 
 /// `/set/data/speaker_names`: `{"namespace": <session>, "names": {"A": "Mika", "B": ""}}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SpeakerNamesRequest {
+pub struct SpeakerNamesRequest {
     pub namespace: String,
     pub names: Vec<(String, String)>,
 }
@@ -103,7 +103,7 @@ fn saved_phrase_slot(value: &Value) -> Option<&'static str> {
 
 /// `/run/remove_saved_phrases_audio` and `/run/record_saved_phrases_audio`: `{"slot"}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SavedPhraseSlotRequest {
+pub struct SavedPhraseSlotRequest {
     pub slot: &'static str,
 }
 
@@ -116,7 +116,7 @@ impl FromRequest for Option<SavedPhraseSlotRequest> {
 
 /// `/run/import_saved_phrases_audio`: `{"slot", "path"}` where `path` is an absolute path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ImportSavedPhraseAudioRequest {
+pub struct ImportSavedPhraseAudioRequest {
     pub slot: &'static str,
     pub path: PathBuf,
 }
@@ -132,7 +132,7 @@ impl FromRequest for Option<ImportSavedPhraseAudioRequest> {
 
 /// `/run/play_saved_phrases_audio`: `{"slot"}` with optional queue-stamped `"_voice_generation"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PlaySavedPhraseAudioRequest {
+pub struct PlaySavedPhraseAudioRequest {
     pub slot: &'static str,
     pub voice_generation: Option<u64>,
 }
@@ -162,7 +162,7 @@ impl FromRequest for Option<VocabularyExportRequest> {
 
 /// `/run/fetch_vocabulary`: `{"url": "..."}` with whitespace trimmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VocabularyFetchRequest {
+pub struct VocabularyFetchRequest {
     pub url: String,
 }
 
@@ -175,7 +175,7 @@ impl FromRequest for VocabularyFetchRequest {
 
 /// `/run/virtual_mic_test`: `{"playback": "<device name>"}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VirtualMicTestRequest {
+pub struct VirtualMicTestRequest {
     pub playback: Option<String>,
 }
 
@@ -189,7 +189,7 @@ impl FromRequest for VirtualMicTestRequest {
 /// `/run/swap_translation_languages` and `/run/next_language_preset`: the context snapshot
 /// (`{"tab", "epoch", "generation", "running"}`) produced by `Core::language_hotkey_context`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LanguageHotkeyRequest {
+pub struct LanguageHotkeyRequest {
     pub tab: String,
     pub epoch: u64,
     pub generation: u64,

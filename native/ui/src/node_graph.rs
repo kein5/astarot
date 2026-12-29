@@ -1330,18 +1330,28 @@ impl NodeGraphViewState {
                             }
                         }
                         self.canvas.show_hint(ui);
-                        if project_snapshot.graph.nodes.is_empty() && !self.view_state.empty_workflow_hint_seen
-                            && !self.canvas.input_blocked && self.toast.is_none() && self.canvas.viewport.w > 1.0
-                        {
-                            self.tell(GraphToast {
-                                tone: ReadoutTone::Info,
-                                message: ng::settings::FIRST_EMPTY_HINT.to_string(),
-                                can_undo: false,
-                                undo_target: None,
-                            });
-                            self.view_state.empty_workflow_hint_seen = true;
-                            self.view_state_dirty = true;
-                            ui.request_repaint();
+                        if project_snapshot.graph.nodes.is_empty() && !self.canvas.input_blocked && self.toast.is_none() && floats && !focus_drawer {
+                            let free = self.free_canvas(right_drawer, active_overlay);
+                            const EMPTY_CARD_RADIUS: f32 = 14.;
+                            let width = (free.w - inset * 2.).min(360.);
+                            if width >= 235. && free.h >= 210. {
+                                ui.overlay(Place::At(free.x + (free.w - width) / 2., free.y + (free.h - 200.) / 2.))
+                                    .w(width).bg(theme.palette.rail).rounded(EMPTY_CARD_RADIUS).border(1., theme.palette.border)
+                                    .children(|ui| {
+                                        ui.column().w_fill().items_center().p(theme.spacing.large).gap(theme.spacing.small).children(|ui| {
+                                            ui.icon(IconName::Plus).size(24).text_color(theme.palette.primary);
+                                            ui.heading(tr!(ng::EMPTY_TITLE)).text_size(theme.typography.subheading);
+                                            ui.text(tr!(ng::settings::FIRST_EMPTY_HINT)).text_size(theme.typography.description);
+                                            if ui.button(tr!(ng::EMPTY_ADD)).icon(IconName::Plus).primary().small().disabled(!can_edit_graph).response().clicked() && can_edit_graph {
+                                                self.add_dialog.open(AddDialogMode::Palette);
+                                            }
+                                            if ui.button(tr!(ng::EMPTY_TEMPLATE)).outline().small().disabled(blocked).response().clicked() && !blocked {
+                                                self.template_dialog.open_dialog();
+                                            }
+                                            ui.text(tr!(ng::EMPTY_DOUBLE)).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
+                                        });
+                                    });
+                            }
                         }
                     }
 

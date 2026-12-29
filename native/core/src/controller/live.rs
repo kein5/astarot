@@ -9,18 +9,16 @@ use super::Core;
 pub mod protocol;
 pub mod transport;
 pub use protocol::{
-    ApplyWorkflowResponse, CLI_SCHEMA_V1, CliErrorBody, CliErrorDetails, CliErrorEnvelope,
-    CliSuccessEnvelope, CliUndoRef, CliWarning, DefaultLivePlanDocument, DeleteWorkflowCommitted,
-    DeleteWorkflowDryRun, DeleteWorkflowResponse, FeatureReadinessEntry, FeatureReadinessMap,
-    LanguageSlotDto, LegacyProjectDocument, LiveActiveFeatures, LiveEvent, LiveEventBody,
-    LiveResponse, LiveStatus, LiveVoiceStatus, McpPipelineFlags, MuteVoiceResponse,
-    MutatedWorkflowDocument, NodePortsDto, PlanDocumentResponse, PluginPackResponse,
+    ApplyWorkflowResponse, BudgetDetailDto, CLI_SCHEMA_V2, CliErrorBody, CliErrorDetails,
+    CliErrorEnvelope, CliSuccessEnvelope, CliUndoRef, CliWarning, DeleteWorkflowResponse,
+    FeatureReadinessEntry, FeatureReadinessMap, LanguageSlotDto, LegacyProjectDocument,
+    LiveActiveFeatures, LiveEvent, LiveEventBody, LiveResponse, LiveStatus, LiveVoiceStatus,
+    McpPipelineFlags, MuteVoiceResponse, NodePortsDto, PlanDocumentResponse, PluginPackResponse,
     PluginValidateActionDto, PluginValidateFileDto, PluginValidateNodeDto, PluginValidateResponse,
     PortSpecDto, PresetDocument, ProjectDocument, ReorderWorkflowsResponse, RouteSwitchDto,
-    SavedPlanDocument, Schema3GraphDocument, Schema3GraphNode, StartFeatureResponse,
-    StartFeatureResult, StoredWorkflowDocument, UndoDeleteWorkflowResponse, UnmuteVoiceCommitted,
-    UnmuteVoiceResponse, UnmuteVoiceUnchanged, UnresolvedPlanDocument, ValidResponse,
-    VoiceRouteSnapshot, WatchAckResponse, WorkflowDryRunDocument, WorkflowRef,
+    Schema3GraphDocument, Schema3GraphNode, StartFeatureResponse, StoredWorkflowDocument,
+    UndoDeleteWorkflowResponse, UnmuteVoiceResponse, ValidResponse, VoiceRouteSnapshot,
+    WatchAckResponse, WorkflowRef, WorkflowWriteAction, WorkflowWriteResponse,
 };
 use super::messages::plan::{
     Project,
@@ -43,8 +41,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Live protocol version spoken between `astarot-cli` and the running app.
-pub const LIVE_PROTOCOL_VERSION: u32 = 1;
+/// Live protocol version spoken between `astarot-cli` and the running app (`astarot-cli-2`, D6).
+pub const LIVE_PROTOCOL_VERSION: u32 = 2;
 
 /// Maximum NDJSON frame size in bytes (256 KiB).
 pub const MAX_LIVE_FRAME_BYTES: usize = 256 * 1024;
@@ -360,7 +358,7 @@ impl LiveUiSink for NoopUiSink {
 /// Injectable feature starter so live Stage 3 start can invoke the real Dispatcher in production
 /// and deterministic fakes in tests (e.g., racing a user stop mid-start).
 pub trait LiveFeatureStarter: Send + Sync {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError>;
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<(), PlanError>;
 }
 
 /// Real Dispatcher-backed feature starter (start endpoints only; never stop).
@@ -376,7 +374,7 @@ impl DispatcherFeatureStarter {
 }
 
 impl LiveFeatureStarter for DispatcherFeatureStarter {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<(), PlanError> {
         use crate::dispatch::CoreCommand;
         use crate::protocol::input::{DirectStart, TranscriptionOn, TtsOn};
 
@@ -453,8 +451,12 @@ impl LiveFeatureStarter for DispatcherFeatureStarter {
                     "feature_not_active_after_start".into(),
                 ]));
             }
-            StartFeatureResult::try_from(result)
-                .map_err(|reason| PlanError::ValidationFailed(vec![reason.to_owned()]))
+            if !(result.is_boolean() || result.is_object()) {
+                return Err(PlanError::ValidationFailed(vec![
+                    "feature_start_result_invalid_type".into(),
+                ]));
+            }
+            Ok(())
         } else if status == 409 || status == 423 {
             Err(PlanError::WorkflowBusy(vec![
                 result
@@ -1033,14 +1035,9 @@ impl LiveService {
             other => library.execute_checked(other, expected_rev, dry_run, recheck)?,
         };
         let (response, committed_meta) = match res {
-            FileResponse::WorkflowDryRun(preview) => (LiveResponse::WorkflowDryRun(preview), None),
-            FileResponse::WorkflowMutated(mutated) => {
-                let meta = (mutated.document.project_id, mutated.document.revision);
-                (LiveResponse::WorkflowMutated(mutated), Some(meta))
-            }
-            FileResponse::WorkflowSaved(saved) => {
-                let meta = (saved.project_id, saved.revision);
-                (LiveResponse::WorkflowSaved(saved), Some(meta))
+            FileResponse::WorkflowWrite(write) => {
+                let meta = (!write.dry_run).then_some((write.document.project_id, write.document.revision));
+                (LiveResponse::WorkflowWrite(write), meta)
             }
             _ => return Err(PlanError::Io),
         };
@@ -1066,13 +1063,16 @@ impl LiveService {
             LiveRequest::GetPlan { id } => {
                 if id == 0 {
                     let p = self.core.default_project();
-                    return Ok(LiveResponse::Plan(PlanDocumentResponse::DefaultLive(
-                        DefaultLivePlanDocument {
-                            graph: p.schema3_graph_document(false),
-                            provider_matches: true,
-                            unresolved: false,
-                        },
-                    )));
+                    let doc = p.encode_document();
+                    return Ok(LiveResponse::Plan(PlanDocumentResponse {
+                        project_id: 0,
+                        revision: p.revision,
+                        name: "default".into(),
+                        schema: Some(doc.schema),
+                        unresolved: false,
+                        provider_matches: Some(true),
+                        document: Some(StoredWorkflowDocument::Schema3(doc)),
+                    }));
                 }
                 match library.execute(FileRequest::GetPlan(id), None, false)? {
                     FileResponse::Plan(plan) => Ok(LiveResponse::Plan(plan)),
@@ -1247,12 +1247,12 @@ impl LiveService {
             }
         }
 
-        // Already running: return unchanged without restarting.
+        // Already running: return uniform D2 object with changed=false without restarting.
         if self.core.active_features()[feature.active_index()] {
-            return Ok(StartFeatureResponse::Unchanged {
+            return Ok(StartFeatureResponse {
                 feature,
-                started: true,
-                unchanged: true,
+                active: true,
+                changed: false,
             });
         }
 
@@ -1289,7 +1289,7 @@ impl LiveService {
             ));
         }
 
-        let starter_result = starter.start(&self.core, feature)?;
+        starter.start(&self.core, feature)?;
 
         // Re-check stop generation, capability generation, and applied workflow after start returns.
         if self.core.live().stop_generation() != start_stop_gen {
@@ -1320,11 +1320,10 @@ impl LiveService {
         self.core
             .live()
             .emit_event(LiveEventBody::FeatureStarted { feature });
-        Ok(StartFeatureResponse::Started {
+        Ok(StartFeatureResponse {
             feature,
-            started: true,
-            unchanged: false,
-            result: starter_result,
+            active: true,
+            changed: true,
         })
     }
 
@@ -1365,7 +1364,7 @@ impl LiveService {
         });
         Ok(MuteVoiceResponse {
             muted: true,
-            unchanged: was_muted,
+            changed: !was_muted,
             mute_origin: origin,
             route_id,
             observation_generation: obs_gen,
@@ -1387,17 +1386,23 @@ impl LiveService {
             return Err(PlanError::WorkflowBusy(vec!["voice_route_transitioning".into()]));
         }
 
-        let (current_obs, prev_origin, _) = self.core.live().voice_observation(&route_id);
+        let (current_obs, prev_origin, obs_gen) = self.core.live().voice_observation(&route_id);
         if expected_observation != current_obs {
             return Err(PlanError::RevisionConflict);
         }
         if !voice.muted() {
-            return Ok(UnmuteVoiceResponse::Unchanged(UnmuteVoiceUnchanged {
+            return Ok(UnmuteVoiceResponse {
                 unmuted: true,
-                unchanged: true,
+                committed: false,
+                changed: false,
+                request_id: None,
+                previous_mute_origin: prev_origin,
                 route_id,
+                observation_generation: obs_gen,
                 observation_token: current_obs,
-            }));
+                route: route_status,
+                recording_errors: Vec::new(),
+            });
         }
 
         let request_id = self.core.live().audit_seq.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1561,18 +1566,18 @@ impl LiveService {
             observation_token: new_obs.clone(),
         });
 
-        Ok(UnmuteVoiceResponse::Committed(UnmuteVoiceCommitted {
+        Ok(UnmuteVoiceResponse {
             unmuted: true,
             committed: true,
-            unchanged: false,
-            request_id,
+            changed: true,
+            request_id: Some(request_id),
             previous_mute_origin: prev_origin,
             route_id: route_id_now,
             observation_generation: new_obs_gen,
             observation_token: new_obs,
             route: after_route,
-            recording_error: recording_errors,
-        }))
+            recording_errors,
+        })
     }
 }
 

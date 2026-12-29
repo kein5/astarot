@@ -955,7 +955,27 @@ impl Voice {
     }
 
     fn route_status(&self) -> Value {
-        serde_json::to_value(self.route_status_typed()).expect("voice route status serializes")
+        let snap = self.route_status_typed();
+        let mut out = json!({
+            "phase": snap.phase,
+            "managed": snap.managed,
+            "requested_muted": snap.requested_muted,
+            "observed_muted": snap.observed_muted,
+            "ready": snap.ready,
+            "pending": snap.pending,
+            "error": snap.error,
+            "preparing": snap.preparing,
+            "generation": snap.generation,
+            "closed": snap.closed,
+            "requested_direct_suppressed": snap.requested_direct_suppressed,
+            "observed_direct_suppressed": snap.observed_direct_suppressed,
+            "observation_id": snap.observation_id,
+            "covers_direct": snap.covers_direct,
+        });
+        if let Some(notice) = snap.notice {
+            out["notice"] = json!(notice);
+        }
+        out
     }
 
     /// The user closed the notice of the virtual microphone's new name.
@@ -2703,6 +2723,11 @@ impl Core {
         self.voice().map(|voice| voice.bus.status().tts_generation)
     }
 
+    /// Current voice bus generation, or `None` when the voice subsystem is not active.
+    pub(crate) fn voice_bus_generation(&self) -> Option<u64> {
+        self.voice().map(|voice| voice.bus.generation())
+    }
+
     /// Current direct-voice generation, or `None` when the voice subsystem is not active.
     pub(crate) fn direct_voice_generation(&self) -> Option<u64> {
         self.voice().map(|voice| voice.direct.health().generation)
@@ -2757,6 +2782,29 @@ impl Core {
         with_voice(self, Voice::stop_audition)
     }
 
+    pub(crate) fn set_tts_auth_key_command(
+        self: &Arc<Self>,
+        role: &'static str,
+        request: Result<crate::protocol::input::SpeechRemoteAuthKey, crate::protocol::input::SpeechRemoteAuthKeyError>,
+    ) -> Reply {
+        with_voice(self, |voice| voice.set_tts_auth_key(self, role, request))
+    }
+
+    pub(crate) fn close_rename_notice_command(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| voice.close_rename_notice(self))
+    }
+
+    pub(crate) fn set_voice_settings_command(
+        self: &Arc<Self>,
+        change: Option<VoiceSettingsChange>,
+    ) -> Reply {
+        with_voice(self, |voice| voice.set_settings(self, change))
+    }
+
+    pub(crate) fn voice_audition_state_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.audition.status()))
+    }
+
     pub(crate) fn voice_status_reply(self: &Arc<Self>) -> Reply {
         with_voice(self, |voice| ok(voice.status()))
     }
@@ -2771,6 +2819,61 @@ impl Core {
 
     pub(crate) fn direct_voice_state_reply(self: &Arc<Self>) -> Reply {
         with_voice(self, |voice| ok(voice.direct_state()))
+    }
+
+    pub(crate) fn tts_model_options_reply(self: &Arc<Self>, query: Option<TtsModelQuery>) -> Reply {
+        with_voice(self, |voice| voice.model_options(self, query))
+    }
+
+    pub(crate) fn tts_engine_voices_reply(self: &Arc<Self>, query: Option<EngineVoicesQuery>) -> Reply {
+        with_voice(self, |voice| voice.engine_voices(query))
+    }
+
+    pub(crate) fn voice_output_devices_reply(
+        self: &Arc<Self>,
+        query: crate::protocol::input::connections::VoiceOutputDevicesQuery,
+    ) -> Reply {
+        with_voice(self, |voice| voice.output_devices(self, query.talk_ai))
+    }
+
+    pub(crate) fn set_direct_voice_settings_reply(
+        self: &Arc<Self>,
+        settings: Option<DirectVoiceSettings>,
+    ) -> Reply {
+        with_voice(self, |voice| voice.set_direct_settings(self, settings))
+    }
+
+    pub(crate) fn vc_runtime_catalog_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.runtimes.catalog()))
+    }
+
+    pub(crate) fn vc_runtime_state_reply(self: &Arc<Self>) -> Reply {
+        with_voice(self, |voice| ok(voice.runtimes.state()))
+    }
+
+    pub(crate) fn start_vc_runtime_setup_reply(self: &Arc<Self>, request: Option<SetupRequest>) -> Reply {
+        with_voice(self, |voice| {
+            let Some(request) = request else { return runtime_refused(VcCode::VcRuntimeRequestInvalid) };
+            match voice.runtimes.start(&request) {
+                Ok(state) => ok(state),
+                Err(code) => runtime_refused(code),
+            }
+        })
+    }
+
+    pub(crate) fn cancel_vc_runtime_setup_reply(
+        self: &Arc<Self>,
+        cancel: Option<VcRuntimeCancel>,
+    ) -> Reply {
+        with_voice(self, |voice| {
+            let Some(VcRuntimeCancel { id, job_id }) = cancel else {
+                return refused(400, UiErrorCode::DownloadRequestInvalid.as_str());
+            };
+            match voice.runtimes.cancel(&id, &job_id) {
+                Ok(state) => ok(state),
+                Err(code) => runtime_refused(code),
+            }
+        })
     }
 
     /// Stamps a request before it waits in the queue: a stop meanwhile invalidates its speech

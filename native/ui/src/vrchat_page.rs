@@ -30,7 +30,8 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout, text_link};
 use serde_json::Value;
 
-use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+use astarot_core::dispatch::CoreCommand;
+use crate::core_link::{CoreLink, Push, RequestSlot};
 use crate::message_format::{FormatEditor, FormatKind};
 use crate::setting_rows::{SwitchRow, Writes, page_pointer, switch_row};
 use crate::settings_frame::{PageId, PageUi, sections};
@@ -194,7 +195,7 @@ impl VrchatPage {
         // What the core last said of the reception, also before it is ready: it says it while it
         // starts. The link keeps the newest of these lines however many others came since, so a
         // page that was not shown meanwhile reads what holds now.
-        if let Some(said) = link.latest_push(OSC_QUERY_LINE) {
+        if let Some(said) = link.latest_event(crate::core_link::LatestPush::OscQuery) {
             self.reception.take(&said);
         }
         if !ready {
@@ -222,7 +223,7 @@ impl VrchatPage {
         }
         if due {
             self.asked = Some(now);
-            self.presence_read.send(link, &endpoint::get_data("vrchat_osc_presence"), None);
+            self.presence_read.send_command(link, CoreCommand::GetVrchatOscPresence);
         }
         Some(self.asked.map_or(Duration::ZERO, |asked| (asked + PRESENCE_EVERY).saturating_duration_since(now)))
     }

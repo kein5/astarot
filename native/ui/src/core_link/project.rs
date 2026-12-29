@@ -2,6 +2,9 @@
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use astarot_core::dispatch::{CoreCommand, CoreSwitch};
+use astarot_core::protocol::input::TranscriptionOff;
+
 use super::{
     CoreLink, RequestSlot, Shared,
     talk_ai::{Phase, Snapshot},
@@ -28,15 +31,18 @@ impl CoreLink {
         let epoch = core.delivery_epoch();
         core.begin_recognition_translation_stop();
         let pending = [
-            "/run/stop_voice",
-            "/run/disable_tts",
-            "/set/disable/transcription_receive",
-            "/set/disable/translation",
-        ].into_iter().map(|endpoint| {
+            CoreCommand::StopVoice,
+            CoreCommand::DisableTts,
+            CoreCommand::DisableTranscriptionReceive(TranscriptionOff::default()),
+            CoreCommand::DisableTranslation,
+        ]
+        .into_iter()
+        .map(|command| {
             let mut request = RequestSlot::new();
-            request.send(self, endpoint, None);
+            request.send_command(self, command);
             request
-        }).collect();
+        })
+        .collect();
         ProjectStop { origin: Arc::downgrade(&self.shared), epoch, pending }
     }
 
@@ -50,22 +56,22 @@ impl CoreLink {
             None => core.revoke_delivery(),
         };
         let mut pending = Vec::new();
-        let mut stop = |endpoint| {
+        let mut stop = |command: CoreCommand| {
             let mut slot = RequestSlot::new();
-            slot.send(self, endpoint, None);
+            slot.send_command(self, command);
             pending.push(slot);
         };
         // A live session owns its stop and any late start replies, including consent.
         if !self.stop_talk_ai() {
-            stop("/set/disable/talk_ai");
+            stop(CoreCommand::DisableTalkAi);
         }
-        stop("/set/disable/transcription_receive");
-        stop("/set/disable/ocr_capture");
-        stop("/set/disable/check_mic_threshold");
-        stop("/set/disable/check_speaker_threshold");
-        stop("/run/stop_direct_voice");
-        stop("/run/disable_tts");
-        stop("/set/disable/translation");
+        stop(CoreCommand::DisableTranscriptionReceive(TranscriptionOff::default()));
+        stop(CoreCommand::DisableOcrCapture);
+        stop(CoreCommand::SetSwitch { switch: CoreSwitch::CheckMicThreshold, enabled: false });
+        stop(CoreCommand::SetSwitch { switch: CoreSwitch::CheckSpeakerThreshold, enabled: false });
+        stop(CoreCommand::StopDirectVoice);
+        stop(CoreCommand::DisableTts);
+        stop(CoreCommand::DisableTranslation);
         Some(ProjectStop {
             origin: Arc::downgrade(&self.shared),
             epoch,

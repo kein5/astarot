@@ -1,4 +1,7 @@
 use super::*;
+use astarot_core::protocol::input::{
+    TalkAiAvatarCornerInput, TalkAiAvatarModelInput, TalkAiAvatarSizeInput,
+};
 use astarot_i18n::keys::{path_picker, talk_ai::avatar as text_avatar};
 use astarot_platform::{
     DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest,
@@ -31,8 +34,11 @@ impl TalkAiPage {
                         Some(model::NOT_VRM)
                     }
                     Some(path) if astarot_core::controller::talk_ai::valid_avatar_model(path) => {
-                        self.writes
-                            .send(link, FILE, &endpoint::set_data(endpoint_name(FILE)), Some(&json!(path)));
+                        self.writes.send_command(
+                            link,
+                            FILE,
+                            CoreCommand::SetTalkAiAvatarModel(Some(TalkAiAvatarModelInput(path.to_owned()))),
+                        );
                         None
                     }
                     _ => Some(model::INVALID),
@@ -147,8 +153,12 @@ impl TalkAiPage {
                         .parse::<i64>()
                         .map(Value::from)
                         .unwrap_or(Value::String(next));
-                    self.writes
-                        .send(link, id, &endpoint::set_data(endpoint_name(id)), Some(&data));
+                    let command = match id {
+                        rows::AVATAR_CORNER => CoreCommand::SetTalkAiAvatarCorner(Option::<TalkAiAvatarCornerInput>::from_request(&data)),
+                        rows::AVATAR_SIZE => CoreCommand::SetTalkAiAvatarSize(Option::<TalkAiAvatarSizeInput>::from_request(&data)),
+                        _ => continue,
+                    };
+                    self.writes.send_command(link, id, command);
                 }
             }
         });

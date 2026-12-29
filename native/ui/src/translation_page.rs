@@ -23,6 +23,13 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
+use astarot_core::dispatch::{
+    CoreCommand, LocalServer, ProviderConnectionTarget, ProviderModelTarget, ProviderUrlTarget,
+};
+use astarot_core::protocol::input::{
+    ApiUrlInput, ExternalCliTranslationRequest, FromRequest, LlmTemperatureInput,
+    PapagoClientIdInput, StrictBool, Text, WeightChoice,
+};
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::translation as text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
@@ -34,7 +41,7 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
@@ -189,10 +196,14 @@ struct KeyService {
 }
 
 /// The model of a service, chosen among the ones it lists.
+enum ModelTarget {
+    Provider(ProviderModelTarget),
+    ChatgptPlan,
+}
+
 struct ModelChoice {
     row: &'static str,
-    /// Its name in its endpoint (`/set/data/<name>`).
-    name: &'static str,
+    target: ModelTarget,
     label: Key,
     saved: fn(&Config) -> Option<String>,
     offered: fn(&Config) -> Vec<Value>,
@@ -209,7 +220,7 @@ fn key_services() -> [KeyService; 7] {
             name: "plamo_auth_key",
             label: plamo_auth_key::LABEL,
             page: "https://plamo.preferredai.jp/api",
-            model: Some(ModelChoice { row: rows::PLAMO_MODEL, name: "selected_plamo_model", label: select_plamo_model::LABEL, saved: |config| config.translation().plamo_model, offered: |config| config.read(keys::SELECTABLE_PLAMO_MODEL_LIST) }),
+            model: Some(ModelChoice { row: rows::PLAMO_MODEL, target: ModelTarget::Provider(ProviderModelTarget::Plamo), label: select_plamo_model::LABEL, saved: |config| config.translation().plamo_model, offered: |config| config.read(keys::SELECTABLE_PLAMO_MODEL_LIST) }),
         },
         KeyService {
             row: rows::GEMINI_KEY,
@@ -217,7 +228,7 @@ fn key_services() -> [KeyService; 7] {
             name: "gemini_auth_key",
             label: gemini_auth_key::LABEL,
             page: "https://aistudio.google.com/api-keys",
-            model: Some(ModelChoice { row: rows::GEMINI_MODEL, name: "selected_gemini_model", label: select_gemini_model::LABEL, saved: |config| config.translation().gemini_model, offered: |config| config.read(keys::SELECTABLE_GEMINI_MODEL_LIST) }),
+            model: Some(ModelChoice { row: rows::GEMINI_MODEL, target: ModelTarget::Provider(ProviderModelTarget::Gemini), label: select_gemini_model::LABEL, saved: |config| config.translation().gemini_model, offered: |config| config.read(keys::SELECTABLE_GEMINI_MODEL_LIST) }),
         },
         KeyService {
             row: rows::OPENAI_KEY,
@@ -225,7 +236,7 @@ fn key_services() -> [KeyService; 7] {
             name: "openai_auth_key",
             label: openai_auth_key::LABEL,
             page: "https://platform.openai.com/api-keys",
-            model: Some(ModelChoice { row: rows::OPENAI_MODEL, name: "selected_openai_model", label: select_openai_model::LABEL, saved: |config| config.translation().openai_model, offered: |config| config.read(keys::SELECTABLE_OPENAI_MODEL_LIST) }),
+            model: Some(ModelChoice { row: rows::OPENAI_MODEL, target: ModelTarget::Provider(ProviderModelTarget::OpenAi), label: select_openai_model::LABEL, saved: |config| config.translation().openai_model, offered: |config| config.read(keys::SELECTABLE_OPENAI_MODEL_LIST) }),
         },
         KeyService {
             row: rows::GROQ_KEY,
@@ -233,7 +244,7 @@ fn key_services() -> [KeyService; 7] {
             name: "groq_auth_key",
             label: groq_auth_key::LABEL,
             page: "https://console.groq.com/keys",
-            model: Some(ModelChoice { row: rows::GROQ_MODEL, name: "selected_groq_model", label: select_groq_model::LABEL, saved: |config| config.translation().groq_model, offered: |config| config.read(keys::SELECTABLE_GROQ_MODEL_LIST) }),
+            model: Some(ModelChoice { row: rows::GROQ_MODEL, target: ModelTarget::Provider(ProviderModelTarget::Groq), label: select_groq_model::LABEL, saved: |config| config.translation().groq_model, offered: |config| config.read(keys::SELECTABLE_GROQ_MODEL_LIST) }),
         },
         KeyService {
             row: rows::OPENROUTER_KEY,
@@ -243,7 +254,7 @@ fn key_services() -> [KeyService; 7] {
             page: "https://openrouter.ai/keys",
             model: Some(ModelChoice {
                 row: rows::OPENROUTER_MODEL,
-                name: "selected_openrouter_model",
+                target: ModelTarget::Provider(ProviderModelTarget::OpenRouter),
                 label: select_openrouter_model::LABEL,
                 saved: |config| config.translation().openrouter_model,
                 offered: |config| config.read(keys::SELECTABLE_OPENROUTER_MODEL_LIST),
@@ -257,15 +268,6 @@ fn key_services() -> [KeyService; 7] {
 pub enum Server {
     LmStudio,
     Ollama,
-}
-
-impl Server {
-    fn name(self) -> &'static str {
-        match self {
-            Self::LmStudio => "lmstudio",
-            Self::Ollama => "ollama",
-        }
-    }
 }
 
 /// The page over a [`CoreLink`].
@@ -336,7 +338,11 @@ impl TranslationPage {
             return;
         }
         let mut slot = RequestSlot::new();
-        slot.send(link, &endpoint::get_data(&format!("connected_{}", server.name())), None);
+        let local = match server {
+            Server::LmStudio => LocalServer::LmStudio,
+            Server::Ollama => LocalServer::Ollama,
+        };
+        slot.send_command(link, CoreCommand::GetLocalServerConnected(local));
         self.connected_reads.push((server, slot));
     }
 
@@ -356,8 +362,8 @@ impl TranslationPage {
         if !self.asked || (due && self.catalog.is_none() && !self.catalog_read.is_pending()) {
             self.asked = true;
             self.asked_at = Some(now);
-            self.catalog_read.send(link, &endpoint::get_data("translation_catalog"), None);
-            self.chatgpt_plan_status_read.send(link, &endpoint::get_data("chatgpt_plan_status"), None);
+            self.catalog_read.send_command(link, CoreCommand::GetTranslationCatalog);
+            self.chatgpt_plan_status_read.send_command(link, CoreCommand::GetChatgptPlanStatus);
             for server in [Server::LmStudio, Server::Ollama] {
                 self.read_connected(link, server);
             }
@@ -371,7 +377,7 @@ impl TranslationPage {
             self.chatgpt_plan_status = Some(status);
         }
         if self.writes.take_ended(rows::CHATGPT_PLAN_ACCOUNT) || self.writes.take_ended(rows::CHATGPT_PLAN_CONSENT) {
-            self.chatgpt_plan_status_read.send(link, &endpoint::get_data("chatgpt_plan_status"), None);
+            self.chatgpt_plan_status_read.send_command(link, CoreCommand::GetChatgptPlanStatus);
         }
         if self.writes.take_ended(rows::EXTERNAL_CLI_TEST) {
             self.external_cli_test_ok = self.writes.refusal(rows::EXTERNAL_CLI_TEST).is_none();
@@ -452,40 +458,68 @@ impl TranslationPage {
     fn save_text(&mut self, id: &'static str, typed: &str, config: &Config, link: Option<&CoreLink>) {
         let Some(link) = link else { return };
         let translation = config.translation();
-        let (name, value, problem): (String, Value, Option<String>) = match id {
+        let (command, value_str, problem): (CoreCommand, Option<&str>, Option<String>) = match id {
             rows::TEMPERATURE => {
                 let typed = typed.trim();
-                ("llm_translation_temperature".into(), json!(typed), (!temperature_holds(typed)).then(|| text::llm_translation_temperature::errors::INVALID.to_string()))
+                (
+                    CoreCommand::SetLlmTranslationTemperature(Option::<LlmTemperatureInput>::from_request(&json!(typed))),
+                    Some(typed),
+                    (!temperature_holds(typed)).then(|| text::llm_translation_temperature::errors::INVALID.to_string()),
+                )
             }
-            rows::EXTERNAL_CLI_EXECUTABLE => {
-                ("external_cli_translation".into(), json!({ "executable": typed.trim() }), None)
-            }
-            rows::EXTERNAL_CLI_MODEL => {
-                ("external_cli_translation".into(), json!({ "model": typed.trim() }), None)
-            }
+            rows::EXTERNAL_CLI_EXECUTABLE => (
+                CoreCommand::SetExternalCliTranslation(ExternalCliTranslationRequest::from_request(&json!({ "executable": typed.trim() }))),
+                None,
+                None,
+            ),
+            rows::EXTERNAL_CLI_MODEL => (
+                CoreCommand::SetExternalCliTranslation(ExternalCliTranslationRequest::from_request(&json!({ "model": typed.trim() }))),
+                None,
+                None,
+            ),
             rows::EXTERNAL_CLI_TIMEOUT => {
                 let trimmed = typed.trim();
                 let parsed = trimmed.parse::<u64>().ok().filter(|n| (5..=60).contains(n));
                 (
-                    "external_cli_translation".into(),
-                    json!({ "timeout_secs": parsed.unwrap_or(15) }),
+                    CoreCommand::SetExternalCliTranslation(ExternalCliTranslationRequest::from_request(&json!({ "timeout_secs": parsed.unwrap_or(15) }))),
+                    None,
                     parsed.is_none().then(|| text::external_cli::TIMEOUT_INVALID.to_string()),
                 )
             }
             rows::EXTERNAL_CLI_ARGS => {
                 let args: Vec<&str> = typed.split_whitespace().collect();
-                ("external_cli_translation".into(), json!({ "args": args }), None)
+                (
+                    CoreCommand::SetExternalCliTranslation(ExternalCliTranslationRequest::from_request(&json!({ "args": args }))),
+                    None,
+                    None,
+                )
             }
             rows::LMSTUDIO_URL | rows::OLLAMA_URL => {
                 let typed = typed.trim();
-                let (name, invalid) = if id == rows::LMSTUDIO_URL { ("lmstudio_url", text::lmstudio_url::errors::INVALID) } else { ("ollama_url", text::ollama_url::errors::INVALID) };
-                (name.into(), json!(typed), (!server_url_holds(typed)).then(|| invalid.to_string()))
+                let (target, invalid) = if id == rows::LMSTUDIO_URL {
+                    (ProviderUrlTarget::LmStudio, text::lmstudio_url::errors::INVALID)
+                } else {
+                    (ProviderUrlTarget::Ollama, text::ollama_url::errors::INVALID)
+                };
+                (
+                    CoreCommand::SetProviderUrl { target, url: Option::<ApiUrlInput>::from_request(&json!(typed)) },
+                    Some(typed),
+                    (!server_url_holds(typed)).then(|| invalid.to_string()),
+                )
             }
             rows::COMPATIBLE_URL => {
+                let typed = typed.trim();
                 self.texts.forget(rows::COMPATIBLE_KEY);
                 self.destination.candidate = None;
-                self.destination.sent = Some(typed.trim().to_owned());
-                ("openai_compatible_url".into(), json!(typed.trim()), None)
+                self.destination.sent = Some(typed.to_owned());
+                (
+                    CoreCommand::SetProviderUrl {
+                        target: ProviderUrlTarget::OpenAiCompatible,
+                        url: Option::<ApiUrlInput>::from_request(&json!(typed)),
+                    },
+                    Some(typed),
+                    None,
+                )
             }
             rows::PAPAGO_ID => {
                 let typed = typed.trim();
@@ -494,7 +528,11 @@ impl TranslationPage {
                     self.texts.sent(id);
                     return;
                 }
-                ("papago_client_id".into(), json!(typed), (!client_id_holds(typed)).then(|| text::papago_client_id::errors::INVALID.to_string()))
+                (
+                    CoreCommand::SetPapagoClientId(Option::<PapagoClientIdInput>::from_request(&json!(typed))),
+                    Some(typed),
+                    (!client_id_holds(typed)).then(|| text::papago_client_id::errors::INVALID.to_string()),
+                )
             }
             // Keys can only be submitted by the password field itself.
             _ => return,
@@ -511,7 +549,7 @@ impl TranslationPage {
             rows::PAPAGO_ID => Some(translation.papago_client_id),
             _ => None,
         };
-        if !self.writes.is_pending(id) && saved.as_ref().is_some_and(|saved| value.as_str() == Some(saved.as_str())) {
+        if !self.writes.is_pending(id) && saved.as_deref().is_some_and(|saved| value_str == Some(saved)) {
             // The saved address of the OpenAI-compatible server again: an address the core did
             // not save alone is given up, and a key typed next goes to the saved one alone.
             if id == rows::COMPATIBLE_URL {
@@ -521,7 +559,7 @@ impl TranslationPage {
             self.texts.sent(id);
             return;
         }
-        if self.writes.send(link, id, &endpoint::set_data(&name), Some(&value)) {
+        if self.writes.send_command(link, id, command) {
             self.texts.sent(id);
         }
     }
@@ -600,7 +638,14 @@ impl TranslationPage {
                 }
                 _ => {
                     if let Some(link) = link {
-                        self.writes.send(link, rows::MODEL, &endpoint::set_data("selected_ctranslate2_weight_type"), Some(&json!(chosen)));
+                        self.writes.send_command(
+                            link,
+                            rows::MODEL,
+                            CoreCommand::SetCtranslate2WeightType(WeightChoice {
+                                weight: chosen,
+                                accepted: false,
+                            }),
+                        );
                     }
                 }
             }
@@ -709,12 +754,16 @@ impl TranslationPage {
                     });
                 });
                 if check_clicked && let Some(link) = link {
-                    self.writes.send(link, rows::COMPATIBLE_CONNECTION, &endpoint::run("openai_compatible_connection"), None);
+                    self.writes.send_command(
+                        link,
+                        rows::COMPATIBLE_CONNECTION,
+                        CoreCommand::CheckProviderConnection(ProviderConnectionTarget::OpenAiCompatible),
+                    );
                     ui.request_repaint();
                 }
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
-                    name: "selected_openai_compatible_model",
+                    target: ModelTarget::Provider(ProviderModelTarget::OpenAiCompatible),
                     label: own_text::COMPATIBLE_MODEL,
                     saved: |config| config.translation().openai_compatible_model,
                     offered: |config| config.read(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST),
@@ -838,7 +887,11 @@ impl TranslationPage {
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link
         {
-            self.writes.send(link, model.row, &endpoint::set_data(model.name), Some(&json!(chosen)));
+            let command = match model.target {
+                ModelTarget::Provider(target) => CoreCommand::SetProviderModel { target, model: Text(chosen) },
+                ModelTarget::ChatgptPlan => CoreCommand::SetChatgptPlanModel(Text(chosen)),
+            };
+            self.writes.send_command(link, model.row, command);
             ui.request_repaint();
         }
     }
@@ -896,13 +949,17 @@ impl TranslationPage {
             focused
         });
         if check && let Some(link) = link {
-            self.writes.send(link, connection_row, &endpoint::run(&format!("{}_connection", server.name())), None);
+            let target = match server {
+                Server::LmStudio => ProviderConnectionTarget::LmStudio,
+                Server::Ollama => ProviderConnectionTarget::Ollama,
+            };
+            self.writes.send_command(link, connection_row, CoreCommand::CheckProviderConnection(target));
             ui.request_repaint();
         }
 
         let model = match server {
-            Server::LmStudio => ModelChoice { row: rows::LMSTUDIO_MODEL, name: "selected_lmstudio_model", label: text::select_lmstudio_model::LABEL, saved: |config| config.translation().lmstudio_model, offered: |config| config.read(keys::SELECTABLE_LMSTUDIO_MODEL_LIST) },
-            Server::Ollama => ModelChoice { row: rows::OLLAMA_MODEL, name: "selected_ollama_model", label: text::select_ollama_model::LABEL, saved: |config| config.translation().ollama_model, offered: |config| config.read(keys::SELECTABLE_OLLAMA_MODEL_LIST) },
+            Server::LmStudio => ModelChoice { row: rows::LMSTUDIO_MODEL, target: ModelTarget::Provider(ProviderModelTarget::LmStudio), label: text::select_lmstudio_model::LABEL, saved: |config| config.translation().lmstudio_model, offered: |config| config.read(keys::SELECTABLE_LMSTUDIO_MODEL_LIST) },
+            Server::Ollama => ModelChoice { row: rows::OLLAMA_MODEL, target: ModelTarget::Provider(ProviderModelTarget::Ollama), label: text::select_ollama_model::LABEL, saved: |config| config.translation().ollama_model, offered: |config| config.read(keys::SELECTABLE_OLLAMA_MODEL_LIST) },
         };
         let required = match server {
             Server::LmStudio => text::select_lmstudio_model::CONNECTION_REQUIRED,
@@ -931,7 +988,11 @@ impl TranslationPage {
             let consent_disabled = !ready || consent_pending;
             ui.checkbox(&mut consent, tr!(text::chatgpt_plan::CONSENT_LABEL)).disabled(consent_disabled);
             if consent != saved_consent && !consent_disabled && let Some(link) = link {
-                self.writes.send(link, rows::CHATGPT_PLAN_CONSENT, &endpoint::set_data("chatgpt_plan_consent"), Some(&json!(consent)));
+                self.writes.send_command(
+                    link,
+                    rows::CHATGPT_PLAN_CONSENT,
+                    CoreCommand::SetChatgptPlanConsent(Some(StrictBool(consent))),
+                );
                 ui.request_repaint();
             }
 
@@ -978,11 +1039,11 @@ impl TranslationPage {
                 });
             });
             if do_sign_in && let Some(link) = link {
-                self.writes.send(link, rows::CHATGPT_PLAN_ACCOUNT, &endpoint::run("chatgpt_plan_sign_in"), None);
+                self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignIn);
                 ui.request_repaint();
             }
             if do_sign_out && let Some(link) = link {
-                self.writes.send(link, rows::CHATGPT_PLAN_ACCOUNT, &endpoint::run("chatgpt_plan_sign_out"), None);
+                self.writes.send_command(link, rows::CHATGPT_PLAN_ACCOUNT, CoreCommand::ChatgptPlanSignOut);
                 ui.request_repaint();
             }
             if do_open_usage {
@@ -992,7 +1053,7 @@ impl TranslationPage {
 
             let model = ModelChoice {
                 row: rows::CHATGPT_PLAN_MODEL,
-                name: "selected_chatgpt_plan_model",
+                target: ModelTarget::ChatgptPlan,
                 label: text::chatgpt_plan::MODEL_LABEL,
                 saved: |config| config.translation().chatgpt_plan_model,
                 offered: |config| config.read(keys::SELECTABLE_CHATGPT_PLAN_MODEL_LIST),
@@ -1013,12 +1074,8 @@ impl TranslationPage {
             let consent_disabled = !ready || self.writes.is_pending(rows::EXTERNAL_CLI_CONSENT);
             ui.checkbox(&mut consent, tr!(text::external_cli::CONSENT_LABEL)).disabled(consent_disabled);
             if consent != cfg.consent_confirmed && !consent_disabled && let Some(link) = link {
-                self.writes.send(
-                    link,
-                    rows::EXTERNAL_CLI_CONSENT,
-                    &endpoint::set_data("external_cli_translation"),
-                    Some(&json!({ "consent_confirmed": consent })),
-                );
+                let req = ExternalCliTranslationRequest::from_request(&json!({ "consent_confirmed": consent }));
+                self.writes.send_command(link, rows::EXTERNAL_CLI_CONSENT, CoreCommand::SetExternalCliTranslation(req));
                 ui.request_repaint();
             }
 
@@ -1039,12 +1096,8 @@ impl TranslationPage {
                 },
             );
             if let Some(preset) = preset_chosen && let Some(link) = link {
-                self.writes.send(
-                    link,
-                    rows::EXTERNAL_CLI_PRESET,
-                    &endpoint::set_data("external_cli_translation"),
-                    Some(&json!({ "preset": preset })),
-                );
+                let req = ExternalCliTranslationRequest::from_request(&json!({ "preset": preset }));
+                self.writes.send_command(link, rows::EXTERNAL_CLI_PRESET, CoreCommand::SetExternalCliTranslation(req));
                 ui.request_repaint();
             }
 
@@ -1098,12 +1151,8 @@ impl TranslationPage {
                     },
                 );
                 if let Some(format) = format_chosen && let Some(link) = link {
-                    self.writes.send(
-                        link,
-                        rows::EXTERNAL_CLI_FORMAT,
-                        &endpoint::set_data("external_cli_translation"),
-                        Some(&json!({ "output_format": format })),
-                    );
+                    let req = ExternalCliTranslationRequest::from_request(&json!({ "output_format": format }));
+                    self.writes.send_command(link, rows::EXTERNAL_CLI_FORMAT, CoreCommand::SetExternalCliTranslation(req));
                     ui.request_repaint();
                 }
                 let joined_args = cfg.args.join(" ");
@@ -1159,7 +1208,7 @@ impl TranslationPage {
             });
             if run_test && let Some(link) = link {
                 self.external_cli_test_ok = false;
-                self.writes.send(link, rows::EXTERNAL_CLI_TEST, &endpoint::run("test_external_cli_translation"), None);
+                self.writes.send_command(link, rows::EXTERNAL_CLI_TEST, CoreCommand::TestExternalCliTranslation);
                 ui.request_repaint();
             }
         });
@@ -1201,8 +1250,14 @@ impl TranslationPage {
             self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
         }
         if agree && let Some(link) = link {
-            let request = json!({ "weight_type": weight.id, "accept_non_commercial_license": true });
-            self.writes.send(link, rows::MODEL, &endpoint::set_data("selected_ctranslate2_weight_type"), Some(&request));
+            self.writes.send_command(
+                link,
+                rows::MODEL,
+                CoreCommand::SetCtranslate2WeightType(WeightChoice {
+                    weight: weight.id.to_owned(),
+                    accepted: true,
+                }),
+            );
         }
         if cancel || agree {
             ui.close_dialog(LICENSE_DIALOG);

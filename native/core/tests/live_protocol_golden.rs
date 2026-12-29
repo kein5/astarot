@@ -1,10 +1,10 @@
-//! Golden contract tests locking down all `astarot-cli-1` wire IPC frames, responses, and events
-//! (Issue #3001 B-3, ADR-029).
+//! Golden contract tests locking down all `astarot-cli-2` wire IPC frames, responses, and events
+//! (Issue #3033, Decisions D1-D6, ADR-029).
 //!
 //! Every `LiveRequest` response, `LiveEvent`, `ServerFrame`, `ClientFrame`, `Handshake*`,
 //! `EndpointRecord`, and `PlanError` wire encoding is serialized from the typed DTOs, validated
 //! through round-trip deserialization, and compared structurally against
-//! `native/core/tests/data/cli_v1_wire_golden.json`.
+//! `native/core/tests/data/cli_v2_wire_golden.json`.
 
 mod common;
 
@@ -13,10 +13,10 @@ use astarot_core::controller::Core;
 use astarot_core::controller::live::{
     LIVE_PROTOCOL_VERSION, LiveAuditRecord, LiveAuditSink, LiveCapabilities, LiveEvent,
     LiveEventBody, LiveFeature, LiveFeatureStarter, LiveRequest, LiveResponse, LiveService,
-    LiveUiEvent, LiveUiSink, MuteOrigin, StartFeatureResult, WatchAckResponse,
+    LiveUiEvent, LiveUiSink, MuteOrigin, WatchAckResponse,
     transport::{ClientFrame, EndpointRecord, HandshakeReply, HandshakeRequest, ServerFrame},
 };
-use astarot_core::controller::messages::plan::graph::{GraphOp, PlanError};
+use astarot_core::controller::messages::plan::graph::{GraphOp, OpOutcome, PlanError};
 use common::fake_audio::FakeAudio;
 use common::fake_voice::FakeVoice;
 use common::{Setup, Ui};
@@ -29,7 +29,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-const GOLDEN_PATH: &str = "tests/data/cli_v1_wire_golden.json";
+const GOLDEN_PATH: &str = "tests/data/cli_v2_wire_golden.json";
 
 /// Discriminator keys whose exact literal values are preserved in the structural golden snapshot.
 const LITERAL_KEYS: &[&str] = &[
@@ -51,12 +51,12 @@ const LITERAL_KEYS: &[&str] = &[
     "muted",
     "unmuted",
     "committed",
-    "started",
-    "unchanged",
+    "active",
+    "changed",
     "feature",
     "muteOrigin",
     "previousMuteOrigin",
-    "connectOutcome",
+    "outcome",
     "phase",
     "ready",
     "reason",
@@ -145,7 +145,7 @@ fn golden_file() -> PathBuf {
 
 fn assert_matches_golden(actual: &Value) {
     let path = golden_file();
-    if std::env::var_os("ASTAROT_UPDATE_CLI_V1_GOLDEN").is_some() {
+    if std::env::var_os("ASTAROT_UPDATE_CLI_V2_GOLDEN").is_some() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let pretty = format!("{}\n", serde_json::to_string_pretty(actual).unwrap());
         fs::write(&path, pretty).unwrap();
@@ -158,7 +158,7 @@ fn assert_matches_golden(actual: &Value) {
         .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()));
     assert_eq!(
         actual, &expected,
-        "astarot-cli-1 wire golden mismatch against {}",
+        "astarot-cli-2 wire golden mismatch against {}",
         path.display()
     );
 }
@@ -217,21 +217,11 @@ impl LiveUiSink for GoldenUiSink {
 
 struct GoldenFeatureStarter;
 impl LiveFeatureStarter for GoldenFeatureStarter {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
-        match feature {
-            LiveFeature::Translation => {
-                let _ = core.config().write(keys::ENABLE_TRANSLATION, true);
-                Ok(StartFeatureResult::Flag(true))
-            }
-            LiveFeature::Tts => {
-                let mut map = Map::new();
-                map.insert("muted".into(), json!(false));
-                map.insert("tts_server_starting".into(), json!(false));
-                map.insert("tts_server_stage".into(), Value::Null);
-                Ok(StartFeatureResult::Object(map))
-            }
-            _ => Ok(StartFeatureResult::Flag(true)),
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<(), PlanError> {
+        if feature == LiveFeature::Translation {
+            let _ = core.config().write(keys::ENABLE_TRANSLATION, true);
         }
+        Ok(())
     }
 }
 
@@ -269,7 +259,7 @@ fn wait_route_settled(svc: &LiveService) {
 }
 
 #[test]
-fn cli_v1_wire_protocol_matches_golden_shapes() {
+fn cli_v2_wire_protocol_matches_golden_shapes() {
     let (_ui, svc) = start_live(Some(json!({
         "LIVE_CLI_ENABLED": true,
         "LIVE_CLI_ALLOW_WORKFLOW_WRITE": true,
@@ -308,7 +298,7 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
             dry_run: true,
         },
     );
-    let LiveResponse::WorkflowSaved(saved1) = record(
+    let LiveResponse::WorkflowWrite(saved1) = record(
         "save_plan",
         LiveRequest::SavePlan {
             id: 0,
@@ -317,10 +307,10 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
             dry_run: false,
         },
     ) else {
-        panic!("expected WorkflowSaved");
+        panic!("expected WorkflowWrite");
     };
-    let id1 = saved1.project_id;
-    let LiveResponse::WorkflowSaved(saved2) = svc
+    let id1 = saved1.document.project_id;
+    let LiveResponse::WorkflowWrite(saved2) = svc
         .handle(LiveRequest::SavePlan {
             id: 0,
             name: "Beta".into(),
@@ -329,18 +319,18 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
         })
         .unwrap()
     else {
-        panic!("expected WorkflowSaved");
+        panic!("expected WorkflowWrite");
     };
-    let id2 = saved2.project_id;
+    let id2 = saved2.document.project_id;
 
-    // Create an unresolved workflow file on disk to lock down the 5-key unresolved stub shape.
+    // Create an unresolved workflow file on disk to lock down the uniform 7-key unresolved shape.
     let unresolved_id = id2 + 1;
     let unresolved_path = core
         .config()
         .environment()
         .state_dir
         .join(format!("{unresolved_id}.astarot-graph.json"));
-    let mut unresolved_json = serde_json::to_value(&saved2).unwrap();
+    let mut unresolved_json = serde_json::to_value(&saved2.document).unwrap();
     unresolved_json["projectId"] = json!(unresolved_id);
     unresolved_json["name"] = json!("UnresolvedPlan");
     unresolved_json["nodes"] = json!([
@@ -394,7 +384,7 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
             dry_run: true,
         },
     );
-    let LiveResponse::WorkflowMutated(added) = record(
+    let LiveResponse::WorkflowWrite(added) = record(
         "mutate_graph_add",
         LiveRequest::MutateGraph {
             id: id1,
@@ -408,9 +398,12 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
             dry_run: false,
         },
     ) else {
-        panic!("expected WorkflowMutated");
+        panic!("expected WorkflowWrite");
     };
-    let added_id = added.node_id.clone().expect("nodeId");
+    let added_id = match added.outcomes.as_slice() {
+        [OpOutcome::AddNode { node_id }] => node_id.clone(),
+        other => panic!("expected AddNode outcome, got {other:?}"),
+    };
     record(
         "mutate_graph_connect",
         LiveRequest::MutateGraph {
@@ -497,9 +490,7 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
             dry_run: true,
         },
     );
-    let LiveResponse::DeleteWorkflow(
-        astarot_core::controller::live::DeleteWorkflowResponse::Deleted(deleted),
-    ) = record(
+    let LiveResponse::DeleteWorkflow(deleted) = record(
         "delete_workflow_committed",
         LiveRequest::DeleteWorkflow {
             id: id2,
@@ -509,20 +500,20 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
         },
     )
     else {
-        panic!("expected DeleteWorkflow::Deleted");
+        panic!("expected DeleteWorkflow");
     };
     // Record status while activeWorkflow, runningWorkflow, and cliUndo are all populated!
     record("status", LiveRequest::Status);
     record(
         "undo_delete_workflow",
         LiveRequest::UndoDeleteWorkflow {
-            token: deleted.undo_token,
+            token: deleted.undo_token.expect("undo token"),
         },
     );
 
-    // 6. Stage 3 start (bool, object, unchanged)
+    // 6. Stage 3 start: uniform D2 `{feature, active, changed}` across all features & already-active
     record(
-        "start_feature_started_bool",
+        "start_feature_started_translation",
         LiveRequest::StartFeature {
             feature: LiveFeature::Translation,
         },
@@ -534,7 +525,7 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
         },
     );
     record(
-        "start_feature_started_object",
+        "start_feature_started_tts",
         LiveRequest::StartFeature {
             feature: LiveFeature::Tts,
         },
@@ -735,13 +726,14 @@ fn cli_v1_wire_protocol_matches_golden_shapes() {
 fn golden_shape_comparator_detects_added_removed_renamed_and_retyped_fields() {
     let baseline = json!({
         "ok": true,
-        "schema": "astarot-cli-1",
+        "schema": "astarot-cli-2",
         "data": {
             "id": 1,
             "applied": true,
             "name": "Alpha",
             "optional": null
-        }
+        },
+        "warnings": []
     });
     let base_shape = shape_of(&baseline, None);
 
@@ -768,6 +760,6 @@ fn golden_shape_comparator_detects_added_removed_renamed_and_retyped_fields() {
 
     // Discriminator value change -> must differ
     let mut schema_changed = baseline.clone();
-    schema_changed["schema"] = json!("astarot-cli-2");
+    schema_changed["schema"] = json!("astarot-cli-1");
     assert_ne!(shape_of(&schema_changed, None), base_shape);
 }

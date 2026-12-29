@@ -24,6 +24,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use astarot_core::config::Config;
+use astarot_core::dispatch::CoreCommand;
+use astarot_core::protocol::input::{
+    ApplyUserModelRequest, FromRequest, RegisterUserModelRequest, RemoveUserModelRequest,
+};
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::keys::cpui::settings::user_models as own;
 use astarot_i18n::keys::{model_catalog, model_downloads as download_text, path_picker, user_models as text};
@@ -34,7 +38,7 @@ use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, separator
 use serde_json::{Value, json};
 
 use crate::bundled_asr_proposal::{BundledAsrProposal, USER_MODELS_DIALOG_KEY, is_external_asr_server};
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestSlot};
 use crate::model_downloads::{error_words as download_error_words, file_size};
 use crate::settings_frame::{PageUi, sections};
 
@@ -421,14 +425,14 @@ impl UserModels {
         }
         if self.read_at.is_none() && !self.read.is_pending() {
             self.read_at = Some(now);
-            self.read.send(link, &endpoint::get_data("user_models"), None);
+            self.read.send_command(link, CoreCommand::GetUserModels);
         }
         (self.read.is_pending() || self.request.is_pending() || switching).then_some(Duration::from_millis(250))
     }
 
-    fn send(&mut self, link: &CoreLink, name: &str, request: &Value, sent: Sent, now: Instant) {
+    fn send(&mut self, link: &CoreLink, command: CoreCommand, sent: Sent, now: Instant) {
         self.refusal = None;
-        self.request.send(link, &endpoint::run(name), Some(request));
+        self.request.send_command(link, command);
         self.sent = Some(sent);
         self.sent_at = Some(now);
     }
@@ -445,7 +449,8 @@ impl UserModels {
                 let name = request["name"].as_str().unwrap_or_default().to_owned();
                 let before = self.models.iter().filter(|model| model.target == self.target && model.name == name).map(|model| model.id.clone()).collect();
                 let sent = Sent::Register { target: self.target.clone(), name, before };
-                self.send(link, "register_user_model", &request, sent, now);
+                let parsed = Result::<RegisterUserModelRequest, &'static str>::from_request(&request);
+                self.send(link, CoreCommand::RegisterUserModel(parsed), sent, now);
                 true
             }
             Err(problem) => {
@@ -461,7 +466,11 @@ impl UserModels {
             return false;
         }
         let target = self.models.iter().find(|model| model.id == id).map(|model| model.target.clone()).unwrap_or_default();
-        self.send(link, "apply_user_model", &json!({ "id": id, "expected": expected }), Sent::Apply { target }, now);
+        let req = (!id.is_empty()).then(|| ApplyUserModelRequest {
+            id: id.to_owned(),
+            expected: expected.clone(),
+        });
+        self.send(link, CoreCommand::ApplyUserModel(req), Sent::Apply { target }, now);
         true
     }
 
@@ -471,7 +480,8 @@ impl UserModels {
             return false;
         }
         self.removing = None;
-        self.send(link, "remove_user_model", &json!({ "id": id }), Sent::Remove, now);
+        let parsed = Option::<RemoveUserModelRequest>::from_request(&json!({ "id": id }));
+        self.send(link, CoreCommand::RemoveUserModel(parsed), Sent::Remove, now);
         true
     }
 

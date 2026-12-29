@@ -99,7 +99,7 @@ impl Project {
             && self.graph.validate().is_ok()
     }
 
-    /// Typed portable preset document (`astarot-workflow-1`) for `astarot-cli-1`.
+    /// Typed portable preset document (`astarot-workflow-1`) for `astarot-cli-2`.
     pub(crate) fn share_document(&self) -> crate::controller::live::protocol::PresetDocument {
         let mut plan = self.clone();
         plan.sync_graph();

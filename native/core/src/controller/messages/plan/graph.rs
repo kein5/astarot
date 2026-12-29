@@ -11,9 +11,9 @@ use super::{
 };
 use crate::config::project_file;
 use crate::controller::live::protocol::{
-    MutatedWorkflowDocument, NodePortsDto, PlanDocumentResponse, PortSpecDto, PresetDocument,
-    ProjectDocument, SavedPlanDocument, Schema3GraphDocument, Schema3GraphNode,
-    StoredWorkflowDocument, UnresolvedPlanDocument, ValidResponse, WorkflowDryRunDocument,
+    NodePortsDto, PlanDocumentResponse, PortSpecDto, PresetDocument, ProjectDocument,
+    Schema3GraphDocument, Schema3GraphNode, StoredWorkflowDocument, ValidResponse,
+    WorkflowWriteAction, WorkflowWriteResponse,
 };
 use PlanError::*;
 use astarot_tts::settings::EngineVoice;
@@ -266,10 +266,8 @@ pub struct Summary {
 #[serde(untagged)]
 pub enum Response {
     Plans(Vec<Summary>),
-    WorkflowDryRun(WorkflowDryRunDocument),
-    WorkflowMutated(MutatedWorkflowDocument),
+    WorkflowWrite(WorkflowWriteResponse),
     Plan(PlanDocumentResponse),
-    WorkflowSaved(ProjectDocument),
     Graph(Schema3GraphDocument),
     Preset(PresetDocument),
     Valid(ValidResponse),
@@ -782,11 +780,6 @@ impl Project {
         }
     }
 
-    /// Serializes this workflow as a Schema 3 graph JSON object, optionally embedding port specs.
-    pub fn schema3_graph_json(&self, with_ports: bool) -> Value {
-        serde_json::to_value(self.schema3_graph_document(with_ports))
-            .expect("Schema3GraphDocument serializes")
-    }
 
     fn checked(self) -> Result<Self> {
         if !self.unresolved.is_empty() {
@@ -1505,7 +1498,8 @@ impl Library<'_> {
         mut p: Project,
         previous: Option<Value>,
         dry_run: bool,
-        outcomes: Option<Vec<OpOutcome>>,
+        action: WorkflowWriteAction,
+        outcomes: Vec<OpOutcome>,
         check: impl FnOnce() -> Result<()>,
     ) -> Result<Response> {
         p.name = p.name.trim().into();
@@ -1533,36 +1527,22 @@ impl Library<'_> {
             crate::config::write_project_checked(&path, previous.as_ref(), &data, check)?;
         }
         let document = checked.encode_document();
-        if dry_run {
-            let before = previous
+        let before = if dry_run {
+            previous
                 .map(serde_json::from_value::<StoredWorkflowDocument>)
                 .transpose()
-                .map_err(|_| Io)?;
-            Ok(Response::WorkflowDryRun(WorkflowDryRunDocument {
-                before,
-                after: document,
-                valid: true,
-                outcomes,
-            }))
-        } else if let Some(outcomes) = outcomes {
-            let mut node_id = None;
-            let mut connect_outcome = None;
-            if let [OpOutcome::AddNode { node_id: id } | OpOutcome::DuplicateNode { node_id: id }] =
-                outcomes.as_slice()
-            {
-                node_id = Some(id.clone());
-            } else if let [OpOutcome::Connect { outcome }] = outcomes.as_slice() {
-                connect_outcome = Some(outcome.clone());
-            }
-            Ok(Response::WorkflowMutated(MutatedWorkflowDocument {
-                document,
-                node_id,
-                connect_outcome,
-                outcomes,
-            }))
+                .map_err(|_| Io)?
         } else {
-            Ok(Response::WorkflowSaved(document))
-        }
+            None
+        };
+        Ok(Response::WorkflowWrite(WorkflowWriteResponse {
+            action,
+            dry_run,
+            valid: true,
+            before,
+            document,
+            outcomes,
+        }))
     }
 
     pub fn execute(&self, request: Request, expected_revision: Option<u64>, dry_run: bool) -> Result<Response> {
@@ -1578,7 +1558,14 @@ impl Library<'_> {
         dry_run: bool,
         check: impl FnOnce() -> Result<()>,
     ) -> Result<Response> {
-        self.save(project.duplicate(name), None, dry_run, None, check)
+        self.save(
+            project.duplicate(name),
+            None,
+            dry_run,
+            WorkflowWriteAction::Saved,
+            Vec::new(),
+            check,
+        )
     }
 
     /// Recheck the caller's selector under the same lock as the compare and replace.
@@ -1602,16 +1589,22 @@ impl Library<'_> {
             ListPlans => Ok(Response::Plans(self.ids()?.into_iter().map(|id| self.summary(id)).collect())),
             GetPlan(id) => {
                 let (p, data) = self.load(id)?;
+                let schema = data["schema"].as_u64();
+                let name = if id == 0 {
+                    "default".into()
+                } else {
+                    p.name.clone()
+                };
                 if !p.unresolved.is_empty() {
-                    return Ok(Response::Plan(PlanDocumentResponse::Unresolved(
-                        UnresolvedPlanDocument {
-                            project_id: id,
-                            revision: p.revision,
-                            name: p.name,
-                            schema: data["schema"].as_u64(),
-                            unresolved: true,
-                        },
-                    )));
+                    return Ok(Response::Plan(PlanDocumentResponse {
+                        project_id: id,
+                        revision: p.revision,
+                        name,
+                        schema,
+                        unresolved: true,
+                        provider_matches: None,
+                        document: None,
+                    }));
                 }
                 let p = p.checked()?;
                 let document: StoredWorkflowDocument =
@@ -1623,13 +1616,15 @@ impl Library<'_> {
                         .ok()
                         .map(|default| p.provider_matches(&default))
                 };
-                Ok(Response::Plan(PlanDocumentResponse::Saved(
-                    SavedPlanDocument {
-                        document,
-                        provider_matches,
-                        unresolved: false,
-                    },
-                )))
+                Ok(Response::Plan(PlanDocumentResponse {
+                    project_id: id,
+                    revision: p.revision,
+                    name,
+                    schema,
+                    unresolved: false,
+                    provider_matches,
+                    document: Some(document),
+                }))
             }
             GetGraph { id, with_ports } => {
                 let (p, _) = read(id)?;
@@ -1668,13 +1663,25 @@ impl Library<'_> {
                 }
                 let (mut p, old) = read(id)?;
                 let outcomes = p.apply_ops(&ops)?;
-                self.save(p, Some(old), dry_run, Some(outcomes), check)
+                self.save(p, Some(old), dry_run, WorkflowWriteAction::Mutated, outcomes, check)
             }
-            SavePlan { id, name } => self.save(read(id)?.0.duplicate(name), None, dry_run, None, check),
+            SavePlan { id, name } => self.save(
+                read(id)?.0.duplicate(name),
+                None,
+                dry_run,
+                WorkflowWriteAction::Saved,
+                Vec::new(),
+                check,
+            ),
             ExportPreset(id) => Ok(Response::Preset(read(id)?.0.share_document())),
-            ImportPreset { bytes, name } => {
-                self.save(share::decode_preset(&parse(&bytes)?, name, &engines())?, None, dry_run, None, check)
-            }
+            ImportPreset { bytes, name } => self.save(
+                share::decode_preset(&parse(&bytes)?, name, &engines())?,
+                None,
+                dry_run,
+                WorkflowWriteAction::Imported,
+                Vec::new(),
+                check,
+            ),
         }
     }
 }
@@ -1789,7 +1796,7 @@ mod tests {
         assert_eq!(fs::read(library.path(1)).unwrap(), before);
 
         // Valid batch with $new0 and node setting succeeds in one revision.
-        let Response::WorkflowMutated(doc) = library
+        let Response::WorkflowWrite(doc) = library
             .execute(
                 Request::MutateGraph {
                     id: 1,

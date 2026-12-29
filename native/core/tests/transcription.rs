@@ -863,3 +863,15 @@ fn a_manual_mic_that_does_not_open_never_tries_a_second_device() {
     assert_eq!(run.ui.ok("/get/data/selected_mic_device", None), "Mic A");
     run.ui.stop();
 }
+
+#[test]
+fn captured_mic_audio_triggers_a_phrase_without_opening_a_volume_meter() {
+    let run = start(cloud_and(json!({"SEND_MESSAGE_TO_VRC": true})));
+    common::fake_capture::apply_mic_level_workflow(&run.ui);
+    assert!(run.capture.opened().is_empty());
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    run.capture.hear(Source::Mic, &[quiet(100), speech(200)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(4)).as_deref(), Some("level"));
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None);
+    run.ui.stop();
+}

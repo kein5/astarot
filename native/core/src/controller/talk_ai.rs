@@ -686,31 +686,44 @@ fn set_key(core: &Core, slot: &str, input: Option<crate::protocol::input::talk_a
     }
 }
 
-pub(super) fn add(b: &mut Builder<'_>) {
-    b.with("/get/data/talk_ai_catalog", OPEN, |core, _| {
+impl Core {
+    pub(crate) fn set_talk_ai_local_vision_command(&self, enabled: bool) -> Reply {
+        store_typed(self, keys::TALK_AI_LOCAL_VISION, Some(json!(enabled)))
+    }
+
+    pub(crate) fn set_talk_ai_avatar_overlay_command(&self, enabled: bool) -> Reply {
+        let overlay = keys::TALK_AI_AVATAR_OVERLAY;
+        if enabled {
+            let was_on = self.config().read(overlay);
+            let reply = super::settings::set_switch(self, overlay, true);
+            if !was_on && reply.result == true {
+                let state = self.talk_ai.lock().unwrap().state.clone();
+                if let Some(state) = state {
+                    let cues = Arc::clone(&state.lock().unwrap().cues);
+                    cues.show_current();
+                }
+            }
+            reply
+        } else {
+            super::settings::set_switch(self, overlay, false)
+        }
+    }
+
+    pub(crate) fn talk_ai_catalog_reply(&self) -> Reply {
         let mut entries = vec![
-            json!({ "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url }),
-            // The user's own server sees the screen once the user says its model takes images (#388):
-            // vLLM-Omni passes `input_image` on to the model, and Qwen3-Omni takes images.
-            json!({ "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": core.config().read_json(keys::TALK_AI_LOCAL_VISION), "cloud": false,
-              "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
+            json!({ "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": self.services().talk_ai.cloud_url }),
+            json!({ "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": self.config().read_json(keys::TALK_AI_LOCAL_VISION), "cloud": false,
+              "destination": self.config().read_json(keys::TALK_AI_LOCAL_URL),
               "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }),
-            // #1504: its own key and a model the user names. Google means the Live API for a server's
-            // connections; the app connects from the user's PC with the user's key (ADR-018, 4), which
-            // the card and the consent say (`direct_client`).
-            json!({ "id": GEMINI.id, "name": GEMINI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.gemini_url,
-              "model": core.config().read_json(keys::TALK_AI_GEMINI_MODEL), "direct_client": true }),
-            // Plan A: 4th provider using Sign in with ChatGPT (SIWC) against `POST /v1/responses`
-            // with explicit single-shot screen capture and zero paid fallback on quota limit.
+            json!({ "id": GEMINI.id, "name": GEMINI.name, "vision": true, "cloud": true, "destination": self.services().talk_ai.gemini_url,
+              "model": self.config().read_json(keys::TALK_AI_GEMINI_MODEL), "direct_client": true }),
             json!({ "id": chatgpt_plan::CHATGPT_PLAN.id, "name": chatgpt_plan::CHATGPT_PLAN.name,
               "vision": true, "vision_mode": "single_shot", "cloud": true, "auth": "siwc",
-              "destination": chatgpt_plan::destination(core),
-              "model": chatgpt_plan::effective_model(core),
+              "destination": chatgpt_plan::destination(self),
+              "model": chatgpt_plan::effective_model(self),
               "usage_url": astarot_translation::siwc::USAGE_SETTINGS_URL }),
         ];
-        // Issue #3038 / ADR-043: 5th provider backed by a local `codex app-server` over stdio.
-        // Hidden from the catalog while `talk_ai_codex` is off so existing Talk AI users are unaffected.
-        if core.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
+        if self.config().read(keys::EXPERIMENTAL_FEATURES).talk_ai_codex_enabled() {
             entries.push(json!({
                 "id": codex::CODEX.id,
                 "name": codex::CODEX.name,
@@ -719,13 +732,204 @@ pub(super) fn add(b: &mut Builder<'_>) {
                 "cloud": false,
                 "auth": "codex_cli",
                 "destination": codex::DESTINATION,
-                "permission": core.config().read_json(keys::TALK_AI_CODEX_PERMISSION),
-                "input_trigger": core.config().read_json(keys::TALK_AI_CODEX_INPUT_TRIGGER),
-                "model": core.config().read_json(keys::TALK_AI_CODEX_MODEL),
+                "permission": self.config().read_json(keys::TALK_AI_CODEX_PERMISSION),
+                "input_trigger": self.config().read_json(keys::TALK_AI_CODEX_INPUT_TRIGGER),
+                "model": self.config().read_json(keys::TALK_AI_CODEX_MODEL),
             }));
         }
         ok(Value::Array(entries))
-    });
+    }
+
+    pub(crate) fn talk_ai_auth_key_reply(&self, slot: crate::dispatch::TalkAiKeySlot) -> Reply {
+        let name = match slot {
+            crate::dispatch::TalkAiKeySlot::OpenAi => SECRET,
+            crate::dispatch::TalkAiKeySlot::Gemini => GEMINI_SECRET,
+        };
+        match self.config().secret(name) {
+            Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !self.config().secret_in_memory(name) })),
+            Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
+        }
+    }
+
+    pub(crate) fn set_talk_ai_auth_key_reply(
+        &self,
+        slot: crate::dispatch::TalkAiKeySlot,
+        input: Option<crate::protocol::input::talk_ai::TalkAiKeyInput>,
+    ) -> Reply {
+        let name = match slot {
+            crate::dispatch::TalkAiKeySlot::OpenAi => SECRET,
+            crate::dispatch::TalkAiKeySlot::Gemini => GEMINI_SECRET,
+        };
+        set_key(self, name, input)
+    }
+
+    pub(crate) fn check_talk_ai_local_server_reply(&self) -> Reply {
+        check_local(self)
+    }
+
+    pub(crate) fn enable_talk_ai_reply(self: &Arc<Self>, request: crate::protocol::input::talk_ai::TalkAiStartRequest) -> Reply {
+        start(self, request)
+    }
+
+    pub(crate) fn enable_talk_ai_audio_reply(self: &Arc<Self>, request: crate::protocol::input::talk_ai::TalkAiAudioStartRequest) -> Reply {
+        audio::start(self, request)
+    }
+
+    pub(crate) fn interrupt_talk_ai_reply(&self, session: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+        audio::control(self, session, false)
+    }
+
+    pub(crate) fn end_talk_ai_turn_reply(&self, session: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+        audio::control(self, session, true)
+    }
+
+    pub(crate) fn set_talk_ai_provider_reply(&self, provider: Option<crate::protocol::input::talk_ai::TalkAiProviderInput>) -> Reply {
+        set_provider(self, provider)
+    }
+
+    pub(crate) fn set_talk_ai_local_url_reply(&self, url: Option<crate::protocol::input::talk_ai::TalkAiLocalUrlInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_LOCAL_URL, url.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_gemini_model_reply(&self, model: Option<crate::protocol::input::talk_ai::TalkAiModelInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_GEMINI_MODEL, model.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_voice_reply(&self, voice: Option<crate::protocol::input::talk_ai::TalkAiVoiceInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_VOICE, voice.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_instructions_reply(&self, text: Option<crate::protocol::input::talk_ai::TalkAiInstructionsInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_INSTRUCTIONS, text.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_avatar_model_reply(&self, model: Option<crate::protocol::input::talk_ai::TalkAiAvatarModelInput>) -> Reply {
+        super::settings::store_typed(self, keys::TALK_AI_AVATAR_MODEL, UiErrorCode::ValidationConfigValueInvalid, model.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_avatar_corner_reply(&self, corner: Option<crate::protocol::input::talk_ai::TalkAiAvatarCornerInput>) -> Reply {
+        super::settings::store_typed(self, keys::TALK_AI_AVATAR_CORNER, UiErrorCode::ValidationConfigValueInvalid, corner.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_avatar_size_reply(&self, size: Option<crate::protocol::input::talk_ai::TalkAiAvatarSizeInput>) -> Reply {
+        super::settings::store_typed(self, keys::TALK_AI_AVATAR_SIZE, UiErrorCode::ValidationConfigValueInvalid, size.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn talk_ai_screen_sources_reply(&self) -> Reply {
+        screen::sources_reply()
+    }
+
+    pub(crate) fn enable_talk_ai_screen_reply(self: &Arc<Self>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
+        screen::start(self, request)
+    }
+
+    pub(crate) fn capture_talk_ai_screen_once_reply(self: &Arc<Self>, request: crate::protocol::input::talk_ai::TalkAiScreenStartRequest) -> Reply {
+        screen::capture_once(self, request)
+    }
+
+    pub(crate) fn disable_talk_ai_screen_reply(&self, session_id: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+        screen::disable(self, session_id)
+    }
+
+    pub(crate) fn set_talk_ai_screen_interval_ms_reply(&self, ms: Option<crate::protocol::input::talk_ai::TalkAiScreenIntervalMsInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_SCREEN_INTERVAL_MS, ms.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_screen_long_edge_reply(&self, edge: Option<crate::protocol::input::talk_ai::TalkAiScreenLongEdgeInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_SCREEN_LONG_EDGE, edge.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn set_talk_ai_screen_detail_reply(&self, detail: Option<crate::protocol::input::talk_ai::TalkAiScreenDetailInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_SCREEN_DETAIL, detail.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn talk_ai_chatgpt_plan_status_reply(&self) -> Reply {
+        ok(chatgpt_plan::status_payload(self))
+    }
+
+    pub(crate) fn set_talk_ai_chatgpt_plan_consent_reply(&self, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
+        chatgpt_plan::set_consent(self, consent)
+    }
+
+    pub(crate) fn set_talk_ai_chatgpt_plan_model_reply(&self, model: Option<crate::protocol::input::talk_ai::TalkAiModelInput>) -> Reply {
+        store_typed(self, keys::TALK_AI_CHATGPT_PLAN_MODEL, model.map(|v| json!(v.0)))
+    }
+
+    pub(crate) fn talk_ai_chatgpt_plan_sign_in_reply(&self) -> Reply {
+        chatgpt_plan::sign_in(self)
+    }
+
+    pub(crate) fn talk_ai_chatgpt_plan_sign_out_reply(&self) -> Reply {
+        chatgpt_plan::sign_out(self)
+    }
+
+    pub(crate) fn talk_ai_chatgpt_plan_reset_limit_reply(&self) -> Reply {
+        chatgpt_plan::reset_limit(self)
+    }
+
+    pub(crate) fn send_talk_ai_turn_reply(&self, request: Option<crate::protocol::input::talk_ai::TalkAiTurnRequest>) -> Reply {
+        chatgpt_plan::send_turn(self, request)
+    }
+
+    pub(crate) fn talk_ai_proxy_readiness_reply(&self) -> Reply {
+        proxy::readiness_reply(self)
+    }
+
+    pub(crate) fn talk_ai_proxy_transcript_reply(&self) -> Reply {
+        proxy::transcript_reply(self)
+    }
+
+    pub(crate) fn clear_talk_ai_proxy_transcript_reply(&self) -> Reply {
+        proxy::clear_transcript_reply(self)
+    }
+
+    pub(crate) fn enable_talk_ai_proxy_reply(self: &Arc<Self>, request: crate::protocol::input::talk_ai::TalkAiProxyStartRequest) -> Reply {
+        proxy::start(self, request)
+    }
+
+    pub(crate) fn disable_talk_ai_proxy_reply(&self) -> Reply {
+        proxy::disable_reply(self)
+    }
+
+    pub(crate) fn stop_talk_ai_proxy_answer_reply(&self, session: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+        proxy::stop_answer_reply(self, session)
+    }
+
+    pub(crate) fn resume_talk_ai_proxy_reply(&self, session: crate::protocol::input::talk_ai::TalkSessionId) -> Reply {
+        proxy::resume_reply(self, session)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_names_reply(&self, names: Option<crate::protocol::input::ProxyNamesInput>) -> Reply {
+        proxy::set_names_reply(self, names)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_options_reply(&self, options: Option<crate::protocol::input::ProxyOptionsChange>) -> Reply {
+        proxy::set_options_reply(self, options)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_instructions_reply(&self, note: Option<crate::protocol::input::talk_ai::TalkAiProxyInstructionsInput>) -> Reply {
+        proxy::set_instructions_reply(self, note)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_backend_reply(&self, backend: Option<crate::protocol::input::talk_ai::TalkAiProxyBackendInput>) -> Reply {
+        proxy::set_backend_reply(self, backend)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_model_reply(&self, model: Option<crate::protocol::input::talk_ai::TalkAiProxyModelInput>) -> Reply {
+        proxy::set_model_reply(self, model)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_local_url_reply(&self, url: Option<crate::protocol::input::talk_ai::TalkAiProxyLocalUrlInput>) -> Reply {
+        proxy::set_local_url_reply(self, url)
+    }
+
+    pub(crate) fn set_talk_ai_proxy_notice_ack_reply(&self, ack: Option<crate::protocol::input::talk_ai::TalkAiProxyNoticeAckInput>) -> Reply {
+        proxy::set_notice_ack_reply(self, ack)
+    }
+}
+
+pub(super) fn add(b: &mut Builder<'_>) {
+    b.with("/get/data/talk_ai_catalog", OPEN, |core, _| core.talk_ai_catalog_reply());
     use crate::protocol::input::talk_ai::{
         TalkAiAvatarCornerInput, TalkAiAvatarModelInput, TalkAiAvatarSizeInput, TalkAiInstructionsInput,
         TalkAiLocalUrlInput, TalkAiModelInput, TalkAiVoiceInput,

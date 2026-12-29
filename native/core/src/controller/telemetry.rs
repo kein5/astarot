@@ -109,11 +109,58 @@ impl Core {
         }
     }
 
-    fn telemetry_notice(&self) -> Value {
+    pub(crate) fn telemetry_notice(&self) -> Value {
         json!({
             "pending": !self.telemetry_forced_off() && !self.telemetry_notice_answered(),
             "enabled": self.config().read_json(keys::ENABLE_TELEMETRY),
         })
+    }
+}
+
+impl Core {
+    pub(crate) fn set_telemetry_enabled(&self, enabled: bool) -> Reply {
+        if enabled {
+            let _sending = self.telemetry_guard();
+            let _ = self.config().write(keys::ENABLE_TELEMETRY, true);
+            if self.telemetry_allowed() {
+                self.telemetry_init();
+            }
+            ok(self.config().read_json(keys::ENABLE_TELEMETRY))
+        } else {
+            let _sending = self.telemetry_guard();
+            let _ = self.config().write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
+            if self.config().read(keys::ENABLE_TELEMETRY) {
+                let _ = self.config().write(keys::ENABLE_TELEMETRY, false);
+            }
+            self.ops().telemetry.shutdown();
+            ok(self.config().read_json(keys::ENABLE_TELEMETRY))
+        }
+    }
+
+    pub(crate) fn set_telemetry_notice(&self, answer: Option<TelemetryAnswer>) -> Reply {
+        let Some(TelemetryAnswer { send }) = answer else {
+            return Reply::status(400, json!({ "error_code": UiErrorCode::TelemetryNoticeInvalid.as_str() }));
+        };
+        let _sending = self.telemetry_guard();
+        let config = self.config();
+        let _ = config.write_json(keys::ENABLE_TELEMETRY, json!(send));
+        let _ = config.write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
+        if self.telemetry_allowed() {
+            self.telemetry_init();
+        } else {
+            self.ops().telemetry.shutdown();
+        }
+        ok(self.telemetry_notice())
+    }
+
+    pub(crate) fn telemetry_preview_reply(&self) -> Reply {
+        let telemetry = &self.ops().telemetry;
+        if telemetry.state().storage_path().is_none() {
+            telemetry.state().set_storage_path(&self.telemetry_state_path());
+        }
+        let config = self.config();
+        let preview = telemetry.preview(&config.read(keys::VERSION), &config.read(keys::UI_LANGUAGE));
+        ok(serde_json::to_value(preview).expect("plain JSON converts"))
     }
 }
 

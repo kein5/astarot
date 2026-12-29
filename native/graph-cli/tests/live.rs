@@ -4,7 +4,7 @@ use astarot_core::backend::{Backend, Options, Sink};
 use astarot_core::config::{Environment, Platform, keys, secrets::MemoryStore};
 use astarot_core::controller::Core;
 use astarot_core::controller::live::{
-    LiveFeature, LiveFeatureStarter, LiveUiEvent, LiveUiSink, MuteOrigin, StartFeatureResult,
+    LiveFeature, LiveFeatureStarter, LiveUiEvent, LiveUiSink, MuteOrigin,
     transport::LiveIpcHost,
 };
 use astarot_core::controller::messages::plan::graph::PlanError;
@@ -29,13 +29,11 @@ impl LiveUiSink for OkUiSink {
 
 struct OkFeatureStarter;
 impl LiveFeatureStarter for OkFeatureStarter {
-    fn start(&self, core: &Core, feature: LiveFeature) -> Result<StartFeatureResult, PlanError> {
+    fn start(&self, core: &Core, feature: LiveFeature) -> Result<(), PlanError> {
         if feature == LiveFeature::Translation {
             let _ = core.config().write(keys::ENABLE_TRANSLATION, true);
         }
-        let mut map = serde_json::Map::new();
-        map.insert("started".into(), json!(feature.as_str()));
-        Ok(StartFeatureResult::Object(map))
+        Ok(())
     }
 }
 
@@ -124,7 +122,7 @@ fn live_mode_never_falls_back_to_file_mode_when_app_is_offline() {
     assert_eq!(out.status.code(), Some(5));
     let body = parse_json(&out);
     assert_eq!(body["ok"], json!(false));
-    assert_eq!(body["schema"], json!("astarot-cli-1"));
+    assert_eq!(body["schema"], json!("astarot-cli-2"));
     assert_eq!(body["error"]["code"], json!("LiveUnavailable"));
 }
 
@@ -238,11 +236,15 @@ fn stage2_live_edit_apply_dirty_busy_delete_undo_and_reorder() {
     // Save two workflows.
     let s1 = cli(dir.path(), &["--mode", "live", "--json", "plan", "save", "default", "--name", "Alpha"]);
     assert_eq!(s1.status.code(), Some(0));
-    let id1 = parse_json(&s1)["data"]["projectId"].as_u64().unwrap();
+    let s1_body = parse_json(&s1);
+    assert_eq!(s1_body["schema"], json!("astarot-cli-2"));
+    assert_eq!(s1_body["warnings"], json!([]));
+    assert_eq!(s1_body["data"]["action"], json!("saved"));
+    let id1 = s1_body["data"]["document"]["projectId"].as_u64().unwrap();
 
     let s2 = cli(dir.path(), &["--mode", "live", "--json", "plan", "save", "default", "--name", "Beta"]);
     assert_eq!(s2.status.code(), Some(0));
-    let id2 = parse_json(&s2)["data"]["projectId"].as_u64().unwrap();
+    let id2 = parse_json(&s2)["data"]["document"]["projectId"].as_u64().unwrap();
 
     // Live Schema 3 graph batch edit on Alpha.
     let batch = json!([
@@ -254,7 +256,7 @@ fn stage2_live_edit_apply_dirty_busy_delete_undo_and_reorder() {
         batch.to_string().as_bytes(),
     );
     assert_eq!(b_out.status.code(), Some(0));
-    assert_eq!(parse_json(&b_out)["data"]["name"], json!("AlphaEdited"));
+    assert_eq!(parse_json(&b_out)["data"]["document"]["name"], json!("AlphaEdited"));
 
     // Dirty UI editor rejects apply with exit 4 (EditorDirty).
     core.live().update_editor_state(Some(id1), true);
@@ -411,10 +413,21 @@ fn stage3_start_mute_unmute_and_watch_streaming() {
         .expect("spawn watch");
     std::thread::sleep(Duration::from_millis(150));
 
-    // Stage 3 start.
+    // Stage 3 start (D2 uniform minimal object `{feature, active, changed}`).
     let start_out = cli(dir.path(), &["--mode", "live", "--json", "live", "start", "translation"]);
     assert_eq!(start_out.status.code(), Some(0));
-    assert_eq!(parse_json(&start_out)["data"]["feature"], json!("translation"));
+    let start_body = parse_json(&start_out);
+    assert_eq!(start_body["warnings"], json!([]));
+    assert_eq!(
+        start_body["data"],
+        json!({"feature": "translation", "active": true, "changed": true})
+    );
+    let start_again = cli(dir.path(), &["--mode", "live", "--json", "live", "start", "translation"]);
+    assert_eq!(start_again.status.code(), Some(0));
+    assert_eq!(
+        parse_json(&start_again)["data"],
+        json!({"feature": "translation", "active": true, "changed": false})
+    );
 
     // Stage 3 output mute.
     let mute_out = cli(dir.path(), &["--mode", "live", "--json", "live", "voice", "mute"]);
@@ -460,7 +473,7 @@ fn stage3_start_mute_unmute_and_watch_streaming() {
     assert_eq!(unmute_out.status.code(), Some(0));
     assert_eq!(parse_json(&unmute_out)["data"]["committed"], json!(true));
 
-    // Stop server -> watch child exits cleanly and printed NDJSON events with monotonic seq.
+    // Stop server -> watch child exits cleanly and printed enveloped NDJSON events with monotonic seq (D5).
     host.stop();
     let watch_out = watch_child.wait_with_output().unwrap();
     assert_eq!(watch_out.status.code(), Some(0));
@@ -471,7 +484,11 @@ fn stage3_start_mute_unmute_and_watch_streaming() {
         .collect();
     assert!(lines.len() >= 2, "expected watch events, got {lines:?}");
     let mut prev_seq = 0u64;
-    for ev in &lines {
+    for env in &lines {
+        assert_eq!(env["ok"], json!(true));
+        assert_eq!(env["schema"], json!("astarot-cli-2"));
+        assert_eq!(env["warnings"], json!([]));
+        let ev = &env["data"];
         let seq = ev["seq"].as_u64().unwrap();
         assert!(seq > prev_seq, "watch seq must be monotonic: {lines:?}");
         assert_eq!(ev["bootGeneration"], json!(core.live().boot_generation()));
@@ -533,18 +550,18 @@ fn mcp_only_returns_pipeline_flags_over_live_ipc() {
     for (reply, ready) in [(&replies[2], false), (&replies[3], true)] {
         let flags = &reply["result"]["structuredContent"];
         assert_eq!(flags.as_object().unwrap().len(), 5);
-        for (key, active, feature) in [
-            ("tts", "tts", "tts"),
-            ("rvc", "rvc", "rvc"),
-            ("translation", "translation", "translation"),
-            ("asrMic", "mic", "transcription_send"),
-            ("asrListening", "listening", "transcription_receive"),
+        for (key, active) in [
+            ("tts", "tts"),
+            ("rvc", "rvc"),
+            ("translation", "translation"),
+            ("asrMic", "mic"),
+            ("asrListening", "listening"),
         ] {
             assert!(flags[key].is_boolean());
             assert_eq!(
                 &flags[key],
                 if ready {
-                    &data["featureReadiness"][feature]["ready"]
+                    &data["featureReadiness"][active]["ready"]
                 } else {
                     &data["features"][active]
                 }

@@ -27,7 +27,6 @@ use cpui::{FontSet, IconName};
 use segal_cpui::{ItemMark, SegalTheme};
 
 use crate::caption_look::Log;
-use crate::core_link::endpoint;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::io_flow::{FLOW_EVERY, InputStarts, IoFlow, ProjectAction};
 use crate::io_log::IoLog;
@@ -552,7 +551,14 @@ impl VrUi {
         match io::chat(core.config(), &default, applied.as_ref().unwrap_or(&default)) {
             Ok(on) => {
                 let on = !self.writes.switch_value(io::CHAT, on);
-                self.writes.send(self.controller.link(), io::CHAT, &endpoint::set_enabled("send_message_to_vrc", on), None);
+                self.writes.send_command(
+                    self.controller.link(),
+                    io::CHAT,
+                    astarot_core::dispatch::CoreCommand::SetSwitch {
+                        switch: astarot_core::dispatch::CoreSwitch::SendMessageToVrc,
+                        enabled: on,
+                    },
+                );
             }
             Err(why) => self.tell_why("switch_blocked:chatbox".to_owned(), why, turn),
         }

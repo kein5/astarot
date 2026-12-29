@@ -21,7 +21,7 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
 use astarot_platform::{AppCommand, HotkeyId, Platform, TrayLabels, TrayService, TrayState, TrayVoice};
-use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
+use astarot_ui::core_link::{CoreLink, Hooks};
 use astarot_ui::message_box::{MessageBox, SendRules};
 use astarot_ui::settings::CommandEffect;
 use astarot_ui::{Feature, FeatureSwitches, SettingsApp, StopPhase, SwitchInputs, VoiceControls};
@@ -142,7 +142,15 @@ impl Run {
 
     /// The answer to a read of `name`, waited for.
     fn read(&self, name: &str) -> Value {
-        let id = self.link.request(&endpoint::get_data(name), None);
+        let command = match name {
+            "voice_status" => astarot_core::dispatch::CoreCommand::GetVoiceStatus,
+            "voice_route" => astarot_core::dispatch::CoreCommand::GetVoiceRoute,
+            "direct_voice_state" => astarot_core::dispatch::CoreCommand::GetDirectVoiceState,
+            "selected_tab_no" => astarot_core::dispatch::CoreCommand::GetSelectedTabNo,
+            "selected_target_languages" => astarot_core::dispatch::CoreCommand::GetSelectedTargetLanguages,
+            other => panic!("unmapped test read: {other}"),
+        };
+        let id = self.link.request_command(command);
         let mut reply = None;
         eventually("the read is answered", || {
             reply = self.link.take_reply(id);
@@ -490,9 +498,12 @@ fn safe_mode_stops_a_listening_press_before_the_model_starts() {
     assert_eq!(switches.explained(), Some(Feature::Listening));
     assert!(!view(&switches).pending);
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
-    assert!(!received(&run).contains(&endpoint::set_enabled("transcription_receive", true)));
+    assert!(!received(&run).contains(&"/set/enable/transcription_receive".to_owned()));
 
-    link.request("/set/disable/safe_mode", None);
+    link.request_command(astarot_core::dispatch::CoreCommand::SetSwitch {
+        switch: astarot_core::dispatch::CoreSwitch::SafeMode,
+        enabled: false,
+    });
     switches_until("safe mode releases Listening", &mut switches, link, |s| view(s).block.is_none());
     assert!(!view(&switches).on);
     assert!(link.shutdown(TIMEOUT));
@@ -712,8 +723,8 @@ fn the_cores_own_lines_reach_the_screens_as_progress_and_notices() {
     let at_start = notices.take();
     assert!(at_start.iter().all(|notice| notice.tone != NoticeTone::Failed), "{at_start:?}");
 
-    // Something sent without an id that the core does not know: its refusal is a notice.
-    link.send("/run/not_an_endpoint_of_the_core", None);
+    // Something sent without an id that the core refuses: its refusal is a notice.
+    link.send_command(astarot_core::dispatch::CoreCommand::SetUiScaling(astarot_core::protocol::input::Int(None)));
     let mut heard = Vec::new();
     eventually("the refusal is heard", || {
         notices.poll(link);
@@ -806,8 +817,9 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
     let mut app = app_on(&run, &tray);
     let link = &run.link;
     let config = link.backend().core().config();
-    let ask = |endpoint: &str, data: Value| {
-        let id = link.request(endpoint, Some(&data));
+    let ask = |command: astarot_core::dispatch::CoreCommand| {
+        let endpoint = command.endpoint();
+        let id = link.request_command(command);
         let mut reply = None;
         eventually("the core answers", || {
             reply = link.take_reply(id);
@@ -824,8 +836,10 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
     assert_eq!(sent(&run), 0);
 
-    ask(&endpoint::set_data("experimental_features"), json!({ "saved_phrases": true }));
-    ask(&endpoint::set_data("saved_phrases"), json!({ "saved_phrase_1": { "text": "よろしくお願いします" } }));
+    let exp = <Option<astarot_core::protocol::input::ExperimentalFeaturesChange> as astarot_core::protocol::input::FromRequest>::from_request(&json!({ "saved_phrases": true }));
+    ask(astarot_core::dispatch::CoreCommand::SetExperimentalFeatures(exp));
+    let phrases = <Option<astarot_core::protocol::input::SavedPhrasesChange> as astarot_core::protocol::input::FromRequest>::from_request(&json!({ "saved_phrase_1": { "text": "よろしくお願いします" } }));
+    ask(astarot_core::dispatch::CoreCommand::SetSavedPhrases(phrases));
     assert!(astarot_ui::hotkeys_page::served_actions(config).contains(&"saved_phrase_8"), "bound while on");
 
     assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None, "no window is asked for");
@@ -861,7 +875,7 @@ fn the_bottom_bar_says_what_the_core_refuses_and_the_bell_keeps_it() {
     // stands right over it.
     let unknown = astarot_i18n::keys::node_graph::sidebar::UNKNOWN.to_string();
     // The core refuses it with a warning.
-    run.link.send("/run/not_an_endpoint_of_the_core", None);
+    run.link.send_command(astarot_core::dispatch::CoreCommand::SetOscPort(None));
     let deadline = Instant::now() + TIMEOUT;
     let mut told = None;
     while told.is_none() && Instant::now() < deadline {
@@ -1111,7 +1125,7 @@ fn saved_phrase_hotkey_does_not_send_stale_text_while_edit_is_pending_or_failed(
             }
             passed.pass(&ep);
         })),
-        exit: None,
+        ..Hooks::default()
     };
     let link = CoreLink::start(options, hooks);
     assert!(link.backend().wait_ready(Duration::from_secs(60)));
@@ -1329,17 +1343,17 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
                 kept_messages.lock().unwrap().push(msg.to_owned());
             }
         })),
-        exit: None,
+        ..Hooks::default()
     };
     let link = CoreLink::start(options, hooks);
     assert!(link.backend().wait_ready(Duration::from_secs(60)));
     eventually("link ready", || link.is_ready());
 
     // Give slot 1 an existing saved WAV file before triggering a failed replacement.
-    let import_id = link.request(
-        &endpoint::run("import_saved_phrases_audio"),
-        Some(&json!({ "slot": "saved_phrase_1", "path": old_wav.to_string_lossy() })),
+    let import_req = <Option<astarot_core::protocol::input::ImportSavedPhraseAudioRequest> as astarot_core::protocol::input::FromRequest>::from_request(
+        &json!({ "slot": "saved_phrase_1", "path": old_wav.to_string_lossy() }),
     );
+    let import_id = link.request_command(astarot_core::dispatch::CoreCommand::ImportSavedPhrasesAudio(import_req));
     eventually("old wav imported", || link.take_reply(import_id).is_some_and(|r| r.outcome.is_ok()));
 
     let dialogs = Arc::new(QueuedDialogs::new());
@@ -1403,6 +1417,12 @@ fn saved_phrase_hotkey_holds_sending_when_audio_change_is_refused() {
         frames(&mut ctx, &mut target, &mut app, 1);
         std::thread::sleep(Duration::from_millis(10));
     }
+
+    // Auditioning the previous audio cannot authorize sending a rejected edit.
+    click_button(&mut ctx, &mut target, &mut app, &mut frames, "Play the audio of saved phrase 1");
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    frames(&mut ctx, &mut target, &mut app, 3);
+    assert!(says(&ctx, "could not be read as a WAV file"));
 
     // 2. Unfocus and trigger slot 1: must hold back sending the old audio and show the refusal notice.
     ctx.set_window_focused(false);
@@ -1496,7 +1516,7 @@ fn losing_focus_before_poll_cancels_record_after_save() {
             }
             passed.pass(&ep);
         })),
-        exit: None,
+        ..Hooks::default()
     };
     let link = CoreLink::start(options, hooks);
     assert!(link.backend().wait_ready(Duration::from_secs(60)));

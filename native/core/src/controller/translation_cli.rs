@@ -693,7 +693,7 @@ impl Core {
         })
     }
 
-    fn set_external_cli_translation(&self, request: crate::protocol::input::settings_objects::ExternalCliTranslationRequest) -> Reply {
+    pub(crate) fn set_external_cli_translation(&self, request: crate::protocol::input::settings_objects::ExternalCliTranslationRequest) -> Reply {
         use crate::protocol::input::settings_objects::ExternalCliTranslationRequest;
         let ExternalCliTranslationRequest::Valid(change) = request else {
             let ExternalCliTranslationRequest::Invalid(raw) = request else { unreachable!() };
@@ -709,7 +709,7 @@ impl Core {
         }
     }
 
-    fn test_external_cli_translation(&self) -> Reply {
+    pub(crate) fn test_external_cli_translation(&self) -> Reply {
         if !self.config().read(keys::EXPERIMENTAL_FEATURES).external_cli_translation_enabled() {
             return error(UiErrorCode::ExternalCliDisabled, Value::Null);
         }

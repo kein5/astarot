@@ -61,7 +61,7 @@ pub(super) fn with(core: &Arc<crate::controller::Core>, f: impl FnOnce(&Arc<Adap
 impl Adapters {
     // ---------------------------------------------------------------- destination
 
-    fn set_osc_ip_address(self: &Arc<Self>, input: OscIpAddressInput) -> Reply {
+    pub(crate) fn set_osc_ip_address(self: &Arc<Self>, input: OscIpAddressInput) -> Reply {
         let _control = self.osc_control.lock().unwrap();
         // Python's ip_address also takes an integer; the handler then fails to open it.
         let ip = match input {
@@ -87,7 +87,7 @@ impl Adapters {
         reply
     }
 
-    fn set_osc_port(self: &Arc<Self>, port: Option<PortNumber>) -> Reply {
+    pub(crate) fn set_osc_port(self: &Arc<Self>, port: Option<PortNumber>) -> Reply {
         let Some(PortNumber(port)) = port else {
             return error(UiErrorCode::ValidationOscPortInvalid, self.config.read_json(keys::OSC_PORT));
         };
@@ -136,7 +136,7 @@ impl Adapters {
     /// advertisement and the discovery stop; mic mute sync then cannot run and is turned off as
     /// when OSCQuery could not start, and VRChat's presence reads unknown. Messages are still
     /// sent. On, receiving starts again for the destination; sync stays as it was left.
-    fn set_osc_query(self: &Arc<Self>, on: bool) -> Reply {
+    pub(crate) fn set_osc_query(self: &Arc<Self>, on: bool) -> Reply {
         let generation = {
             let _control = self.osc_control.lock().unwrap();
             if self.config.read(keys::OSC_QUERY) != on {
@@ -167,7 +167,7 @@ impl Adapters {
 
     // ---------------------------------------------------------------- typing and sending
 
-    fn typing(&self) -> Reply {
+    pub(crate) fn typing(&self) -> Reply {
         let mut active = self.typing.lock().unwrap();
         if self.config.read(keys::SEND_MESSAGE_TO_VRC) {
             let Ok(shown) = self.send_typing(true) else {
@@ -178,7 +178,7 @@ impl Adapters {
         ok_true()
     }
 
-    fn stop_typing(&self) -> Reply {
+    pub(crate) fn stop_typing(&self) -> Reply {
         let mut active = self.typing.lock().unwrap();
         if self.stop_typing_locked(&mut active).is_err() {
             return Reply::status(500, "Internal error");
@@ -206,7 +206,7 @@ impl Adapters {
 
     /// Turning sending off also ends the typing indicator, under the typing lock. That it was on is
     /// remembered: the desktop is where it is turned on for the first time.
-    fn set_send_message_to_vrc(&self, on: bool) -> Reply {
+    pub(crate) fn set_send_message_to_vrc(&self, on: bool) -> Reply {
         let mut active = self.typing.lock().unwrap();
         let was_on = self.config.read(keys::SEND_MESSAGE_TO_VRC);
         if (on || was_on) && !self.config.read(keys::SEND_MESSAGE_TO_VRC_CONFIRMED) {
@@ -223,7 +223,7 @@ impl Adapters {
 
     /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell. With
     /// the check turned off (#1662), "unknown" without asking discovery or VRChat.
-    fn vrchat_presence(&self) -> Value {
+    pub(crate) fn vrchat_presence(&self) -> Value {
         if !self.config.read(keys::VRCHAT_PRESENCE_CHECK) {
             return json!("unknown");
         }
@@ -441,7 +441,7 @@ impl Adapters {
 
     // ---------------------------------------------------------------- mic mute sync
 
-    fn enable_mute_sync(self: &Arc<Self>) -> Reply {
+    pub(crate) fn enable_mute_sync(self: &Arc<Self>) -> Reply {
         let step = {
             let _control = self.osc_control.lock().unwrap();
             // Setting up receiving may wait on the network: ask before taking the mic lock.
@@ -468,7 +468,7 @@ impl Adapters {
         }
     }
 
-    fn disable_mute_sync(&self) -> Reply {
+    pub(crate) fn disable_mute_sync(&self) -> Reply {
         self.with_mute(|state| {
             if self.config.read(keys::VRC_MIC_MUTE_SYNC) {
                 let _ = self.config.write(keys::VRC_MIC_MUTE_SYNC, false);
