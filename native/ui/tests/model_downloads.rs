@@ -920,3 +920,23 @@ fn other_catalog_buttons_fire_on_first_click_near_viewport_bottom() {
 
     config.close();
 }
+
+#[test]
+fn a_language_match_on_cpu_shows_the_warning_before_the_reason_without_a_recommendation() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    let rows = json!({"models":[{"id":"asr","target":"asr","name":"Recognizer",
+        "profile":{"recommended_for":["en"],"gpu":"recommended","cpu":"slow"}}]});
+    stage.app.downloads.set_for_test(&rows, &json!({}));
+    stage.frames(3);
+    assert!(stage.says("Recognizer (recommended)"));
+    stage.app.downloads.set_hardware_for_test(&json!({
+        "phase":"ready","devices":[{"kind":"cpu","name":"CPU","memory_total":17179869184u64}]
+    }));
+    stage.frames(4);
+    assert!(!stage.says("Recognizer (recommended)"));
+    let top = |words: &str| stage.nodes().into_iter().find_map(|(_, n)| {
+        [n.label(), n.value()].into_iter().flatten().any(|v| v.contains(words)).then(|| n.bounds().unwrap().y0)
+    }).unwrap_or_else(|| panic!("missing {words}: {:?}", stage.names()));
+    assert!(top("May be too heavy") < top("Suggested for your language"));
+}

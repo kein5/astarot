@@ -184,7 +184,7 @@ impl ModelDownloads {
         rows.into_iter()
             .map(|row| {
                 let label = pick
-                    .filter(|p| p.model.id == row.id)
+                    .filter(|p| p.model.id == row.id && self.warning_of(row).is_none())
                     .map_or_else(|| row.name.clone(), |p| p.label());
                 (row.id.clone(), label)
             })
@@ -276,6 +276,20 @@ mod tests {
         assert_eq!(choices[0].0, "v5");
         assert_eq!(choices[1].0, "v4");
         assert_eq!(downloads.find_by_path("japanese", "saved").unwrap().id, "v4");
+    }
+
+    #[test]
+    fn a_warning_keeps_the_installed_language_match_first_but_removes_the_badge() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut downloads = ModelDownloads::new();
+        downloads.models = models();
+        downloads.hardware = gpu(1 << 30);
+        downloads.apply_state(&json!({"downloaded":{"reazon":{"model":"one"}, "small":{"model":"two"}}}));
+        let pick = downloads.recommendations(None).mic.unwrap();
+        assert!(downloads.warning_of(pick.model).is_some());
+        let options = downloads.model_options("asr", Some(pick));
+        assert_eq!(options[0].0, "small");
+        assert_eq!(options[0].1, pick.model.name);
     }
 
     #[test]

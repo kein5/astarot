@@ -891,3 +891,45 @@ fn the_model_count_survives_folding_and_ready_features_still_open_their_settings
     stage.activate("Open the Translation page");
     assert_eq!(stage.app.outcomes.last().unwrap().open_page, Some(PageId::Translation));
 }
+
+#[test]
+fn both_first_run_actions_stay_visible_while_scrolling_small_windows() {
+    use segal_cpui::{FontConfig, FontStrategy};
+
+    // Match the shipping font. Host font metrics can let the entire list fit at 640x480.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/NotoSansJP[wght].ttf");
+    let fonts = FontConfig::default().with_strategy(FontStrategy::FontFile { path, fallback_os: true }).to_cpui_font_set();
+    for language in ["en", "ja"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for (width, height, scale) in [(400., 200., 200), (640., 480., 100), (400., 200., 100), (400., 480., 200)] {
+            let mut stage = Stage::with_height(Found { desktop_captions: Some(false), ..Found::default() }, height);
+            stage.app.theme = stage.app.theme.with_ui_scaling(scale);
+            stage.ctx = Context::new(stage.app.theme.to_cpui_theme());
+            stage.ctx.set_window_focused(true);
+            stage.target = Offscreen::with_fonts(width, height, 1., &fonts).unwrap();
+            stage.app.first_run.open();
+            stage.frames(6);
+            let dialog = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::Dialog).unwrap().1.bounds().unwrap();
+            let buttons = |s: &Stage| [text::LATER, text::uses::NEXT].map(|label| {
+                let b = s.find(Role::Button, &label.to_string()).unwrap().bounds().unwrap();
+                assert!(b.x0 >= dialog.x0 && b.x1 <= dialog.x1.min(width as f64)
+                    && b.y0 >= dialog.y0 && b.y1 <= dialog.y1.min(height as f64)
+                    && b.y1 > b.y0 && b.x1 > b.x0,
+                    "{language} {width}x{height} at {scale}%: {label} {b:?} outside {dialog:?}");
+                b
+            });
+            let initial = buttons(&stage);
+            assert_eq!(initial[0].y0, initial[1].y0, "actions wrapped at {width}x{height} {scale}%");
+            assert!(initial[0].x1 <= initial[1].x0, "actions overlap at {width}x{height} {scale}%");
+            let last_y = |s: &Stage| s.find(Role::CheckBox, &text::uses::EVERYTHING.to_string()).unwrap().bounds().unwrap().y0;
+            let before = last_y(&stage);
+            stage.ctx.input.pointer = Some((width / 2., height / 2.));
+            stage.ctx.input.scroll = 2000.;
+            stage.frames(6);
+            assert!(last_y(&stage) < before, "{language}: choices did not scroll at {width}x{height} {scale}%");
+            assert_eq!(buttons(&stage), initial);
+            stage.click(Role::Button, &text::uses::NEXT.to_string());
+            assert_eq!(stage.app.first_run.step(), Step::Prepare);
+        }
+    }
+}

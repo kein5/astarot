@@ -2240,7 +2240,7 @@ impl ModelDownloads {
                     ui.column()
                 };
                 header.w_fill().gap(theme.spacing.small).children(|ui| {
-                    let title = pick.map_or_else(|| model.name.clone(), |pick| pick.label());
+                    let title = pick.filter(|_| warning.is_none()).map_or_else(|| model.name.clone(), |pick| pick.label());
                     segal_cpui::view!(ui, theme, {
                         <text class="w-full font-semibold">{&title}</text>
                     });
@@ -2323,6 +2323,9 @@ impl ModelDownloads {
                         ui.column().w(66. * scale).children(|_| {});
                     }
                 });
+                if let Some(warning) = &warning {
+                    show_warning(ui, theme, warning);
+                }
                 if let Some(pick) = pick {
                     segal_cpui::view!(ui, theme, {
                         <text class="w-full text-description text-secondary">{picks.card_reason(pick)}</text>
@@ -2359,9 +2362,6 @@ impl ModelDownloads {
                             .text_size(theme.typography.description)
                             .text_color(theme.palette.secondary_text);
                     }
-                }
-                if let Some(warning) = &warning {
-                    show_warning(ui, theme, warning);
                 }
                 match status {
                     ModelStatus::Working => {
