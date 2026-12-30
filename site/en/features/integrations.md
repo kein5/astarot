@@ -52,6 +52,26 @@ With the host set back to `127.0.0.1`, it works only on the PC that runs ASTAROT
 Other devices on your network can then connect too. Change it only when you need to.
 :::
 
+### Record text to speech only once in OBS
+
+Choose one path for the voice. If Desktop Audio already records it, leave out the extra voice source. To adjust its volume separately, use one of these paths.
+
+#### Windows
+
+- For playback through your headphones, add [Application Audio Capture](https://obsproject.com/kb/application-audio-capture-guide) for ASTAROT. Disable Desktop Audio for the same device under Settings → Audio. Capture game audio separately if needed. Check that Window Capture or Game Capture is not also capturing ASTAROT audio.
+- If you use [VB-CABLE](../guide/windows-audio), use this path instead. Play TTS to CABLE Input and add CABLE Output once as an Audio Input Capture source. Remove any duplicate assignment under Mic/Aux. Leave "Listen to this device" off if it feeds a recorded output.
+
+#### Linux
+
+1. Set up the [managed virtual microphone](../guide/linux-audio) and unmute it when ready. Select "ASTAROT Managed Virtual Microphone" once as an [audio input](https://obsproject.com/kb/audio-sources) in OBS.
+2. Remove duplicate Mic/Aux or application capture sources. If PipeWire also sends the voice to an output that Desktop Audio records, remove that duplicate route or exclude the output from the recording.
+
+#### Check the recording on either system
+
+In Advanced Audio Properties, set the voice source to Monitor Off. If you need to listen, use headphones on an output OBS does not capture.
+
+Before going live, play one short phrase and watch the mixer. Mute the chosen source in OBS and repeat the phrase. In a test recording, the first phrase should play once and the second should be silent. If you hear both, check which other meter moves. Unmute the chosen source afterwards.
+
 ### Make a new key
 
 If someone else may have seen a copied URL, press "Make a new connection key". After you confirm, the key changes and the old URLs stop working at once. Open WebSocket connections are closed too.
