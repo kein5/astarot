@@ -561,6 +561,7 @@ impl NodeSettings {
         self.wiring_hint.begin_frame();
         let drew = std::mem::take(&mut self.drew);
         if !drew.panel {
+            self.language_voices.clear_sliders();
             self.panel = None;
         }
         // The field is gone, as the panel closed or the window became too narrow for the graph.

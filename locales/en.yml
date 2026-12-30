@@ -1893,6 +1893,7 @@ voice_ui:
             reset: "Restore defaults"
         # How VOICEVOX, AivisSpeech and SHAREVOX read: the Scale values of their AudioQuery, one set per engine.
         audio_query:
+            shared: "{{engine}} · Shared reading settings"
             title: "How {{engine}} reads"
             status: "Speed {{speed}}"
             description: "The values used when {{engine}} is asked to read. Fields left at their defaults keep the values the engine returned. Saved values apply from the next message read."

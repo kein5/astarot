@@ -667,13 +667,18 @@ pub struct Slid {
 
 /// Draws a slider, for a row that holds more than the slider. Its host sends the change.
 pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Sliders, spec: SliderSpec<'_>) -> Slid {
+    slider_control(ui, Some(page), sliders, spec)
+}
+
+/// The inspector shares slider editing, but has no settings search target.
+pub(crate) fn slider_control(ui: &mut Ui<'_>, page: Option<&mut PageUi<'_>>, sliders: &mut Sliders, spec: SliderSpec<'_>) -> Slid {
     let saved = spec.value.clamp(spec.min, spec.max);
     let mut shown = sliders.held.get(spec.id).copied().unwrap_or(saved);
     let said = (spec.said)(shown);
     let reason = spec.blocked.map(|key| key.to_string());
     let hint = [spec.description, reason.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
     let response = ui.slider(&mut shown, spec.min..=spec.max).step(spec.step).disabled(spec.disabled).aria_label(spec.name).aria_value(&said).row_description((!hint.is_empty()).then_some(hint.as_str())).response();
-    land(ui, page, spec.id, &response, spec.disabled);
+    if let Some(page) = page { land(ui, page, spec.id, &response, spec.disabled); }
     if response.changed() {
         sliders.held.insert(spec.id, shown);
         // The words for the value were made before the slider took the change.

@@ -1,7 +1,8 @@
 //! Language assignments share the model profiles of the speech server.
 use super::{Config, CoreLink, InspectorRowLayout, ReadoutTone, SegalTheme, Ui, Value, tts_page, tts_text, voice_text as text};
 use crate::core_link::voice_settings::TtsPatch;
-use crate::setting_rows::Writes;
+use crate::setting_rows::{SliderSpec, Sliders, Writes, slider_control};
+use crate::tts_page::ReadingControl;
 use astarot_core::voice_settings::SPEECH_LANGUAGES;
 use serde_json::json;
 
@@ -13,10 +14,16 @@ pub(super) struct Editor {
     loaded: Option<(String, Value)>,
     pending: Option<TtsPatch>,
     writes: Writes,
+    sliders: Sliders,
+    slider_engine: Option<&'static str>,
     profiles: Value,
 }
 
 impl Editor {
+    pub(super) fn clear_sliders(&mut self) {
+        self.sliders.clear();
+    }
+
     pub(super) fn frame(&mut self, config: &Config, link: Option<&CoreLink>) {
         self.profiles = config.get("SPEECH_SERVER_SETTINGS");
         let Some(link) = link else {
@@ -62,6 +69,33 @@ impl Editor {
         let mut saved = voice.clone();
         self.writes.apply_patch("tts.voice", &mut saved);
         let off = disabled || self.writes.is_pending("tts.voice") || self.pending.is_some();
+        let engine = super::voices_of(kind);
+        if engine != self.slider_engine {
+            self.sliders.clear();
+            self.slider_engine = engine;
+        }
+        if let Some(engine) = engine {
+            let title = astarot_i18n::tr!(astarot_i18n::keys::voice_ui::engine::audio_query::SHARED, engine = tts_page::engine_words(engine)).to_string();
+            layout.section(ui, &title, |ui| {
+                for control in tts_page::reading_controls(engine, &saved) {
+                    let label = control.label.to_string();
+                    layout.stacked_row(ui, &label, None, |ui| {
+                        ui.row().w_fill().items_center().pr(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
+                            let slid = slider_control(ui, None, &mut self.sliders, SliderSpec {
+                                blocked: None, id: control.id, name: &label, description: None,
+                                value: control.value, min: control.min, max: control.max, step: 1,
+                                said: &ReadingControl::decimal, disabled: off,
+                            });
+                            ui.text(ReadingControl::decimal(slid.shown)).text_color(theme.palette.secondary_text);
+                            if let Some(ticks) = slid.save {
+                                self.pending = TtsPatch::new(control.patch(ticks));
+                                ui.request_repaint();
+                            }
+                        });
+                    });
+                }
+            });
+        }
         let mut typing = false;
         layout.section(ui, &text::BY_LANGUAGE.to_string(), |ui| {
             let mut languages = Vec::new();

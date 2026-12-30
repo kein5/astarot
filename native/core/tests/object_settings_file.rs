@@ -1345,3 +1345,53 @@ fn recognition_keys_the_store_does_not_take_stay_in_the_file_in_the_order_of_the
     },"#
     );
 }
+
+#[test]
+fn reading_changes_reach_the_next_speech_request_and_reset_to_the_original_file() {
+    use astarot_tts::{Source, SpeechMessageEvent, VoiceSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let event = SpeechMessageEvent {
+        source_language: Some("ja".into()),
+        ..SpeechMessageEvent::new("next", Source::Chat, "こんにちは")
+    };
+    for engine in ["voicevox", "voicevox_core", "aivis", "sharevox", "coeiroink"] {
+        let fields = |speed, volume, pitch, intonation| json!({
+            (format!("{engine}_speed")): speed, (format!("{engine}_volume")): volume,
+            (format!("{engine}_pitch")): pitch, (format!("{engine}_intonation")): intonation,
+        });
+        let changed = fields("1.01", "0.99", "-0.01", "1.01");
+        let defaults = fields("1.0", "1.0", "0.0", "1.0");
+        let check = |saved: &Value, expected| {
+            let settings = VoiceSettings::from_value(saved).unwrap();
+            let request = settings.request_for(&event, None).unwrap();
+            assert_eq!(request.engine, engine);
+            let values = if engine == "coeiroink" {
+                let p = request.coeiroink.unwrap();
+                (p.speed, p.volume, p.pitch, p.intonation)
+            } else {
+                let p = request.audio_query.unwrap();
+                if expected == (1., 1., 0., 1.) {
+                    assert!(p.changed().is_empty());
+                }
+                (p.speed, p.volume, p.pitch, p.intonation)
+            };
+            assert_eq!(values, expected);
+        };
+        run(dir.path(), None, |ui| {
+            ui.ok("/set/data/voice_settings", Some(json!({
+                "japanese_engine": engine, "engine_voice_id": "3"
+            })));
+        });
+        let original = entry(dir.path(), "VOICE_SETTINGS");
+        run(dir.path(), None, |ui| {
+            check(&ui.ok("/get/data/voice_settings", None), (1., 1., 0., 1.));
+            ui.ok("/set/data/voice_settings", Some(changed));
+            check(&ui.backend.core().config().get("VOICE_SETTINGS"), (1.01, 0.99, -0.01, 1.01));
+        });
+        run(dir.path(), None, |ui| {
+            check(&ui.ok("/get/data/voice_settings", None), (1.01, 0.99, -0.01, 1.01));
+            ui.ok("/set/data/voice_settings", Some(defaults));
+        });
+        assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), original);
+    }
+}
