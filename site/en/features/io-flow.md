@@ -11,13 +11,6 @@ ASTAROT opens on the graph. To copy the default workflow, press the **Edit a cop
 ### Add and connect nodes
 
 1. Press **Add node** and choose what to add.
-
-   Choose a category on the left to see descriptions, or type to search all categories. The buttons above the list filter by port type.
-
-   With an empty search box, use Left and Right to switch categories. Use Up and Down to move through the nodes and Enter to choose one.
-
-   The star at the bottom adds or removes the highlighted node from Favorites. Recent shows the last four kinds you chose. Both lists reset when you quit ASTAROT.
-
 2. Press the place for it on the graph. To stop, press **Cancel** below the graph or Esc.
 3. Drag from an output port to an input port on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a port to see its name.
 
