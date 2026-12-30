@@ -3949,6 +3949,31 @@ fn choosing_and_clearing_a_fallback_by_keyboard_changes_only_that_input() {
 }
 
 #[test]
+fn faster_microphone_translation_is_off_until_the_user_chooses_it() {
+    for (language, label) in [("en", "Translate microphone speech sooner"), ("ja", "マイクの音声を早く翻訳する")] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let run = Run::start();
+        run.ready();
+        let before = run.read("realtime_asr_settings");
+        let mut stage = stage_on(&run, PageId::Transcription);
+        assert!(stage.app.frame.open_setting("transcription.mic_fast_translation"));
+        stage.frames_until("the translation switch has focus", |stage| {
+            stage.focused() == Some((Role::Switch, label.to_owned()))
+        });
+        assert_eq!(stage.node(Role::Switch, label).toggled(), Some(Toggled::False));
+        for (enabled, shown) in [(true, Toggled::True), (false, Toggled::False)] {
+            stage.key(Key::Space);
+            stage.frames_until("the switch reflects the saved choice", |stage| {
+                stage.app.config().read(keys::MIC_FAST_TRANSLATION) == enabled
+                    && stage.node(Role::Switch, label).toggled() == Some(shown)
+            });
+        }
+        assert_eq!(run.read("realtime_asr_settings"), before);
+        assert!(run.link.shutdown(TIMEOUT));
+    }
+}
+
+#[test]
 fn the_language_of_each_input_is_chosen_on_the_page_and_saved_alone() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

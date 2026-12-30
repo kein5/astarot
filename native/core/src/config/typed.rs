@@ -487,6 +487,8 @@ groups! {
         mic_word_filter: Vec<String> = MIC_WORD_FILTER,
         /// A recognized microphone line waits in the message box instead of being sent (#1622).
         mic_confirm_before_send: bool = MIC_CONFIRM_BEFORE_SEND,
+        /// Prepare local translations while waiting for the microphone final (#556).
+        mic_fast_translation: bool = MIC_FAST_TRANSLATION,
         /// One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen.
         engine: Option<String> = SELECTED_TRANSCRIPTION_ENGINE,
         /// The recognition services' keys, by service.

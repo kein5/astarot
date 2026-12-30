@@ -494,6 +494,8 @@ struct Live {
     since: u64,
 }
 
+mod preview;
+
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
     // A removed session is not proof that an HTTP request has returned.
@@ -516,7 +518,7 @@ pub(crate) struct Translators {
     /// ([`Core::put_local_in_place`]). The local one stands for none.
     replaced: Mutex<TabEngines>,
     /// Loading and translating with the local model, one at a time (`_ctranslate2_lock`).
-    local_lock: Mutex<()>,
+    local_lock: Mutex<std::sync::Weak<preview::Prepared>>,
     history: Mutex<History>,
     /// What the resource budget last saw loaded, and where it runs (#1971): kept for the times
     /// a translation holds the model, which the budget does not wait for.
@@ -557,7 +559,7 @@ impl Translators {
             ollama_connected: AtomicBool::new(false),
             local: (ports.local)(env),
             replaced: Mutex::default(),
-            local_lock: Mutex::new(()),
+            local_lock: Mutex::default(),
             history: Mutex::new(History::default()),
             budget_seen: Mutex::new(None),
             local_reloading: AtomicBool::new(false),
@@ -1790,7 +1792,7 @@ impl Core {
         }
         if engine == LOCAL_ENGINE {
             // A translation that panicked must not keep the next ones from running.
-            let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut slot = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
             let Some(mut setup) = self.translation.local.loaded() else { return Attempt::Failed };
             if setup.weight != weight {
                 // The message's weight, even if a newer one is selected already.
@@ -1801,6 +1803,11 @@ impl Core {
                 if loaded.is_err() {
                     return Attempt::Failed;
                 }
+            }
+            if matches!(source_kind, super::messages::plan::node_values::TextSource::Mic)
+                && let Some(output) = preview::take(&mut slot, text, &source, &target, &setup, stop_generation)
+            {
+                return Attempt::Text(output);
             }
             return match self.translation.local.translate(text, &source, &target) {
                 Ok(text) => Attempt::Text(text),

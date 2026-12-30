@@ -1450,6 +1450,7 @@ pub fn keys() -> Vec<Key> {
         // Core only (#1622): a microphone line waits in the message box, to be sent from there as
         // typed text, instead of being sent as it is recognized.
         key("MIC_CONFIRM_BEFORE_SEND", b()),
+        key("MIC_FAST_TRANSLATION", b()),
         key("SELECTED_TRANSLATION_ENGINES", translation_engines_check()),
         key("SELECTED_YOUR_LANGUAGES", languages_check("SELECTED_YOUR_LANGUAGES", "your")),
         key("SELECTED_TARGET_LANGUAGES", languages_check("SELECTED_TARGET_LANGUAGES", "target")),
@@ -1735,6 +1736,7 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("SELECTED_DEEPGRAM_MODEL", Value::Null),
         ("MIC_WORD_FILTER", json!([])),
         ("MIC_CONFIRM_BEFORE_SEND", json!(false)),
+        ("MIC_FAST_TRANSLATION", json!(false)),
         // The local translation in every tab, from Japanese to English.
         ("SELECTED_TRANSLATION_ENGINES", TabEngines::default().to_stored()),
         ("SELECTED_YOUR_LANGUAGES", YourLanguages::default().to_stored()),

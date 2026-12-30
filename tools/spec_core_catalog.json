@@ -667,6 +667,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/mic_fast_translation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/mic_fast_translation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/mic_fast_translation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/speaker_threshold",
       "wait_for_init": false,
       "immediate": false
@@ -5842,6 +5857,11 @@
     },
     {
       "key": "MIC_CONFIRM_BEFORE_SEND",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "MIC_FAST_TRANSLATION",
       "kind": "saved",
       "default": false
     },

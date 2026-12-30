@@ -628,6 +628,14 @@ pub const SETTINGS: &[SettingEntry] = &[
     ),
     entry("transcription.mic_fallback", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, realtime::MIC_FALLBACK, Some(realtime::FALLBACK_HELP), &[]),
     entry(
+        "transcription.mic_fast_translation",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        config_page::transcription::mic_fast_translation::LABEL,
+        Some(config_page::transcription::mic_fast_translation::LEAD),
+        &[],
+    ),
+    entry(
         "transcription.listening_model",
         PageId::Transcription,
         sections::TRANSCRIPTION_LOCAL,
@@ -2670,7 +2678,7 @@ mod tests {
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
-        // What is left is found on the pages that are drawn: the mute sync, the speech of the
+        // What is left is found on the pages that are drawn: the translation switch, the mute sync, the speech of the
         // microphone and the monitor of the TTS page, the Device page's microphone, the input the
         // voice changer converts, the voice changer's block length and chat reading (which
         // translates as the microphone does) speak of the microphone too.
@@ -2678,6 +2686,7 @@ mod tests {
         assert_eq!(
             without_voice,
             [
+                "transcription.mic_fast_translation",
                 "vrchat.vrc_mic_mute_sync",
                 talk_ai_rows::OUTPUT,
                 "tts.monitor",

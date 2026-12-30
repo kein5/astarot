@@ -666,6 +666,21 @@ fn a_microphone_final_too_quiet_to_be_speech_is_shown_and_not_sent() {
 }
 
 #[test]
+fn faster_local_translation_is_opt_in_and_changing_it_never_starts_capture() {
+    for (saved, expected) in [(json!({}), false), (json!({"MIC_FAST_TRANSLATION": true}), true)] {
+        let run = start(Platform::Linux, saved, true);
+        let read = || run.ui.ok("/get/data/mic_fast_translation", None);
+        assert_eq!(read(), expected);
+        assert_eq!(run.ui.ok("/set/enable/mic_fast_translation", None), true);
+        assert_eq!(read(), true);
+        assert_eq!(run.ui.ok("/set/disable/mic_fast_translation", None), false);
+        assert_eq!(read(), false);
+        assert!(run.capture.opened().is_empty());
+        run.ui.stop();
+    }
+}
+
+#[test]
 fn a_microphone_final_waits_for_the_message_box_while_lines_are_checked_before_they_are_sent() {
     // #1622: while the user checks each line before it is sent, a microphone's final is shown and
     // settled as not delivered with the reason "held"; the screen puts it in the message box, and

@@ -51,9 +51,9 @@ use crate::core_link::{CoreLink, RequestSlot};
 use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::recognition_language;
 use crate::setting_rows::{
-    ChoiceRow, Destination, KeyRow, RemoteSecret, RemoteSecretRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes,
+    ChoiceRow, Destination, KeyRow, LeadSwitchRow, RemoteSecret, RemoteSecretRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes,
     choice_row, example_placeholder, found_choice_row, key_row, land, remote_secret_row, said_under,
-    show_plaintext_lan_warning, show_remote_command_hint, slider_row, switch_row, text_field, working_choice_row,
+    show_plaintext_lan_warning, show_remote_command_hint, slider_row, switch_row, switch_row_with_lead, text_field, working_choice_row,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -86,6 +86,7 @@ pub mod rows {
     pub const SPEAKER_AVG_LOGPROB: &str = "transcription.speaker_avg_logprob";
     pub const SPEAKER_NO_SPEECH_PROB: &str = "transcription.speaker_no_speech_prob";
     pub const MIC_CONFIRM_BEFORE_SEND: &str = "transcription.mic_confirm_before_send";
+    pub const MIC_FAST_TRANSLATION: &str = "transcription.mic_fast_translation";
     pub const MIC_WORD_FILTER: &str = "transcription.mic_word_filter";
     pub const MIC_RECORD_TIMEOUT: &str = "transcription.mic_record_timeout";
     pub const MIC_PHRASE_TIMEOUT: &str = "transcription.mic_phrase_timeout";
@@ -461,7 +462,7 @@ impl TranscriptionPage {
             self.engine_not_chosen = self.writes.refusal(rows::ENGINE).is_none() && config.transcription().engine.as_deref() != Some(asked.as_str());
         }
         let wait = self.downloads.poll_with(link, Some(config), now);
-        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::MIC_FALLBACK, rows::LISTENING_FALLBACK, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER, rows::ASR_AUTH_KEY, rows::CAPTION_ADDRESS].iter().any(|row| self.writes.is_pending(row))
+        let waiting = [rows::ENGINE, rows::MIC_FAST_TRANSLATION, rows::MIC_WORD_FILTER, rows::MIC_LANGUAGE, rows::MIC_FALLBACK, rows::LISTENING_FALLBACK, rows::LISTENING_MODEL, rows::LISTENING_LANGUAGE, rows::SERVER, rows::ASR_AUTH_KEY, rows::CAPTION_ADDRESS].iter().any(|row| self.writes.is_pending(row))
             || self.asr_check.is_pending()
             || self.asr_secret.is_pending();
         match (wait, waiting) {
@@ -977,6 +978,15 @@ impl TranscriptionPage {
             ui.request_repaint();
         }
         self.show_language(ui, theme, page, config, link, ready, false, &mic_path);
+        switch_row_with_lead(ui, theme, page, &mut self.writes, link, LeadSwitchRow {
+            id: rows::MIC_FAST_TRANSLATION,
+            label: text::mic_fast_translation::LABEL,
+            lead: text::mic_fast_translation::LEAD,
+            details: text::mic_fast_translation::DESC,
+            on: config.read(keys::MIC_FAST_TRANSLATION),
+            name: "mic_fast_translation",
+            blocked: None,
+        });
 
         // Listening's model: same as Mic input, own file, and downloaded catalog models.
         let same_label = match &mic_match {
