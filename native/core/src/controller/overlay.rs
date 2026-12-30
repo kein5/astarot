@@ -32,7 +32,7 @@ use std::time::Duration;
 use astarot_vr_overlay::engine::{self, Event, Options, Overlay, Surface, WindowSettings};
 use astarot_vr_overlay::fonts::FontLibrary;
 use astarot_vr_overlay::panes::{Pane, PaneEvent, PaneView, Picture};
-use astarot_vr_overlay::subtitle::{CaptionId, CaptionState, Direction, LargePicture, Reading, Renderer, Subtitle, Subtitles, Translation};
+use astarot_vr_overlay::subtitle::{CaptionId, CaptionState, Direction, LargePicture, Reading, Renderer, Speaker, Subtitle, Subtitles, Translation};
 use crate::config::{Setting, keys};
 
 /// The large log's overlay is a quarter of its stored width (`Model.init`).
@@ -217,7 +217,7 @@ use super::messages::{OverlayLog, OverlayMessage};
 
 impl OverlayMessage {
     /// What the logs show. Only the translations when [`Self::only_translated`].
-    fn subtitle(&self) -> Subtitle {
+    fn subtitle(&self, ui_language: &str) -> Subtitle {
         let only_translated = self.only_translated;
         let readings = |i: usize| self.transliteration_translations.get(i).map(Reading::list).unwrap_or_default();
         let target_languages = self.enabled_target_languages();
@@ -233,7 +233,14 @@ impl OverlayMessage {
                 .enumerate()
                 .map(|(i, (text, language))| Translation { text: text.clone(), language, readings: readings(i) })
                 .collect(),
-            speakers: self.speakers.clone(),
+            speakers: if self.direction == "receive" && self.redraw_until.is_none() {
+                self.speakers.iter().map(|label| Speaker {
+                    label: label.clone(),
+                    fallback: astarot_i18n::keys::cpui::conversation::SPEAKER.format_for(ui_language, &[("label", label)]),
+                }).collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -469,7 +476,7 @@ impl Core {
             return Ok(());
         }
         let mut failed = false;
-        let subtitle = message.subtitle();
+        let subtitle = message.subtitle(&config.read(keys::UI_LANGUAGE));
         if small && message.log == OverlayLog::Small && config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Small);
             match vr.subtitles.small_log(&subtitle, message.session.as_deref()) {
@@ -571,7 +578,7 @@ impl Core {
         }
         let id: CaptionId = (source.to_string(), namespace.to_string(), item.to_string());
         let direction = if source == "mic" { Direction::Send } else { Direction::Receive };
-        let subtitle = message.subtitle();
+        let subtitle = message.subtitle(&config.read(keys::UI_LANGUAGE));
         let mut upload_failed = false;
         let mut restore = None;
         let result = vr.subtitles.try_publish_caption(id, state, revision, direction, subtitle, |picture| {
@@ -699,6 +706,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn an_unnamed_voice_uses_the_ui_language_and_keeps_its_session_label() {
+        let mut message = OverlayMessage { speakers: vec!["A".into()], direction: "send", ..OverlayMessage::default() };
+        assert!(message.subtitle("ja").speakers.is_empty());
+        message.direction = "receive";
+        message.redraw_until = Some(std::time::Instant::now());
+        assert!(message.subtitle("ja").speakers.is_empty());
+        message.redraw_until = None;
+        for (language, fallback) in [("ja", "話者A"), ("en", "Speaker A")] {
+            let subtitle = message.subtitle(language);
+            assert_eq!(subtitle.speakers[0].label, "A");
+            assert_eq!(subtitle.speakers[0].fallback, fallback);
+        }
+    }
+
+    #[test]
     fn a_message_pairs_translations_with_their_languages_and_readings() {
         let message = OverlayMessage {
             message: Some("こんにちは".into()),
@@ -709,12 +731,12 @@ mod tests {
             transliteration_translations: json!([[{"orig": "Hello", "hira": "", "hepburn": ""}]]),
             ..OverlayMessage::default()
         };
-        let all = message.subtitle();
+        let all = message.subtitle("ja");
         assert_eq!(all.original.as_deref(), Some("こんにちは"));
         assert_eq!(all.translations.len(), 1, "zip stops at the shorter list");
         assert_eq!(all.translations[0].readings.len(), 1);
         assert_eq!(all.readings[0].hepburn, "konnichiha");
-        let only = OverlayMessage { only_translated: true, ..message }.subtitle();
+        let only = OverlayMessage { only_translated: true, ..message }.subtitle("ja");
         assert_eq!((only.original, only.language), (None, None));
     }
 

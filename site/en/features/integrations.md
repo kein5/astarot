@@ -12,7 +12,9 @@ Prepare OBS or a tool that can connect to a WebSocket server. For connections fr
 
 ### Show captions in a stream (OBS browser source)
 
-"Enable OBS Browser Source" serves a page for OBS to load, which shows translations. Each line fades out after a while.
+By default OBS receives only translations of your final microphone speech. No translation means no caption, even if the translator returns the original on failure.
+
+Allow typed messages, other voices and OCR separately in Advanced. Reload existing browser sources after updating.
 
 1. Turn on "Enable OBS Browser Source".
 2. Press the copy button on the "OBS URL" row in the app to copy the URL, including its key. With the default host and port, it has the form `http://127.0.0.1:2232/obs?token=<key>`. The key is masked on screen but included when copied.
@@ -22,6 +24,13 @@ If you already use an OBS browser source, copy the URL from the app again and re
 
 You can change the maximum number of messages, display time, fade-out time, font size and color, and the outline.
 
+### Read the latest translation from a text file
+
+1. Under Advanced, turn on "Write OBS captions to a text file" and copy the caption file path. You can leave the browser source and WebSocket server off.
+2. In OBS, add Text (GDI+) on Windows or Text (FreeType 2) on Linux. Select the option to read from a file and paste the path. Leave chat log mode off.
+
+ASTAROT replaces `obs/caption.txt` in the settings folder with the latest translation in UTF-8. The same permissions apply as for browser captions. The file empties when the display time expires, when you stop all or when you turn off the output. Keep the file outside synced folders. A power failure can leave text behind until the next start.
+
 ### Receive them in your own tools (WebSocket)
 
 "Enable WebSocket server" sends translations and captions over WebSocket, for your own tools and similar apps. With the default host and port, the URL has the form `ws://127.0.0.1:2231/?token=<key>`; copy it with the copy button on the "WebSocket URL" row. It uses the same key as the OBS URL.
@@ -30,9 +39,9 @@ While the OBS browser source is on, the WebSocket settings cannot be changed. Tu
 
 ### Who spoke
 
-When the game audio's voices are told apart ([Tell speakers apart](./transcription#tell-speakers-apart)), the OBS browser source shows who spoke above each caption, and the WebSocket messages carry it too. By default this is the voice's letter ("A", "B" and so on), not a name you gave the voice, so names do not appear on your stream.
+When you allow other voices and [tell speakers apart](./transcription#tell-speakers-apart), OBS shows a letter above each translation.
 
-To show the names too, turn on "Send the names given to voices" under Advanced. A name given after a caption was sent shows from the next caption.
+Turn on "Show speaker names in OBS" to use assigned names. "Send the names given to voices" applies only to the general WebSocket feed.
 
 ### Use it from other PCs
 
@@ -52,6 +61,26 @@ With the host set back to `127.0.0.1`, it works only on the PC that runs ASTAROT
 Other devices on your network can then connect too. Change it only when you need to.
 :::
 
+### Record text to speech only once in OBS
+
+Choose one path for the voice. If Desktop Audio already records it, leave out the extra voice source. To adjust its volume separately, use one of these paths.
+
+#### Windows
+
+- For playback through your headphones, add [Application Audio Capture](https://obsproject.com/kb/application-audio-capture-guide) for ASTAROT. Disable Desktop Audio for the same device under Settings → Audio. Capture game audio separately if needed. Check that Window Capture or Game Capture is not also capturing ASTAROT audio.
+- If you use [VB-CABLE](../guide/windows-audio), use this path instead. Play TTS to CABLE Input and add CABLE Output once as an Audio Input Capture source. Remove any duplicate assignment under Mic/Aux. Leave "Listen to this device" off if it feeds a recorded output.
+
+#### Linux
+
+1. Set up the [managed virtual microphone](../guide/linux-audio) and unmute it when ready. Select "ASTAROT Managed Virtual Microphone" once as an [audio input](https://obsproject.com/kb/audio-sources) in OBS.
+2. Remove duplicate Mic/Aux or application capture sources. If PipeWire also sends the voice to an output that Desktop Audio records, remove that duplicate route or exclude the output from the recording.
+
+#### Check the recording on either system
+
+In Advanced Audio Properties, set the voice source to Monitor Off. If you need to listen, use headphones on an output OBS does not capture.
+
+Before going live, play one short phrase and watch the mixer. Mute the chosen source in OBS and repeat the phrase. In a test recording, the first phrase should play once and the second should be silent. If you hear both, check which other meter moves. Unmute the chosen source afterwards.
+
 ### Make a new key
 
 If someone else may have seen a copied URL, press "Make a new connection key". After you confirm, the key changes and the old URLs stop working at once. Open WebSocket connections are closed too.
@@ -60,7 +89,7 @@ Afterwards, copy the WebSocket and OBS URLs again and set them in OBS and your t
 
 ## Check that it works
 
-Send a message and check that it appears in OBS or that your tool receives it.
+Translate a short microphone utterance and check the result in OBS before streaming.
 
 ## Troubleshooting
 

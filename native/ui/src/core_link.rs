@@ -388,7 +388,8 @@ struct State {
     /// [`PUSHES_KEPT`] are kept.
     pushes: VecDeque<Push>,
     /// Pending input belongs to the main draft, even if other pushes age out.
-    held_mic: String,
+    held_mic: VecDeque<String>,
+    held_overflow: bool,
     /// The number of the last line kept.
     push_seq: u64,
     /// The newest line of each of [`STATE_LINES`], kept apart from the lines above: a screen
@@ -400,6 +401,7 @@ struct State {
     newest_seq: u64,
     /// Whether the core's start-up has ended at some time in this run.
     was_ready: bool,
+    interruptions: u64,
 }
 
 impl State {
@@ -528,10 +530,11 @@ impl State {
             self.talk_notification(&push.result);
         }
         if let Some(text) = Self::held_text(&self.pushes, &push).filter(|s| !s.is_empty()) {
-            if !self.held_mic.is_empty() {
-                self.held_mic.push(' ');
+            if self.held_mic.len() < PUSHES_KEPT {
+                self.held_mic.push_back(text.to_owned());
+            } else {
+                self.held_overflow = true;
             }
-            self.held_mic.push_str(text);
         }
         self.pushes.push_back(push);
         true
@@ -616,11 +619,13 @@ impl Shared {
                 exit_code: None,
                 waker: None,
                 pushes: VecDeque::new(),
-                held_mic: String::new(),
+                held_mic: VecDeque::new(),
+                held_overflow: false,
                 push_seq: 0,
                 latest: HashMap::new(),
                 newest_seq: 0,
                 was_ready: false,
+                interruptions: 0,
             }),
         }
     }
@@ -663,6 +668,9 @@ impl Shared {
             } else {
                 &change.slices
             };
+            if state.slices.status.ready && !slices.status.ready {
+                state.interruptions += 1;
+            }
             let typed = slices.changed_from(&state.slices);
             let heard = change.changed | typed;
             let mut changed = Changed::NOTHING;
@@ -735,6 +743,7 @@ impl Shared {
             // change of the status like any other, so a screen that watches it reads it again. The
             // core gave it no number: the link takes the next one, and stays that far ahead.
             if state.slices.status.ready {
+                state.interruptions += 1;
                 Arc::make_mut(&mut state.slices).status.ready = false;
                 state.ahead += 1;
                 state.generation += 1;
@@ -974,6 +983,11 @@ impl CoreLink {
         self.shared.lock().changed_since(generation)
     }
 
+    /// Readiness losses, including ones between two frames.
+    pub(crate) fn interruptions(&self) -> u64 {
+        self.shared.lock().interruptions
+    }
+
     /// Whether the core's start-up has ended at some time in this run, also after the run has
     /// ended: tells a core that stopped from one that never started.
     pub fn was_ready(&self) -> bool {
@@ -1047,8 +1061,21 @@ impl CoreLink {
         (state.transcript_revision, !state.partial_speakers.is_empty())
     }
 
-    pub(crate) fn take_held_mic(&self) -> String {
-        std::mem::take(&mut self.shared.lock().held_mic)
+    pub fn held_count(&self) -> usize {
+        self.shared.lock().held_mic.len()
+    }
+
+    pub(crate) fn held_overflow(&self) -> bool {
+        self.shared.lock().held_overflow
+    }
+
+    pub(crate) fn take_held_mic(&self) -> Option<String> {
+        let mut state = self.shared.lock();
+        let first = state.held_mic.pop_front();
+        if state.held_mic.is_empty() {
+            state.held_overflow = false;
+        }
+        first
     }
 
     /// The number of the last line the core sent by itself, for a screen that wants only what
@@ -1314,6 +1341,25 @@ mod tests {
     }
 
     #[test]
+    fn held_messages_stay_bounded_and_in_order_under_sustained_input() {
+        let (shared, _) = counted(0);
+        let mut state = shared.lock();
+        for n in 0..100_000 {
+            let line = line(200, "/run/transcription_send_mic_message", serde_json::json!({
+                "original": {"message": n.to_string()}, "delivery_reason": "held"
+            }), None);
+            state.push(&line);
+        }
+        assert!(state.held_overflow);
+        assert_eq!(state.held_mic.len(), PUSHES_KEPT);
+        assert_eq!(state.pushes.len(), PUSHES_KEPT);
+        assert!(state.pending.is_empty());
+        for n in 0..PUSHES_KEPT {
+            assert_eq!(state.held_mic.pop_front(), Some(n.to_string()));
+        }
+    }
+
+    #[test]
     fn only_held_finals_enter_confirmation() {
         use caption_cases::{CAPTION, CASES, Case, FINAL};
         for &case in CASES {
@@ -1327,9 +1373,7 @@ mod tests {
                 let line = line(200, CAPTION, row, None);
                 shared.observe(&change(generation, Changed::NOTHING, &slices, Some(line)));
                 let held = std::mem::take(&mut shared.lock().held_mic);
-                if !held.is_empty() {
-                    additions.push(held);
-                }
+                additions.extend(held);
                 if partial {
                     assert!(additions.is_empty(), "{case:?}");
                 }
@@ -1766,6 +1810,19 @@ mod tests {
             2,
             "one wake for each answer, none for the line passing by"
         );
+    }
+
+    #[test]
+    fn a_short_interruption_between_frames_is_remembered_once() {
+        let (shared, _) = counted(0);
+        let mut slices = Slices::default();
+        for (i, ready) in [false, true, false, false, true].into_iter().enumerate() {
+            slices.status.ready = ready;
+            shared.observe(&change(i as u64 + 1, Changed::STATUS, &slices, None));
+        }
+        assert!(shared.is_ready());
+        assert_eq!(shared.lock().interruptions, 1);
+        assert!(shared.lock().pending.is_empty());
     }
 
     #[test]

@@ -370,6 +370,7 @@ pub struct NodeGraphViewState {
     /// Only the startup visit without a saved camera follows initial window growth.
     startup_fit: Option<(f32, f32)>,
     view_state_dirty: bool,
+    view_state_save_failed: bool,
     pub canvas: GraphCanvas,
     /// The main settings of the nodes, on their cards and in the detail panel.
     pub settings: NodeSettings,
@@ -434,6 +435,7 @@ impl Default for NodeGraphViewState {
             needs_initial_fit: true,
             startup_fit: Some((0., 0.)),
             view_state_dirty: false,
+            view_state_save_failed: false,
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
             models: node_models::NodeModels::default(),
@@ -769,6 +771,12 @@ impl NodeGraphViewState {
         self.canvas.view_to_keep()
     }
 
+    /// A failed write leaves the in-memory position ahead of the file. Let the
+    /// next viewport event retry it, without starting a repaint loop on errors.
+    pub(crate) fn observe_view_state_save(&mut self, result: std::io::Result<()>) {
+        self.view_state_save_failed = result.is_err();
+    }
+
     fn record_viewport_dirty(&mut self) {
         // The camera of a new workflow is kept from its first save on.
         let id = self.current_plan_id();
@@ -776,6 +784,11 @@ impl NodeGraphViewState {
             return;
         }
         let vp = self.current_viewport();
+        // A drag can visit the same camera in several layout passes. Keep any other
+        // pending view changes, but only ask to save a given position once.
+        if !self.view_state_save_failed && self.view_state.last_plan_id == id && self.view_state.viewport_for(id) == Some(vp) {
+            return;
+        }
         self.view_state.last_plan_id = id;
         self.view_state.set_viewport(id, vp);
         self.view_state_dirty = true;
@@ -1264,7 +1277,7 @@ impl NodeGraphViewState {
                                         self.canvas.tools_rect = strip.map(|strip| strip.rect());
                                         if let Some(strip) = strip
                                             && let Some(command) =
-                                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open)
+                                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open, can_edit_graph)
                                         {
                                             canvas_events.push(command);
                                         }
@@ -1283,10 +1296,11 @@ impl NodeGraphViewState {
                                                 // those leave too little there, in the middle of what is beside them.
                                                 let beside = strip.map_or(inset, |strip| strip.rect().x + strip.rect().w - free.x + theme.spacing.small);
                                                 let middle = free.w - 2. * beside;
-                                                let room = if middle >= guide.width(ui, theme) { middle } else { (free.w - beside - inset).max(120.) };
+                                                let widths = guide.widths(ui, theme);
+                                                let room = if middle >= widths.stacked { middle } else { (free.w - beside - inset).max(120.) };
                                                 let foot = Rect::new(free.x + beside, free.y + free.h - OVERLAY_BOTTOM_MARGIN + 4., room, 0.);
                                                 let (ended, place) = ui.overlay(Place::Anchored { anchor: foot, side: Side::Top, align: Align::Center })
-                                                    .children_with_response(|ui| guide.show(ui, theme, room));
+                                                    .children_with_response(|ui| guide.show(ui, theme, room, widths));
                                                 self.floating[1] = Some(place.rect());
                                                 if ended {
                                                     self.end_step();
@@ -1415,7 +1429,8 @@ impl NodeGraphViewState {
 
                                     if !floats && !focus_drawer && let Some(guide) = self.guide(&project_snapshot, &catalog) {
                                         let room = (self.canvas.viewport.w - 2. * inset).max(120.);
-                                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room));
+                                        let widths = guide.widths(ui, theme);
+                                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room, widths));
                                         if ended {
                                             self.end_step();
                                         }
@@ -1481,7 +1496,7 @@ impl NodeGraphViewState {
                                     self.add_dialog.services_run = project_snapshot.config_summary.services_run;
                                     self.add_dialog.irodori_cpu_runs = project_snapshot.config_summary.irodori_cpu_runs;
                                     self.add_dialog.plugins = self.plugins.cached_entries();
-                                    add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
+                                    add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops, (cx.width, cx.height));
                                 }
                                 if self.template_dialog.open {
                                     template_dialog_action = self.template_dialog.show(ui, theme, &mut self.dialog_stops, |name| {
@@ -2088,6 +2103,11 @@ impl NodeGraphViewState {
                 CanvasEvent::ZoomIn => self.step_zoom(ZOOM_STEP),
                 CanvasEvent::ZoomOut => self.step_zoom(1. / ZOOM_STEP),
                 CanvasEvent::ResetZoom => self.set_zoom(1.),
+                CanvasEvent::Arrange => {
+                    if can_edit_graph {
+                        self.arrange(projects, right_drawer);
+                    }
+                }
                 CanvasEvent::FitView => self.fit_view(project, right_drawer),
                 CanvasEvent::CenterSelection => self.center_on_selected(project),
             }
@@ -2521,6 +2541,40 @@ impl NodeGraphViewState {
         }
     }
 
+    // Place sources first. Keep the project order within a column, including disconnected
+    // nodes. Any cycle left after the last complete layer goes into a single final column.
+    fn arrange(&mut self, projects: &Projects, right_drawer: bool) {
+        let mut project = self.current_project(projects);
+        let mut remaining: std::collections::HashSet<_> = project.graph.nodes.iter().map(|n| n.id.clone()).collect();
+        let mut x = 40;
+        let mut changed = false;
+        while !remaining.is_empty() {
+            let blocked: std::collections::HashSet<_> = project.graph.edges.iter()
+                .filter(|e| remaining.contains(&e.from[0])).map(|e| &e.to[0]).collect();
+            let cycle = remaining.iter().all(|id| blocked.contains(id));
+            let mut y = 40;
+            let mut width = 0;
+            for node in &mut project.graph.nodes {
+                if (!cycle && blocked.contains(&node.id)) || !remaining.remove(&node.id) {
+                    continue;
+                }
+                let card = self.canvas.card(node);
+                if x > 50_000 || y > 50_000 {
+                    return;
+                }
+                changed |= node.xy != [x, y];
+                node.xy = [x, y];
+                width = width.max(card.w.ceil() as i32);
+                y += card.h.ceil() as i32 + 32;
+            }
+            x += width + 80;
+        }
+        self.fit_view(&project, right_drawer);
+        if changed {
+            self.commit_candidate_edit(project, projects);
+        }
+    }
+
     fn align_multi_selected(&mut self, align_left: bool, projects: &Projects) {
         let ids: Vec<String> = self.canvas.multi_selected.iter().cloned().collect();
         if ids.len() < 2 {
@@ -2942,6 +2996,7 @@ impl NodeGraphViewState {
         strip: ToolStrip,
         project: &Project,
         blocked: bool,
+        can_edit_graph: bool,
     ) -> Option<CanvasEvent> {
         let camera = self.canvas.camera;
         let mut command = None;
@@ -2976,6 +3031,9 @@ impl NodeGraphViewState {
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
                 ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {
+                    if ui.menu_item(ng::view::ARRANGE.to_string()).disabled(!can_edit_graph).clicked() {
+                        command = Some(CanvasEvent::Arrange);
+                    }
                     wheel = ui.menu_item(ng::view::WHEEL_ZOOMS.to_string()).checked(self.view_state.wheel_zoom).clicked();
                     // Reduced motion leaves nothing to switch: the item says why.
                     let reduced = theme.motion.reduced;
@@ -3427,6 +3485,26 @@ pub(crate) mod tests {
         view.discard_edits(&projects);
         assert_eq!(view.current_project(&projects).name, "External again");
         assert_eq!(view.edits().file(), Some(SavedFile::Same));
+    }
+
+    #[test]
+    fn keeping_the_same_view_twice_only_asks_for_one_write() {
+        let mut view = NodeGraphView::new();
+        view.record_viewport_dirty();
+        assert!(std::mem::take(&mut view.view_state_dirty));
+        view.record_viewport_dirty();
+        assert!(!view.view_state_dirty);
+
+        view.canvas.camera.pan_x += 1.;
+        view.record_viewport_dirty();
+        assert!(std::mem::take(&mut view.view_state_dirty));
+        assert_eq!(view.view_state.viewport_for(0), Some(view.current_viewport()));
+
+        // Another workflow can have the same camera. The last opened one still matters.
+        view.view_state.last_plan_id = 1;
+        view.record_viewport_dirty();
+        assert!(view.view_state_dirty);
+        assert_eq!(view.view_state.last_plan_id, 0);
     }
 
     #[test]
@@ -4611,6 +4689,58 @@ pub(crate) mod tests {
         left.graph.edges.retain(|e| !ids.contains(&e.from[0].as_str()) && !ids.contains(&e.to[0].as_str()));
         assert_eq!(left.graph.nodes.len(), plan.graph.nodes.len() - ids.len());
         left
+    }
+
+    #[test]
+    fn enter_does_not_place_a_node_over_the_bottom_card_at_the_limit() {
+        let mut stage = EditStage::open(|plan| assert!(plan.set_node_xy("in.mic", [40, 50_000])));
+        let before = stage.plan();
+        stage.page.view.canvas.placing_kind = Some("core.translate".to_owned());
+        stage.key(Key::Enter);
+        assert_eq!(stage.page.view.canvas.placing_kind.as_deref(), Some("core.translate"));
+        assert_eq!(stage.plan(), before);
+        stage.key(Key::Escape);
+        assert!(stage.page.view.canvas.placing_kind.is_none());
+    }
+
+    #[test]
+    fn f2_edits_the_focused_node_and_escape_keeps_its_name() {
+        for width in [1200.0, 540.0] {
+            let mut stage = EditStage::open(|_| {});
+            stage.page.width = width;
+            let before = stage.plan();
+            stage.page.view.canvas.request_focus_node("in.mic".into());
+            stage.frames(4);
+            stage.key(Key::F2);
+            stage.frames(2);
+            let rename = stage.page.view.canvas.inline_rename.as_mut().expect("name field");
+            assert_eq!(rename.node_id, "in.mic");
+            rename.text = "changed".to_owned();
+            stage.key(Key::Escape);
+            assert!(stage.page.view.canvas.inline_rename.is_none());
+            assert_eq!(stage.plan(), before);
+        }
+    }
+
+    #[test]
+    fn arranging_is_stable_and_one_undo_restores_every_node() {
+        let mut stage = EditStage::open(|_| {});
+        let before = stage.plan();
+        stage.page.view.arrange(&stage.page.projects, false);
+        let after = stage.plan();
+        assert_ne!(after, before);
+        assert_eq!(after.graph.edges, before.graph.edges);
+        for (i, n) in after.graph.nodes.iter().enumerate() {
+            let a = stage.page.view.canvas.card(n);
+            for other in &after.graph.nodes[i+1..] {
+                let b = stage.page.view.canvas.card(other);
+                assert!(a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y);
+            }
+        }
+        stage.page.view.arrange(&stage.page.projects, false);
+        assert_eq!(stage.plan(), after);
+        stage.key(Key::Undo);
+        assert_eq!(stage.plan(), before);
     }
 
     #[test]

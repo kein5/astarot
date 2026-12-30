@@ -301,6 +301,39 @@ impl Upstream {
     }
 }
 
+/// Recorder, OCR and submitted chat lines are complete at admission. The realtime
+/// pipeline must explicitly mark a final. Never project the conversation JSON.
+fn obs_caption(
+    spec: &Spec,
+    upstream: Upstream,
+    outcomes: &[super::translation::Translated],
+    speakers: &[String],
+    allowed: impl Fn(Setting<bool>) -> bool,
+) -> Option<Value> {
+    if spec.realtime && !matches!(upstream, Upstream::Final { .. }) {
+        return None;
+    }
+    let permitted = match spec.kind {
+        "mic" => true,
+        "chat" => allowed(keys::OBS_CHAT),
+        "speaker" => allowed(keys::OBS_SPEAKER),
+        "ocr" => allowed(keys::OBS_OCR),
+        _ => false,
+    };
+    if !permitted {
+        return None;
+    }
+    let translations: Vec<_> = outcomes
+        .iter()
+        .filter(|t| t.success && t.provenance == "translated" && !t.text.trim().is_empty())
+        .map(|t| &t.text)
+        .collect();
+    if translations.is_empty() {
+        return None;
+    }
+    Some(json!({"type":spec.websocket_type, "translation":translations, "speakers":speakers}))
+}
+
 /// Whether a message may still be published (a stop or a mute after it was admitted).
 pub type Guard = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -2420,6 +2453,7 @@ impl Core {
                                 utility_gen,
                                 epoch,
                                 *spec,
+                                upstream,
                                 Arc::clone(&snapshot),
                                 id.clone(),
                                 source.to_owned(),
@@ -3238,7 +3272,7 @@ impl Core {
                 push_row(&payload);
             }
 
-            // WebSocket (and the OBS page, which reads it). TRIMASEL input flows strictly to
+            // The general conversation feed. TRIMASEL input flows strictly to
             // explicitly wired graph nodes and never leaks to the unwired legacy WebSocket feed.
             if spec.kind != "trimasel_input" && current() {
                 let sources = if spec.multi_target { &snapshot.your } else { &snapshot.target };
@@ -3256,6 +3290,9 @@ impl Core {
                 if self.config().read(keys::WEBSOCKET_SPEAKER_NAMES) {
                     let session = voices.map(|v| v.session.as_str()).unwrap_or("");
                     event["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
+                }
+                if self.send_obs_translation(spec, upstream, &outcomes, voices, &current).is_err() {
+                    self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
                 }
                 if let Some(Err(_)) = self.websocket_send(&event.to_string()) {
                     self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
@@ -3858,6 +3895,35 @@ impl Core {
         });
     }
 
+    fn send_obs_translation(
+        &self,
+        spec: &Spec,
+        upstream: Upstream,
+        outcomes: &[super::translation::Translated],
+        voices: Option<&Voices>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(), astarot_adapters::websocket::SendError> {
+        let config = self.config();
+        if !(config.read(keys::OBS_BROWSER_SOURCE) || config.read(keys::OBS_TEXT_FILE)) || !current() {
+            return Ok(());
+        }
+        let speakers = voices.map(|v| v.speakers.as_slice()).unwrap_or(&[]);
+        let Some(mut caption) = obs_caption(spec, upstream, outcomes, speakers, |key| config.read(key)) else {
+            return Ok(());
+        };
+        if config.read(keys::OBS_NAMES) {
+            let session = voices.map(|v| v.session.as_str()).unwrap_or("");
+            caption["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
+        }
+        if config.read(keys::OBS_TEXT_FILE) {
+            self.write_obs_text(super::obs_text::format_caption(&caption), current);
+        }
+        if config.read(keys::OBS_BROWSER_SOURCE) && let Some(adapters) = self.adapters() && current() {
+            adapters.obs_send(&caption.to_string())?;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn schedule_delayed_pre_translate(
         self: &Arc<Self>,
@@ -3865,6 +3931,7 @@ impl Core {
         utility_gen: u64,
         epoch: u64,
         spec: Spec,
+        upstream: Upstream,
         snapshot: Arc<Snapshot>,
         id: Option<String>,
         source: String,
@@ -3884,6 +3951,9 @@ impl Core {
             };
             if !still() {
                 return;
+            }
+            if core.send_obs_translation(&spec, upstream, &outcomes, voices.as_ref(), &still).is_err() {
+                core.output_failed("websocket", &spec, id.as_ref(), &still, &mut Vec::new());
             }
             let translations: Vec<String> = outcomes.iter().map(|o| o.text.clone()).collect();
             let joined = outcomes
@@ -4558,5 +4628,51 @@ mod tests {
         assert_eq!(Value::Object(core.speaker_names.of("sess-1", &["A".into()])), json!({ "A": "Alice" }));
         assert_eq!(Value::Object(core.speaker_names.of("sess-2", &["A".into()])), json!({ "A": "Bob" }));
         assert_eq!(Value::Object(core.speaker_names.of("", &[])), json!({}));
+    }
+}
+
+#[cfg(test)]
+mod obs_tests {
+    use super::super::translation::Translated;
+    use super::*;
+
+    #[test]
+    fn obs_only_projects_final_translated_slots_from_allowed_inputs() {
+        let line = |text: &str, success, provenance| Translated {
+            text: text.into(),
+            success,
+            provenance,
+        };
+        let slots = [
+            line("private", false, "failed"),
+            line("original", true, "unsupported"),
+            line(" ", true, "translated"),
+            line("OK", true, "translated"),
+        ];
+        let final_line = Upstream::Final { received_ns: 0 };
+        let project = |spec, key| obs_caption(spec, final_line, &slots, &[], |k| k.name() == key);
+        assert_eq!(
+            project(&MIC, "").unwrap(),
+            json!({"type":"SENT","translation":["OK"],"speakers":[]})
+        );
+        assert!(project(&REALTIME_MIC, "").is_some());
+        assert!(obs_caption(&REALTIME_MIC, Upstream::Unknown, &slots, &[], |_| true).is_none());
+        for (spec, key) in [
+            (&SPEAKER, "OBS_SPEAKER"),
+            (&REALTIME_SPEAKER, "OBS_SPEAKER"),
+            (&CHAT, "OBS_CHAT"),
+            (&OCR, "OBS_OCR"),
+        ] {
+            assert!(project(spec, "").is_none());
+            assert!(project(spec, key).is_some());
+        }
+        assert!(project(&OCR, "OBS_SPEAKER").is_none());
+        assert!(project(&SPEAKER, "OBS_OCR").is_none());
+        for spec in [&PLUGIN_INPUT, &TRIMASEL_INPUT] {
+            assert!(obs_caption(spec, final_line, &slots, &[], |_| true).is_none());
+        }
+        for len in 0..=3 {
+            assert!(obs_caption(&MIC, final_line, &slots[..len], &[], |_| true).is_none());
+        }
     }
 }

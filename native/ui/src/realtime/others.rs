@@ -91,8 +91,19 @@ pub(super) struct Line {
 pub(super) struct Push {
     pub side: Side,
     pub text: String,
+    pub prefix_colors: Vec<Option<[u8; 4]>>,
     pub epoch: u64,
     pub seq: u64,
+}
+
+/// Cycle by the server label (A, B, ..., AA), independent of names and speaking order.
+fn speaker_color(label: &str) -> [u8; 4] {
+    const COLORS: [[u8; 4]; 8] = [
+        [126, 214, 255, 255], [255, 203, 122, 255], [145, 234, 182, 255], [243, 171, 219, 255],
+        [194, 181, 255, 255], [251, 168, 155, 255], [132, 234, 224, 255], [222, 235, 146, 255],
+    ];
+    let number = label.bytes().fold(0usize, |n, b| (n * 26 + usize::from(b.saturating_sub(b'A')) + 1) % COLORS.len());
+    COLORS[(number + COLORS.len() - 1) % COLORS.len()]
 }
 
 fn said(result: &Value) -> &str {
@@ -123,7 +134,7 @@ impl SharedState {
             return None;
         }
         self.on_window = Some(OnWindow { side: Side::Microphone, preview, until: now + display, seq });
-        Some(Push { side: Side::Microphone, text, epoch, seq })
+        Some(Push { side: Side::Microphone, prefix_colors: Vec::new(), text, epoch, seq })
     }
 
     /// Takes a line of the core that is not the microphone's; `None` when the window keeps what it
@@ -190,10 +201,11 @@ impl SharedState {
             return None;
         }
         self.latest_caption_seq += 1;
-        let (seq, text) = (self.latest_caption_seq, self.display_line(&line));
+        let seq = self.latest_caption_seq;
+        let push = self.display_line(&line, seq);
         self.on_window = Some(OnWindow { side: Side::Other, preview: line.preview, until: now + display, seq });
         self.other = Some(line);
-        Some(Push { side: Side::Other, text, epoch: self.other_epoch, seq })
+        Some(push)
     }
 
     /// One step of a line Listening hears.
@@ -209,7 +221,9 @@ impl SharedState {
         let same = self.other.as_ref().filter(|other| other.origin == Origin::Listening && other.key == key);
         let mut speakers: Vec<_> = result["speakers"].as_array().into_iter().flatten()
             .filter_map(Value::as_str).map(String::from).collect();
-        if speakers.is_empty() && let Some(line) = same {
+        if preview || result["source"] != "speaker" {
+            speakers.clear();
+        } else if speakers.is_empty() && let Some(line) = same {
             speakers.clone_from(&line.speakers);
         }
         match state {
@@ -240,14 +254,25 @@ impl SharedState {
         }
     }
 
-    fn display_line(&self, line: &Line) -> String {
-        let text = overlay_caption(&line.original, &line.translation, self.caption_translation_only);
-        if line.origin == Origin::Listening && !line.preview {
+    fn display_line(&self, line: &Line, seq: u64) -> Push {
+        let mut text = String::new();
+        let mut prefix_colors = Vec::new();
+        if line.origin == Origin::Listening && !line.preview && !line.speakers.is_empty() {
             let namespace = line.key.split_once(':').map_or("", |(ns, _)| ns);
-            self.names.prefix(namespace, &line.speakers, &text)
-        } else {
-            text
+            for label in &line.speakers {
+                if !text.is_empty() {
+                    text.push_str(" · ");
+                    prefix_colors.push(None);
+                }
+                let name = self.names.display_name(namespace, label);
+                let color = speaker_color(label);
+                prefix_colors.extend(name.chars().filter(|c| !c.is_whitespace()).map(|_| Some(color)));
+                text.push_str(&name);
+            }
+            text.push_str("  ");
         }
+        text.push_str(&overlay_caption(&line.original, &line.translation, self.caption_translation_only));
+        Push { side: Side::Other, text, prefix_colors, epoch: self.other_epoch, seq }
     }
 
     /// Takes the caption that is not the microphone's off the window, if `of` says so of what it
@@ -268,12 +293,12 @@ impl SharedState {
     pub(super) fn caption_now(&self, now: Instant) -> Option<Push> {
         if self.other_on_window(now) {
             let (on, line) = (self.on_window.as_ref()?, self.other.as_ref()?);
-            let text = self.display_line(line);
-            return Some(Push { side: Side::Other, text, epoch: self.other_epoch, seq: on.seq });
+            return Some(self.display_line(line, on.seq));
         }
         (self.accepting_speech && self.mic_to_captions && self.has_caption()).then(|| Push {
             side: Side::Microphone,
             text: self.desktop_caption(),
+            prefix_colors: Vec::new(),
             epoch: self.session_epoch,
             seq: self.latest_caption_seq,
         })
@@ -349,6 +374,34 @@ mod tests {
         fn closed(&self) {
             self.closed.recv_timeout(Duration::from_secs(5)).expect("the window closes");
         }
+    }
+
+    #[test]
+    fn only_confirmed_listening_labels_color_the_prefix_and_keep_their_colors_after_renaming() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let desk = Desk::new();
+        for (state, revision) in [("partial", 1), ("final", 2)] {
+            desk.line("/run/realtime_caption", json!({
+                "source":"speaker", "generation":1, "namespace":"n", "connection_revision":0,
+                "start_order":1, "item_id":"1", "revision":revision, "state":state,
+                "text":"Hello", "speakers":["A","B"], "desktop_caption":true
+            }));
+            desk.after(revision);
+        }
+        assert_eq!(desk.texts(), ["Hello", "話者A · 話者B  Hello"]);
+        let a = Some(speaker_color("A"));
+        let b = Some(speaker_color("B"));
+        assert_ne!(a, b);
+        {
+            let shown = desk.shown.lock().unwrap();
+            assert!(shown[0].caption_style.as_ref().unwrap().prefix_colors.is_empty());
+            assert_eq!(shown[1].caption_style.as_ref().unwrap().prefix_colors, [a, a, a, None, b, b, b]);
+        }
+        assert!(desk.state.lock().unwrap().names.accept(&json!({"namespace":"n","names":{"A":"ミカ"}})));
+        desk.step("speaker", 1, "translated", "Hello", "こんにちは");
+        assert_eq!(desk.after(3)[2], "ミカ · 話者B  こんにちは (Hello)");
+        let shown = desk.shown.lock().unwrap();
+        assert_eq!(shown[2].caption_style.as_ref().unwrap().prefix_colors, [a, a, None, b, b, b]);
     }
 
     #[test]
@@ -527,7 +580,7 @@ mod tests {
         let now = Instant::now();
         let row = json!({ "id": "x", "original": { "message": "Hello" }, "translations": [{ "message": "こんにちは" }] });
         let push = state.hear("/run/transcription_receive_speaker_message", &row, &desk.overlay, DISPLAY, now).unwrap();
-        assert_eq!(state.caption_now(now), Some(Push { side: Side::Other, text: "こんにちは (Hello)".into(), epoch: push.epoch, seq: push.seq }));
+        assert_eq!(state.caption_now(now), Some(Push { side: Side::Other, prefix_colors: Vec::new(), text: "こんにちは (Hello)".into(), epoch: push.epoch, seq: push.seq }));
         state.caption_translation_only = true;
         assert_eq!(state.caption_now(now).unwrap().text, "こんにちは");
         assert_eq!(state.caption_now(now + DISPLAY), None);

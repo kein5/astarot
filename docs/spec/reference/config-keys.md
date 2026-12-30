@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (188)
+## Keys saved in config.json (193)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -102,6 +102,11 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `REALTIME_ASR_SETTINGS` | `RealtimeAsrSettings` | validated by `voice_settings::normalize_realtime` | `{"version": 1, "server": "bundled", "base_url": "http://127.0.0.1:8080", "model": "", "vocabulary": {"builtin": true, "terms": []}, "mic": {"language": "ja", "endpoint": null, "follow_default": true}, "speaker": {"language": "auto", "endpoint": null, "follow_default": true}}` | batched after 2 seconds | Realtime recognition: the server, the model, the dictionary, the timing and the inputs. |
 | `SPEECH_SERVER_SETTINGS` | `SpeechServerSettings` | validated by `astarot_speech_server::settings::normalize_settings` | `{"version": 1, "profiles": {"japanese": {"model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false}, "multilingual": {"model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false}, "asr": {"model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false}}}` | batched after 2 seconds | Each role's profile: its models and options. |
 | `WEBSOCKET_SERVER` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `OBS_CHAT` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `OBS_SPEAKER` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `OBS_OCR` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `OBS_NAMES` | `bool` | bool | `false` | batched after 2 seconds |  |
+| `OBS_TEXT_FILE` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `WEBSOCKET_SPEAKER_NAMES` | `bool` | bool | `false` | batched after 2 seconds |  |
 | `OSC_IP_ADDRESS` | `String` | str | `"127.0.0.1"` | batched after 2 seconds |  |
 | `OSC_PORT` | `i64` | int, validated by `is_valid_port` | `9000` | batched after 2 seconds |  |
@@ -275,7 +280,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（188件）
+## config.jsonに保存するキー（193件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -363,6 +368,11 @@ State that exists only while the app runs, lists of choices and read-only values
 | `REALTIME_ASR_SETTINGS` | `RealtimeAsrSettings` | 検証 `voice_settings::normalize_realtime` | `{"version": 1, "server": "bundled", "base_url": "http://127.0.0.1:8080", "model": "", "vocabulary": {"builtin": true, "terms": []}, "mic": {"language": "ja", "endpoint": null, "follow_default": true}, "speaker": {"language": "auto", "endpoint": null, "follow_default": true}}` | 2秒後にまとめて | Realtime recognition: the server, the model, the dictionary, the timing and the inputs. |
 | `SPEECH_SERVER_SETTINGS` | `SpeechServerSettings` | 検証 `astarot_speech_server::settings::normalize_settings` | `{"version": 1, "profiles": {"japanese": {"model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false}, "multilingual": {"model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false}, "asr": {"model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false}}}` | 2秒後にまとめて | Each role's profile: its models and options. |
 | `WEBSOCKET_SERVER` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `OBS_CHAT` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `OBS_SPEAKER` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `OBS_OCR` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `OBS_NAMES` | `bool` | bool | `false` | 2秒後にまとめて |  |
+| `OBS_TEXT_FILE` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `WEBSOCKET_SPEAKER_NAMES` | `bool` | bool | `false` | 2秒後にまとめて |  |
 | `OSC_IP_ADDRESS` | `String` | str | `"127.0.0.1"` | 2秒後にまとめて |  |
 | `OSC_PORT` | `i64` | int、検証 `is_valid_port` | `9000` | 2秒後にまとめて |  |

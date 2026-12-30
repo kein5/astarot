@@ -18,17 +18,17 @@ impl Names {
     fn name(&self, ns: &str, label: &str) -> Option<&String> {
         self.0.get(ns)?.get(label)
     }
+    pub fn display_name(&self, ns: &str, label: &str) -> String {
+        self.name(ns, label).cloned().unwrap_or_else(|| tr!(t::SPEAKER, label = label).to_string())
+    }
+
     pub fn prefix(&self, ns: &str, labels: &[String], text: &str) -> String {
         if labels.is_empty() {
             return text.to_owned();
         }
         let who = labels
             .iter()
-            .map(|label| {
-                self.name(ns, label)
-                    .cloned()
-                    .unwrap_or_else(|| tr!(t::SPEAKER, label = label).to_string())
-            })
+            .map(|label| self.display_name(ns, label))
             .collect::<Vec<_>>()
             .join(" · ");
         format!("{who}  {text}")

@@ -89,6 +89,8 @@ pub enum QuickChatAction {
     Send,
     /// Stop waiting for the receipt without sending again.
     Edit,
+    /// Ask for the same Stop all confirmation as the tray.
+    StopAll,
     /// Close the window. What is typed stays.
     Close,
 }
@@ -106,6 +108,7 @@ pub enum QuickChatState<'a> {
     Sending,
     /// A message has waited longer than [`UNCONFIRMED_AFTER`].
     Unconfirmed,
+    Review(&'a str, bool),
     /// Why the core did not take the last message, in words.
     Refused(&'a str),
     /// The core took the last message, but an output did not get it: which and why.
@@ -123,7 +126,7 @@ pub struct QuickChatContext<'a> {
 
 impl QuickChatContext<'_> {
     fn sending(&self) -> bool {
-        matches!(self.state, QuickChatState::Sending | QuickChatState::Unconfirmed)
+        matches!(self.state, QuickChatState::Sending | QuickChatState::Unconfirmed | QuickChatState::Review(..))
     }
 
     fn can_send(&self) -> bool {
@@ -167,11 +170,13 @@ impl Said {
 /// The Quick Chat screen.
 #[derive(Debug, Default)]
 pub struct QuickChat {
+    pub(crate) destinations: String,
     /// The field takes the keyboard in the next frame: the window has just opened, or was
     /// brought to the front.
     focus_next: bool,
     /// Whether the field had the keyboard in the last frame.
     field_focused: bool,
+    composing: bool,
     /// Whether the field or a button had it.
     has_keyboard: bool,
     room: Room,
@@ -219,7 +224,8 @@ impl QuickChat {
         self.sending_since = if cx.state == QuickChatState::Sending { self.sending_since.or(Some(now)) } else { None };
         // Esc closes the window, also from the field. A key that ends an IME composition is the
         // composition's.
-        let composing = !ui.input().preedit.is_empty();
+        let preedit = !ui.input().preedit.is_empty();
+        let composing = std::mem::replace(&mut self.composing, preedit) || preedit;
         let escape = ui.input().keys.contains(&Key::Escape) && !composing;
         let enter = ui.input().keys.contains(&Key::Enter) && !ui.input().shift && !composing;
         // Enter in the field starts a new line. Where Enter sends and nothing else was typed in the
@@ -265,12 +271,16 @@ impl QuickChat {
                             }
                             length_line(ui, theme, draft, cx.scale());
                             send |= self.tray(ui, cx, draft, now, corners, &mut actions);
-                            if send && cx.can_send() && !draft.trim().is_empty() {
+                            if send && !composing && cx.can_send() && !draft.trim().is_empty() {
                                 actions.push(QuickChatAction::Send);
                             }
                             // After the tray, so that Tab goes from the text to the send button first.
                             if self.close_button(ui, cx) {
                                 actions.push(QuickChatAction::Close);
+                            }
+                            if self.stop_button(ui, cx) {
+                                actions.clear();
+                                actions.push(QuickChatAction::StopAll);
                             }
                         });
                         self.ground(ui, &window);
@@ -315,8 +325,8 @@ impl QuickChat {
         let read_only = cx.sending() || held;
         let (tool, end) = ((TOOL_SIDE * cx.scale()).round(), theme.spacing.small);
         self.close_top = above + ((lines.line - tool) / 2.0).round();
-        // The close button has the end of the first line, and nothing stands below it.
-        let (field, view) = ui.row().w_fill().h_fill().pr(tool + end).children(|ui| {
+        // Leave room for Stop all and Close, including at high UI scales.
+        let (field, view) = ui.row().w_fill().h_fill().pr(2.0 * tool + 2.0 * end).children(|ui| {
             ui.scroll().w_fill().h_fill().min_h(lines.height(if failed { 3 } else { 1 }) + above).children_with_response(|ui| {
                 ui.column().w_fill().pl(theme.spacing.medium).pr(theme.spacing.small).pt(above).pb(below).children(|ui| {
                     ui.with_theme(style, |ui| {
@@ -414,7 +424,7 @@ impl QuickChat {
                                 <row>
                                     {
                                         ui.key("edit", |ui| {
-                                            if cx.state == QuickChatState::Unconfirmed {
+                                            if matches!(cx.state, QuickChatState::Unconfirmed | QuickChatState::Review(_, true)) {
                                                 let name = astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string();
                                                 let (button, anchor) = tool(ui, theme, scale, TOOL_SIDE, theme.palette.state_active, |ui, side| {
                                                     ui.button("").w(side).small().ghost().icon(IconName::Edit).aria_label(&name).response()
@@ -450,6 +460,7 @@ impl QuickChat {
         match cx.state {
             QuickChatState::NotReady => Some(Said::new(Tone::Waiting, own_text::NOT_READY.to_string())),
             QuickChatState::WaitingForLogs => Some(Said::new(Tone::Waiting, astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string())),
+            QuickChatState::Review(words, _) => Some(Said::new(Tone::Warning, words)),
             QuickChatState::Unconfirmed => Some(Said::new(Tone::Warning, text::QUICK_CHAT_UNCONFIRMED.to_string())),
             QuickChatState::Refused(words) => Some(Said::new(Tone::Failed, words)),
             QuickChatState::NotDelivered(output) => {
@@ -479,7 +490,11 @@ impl QuickChat {
         let theme = cx.theme;
         let scale = cx.scale();
         let can_press = cx.can_send() && !draft.trim().is_empty();
-        let hint = cx.keys_hint();
+        let mut hint = cx.keys_hint();
+        if !self.destinations.is_empty() {
+            hint.push('\n');
+            hint.push_str(&self.destinations);
+        }
         let description = if can_press { &hint } else { said.map_or(&hint, |said| &said.words) };
         let sent = self.sent_at.is_some();
         if let Some(at) = self.sent_at {
@@ -526,7 +541,27 @@ impl QuickChat {
         let (side, align) = if said.is_some() || narrow { (Side::Top, Align::End) } else { (Side::Left, Align::Center) };
         ui.tooltip_with(&anchor, &hint).focus_trigger(&button).side(side).align(align).children(|ui| {
             enter_keys(ui, theme, cx.enter_sends);
+            if !self.destinations.is_empty() {
+                ui.text(&self.destinations).w(240.0 * scale).text_size(theme.typography.description);
+            }
         });
+        self.controls.push(anchor.rect());
+        self.has_keyboard |= button.focused();
+        button.clicked()
+    }
+
+    fn stop_button(&mut self, ui: &mut Ui<'_>, cx: &QuickChatContext<'_>) -> bool {
+        let theme = cx.theme;
+        let name = astarot_i18n::keys::io_flow::STOP_ALL.to_string();
+        let right = (TOOL_SIDE * cx.scale()).round() + 2.0 * theme.spacing.small;
+        let place = ui.row().absolute().top(self.close_top).right(right);
+        let (button, anchor) = place.children(|ui| {
+            tool(ui, theme, cx.scale(), TOOL_SIDE, theme.palette.state_warning, |ui, side| {
+                ui.button("").w(side).small().ghost().icon(IconName::Stop).aria_label(&name)
+                    .disabled(cx.state == QuickChatState::NotReady).response()
+            })
+        });
+        ui.tooltip(&button, &name);
         self.controls.push(anchor.rect());
         self.has_keyboard |= button.focused();
         button.clicked()

@@ -440,6 +440,11 @@ pub enum CoreSwitch {
     OcrChatboxFilter,
     OcrUseChatboxDetector,
     WebSocketServer,
+    ObsChat,
+    ObsSpeaker,
+    ObsOcr,
+    ObsNames,
+    ObsTextFile,
     WebSocketSpeakerNames,
     ObsBrowserSource,
     CheckSoftwareUpdates,
@@ -457,7 +462,7 @@ pub enum CoreSwitch {
 
 impl CoreSwitch {
     /// All defined switch variants, for exhaustive lock-key and route tests.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 46] = [
         Self::AutoMicSelect,
         Self::AutoSpeakerSelect,
         Self::SendMessageToVrc,
@@ -486,6 +491,11 @@ impl CoreSwitch {
         Self::OcrChatboxFilter,
         Self::OcrUseChatboxDetector,
         Self::WebSocketServer,
+        Self::ObsChat,
+        Self::ObsSpeaker,
+        Self::ObsOcr,
+        Self::ObsNames,
+        Self::ObsTextFile,
         Self::WebSocketSpeakerNames,
         Self::ObsBrowserSource,
         Self::CheckSoftwareUpdates,
@@ -537,6 +547,11 @@ impl CoreSwitch {
             Self::OcrChatboxFilter => "ocr_chatbox_filter",
             Self::OcrUseChatboxDetector => "ocr_use_chatbox_detector",
             Self::WebSocketServer => "websocket_server",
+            Self::ObsChat => "obs_chat",
+            Self::ObsSpeaker => "obs_speaker",
+            Self::ObsOcr => "obs_ocr",
+            Self::ObsNames => "obs_names",
+            Self::ObsTextFile => "obs_text_file",
             Self::WebSocketSpeakerNames => "websocket_speaker_names",
             Self::ObsBrowserSource => "obs_browser_source",
             Self::CheckSoftwareUpdates => "check_software_updates",
@@ -612,7 +627,17 @@ impl CoreSwitch {
             (Self::OcrUseChatboxDetector, false) => "/set/disable/ocr_use_chatbox_detector",
             (Self::WebSocketServer, true) => "/set/enable/websocket_server",
             (Self::WebSocketServer, false) => "/set/disable/websocket_server",
+            (Self::ObsChat, true) => "/set/enable/obs_chat",
+            (Self::ObsSpeaker, true) => "/set/enable/obs_speaker",
+            (Self::ObsOcr, true) => "/set/enable/obs_ocr",
+            (Self::ObsNames, true) => "/set/enable/obs_names",
+            (Self::ObsTextFile, true) => "/set/enable/obs_text_file",
             (Self::WebSocketSpeakerNames, true) => "/set/enable/websocket_speaker_names",
+            (Self::ObsChat, false) => "/set/disable/obs_chat",
+            (Self::ObsSpeaker, false) => "/set/disable/obs_speaker",
+            (Self::ObsOcr, false) => "/set/disable/obs_ocr",
+            (Self::ObsNames, false) => "/set/disable/obs_names",
+            (Self::ObsTextFile, false) => "/set/disable/obs_text_file",
             (Self::WebSocketSpeakerNames, false) => "/set/disable/websocket_speaker_names",
             (Self::ObsBrowserSource, true) => "/set/enable/obs_browser_source",
             (Self::ObsBrowserSource, false) => "/set/disable/obs_browser_source",
@@ -651,7 +676,7 @@ impl CoreSwitch {
 
     /// Whether toggling this switch waits for start-up (`WAIT`) before running.
     pub const fn wait_for_init(self) -> bool {
-        matches!(self, Self::WebSocketServer | Self::ObsBrowserSource)
+        matches!(self, Self::WebSocketServer | Self::ObsBrowserSource | Self::ObsTextFile)
     }
 }
 

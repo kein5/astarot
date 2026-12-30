@@ -640,6 +640,11 @@ groups! {
         vrc_mic_mute_sync: bool = VRC_MIC_MUTE_SYNC,
         notification_vrc_sfx: bool = NOTIFICATION_VRC_SFX,
         websocket_server: bool = WEBSOCKET_SERVER,
+        obs_chat: bool = OBS_CHAT,
+        obs_speaker: bool = OBS_SPEAKER,
+        obs_ocr: bool = OBS_OCR,
+        obs_names: bool = OBS_NAMES,
+        obs_text_file: bool = OBS_TEXT_FILE,
         websocket_speaker_names: bool = WEBSOCKET_SPEAKER_NAMES,
         websocket_host: String = WEBSOCKET_HOST,
         websocket_port: i64 = WEBSOCKET_PORT,
@@ -1164,6 +1169,25 @@ mod tests {
             assert_eq!(std::fs::read(config.path()).unwrap(), before);
         }
         config.close();
+    }
+
+    #[test]
+    fn phrase_draft_mode_survives_a_text_edit_and_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = keys::SAVED_PHRASES;
+        {
+            let config = opened(dir.path());
+            config.write_json(key, json!({"saved_phrase_1":{"text":"one","draft":true}})).unwrap();
+            config.write_json(key, json!({"saved_phrase_1":{"text":"two"}})).unwrap();
+            config.save_now();
+        }
+        let config = opened(dir.path());
+        let phrases = config.read(key);
+        assert!(phrases.get("saved_phrase_1").unwrap().draft);
+        assert!(!phrases.get("saved_phrase_2").unwrap().draft);
+        assert!(config.write_json(key, json!({"saved_phrase_1":{"text":"two","draft":1}})).is_err());
+        config.write_json(key, json!({"saved_phrase_1":{"text":"two","draft":false}})).unwrap();
+        assert_eq!(config.read_json(key)["saved_phrase_1"], json!({"text":"two"}));
     }
 
     #[test]

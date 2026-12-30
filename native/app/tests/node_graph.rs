@@ -2906,6 +2906,76 @@ fn sidebar_does_not_claim_idle_after_backend_exit() {
 }
 
 #[test]
+fn a_pan_retries_the_same_position_after_a_failed_save() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let state_dir = run.realtime.config().environment().state_dir.clone();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1600., 950., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    let vp = app.node_graph().canvas.viewport;
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    ctx.input.pointer = Some((vp.x + 420., vp.y + 18.));
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    next_frame(&mut ctx, &mut target, &mut app);
+    ctx.input.pressed = false;
+
+    // Block replacement of the view file only while the pointer moves.
+    let path = GraphViewState::path_in(&state_dir);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    ctx.input.pointer = Some((vp.x + 448., vp.y + 30.));
+    next_frame(&mut ctx, &mut target, &mut app);
+    let camera = app.node_graph().canvas.camera;
+    assert_eq!([camera.pan_x, camera.pan_y], [68., 72.]);
+    std::fs::remove_dir(&path).unwrap();
+
+    // The same pan position must still reach disk once the path is writable.
+    next_frame(&mut ctx, &mut target, &mut app);
+    let saved = GraphViewState::load(&state_dir).viewport_for(0).expect("pan saved on retry");
+    assert_eq!(saved.pan, [camera.pan_x, camera.pan_y]);
+    run.shutdown();
+}
+
+#[test]
+fn a_resize_pauses_with_the_pointer_and_resumes_on_the_next_move() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut host = sidebar_host(&run);
+    host.theme = host.theme.with_reduced_motion(true);
+    host.audience = LiveAudienceSummary::default();
+    let mut ctx = Context::new(host.theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut host);
+    }
+    host.view.canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    let _ = ctx.frame(&mut target, &mut host);
+    let mic = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label()?.contains("01 マイク")).then(|| n.bounds()).flatten()
+    }).expect("visible microphone");
+    let initial = mic(&ctx);
+    let x = initial.x1 as f32 - segal_cpui::node_card::PORT_OVERHANG - 2.;
+    let y = initial.y0 as f32 + 20.;
+    ctx.input.pointer = Some((x, y));
+    let _ = ctx.frame(&mut target, &mut host);
+    (ctx.input.pressed, ctx.input.down) = (true, true);
+    let _ = ctx.frame(&mut target, &mut host);
+    for dx in [30., 55.] {
+        ctx.input.pointer = Some((x + dx, y));
+        assert!(ctx.pointer_moved());
+        let _ = ctx.frame(&mut target, &mut host);
+        assert_eq!(mic(&ctx).width(), initial.width() + f64::from(dx));
+        assert!(!ctx.frame(&mut target, &mut host).repaint, "the grip has stopped");
+    }
+    run.shutdown();
+}
+
+#[test]
 fn resize_keeps_both_ends_and_commits_once() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
@@ -4448,6 +4518,76 @@ fn shown_zoom(ctx: &Context) -> i32 {
 
 fn middle(r: cpui::accesskit::Rect) -> (f32, f32) {
     (((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32)
+}
+
+#[test]
+fn the_graph_shows_each_wheel_step_without_waiting_for_another_frame() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    GraphViewState { wheel_zoom: false, ..Default::default() }
+        .save(&run.realtime.config().environment().state_dir).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let vp = app.node_graph().canvas.viewport;
+    let mic = |ctx: &Context| ctx.accessibility().nodes.iter().find_map(|(_, node)| {
+        (node.role() == Role::Button && node.label()?.contains("01 マイク")).then(|| node.bounds()).flatten()
+    }).expect("visible microphone");
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    // Hold the pointer over empty space, so a change of hover cannot mask a missed frame.
+    ctx.input.pointer = Some((vp.x + 420., vp.y + 18.));
+    step_frames(&mut ctx, &mut target, &mut app, 3);
+    let initial = mic(&ctx);
+    for i in 1..=3 {
+        ctx.input.scroll = -8.;
+        ctx.input.scroll_x = 4.;
+        next_frame(&mut ctx, &mut target, &mut app);
+        let at = mic(&ctx);
+        assert_eq!((at.x0, at.y0), (initial.x0 - f64::from(i * 4), initial.y0 + f64::from(i * 8)));
+    }
+    ctx.input.command = true;
+    for i in 1..=3 {
+        ctx.input.scroll = -12.;
+        next_frame(&mut ctx, &mut target, &mut app);
+        let camera = app.node_graph().canvas.camera;
+        assert!(camera.zoom > 1., "step {i}");
+        assert!((mic(&ctx).width() - initial.width() * f64::from(camera.zoom)).abs() < 0.1);
+        assert_eq!(shown_zoom(&ctx), camera.zoom_percent());
+    }
+    run.shutdown();
+}
+
+#[test]
+fn a_pan_includes_motion_delivered_with_the_button_release() {
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let vp = app.node_graph().canvas.viewport;
+    let start = (vp.x + 420., vp.y + 18.);
+    app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
+    for middle in [false, true] {
+        let before = app.node_graph().canvas.camera;
+        ctx.input.pointer = Some(start);
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+        (ctx.input.pressed, ctx.input.down) = (!middle, !middle);
+        (ctx.input.middle_pressed, ctx.input.middle_down) = (middle, middle);
+        next_frame(&mut ctx, &mut target, &mut app);
+        ctx.input.pointer = Some((start.0 + 8., start.1 + 4.));
+        next_frame(&mut ctx, &mut target, &mut app);
+        ctx.input.pointer = Some((start.0 + 26., start.1 + 15.));
+        (ctx.input.down, ctx.input.released) = (false, !middle);
+        (ctx.input.middle_down, ctx.input.middle_released) = (false, middle);
+        next_frame(&mut ctx, &mut target, &mut app);
+        let after = app.node_graph().canvas.camera;
+        assert_eq!((after.pan_x - before.pan_x, after.pan_y - before.pan_y), (26., 15.));
+    }
+    run.shutdown();
 }
 
 #[test]
@@ -6001,7 +6141,12 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
     let mut template = vec![ng::stage2::TEMPLATE_NAME_LABEL.to_string()];
     template.extend(WorkflowTemplate::ALL.map(template_name));
     template.push(ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
-    let mut add = vec![ng::stage2::ADD_NODE_TITLE.to_string()];
+    let mut add = [
+        ng::stage2::ADD_NODE_TITLE, ng::stage2::PALETTE_ALL_PORTS, ng::PORT_AUDIO, ng::PORT_TEXT,
+        ng::stage2::PALETTE_EVENT, ng::PORT_IMAGE, ng::stage2::PALETTE_ALL,
+        ng::stage2::PALETTE_RECENT, ng::stage2::PALETTE_FAVORITES,
+    ].map(|label| label.to_string()).to_vec();
+    add.extend(NodeCategory::ALL.map(astarot_ui::node_graph::catalog::category_label));
     for category in NodeCategory::ALL {
         // The recognition services have no nodes here: they run on Windows alone.
         let kinds = ADDABLE_NODE_KINDS.iter().filter(|kind| !is_recognition(kind) || **kind == "core.asr.speechcpp");
@@ -6010,6 +6155,7 @@ fn tab_stays_in_a_graph_dialog_and_on_stop_all() {
             add.push(if requires_consent_kind(kind) { format!("{name} ({})", ng::stage2::STATUS_CONFIRM_ARIA) } else { name });
         }
     }
+    add.push(ng::stage2::PALETTE_FAVORITE.to_string());
     for (opener, mut round) in [(ng::stage2::NEW_WORKFLOW, template), (ng::stage2::ADD_NODE, add)] {
         round.extend([stop.clone(), close.clone()]);
         click_access_node(&mut ctx, &mut target, &mut app, &opener.to_string());
@@ -6386,5 +6532,92 @@ fn light_presets_follow_the_window_between_settings_and_graph() {
         app.open_graph_workspace();
         step_frames(&mut ctx, &mut target, &mut app, 4);
     }
+    run.shutdown();
+}
+
+// The canvas behind the dialog can contain the same words.
+fn palette_press(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, label: &str) {
+    let bounds = ctx.accessibility().nodes.iter().rev().find_map(|(_, n)| {
+        (n.role() == Role::Button && n.label() == Some(label)).then(|| n.bounds()).flatten()
+    }).unwrap_or_else(|| panic!("palette button {label}"));
+    let (x, y) = middle(bounds);
+    click_at(ctx, target, app, x, y);
+}
+
+#[test]
+fn palette_browses_categories_and_searches_across_them() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    for (w, h, scale) in [(1280.,720.,100),(870.,654.,100),(640.,740.,100),(1280.,720.,150),(870.,654.,200)] {
+        let run = TestRealtime::start();
+        run.realtime.backend().core().config().set("UI_SCALING", json!(scale)).unwrap();
+        let mut app = run.build_app();
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = offscreen_with_jp_fonts(w,h,1.);
+        step_frames(&mut ctx, &mut target, &mut app, 4);
+        app.node_graph_mut().add_dialog.open(AddDialogMode::Palette);
+        step_frames(&mut ctx, &mut target, &mut app, 5);
+        save_offscreen_png(&target, &format!("palette-{w}-{scale}.png"));
+        let glossary = ng::stage2::KIND_GLOSSARY.to_string();
+        let has = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_,n)| n.role() == Role::Button && n.label() == Some(&glossary));
+        assert!(has(&ctx));
+        palette_press(&mut ctx,&mut target,&mut app,&ng::stage2::CAT_UTILITY.to_string());
+        save_offscreen_png(&target, &format!("utility-{w}-{scale}.png"));
+        assert!(!has(&ctx), "{w} {scale}");
+        ctx.input.text = "glossary".into();
+        step_frames(&mut ctx,&mut target,&mut app,1);
+        ctx.input.text.clear();
+        step_frames(&mut ctx,&mut target,&mut app,3);
+        assert_eq!(app.node_graph().add_dialog.query,"glossary");
+        assert!(has(&ctx));
+        ctx.input.push_key(Key::Enter);
+        step_frames(&mut ctx,&mut target,&mut app,2);
+        assert_eq!(app.node_graph().canvas.placing_kind.as_deref(),Some("core.glossary"));
+        run.shutdown();
+    }
+}
+
+#[test]
+fn palette_keeps_the_selected_kind_across_filters_and_reopens_on_all() {
+    use astarot_core::config::keys;
+    use ng::stage2 as words;
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut saved = run.realtime.config().read(keys::THEME);
+    saved.preset = "diurnal".into();
+    run.realtime.config().write(keys::THEME, saved).unwrap();
+    let mut app = run.build_app();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280.,720.,1.);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    app.node_graph_mut().add_dialog.open(AddDialogMode::Palette);
+    step_frames(&mut ctx, &mut target, &mut app, 4);
+    let has = |ctx: &Context, name: &str| ctx.accessibility().nodes.iter().any(|(_,n)| n.role() == Role::Button && n.label() == Some(name));
+    let mic = display_kind_name("core.mic");
+    let speaker = display_kind_name("core.speaker");
+    let glossary = display_kind_name("core.glossary");
+    let key = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, k| {
+        ctx.input.push_key(k);
+        step_frames(ctx,target,app,3);
+    };
+    save_offscreen_png(&target,"palette-light.png");
+    key(&mut ctx,&mut target,&mut app,Key::Right);
+    assert!(has(&ctx,&mic) && !has(&ctx,&glossary));
+    key(&mut ctx,&mut target,&mut app,Key::Down);
+    palette_press(&mut ctx,&mut target,&mut app,&words::PALETTE_FAVORITE.to_string());
+    palette_press(&mut ctx,&mut target,&mut app,&words::PALETTE_FAVORITES.to_string());
+    assert!(has(&ctx,&speaker) && !has(&ctx,&mic));
+    palette_press(&mut ctx, &mut target, &mut app, &speaker);
+    assert_eq!(app.node_graph().canvas.placing_kind.as_deref(),Some("core.speaker"));
+    key(&mut ctx,&mut target,&mut app,Key::Escape);
+    app.node_graph_mut().add_dialog.open(AddDialogMode::Palette);
+    step_frames(&mut ctx,&mut target,&mut app,4);
+    assert!(has(&ctx,&mic) && has(&ctx,&glossary));
+    palette_press(&mut ctx,&mut target,&mut app,&words::PALETTE_RECENT.to_string());
+    assert!(has(&ctx,&speaker) && !has(&ctx,&mic));
+    palette_press(&mut ctx,&mut target,&mut app,&ng::PORT_IMAGE.to_string());
+    assert!(!has(&ctx,&speaker));
+    assert!(app.node_graph().add_dialog.is_open());
     run.shutdown();
 }

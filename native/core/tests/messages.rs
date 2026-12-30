@@ -3949,3 +3949,50 @@ fn local_file_append_and_local_osc_send_enforce_consent_confinement_and_deliver_
 
     run.ui.stop();
 }
+
+#[test]
+fn obs_receives_both_immediate_and_queued_translations_without_originals() {
+    use astarot_core::controller::messages::plan::{free_graph::RATE_LIMIT_KIND, node_values::NodeValue};
+
+    let run = start(json!({
+        "OBS_BROWSER_SOURCE": true, "OBS_BROWSER_SOURCE_PORT": free_port(), "OBS_CHAT": true,
+    }), None);
+    // Save the same translator in the workflow that the fake service will use.
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!("DeepL_API");
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    let core = run.ui.backend.core();
+    let mut project = core.default_project().duplicate("OBS queue".into());
+    project.graph.nodes.clear();
+    project.graph.edges.clear();
+    let chat = project.graph.add_node("core.chat", [0, 0]).unwrap();
+    let tx = project.graph.add_node("core.translate", [480, 0]).unwrap();
+    let sink = project.graph.add_node("core.chatbox", [720, 0]).unwrap();
+    project.graph.nodes.iter_mut().find(|n| n.id == sink).unwrap().confirm_consent();
+    project.graph.set_node_enabled(&sink, true).unwrap();
+    let node = project.graph.nodes.iter_mut().find(|n| n.id == tx).unwrap();
+    node.settings.insert("translate".into(), json!(true));
+    let id = project.graph.add_node(RATE_LIMIT_KIND, [320, 120]).unwrap();
+    let limit = project.graph.nodes.iter_mut().find(|node| node.id == id).unwrap();
+    assert!(limit.set_own(&NodeValue::RateLimitIntervalMs(1000)));
+    assert!(limit.set_own(&NodeValue::RateLimitOverflow("queue".into())));
+    project.graph.connect_ports(&chat, "text", &id, "text").unwrap();
+    project.graph.connect_ports(&id, "text", &tx, "text").unwrap();
+    project.graph.connect_ports(&tx, "text", &sink, "text").unwrap();
+    let saved = core.save_project(project).unwrap();
+    assert!(core.select_project(saved, core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    let (_, stream) = common::net::websocket_path("127.0.0.1", run.websocket_port, "/obs", Some("test-token"));
+    let mut stream = stream.unwrap();
+    let first = run.chat("first", "こんにちは");
+    assert!(!first["translations"].as_array().unwrap().is_empty(), "{first}");
+    let second = run.chat("second", "またね");
+    assert_eq!(second["translations"], json!([]), "second translation must be queued");
+    for text in ["こんにちは", "またね"] {
+        let frame = read_text(&mut stream, Duration::from_secs(5)).unwrap();
+        let caption: Value = serde_json::from_str(&frame).unwrap();
+        assert_eq!(caption["translation"], json!([format!("deepl-free:EN-US:{text}")]), "{caption}");
+        assert!(caption.get("message").is_none());
+    }
+    run.ui.stop();
+}

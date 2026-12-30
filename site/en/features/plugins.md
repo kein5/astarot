@@ -24,6 +24,8 @@ A registered plugin declares which node types and capabilities it adds to the wo
 
 ## Register a plugin
 
+Check the download warnings and verification details together. Review the plugin details above the permissions before granting access.
+
 Plugin registration, updates and removal are handled under Settings → "Plugins".
 
 1. Open Settings → "Plugins".
@@ -34,6 +36,10 @@ Plugin registration, updates and removal are handled under Settings → "Plugins
 Permission is asked once on registration. Once allowed, moving the node, changing its output destination, editing non-secret plugin settings or using it in another workflow does not ask again.
 
 You can also add a trusted public HTTPS catalog URL under **External catalogs**. Saving a URL does not connect until you press **Refresh catalog**; ASTAROT does not review external catalogs or the plugins listed in them.
+
+## Start a dictionary plugin offline
+
+Run `astarot-cli plugin doctor` to check for Rust tools. Then run `astarot-cli plugin init my-dictionary` to create a project with source code, a local SDK and a test. Review the code and build it yourself before installing. Native plugins run with your account's permissions.
 
 ## Try the built-in example
 

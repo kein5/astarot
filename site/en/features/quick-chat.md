@@ -12,10 +12,12 @@ Check Settings → "Hotkeys" for the shortcut assigned to Quick Chat. If another
 
 ### Send text from a small window (Quick Chat)
 
+You can keep typing while sending is unavailable.
+
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
 - To check or change the shortcut, find "Open quick chat" in "Quick Chat" under Settings → "Hotkeys". You can also press "Open input window" there.
-- Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
+- Enter sends the text, and Shift+Enter adds a line break. With "Send message button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 - While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.
 - "Auto clear message box" works here as it does in the main window.
@@ -39,7 +41,7 @@ You can save up to 8 phrases and send each with its own key. They suit phrases y
 Saved phrases are still being tested. Turn on "Saved phrases" under Settings → "Experimental" first; the "Saved phrases" page then appears in the menu. While it is off, the keys do nothing, but your phrases and keys are kept.
 
 - Under Settings → "Saved phrases", write the phrase in the fields "Saved phrase 1" to "Saved phrase 8". It is saved when you leave the field or press Enter. All are empty at first.
-- Assign a key in the field under it, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
+- Expand the phrase to preview its audio. Assign a key beside the phrase, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
 - A phrase you send works the same as text sent from the input box. Your settings control whether ASTAROT translates the phrase, sends it to the chatbox or reads it aloud. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
@@ -49,7 +51,7 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 
 A saved phrase can have a WAV file, or a recording of the phrase read aloud by text to speech. The audio then plays instead of reading the phrase aloud. The words still go to translation and the chatbox.
 
-On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the first phrase says what plays, and so on for each phrase. Without audio it says "No audio file. The phrase is read aloud." Choosing another file or recording again replaces the audio. "Remove" deletes it, and the phrase is read aloud again.
+On Settings → "Saved phrases", expand the audio settings for a phrase to see what plays. Without audio it says "No audio file. The phrase is read aloud." Choosing another file or recording again replaces the audio. "Remove" deletes it, and the phrase is read aloud again.
 
 #### Choose a WAV file
 
@@ -76,13 +78,15 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 #### When the audio plays
 
-- The audio plays only when reading aloud would: while "Text to speech (TTS)" is on, ASTAROT's audio output is not muted and "Chat voice" is not "Off / silent send". When "Chat voice" is "Translated text", the same audio plays in place of the translation.
+- The audio plays only when reading aloud would: while "Text to speech (TTS)" is on, ASTAROT's audio output is not muted and "Chat voice" is not "Off / silent send". When the translation output feeds the speech node, the same audio plays in place of the translation.
 - It plays as it is and never goes through the voice changer, even when "Speak through voice conversion" is "On". For a converted voice, record the phrase with that setting "On".
 - "Stop speech" stops it, as it stops reading aloud.
 - A phrase with audio and no words plays only the audio. Nothing appears in the conversation log or goes to the chatbox. If the audio cannot play, for example while text to speech is off or the output is muted, a notice says which phrase did not play and why.
 - In the tray's control panel, a phrase with only audio shows the name of its file, or the words it was recorded from.
 
 ### Hotkeys
+
+Open Hotkeys directly from the sidebar. Each action shows its key and any conflicts. If two actions share a key, change one of them.
 
 Under Settings → "Hotkeys" you can assign keys to the actions below. Stop and mute controls are at the top. Open "More settings" for the language shortcuts.
 

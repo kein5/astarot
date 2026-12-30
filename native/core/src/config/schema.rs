@@ -588,6 +588,9 @@ fn saved_phrase_audio(slot: &str, value: &Value) -> Option<Value> {
 /// can read ([`saved_phrase_audio`]).
 pub fn saved_phrase(slot: &str, value: &Value) -> Option<Value> {
     let mut phrase = json!({ "text": saved_phrase_text(value)? });
+    if value.get("draft") == Some(&Value::Bool(true)) {
+        phrase["draft"] = Value::Bool(true);
+    }
     if let Some(audio) = value.get("audio").and_then(|audio| saved_phrase_audio(slot, audio)) {
         phrase["audio"] = audio;
     }
@@ -627,7 +630,15 @@ fn saved_phrases() -> Check {
                 return None;
             }
             let text = saved_phrase_text(given)?;
-            new.get_mut(id).expect("every slot is kept above")["text"] = json!(text);
+            let entry = new.get_mut(id)?.as_object_mut()?;
+            entry.insert("text".into(), json!(text));
+            if let Some(mode) = given.get("draft") {
+                if mode.as_bool()? {
+                    entry.insert("draft".into(), Value::Bool(true));
+                } else {
+                    entry.remove("draft");
+                }
+            }
         }
         Some(Value::Object(new))
     })
@@ -1315,6 +1326,11 @@ pub fn keys() -> Vec<Key> {
         key("REALTIME_ASR_SETTINGS", validated(|v, _| voice_settings::normalize_realtime(v).ok())),
         key("SPEECH_SERVER_SETTINGS", validated(|v, _| astarot_speech_server::settings::normalize_settings(v).ok().map(|s| s.to_json()))),
         key("WEBSOCKET_SERVER", b()),
+        key("OBS_CHAT", b()),
+        key("OBS_SPEAKER", b()),
+        key("OBS_OCR", b()),
+        key("OBS_NAMES", b()),
+        key("OBS_TEXT_FILE", b()),
         key("WEBSOCKET_SPEAKER_NAMES", b()),
         key("OSC_IP_ADDRESS", plain(Ty::Str)),
         key("OSC_PORT", managed(Ty::Int, false, |v, _| is_valid_port(v))),
@@ -1632,6 +1648,11 @@ pub fn defaults(env: &Environment, weights: &[String]) -> Map<String, Value> {
         ("REALTIME_ASR_SETTINGS", realtime),
         ("SPEECH_SERVER_SETTINGS", speech),
         ("WEBSOCKET_SERVER", json!(false)),
+        ("OBS_CHAT", json!(false)),
+        ("OBS_SPEAKER", json!(false)),
+        ("OBS_OCR", json!(false)),
+        ("OBS_NAMES", json!(false)),
+        ("OBS_TEXT_FILE", json!(false)),
         ("WEBSOCKET_SPEAKER_NAMES", json!(false)),
         ("OSC_IP_ADDRESS", json!("127.0.0.1")),
         ("OSC_PORT", json!(9000)),

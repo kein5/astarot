@@ -116,7 +116,7 @@ impl Running {
     }
 
     /// What stops, by name. Nothing where nothing runs.
-    fn list(&self) -> Option<String> {
+    fn names(&self) -> Vec<String> {
         let switches = Feature::ALL.into_iter().zip(self.switches).map(|(feature, on)| (on, feature.label()));
         let rest = [
             (self.talk, config_page::side_menu_labels::TALK_AI),
@@ -126,7 +126,11 @@ impl Running {
             (self.servers, sidebar::SERVERS),
             (self.files, words::STOP_FILES),
         ];
-        let names: Vec<_> = switches.chain(rest).filter(|(on, _)| *on).map(|(_, name)| name.to_string()).collect();
+        switches.chain(rest).filter(|(on, _)| *on).map(|(_, name)| name.to_string()).collect()
+    }
+
+    fn list(&self) -> Option<String> {
+        let names = self.names();
         if names.is_empty() {
             return None;
         }
@@ -143,6 +147,12 @@ impl Running {
 /// its way.
 pub(crate) fn what_stops(core: &Core, downloads: bool) -> String {
     Running::read(core, downloads).words()
+}
+
+pub(super) fn running_now(core: &Core, downloads: bool) -> String {
+    use astarot_i18n::keys::message_outputs as labels;
+    let names = Running::read(core, downloads).names();
+    if names.is_empty() { labels::STOPPED.to_string() } else { format!("{} · {}", labels::RUNNING, names.join(" · ")) }
 }
 
 impl SettingsApp {

@@ -624,11 +624,15 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 /// The two log files of one backend run, each written by a thread of its own: a write to one
 /// that stalls holds up no line of the other, and the lines of one never take the other's room.
 pub struct Log {
+    summary: Mutex<std::collections::BTreeMap<DiagnosticKey, u64>>,
     /// `None` when the log writes nowhere.
     files: Option<Files>,
     /// The home folder's forms, written `~` ([`redact_home`]).
     homes: Vec<String>,
 }
+
+/// Stage, registered code and fixed reason. Never retain the optional numeric detail.
+type DiagnosticKey = (&'static str, &'static str, &'static str);
 
 struct Files {
     process: Writer,
@@ -656,12 +660,12 @@ impl Log {
             process: Writer::start("process", directory.join("process.log"), thread),
             error: Writer::start("error", directory.join("error.log"), thread),
         };
-        Self { files: Some(files), homes: home_prefixes() }
+        Self { summary: Mutex::default(), files: Some(files), homes: home_prefixes() }
     }
 
     /// A log that writes nowhere.
     pub fn disabled() -> Self {
-        Self { files: None, homes: Vec::new() }
+        Self { summary: Mutex::default(), files: None, homes: Vec::new() }
     }
 
     /// Writes `home` as `~` instead of the user's home folder (tests).
@@ -746,7 +750,18 @@ impl Log {
     /// A failure by its code and why it happened (#1350): `CODE: origin: reason (detail)`. A
     /// cause holds fixed names and numbers only, never the text or the value that caused it.
     pub fn diagnostic(&self, code: impl std::fmt::Display, cause: &crate::errors::DiagnosticCause) {
+        let code = code.to_string();
+        if let Some(known) = crate::errors::UiErrorCode::from_wire(&code) {
+            let mut summary = lock(&self.summary);
+            let count = summary.entry((cause.origin(), known.as_str(), cause.reason())).or_default();
+            *count = count.saturating_add(1);
+        }
         self.error(&format!("{code}: {cause}"));
+    }
+
+    /// A snapshot for this run, independent of log rotation and the file writer queues.
+    pub fn diagnostic_counts(&self) -> Vec<(DiagnosticKey, u64)> {
+        lock(&self.summary).iter().map(|(&key, &count)| (key, count)).collect()
     }
 }
 
@@ -763,6 +778,20 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::mpsc;
+
+    #[test]
+    fn diagnostic_counts_are_per_run_and_ignore_details_and_unknown_codes() {
+        use crate::errors::{Detail, DiagnosticCause, UiErrorCode};
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let cause = DiagnosticCause::new("speech_server.launch", "exited");
+        log.diagnostic(UiErrorCode::SpeechServerExited, &cause);
+        log.diagnostic("speech_server_exited", &cause.with(Detail::ExitStatus(42)));
+        log.diagnostic("private_token", &cause);
+        assert_eq!(log.diagnostic_counts(), [(("speech_server.launch", "speech_server_exited", "exited"), 2)]);
+        drop(log);
+        assert!(Log::continuing(dir.path()).diagnostic_counts().is_empty());
+    }
 
     const TIMEOUT: Duration = Duration::from_secs(10);
 

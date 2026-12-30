@@ -111,8 +111,8 @@ Download the latest release from **[GitHub Releases](https://github.com/kein5/as
 | --- | --- | --- |
 | Windows | Installer | ASTAROT verifies the update signature before installing. |
 | Windows | ZIP | ASTAROT notifies you when an update is available. |
-| Linux | AppImage | ASTAROT verifies the update signature before installing. |
-| Linux | tar.gz | ASTAROT can install updates. |
+| Linux | AppImage | ASTAROT can replace the AppImage if its folder is writable. Otherwise, download the new file manually. |
+| Linux | tar.gz | ASTAROT can install updates if it can replace the unpacked folder. |
 | Linux | deb, rpm | Use your package manager. |
 
 Linux packages target x64 and support CPU and Vulkan. Versions before 0.5 were tested with real models on CachyOS (KDE Plasma Wayland).
@@ -121,7 +121,7 @@ On Windows, we offer the same installer and zip for all PCs. The 0.5 releases al
 
 **[Platform support](https://kein5.github.io/astarot/en/guide/support)** lists the checks for each package and feature in the current version. It shows which checks ran in CI and which ran on a real PC.
 
-`SHA256SUMS-*` lists the SHA-256 checksum for every download. Windows ZIP packages also include a separate `.sha256` file for the installer. These checksums are not signatures.
+`SHA256SUMS-*` lists the checksums for the packages. The separate `.zip.sha256` file on the release page contains the checksum of the Windows ZIP. These checksums are not signatures.
 
 We plan to offer an AUR package but have not submitted it yet.
 
@@ -185,7 +185,7 @@ Since 0.7.0, the executable, packages and release files have used the ASTAROT na
 
 - Executable: `astarot` (`astarot.exe` on Windows)
 - deb and rpm package: `astarot`
-- 0.11.0 release files: `ASTAROT-0.11.0-windows-x64.zip`, `ASTAROT-0.11.0-windows-x64-setup.exe` and `ASTAROT-0.11.0-linux-x64-release.*`
+- 0.12.0 release files: `ASTAROT-0.12.0-windows-x64.zip`, `ASTAROT-0.12.0-windows-x64-setup.exe` and `ASTAROT-0.12.0-linux-x64-release.*`
 - Application ID: `io.github.kein5.astarot`
 
 Through 0.6.x, the names were `vrct-vox`, `VRCT-VOX` and `io.github.kein5.vrct-vox`. We included copies of the release files under the old names throughout 0.7.x and stopped in 0.8.0.

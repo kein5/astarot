@@ -111,7 +111,7 @@ impl App for Host {
                     self.appearance.show_more(ui, &theme, page, &config, None);
                 }
                 PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),
-                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
+                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls, &self.dialogs),
                 PageId::AdvancedSettings => {
                     self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
                     self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls, &self.dialogs);
@@ -144,12 +144,14 @@ impl App for Host {
     }
 }
 
-/// An updater that answers as it is told to, at once and without a network.
+/// An updater that answers as it is told to without a network.
 struct FakeUpdater {
     mode: UpdateMode,
     kind: &'static str,
     check: UpdateCheckResult,
     fetch: UpdateFetchResult,
+    /// When set, the fetch waits for this signal before it acknowledges a stop.
+    finish: Option<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
     install: UpdateInstallResult,
     /// The versions a fetch was asked for, in order.
     fetched: Arc<std::sync::Mutex<Vec<String>>>,
@@ -166,6 +168,7 @@ impl FakeUpdater {
             check: UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()), installable: true },
             fetch: UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() },
             install: UpdateInstallResult::Ready { version: "9.9.9".into() },
+            finish: None,
             fetched: Arc::default(),
             installed: Arc::default(),
         }
@@ -188,9 +191,15 @@ impl UpdateService for FakeUpdater {
     fn install_kind(&self) -> &str {
         self.kind
     }
-    fn fetch_update(&self, _: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+    fn fetch_update(&self, _: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), stop: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
         self.fetched.lock().unwrap().push(version.to_owned());
         progress(UpdateFetchProgress { received: 50, total: Some(100) });
+        if let Some(finish) = &self.finish {
+            let _ = finish.lock().unwrap().recv();
+            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                return UpdateFetchResult::Cancelled;
+            }
+        }
         self.fetch.clone()
     }
     fn install_update(&self, version: &str) -> UpdateInstallResult {
@@ -1029,6 +1038,45 @@ fn an_install_that_needs_a_new_start_is_not_offered_again() {
 }
 
 #[test]
+fn stopping_a_download_waits_for_the_updater_to_acknowledge_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    let (finish, wait) = std::sync::mpsc::channel();
+    stage.app.updater = Arc::new(FakeUpdater {
+        finish: Some(std::sync::Mutex::new(wait)),
+        ..FakeUpdater::installer()
+    });
+    let fetch = "Download 9.9.9 and check its signature";
+    let stop = "Stop the download";
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    stage.click(Role::Button, fetch);
+    // The first progress event inserts a line above Stop. Wait for that layout before
+    // taking the hit target, otherwise the button can move between press and release.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !stage.app.updater_page.fetch_progress().is_some_and(|p| p.total == Some(100) && p.received == 50) {
+        assert!(Instant::now() < deadline, "the fake updater did not report progress");
+        stage.frames(1);
+        std::thread::yield_now();
+    }
+    stage.frames(3);
+    assert!(!stage.node(Role::Button, stop).is_disabled());
+    stage.click(Role::Button, stop);
+    assert!(stage.app.updater_page.is_busy());
+    assert!(!stage.says("The download was stopped"));
+    assert_eq!(stage.nodes().iter().filter(|(_, n)| {
+        n.role() == Role::Status && n.label() == Some("Stopping the download…")
+    }).count(), 1);
+    assert!(stage.node(Role::Button, stop).is_disabled());
+
+    finish.send(()).unwrap();
+    stage.until_idle();
+    assert!(stage.says("The download was stopped"));
+    assert!(!stage.says("Stopping the download…"));
+    assert!(!stage.node(Role::Button, fetch).is_disabled());
+}
+
+#[test]
 fn a_fetch_that_fails_or_is_stopped_says_so_and_offers_the_version_again() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Updater);
@@ -1298,6 +1346,15 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
     stage.click(Role::Button, "Copy the OBS URL");
     assert_eq!(stage.clipboard.as_deref(), Some("http://127.0.0.1:2232/obs?token=test-token"));
     assert!(stage.says("Copied"));
+
+    assert_eq!(stage.node(Role::Switch, "Write OBS captions to a text file").toggled(), Some(Toggled::False));
+    stage.app.config.write(keys::OBS_TEXT_FILE, true).expect("saved");
+    stage.frames(3);
+    stage.click(Role::Button, "Copy the caption file path");
+    let file = astarot_core::controller::obs_text::path(&stage.app.config.environment().state_dir);
+    assert_eq!(stage.clipboard.as_deref(), file.to_str());
+    assert!(!stage.app.config.read(keys::OBS_BROWSER_SOURCE));
+    assert!(!stage.app.config.read(keys::WEBSOCKET_SERVER));
 
     // While the OBS page is served the WebSocket server cannot be turned off, and its row says so.
     assert!(!stage.says("Disable OBS Browser Source to change this"));
@@ -1626,6 +1683,7 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     stage.app.config.write(keys::HOTKEYS, saved).expect("hotkeys");
     stage.frames(3);
     assert!(stage.says("Hotkeys pause while this page has focus."));
+    assert!(stage.says("Use Stop all"));
     assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
     // The two keys that stop and mute, plus Quick Chat (which carries the default key), are shown
     // directly without opening "More settings".

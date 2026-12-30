@@ -992,6 +992,81 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/obs_chat",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/obs_chat",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/obs_chat",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/obs_speaker",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/obs_speaker",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/obs_speaker",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/obs_ocr",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/obs_ocr",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/obs_ocr",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/obs_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/obs_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/obs_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/obs_text_file",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/obs_text_file",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/obs_text_file",
+      "wait_for_init": true,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/websocket_speaker_names",
       "wait_for_init": false,
       "immediate": false
@@ -5303,6 +5378,31 @@
     },
     {
       "key": "WEBSOCKET_SERVER",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "OBS_CHAT",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "OBS_SPEAKER",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "OBS_OCR",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "OBS_NAMES",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "OBS_TEXT_FILE",
       "kind": "saved",
       "default": false
     },

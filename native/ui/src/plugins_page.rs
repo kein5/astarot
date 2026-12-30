@@ -39,6 +39,7 @@ pub const CONSENT_DIALOG: &str = "plugins-consent";
 const PICKER_KEY: &str = "settings-plugins";
 const EXAMPLE_ID: &str = "org.astarot.prefix";
 const FAILED_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 type LoadOutput = io::Result<(
     Vec<Entry>,
@@ -196,6 +197,16 @@ impl PluginsPage {
             || self.catalog_refresh.is_some()
             || self.official_check.is_some()
             || self.active_download.is_some()
+    }
+
+    pub(crate) fn menu_count(&mut self, ui: &mut Ui<'_>, core: Option<&Arc<Core>>) -> usize {
+        let count = self.registered_count(core);
+        // Only the listing can update the menu here. The page collects catalog
+        // and download results in show(), and schedules its own frames there.
+        if self.loading.is_some() {
+            ui.request_repaint_after(POLL_INTERVAL);
+        }
+        count
     }
 
     /// Number of currently registered plugins, for the Settings menu summary.
@@ -497,11 +508,11 @@ impl PluginsPage {
             }
         }
         if self.is_loading() {
-            ui.request_repaint_after(Duration::from_millis(50));
+            ui.request_repaint_after(POLL_INTERVAL);
         }
 
-        let locked = core.is_none() || self.picker.is_some() || self.active_download.is_some();
-        let downloading = self.active_download.is_some();
+        let download_stopping = self.active_download.as_ref().map(|(cancel, _)| cancel.is_cancelled());
+        let locked = core.is_none() || self.picker.is_some() || download_stopping.is_some();
         let refreshing_catalog_id = self.catalog_refresh.as_ref().map(|(id, _, _)| id.clone());
         let can_drop = !locked && !self.has_pending_consent() && !ui.is_dialog_open(CONSENT_DIALOG);
         let file_hover = can_drop && ui.input().file_hover;
@@ -599,27 +610,28 @@ impl PluginsPage {
                 }
                 if !self.media.is_empty() { ui.request_repaint_after(Duration::from_millis(200)); }
             }
-            if downloading {
+            if let Some(stopping) = download_stopping {
+                let status = if stopping {
+                    astarot_i18n::keys::cpui::settings::STOPPING_DOWNLOAD
+                } else {
+                    t::PLUGIN_CATALOG_DOWNLOADING
+                };
                 ui.row()
                     .w_fill()
                     .flex_wrap()
                     .gap(theme.spacing.small)
                     .items_center()
                     .children(|ui| {
-                        status_readout(
-                            ui,
-                            theme,
-                            ReadoutTone::Info,
-                            &t::PLUGIN_CATALOG_DOWNLOADING.to_string(),
-                        );
+                        status_readout(ui, theme, ReadoutTone::Info, &status.to_string());
                         let stop = ui
                             .button(t::PLUGIN_CATALOG_CANCEL_DOWNLOAD.to_string())
                             .small()
                             .outline()
+                            .disabled(stopping)
                             .response();
-                        page.tab_stop(&stop);
-                        if stop.clicked() {
-                            cancel_download = true;
+                        if !stopping {
+                            page.tab_stop(&stop);
+                            cancel_download = stop.clicked();
                         }
                     });
             }
@@ -2070,6 +2082,47 @@ mod tests {
     }
 
     #[test]
+    fn stopping_a_download_waits_for_the_plugin_worker_to_acknowledge_it() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, link) = setup();
+        let mut frame = SettingsFrame::new();
+        frame.open_page(PageId::Plugins);
+        let mut app = Harness {
+            frame,
+            page: PluginsPage::new(),
+            link: Arc::clone(&link),
+            dialogs: Arc::new(QueuedDialogs::new()),
+            theme: SegalTheme::lilac().with_reduced_motion(true),
+        };
+        let mut ctx = Context::new(app.theme.to_cpui_theme());
+        let mut target = Offscreen::new(960., 720., 1.).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+        let (finish, wait) = std::sync::mpsc::channel();
+        let cancel = PluginCancel::new();
+        app.page.active_download = Some((cancel.clone(), std::thread::spawn(move || {
+            let _ = wait.recv();
+            (false, Err(PluginCatalogError::Cancelled))
+        })));
+        let _ = ctx.frame(&mut target, &mut app);
+        let stop = t::PLUGIN_CATALOG_CANCEL_DOWNLOAD.to_string();
+        click_label(&mut ctx, &mut target, &mut app, Role::Button, &stop);
+        assert!(cancel.is_cancelled());
+        let stopping = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Status && n.label() == Some("Stopping the download…")
+        });
+        assert!(stopping(&ctx));
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| {
+            n.role() == Role::Button && n.label() == Some(&stop) && n.is_disabled()
+        }));
+
+        finish.send(()).unwrap();
+        settle(&mut ctx, &mut target, &mut app);
+        assert!(!stopping(&ctx));
+        assert!(app.page.take_events().is_empty());
+        let _ = link.shutdown(Duration::from_secs(5));
+    }
+
+    #[test]
     fn registered_count_scans_asynchronously_without_blocking_ui_thread() {
         let (_dir, link) = setup();
         let core = link.backend().core().clone();
@@ -2086,6 +2139,37 @@ mod tests {
         assert_eq!(page.registered_count(Some(&core)), 1);
         assert!(!page.is_loading());
         let _ = link.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_menu_polls_the_count_but_leaves_downloads_to_the_plugins_page() {
+        struct Menu(PluginsPage);
+        impl cpui::App for Menu {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                assert_eq!(self.0.menu_count(ui, None), 0);
+            }
+        }
+
+        let mut menu = Menu(PluginsPage::new());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        let mut target = Offscreen::new(320., 240., 1.).unwrap();
+        let now = Instant::now();
+        ctx.input.time = Some(now);
+        let (done, wait) = std::sync::mpsc::channel();
+        menu.0.loading = Some((0, std::thread::spawn(move || {
+            let _ = wait.recv();
+            Err(io::Error::other("scan failed"))
+        })));
+        assert_eq!(ctx.frame(&mut target, &mut menu).wake, Some(now + Duration::from_millis(50)));
+        done.send(()).unwrap();
+        let (_, scan) = menu.0.loading.take().unwrap();
+        assert!(scan.join().unwrap().is_err());
+
+        menu.0.active_download = Some((PluginCancel::new(), std::thread::spawn(|| {
+            (false, Err(PluginCatalogError::Cancelled))
+        })));
+        assert_eq!(ctx.frame(&mut target, &mut menu).wake, None);
+        assert!(menu.0.is_loading(), "the page still has a result to collect");
     }
 
     #[test]
