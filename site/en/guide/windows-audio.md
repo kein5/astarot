@@ -10,6 +10,8 @@ VB-CABLE is a VB-Audio product and has nothing to do with ASTAROT. Check its ter
 
 ## Install the virtual cable
 
+Check the cable detection result above the installation steps. Follow the signal path on screen to check which device feeds the virtual microphone.
+
 Open the virtual microphone guide with "Check the virtual microphone" under Settings → "Text to speech (TTS)" (or from First-run setup). It shows how to install a cable, finds the cable once it is installed, checks it with a test sound and shows which microphone to choose in VRChat. If you only use translation and captions, you do not need a virtual cable.
 
 1. Download VB-CABLE from its page and install it as the page describes.

@@ -6,6 +6,8 @@ Each version in the tables identifies the build tested. A check on an older vers
 
 Passing automated tests does not mean a feature has been seen working on a real PC. This page keeps the level of support apart from how it was checked, and says "not verified" wherever there is no record. Memory, GPU and disk space are on [System requirements](requirements).
 
+For 0.12.0, startup on a physical Windows PC, headset behavior and live audio processing remain unverified.
+
 ## Reading the tables
 
 Levels of support:
@@ -85,7 +87,7 @@ The Windows and Linux columns show what has been checked on a real PC. Both buil
 | Saved phrases and avatar parameter link | Not verified on a real PC (avatar link in VRChat not verified) | Not verified | Core and OSC adapter tests |
 | Chat reading (OCR) | 0.5.1: reading a fixed area of a test window. Detecting chat bubbles in real VRChat is not verified | Not verified since 0.5. The VRChat window is read through XWayland. Chat reading cannot use the Wayland screen picker that Talk AI uses | Tests without models only |
 | Sending messages to VRChat (OSC) | 0.6.0-beta.1: used with real VRChat without a Windows Firewall prompt | Not verified | Tests without devices, and an integration test with a stand-in OSC receiver (both systems) |
-| Desktop log | Not verified on 0.11.0 | Not verified on 0.11.0 | Open "Log" in the sidebar and select a row to check the text and timing |
+| Desktop log | Not verified on 0.12.0 | Not verified on 0.12.0 | Open "Log" in the sidebar and select a row to check the text and timing |
 | Launcher on your wrist in VR | Not verified with a real headset | Not verified with a real headset | Tests with a mock SteamVR, from a controller to the app core and back |
 | VR captions and earlier VR controls | 0.7.0 and 0.8.0: captions, wrist launcher, and "Inputs and outputs", "VR settings" and "Routes" (including "Switch all routes" and "Volume") windows in a Steam Frame headset | Not verified. Before 0.5, checked only with a stand-in for SteamVR | Tests with a mock SteamVR |
 | Desktop caption overlay | Not verified since 0.5. Before 0.5, shown on top of VRChat | Not verified | Linux X11 window test |

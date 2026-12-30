@@ -6,6 +6,14 @@ After [First setup](./first-setup), open a workflow in the sidebar to see its no
 
 Windows comes first below; Linux is in [its own section](#linux).
 
+## Before you update to 0.12.0 {#before-update}
+
+Back up your settings and workflow files. Open a copy of each Schema 1 or 2 workflow in [0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0) and save it as Schema 3. If that fails, keep using the version that opens it or copy the nodes, connections and settings by hand into a new workflow in 0.12.0.
+
+ASTAROT 0.12.0 lists Schema 1 and 2 files as unresolved and leaves them untouched. It converts Schema 3 in memory and writes Schema 4 the next time you save. Keep the originals because earlier versions cannot open Schema 4.
+
+Old window layout settings, automatic model download settings and past download consents no longer apply. Choose which models to download and review their terms.
+
 ## Windows
 
 1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `ASTAROT-0.12.0-windows-x64-setup.exe` from its "Assets".
@@ -126,6 +134,8 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation
 See [Privacy](./privacy) for details of network connections and plugin permissions.
 
 ## Updates
+
+Compare the installed and available versions and check the download size before updating. If the old updater fails, get the Windows installer or your Linux package from [Releases](https://github.com/kein5/astarot/releases/tag/v0.12.0). External updaters must use `/run/update_software` in place of `/run/update_cuda_software`.
 
 Open Settings → "Updater" to check for updates. Where available, choose Stable under "Update channel". Turn on "Check for updates at start" to check automatically.
 

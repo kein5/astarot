@@ -54,8 +54,6 @@ pub const SLOTS: [&str; 8] =
 pub const MAX_CHARS: usize = 500;
 /// The longest audio a slot takes, in seconds.
 pub const AUDIO_MAX_SECONDS: u32 = 30;
-/// The longest label of a phrase's button on the control panel, in characters.
-pub const LABEL_MAX_CHARS: usize = 80;
 /// How often a recording is asked about while it runs.
 pub const RECORDING_EVERY: Duration = Duration::from_millis(500);
 
@@ -142,16 +140,9 @@ pub fn phrase_problem(text: &str) -> Option<Key> {
     (text.chars().count() > MAX_CHARS).then_some(text::errors::TOO_LONG)
 }
 
-/// What the control panel shows of a phrase: one line, at most [`LABEL_MAX_CHARS`] characters,
-/// cut with an ellipsis.
+/// Keep the full accessible name and tooltip. The panel clips only the painted line.
 pub fn label_of(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let characters: Vec<char> = line.chars().collect();
-    if characters.len() <= LABEL_MAX_CHARS {
-        return line;
-    }
-    let cut: String = characters[..LABEL_MAX_CHARS - 1].iter().collect();
-    format!("{}…", cut.trim_end())
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What the control panel's button shows of a slot: its words, or, for a slot with audio and no
@@ -472,13 +463,21 @@ impl SavedPhrasesPage {
     }
 
     fn save_text(&mut self, id: &'static str, typed: &str, link: Option<&CoreLink>) {
+        self.save_slot(id, typed, None, link);
+    }
+
+    fn save_slot(&mut self, id: &'static str, typed: &str, mode: Option<bool>, link: Option<&CoreLink>) {
         if let Some(problem) = phrase_problem(typed) {
             self.texts.set_problem(id, Some(problem.message().arg("max", MAX_CHARS.to_string()).to_string()));
             return;
         }
         let Some(link) = link else { return };
         let mut change = serde_json::Map::new();
-        change.insert(id.to_owned(), json!({ "text": typed }));
+        let mut entry = json!({ "text": typed });
+        if let Some(draft) = mode {
+            entry["draft"] = Value::Bool(draft);
+        }
+        change.insert(id.to_owned(), entry);
         let parsed = Option::<SavedPhrasesChange>::from_request(&Value::Object(change));
         if self.writes.send_command(link, id, CoreCommand::SetSavedPhrases(parsed)) {
             self.texts.sent(id);
@@ -544,6 +543,7 @@ impl SavedPhrasesPage {
         }
         let ready = link.is_some_and(CoreLink::is_ready);
         let saved = slots(config);
+        let modes = config.read(keys::SAVED_PHRASES);
         let p = theme.palette;
         let factor = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
         let even = |v: f32| ((v * factor) / 2.0).round().max(11.0) * 2.0;
@@ -721,6 +721,26 @@ impl SavedPhrasesPage {
 
                                         // Line 2: inline audio drawer (only for the selected/recording slot).
                                         if is_open {
+                                            let locked = !ready || recording_here || self.writes.is_pending(id) || self.texts.is_changed(id);
+                                            if !slot.text.trim().is_empty() {
+                                                let mut draft = modes.get(id).is_some_and(|s| s.draft);
+                                                let check = ui.checkbox(&mut draft, text::DRAFT.to_string()).disabled(locked).response();
+                                                page.tab_stop(&check);
+                                                if check.changed() && !locked {
+                                                    self.save_slot(id, &slot.text, Some(draft), link);
+                                                }
+                                            } else if slot.audio.is_none() {
+                                                let examples = ui.button(text::EXAMPLES.to_string()).small().outline().disabled(locked).response();
+                                                page.tab_stop(&examples);
+                                                ui.dropdown_menu(&examples).children(|ui| {
+                                                    for example in [text::TYPING, text::WAIT, text::NO_THANKS, text::HELP] {
+                                                        let words = example.to_string();
+                                                        if ui.menu_item(&words).clicked() && !locked {
+                                                            self.save_slot(id, &words, Some(true), link);
+                                                        }
+                                                    }
+                                                });
+                                            }
                                             self.audio_drawer(ui, theme, page, factor, id, number, slot, &full_status, link, ready, dialogs);
                                         }
 
@@ -1158,12 +1178,11 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_label_is_one_line_cut_with_an_ellipsis() {
+    fn the_panel_label_keeps_the_words_that_distinguish_long_phrases() {
         assert_eq!(label_of("  よろしく  お願いします "), "よろしく お願いします");
         let long = "あ".repeat(100);
-        let label = label_of(&long);
-        assert_eq!(label.chars().count(), 80);
-        assert!(label.ends_with('…'));
+        assert_eq!(label_of(&format!("{long} A")), format!("{long} A"));
+        assert_ne!(label_of(&format!("{long} A")), label_of(&format!("{long} B")));
     }
 
     #[test]

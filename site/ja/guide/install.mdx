@@ -6,9 +6,17 @@
 
 Windowsはこのすぐ下、Linuxは[Linuxの節](#linux)にあります。
 
+## 0.12.0に更新する前に {#before-update}
+
+設定とワークフローのファイルをバックアップしてください。Schema 1と2のワークフローはコピーを[0.11.0](https://github.com/kein5/astarot/releases/tag/v0.11.0)で開き、Schema 3で保存します。変換できないときはファイルを開けるバージョンを使い続けるか、元のノードと接続と設定を見ながら0.12.0で作り直してください。
+
+0.12.0はSchema 1と2のファイルを未解決として一覧に表示し、内容は変更しません。Schema 3はメモリ上で変換し、次に保存するときにSchema 4で書き込みます。旧版ではSchema 4を開けないので元のファイルを残してください。
+
+ウィンドウ配置とモデルの自動取得に関する古い設定や過去のダウンロードへの同意は引き継ぎません。取得するモデルを選び、利用条件を確認してください。
+
 ## Windows
 
-1. [GitHub Releases](https://github.com/kein5/astarot/releases)で「Latest」が付いたリリースの「Assets」から、`ASTAROT-0.12.0-windows-x64-setup.exe`をダウンロードします。
+1. 「Latest」が付いたリリースの「Assets」から`ASTAROT-0.12.0-windows-x64-setup.exe`をダウンロードします。
 2. ダウンロードしたファイルを開きます。SmartScreenの警告が出たときは、下の注意のとおりに進めます。
 3. ASTAROTを起動し、設定画面で[最初の設定](./first-setup)に進みます。
 
@@ -126,6 +134,8 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation
 通信の内容とプラグインの権限は[プライバシー](./privacy)で確認できます。
 
 ## 更新
+
+更新前に現在のバージョンと更新後のバージョン、ダウンロード容量を確認します。旧版で更新に失敗したときは[配布ページ](https://github.com/kein5/astarot/releases/tag/v0.12.0)からWindowsのインストーラーかLinux用のパッケージを取得してください。外部ツールで更新する場合は呼び出し先を`/run/update_cuda_software`から`/run/update_software`に変更します。
 
 「設定」→「アップデート」で更新を確認します。「アップデートのチャンネル」を選べる場合はStableを選びます。「起動時に更新を確認する」をオンにすると自動で確認します。
 

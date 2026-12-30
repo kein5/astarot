@@ -3433,6 +3433,13 @@ impl SettingsApp {
         options
     }
 
+    fn review_after_reconnect(&mut self, link: &CoreLink) -> String {
+        use astarot_i18n::keys::message_outputs as words;
+        if !link.is_ready() { return words::OFFLINE.to_string(); }
+        let running = stop_question::running_now(link.backend().core(), self.downloading());
+        format!("{}\n{running}", words::RECONNECTED)
+    }
+
     /// A frame of the control panel's window.
     fn control_panel_ui(&mut self, ui: &mut Ui<'_>) {
         // The panel's window has a theme of its own: it follows the settings also while it is
@@ -3479,8 +3486,26 @@ impl SettingsApp {
         let refusal = self.switch_refusal(realtime_snap.as_ref());
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
+            self.message.observe_link(link);
             self.message.poll(link);
-            self.message.receive_held(link);
+            self.panel.recovery = if self.message.needs_review() {
+                Some(self.review_after_reconnect(link))
+            } else if self.message.timed_out(now) {
+                Some(astarot_i18n::keys::message_outputs::NO_RECEIPT.to_string())
+            } else {
+                None
+            };
+            if self.message.is_sending() {
+                ui.request_repaint_after(Duration::from_millis(100));
+            }
+            if let Some(last) = self.message.take_accepted() {
+                if self.message.text == last.1 && self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX) {
+                    self.message.text.clear();
+                }
+                self.panel.remember(last);
+            }
+            self.panel.held_count = link.held_count();
+            self.panel.overflow = link.held_overflow();
         }
         // Both rules as the core has them now: another screen may have changed them since.
         let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
@@ -3510,11 +3535,12 @@ impl SettingsApp {
         }
         // The saved phrases with words or audio, while their feature is on.
         let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
+            let modes = self.config.read(keys::SAVED_PHRASES);
             crate::saved_phrases_page::SLOTS
                 .iter()
                 .zip(crate::saved_phrases_page::slots(&self.config))
                 .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
-                .map(|(id, slot)| crate::panel::PhraseButton { waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .map(|(id, slot)| crate::panel::PhraseButton { draft: modes.get(id).is_some_and(|s| s.draft && !s.text.trim().is_empty()), waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
                 .collect()
         } else {
             Vec::new()
@@ -3529,6 +3555,7 @@ impl SettingsApp {
         };
         let (armed_panel, escape_consumed) = self.prepare_armed_confirm(ui, &theme, AskedIn::Panel);
         let mut draft = std::mem::take(&mut self.message.text);
+        self.panel.destinations = link.as_deref().map(crate::message_box::destinations).unwrap_or_default();
         let actions = self.panel.show(
             ui,
             &PanelContext {
@@ -3621,9 +3648,20 @@ impl SettingsApp {
                     self.switches.clear_explained();
                     ui.request_repaint();
                 }
+                PanelAction::ResumeDraft => {
+                    self.message.resume_editing();
+                    ui.request_repaint();
+                }
+                PanelAction::OpenHeld => {
+                    if let Some(link) = &link {
+                        self.message.receive_held(link);
+                    }
+                    ui.request_repaint();
+                }
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
-                        self.message.submit(link, rules);
+                        // Keep the draft available even when the link goes away mid-send.
+                        self.message.submit(link, SendRules { clear_on_send: false, ..rules });
                     }
                     ui.request_repaint();
                 }

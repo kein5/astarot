@@ -18,7 +18,7 @@ When `--cli` is the first argument, the AppImage strips only that flag and forwa
 
 ## Two modes
 
-- **File mode (`--mode file`, default)**: edits saved Schema 3 workflows directly in the settings folder without connecting to a running app.
+- **File mode (`--mode file`, default)**: edits saved workflows directly in the settings folder without connecting to a running app.
 - **Live mode (`--mode live`)**: connects to the running ASTAROT app on your PC. Live mode never falls back to file mode automatically.
 
 ## Turn on live control
@@ -50,7 +50,7 @@ astarot-cli --mode live --json live status
 # Stream live events as newline-delimited JSON
 astarot-cli --mode live --json live watch
 
-# Edit a Schema 3 workflow graph atomically
+# Add a node to the workflow graph
 astarot-cli --mode live --json graph add 1 core.translate --xy 240,120
 
 # Switch to a saved workflow while idle
@@ -68,10 +68,14 @@ astarot-cli --mode live --json live voice unmute --expected-observation <TOKEN>
 
 ## Language and scripts
 
+ASTAROT 0.12.0 saves workflows as Schema 4. The graph JSON you edit with the CLI stays at Schema 3. See [Before you update](../guide/install#before-update) for older files.
+
+Update live clients to protocol 2. Protocol 1 returns `ProtocolMismatch` (exit code 5). Check scripts that read workflow, plan, readiness or voice results. The data for `live start` contains `feature`, `active` and `changed`.
+
 - Pass `--lang en` or `--lang ja` to choose the language of help text and error messages. When omitted in live mode, `astarot-cli` follows the running app's UI language.
-- Pass `--json` for scripts. Every command prints one JSON object (`"schema": "astarot-cli-2"` with `"warnings": [...]` on success), and `live watch --json` prints one enveloped JSON event per line. `schema`, `error.code`, enum values in `data`, and exit codes stay in fixed English regardless of `--lang`.
+- Pass `--json` for scripts. Commands that support this option print one JSON object (`"schema": "astarot-cli-2"` with `"warnings": [...]` on success), and `live watch --json` prints one enveloped JSON event per line. `schema`, `error.code`, enum values in `data`, and exit codes stay in fixed English regardless of `--lang`.
 - Exit codes: `0` success, `2` invalid arguments, `3` missing target or validation/policy refusal, `4` conflict or unsaved edits in the app, `5` live unavailable, disabled, denied, or busy, `6` timeout or I/O error.
 
 ## Moving from experimental `astarot-graph`
 
-`astarot-cli` replaces the experimental developer command `astarot-graph`. Schema 3 free-graph editing is now the only format; legacy projection JSON is rejected. Export the saved workflow again with `astarot-cli graph json <PLAN>` to update existing scripts.
+`astarot-cli` replaces the experimental developer command `astarot-graph`. The graph editor accepts Schema 3 graph JSON and rejects legacy projection JSON. Export the saved workflow again with `astarot-cli graph json <PLAN>` to update existing scripts.

@@ -732,6 +732,19 @@ fn type_in(stage: &mut Stage, text: &str) {
 }
 
 #[test]
+fn committing_a_composition_does_not_submit_the_message() {
+    let mut stage = with_message(SendRules::default());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.ctx.input.preedit = "へ".into();
+    stage.frames(1);
+    stage.ctx.input.preedit.clear();
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.app.draft.starts_with("hello"));
+}
+
+#[test]
 fn enter_and_the_button_both_ask_to_send_what_is_typed() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
@@ -919,8 +932,8 @@ fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
         // None while there is none: the panel has no heading for them.
         assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_none());
         stage.app.phrases = vec![
-            PhraseButton { waiting_for_logs: false, slot: "saved_phrase_1", label: "よろしくお願いします".into(), audio: false },
-            PhraseButton { waiting_for_logs: false, slot: "saved_phrase_3", label: "ありがとう".into(), audio: true },
+            PhraseButton { draft: false, waiting_for_logs: false, slot: "saved_phrase_1", label: "よろしくお願いします".into(), audio: false },
+            PhraseButton { draft: false, waiting_for_logs: false, slot: "saved_phrase_3", label: "ありがとう".into(), audio: true },
         ];
         stage.frames(3);
         assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_some(), "{language}");
@@ -948,7 +961,7 @@ fn a_phrase_too_long_for_its_row_is_whole_in_its_tooltip() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
     let long = "This phrase is far too long to stand on one line of a panel that is 340 pixels wide";
-    let phrase = |slot, label: &str| PhraseButton { waiting_for_logs: false, slot, label: label.into(), audio: false };
+    let phrase = |slot, label: &str| PhraseButton { draft: false, waiting_for_logs: false, slot, label: label.into(), audio: false };
     stage.app.phrases = vec![phrase("saved_phrase_1", long), phrase("saved_phrase_2", "Thanks")];
     stage.frames(3);
     for (number, text, tip) in [(1, long, Some(long)), (2, "Thanks", None)] {
@@ -966,7 +979,7 @@ fn eight_phrases_scroll_with_the_workflows_and_the_foot_stays_in_reach() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 420.0, 100);
     stage.app.phrases = (1..=8)
-        .map(|number| PhraseButton { waiting_for_logs: false, slot: ["saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8"][number - 1], label: format!("Phrase {number}"), audio: false })
+        .map(|number| PhraseButton { draft: false, waiting_for_logs: false, slot: ["saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8"][number - 1], label: format!("Phrase {number}"), audio: false })
         .collect();
     stage.frames(3);
     // The foot is inside the window, under the phrases.
@@ -980,7 +993,7 @@ fn eight_phrases_scroll_with_the_workflows_and_the_foot_stays_in_reach() {
 fn the_keyboard_stays_on_its_phrase_when_one_before_it_goes() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
-    let phrase = |slot: &'static str, label: &str| PhraseButton { waiting_for_logs: false, slot, label: label.into(), audio: false };
+    let phrase = |slot: &'static str, label: &str| PhraseButton { draft: false, waiting_for_logs: false, slot, label: label.into(), audio: false };
     stage.app.phrases = vec![phrase("saved_phrase_1", "One"), phrase("saved_phrase_2", "Two"), phrase("saved_phrase_3", "Three")];
     stage.frames(3);
     let two = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = 2, text = "Two").to_string();
@@ -1600,4 +1613,19 @@ fn active_plugin_actions_render_and_trigger_without_hiding_mute_or_stop_all() {
             action_id: "reload".into(),
         }]
     );
+}
+
+#[test]
+fn the_message_window_buttons_have_distinct_names_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = with_message(SendRules::default());
+        let mut labels = std::collections::HashSet::new();
+        for (_, node) in stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button) {
+            let label = node.label().unwrap_or_default();
+            assert!(!label.trim().is_empty());
+            assert!(labels.insert(label.to_owned()), "{language} {label}");
+        }
+        assert!(!labels.is_empty());
+    }
 }

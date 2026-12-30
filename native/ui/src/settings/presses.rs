@@ -167,10 +167,24 @@ impl SettingsApp {
         if !crate::saved_phrases_page::is_on(&self.config) || !link.is_ready() {
             return;
         }
+        self.message.observe_link(link);
+        if self.message.needs_review() {
+            self.platform.commands.send(AppCommand::OpenControlPanel);
+            return;
+        }
         if let Some(hold) = self.saved_phrases.send_hold(&self.config, link, slot) {
             if let Some(notice) = SavedPhrasesPage::hold_notice(slot, &hold) {
                 self.notices.add(notice);
             }
+            return;
+        }
+        let phrases = self.config.read(keys::SAVED_PHRASES);
+        if let Some(phrase) = phrases.get(slot).filter(|s| s.draft && !s.text.trim().is_empty()) {
+            if !self.message.text.is_empty() {
+                self.message.text.push(' ');
+            }
+            self.message.text.push_str(&phrase.text);
+            self.platform.commands.send(AppCommand::OpenControlPanel);
             return;
         }
         self.phrase_sender.send(&self.config, link, slot, &mut self.notices);

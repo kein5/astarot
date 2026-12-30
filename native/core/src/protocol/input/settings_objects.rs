@@ -254,14 +254,18 @@ impl FromRequest for Option<AvatarParametersChange> {
 /// Unknown slots, invalid phrase text, or any `"audio"` field refuse the request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedPhrasesChange {
-    pub slots: Vec<(String, String)>,
+    pub slots: Vec<(String, String, Option<bool>)>,
 }
 
 impl SavedPhrasesChange {
     pub fn to_value(&self) -> Value {
         let mut map = Map::new();
-        for (slot, text) in &self.slots {
-            map.insert(slot.clone(), json!({ "text": text }));
+        for (slot, text, draft) in &self.slots {
+            let mut entry = json!({ "text": text });
+            if let Some(mode) = draft {
+                entry["draft"] = Value::Bool(*mode);
+            }
+            map.insert(slot.clone(), entry);
         }
         Value::Object(map)
     }
@@ -283,7 +287,11 @@ impl FromRequest for Option<SavedPhrasesChange> {
             if text.chars().count() > SAVED_PHRASE_MAX_CHARS || text.chars().any(breaks_a_line) {
                 return None;
             }
-            slots.push((id.clone(), text.to_string()));
+            let draft = match slot.get("draft") {
+                Some(value) => Some(value.as_bool()?),
+                None => None,
+            };
+            slots.push((id.clone(), text.to_string(), draft));
         }
         Some(SavedPhrasesChange { slots })
     }

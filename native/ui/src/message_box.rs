@@ -88,6 +88,31 @@ pub struct Undelivered {
     pub failed: bool,
 }
 
+/// Keep the preview distinct from the eventual receipt.
+pub(crate) fn destinations(link: &CoreLink) -> String {
+    if !link.is_ready() {
+        return String::new();
+    }
+    destination_words(link.backend().core().typed_destinations())
+}
+
+fn destination_words(d: astarot_core::controller::messages::plan::TypedDestinations) -> String {
+    use message_outputs as out;
+    let mut words = Vec::new();
+    if let Some(engine) = d.translation {
+        words.push(format!("{} ({engine})", out::TRANSLATOR));
+    }
+    for (on, name) in [
+        (d.chatbox, out::OSC), (d.speech, out::TTS), (d.virtual_mic, out::MIC_TARGET),
+        (d.speakers, out::SPEAKERS), (d.captions, out::CAPTIONS), (d.vr_log, out::OVERLAY_LARGE),
+        (d.broadcast, out::WEBSOCKET), (d.log, out::LOGGING_NOW), (d.files, out::RECORDING_NOW), (d.append, out::FILES),
+    ] {
+        if on { words.push(name.to_string()); }
+    }
+    if words.is_empty() { return out::NONE_ACTIVE.to_string(); }
+    format!("{} · {}", out::TARGETS, words.join(" · "))
+}
+
 /// The message box over a [`CoreLink`].
 #[derive(Default)]
 pub struct MessageBox {
@@ -96,6 +121,10 @@ pub struct MessageBox {
     send: RequestSlot,
     /// The message on its way, to put back if the core refuses it.
     sent: Option<String>,
+    target_at_send: Option<(Instant, String)>,
+    seen_interruptions: u64,
+    review: bool,
+    accepted: Option<(Instant, String, String)>,
     /// Whether VRChat shows the typing indicator now.
     typing: bool,
     /// When the typing indicator was last asked for. Kept when the indicator goes, so that
@@ -105,6 +134,24 @@ pub struct MessageBox {
     undelivered: Option<Undelivered>,
     /// Numbers the messages of this run, for their ids.
     count: u64,
+    repeat: RepeatGuard,
+}
+
+/// CPUI exposes key presses without a release event. A burst ends after a quiet interval.
+/// Keep only a fingerprint here, even when the user clears the draft.
+#[derive(Default)]
+struct RepeatGuard(Option<(u64, Instant)>);
+
+impl RepeatGuard {
+    fn accepts(&mut self, text: &str, now: Instant) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let id = hash.finish();
+        self.0.replace((id, now)).is_none_or(|(last, at)| {
+            last != id || now.saturating_duration_since(at) >= Duration::from_millis(800)
+        })
+    }
 }
 
 impl MessageBox {
@@ -112,20 +159,35 @@ impl MessageBox {
         Self::default()
     }
 
-    /// Append recognized lines without taking focus, signalling typing or submitting.
-    /// Only the main panel receives these, never Quick Chat.
+    /// Move one held final into an empty box only on request.
     pub fn receive_held(&mut self, link: &CoreLink) {
-        // A failed send needs the empty draft back before held lines can be appended.
-        if self.is_sending() {
-            return;
+        if !self.is_sending() && self.text.is_empty() && let Some(line) = link.take_held_mic() {
+            self.text = line;
         }
-        let held = link.take_held_mic();
-        if !held.is_empty() {
-            if !self.text.is_empty() {
-                self.text.push(' ');
-            }
-            self.text.push_str(&held);
+    }
+
+    /// A disconnected link can come back between frames. Acknowledging a change never
+    /// submits the draft. A late receipt may still arrive until editing resumes.
+    pub(crate) fn observe_link(&mut self, link: &CoreLink) {
+        let generation = link.interruptions();
+        if self.seen_interruptions != generation || (!link.is_ready() && link.was_ready()) {
+            self.review = true;
         }
+        self.seen_interruptions = generation;
+    }
+
+    pub(crate) fn needs_review(&self) -> bool {
+        self.review
+    }
+
+    pub(crate) fn timed_out(&self, now: Instant) -> bool {
+        self.is_sending() && self.target_at_send.as_ref().is_some_and(|(at, _)| {
+            now.saturating_duration_since(*at) >= crate::quick_chat::UNCONFIRMED_AFTER
+        })
+    }
+
+    pub(crate) fn take_accepted(&mut self) -> Option<(Instant, String, String)> {
+        self.accepted.take()
     }
 
     /// Whether a message waits for the core's answer.
@@ -136,6 +198,8 @@ impl MessageBox {
     /// Forget only the receipt. The core may already have sent the message.
     pub(crate) fn resume_editing(&mut self) {
         self.send.cancel();
+        self.review = false;
+        self.target_at_send = None;
         self.sent = None;
     }
 
@@ -173,8 +237,9 @@ impl MessageBox {
             }
         };
         // Not lost: back in the box, unless something else was typed meanwhile.
-        if !handled
-            && self.text.is_empty()
+        if handled {
+            self.accepted = sent.zip(self.target_at_send.take()).map(|(words, (at, targets))| (at, words, targets));
+        } else if self.text.is_empty()
             && let Some(sent) = sent
         {
             self.text = sent;
@@ -185,12 +250,16 @@ impl MessageBox {
     /// Enter or the send button: sends what is typed. True when a message was sent. Blank text
     /// sends nothing and empties the box; while a message is on its way nothing is sent.
     pub fn submit(&mut self, link: &CoreLink, rules: SendRules) -> bool {
-        if self.is_sending() || !link.is_ready() {
+        self.observe_link(link);
+        if self.review || self.is_sending() || !link.is_ready() {
             return false;
         }
         self.stop_typing(link);
         if self.text.trim().is_empty() {
             self.text.clear();
+            return false;
+        }
+        if !self.repeat.accepts(&self.text, Instant::now()) {
             return false;
         }
         self.failure = None;
@@ -199,6 +268,7 @@ impl MessageBox {
         // Unique among the messages of every run: the time of day and this run's count.
         let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let id = format!("cpui-message-{}-{}", since_epoch.as_millis(), self.count);
+        self.target_at_send = Some((Instant::now(), destinations(link)));
         self.send.send_command(
             link,
             CoreCommand::SendMessageBox(SendMessageBoxRequest::Text {
@@ -278,6 +348,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn holding_a_key_extends_the_guard_without_blocking_new_words() {
+        let mut guard = RepeatGuard::default();
+        let start = Instant::now();
+        assert!(guard.accepts("one", start));
+        for ms in (100..=5000).step_by(100) {
+            assert!(!guard.accepts("one", start + Duration::from_millis(ms)));
+        }
+        assert!(guard.accepts("two", start + Duration::from_millis(5010)));
+        assert!(guard.accepts("two", start + Duration::from_millis(6010)));
+    }
+
+    #[test]
     fn the_length_is_counted_in_utf16_units_as_the_chatbox_counts_it() {
         assert_eq!(chatbox_length(""), 0);
         assert_eq!(chatbox_length("abc"), 3);
@@ -328,5 +410,19 @@ mod tests {
             let failed = Undelivered::of(&json!({ "output_failures": [{ "output": output }] })).expect("a failed output");
             assert!(failed.failed && failed.words.contains(&name.to_string()), "{failed:?}");
         }
+    }
+
+    #[test]
+    fn the_preview_distinguishes_external_routes_and_local_files() {
+        use astarot_core::controller::messages::plan::TypedDestinations;
+        let words = destination_words(TypedDestinations {
+            log: true, broadcast: true, virtual_mic: true, files: true, translation: Some("Example".into()), ..Default::default()
+        });
+        for key in [message_outputs::LOGGING_NOW, message_outputs::WEBSOCKET, message_outputs::MIC_TARGET, message_outputs::RECORDING_NOW] {
+            assert!(words.contains(&key.to_string()));
+        }
+        assert!(words.contains("Example"));
+        assert!(!words.contains(&message_outputs::OSC.to_string()));
+        assert_eq!(words.matches(&message_outputs::RECORDING_NOW.to_string()).count(), 1);
     }
 }

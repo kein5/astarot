@@ -1256,6 +1256,12 @@ config_page:
 
     # 定型文（#445）: 8つの枠。それぞれをホットキーかコントロールパネルから送る。
     saved_phrases:
+        draft: "下書きに入れる（文字のみ）"
+        examples: "例文"
+        typing: "文字で話します"
+        wait: "少し待って"
+        no_thanks: "違います"
+        help: "助けを呼んでください"
         lead: "登録した文を、ホットキーかコントロールパネルから、入力して送るときと同じように送ります。"
         lead_details: "翻訳、チャットボックスへの送信、読み上げは、メイン画面から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。定型文には{{seconds}}秒までのWAVファイルを付けられます。付けると、読み上げの代わりにその音を、声質変換（RVC）を通さずにそのまま流します。読み上げと同じく、テキスト読み上げがオンの間だけ流します。文がなくファイルだけの定型文は、音だけを流します。「録音」は、いまのテキスト読み上げが読むとおりに文を録って残します。テキスト読み上げがボイスチェンジャーを通す設定なら、変換した声を残します。録る間は何も流しません。"
         section_label: "文とホットキー"
@@ -2763,6 +2769,28 @@ studio:
 
 # The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
 message_outputs:
+    offline: "接続が切れました。下書きは残っています。"
+    reconnected: "再接続しました。送信先と動作中の機能を確認してください。"
+    stopped: "動作中の機能なし"
+    running: "動作中"
+    resume: "確認して編集に戻る"
+    no_receipt: "送信結果が分かりません。再送する前に届いたか確認してください。"
+    correction: "訂正です。"
+    correct: "前の文を訂正"
+    previous: "前回の送信先"
+    held: "保留中の文を開く"
+    overflow: "保留枠がいっぱいです。新しい文は残っていません。"
+    clear_first: "下書きを空にしてから開いてください。"
+    targets: "送信先"
+    none_active: "確認できた送信先なし"
+    recording_now: "ファイルに記録中"
+    logging_now: "会話ログに記録中"
+    mic_target: "仮想マイク"
+    speakers: "スピーカー"
+    captions: "字幕"
+    files: "ワークフローのファイル"
+    translator: "翻訳"
+    remove: "記録を止めてからファイルを削除します。会話ログは高度な設定の保存先、字幕や音声はワークフローで選んだフォルダーにあります。外部に届いた文はここでは消せません。"
     osc: "VRChatのチャットボックス"
     overlay_small: "字幕（一行）"
     overlay_large: "字幕（複数行）"
@@ -3142,6 +3170,7 @@ companion:
     quit: "ASTAROTを終了"
     # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
     saved_phrases: "定型文"
+    saved_phrase_draft: "定型文{{number}}を下書きに入れる: {{text}}"
     saved_phrase_send: "定型文{{number}}を送る: {{text}}"
     # 読み上げの代わりに音声を流す定型文（#1746）。
     saved_phrase_send_audio: "定型文{{number}}を音声つきで送る: {{text}}"

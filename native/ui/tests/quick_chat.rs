@@ -18,6 +18,7 @@ use segal_cpui::SegalTheme;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
+    Review,
     Idle,
     NotReady,
     WaitingForLogs,
@@ -47,6 +48,7 @@ impl App for Host {
             Shown::WaitingForLogs => QuickChatState::WaitingForLogs,
             Shown::NotReady => QuickChatState::NotReady,
             Shown::Sending => QuickChatState::Sending,
+            Shown::Review => QuickChatState::Review("Check destinations", true),
             Shown::Unconfirmed => QuickChatState::Unconfirmed,
             Shown::Refused => QuickChatState::Refused(REFUSAL),
             Shown::NotDelivered => QuickChatState::NotDelivered(&self.undelivered),
@@ -216,6 +218,18 @@ fn the_keyboard_is_in_the_field_as_the_window_opens_in_both_languages() {
 }
 
 #[test]
+fn committing_a_composition_does_not_submit_the_message() {
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("hello");
+    stage.ctx.input.preedit = "へ".into();
+    stage.frames(1);
+    stage.ctx.input.preedit.clear();
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.app.draft.starts_with("hello"));
+}
+
+#[test]
 fn enter_sends_and_shift_enter_starts_a_new_line() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new(Shown::Idle, true);
@@ -230,6 +244,21 @@ fn enter_sends_and_shift_enter_starts_a_new_line() {
     assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
     // The line break Enter would have typed is not in the message.
     assert_eq!(stage.app.draft, "一行目\n二行目");
+}
+
+#[test]
+fn the_message_window_buttons_have_distinct_names_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = Stage::new(Shown::Idle, true);
+        let mut labels = std::collections::HashSet::new();
+        for (_, node) in stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button) {
+            let label = node.label().unwrap_or_default();
+            assert!(!label.trim().is_empty());
+            assert!(labels.insert(label.to_owned()), "{language} {label}");
+        }
+        assert!(!labels.is_empty());
+    }
 }
 
 #[test]
@@ -340,7 +369,7 @@ fn a_refused_message_stays_with_the_reason_and_can_be_sent_again() {
     let mut stage = Stage::new(Shown::Refused, true);
     stage.app.draft = "try again".into();
     stage.frames(2);
-    assert!(stage.says(REFUSAL));
+    assert_eq!(stage.names().iter().filter(|(role, label)| *role == Role::Status && label.contains(REFUSAL)).count(), 1);
     stage.key(Key::Enter);
     assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
 }
@@ -448,7 +477,7 @@ fn a_taken_message_is_told_until_the_next_one_is_typed() {
     let now = stage.now();
     stage.app.screen.sent(now);
     stage.frames(2);
-    assert!(stage.says(&sent), "{:?}", stage.names());
+    assert_eq!(stage.names().iter().filter(|(role, label)| *role == Role::Status && label == &sent).count(), 1);
     stage.wait(1500);
     assert!(!stage.says(&sent), "it goes by itself");
 
@@ -513,6 +542,19 @@ fn a_press_beside_the_controls_leaves_the_keyboard_with_the_field() {
 }
 
 #[test]
+fn reconnecting_requires_review_and_never_submits_the_draft() {
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("draft");
+    stage.app.shown = Shown::Review;
+    stage.frames(3);
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    stage.click(&astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string());
+    assert_eq!(stage.take_asked(), [QuickChatAction::Edit]);
+    assert_eq!(stage.app.draft, "draft");
+}
+
+#[test]
 fn the_bare_ground_moves_the_window_and_the_text_and_the_buttons_do_not() {
     let _language = astarot_i18n::testing::use_language("en");
     // As it opens, drawn higher than its text needs, and with more text than it shows.
@@ -527,8 +569,8 @@ fn the_bare_ground_moves_the_window_and_the_text_and_the_buttons_do_not() {
         }
         assert!(!stage.drag_from(60.0, 30.0), "the text is selected instead");
         // Beside a text longer than the window shows stands its scrollbar.
-        assert_eq!(stage.drag_from(430.0, 60.0), lines == 1, "{height}, {lines} lines");
-        for name in [text::SEND.to_string(), own_text::CLOSE.to_string(), astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()] {
+        assert_eq!(stage.drag_from(388.0, 60.0), lines == 1, "{height}, {lines} lines");
+        for name in [astarot_i18n::keys::io_flow::STOP_ALL.to_string(), text::SEND.to_string(), own_text::CLOSE.to_string(), astarot_i18n::keys::cpui::safeguard::EDIT_DRAFT.to_string()] {
             let bounds = stage.button(&name).bounds().unwrap();
             assert!(!stage.drag_from(bounds.x0 as f32 + 4.0, bounds.y0 as f32 + 4.0), "{name} at {height}");
         }
@@ -550,4 +592,15 @@ fn the_close_button_closes_the_window_and_comes_after_the_send_button() {
         assert_eq!(stage.take_asked(), [QuickChatAction::Close]);
         assert_eq!(stage.app.draft, "a", "what is typed stays");
     }
+}
+
+#[test]
+fn stop_all_is_reachable_during_a_send_and_never_submits_the_draft() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(Shown::Sending, true);
+    stage.app.draft = "待って".into();
+    stage.frames(3);
+    stage.click(&astarot_i18n::keys::io_flow::STOP_ALL.to_string());
+    assert_eq!(stage.take_asked(), [QuickChatAction::StopAll]);
+    assert_eq!(stage.app.draft, "待って");
 }

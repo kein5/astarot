@@ -1,6 +1,6 @@
 # Use the live CLI
 
-**ASTAROT rejects live CLI connections by default.** Starting with 0.11.0, you can allow `astarot-cli` to control the running app from a terminal or script on the same PC.
+**ASTAROT rejects live CLI connections by default.** You can allow `astarot-cli` to control the running app from a terminal or script on the same PC.
 
 ## Connect and check the status
 
@@ -22,6 +22,10 @@ To follow changes as they happen, run this command in a separate terminal. It pr
 ```sh
 astarot-cli --mode live --json live watch
 ```
+
+## Check activity from a local MCP client
+
+Use the [protocol 2 CLI](../features/cli) and configure the client to run `astarot-cli --mode live live mcp`. Use `astarot_pipeline_activity` to check what is running and `astarot_pipeline_readiness` to check what is ready.
 
 ## Save and switch workflows
 

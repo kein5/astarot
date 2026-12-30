@@ -18,7 +18,7 @@
 
 ## 2つのモード
 
-- **ファイルモード（`--mode file`、既定）**: 実行中のアプリへ接続せず、設定フォルダー内のSchema 3ワークフローを直接編集します。
+- **ファイルモード（`--mode file`、既定）**: 実行中のアプリへ接続せず、設定フォルダー内のワークフローを直接編集します。
 - **ライブモード（`--mode live`）**: お使いのPCで実行中のASTAROTへ接続します。ライブモードからファイルモードへ自動で切り替わることはありません。
 
 ## ライブ操作を有効にする
@@ -50,7 +50,7 @@ astarot-cli --mode live --json live status
 # 状態の変化を1行ずつのJSONで監視する
 astarot-cli --mode live --json live watch
 
-# Schema 3のワークフローへノードを追加する
+# ワークフローのグラフへノードを追加する
 astarot-cli --mode live --json graph add 1 core.translate --xy 240,120
 
 # 待機中のワークフローを切り替える
@@ -68,10 +68,18 @@ astarot-cli --mode live --json live voice unmute --expected-observation <TOKEN>
 
 ## 言語とスクリプト向け出力
 
+ASTAROT 0.12.0はワークフローをSchema 4で保存します。CLIで編集するグラフのJSONはSchema 3のままです。古いファイルは[更新前の手順](../guide/install#before-update)を確認してください。
+
+ライブ接続にはプロトコル2を使ってください。プロトコル1では`ProtocolMismatch`（終了コード5）が返ります。ワークフローやプラン、準備状況や音声の応答を読むスクリプトは項目を確認してください。
+
+`live start`の結果には`feature`、`active`、`changed`が含まれます。
+
 - ヘルプやエラー文の言語は`--lang en`または`--lang ja`で選べます。ライブモードで省略した場合は、実行中のASTAROTの画面言語に合わせます。
-- スクリプトから使うときは`--json`を付けます。すべてのコマンドが`"schema": "astarot-cli-2"`のJSON（成功時は`"warnings": [...]`付き）を出力し、`live watch --json`は1行につき1件のイベントJSONを出力します。`schema`、`error.code`、`data`の列挙値、終了コードは`--lang`に関係なく英語の固定値です。
+- スクリプトから使うときは`--json`を付けます。この指定に対応するコマンドは`"schema": "astarot-cli-2"`のJSON（成功時は`"warnings": [...]`付き）を出力し、`live watch --json`は1行につき1件のイベントJSONを出力します。`--lang`を変えても`schema`と`error.code`、`data`の列挙値や終了コードは変わりません。
 - 終了コード: `0`成功、`2`引数不正、`3`対象なし・検証失敗・ポリシー拒否、`4`競合・未保存編集、`5`ライブ無効・権限不足・稼働中、`6`タイムアウト・I/Oエラー。
 
 ## 実験版`astarot-graph`からの移行
 
-`astarot-cli`は実験版の開発用コマンド`astarot-graph`を置き換えます。編集形式はSchema 3に統一され、旧形式のJSONは受け付けません。既存のスクリプトは`astarot-cli graph json <PLAN>`で書き出し直して移行してください。
+`astarot-cli`は実験版の開発用コマンド`astarot-graph`を置き換えます。グラフの編集にはSchema 3のJSONを使います。旧形式のJSONは使えません。
+
+既存のスクリプトは`astarot-cli graph json <PLAN>`で書き出し直して移行してください。

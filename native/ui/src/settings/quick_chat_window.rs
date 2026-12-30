@@ -62,6 +62,9 @@ impl SettingsApp {
             && let Some(handled) = self.quick_message.poll(link)
         {
             self.quick_sent_at = None;
+            if let Some(last) = self.quick_message.take_accepted() {
+                self.panel.remember(last);
+            }
             if handled && rules.clear_on_send {
                 self.quick_message.text.clear();
             }
@@ -73,7 +76,16 @@ impl SettingsApp {
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let failure = self.quick_message.failure().map(str::to_owned);
         let undelivered = self.quick_message.undelivered().cloned();
-        let state = if self.quick_message.is_sending() {
+        if let Some(link) = &link {
+            self.quick_message.observe_link(link);
+        }
+        let review = link.as_ref().filter(|_| self.quick_message.needs_review()).map(|link| {
+            format!("{}\n{}", self.review_after_reconnect(link), crate::message_box::destinations(link))
+        });
+        let state = if let Some(words) = review.as_deref() {
+            ui.request_repaint_after(Duration::from_millis(250));
+            QuickChatState::Review(words, ready)
+        } else if self.quick_message.is_sending() {
             // The answer is looked for in the frames that follow.
             ui.request_repaint_after(Duration::from_millis(50));
             match self.quick_sent_at {
@@ -97,6 +109,7 @@ impl SettingsApp {
         let theme = self.theme;
         let mut draft = std::mem::take(&mut self.quick_message.text);
         let before = draft.clone();
+        self.quick_chat.destinations = link.as_deref().map(crate::message_box::destinations).unwrap_or_default();
         let actions = self.quick_chat.show(ui, &QuickChatContext { theme: &theme, enter_sends: rules.enter_sends, state }, &mut draft);
         if draft != before {
             self.quick_message.forget_undelivered();
@@ -119,6 +132,12 @@ impl SettingsApp {
                     self.quick_message.resume_editing();
                     self.quick_sent_at = None;
                     ui.request_repaint();
+                }
+                QuickChatAction::StopAll => {
+                    self.platform.commands.send(AppCommand::StopAll);
+                    self.quick_chat_closed();
+                    ui.close_window();
+                    return;
                 }
                 QuickChatAction::Close => {
                     self.quick_chat_closed();
