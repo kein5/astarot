@@ -1,8 +1,7 @@
 //! ADR-046 local experiment. No downloads or general text frontend.
 //! Only the reviewed graphs and fixed stage-one inputs can enter ORT.
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
@@ -43,6 +42,10 @@ const VOICES: [Voice; 4] = [
     Voice { id: "onnx:k2-en-US", tag: "en", graph: "tv/en/onnx/int4.onnx", digest: "1a8fe5d96ec7ca7d4e587cfc52e2805448a5477886dffd2686e58cf6d849e273", phase: None },
     Voice { id: "onnx:k2-zh-CN", tag: "zh", graph: "tv/zh/onnx/int4.onnx", digest: "2108970f841e2d30ce454702fafecade16bc786fb0414b562d7f3dc62b174cbe", phase: None },
 ];
+
+pub fn language(id: &str) -> Option<&'static str> {
+    VOICES.iter().find(|v| v.id == id).map(|v| v.tag)
+}
 
 pub(crate) fn index(id: &str, tag: &str) -> Option<usize> {
     VOICES.iter().position(|v| v.id == id && v.tag == tag)
@@ -117,52 +120,110 @@ impl Loaded {
     }
 }
 
-type Slot = OnceLock<Mutex<Loaded>>;
-
-#[derive(Clone, Default)]
-pub struct LocalVoices {
-    slots: Arc<[Slot; VOICES.len()]>,
-    closing: Arc<AtomicBool>,
-    worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+// A slot belongs to the routes using it. The registry and queued work only keep
+// weak references, so an OFF during load cannot publish into a later activation.
+struct Slot {
+    model: OnceLock<Option<Arc<Mutex<Loaded>>>>,
+    jobs: std::sync::mpsc::Sender<Job>,
 }
 
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Some(Some(model)) = self.model.take() {
+            // Session destruction can also take time. Keep it off the control thread.
+            let _ = self.jobs.send(Job::Release(model));
+        }
+    }
+}
+
+/// Hold one per active input. Acquire the new set before dropping the previous set.
+pub struct VoiceLease {
+    _slot: Arc<Slot>,
+}
+
+enum Job {
+    Load(usize, Weak<Slot>),
+    Release(Arc<Mutex<Loaded>>),
+    Close,
+}
+
+struct Worker {
+    jobs: std::sync::mpsc::Sender<Job>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Registry {
+    slots: [Weak<Slot>; VOICES.len()],
+    worker: Option<Worker>,
+    closed: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct LocalVoices(Arc<Mutex<Registry>>);
+
 impl LocalVoices {
+    pub fn acquire(&self, id: &str, tag: &str) -> Option<VoiceLease> {
+        let i = index(id, tag)?;
+        let mut registry = self.0.lock().unwrap();
+        if registry.closed {
+            return None;
+        }
+        if let Some(slot) = registry.slots[i].upgrade() {
+            return Some(VoiceLease { _slot: slot });
+        }
+        if registry.worker.is_none() {
+            let root = std::env::var_os(astarot_app_identity::env::ONNX_TTS_DIR).filter(|s| !s.is_empty())?;
+            let (jobs, rx) = std::sync::mpsc::channel();
+            let thread = std::thread::Builder::new().name("tts-session".into()).spawn(move || prepare(Path::new(&root), rx)).ok()?;
+            registry.worker = Some(Worker { jobs, thread });
+        }
+        let jobs = registry.worker.as_ref()?.jobs.clone();
+        let slot = Arc::new(Slot { model: OnceLock::new(), jobs });
+        registry.slots[i] = Arc::downgrade(&slot);
+        slot.jobs.send(Job::Load(i, registry.slots[i].clone())).ok()?;
+        Some(VoiceLease { _slot: slot })
+    }
+
     pub fn ready(&self, id: &str, tag: &str) -> bool {
-        index(id, tag).is_some_and(|i| self.slots[i].get().is_some())
+        index(id, tag).and_then(|i| self.0.lock().unwrap().slots[i].upgrade()).is_some_and(|s| matches!(s.model.get(), Some(Some(_))))
     }
 
-    pub fn preload(changed: impl Fn() + Send + 'static) -> Self {
-        let voices = Self::default();
-        if let Some(root) = std::env::var_os(astarot_app_identity::env::ONNX_TTS_DIR).filter(|s| !s.is_empty()) {
-            let worker = voices.clone();
-            *voices.worker.lock().unwrap() = std::thread::Builder::new().name("tts-preload".into()).spawn(move || worker.prepare(Path::new(&root), changed)).ok();
-        }
-        voices
-    }
-
-    /// Finish the current ORT load before the process tears down the shared environment.
+    /// Only process shutdown joins the worker. Ordinary OFF just drops leases.
     pub fn close(&self) {
-        self.closing.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.lock().unwrap().take() {
-            let _ = worker.join();
+        let worker = {
+            let mut registry = self.0.lock().unwrap();
+            registry.closed = true;
+            registry.slots = Default::default();
+            registry.worker.take()
+        };
+        if let Some(worker) = worker {
+            let _ = worker.jobs.send(Job::Close);
+            let _ = worker.thread.join();
         }
     }
+}
 
-    fn prepare(&self, root: &Path, changed: impl Fn()) {
-        if astarot_onnx_runtime::environment().is_err() {
-            return;
-        }
-        let Some(noise) = fixture(&root.join("raw/ja.onnxnoise"), "6b77fb4627bd2cbacf9d6756a82413d7676614389a574c1328ab8cc6631dc862", &[1, 768000]) else {
-            return;
-        };
-        let noise = Arc::new(noise);
-        for (slot, voice) in self.slots.iter().zip(&VOICES) {
-            if self.closing.load(Ordering::Acquire) {
-                break;
-            }
-            if let Some(model) = Loaded::open(root, voice, noise.clone()) {
-                let _ = slot.set(Mutex::new(model));
-                changed();
+fn prepare(root: &Path, rx: std::sync::mpsc::Receiver<Job>) {
+    let mut noise = Weak::new();
+    for job in rx {
+        match job {
+            Job::Close => break,
+            Job::Release(model) => drop(model),
+            Job::Load(i, slot) => {
+                if slot.strong_count() == 0 {
+                    continue;
+                }
+                let model = (|| {
+                    astarot_onnx_runtime::environment().ok()?;
+                    let samples =
+                        noise.upgrade().or_else(|| fixture(&root.join("raw/ja.onnxnoise"), "6b77fb4627bd2cbacf9d6756a82413d7676614389a574c1328ab8cc6631dc862", &[1, 768000]).map(Arc::new))?;
+                    noise = Arc::downgrade(&samples);
+                    Loaded::open(root, &VOICES[i], samples)
+                })();
+                if let Some(slot) = slot.upgrade() {
+                    let _ = slot.model.set(model.map(|m| Arc::new(Mutex::new(m))));
+                }
             }
         }
     }
@@ -172,7 +233,12 @@ impl Synthesizer for LocalVoices {
     fn synthesize_stream(&self, request: &SpeechRequest, token: &CancelToken, _: &SynthesisOptions) -> Result<Frames, TtsError> {
         token.check()?;
         let i = index(&request.voice, request.language).ok_or(FAILED)?;
-        self.slots[i].get().ok_or(NOT_READY)?;
+        let active = self.0.lock().unwrap().slots[i].clone();
+        match active.upgrade().as_ref().and_then(|s| s.model.get()) {
+            Some(Some(_)) => (),
+            Some(None) => return Err(FAILED.into()),
+            None => return Err(NOT_READY.into()),
+        }
         let mut sentences = Vec::new();
         for s in request.text.split(['。', '！', '？', '.', '!', '?', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
             if sentences.len() == 32 {
@@ -183,11 +249,11 @@ impl Synthesizer for LocalVoices {
         if sentences.is_empty() {
             return Err(FAILED.into());
         }
-        let slots = self.slots.clone();
         let token = token.clone();
         Ok(Box::new(sentences.into_iter().map(move |input| {
             token.check()?;
-            let mut model = slots[i].get().ok_or(NOT_READY)?.try_lock().map_err(|_| NOT_READY)?;
+            let session = active.upgrade().and_then(|slot| slot.model.get()?.clone()).ok_or(NOT_READY)?;
+            let mut model = session.try_lock().map_err(|_| NOT_READY)?;
             let run = cancellable_run(&token)?;
             token.check()?;
             let pcm = model.run(input, &run);

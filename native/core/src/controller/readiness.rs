@@ -505,11 +505,11 @@ impl Core {
                 engine_voice_missing: false,
                 voice_ready: Some(true),
             },
-            Err(code) if code == astarot_tts::Code::TtsEngineNotReady.as_str() || code == astarot_tts::Code::TtsEngineVoiceMissing.as_str() => Speech {
+            Err(code) if code == astarot_tts::Code::TtsEngineVoiceMissing.as_str() => Speech {
                 reads_nothing: false,
                 output_missing,
                 translation_off: false,
-                engine_voice_missing: code == astarot_tts::Code::TtsEngineVoiceMissing.as_str(),
+                engine_voice_missing: true,
                 voice_ready: Some(false),
             },
             Ok(roles) => {

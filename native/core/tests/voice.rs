@@ -3752,13 +3752,19 @@ fn local_onnx_reads_through_the_core_and_respects_mute() {
         "language_voices":{"ja":{"model":"japanese","voice":"onnx:k2-ja"}}
     }));
     assert_eq!(saved["status"], 200, "{saved}");
-    eventually("the Japanese session is ready", || {
-        let answer = run.enable();
-        if answer["status"] == 200 { return true; }
-        assert_eq!(error_code(&answer), "tts_engine_not_ready", "{answer}");
+    let answer = run.enable();
+    assert_eq!(answer["status"], 200, "{answer}");
+    let mut attempt = 0;
+    eventually("the Japanese session accepts a new message", || {
+        let status = run.status();
+        if status["completed"] == 1 { return true; }
+        if status["errors"] == attempt {
+            if attempt > 0 { assert_eq!(status["last_error"], "tts_engine_not_ready", "{status}"); }
+            attempt += 1;
+            run.ui.ok("/run/send_message_box", Some(json!({"id":format!("local-{attempt}"), "message":"こんにちは。ありがとう。"})));
+        }
         false
     });
-    run.ui.ok("/run/send_message_box", Some(json!({"id":"local", "message":"こんにちは。ありがとう。"})));
     eventually("two complete local sentences", || run.played_on(OUTPUT) == (29184 + 33792) * 2);
     run.ui.ok("/run/mute_voice", None);
     assert_eq!(run.status()["muted"], true);

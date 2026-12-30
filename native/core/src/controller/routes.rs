@@ -648,6 +648,7 @@ impl Core {
     pub(crate) fn disable_translation(&self) -> Reply {
         self.cancel_translated_mic_voice();
         let _ = self.config().write(keys::ENABLE_TRANSLATION, false);
+        self.refresh_local_speech();
         ok(self.config().read_json(keys::ENABLE_TRANSLATION))
     }
 

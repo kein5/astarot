@@ -1571,6 +1571,12 @@ impl Core {
 
     /// `setEnableTranslation`.
     pub(crate) fn enable_translation(&self) -> Reply {
+        let reply = self.enable_translation_inner();
+        self.refresh_local_speech();
+        reply
+    }
+
+    fn enable_translation_inner(&self) -> Reply {
         let config = self.config();
         if config.read(keys::ENABLE_TRANSLATION) {
             return ok(json!(true));

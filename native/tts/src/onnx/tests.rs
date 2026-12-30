@@ -39,20 +39,35 @@ fn corrupted_fixture_is_rejected_before_ort() {
     assert!(verified(file.path(), VOICES[0].digest).is_none());
 }
 
-// With the stage-one directory and ORT_DYLIB_PATH set, run with --ignored --nocapture.
-// Keep graph bytes resident in both arms so the only extra work is session creation.
+#[test]
+fn only_active_inputs_load_and_the_last_release_invalidates_pending_work() {
+    let voices = LocalVoices::default();
+    assert!(voices.0.lock().unwrap().worker.is_none());
+    let (jobs, rx) = std::sync::mpsc::channel();
+    voices.0.lock().unwrap().worker = Some(Worker { jobs, thread: std::thread::spawn(|| {}) });
+    let acquire = || voices.acquire(VOICES[1].id, "ja").unwrap();
+    let first = acquire();
+    let other = acquire();
+    let Job::Load(1, pending) = rx.try_recv().unwrap() else { panic!() };
+    assert!(rx.try_recv().is_err());
+    assert!(Arc::ptr_eq(&first._slot, &other._slot));
+    drop(first);
+    assert!(pending.upgrade().is_some());
+    drop(other);
+    assert!(pending.upgrade().is_none());
+    let replacement = acquire();
+    assert!(matches!(rx.try_recv(), Ok(Job::Load(1, _))));
+    assert!(pending.upgrade().is_none());
+    drop(replacement);
+    voices.close();
+    assert!(voices.acquire(VOICES[1].id, "ja").is_none());
+}
+
 #[test]
 #[ignore = "requires local stage-one models, noise, phase and CPU ORT"]
-fn switch_to_first_pcm() {
+fn shared_sessions_and_sentence_cancellation() {
     assert_eq!(std::env::var("ORT_DISABLE_TELEMETRY").as_deref(), Ok("1"));
-    let root = std::path::PathBuf::from(std::env::var_os(astarot_app_identity::env::ONNX_TTS_DIR).unwrap());
-    let started = Instant::now();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let voices = LocalVoices::preload(move || tx.send(()).unwrap());
-    for _ in &VOICES {
-        rx.recv_timeout(Duration::from_secs(15)).unwrap();
-    }
-    println!("preload_ms {}", started.elapsed().as_secs_f64() * 1000.);
+    let voices = LocalVoices::default();
     let router = AudioRouter::new(Arc::new(|_, _, _| panic!()));
     let mut options = BusOptions::new(Arc::new(router));
     let local = voices.clone();
@@ -62,31 +77,28 @@ fn switch_to_first_pcm() {
     }));
     let bus = VoiceEventBus::new(VoiceSettings::default(), options);
     let cases = [("你好", 17664), ("こんにちは", 29184), ("Hello, world!", 28928), ("你好，世界！", 37376)];
-    let graphs = VOICES.each_ref().map(|v| verified(&root.join(v.graph), v.digest).unwrap());
-    for rebuild in [false, true] {
-        for round in 0..10 {
-            for (i, v) in VOICES.iter().enumerate() {
-                let choice = settings(v);
-                let (text, n) = cases[i];
-                let start = Instant::now();
-                bus.configure(choice);
-                let mut previous = None;
-                if rebuild {
-                    let mut model = voices.slots[i].get().unwrap().lock().unwrap();
-                    let session = Session::builder(astarot_onnx_runtime::environment().unwrap()).unwrap().with_intra_threads(1).unwrap().commit_from_memory(&graphs[i]).unwrap();
-                    previous = Some(std::mem::replace(&mut model.session, session));
-                }
-                let ready = start.elapsed();
-                let (mut frames, _) = bus.synthesize(text, Some(v.tag), &CancelToken::new()).unwrap();
-                let frame = frames.next().unwrap().unwrap();
-                let elapsed = start.elapsed();
-                println!("switch {rebuild} {round} {} {:.3} {:.3}", v.id, ready.as_secs_f64() * 1000., elapsed.as_secs_f64() * 1000.);
-                drop(previous);
-                assert_eq!((frame.sample_rate(), frame.channels(), frame.pcm().len()), (24000, 1, 2 * n));
-                assert!(frame.pcm().iter().any(|&x| x != 0));
-                assert!(frames.next().is_none());
-            }
+    for (v, (text, n)) in VOICES.iter().zip(cases) {
+        bus.configure(settings(v));
+        let first = voices.acquire(v.id, v.tag).unwrap();
+        let other = voices.acquire(v.id, v.tag).unwrap();
+        drop(first);
+        let start = Instant::now();
+        while !voices.ready(v.id, v.tag) {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
         }
+        let (mut frames, _) = bus.synthesize(text, Some(v.tag), &CancelToken::new()).unwrap();
+        let frame = frames.next().unwrap().unwrap();
+        assert_eq!((frame.sample_rate(), frame.channels(), frame.pcm().len()), (24000, 1, 2 * n));
+        assert!(frame.pcm().iter().any(|&x| x != 0));
+        drop(other);
+        assert!(!voices.ready(v.id, v.tag));
+    }
+    let lease = voices.acquire(VOICES[1].id, "ja").unwrap();
+    let start = Instant::now();
+    while !voices.ready(VOICES[1].id, "ja") {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
     }
     bus.configure(settings(&VOICES[1]));
     let token = CancelToken::new();
@@ -99,10 +111,11 @@ fn switch_to_first_pcm() {
     let run = cancellable_run(&cancelled).unwrap();
     cancelled.cancel();
     let input = phones(VOICES[1].id, "ありがとう").unwrap();
-    let mut model = voices.slots[1].get().unwrap().lock().unwrap();
+    let mut model = lease._slot.model.get().unwrap().as_ref().unwrap().lock().unwrap();
     assert!(model.run(input, &run).is_err());
     assert_eq!(model.run(input, &RunOptions::new().unwrap()).unwrap().len(), 33792 * 2);
     drop(model);
+    drop(lease);
     voices.close();
     assert!(bus.close(Duration::from_secs(2)));
 }

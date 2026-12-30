@@ -467,6 +467,7 @@ fn language_write<T>(core: &Core, key: Setting<T>, write: impl FnOnce(&Config) -
         }
     }
     core.cancel_mic_voice();
+    core.refresh_local_speech();
     if key.name() == keys::SELECTED_TRANSLATION_ENGINES.name() {
         // An engine the start-up left unchecked is checked once a tab selects it (#457). One
         // that fails is no longer selectable, so the update below falls back.
@@ -491,6 +492,7 @@ pub fn set_tab(core: &Core, tab: Option<TabNoChoice>) -> Reply {
         }
     }
     core.cancel_mic_voice();
+    core.refresh_local_speech();
     core.update_translation_engine_and_list();
     ok(core.config().read_json(keys::SELECTED_TAB_NO))
 }
@@ -573,6 +575,7 @@ pub(super) fn language_hotkey(core: &Core, next: bool, expected: Option<crate::p
     }
     drop(guard);
     core.cancel_mic_voice();
+    core.refresh_local_speech();
     if let Some(selectable) = notify { core.notify("translation_engines", json!(selectable)); }
     core.preset_languages_changed();
     ok(result)
@@ -597,6 +600,7 @@ pub fn swap_languages(core: &Core) -> Reply {
         }
     }
     core.cancel_mic_voice();
+    core.refresh_local_speech();
     core.update_translation_engine_and_list();
     let config = core.config();
     let mut result = Map::new();
