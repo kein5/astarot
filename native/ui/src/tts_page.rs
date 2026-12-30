@@ -57,6 +57,10 @@ pub mod rows {
     pub const MODE: &str = "tts.mode";
     pub const TARGET_SLOT: &str = "tts.target_slot";
     pub const OUTPUT_DEVICE: &str = "tts.output_device";
+    pub const SPEED: &str = "tts.speed";
+    pub const VOLUME: &str = "tts.volume";
+    pub const PITCH: &str = "tts.pitch";
+    pub const INTONATION: &str = "tts.intonation";
     pub const ENGINE: &str = "tts.engine";
     pub const VOICEVOX_DEVICE: &str = "tts.voicevox_device";
     pub const VOICEVOX_VOICE: &str = "tts.voicevox_voice";
@@ -176,6 +180,48 @@ pub(crate) fn engine_words(id: &str) -> String {
     }
 }
 
+/// The four controls share their ranges across engines. Keep the engine prefix on
+/// each write, including when a node uses a different engine from the page.
+pub(crate) struct ReadingControl {
+    pub id: &'static str,
+    pub label: Key,
+    pub min: i64,
+    pub max: i64,
+    pub value: i64,
+    field: String,
+}
+
+impl ReadingControl {
+    pub fn decimal(ticks: i64) -> String {
+        // Keep the spelling of defaults ("1.0" and "0.0") for file_voice.
+        let value = format!("{:.2}", ticks as f64 / 100.);
+        value.strip_suffix('0').unwrap_or(&value).to_owned()
+    }
+
+    pub fn patch(&self, ticks: i64) -> Value {
+        json!({(self.field.clone()): Self::decimal(ticks)})
+    }
+}
+
+fn adjustable(engine: &str) -> bool {
+    matches!(engine, VOICEVOX_CORE | "voicevox" | "aivis" | "sharevox" | "coeiroink")
+}
+
+pub(crate) fn reading_controls(engine: &str, voice: &Value) -> impl Iterator<Item = ReadingControl> {
+    use voice_ui::engine::audio_query as labels;
+    [
+        (rows::SPEED, labels::SPEED, "speed", 50, 200, 100),
+        (rows::VOLUME, labels::VOLUME, "volume", 0, 200, 100),
+        (rows::PITCH, labels::PITCH, "pitch", -15, 15, 0),
+        (rows::INTONATION, labels::INTONATION, "intonation", 0, 200, 100),
+    ].into_iter().filter(move |_| adjustable(engine)).map(move |(id, label, name, min, max, default)| {
+        let field = format!("{engine}_{name}");
+        let value = voice[&field].as_str().and_then(|s| s.parse::<f64>().ok())
+            .map(|v| (v * 100.).round() as i64).unwrap_or(default);
+        ReadingControl { id, label, min, max, value, field }
+    })
+}
+
 /// The fields of the voice chosen for an engine: a choice of another engine empties them.
 const VOICE_FIELDS: [&str; 3] = ["engine_voice_id", "engine_voice_speaker", "engine_voice_style"];
 
@@ -261,6 +307,7 @@ pub struct TtsPage {
     writes: Writes,
     texts: Texts,
     sliders: Sliders,
+    reading_engine: String,
     downloads: ModelDownloads,
     runtimes: RuntimeSetup,
     /// Which catalog groups under local models are unfolded.
@@ -316,6 +363,7 @@ impl Default for TtsPage {
             writes: Writes::default(),
             texts: Texts::default(),
             sliders: Sliders::default(),
+            reading_engine: String::new(),
             downloads: ModelDownloads::default().with_proposal_key(crate::bundled_asr_proposal::TTS_DIALOG_KEY),
             runtimes: RuntimeSetup::default(),
             japanese_open: true,
@@ -788,6 +836,22 @@ impl TtsPage {
                             && let Some(fields) = self.show_in_app_voicevox(ui, theme, page, &voice, link, off)
                         {
                             change = Some(fields);
+                        }
+                        if self.reading_engine != engine {
+                            for id in [rows::SPEED, rows::VOLUME, rows::PITCH, rows::INTONATION] {
+                                self.sliders.forget(id);
+                            }
+                            self.reading_engine.clone_from(&engine);
+                        }
+                        for control in reading_controls(&engine, &voice) {
+                            let row = SliderRow {
+                                blocked: None, id: control.id, label: control.label, description: None,
+                                value: control.value, min: control.min, max: control.max, step: 1,
+                                said: &ReadingControl::decimal, disabled: off, refusal: None,
+                            };
+                            if let Some(ticks) = slider_row(ui, theme, page, &mut self.sliders, row) {
+                                change = Some(control.patch(ticks));
+                            }
                         }
                         // In-app irodori-cpu (Linux only, ADR-031): Irodori-TTS v5 model, codec decoder,
                         // precision, CPU threads, low-memory mode, voice and caption.
@@ -2073,6 +2137,7 @@ pub(crate) fn row_visible(id: &str, voice: &Value) -> bool {
     let jp_ext = engine == SPEECHCPP && voice["japanese_server"] == "external";
     let ml_ext = voice["multilingual_server"] == "external";
     match id {
+        rows::SPEED | rows::VOLUME | rows::PITCH | rows::INTONATION => adjustable(&engine),
         rows::JAPANESE_SERVER => engine == SPEECHCPP,
         rows::JAPANESE_MODEL => (engine == SPEECHCPP && !jp_ext) || engine == IRODORI_CPU,
         rows::JAPANESE_VOICE => engine == SPEECHCPP || engine == IRODORI_CPU,
@@ -2181,6 +2246,31 @@ fn min_wait(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_controls_match_search_and_send_only_the_adjusted_decimal() {
+        for engine in [SPEECHCPP, IRODORI_CPU, "voicevox", VOICEVOX_CORE, "aivis", "sharevox", "coeiroink"] {
+            let voice = json!({"japanese_engine": engine});
+            let controls: Vec<_> = reading_controls(engine, &voice).collect();
+            let visible = !matches!(engine, SPEECHCPP | IRODORI_CPU);
+            for id in [rows::SPEED, rows::VOLUME, rows::PITCH, rows::INTONATION] {
+                assert_eq!(row_visible(id, &voice), visible);
+            }
+            if !visible {
+                assert!(controls.is_empty());
+                continue;
+            }
+            assert_eq!(controls.len(), 4);
+            for (control, (name, low, high, default)) in controls.iter().zip([
+                ("speed", "0.5", "2.0", "1.0"), ("volume", "0.0", "2.0", "1.0"),
+                ("pitch", "-0.15", "0.15", "0.0"), ("intonation", "0.0", "2.0", "1.0"),
+            ]) {
+                for (ticks, expected) in [(control.min, low), (control.max, high), (control.value, default)] {
+                    assert_eq!(control.patch(ticks), json!({(format!("{engine}_{name}")): expected}));
+                }
+            }
+        }
+    }
 
     #[test]
     fn model_search_results_follow_the_engine_and_each_server() {

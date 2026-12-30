@@ -46,6 +46,12 @@ Text to speech reads the messages you send and, if you turn that on, what you sa
 
 [First-run setup](../guide/first-setup) can also choose and download the speech model.
 
+### Adjust speed, volume, pitch and intonation
+
+Open the speech node’s details or go to Settings → "Text to speech (TTS)" → "Japanese TTS". The four sliders are available for VOICEVOX (in the app or external), AivisSpeech, SHAREVOX and COEIROINK.
+
+Nodes using the same engine share these settings from the next utterance. The two versions of VOICEVOX keep separate values.
+
 ### Read Japanese with VOICEVOX in the app
 
 VOICEVOX can also read Japanese inside ASTAROT, with nothing to install or start. ASTAROT runs VOICEVOX CORE in a program of its own. Its runtime and its voices are not part of ASTAROT: they come from VOICEVOX's official releases on GitHub once you agree to their terms. The Windows and Linux packages of ASTAROT's GitHub releases include it; a package without it does not offer it.
@@ -58,7 +64,7 @@ VOICEVOX can also read Japanese inside ASTAROT, with nothing to install or start
 
 - On Windows, "Read on" chooses the GPU (DirectML, the default) or the CPU. The GPU keeps up better while VRChat runs. It uses the DirectML that comes with Windows; nothing else is installed. On Linux it reads on the CPU. A change applies the next time you turn on text to speech.
 - When the measurement shows that your PC is fast enough, VOICEVOX reads a little at a time, so speech starts sooner. Otherwise it reads whole sentences. The line under "Engine that reads Japanese" says which, and how fast.
-- Check the terms for the voice you choose. The in-app VOICEVOX settings do not have controls for speed, volume, pitch or intonation.
+- Check the terms for the voice you choose.
 - Amehare Hau's own terms forbid R18 use and audio that VOICEVOX did not generate directly. Amehare Hau's speech plays as it is, even when "Speak through voice conversion" is on. So does the speech of one more character whose terms forbid turning the voice into another voice with a voice changer; the line under its credit says so.
 - When the terms of the chosen voice limit its use, the limits appear under its credit. For some characters, so do conditions of their own terms, such as on using the voice for another character. Read the character's terms through the link before you use the voice.
 - Turning off "Text to speech (TTS)" ends VOICEVOX. If it stops while reading, the rest of that message is not read, and the next message starts it again. ASTAROT does not switch to another voice or engine by itself.

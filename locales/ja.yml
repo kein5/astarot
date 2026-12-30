@@ -1891,6 +1891,7 @@ voice_ui:
             reset: "初期値に戻す"
         # VOICEVOX、AivisSpeech、SHAREVOXの読み方。AudioQueryのScaleの値で、エンジンごとに持つ。
         audio_query:
+            shared: "{{engine}}の読み方（共通設定）"
             title: "{{engine}}の読み方"
             status: "話速 {{speed}}"
             description: "{{engine}}に読み上げを頼むときの値です。初期値のままの項目はエンジンが返した値で読みます。保存すると次の読み上げから使います。"

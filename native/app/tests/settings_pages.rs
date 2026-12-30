@@ -2943,6 +2943,23 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert!(reached.load(std::sync::atomic::Ordering::SeqCst) > 0, "the check went to the test's server");
     stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
 
+    // Follow search to each reading slider and check the core's reply.
+    use astarot_i18n::keys::voice_ui::engine::audio_query as reading;
+    for (field, label, key, value) in [
+        ("speed", reading::SPEED, Key::Right, "1.01"),
+        ("volume", reading::VOLUME, Key::Left, "0.99"),
+        ("pitch", reading::PITCH, Key::Left, "-0.01"),
+        ("intonation", reading::INTONATION, Key::Right, "1.01"),
+    ] {
+        assert!(stage.app.frame.open_setting(&format!("tts.{field}")));
+        stage.frames_until("reading slider has focus", |s| s.focused() == Some((Role::Slider, label.to_string())));
+        stage.key(key);
+        stage.frames_until("the engine setting is saved", |s| {
+            !s.app.tts.is_saving() && voice(s, &format!("voicevox_{field}")) == value
+        });
+        assert_eq!(run.link.backend().core().config().read_json(keys::VOICE_SETTINGS)[format!("voicevox_{field}")], value);
+    }
+
     // The monitor, under "More settings": on, then a step of its volume by the keyboard.
     assert!(stage.app.frame.open_setting("tts.monitor"));
     stage.frames_until("the keyboard is on the monitor", |stage| stage.focused() == Some((Role::ComboBox, "Hear it on my speakers".to_owned())));

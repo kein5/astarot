@@ -284,3 +284,34 @@ fn the_button_to_the_terms_ends_where_the_other_buttons_of_the_panel_do() {
         desk.done();
     }
 }
+
+#[test]
+fn reading_sliders_edit_the_nodes_engine_independently_of_the_page_engine() {
+    use engine_text::audio_query as reading;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    for (kind, engine) in [
+        ("core.tts.voicevox_app", "voicevox"),
+        ("core.tts.voicevox_core", "voicevox_core"),
+        ("core.tts.aivis", "aivis"),
+        ("core.tts.sharevox", "sharevox"),
+        ("core.tts.coeiroink", "coeiroink"),
+    ] {
+        let mut desk = Desk::sized(1280., 1100., 100);
+        let mut expected = desk.config("VOICE_SETTINGS");
+        workflow_with(&mut desk, kind);
+        open_panel(&mut desk);
+        assert_eq!(desk.config("VOICE_SETTINGS"), expected);
+        for label in [reading::SPEED, reading::VOLUME, reading::PITCH, reading::INTONATION] {
+            assert!(!desk.get(Role::Slider, &label.to_string()).is_disabled());
+        }
+        let pitch = reading::PITCH.to_string();
+        desk.click_on(Role::Slider, &pitch);
+        desk.key(Key::Left);
+        expected[format!("{engine}_pitch")] = json!("-0.01");
+        desk.until("only the node engine's pitch changes", |d| d.config("VOICE_SETTINGS") == expected);
+        if engine == "voicevox" {
+            desk.frames(5);
+            save_offscreen_png(&desk.target, "voicevox-drawer.png");
+        }
+    }
+}

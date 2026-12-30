@@ -1352,6 +1352,10 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[voice_ui::engine::SPEECHCPP, voice_ui::engine::IRODORI_CPU, voice_ui::engine::VOICEVOX_CORE, voice_ui::engine::VOICEVOX_EXTERNAL, voice_ui::voicevox::TITLE, speech_servers::JAPANESE],
         )
     },
+    entry(tts_rows::SPEED, PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::audio_query::SPEED, None, &[speech_servers::JAPANESE]),
+    entry(tts_rows::VOLUME, PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::audio_query::VOLUME, None, &[speech_servers::JAPANESE]),
+    entry(tts_rows::PITCH, PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::audio_query::PITCH, None, &[speech_servers::JAPANESE]),
+    entry(tts_rows::INTONATION, PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::audio_query::INTONATION, None, &[speech_servers::JAPANESE]),
     entry(tts_rows::JAPANESE_SERVER, PageId::Tts, sections::TTS_ENGINE, speech_servers::JAPANESE_SELECTION, None, &[speech_servers::JAPANESE, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
     entry(tts_rows::JAPANESE_VOICE, PageId::Tts, sections::TTS_ENGINE, voice::JAPANESE_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::JAPANESE]),
     SettingEntry {
