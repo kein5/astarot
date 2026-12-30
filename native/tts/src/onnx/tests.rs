@@ -91,8 +91,19 @@ fn shared_sessions_and_sentence_cancellation() {
         let frame = frames.next().unwrap().unwrap();
         assert_eq!((frame.sample_rate(), frame.channels(), frame.pcm().len()), (24000, 1, 2 * n));
         assert!(frame.pcm().iter().any(|&x| x != 0));
+        // A sentence that already owns the model can finish after OFF, but a
+        // new request cannot reach it, and the worker releases it afterwards.
+        let session = other._slot.model.get().unwrap().as_ref().unwrap().clone();
+        let noise = Arc::downgrade(&session.model.as_ref().unwrap().lock().unwrap().noise);
         drop(other);
         assert!(!voices.ready(v.id, v.tag));
+        assert!(noise.upgrade().is_some());
+        drop(session);
+        let start = Instant::now();
+        while noise.upgrade().is_some() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     let lease = voices.acquire(VOICES[1].id, "ja").unwrap();
     let start = Instant::now();
@@ -111,7 +122,7 @@ fn shared_sessions_and_sentence_cancellation() {
     let run = cancellable_run(&cancelled).unwrap();
     cancelled.cancel();
     let input = phones(VOICES[1].id, "ありがとう").unwrap();
-    let mut model = lease._slot.model.get().unwrap().as_ref().unwrap().lock().unwrap();
+    let mut model = lease._slot.model.get().unwrap().as_ref().unwrap().model.as_ref().unwrap().lock().unwrap();
     assert!(model.run(input, &run).is_err());
     assert_eq!(model.run(input, &RunOptions::new().unwrap()).unwrap().len(), 33792 * 2);
     drop(model);

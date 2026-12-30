@@ -123,13 +123,20 @@ impl Loaded {
 // A slot belongs to the routes using it. The registry and queued work only keep
 // weak references, so an OFF during load cannot publish into a later activation.
 struct Slot {
-    model: OnceLock<Option<Arc<Mutex<Loaded>>>>,
+    model: OnceLock<Option<Arc<ActiveSession>>>,
     jobs: std::sync::mpsc::Sender<Job>,
 }
 
-impl Drop for Slot {
+// An in-flight sentence may outlive its slot. Hand the model back to the
+// preparation thread only when both the slot and the last sentence are gone.
+struct ActiveSession {
+    model: Option<Box<Mutex<Loaded>>>,
+    jobs: std::sync::mpsc::Sender<Job>,
+}
+
+impl Drop for ActiveSession {
     fn drop(&mut self) {
-        if let Some(Some(model)) = self.model.take() {
+        if let Some(model) = self.model.take() {
             // Session destruction can also take time. Keep it off the control thread.
             let _ = self.jobs.send(Job::Release(model));
         }
@@ -143,7 +150,7 @@ pub struct VoiceLease {
 
 enum Job {
     Load(usize, Weak<Slot>),
-    Release(Arc<Mutex<Loaded>>),
+    Release(Box<Mutex<Loaded>>),
     Close,
 }
 
@@ -206,14 +213,13 @@ impl LocalVoices {
 
 fn prepare(root: &Path, rx: std::sync::mpsc::Receiver<Job>) {
     let mut noise = Weak::new();
-    for job in rx {
-        match job {
+    let mut job = rx.recv();
+    while let Ok(next) = job {
+        match next {
             Job::Close => break,
             Job::Release(model) => drop(model),
+            Job::Load(_, ref slot) if slot.strong_count() == 0 => {}
             Job::Load(i, slot) => {
-                if slot.strong_count() == 0 {
-                    continue;
-                }
                 let model = (|| {
                     astarot_onnx_runtime::environment().ok()?;
                     let samples =
@@ -222,10 +228,29 @@ fn prepare(root: &Path, rx: std::sync::mpsc::Receiver<Job>) {
                     Loaded::open(root, &VOICES[i], samples)
                 })();
                 if let Some(slot) = slot.upgrade() {
-                    let _ = slot.model.set(model.map(|m| Arc::new(Mutex::new(m))));
+                    let _ = slot.model.set(model.map(|m| Arc::new(ActiveSession { model: Some(Box::new(Mutex::new(m))), jobs: slot.jobs.clone() })));
                 }
             }
         }
+        // All loaded voices share the noise tensor. When the last one goes
+        // away, let queued switches take priority over returning free pages.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if noise.strong_count() == 0 {
+            use std::sync::mpsc::RecvTimeoutError;
+            match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                Ok(next) => {
+                    job = Ok(next);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    // SAFETY: glibc's thread-safe trim takes a byte count, no pointers.
+                    // It may release free pages from other arenas in this process too.
+                    unsafe { libc::malloc_trim(0) };
+                }
+            }
+        }
+        job = rx.recv();
     }
 }
 
@@ -253,7 +278,7 @@ impl Synthesizer for LocalVoices {
         Ok(Box::new(sentences.into_iter().map(move |input| {
             token.check()?;
             let session = active.upgrade().and_then(|slot| slot.model.get()?.clone()).ok_or(NOT_READY)?;
-            let mut model = session.try_lock().map_err(|_| NOT_READY)?;
+            let mut model = session.model.as_ref().ok_or(NOT_READY)?.try_lock().map_err(|_| NOT_READY)?;
             let run = cancellable_run(&token)?;
             token.check()?;
             let pcm = model.run(input, &run);

@@ -1,5 +1,5 @@
-//! The ONNX Runtime library and environment of a ASTAROT process, shared by chat reading
-//! (`native/ocr-runtime`), local translation (`native/translate-onnx`) and the RVC worker
+//! The ONNX Runtime library and environment of an ASTAROT process, shared by chat reading
+//! (`native/ocr-runtime`), local translation (`native/translate-onnx`), local TTS (`native/tts`) and the RVC worker
 //! (`native/rvc-runtime`).
 //!
 //! `ort` keeps the first library a process loads and allows one environment per process. When
@@ -30,7 +30,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use ort::environment::{Environment, EnvironmentBuilder};
+use ort::environment::Environment;
 
 /// The name the environment is made with (it appears in ONNX Runtime's own log lines only).
 pub const ENVIRONMENT_NAME: &str = "astarot";
@@ -45,7 +45,7 @@ pub enum Error {
     /// The library could not be loaded or the environment could not be made. ONNX Runtime's
     /// message, kept for logs; it names no model input or output.
     Unavailable(String),
-    /// [`load`] was called after the environment had been made (by [`load`] or by
+    /// [`load`] was called after the library had been chosen (by [`load`], [`ensure_library`] or
     /// [`environment`]): the process keeps the library it loaded first.
     AlreadyLoaded,
 }
@@ -256,30 +256,32 @@ fn present(path: &Path, executable_dir: Option<&Path>) -> bool {
 
 static ENVIRONMENT: OnceLock<std::result::Result<Environment, String>> = OnceLock::new();
 
-/// Makes the process's environment from `builder`: named, with ONNX Runtime's telemetry off.
-fn make(builder: std::result::Result<EnvironmentBuilder, String>) -> std::result::Result<Environment, String> {
-    builder?.with_name(ENVIRONMENT_NAME).with_telemetry(false).build().map_err(|error| error.to_string())
-}
-
-/// With `load-dynamic`, the library is loaded here so that a missing one is an error value rather
-/// than a panic on first use.
+// Provider discovery needs the library's API, but no environment or session.
+// Both explicit and default loads reserve the same process-wide choice, even on failure.
 #[cfg(feature = "load-dynamic")]
-fn default_builder() -> std::result::Result<EnvironmentBuilder, String> {
-    let missing = preload(dependencies_to_load(std::env::var_os(LIBRARY_VARIABLE)));
-    let _ = NOT_PRELOADED.set(missing.len());
-    ort::init_from(library_path()).map_err(|error| error.to_string())
+static LIBRARY: OnceLock<Result<(), String>> = OnceLock::new();
+
+/// Makes the provider API available without creating an environment.
+pub fn ensure_library() -> Result<(), Error> {
+    #[cfg(feature = "load-dynamic")]
+    LIBRARY
+        .get_or_init(|| {
+            let missing = preload(dependencies_to_load(std::env::var_os(LIBRARY_VARIABLE)));
+            let _ = NOT_PRELOADED.set(missing.len());
+            ort::init_from(library_path()).map(|_| ()).map_err(|error| error.to_string())
+        })
+        .clone()
+        .map_err(Error::Unavailable)?;
+    Ok(())
 }
 
-/// Without `load-dynamic`, the crate using this one links ONNX Runtime (`ort/download-binaries`).
-#[cfg(not(feature = "load-dynamic"))]
-fn default_builder() -> std::result::Result<EnvironmentBuilder, String> {
-    Ok(ort::init())
-}
-
-/// The process's one ONNX Runtime environment, made on first use from [`library_path`]. A
-/// failure is kept: the process does not try another library later.
+/// The process's one ONNX Runtime environment, made on first use from the chosen library.
 pub fn environment() -> Result<&'static Environment, Error> {
-    ENVIRONMENT.get_or_init(|| make(default_builder())).as_ref().map_err(|message| Error::Unavailable(message.clone()))
+    ensure_library()?;
+    ENVIRONMENT
+        .get_or_init(|| ort::init().with_name(ENVIRONMENT_NAME).with_telemetry(false).build().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|message| Error::Unavailable(message.clone()))
 }
 
 /// Whether ONNX Runtime can be used in this process, loading it if needed. With a linked build
@@ -289,20 +291,19 @@ pub fn is_available() -> bool {
 }
 
 /// Loads exactly `library` (ignoring `ORT_DYLIB_PATH` and [`use_library`]) and makes the
-/// environment from it. Call before anything uses ONNX Runtime: once the environment exists, this
+/// environment from it. Call before anything uses ONNX Runtime: once the library has been chosen, this
 /// returns [`Error::AlreadyLoaded`] and changes nothing.
 #[cfg(feature = "load-dynamic")]
 pub fn load(library: &Path) -> Result<(), Error> {
     let mut fresh = false;
-    let result = ENVIRONMENT.get_or_init(|| {
+    LIBRARY.get_or_init(|| {
         fresh = true;
-        make(ort::init_from(library).map_err(|error| error.to_string()))
+        ort::init_from(library).map(|_| ()).map_err(|error| error.to_string())
     });
-    match (fresh, result) {
-        (true, Ok(_)) => Ok(()),
-        (true, Err(message)) => Err(Error::Unavailable(message.clone())),
-        (false, _) => Err(Error::AlreadyLoaded),
+    if !fresh {
+        return Err(Error::AlreadyLoaded);
     }
+    environment().map(|_| ())
 }
 
 #[cfg(test)]
@@ -380,6 +381,17 @@ mod tests {
         assert_eq!(preload_build(&folder, Build::Cuda), Build::Cuda.dependencies_in(&folder), "every one is reported");
         assert_eq!(preload_build(&folder, Build::DirectMl), [folder.join(DIRECTML_LIBRARY)]);
         assert!(preload_build(&folder, Build::Cpu).is_empty(), "the CPU build needs nothing");
+    }
+
+    #[test]
+    #[ignore = "requires ORT_DYLIB_PATH and ORT_DISABLE_TELEMETRY=1"]
+    fn provider_discovery_does_not_create_an_environment() {
+        use ort::ep::ExecutionProvider;
+        assert_eq!(std::env::var(DISABLE_TELEMETRY_VARIABLE).as_deref(), Ok("1"));
+        ensure_library().unwrap();
+        assert!(ort::ep::CPU::is_available().unwrap());
+        assert!(ENVIRONMENT.get().is_none());
+        assert!(environment().is_ok());
     }
 
     #[test]

@@ -39,6 +39,6 @@ fn has(provider: Provider) -> bool {
 /// provider does not mean the PC has the device; a session that cannot start falls back to the
 /// CPU ([`crate::accelerate::open_with_fallback`]).
 pub fn available_providers() -> Result<Vec<Provider>> {
-    environment()?;
+    astarot_onnx_runtime::ensure_library().map_err(|_| Error::new(codes::RUNTIME_MISSING))?;
     Ok(Provider::ALL.into_iter().filter(|p| p.built_in() && has(*p)).collect())
 }
