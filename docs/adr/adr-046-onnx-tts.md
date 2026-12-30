@@ -15,7 +15,8 @@ evidence:
 
 [日本語版](#adr-046-mili-tts-と-k2-3481-を-onnx-runtime-で動かす日本語版)
 
-Decision owners: ASTAROT maintainers  
+Decision owners: ASTAROT maintainers
+
 Related: ADR-012 §2.4, ADR-019, ADR-031
 
 ## 1. Context
@@ -70,7 +71,9 @@ The first Japanese example took 238 ms to load.
 
 The next 20 runs after the first inference averaged 7.5 ms.
 
-Prepare up to four sessions in the background before switching voices.
+Creating sessions at app startup costs memory even when nobody uses these voices. Start a background load only when a node or workflow turns on a voice or switches to it. Share one session per voice until the last active input releases it.
+
+Return a not-ready error for speech requested during loading. Discard that request so it cannot play later. Switching to an idle voice still costs one session load before the first PCM is available.
 
 The maintainers own the exporter, dictionary notices and security fixes.
 
@@ -142,7 +145,11 @@ ORT の追加同梱は不要。変換した FP32 は1声約21.4 MBで、Tiny Voc
 
 Linux の試作版で CPU 1スレッドを使った。日本語の最初の例では読み込みに238 msかかり、再利用時は20回平均で7.5 msだった。
 
-声を切り替える前にバックグラウンドで最大4件のセッションを用意する。保守担当者が変換器と辞書の表示義務を管理し、脆弱性に対処する。
+アプリ起動時にセッションを作ると、声を使わない間もメモリを消費する。ノードやワークフローをオンにしたときと声を切り替えたときに、使う声だけを別スレッドで読み込む。同じ声のセッションは共有し、最後の入力が使い終わったら解放する。
+
+読み込み中の要求には準備中と知らせ、その要求は破棄する。使っていなかった声に切り替えた場合は最初の PCM が届くまでにセッションの作成時間がかかる。
+
+保守担当者が変換器と辞書の表示義務を管理し、脆弱性に対処する。
 
 ハッシュでファイルを固定し、入力の長さを制限する。モデルか ORT を更新するたびに基準出力と照合する。
 
