@@ -77,7 +77,8 @@ const CULL_MARGIN: f32 = 140.0;
 /// Safety clamp well below CPUI render's 8_000_000 px vector path limit.
 const MAX_SAFE_PATH_COORD: f32 = 100_000.0;
 
-const NODE_KEYS: [Key; 9] = [
+const NODE_KEYS: [Key; 10] = [
+    Key::F2,
     Key::Left,
     Key::Right,
     Key::Up,
@@ -410,6 +411,7 @@ pub enum CanvasEvent {
     ZoomOut,
     ResetZoom,
     FitView,
+    Arrange,
     CenterSelection,
 }
 
@@ -853,7 +855,7 @@ impl GraphCanvas {
         }
 
         if vertical_mode {
-            // Finalize any active wide-mode drag and clear wide-only placement / inline-rename
+            // Finalize any active wide-mode drag and clear wide-only placement
             // overlays so shrinking the window never strands banners or blocks Undo/Redo.
             if let Some(DragGesture::Node { id, start_xy, preview: Some(to_xy), .. }) = self.drag.take()
                 && can_edit_graph
@@ -864,7 +866,9 @@ impl GraphCanvas {
                 self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
             }
-            self.inline_rename = None;
+            if self.inline_rename.as_ref().is_some_and(|edit| !catalog.iter().any(|n| n.id == edit.node_id)) {
+                self.inline_rename = None;
+            }
             self.show_vertical(ui, theme, project, catalog, selected_id, can_edit_graph, &mut events);
             return events;
         }
@@ -1087,7 +1091,8 @@ impl GraphCanvas {
             .rounded(theme.radii.group)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
-                const CANVAS_KEYS: [Key; 9] = [
+                const CANVAS_KEYS: [Key; 10] = [
+    Key::F2,
                     Key::Delete,
                     Key::Backspace,
                     Key::Escape,
@@ -1383,36 +1388,33 @@ impl GraphCanvas {
             .camera
             .graph_to_local(node.xy[0] as f32 + TITLE_X, node.xy[1] as f32 + TITLE_Y);
         let w = ((TITLE_W + node.card_width() as f32 - CARD_WIDTH) * self.camera.zoom).max(110.0);
-        let mut commit = false;
-        let mut cancel = false;
+        ui.column().absolute().left(lx).top(ly).w(w).children(|ui| {
+            self.rename_field(ui, can_edit_graph, events);
+        });
+    }
 
-        ui.column()
-            .absolute()
-            .left(lx)
-            .top(ly)
-            .w(w)
-            .children(|ui| {
-                let resp = ui
-                    .text_input(&mut rename.text)
-                    .w_fill()
-                    .aria_label(tr!(ng::stage2::INLINE_RENAME_ARIA))
-                    .response();
-                if rename.needs_focus {
-                    ui.focus(&resp);
-                    rename.needs_focus = false;
-                }
-                if resp.focused() {
-                    rename.was_focused = true;
-                    if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
-                        cancel = true;
-                    }
-                } else if rename.was_focused {
-                    commit = true;
-                }
-                if resp.submitted() && ui.input().preedit.is_empty() {
-                    commit = true;
-                }
-            });
+    fn rename_field(&mut self, ui: &mut Ui<'_>, can_edit_graph: bool, events: &mut Vec<CanvasEvent>) {
+        let Some(rename) = self.inline_rename.as_mut() else { return };
+        let mut commit = false;
+        // The text input can lose focus on Escape. Catch it before that looks like a commit.
+        let cancel = rename.was_focused && ui.input().preedit.is_empty() && ui.input().keys.contains(&Key::Escape);
+        let resp = ui
+            .text_input(&mut rename.text)
+            .w_fill()
+            .aria_label(tr!(ng::stage2::INLINE_RENAME_ARIA))
+            .response();
+        if rename.needs_focus {
+            ui.focus(&resp);
+            rename.needs_focus = false;
+        }
+        if resp.focused() {
+            rename.was_focused = true;
+        } else if rename.was_focused {
+            commit = true;
+        }
+        if resp.submitted() && ui.input().preedit.is_empty() {
+            commit = true;
+        }
 
         if cancel {
             self.inline_rename = None;
@@ -1535,6 +1537,9 @@ impl GraphCanvas {
                                         }
                                         resp
                                     });
+                                    if self.inline_rename.as_ref().is_some_and(|edit| edit.node_id == meta.id) {
+                                        self.rename_field(ui, can_edit_graph, events);
+                                    }
                                     if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
                                         ui.focus(&resp);
                                         self.pending_focus = None;
@@ -1687,6 +1692,20 @@ impl GraphCanvas {
                 self.placing_kind = None;
                 self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
+                return;
+            }
+            if can_edit_graph && ui.input().preedit.is_empty() && ui.take_key(Key::Enter) {
+                let bottom = nodes_by_id.values().map(|node| {
+                    let card = self.card(node);
+                    (card.y + card.h).ceil() as i32
+                }).max().unwrap_or(40);
+                // Never clamp onto a card at the coordinate limit. Leave placement active
+                // so the user can choose another position or cancel it.
+                if bottom <= 49_960 {
+                    self.placing_kind = None;
+                    self.placing_label = None;
+                    events.push(CanvasEvent::PlaceNodeAt { kind, xy: [40, bottom + 40] });
+                }
                 return;
             }
             if pointer_in_viewport && ui.input().secondary {
@@ -1971,13 +1990,7 @@ impl GraphCanvas {
                                 .find(|m| m.id == id)
                                 .map(|m| m.title.clone())
                                 .unwrap_or_default();
-                            self.inline_rename = Some(InlineRenameState {
-                                node_id: id,
-                                original: current_title.clone(),
-                                text: current_title,
-                                needs_focus: true,
-                                was_focused: false,
-                            });
+                            self.begin_rename(id, current_title);
                         } else {
                             self.multi_selected.clear();
                             events.push(CanvasEvent::SelectNode { id, focus_inspector: false });
@@ -2080,6 +2093,12 @@ impl GraphCanvas {
         }
     }
 
+    fn begin_rename(&mut self, node_id: String, text: String) {
+        self.inline_rename = Some(InlineRenameState {
+            node_id, original: text.clone(), text, needs_focus: true, was_focused: false,
+        });
+    }
+
     fn handle_node_keyboard(
         &mut self,
         ui: &mut Ui<'_>,
@@ -2099,7 +2118,9 @@ impl GraphCanvas {
                 ui.take_key(key)
             }
         };
-        if pressed(ui, Key::Right) || pressed(ui, Key::Down) {
+        if can_edit_graph && pressed(ui, Key::F2) {
+            self.begin_rename(current_id.to_owned(), catalog[pos].title.clone());
+        } else if pressed(ui, Key::Right) || pressed(ui, Key::Down) {
             if pos + 1 < catalog.len() {
                 let next_id = catalog[pos + 1].id.clone();
                 self.request_focus_node(next_id.clone());

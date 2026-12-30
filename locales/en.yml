@@ -5238,6 +5238,7 @@ node_graph:
     # How the graph is shown, in the menu of the commands over it.
     view:
         options: "View options"
+        arrange: "Arrange nodes"
         wheel_zooms: "Zoom with the wheel"
         flow: "Show the flow on the wires"
         flow_still: "Show the flow on the wires (reduced motion is on)"
@@ -5582,7 +5583,7 @@ node_graph:
         link_release_image_out: "Nodes that output images"
         placement_banner: "Placing {{kind}}"
         free_move: "Move freely"
-        placement_click: "Click to place it"
+        placement_click: "Click to place it or press Enter to place it below the others"
         step_cancel: "Cancel"
         keyboard_wire_button: "Connect nodes with the keyboard"
         keyboard_wire_banner: "{{from}} → {{to}}"

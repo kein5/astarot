@@ -49,7 +49,7 @@ If you still use 0.8.0, read [this page as it was in the 0.8.0 release](https://
   - Move with Tab. The focused control gets a ring in the color of the theme.
   - Sliders move with the arrow keys, Home and End. Page Up and Page Down do nothing.
   - On a closed option list, Up and Down change the setting at once. Press Enter or Space to see the choices first, and Esc to close them.
-  - The main window opens on the graph of your workflows. You can connect, resize, duplicate and delete nodes with the keyboard as well as with the mouse. Renaming a node needs the mouse, and so does placing a new node unless the window is 620 px wide or narrower.
+  - The main window opens on the graph of your workflows. You can connect, resize, duplicate and delete nodes with the keyboard as well as with the mouse. Press F2 on a node to rename it. Choose Arrange nodes in the view menu to position the cards automatically.
 - **Hotkeys.** Under Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, stop speech, stop mic input, listening, translation and speech together, stop all, mute, switch translation languages or presets, control Talk AI, and turn translation, voice recognition, TTS and the voice changer on or off. Only Quick Chat has a key at first.
   - Hotkeys pause while the window showing the Hotkeys or Saved phrases page has focus.
   - On Linux with Wayland, hotkeys work if your desktop supports the GlobalShortcuts portal.
@@ -124,7 +124,7 @@ ASTAROTは字幕と読み上げとチャットの読み取りを1つにまとめ
   - Tabで移動します。フォーカスのある部品には、テーマの色の枠が付きます。
   - スライダーは矢印キーとHome、Endで動きます。Page UpとPage Downでは動きません。
   - 閉じた選択欄で上下の矢印キーを押すと、すぐに設定が変わります。先に候補を見るにはEnterかスペースで開きます。Escで閉じます。
-  - メイン画面には、ワークフローのグラフが出ます。ノードの接続、大きさの変更、複製、削除は、マウスでもキーボードでもできます。名前の変更にはマウスが要ります。新しいノードを置くときも、ウィンドウの幅が620pxより広ければマウスが要ります。
+  - メイン画面には、ワークフローのグラフが出ます。ノードの接続、大きさの変更、複製、削除は、マウスでもキーボードでもできます。ノードにフォーカスしてF2を押すと名前を変えられます。表示メニューの「ノードを自動配置」でカードを並べられます。
 - ホットキー：キーは「設定」→「ホットキー」で割り当てます。割り当てられるのは、ウィンドウの表示と非表示、小窓、読み上げの停止、マイク入力・聞き取り・翻訳・読み上げの一括停止、すべて停止、ミュート、翻訳言語やプリセットの切り替え、おしゃべりAIの操作と、翻訳・音声認識・TTS・ボイスチェンジャーのオンとオフです。最初からキーがあるのは小窓だけです。
   - 「ホットキー」か「定型文」のページを表示しているウィンドウにフォーカスがある間、ホットキーは一時停止します。
   - WaylandのLinuxでは、デスクトップがGlobalShortcutsポータルに対応していればホットキーを使えます。
