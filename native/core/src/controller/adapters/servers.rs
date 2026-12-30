@@ -176,6 +176,7 @@ impl Adapters {
                     // No message handler: the app only pushes, and what clients send is dropped
                     // within the incoming limits.
                     let server = Arc::new(WebSocketServer::new(host, port, Some(token), config));
+                    server.set_obs_port(self.config.read(keys::OBS_BROWSER_SOURCE_PORT) as u16);
                     *slot = Some(Arc::clone(&server));
                     server
                 }
@@ -226,6 +227,13 @@ impl Adapters {
         Some(server.send(message))
     }
 
+    pub(crate) fn obs_send(&self, message: &str) -> Result<(), astarot_adapters::websocket::SendError> {
+        if let Some(server) = self.websocket.lock().unwrap().as_ref() {
+            server.send_obs(message)?;
+        }
+        Ok(())
+    }
+
     /// `startObsBrowserSourceServer`: true only when OBS listens on the requested address.
     fn start_obs(&self, host: &str, port: u16, files: Option<&(String, String)>) -> bool {
         let (cert, key) = files.cloned().unwrap_or_else(|| self.tls_files());
@@ -235,6 +243,9 @@ impl Adapters {
         };
         if port == 0 {
             return false;
+        }
+        if let Some(server) = self.websocket.lock().unwrap().as_ref() {
+            server.set_obs_port(port);
         }
         let mut slot = self.obs.lock().unwrap();
         if self.servers_closed.load(Ordering::SeqCst) {
@@ -691,7 +702,7 @@ impl Adapters {
                 "outlineColor": c.read_json(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR),
             },
         });
-        let sent = self.websocket.lock().unwrap().as_ref().map(|server| server.send(&message.to_string()));
+        let sent = self.websocket.lock().unwrap().as_ref().map(|server| server.send_settings(&message.to_string()));
         if matches!(sent, Some(Err(_))) {
             self.step("OBS settings could not be pushed to the open pages");
         }

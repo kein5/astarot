@@ -557,6 +557,10 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     });
     b.get("/get/data/websocket_server", OPEN, keys::WEBSOCKET_SERVER);
     // The names the user gave the voices, in the WebSocket messages (#1035; off by default).
+    b.switch("obs_chat", keys::OBS_CHAT, true);
+    b.switch("obs_speaker", keys::OBS_SPEAKER, true);
+    b.switch("obs_ocr", keys::OBS_OCR, true);
+    b.switch("obs_names", keys::OBS_NAMES, true);
     b.switch("websocket_speaker_names", keys::WEBSOCKET_SPEAKER_NAMES, true);
     b.get("/get/data/obs_browser_source", OPEN, keys::OBS_BROWSER_SOURCE);
     for (name, key) in [
@@ -1409,6 +1413,18 @@ impl Core {
             CoreSwitch::WebSocketServer => with_adapters(&|a| {
                 if enabled { a.enable_websocket_server() } else { a.disable_websocket_server() }
             }),
+            CoreSwitch::ObsChat => {
+                super::settings::set_switch(self, keys::OBS_CHAT, enabled)
+            }
+            CoreSwitch::ObsSpeaker => {
+                super::settings::set_switch(self, keys::OBS_SPEAKER, enabled)
+            }
+            CoreSwitch::ObsOcr => {
+                super::settings::set_switch(self, keys::OBS_OCR, enabled)
+            }
+            CoreSwitch::ObsNames => {
+                super::settings::set_switch(self, keys::OBS_NAMES, enabled)
+            }
             CoreSwitch::WebSocketSpeakerNames => {
                 super::settings::set_switch(self, keys::WEBSOCKET_SPEAKER_NAMES, enabled)
             }

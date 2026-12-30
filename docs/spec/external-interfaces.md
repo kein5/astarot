@@ -174,6 +174,8 @@ For each message, `fan_out` handles all connections before the sender calls `yie
 
 ## OBS browser source
 
+The page connects to the authenticated WebSocket path `/obs`. Only completed microphone translations are on by default. `OBS_CHAT`, `OBS_SPEAKER`, `OBS_OCR` and `OBS_NAMES` independently allow submitted text, other voices, OCR and speaker names. Failed, unsupported and empty translations never reach this path. The general feed retains its own contract and shares the connection key.
+
 `native/adapters/src/obs/`. Serves the HTML that shows captions on a stream.
 
 - `OBS_BROWSER_SOURCE` (off by default), `OBS_BROWSER_SOURCE_PORT` (default 2232, an integer from 1 to 65535). The listen address is the same as `WEBSOCKET_HOST`. Outside loopback, only HTTPS is used, with the same certificate as WebSocket ([Listening outside the local PC](#listening-outside-the-local-pc)).
@@ -791,6 +793,8 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 メッセージごとに`fan_out`が全接続を処理してから送信側が`yield_now`を呼ぶ。遅い接続のdrainを他の接続が待つことはない。上記はアプリケーションのバッファと受付の上限で、OSのソケットバッファの上限ではない。
 
 ## OBSブラウザソース
+
+ページは認証付きのWebSocketの`/obs`に接続する。既定ではマイクの確定発話の訳だけを送る。手入力は`OBS_CHAT`、相手の声は`OBS_SPEAKER`、OCRは`OBS_OCR`、話者名は`OBS_NAMES`で個別に許可する。翻訳失敗、対応外、空の訳は送らない。一般の会話用の接続とキーを共有し、そちらの送信内容は変えない。
 
 `native/adapters/src/obs/`。配信画面に字幕を出すHTMLを配る。
 

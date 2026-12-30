@@ -37,7 +37,7 @@ const drawn = (fields) => {
     }) });
     return root.childNodes.at(-1).childNodes.map((part) => [part.className, part.textContent]);
 };
-const text = [["translation", "translated"], ["original", "original"]];
+const text = [["translation", "translated"]];
 
 // A message of the shape before #1035, and one whose voices were not told apart: no speaker line.
 assert.deepEqual(drawn({}), text);
@@ -53,4 +53,8 @@ assert.deepEqual(drawn({ speakers: ["toString"], speaker_names: {} })[0], ["spea
 assert.deepEqual(drawn({ speakers: ["A"], speaker_names: "Mika" })[0], ["speaker", "A"]);
 // A long line ends at 48 characters, counted as characters.
 assert.deepEqual(drawn({ speakers: ["A"], speaker_names: { A: "😀".repeat(60) } })[0], ["speaker", `${"😀".repeat(47)}…`]);
+const count = root.childNodes.length;
+drawn({ translation: [" "] });
+drawn({ translation: [] });
+assert.equal(root.childNodes.length, count);
 console.log("OBS speakers: labels, chosen names, the old shape and the length passed");
