@@ -24,6 +24,13 @@ If you already use an OBS browser source, copy the URL from the app again and re
 
 You can change the maximum number of messages, display time, fade-out time, font size and color, and the outline.
 
+### Read the latest translation from a text file
+
+1. Under Advanced, turn on "Write OBS captions to a text file" and copy the caption file path. You can leave the browser source and WebSocket server off.
+2. In OBS, add Text (GDI+) on Windows or Text (FreeType 2) on Linux. Select the option to read from a file and paste the path. Leave chat log mode off.
+
+ASTAROT replaces `obs/caption.txt` in the settings folder with the latest translation in UTF-8. The same permissions apply as for browser captions. The file empties when the display time expires, when you stop all or when you turn off the output. Keep the file outside synced folders. A power failure can leave text behind until the next start.
+
 ### Receive them in your own tools (WebSocket)
 
 "Enable WebSocket server" sends translations and captions over WebSocket, for your own tools and similar apps. With the default host and port, the URL has the form `ws://127.0.0.1:2231/?token=<key>`; copy it with the copy button on the "WebSocket URL" row. It uses the same key as the OBS URL.
