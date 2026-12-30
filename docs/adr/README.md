@@ -254,6 +254,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [043](adr-043-talk-ai-codex-provider.md) | Add Codex via local app-server over stdio as an asynchronous, opt-in Talk AI provider with human-gated approvals | 2026-12-28 | 採用 | 一部 | 有効 | Rust の中核 |
 | [044](adr-044-trimasel-input.md) | Receive confirmed text from TRIMASEL as a workflow input over local IPC | 2026-12-28 | 採用 | 一部 | 有効 | Rust の中核 |
 | [045](adr-045-typed-internal-ipc.md) | Unify internal UI-to-core IPC on typed Rust commands while keeping typed external boundaries independent | 2026-12-29 | 採用 | 一部 | 有効 | Rust の中核 |
+| [046](adr-046-onnx-tts.md) | Run mili-tts and K2-3481 with ONNX Runtime | 2026-12-30 | 採用 | 未着手 | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
