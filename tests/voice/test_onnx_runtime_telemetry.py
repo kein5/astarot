@@ -26,9 +26,9 @@ NATIVE = ROOT / "native"
 SHARED = "onnx-runtime"
 SETTER = "astarot_onnx_runtime::disable_telemetry_for_process"
 # The crates that run ONNX graphs through `ort`, with the library and environment of SHARED.
-ORT_CRATES = ("ocr-runtime", "translate-onnx", "rvc-runtime", "transcription")
+ORT_CRATES = ("ocr-runtime", "translate-onnx", "rvc-runtime", "transcription", "tts")
 # Library-only ORT crates (no standalone binaries; run inside the app, which disables telemetry first).
-ORT_LIB_ONLY_CRATES = frozenset({"transcription"})
+ORT_LIB_ONLY_CRATES = frozenset({"transcription", "tts"})
 
 
 def _sources(crate: str):

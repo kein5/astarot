@@ -243,6 +243,7 @@ pub struct Voice {
     voicevox_places: VoicevoxPlaces,
     /// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
     irodori_cpu: IrodoriCpu,
+    local_voices: astarot_tts::onnx::LocalVoices,
     /// Where in-app `irodori-cpu` finds its shipped binary, downloads and isolated cache.
     irodori_cpu_places: IrodoriCpuPlaces,
     /// The saved phrases being sent whose audio plays in place of reading them aloud (#1746): the
@@ -623,6 +624,9 @@ impl Voice {
         irodori_cpu.on_left_change(Arc::new(move || readiness.poke()));
         // Japanese from an installed engine (ADR-008), in-app VOICEVOX (ADR-019), or Linux
         // in-app `irodori-cpu` (ADR-031).
+        let readiness = Arc::clone(core.readiness_watch());
+        let local_voices = astarot_tts::onnx::LocalVoices::preload(move || readiness.poke());
+        let local = local_voices.clone();
         let installed = astarot_tts::engines::engine_factory();
         let in_app = voicevox.clone();
         let in_app_irodori = irodori_cpu.clone();
@@ -632,6 +636,9 @@ impl Voice {
             }
             if engine == tts_settings::IRODORI_CPU {
                 return Ok(Box::new(in_app_irodori.clone()));
+            }
+            if engine == astarot_tts::onnx::ENGINE {
+                return Ok(Box::new(local.clone()));
             }
             installed(engine, url)
         }));
@@ -772,6 +779,7 @@ impl Voice {
             voicevox,
             voicevox_places,
             irodori_cpu,
+            local_voices,
             irodori_cpu_places,
             saved_phrases: Mutex::new(HashMap::new()),
             recorder: recording::Recorder::new(),
@@ -1090,6 +1098,12 @@ impl Voice {
         let mut roles = Vec::new();
         for language in languages {
             let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;
+            if let Some(id) = settings.local_voice(tag).map_err(|_| TtsCode::TtsEngineVoiceMissing.as_str())? {
+                if !core.voice().is_some_and(|v| v.local_voices.ready(id, tag)) {
+                    return Err(TtsCode::TtsEngineNotReady.as_str());
+                }
+                continue;
+            }
             let role = settings.role_for_tag(tag);
             if !roles.contains(&role) {
                 roles.push(role);
@@ -3220,6 +3234,7 @@ impl Core {
         if !voice.direct.close(Duration::from_secs(3)) {
             self.step("[voice] input forwarding shutdown unconfirmed");
         }
+        voice.local_voices.close();
         if !voice.bus.close(Duration::from_secs(5)) {
             self.step("shutdown: TTS did not stop within 5s");
         }

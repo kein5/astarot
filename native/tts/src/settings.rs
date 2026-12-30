@@ -766,9 +766,19 @@ impl VoiceSettings {
         if self.role_for_tag(tag) == "japanese" { &self.japanese_voice } else { &self.multilingual_voice }
     }
 
-    /// The engine that reads `language`: an installed engine for Japanese, else speech.cpp.
+    /// A local assignment is specific to one language. Never send its ID to a server.
+    pub fn local_voice(&self, tag: &str) -> Result<Option<&str>, SettingsError> {
+        let Some(choice) = self.language_voices.get(tag).filter(|v| v.voice.starts_with("onnx:")) else { return Ok(None) };
+        if crate::onnx::index(&choice.voice, tag).is_none() || (tag == "ja" && self.japanese_engine != SPEECHCPP) {
+            return Err(SettingsError("Invalid local voice assignment"));
+        }
+        Ok(Some(&choice.voice))
+    }
+
     pub fn engine_for(&self, language: &str) -> Result<&'static str, SettingsError> {
-        if self.role_for_tag(language_tag(language)?) != "japanese" {
+        let tag = language_tag(language)?;
+        if self.local_voice(tag)?.is_some() { return Ok(crate::onnx::ENGINE); }
+        if self.role_for_tag(tag) != "japanese" {
             return Ok(SPEECHCPP);
         }
         ENGINES.iter().copied().find(|engine| *engine == self.japanese_engine).ok_or(SettingsError("Unknown speech engine"))
@@ -912,6 +922,12 @@ impl VoiceSettings {
         let text = text.to_owned();
         let japanese = self.role_for_tag(language) == "japanese";
         let engine = self.engine_for(language)?;
+        if let Some(voice) = self.local_voice(language)? {
+            return Ok(SpeechRequest {
+                engine: crate::onnx::ENGINE,
+                ..SpeechRequest::speechcpp(String::new(), voice, language, text)
+            });
+        }
         if engine == IRODORI_CPU {
             return Ok(SpeechRequest {
                 url: String::new(),
