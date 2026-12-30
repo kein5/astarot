@@ -1496,7 +1496,7 @@ impl NodeGraphViewState {
                                     self.add_dialog.services_run = project_snapshot.config_summary.services_run;
                                     self.add_dialog.irodori_cpu_runs = project_snapshot.config_summary.irodori_cpu_runs;
                                     self.add_dialog.plugins = self.plugins.cached_entries();
-                                    add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
+                                    add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops, (cx.width, cx.height));
                                 }
                                 if self.template_dialog.open {
                                     template_dialog_action = self.template_dialog.show(ui, theme, &mut self.dialog_stops, |name| {
