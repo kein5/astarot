@@ -29,6 +29,7 @@ SITES = {
     "native/ui/src/settings/avatar.rs": "appimage::restore_host_environment(",
     "native/core/src/controller/services.rs": "appimage::restore_host_environment(",
     "native/core/src/controller/files.rs": "appimage::restore_host_environment(",
+    "native/core/src/controller/obs_text.rs": "appimage::restore_host_environment(",
     "native/core/src/controller/realtime_asr/own_voice.rs": "appimage::restore_host_environment(",
     # Final-text plugins must inherit neither AppImage paths nor private host variables.
     "native/core/src/plugin/text_runner.rs": ".env_clear(",

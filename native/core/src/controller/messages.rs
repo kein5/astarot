@@ -3904,7 +3904,7 @@ impl Core {
         current: &dyn Fn() -> bool,
     ) -> Result<(), astarot_adapters::websocket::SendError> {
         let config = self.config();
-        if !config.read(keys::OBS_BROWSER_SOURCE) || !current() {
+        if !(config.read(keys::OBS_BROWSER_SOURCE) || config.read(keys::OBS_TEXT_FILE)) || !current() {
             return Ok(());
         }
         let speakers = voices.map(|v| v.speakers.as_slice()).unwrap_or(&[]);
@@ -3915,7 +3915,10 @@ impl Core {
             let session = voices.map(|v| v.session.as_str()).unwrap_or("");
             caption["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
         }
-        if let Some(adapters) = self.adapters() && current() {
+        if config.read(keys::OBS_TEXT_FILE) {
+            self.write_obs_text(super::obs_text::format_caption(&caption), current);
+        }
+        if config.read(keys::OBS_BROWSER_SOURCE) && let Some(adapters) = self.adapters() && current() {
             adapters.obs_send(&caption.to_string())?;
         }
         Ok(())

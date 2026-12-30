@@ -1538,7 +1538,7 @@ config_page:
             label: "WebSocket URL"
             copy: "Copy the WebSocket URL"
         obs_browser_source:
-            section_label: "OBS Browser Source"
+            section_label: "OBS captions"
         enable_obs_browser_source:
             label: "Enable OBS Browser Source"
             desc: "Show only translations of your final speech by default. Skip lines without a translation."
@@ -1554,6 +1554,11 @@ config_page:
         obs_names:
             label: "Show speaker names in OBS"
             desc: "Use assigned names for allowed voices."
+        obs_text_file:
+            path: "OBS caption file"
+            copy: "Copy the caption file path"
+            label: "Write OBS captions to a text file"
+            desc: "Use the same translations and permissions as the browser source. The file clears after the display time."
         obs_browser_source_url:
             label: "OBS URL"
             copy: "Copy the OBS URL"

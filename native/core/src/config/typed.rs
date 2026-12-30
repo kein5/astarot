@@ -644,6 +644,7 @@ groups! {
         obs_speaker: bool = OBS_SPEAKER,
         obs_ocr: bool = OBS_OCR,
         obs_names: bool = OBS_NAMES,
+        obs_text_file: bool = OBS_TEXT_FILE,
         websocket_speaker_names: bool = WEBSOCKET_SPEAKER_NAMES,
         websocket_host: String = WEBSOCKET_HOST,
         websocket_port: i64 = WEBSOCKET_PORT,

@@ -561,6 +561,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.switch("obs_speaker", keys::OBS_SPEAKER, true);
     b.switch("obs_ocr", keys::OBS_OCR, true);
     b.switch("obs_names", keys::OBS_NAMES, true);
+    b.get("/get/data/obs_text_file", OPEN, keys::OBS_TEXT_FILE);
+    b.with("/set/enable/obs_text_file", WAIT, |core, _| core.set_obs_text(true));
+    b.with("/set/disable/obs_text_file", WAIT, |core, _| core.set_obs_text(false));
     b.switch("websocket_speaker_names", keys::WEBSOCKET_SPEAKER_NAMES, true);
     b.get("/get/data/obs_browser_source", OPEN, keys::OBS_BROWSER_SOURCE);
     for (name, key) in [
@@ -1425,6 +1428,7 @@ impl Core {
             CoreSwitch::ObsNames => {
                 super::settings::set_switch(self, keys::OBS_NAMES, enabled)
             }
+            CoreSwitch::ObsTextFile => self.set_obs_text(enabled),
             CoreSwitch::WebSocketSpeakerNames => {
                 super::settings::set_switch(self, keys::WEBSOCKET_SPEAKER_NAMES, enabled)
             }

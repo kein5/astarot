@@ -670,6 +670,19 @@ impl StreamServers {
                             name: "obs_names",
                             blocked: None,
                         });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_text_file",
+                            label: text::obs_text_file::LABEL,
+                            description: Some(text::obs_text_file::DESC),
+                            on: config.read(keys::OBS_TEXT_FILE),
+                            name: "obs_text_file",
+                            blocked: None,
+                        });
+                        if config.read(keys::OBS_TEXT_FILE) {
+                            let path = astarot_core::controller::obs_text::path(&config.environment().state_dir).to_string_lossy().into_owned();
+                            let file = CopiedUrl { shown: "caption.txt".to_owned(), url: path };
+                            url_row(ui, page, "advanced.obs_caption_path", text::obs_text_file::PATH, text::obs_text_file::COPY, &file, None, &mut copy);
+                        }
                         let url = obs_url(&host, config.read(keys::OBS_BROWSER_SOURCE_PORT), &token);
                         // That the URL carries a key is said while the page is served.
                         let note = obs_on.then_some(text::obs_browser_source_url::DESC);

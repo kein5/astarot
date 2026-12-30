@@ -1347,6 +1347,15 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
     assert_eq!(stage.clipboard.as_deref(), Some("http://127.0.0.1:2232/obs?token=test-token"));
     assert!(stage.says("Copied"));
 
+    assert_eq!(stage.node(Role::Switch, "Write OBS captions to a text file").toggled(), Some(Toggled::False));
+    stage.app.config.write(keys::OBS_TEXT_FILE, true).expect("saved");
+    stage.frames(3);
+    stage.click(Role::Button, "Copy the caption file path");
+    let file = astarot_core::controller::obs_text::path(&stage.app.config.environment().state_dir);
+    assert_eq!(stage.clipboard.as_deref(), file.to_str());
+    assert!(!stage.app.config.read(keys::OBS_BROWSER_SOURCE));
+    assert!(!stage.app.config.read(keys::WEBSOCKET_SERVER));
+
     // While the OBS page is served the WebSocket server cannot be turned off, and its row says so.
     assert!(!stage.says("Disable OBS Browser Source to change this"));
     stage.app.config.write(keys::OBS_BROWSER_SOURCE, true).expect("saved");

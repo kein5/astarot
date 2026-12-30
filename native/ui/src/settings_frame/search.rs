@@ -2007,6 +2007,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[],
     ),
     entry(
+        "advanced.obs_text_file",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_text_file::LABEL,
+        Some(config_page::advanced_settings::obs_text_file::DESC),
+        &[],
+    ),
+    entry(
         "advanced.enable_obs_browser_source",
         PageId::AdvancedSettings,
         sections::ADVANCED_OBS,

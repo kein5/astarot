@@ -174,6 +174,8 @@ For each message, `fan_out` handles all connections before the sender calls `yie
 
 ## OBS browser source
 
+With `OBS_TEXT_FILE` on (default off), a separate writer replaces `obs/caption.txt` under the settings directory with the latest allowed translation in UTF-8. It needs neither network server. It clears the file at startup, after the display duration, on Stop all, on disable and when the parent pipe closes. If both processes die together, stale content can remain until the writer starts again.
+
 The page connects to the authenticated WebSocket path `/obs`. Only completed microphone translations are on by default. `OBS_CHAT`, `OBS_SPEAKER`, `OBS_OCR` and `OBS_NAMES` independently allow submitted text, other voices, OCR and speaker names. Failed, unsupported and empty translations never reach this path. The general feed retains its own contract and shares the connection key.
 
 `native/adapters/src/obs/`. Serves the HTML that shows captions on a stream.
@@ -794,7 +796,15 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 
 ## OBSブラウザソース
 
-ページは認証付きのWebSocketの`/obs`に接続する。既定ではマイクの確定発話の訳だけを送る。手入力は`OBS_CHAT`、相手の声は`OBS_SPEAKER`、OCRは`OBS_OCR`、話者名は`OBS_NAMES`で個別に許可する。翻訳失敗、対応外、空の訳は送らない。一般の会話用の接続とキーを共有し、そちらの送信内容は変えない。
+`OBS_TEXT_FILE`をオンにすると、別プロセスが設定フォルダーの`obs/caption.txt`を許可した最新の訳で置き換える。初期状態はオフで、文字コードはUTF-8。サーバーは使わない。
+
+起動時と表示時間の経過後にファイルを空にする。全停止や出力解除のほか、親との通信が切れたときも空にする。両方のプロセスが同時に終了すると、次の出力開始まで残ることがある。
+
+ページは認証付きのWebSocketの`/obs`に接続する。既定ではマイクの確定発話の訳だけを送る。
+
+手入力には`OBS_CHAT`、相手の声には`OBS_SPEAKER`を使う。OCRは`OBS_OCR`、話者名は`OBS_NAMES`で個別に許可する。
+
+翻訳失敗、対応外、空の訳は送らない。一般の会話用の接続とキーを共有し、そちらの送信内容は変えない。
 
 `native/adapters/src/obs/`。配信画面に字幕を出すHTMLを配る。
 
