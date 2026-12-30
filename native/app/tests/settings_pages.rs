@@ -3653,6 +3653,32 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
 // ------------------------------------------------------------------------- the Voice changer page
 
 #[test]
+fn rvc_adjustments_save_independently_without_starting_conversion() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::voice;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    for (key, label, text) in [
+        ("rvc_protect", voice::VC_RVC_PROTECT, "0.33"),
+        ("rvc_filter_radius", voice::VC_RVC_FILTER_RADIUS, "5"),
+        ("rvc_rms_mix_rate", voice::VC_RVC_RMS_MIX_RATE, "0.75"),
+    ] {
+        let label = label.to_string();
+        assert!(stage.app.frame.open_setting(&format!("rvc.{key}")));
+        stage.frames_until("field focused", |stage| stage.focused() == Some((Role::TextInput, label.clone())));
+        stage.key(Key::SelectAll);
+        stage.type_text(text);
+        stage.key(Key::Enter);
+        let expected: serde_json::Value = serde_json::from_str(text).unwrap();
+        stage.frames_until("value saved", |stage| stage.app.config().read_json(keys::DIRECT_VOICE_SETTINGS)[key] == expected);
+        stage.frames_until("save complete", |stage| !stage.node(Role::TextInput, &label).is_disabled());
+    }
+    assert_eq!(run.read("direct_voice_state")["requested"], serde_json::json!(false));
+}
+
+#[test]
 fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
     let _language = astarot_i18n::testing::use_language("en");
     use astarot_i18n::keys::{voice, voice_ui};

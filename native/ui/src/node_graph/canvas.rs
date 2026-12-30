@@ -1250,9 +1250,14 @@ impl GraphCanvas {
                                 self.handle_pressed = ui.input().pointer.filter(|_| !rows.keyed).map(|at| (at, ui.elapsed()));
                                 let opened = settings.state.toggle_open(&meta.id);
                                 self.taller = settings.state.heights(catalog, theme);
-                                // The view stays as it is. The keyboard goes on into the settings,
-                                // so the card comes into view as with every move of the focus.
+                                // A pointer press leaves the view alone. For keyboard entry, pan
+                                // alone cannot reveal both ends of a card taller than the canvas.
                                 if opened && rows.keyed {
+                                    let height = self.card(node).h;
+                                    if vh > 1.0 && height * camera.zoom > vh {
+                                        self.camera.zoom_at(vw * 0.5, vh * 0.5, vh / height);
+                                        events.push(CanvasEvent::CameraChanged);
+                                    }
                                     events.push(CanvasEvent::FocusNode(meta.id.clone()));
                                 }
                                 ui.request_repaint();

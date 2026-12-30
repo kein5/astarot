@@ -70,6 +70,9 @@ pub enum SettingId {
     TranslationInstructions,
     RvcPitch,
     RvcBlend,
+    RvcProtect,
+    RvcFilterRadius,
+    RvcRmsMixRate,
     Voice,
     /// A voice of the engine that a speech node runs with, for every engine but speech.cpp.
     EngineVoice,
@@ -159,6 +162,9 @@ impl SettingId {
             | Self::GateOpen => CardField::Switch,
             Self::RvcPitch
             | Self::RvcBlend
+            | Self::RvcProtect
+            | Self::RvcFilterRadius
+            | Self::RvcRmsMixRate
             | Self::RateLimitInterval
             | Self::DebounceWindow
             | Self::TextMaxChars
@@ -782,6 +788,9 @@ impl NodeSettings {
                 NodeValue::Output { name: listed.map(|(_, name)| name.clone()).unwrap_or_default(), id: device }
             }
             (SettingId::RvcPitch, SettingValue::Number(number)) => NodeValue::Pitch(number.round() as i64),
+            (SettingId::RvcProtect, SettingValue::Number(number)) => NodeValue::Protect((number * 100.0).round() / 100.0),
+            (SettingId::RvcFilterRadius, SettingValue::Number(number)) => NodeValue::FilterRadius(number.round() as u8),
+            (SettingId::RvcRmsMixRate, SettingValue::Number(number)) => NodeValue::RmsMixRate((number * 100.0).round() / 100.0),
             (SettingId::RvcBlend, SettingValue::Number(number)) => NodeValue::IndexRate((number * 100.0).round() / 100.0),
             (SettingId::RateLimitInterval, SettingValue::Number(secs)) => {
                 NodeValue::RateLimitIntervalMs((secs * 1000.0).round().clamp(100.0, 60_000.0) as u64)
@@ -912,7 +921,7 @@ impl NodeSettings {
             // The panel has the route's settings only for a node of one of the routes.
             "core.translate" if meta.route_id.is_none() => &[SettingId::LanguagePreset, SettingId::TranslationInstructions],
             "core.translate" => &[SettingId::Translate, SettingId::LanguagePreset, SettingId::TranslationInstructions],
-            "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend],
+            "core.rvc" => &[SettingId::RvcPitch, SettingId::RvcBlend, SettingId::RvcProtect, SettingId::RvcFilterRadius, SettingId::RvcRmsMixRate],
             "core.tts.speechcpp" | "core.tts.irodori_cpu" => &[SettingId::Voice],
             kind if voices_of(kind).is_some() => &[SettingId::EngineVoice],
             "core.output" => &[SettingId::OutputDevice],
@@ -1134,6 +1143,24 @@ impl NodeSettings {
                 let value = own.map_or_else(common, |pitch| pitch as f64);
                 let input = SettingInput::Number { value, min: PITCH.0, max: PITCH.1, step: 1.0, decimals: 0 };
                 NodeSetting { hint: Some(ng::settings::PITCH_HINT.to_string()), ..row(ng::settings::PITCH.to_string(), own.is_some(), input) }
+            }
+            SettingId::RvcProtect => {
+                let own = node.and_then(GraphNode::own_protect);
+                let value = own.or_else(|| values.direct.get("rvc_protect").and_then(Value::as_f64)).unwrap_or(0.5);
+                let input = SettingInput::Number { value, min: 0.0, max: 0.5, step: 0.01, decimals: 2 };
+                NodeSetting { hint: Some(voice_text::VC_RVC_PROTECT_HINT.to_string()), ..row(voice_text::VC_RVC_PROTECT.to_string(), own.is_some(), input) }
+            }
+            SettingId::RvcFilterRadius => {
+                let own = node.and_then(GraphNode::own_filter_radius);
+                let value = own.map(f64::from).or_else(|| values.direct.get("rvc_filter_radius").and_then(Value::as_f64)).unwrap_or(0.0);
+                let input = SettingInput::Number { value, min: 0.0, max: 7.0, step: 1.0, decimals: 0 };
+                NodeSetting { hint: Some(voice_text::VC_RVC_FILTER_RADIUS_HINT.to_string()), ..row(voice_text::VC_RVC_FILTER_RADIUS.to_string(), own.is_some(), input) }
+            }
+            SettingId::RvcRmsMixRate => {
+                let own = node.and_then(GraphNode::own_rms_mix_rate);
+                let value = own.or_else(|| values.direct.get("rvc_rms_mix_rate").and_then(Value::as_f64)).unwrap_or(1.0);
+                let input = SettingInput::Number { value, min: 0.0, max: 1.0, step: 0.01, decimals: 2 };
+                NodeSetting { hint: Some(voice_text::VC_RVC_RMS_MIX_RATE_HINT.to_string()), ..row(voice_text::VC_RVC_RMS_MIX_RATE.to_string(), own.is_some(), input) }
             }
             SettingId::RvcBlend => {
                 let own = node.and_then(GraphNode::own_index_rate);
@@ -2312,7 +2339,7 @@ mod tests {
         );
         assert_eq!(ids(&shown, "core.translate"), [LanguagePreset, TranslationInstructions]);
         assert!(!TranslationInstructions.on_card(), "custom instructions live in the detail panel");
-        assert_eq!(ids(&shown, "core.rvc"), [RvcPitch, RvcBlend]);
+        assert_eq!(ids(&shown, "core.rvc"), [RvcPitch, RvcBlend, RvcProtect, RvcFilterRadius, RvcRmsMixRate]);
         assert_eq!(ids(&shown, "core.output"), [OutputDevice]);
         // Whatever engine the common settings use.
         for engine in ["speechcpp", "voicevox"] {

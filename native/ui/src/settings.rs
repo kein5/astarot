@@ -1455,7 +1455,7 @@ impl SettingsApp {
             if speech || values.voice.is_some() || values.engine_voice.is_some() { add(graph.node_in_use("core.tts")); }
             if values.output.is_some() { add(graph.node_in_use("core.output")); }
         }
-        if page == PageId::Rvc && (values.pitch.is_some() || values.index_rate.is_some()) {
+        if page == PageId::Rvc && (values.pitch.is_some() || values.index_rate.is_some() || values.protect.is_some() || values.filter_radius.is_some() || values.rms_mix_rate.is_some()) {
             add(graph.node_in_use("core.rvc"));
         }
         let mut preset = false;
@@ -1474,7 +1474,11 @@ impl SettingsApp {
             PageId::Transcription => &[(recognition, select_transcription_engine::LABEL), (values.mic.is_some(), device_text::SECTION_LABEL_MIC)],
             PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some() || values.speaker_app.is_some(), device_text::SECTION_LABEL_SPEAKER)],
             PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some() || values.engine_voice.is_some(), node_text::VOICE)],
-            _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
+            _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE),
+                (values.protect.is_some(), voice_text::VC_RVC_PROTECT),
+                (values.filter_radius.is_some(), voice_text::VC_RVC_FILTER_RADIUS),
+                (values.rms_mix_rate.is_some(), voice_text::VC_RVC_RMS_MIX_RATE),
+            ],
         };
         let items: Vec<String> = items.iter().filter(|(own, _)| *own).map(|(_, label)| label.to_string()).collect();
         if !items.is_empty() {

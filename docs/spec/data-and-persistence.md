@@ -546,6 +546,11 @@ A node's card can open its main settings. Which cards are open stays in memory f
 | `engineVoice` | The text to speech nodes of the other engines | `{"engine": "...", "id": "...", "speaker": "...", "style": "..."}`: a voice of that engine. It counts only while `engine` is the engine of the node |
 | `pitch` | `core.rvc` | A whole number of semitones from -24 to 24 |
 | `indexRate` | `core.rvc` | A number from 0 to 1 |
+| `protect` | `core.rvc` | 0 to 0.5, default 0.5 (off) |
+| `filterRadius` | `core.rvc` | Integer from 0 to 7, default 0. At 3 or above use a three-frame median. |
+| `rmsMixRate` | `core.rvc` | 0 to 1, default 1 (converted volume) |
+
+`DIRECT_VOICE_SETTINGS` omits the corresponding keys at their defaults (`rvc_protect`, `rvc_filter_radius`, `rvc_rms_mix_rate`).
 
 A node without a key, or with a value outside these limits, follows Common settings. A translation follows the preset of its workflow instead (`tab`). Files written before these keys, templates and new nodes have none of them. A version from before the keys leaves them in the file and uses Common settings, and the workflow's preset for every translation. The `tab` in the `settings` of a translation repeats the workflow's preset for those versions and does not name the node's own. Duplicating a node or a workflow copies the values. An [exported file](#the-file-of-an-export) carries `languagePreset`, `engineVoice`, `pitch` and `indexRate`.
 
@@ -581,7 +586,7 @@ In `<id>.astarot-graph.json`, a Chatbox or Talk AI node needs both `consentConfi
 | `tab`, `own`, `targets`, `engines` | The language preset of the workflow, and the languages and the translator of all three presets, with the languages that are off |
 | `routes` | The switches of the four routes, which have to agree with the nodes |
 
-- **What a node takes along** is a list in the code (`carried`): its name, its width, whether it is on, its translation switch, the language preset, the voice of an engine, the pitch, the retrieval blend and what its place in the graph needs. A setting that the list does not name is left out.
+- **What a node takes along** is a list in the code (`carried`): its name, its width, whether it is on, its translation switch, the language preset, the voice of an engine, the five RVC adjustments and what its place in the graph needs. A setting that the list does not name is left out.
 - **What stays on this PC**: the devices, the reference recording, the program of a plugin node, the name and the number of the workflow, `templateOrigin` and `requires`. The names of the nodes are the only free text the user typed, and the dialog shows them; `engineVoice` also carries the `speaker` and `style` strings of the chosen voice from the engine, which are not listed there.
 - **Consent never travels.** The chatbox, Talk AI and plugin nodes are off in the file and after the import.
 - **The engine of a node** is the one it runs with here. A speech recognition node for which no engine was chosen yet follows the settings of the PC that imports it.
@@ -1254,6 +1259,11 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `engineVoice` | ほかのエンジンの読み上げのノード | `{"engine": "...", "id": "...", "speaker": "...", "style": "..."}`。そのエンジンの声。`engine` がノードのエンジンと同じ間だけ使う |
 | `pitch` | `core.rvc` | 半音単位の整数、-24〜24 |
 | `indexRate` | `core.rvc` | 0〜1の数 |
+| `protect` | `core.rvc` | 0〜0.5。初期値の0.5では保護しません。 |
+| `filterRadius` | `core.rvc` | 0〜7の整数。初期値は0です。3以上では3フレームの中央値を使います。 |
+| `rmsMixRate` | `core.rvc` | 0〜1。初期値の1では変換後の音量を使います。 |
+
+`DIRECT_VOICE_SETTINGS`では初期値と同じ値を省きます。対象は`rvc_protect`と`rvc_filter_radius`と`rvc_rms_mix_rate`です。
 
 キーのないノードと、範囲外の値のノードは「共通設定」の値に従います。翻訳のノードは、代わりにワークフローのプリセット（`tab`）に従います。このキーができる前のファイル、テンプレート、新しいノードにはキーがありません。キーに対応する前の版は、ファイルのキーを残したまま「共通設定」の値を使い、すべての翻訳にワークフローのプリセットを使います。翻訳のノードの `settings` にある `tab` は、その版のためにワークフローのプリセットを写したもので、ノードの値ではありません。ノードやワークフローを複製すると値も写ります。[書き出したファイル](#書き出したファイルの形式)に入るのは `languagePreset`、`engineVoice`、`pitch`、`indexRate` です。
 
@@ -1289,7 +1299,7 @@ APIキーは`config.json`に書かない（0.5.0から）。いまはOSの資格
 | `tab`、`own`、`targets`、`engines` | ワークフローの言語プリセットの番号と、3つのプリセットの言語（オフの言語も）と翻訳エンジン |
 | `routes` | 4つの経路のスイッチ。ノードの状態と一致している必要がある |
 
-- **ノードの設定のうち書き出すもの**は、コードの一覧（`carried`）で決めます。名前、幅、オンとオフ、翻訳のスイッチ、言語プリセット、エンジンの声、ピッチ、検索結果の混合率と、グラフの構造に要る値です。一覧にない設定は書き出しません。
+- **ノードの設定のうち書き出すもの**は、コードの一覧（`carried`）で決めます。名前と幅のほかに、ノードと翻訳のオンとオフを保存します。言語プリセットとエンジンの声、RVCの調整値5項目とグラフの構造に要る値も含みます。一覧にない設定は書き出しません。
 - **このPCに残すもの**は、デバイス、参照の録音、プラグインのノードのプログラム、ワークフローの名前と番号、`templateOrigin`、`requires` です。利用者が手で入力した自由な文でファイルに入るのはノードの名前だけで、ダイアログに表示します。`engineVoice` にはエンジンが返す声の `speaker` と `style` の文字列も含まれますが、名前の一覧には出しません。
 - **同意は渡しません。** チャットボックス、おしゃべりAI、プラグインのノードは、ファイルの中でも、取り込んだあともオフです。
 - **ノードのエンジン**は、書き出すPCで使っているものになります。エンジンをまだ選んでいない音声認識のノードは、取り込んだPCの設定に従います。

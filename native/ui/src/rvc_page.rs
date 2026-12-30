@@ -57,6 +57,9 @@ pub mod rows {
     pub const MODEL: &str = "rvc.rvc_model";
     pub const INDEX: &str = "rvc.rvc_index";
     pub const PITCH: &str = "rvc.rvc_pitch";
+    pub const PROTECT: &str = "rvc.rvc_protect";
+    pub const FILTER_RADIUS: &str = "rvc.rvc_filter_radius";
+    pub const RMS_MIX_RATE: &str = "rvc.rvc_rms_mix_rate";
     pub const INDEX_RATE: &str = "rvc.rvc_index_rate";
     pub const SOURCE: &str = "rvc.source";
     pub const DEVICE: &str = "rvc.rvc_device";
@@ -141,7 +144,7 @@ impl Status {
 pub fn with_defaults(saved: &Value) -> Value {
     let mut settings = json!({
         "mode": "passthrough", "engine": "rvc", "rvc_runtime": "", "rvc_model": "", "rvc_index": "",
-        "rvc_pitch": 0, "rvc_index_rate": 0, "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true,
+        "rvc_pitch": 0, "rvc_index_rate": 0, "rvc_protect": 0.5, "rvc_filter_radius": 0, "rvc_rms_mix_rate": 1.0, "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true,
     });
     if let (Some(settings), Some(saved)) = (settings.as_object_mut(), saved.as_object()) {
         for (name, value) in saved {
@@ -164,6 +167,9 @@ pub fn numbers_valid(settings: &Value) -> bool {
     let blend = settings["rvc_index_rate"].as_f64().filter(|blend| (0.0..=1.0).contains(blend));
     let threads = settings["rvc_threads"].as_i64().filter(|threads| (0..=MAX_THREADS).contains(threads));
     pitch.is_some() && blend.is_some() && threads.is_some()
+        && settings["rvc_protect"].as_f64().is_some_and(|v| (0.0..=0.5).contains(&v))
+        && settings["rvc_filter_radius"].as_u64().is_some_and(|v| v <= 7)
+        && settings["rvc_rms_mix_rate"].as_f64().is_some_and(|v| (0.0..=1.0).contains(&v))
 }
 
 /// Whether the conversion has what it cannot run without: a runtime, a `.pth` model, an
@@ -188,6 +194,9 @@ pub fn start_options(settings: &Value) -> Value {
         "index": settings["rvc_index"],
         "pitch": settings["rvc_pitch"],
         "index_rate": settings["rvc_index_rate"],
+        "protect": settings["rvc_protect"],
+        "filter_radius": settings["rvc_filter_radius"],
+        "rms_mix_rate": settings["rvc_rms_mix_rate"],
         "device": settings["rvc_device"].as_str().unwrap_or("auto"),
         "threads": settings["rvc_threads"].as_u64().unwrap_or(0),
         "highpass": settings["rvc_highpass"].as_bool().unwrap_or(true),
@@ -533,6 +542,9 @@ impl RvcPage {
         let (name, value) = match id {
             rows::PITCH => ("rvc_pitch", typed.trim().parse::<i64>().ok().filter(|pitch| (-24..=24).contains(pitch)).map(Value::from)),
             rows::INDEX_RATE => ("rvc_index_rate", typed.trim().parse::<f64>().ok().filter(|blend| (0.0..=1.0).contains(blend)).map(Value::from)),
+            rows::PROTECT => ("rvc_protect", typed.trim().parse::<f64>().ok().filter(|x| (0.0..=0.5).contains(x)).map(Value::from)),
+            rows::FILTER_RADIUS => ("rvc_filter_radius", typed.trim().parse::<u8>().ok().filter(|x| *x <= 7).map(Value::from)),
+            rows::RMS_MIX_RATE => ("rvc_rms_mix_rate", typed.trim().parse::<f64>().ok().filter(|x| (0.0..=1.0).contains(x)).map(Value::from)),
             rows::THREADS => ("rvc_threads", typed.trim().parse::<i64>().ok().filter(|threads| (0..=MAX_THREADS).contains(threads)).map(Value::from)),
             _ => match PATHS.iter().find(|(_, row, ..)| *row == id) {
                 Some((name, ..)) => (*name, Some(Value::from(typed.trim()))),
@@ -541,7 +553,7 @@ impl RvcPage {
         };
         let Some(value) = value else {
             let (min, max) = limits(id);
-            let words = if id == rows::INDEX_RATE { feedback::BLEND_RANGE.to_string() } else {
+            let words = if id == rows::PROTECT { feedback::PROTECT_RANGE.to_string() } else if matches!(id, rows::INDEX_RATE | rows::RMS_MIX_RATE) { feedback::BLEND_RANGE.to_string() } else {
                 tr!(feedback::INTEGER_RANGE, min = min.to_string(), max = max.to_string()).to_string()
             };
             self.texts.set_problem(id, Some(words));
@@ -871,9 +883,13 @@ impl RvcPage {
             page.section(ui, sections::RVC_WORKER, |ui, page| {
                 let worker_hint = voice_ui::RVC_WORKER_HINT.to_string();
                 setting_group_with_hint(ui, theme, &voice_ui::RVC_WORKER_TITLE.to_string(), Some(&worker_hint), |ui| {
-                    // Pitch and blend. The blend's label already carries its range, and it is the
-                    // one number here whose label does.
-                    for (name, id, label, placeholder) in [("rvc_pitch", rows::PITCH, voice::VC_RVC_PITCH, Some(range_placeholder(-24, 24))), ("rvc_index_rate", rows::INDEX_RATE, voice::VC_RVC_INDEX_RATE, None)] {
+                    for (name, id, label, placeholder) in [
+                        ("rvc_pitch", rows::PITCH, voice::VC_RVC_PITCH, Some(range_placeholder(-24, 24))),
+                        ("rvc_index_rate", rows::INDEX_RATE, voice::VC_RVC_INDEX_RATE, None),
+                        ("rvc_protect", rows::PROTECT, voice::VC_RVC_PROTECT, None),
+                        ("rvc_filter_radius", rows::FILTER_RADIUS, voice::VC_RVC_FILTER_RADIUS, None),
+                        ("rvc_rms_mix_rate", rows::RMS_MIX_RATE, voice::VC_RVC_RMS_MIX_RATE, None),
+                    ] {
                         self.number_row(ui, theme, page, config, link, name, id, label, &saved, locked, saving, placeholder);
                     }
                     let device_words = Key::find(&format!("voice.vc_rvc_device_{}", saved["rvc_device"].as_str().unwrap_or("auto")))
@@ -943,14 +959,14 @@ impl RvcPage {
 
     /// Whether a text typed waits to be saved: one that its check did not refuse.
     fn texts_changed(&self) -> bool {
-        [rows::RUNTIME, rows::MODEL, rows::INDEX, rows::PITCH, rows::INDEX_RATE, rows::THREADS]
+        [rows::RUNTIME, rows::MODEL, rows::INDEX, rows::PITCH, rows::INDEX_RATE, rows::PROTECT, rows::FILTER_RADIUS, rows::RMS_MIX_RATE, rows::THREADS]
             .iter()
             .any(|id| self.texts.is_changed(id) && self.texts.problem(id).is_none())
     }
 
     /// Whether a number typed is out of its range, and was not sent.
     fn texts_invalid(&self) -> bool {
-        [rows::PITCH, rows::INDEX_RATE, rows::THREADS].iter().any(|id| self.texts.problem(id).is_some())
+        [rows::PITCH, rows::INDEX_RATE, rows::PROTECT, rows::FILTER_RADIUS, rows::RMS_MIX_RATE, rows::THREADS].iter().any(|id| self.texts.problem(id).is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -969,17 +985,23 @@ impl RvcPage {
         saving: bool,
         placeholder: Option<String>,
     ) {
+        let hint = match id {
+            rows::PROTECT => Some(voice::VC_RVC_PROTECT_HINT.to_string()),
+            rows::FILTER_RADIUS => Some(voice::VC_RVC_FILTER_RADIUS_HINT.to_string()),
+            rows::RMS_MIX_RATE => Some(voice::VC_RVC_RMS_MIX_RATE_HINT.to_string()),
+            _ => None,
+        };
         let label = label.to_string();
         let shown = match &saved[name] {
             Value::Number(number) => number.to_string(),
             _ => String::new(),
         };
         let (mut focused, mut submitted) = (false, false);
-        setting_row_with_focus(ui, theme, &label, None, |ui| {
+        setting_row_with_focus(ui, theme, &label, hint.as_deref(), |ui| {
             segal_cpui::view!(ui, theme, {
                 <col class="w-full gap-xs">
                     {
-                        let spec = TextSpec { blocked: self.busy().then_some(feedback::STOP_CONVERSION), range: Some(limits(id)), id, name: &label, description: None, saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
+                        let spec = TextSpec { blocked: self.busy().then_some(feedback::STOP_CONVERSION), range: (!matches!(id, rows::PROTECT | rows::RMS_MIX_RATE)).then(|| limits(id)), id, name: &label, description: hint.as_deref(), saved: &shown, placeholder: placeholder.as_deref(), width: Some(120.0), disabled: locked, pending: saving };
                         (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                         if id == rows::THREADS { ui.text(feedback::AUTOMATIC).text_color(theme.palette.secondary_text); }
                         said_under(ui, theme, None, self.texts.problem(id));
@@ -1110,7 +1132,8 @@ mod tests {
 fn limits(id: &str) -> (i64, i64) {
     match id {
         rows::PITCH => (-24, 24),
-        rows::INDEX_RATE => (0, 1),
+        rows::INDEX_RATE | rows::RMS_MIX_RATE => (0, 1),
+        rows::FILTER_RADIUS => (0, 7),
         _ => (0, MAX_THREADS),
     }
 }

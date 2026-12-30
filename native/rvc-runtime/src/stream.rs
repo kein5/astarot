@@ -115,14 +115,19 @@ impl Layout {
     }
 }
 
-/// The streaming parameters. Parameters of offline conversion that the reference's
-/// real-time conversion does not have (protect, loudness mix, resampling, splitting) are
-/// not here.
+/// The streaming parameters. Protection, pitch smoothing and RMS mixing are
+/// disabled by default to preserve the original real-time signal path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamOptions {
     pub transpose: i32,
     /// Share of the retrieved features in the blend, 0..=1. Ignored without an index.
     pub index_rate: f32,
+    /// Retrieved fraction on unvoiced frames. 0.5 bypasses protection.
+    pub protect: f32,
+    /// Values 3 through 7 enable the reference three-frame median.
+    pub filter_radius: u8,
+    /// 1 keeps the synthesized envelope; 0 follows the input.
+    pub rms_mix_rate: f32,
     pub speaker: usize,
     pub noise: NoiseMode,
     pub layout: Layout,
@@ -132,7 +137,7 @@ pub struct StreamOptions {
 
 impl Default for StreamOptions {
     fn default() -> Self {
-        StreamOptions { transpose: 0, index_rate: 0.75, speaker: 0, noise: NoiseMode::Random, layout: Layout::default(), highpass: true }
+        StreamOptions { transpose: 0, index_rate: 0.75, protect: 0.5, filter_radius: 0, rms_mix_rate: 1.0, speaker: 0, noise: NoiseMode::Random, layout: Layout::default(), highpass: true }
     }
 }
 
@@ -243,6 +248,9 @@ pub struct Stream {
 impl Stream {
     pub fn new(converter: Converter, options: StreamOptions) -> Result<Self> {
         options.layout.validate()?;
+        if !(0.0..=0.5).contains(&options.protect) || options.filter_radius > 7 || !(0.0..=1.0).contains(&options.rms_mix_rate) {
+            return Err(Error::invalid("invalid RVC protection, pitch filter or RMS mix"));
+        }
         if !(0.0..=1.0).contains(&options.index_rate) {
             return Err(Error::invalid("index_rate must be within 0..=1"));
         }
@@ -337,7 +345,11 @@ impl Stream {
         }
         let last = features[features.len() - dim..].to_vec();
         features.extend_from_slice(&last);
+        let mut original = None;
         if let (Some(index), true) = (&converter.index, self.options.index_rate != 0.0) {
+            if self.options.protect < 0.5 && converter.synthesizer.uses_pitch() {
+                original = Some(features.clone());
+            }
             let first = (layout.skip_head() / 2 * dim).min(features.len());
             index.blend(&mut features[first..], self.options.index_rate)?;
         }
@@ -347,10 +359,11 @@ impl Stream {
         if features.len() / dim * 2 < frames {
             return Err(Error::Backend("the feature extractor returned too few frames".into()));
         }
-        let features: Vec<f32> = (0..frames).flat_map(|frame| features[frame / 2 * dim..(frame / 2 + 1) * dim].iter().copied()).collect();
+        let mut features: Vec<f32> = (0..frames).flat_map(|frame| features[frame / 2 * dim..(frame / 2 + 1) * dim].iter().copied()).collect();
 
         let tracks = if converter.synthesizer.uses_pitch() {
-            let raw = converter.pitch.estimate(&self.window[length - layout.pitch_samples()..])?;
+            let mut raw = converter.pitch.estimate(&self.window[length - layout.pitch_samples()..])?;
+            adjustments::smooth(&mut raw, self.options.filter_radius);
             let pitch = f0::prepare_pitch(raw.clone(), self.options.transpose as f64);
             let fresh = pitch.coarse.len().saturating_sub(PITCH_HEAD + PITCH_TAIL).min(frames);
             let shift = layout.block.min(frames);
@@ -369,7 +382,14 @@ impl Stream {
             None
         };
 
-        let synthesized = converter.synthesizer.synthesize_window(&features, tracks, self.options.speaker, &mut self.generator, layout.skip_head(), layout.return_length())?;
+        if let Some(before) = original {
+            adjustments::protect(&mut features, &before, dim, &self.continuous, self.options.protect);
+        }
+        let mut synthesized = converter.synthesizer.synthesize_window(&features, tracks, self.options.speaker, &mut self.generator, layout.skip_head(), layout.return_length())?;
+        adjustments::mix(
+            &self.window[layout.skip_head() * HOP..], HOP, &mut synthesized,
+            converter.synthesizer.samples_per_frame(), self.options.rms_mix_rate,
+        );
         let (output, offset) = self.sola.join(&synthesized);
         if let Some(trace) = trace {
             trace.synthesizer_features = features;
@@ -379,6 +399,8 @@ impl Stream {
         Ok(output)
     }
 }
+
+mod adjustments;
 
 #[cfg(test)]
 mod tests {

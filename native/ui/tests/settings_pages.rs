@@ -2751,14 +2751,14 @@ fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
         // Nothing was read: the state is not confirmed, and RVC is chosen by a press of its own.
         assert!(stage.says(&voice::INPUT_UNKNOWN.to_string()), "{language}");
         assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_some(), "{language}");
-        for name in [voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE] {
+        for name in [voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE, voice::VC_RVC_PROTECT, voice::VC_RVC_FILTER_RADIUS, voice::VC_RVC_RMS_MIX_RATE] {
             assert!(stage.find(Role::TextInput, &name.to_string()).is_none());
         }
         assert!(stage.find(Role::Switch, &voice::VC_RVC_HIGHPASS.to_string()).is_none());
         assert!(stage.app.frame.open_setting("rvc.rvc_pitch"));
         stage.frames(4);
         // The paths, the numbers and the input, each with its name.
-        for name in [voice::VC_RVC_RUNTIME, voice::VC_RVC_MODEL, voice::VC_RVC_INDEX, voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE] {
+        for name in [voice::VC_RVC_RUNTIME, voice::VC_RVC_MODEL, voice::VC_RVC_INDEX, voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE, voice::VC_RVC_PROTECT, voice::VC_RVC_FILTER_RADIUS, voice::VC_RVC_RMS_MIX_RATE] {
             assert!(stage.find(Role::TextInput, &name.to_string()).is_some(), "{language}: {name:?}");
         }
         // Start waits, and says for what: here the virtual microphone, as no route is ready.
