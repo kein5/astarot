@@ -212,3 +212,45 @@ fn malformed_success_is_not_a_reason_to_write_again() {
         },
     );
 }
+
+// Keep the peer open without draining its receive buffer. Bound the test even if
+// a regression blocks the writer in the OS: dropping the peer releases that write.
+fn stalled_upload(cancel_upload: bool) -> std::io::ErrorKind {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let cancel = Cancel::new();
+    let mut client = Client::new(None, &cancel).unwrap();
+    client.port = listener.local_addr().unwrap().port();
+    let mut socket = client.connect().unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    socket2::SockRef::from(socket.tcp()).set_send_buffer_size(8192).unwrap();
+    socket2::SockRef::from(&peer).set_recv_buffer_size(8192).unwrap();
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    assert!(socket.deadline().is_some());
+    if !cancel_upload {
+        socket.set_deadline(Some(Instant::now() + Duration::from_millis(250)));
+    }
+    let (done, result) = std::sync::mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let error = socket.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap_err();
+            let _ = done.send(error.kind());
+        });
+        if cancel_upload {
+            assert_eq!(peer.peek(&mut [0]).unwrap(), 1);
+            cancel.cancel();
+        }
+        let outcome = result.recv_timeout(Duration::from_secs(3));
+        drop(peer);
+        outcome.expect("the upload did not stop while the peer was connected")
+    })
+}
+
+#[test]
+fn a_stalled_upload_observes_the_deadline() {
+    assert_eq!(stalled_upload(false), std::io::ErrorKind::TimedOut);
+}
+
+#[test]
+fn a_stalled_upload_observes_cancellation() {
+    assert_eq!(stalled_upload(true), std::io::ErrorKind::ConnectionAborted);
+}

@@ -163,16 +163,23 @@ impl<'a> Client<'a> {
         Ok((&note["id"] == id && tags.iter().any(|t| t == &receipt.tag)).then_some(number))
     }
 
+    fn connect(&self) -> Result<Socket, Error> {
+        let address = (Ipv4Addr::LOCALHOST, self.port);
+        let deadline = Instant::now() + TIMEOUT;
+        let tcp = self.cancel.connect(address.into(), TIMEOUT).map_err(|_| Error::NotSent)?;
+        // A blocking write cannot observe the shared deadline or cancellation while the peer stalls.
+        tcp.set_nonblocking(true).map_err(|_| Error::NotSent)?;
+        let mut socket = Socket::new(tcp, self.cancel.clone());
+        socket.set_deadline(Some(deadline));
+        Ok(socket)
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
         if self.cancel.is_cancelled() {
             return Err(Error::NotSent);
         }
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
-        let address = (Ipv4Addr::LOCALHOST, self.port);
-        let deadline = Instant::now() + TIMEOUT;
-        let tcp = self.cancel.connect(address.into(), TIMEOUT).map_err(|_| Error::NotSent)?;
-        let mut socket = Socket::new(tcp, self.cancel.clone());
-        socket.set_deadline(Some(deadline));
+        let mut socket = self.connect()?;
         let host = format!("127.0.0.1:{}", self.port);
         let length = body.len().to_string();
         let mut headers = vec![
