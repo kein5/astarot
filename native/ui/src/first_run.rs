@@ -350,8 +350,10 @@ impl FirstRun {
         // CPUI scrolls the entire dialog if its title, choices and actions exceed the viewport.
         // Use compact actions and less padding on very short windows without shrinking the text.
         let scale = theme.ui_scaling_percent as f32 / 100.;
-        let height = ui.window_size().1;
-        let tight = self.step == Step::Uses && height < 32. + 200. * scale;
+        let (width, height) = ui.window_size();
+        // At double scale the regular panel padding can push the second action
+        // onto another line even when the window is tall enough for one row.
+        let tight = self.step == Step::Uses && (height < 32. + 200. * scale || width < 240. * scale);
         let mut content = ui.theme();
         let mut panel = content;
         let gap = if tight {
