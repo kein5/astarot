@@ -17,7 +17,7 @@ You can keep typing while sending is unavailable.
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
 - To check or change the shortcut, find "Open quick chat" in "Quick Chat" under Settings → "Hotkeys". You can also press "Open input window" there.
-- Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
+- Enter sends the text, and Shift+Enter adds a line break. With "Send message button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 - While a message waits to be confirmed, you cannot send another one. If it is not sent, your draft stays and the window says why.
 - "Auto clear message box" works here as it does in the main window.
@@ -78,7 +78,7 @@ On Settings → "Saved phrases", expand the audio settings for a phrase to see w
 
 #### When the audio plays
 
-- The audio plays only when reading aloud would: while "Text to speech (TTS)" is on, ASTAROT's audio output is not muted and "Chat voice" is not "Off / silent send". When "Chat voice" is "Translated text", the same audio plays in place of the translation.
+- The audio plays only when reading aloud would: while "Text to speech (TTS)" is on, ASTAROT's audio output is not muted and "Chat voice" is not "Off / silent send". When the translation output feeds the speech node, the same audio plays in place of the translation.
 - It plays as it is and never goes through the voice changer, even when "Speak through voice conversion" is "On". For a converted voice, record the phrase with that setting "On".
 - "Stop speech" stops it, as it stops reading aloud.
 - A phrase with audio and no words plays only the audio. Nothing appears in the conversation log or goes to the chatbox. If the audio cannot play, for example while text to speech is off or the output is muted, a notice says which phrase did not play and why.

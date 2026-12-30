@@ -50,7 +50,7 @@ x64向けの配布物にはCPU版と<Term tip="GPUで描画や計算をするた
 ### deb（Ubuntu、Debian）
 
 ```sh
-sudo apt install ./ASTAROT-<バージョン>-linux-x64-release.deb
+sudo apt install ./ASTAROT-0.12.0-linux-x64-release.deb
 ```
 
 アプリは`/opt/astarot`に入り、アプリの一覧に「ASTAROT」が出ます。端末からは`astarot`で起動できます（0.7.xまでは`vrct-vox`でも起動できました）。新しいバージョンも同じコマンドで入れます。消すときは`sudo apt remove astarot`を実行します。
@@ -58,7 +58,7 @@ sudo apt install ./ASTAROT-<バージョン>-linux-x64-release.deb
 ### rpm（Fedora）
 
 ```sh
-sudo dnf install ./ASTAROT-<バージョン>-linux-x64-release.rpm
+sudo dnf install ./ASTAROT-0.12.0-linux-x64-release.rpm
 ```
 
 入る場所と起動のしかたはdebと同じです。消すときは`sudo dnf remove astarot`を実行します。
@@ -68,8 +68,8 @@ debとrpmはUbuntu 24.04、Debian 13、Fedora 44でインストールできる�
 ### AppImage
 
 ```sh
-chmod +x ASTAROT-<バージョン>-linux-x64-release.AppImage
-./ASTAROT-<バージョン>-linux-x64-release.AppImage
+chmod +x ASTAROT-0.12.0-linux-x64-release.AppImage
+./ASTAROT-0.12.0-linux-x64-release.AppImage
 ```
 
 AppImageの起動には通常<Term tip="アプリがカーネルを変えずにファイルシステムを用意できる、Linuxの仕組みです。AppImageは起動するときに使います。">FUSE</Term>を使います。FUSEを使えない環境では、<CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>を付けて起動します。このときは、展開のための一時的な空き容量が別に必要です（確かめたバージョンでは約1.7 GB）。
@@ -79,7 +79,7 @@ AppImageの起動には通常<Term tip="アプリがカーネルを変えずに�
 展開した`ASTAROT`フォルダーの中身は一緒に置いてください。ASTAROTはGTKやWebKitGTKを使いません。tar.gz版を起動する前に、[Linuxのtar.gz版に必要なライブラリ](requirements#linuxのtargz版に必要なライブラリ)をインストールしてください。
 
 ```sh
-tar -xzf ASTAROT-<バージョン>-linux-x64-release.tar.gz
+tar -xzf ASTAROT-0.12.0-linux-x64-release.tar.gz
 ./ASTAROT/astarot
 ```
 
@@ -96,7 +96,7 @@ tar -xzf ASTAROT-<バージョン>-linux-x64-release.tar.gz
 
 ## ダウンロードを確かめる
 
-各ファイルのSHA-256は`SHA256SUMS-linux`と`SHA256SUMS-windows`にまとめています（WindowsのZIPにはインストーラー用の個別`.sha256`も付きます）。ファイルが壊れていないかを確かめるためのもので、署名ではありません。
+配布ファイルのSHA-256は`SHA256SUMS-linux`と`SHA256SUMS-windows`にまとめています。Windows版のZIPのSHA-256は配布ページの`.zip.sha256`にも記載しています。ファイルが壊れていないかを確かめるためのもので、署名ではありません。
 
 どのファイルをコード署名に出し、誰が署名を承認するかは、[コード署名のポリシー](./code-signing)にあります。
 
@@ -141,7 +141,7 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation
 
 | 入れ方 | 更新のしかた |
 |---|---|
-| Windowsのインストーラー、書き込み可能なAppImage、Linuxのtar.gz | アプリで更新をダウンロードします。署名の確認が終わったらインストールして再起動します。 |
+| Windowsのインストーラー、保存先に書き込めるAppImage、展開したフォルダーを置き換えられるLinuxのtar.gz | アプリで更新をダウンロードします。署名の確認が終わったらインストールして再起動します。 |
 | WindowsのZIP、読み取り専用のAppImage | [GitHub Releases](https://github.com/kein5/astarot/releases)から新しいファイルを取得します。 |
 | deb、rpm | パッケージマネージャーを使います。アプリは更新を確認しません。 |
 

@@ -4,7 +4,7 @@ route: translation
 
 # Translation
 
-Under Settings → "Translation" → "On your PC", press "Review download" in "Translation model" to download a model. M2M100 418M is selected at first and works once it is downloaded. To use another model, select it in the same field after its download.
+Under Settings → "Translation" → "On your PC", find M2M100 418M in the catalog and press "Review download". It is selected by default. To use another model, download it and select it under "Translation model".
 
 Choose the languages and the engine of the default workflow in "Languages of the default workflow" at the top of Settings → "Translation". Then press the "Translation" icon on the control panel to turn it on. Type in a language field to narrow down the list. A saved workflow keeps the languages you had when you made it. To change them, see [Use a workflow with other languages](../guide/tasks#use-a-workflow-with-other-languages).
 
@@ -20,12 +20,12 @@ For local translation, choose and prepare a model. To use an external API, prepa
 
 Local translation reuses calculations and compares possible translations in parallel. How long you wait depends on the model and your hardware.
 
-Translation runs on your PC, so your text is not sent anywhere. Open "Model and device" under "On your PC" and choose a model under "Translation model". The engine is "AI translation (local)".
+Translation runs on your PC, so your text is not sent anywhere. Under "On your PC", choose a model in "Translation model". The engine is "AI translation (local)".
 
-The list shows the models you have downloaded, the ones you can download and the ones you added. For a model you do not have yet, press "Review download". A screen shows the source, license and size; the download starts after you agree. [First-run setup](../guide/first-setup) can also choose and download the translation model.
+The catalog below the selection lists models you can download. Choose a model and press "Review download". A screen shows the source, license and size; the download starts after you agree. [First-run setup](../guide/first-setup) can also choose and download the translation model.
 
-- The model you have selected stays in the list even when it cannot be downloaded, marked "Not available yet".
-- When no model can be downloaded and the selected one cannot be used, the page says so. To translate, use an API or a server you run under "API (cloud or your own server)".
+- "Translation model" lists available models, including models you added. The selected model stays in the list even if its files are missing.
+- If you cannot use or download a local model, choose a service under "API (cloud or your own server)".
 
 The catalog offers the int8 versions of the models in this table.
 
@@ -42,7 +42,7 @@ NLLB models may not be used for commercial purposes. Selecting or downloading on
 
 Some models cannot translate some languages. For example, M2M100 does not support Basque or Telugu. An unsupported language is reset with a warning so you can choose again.
 
-"Processing device for AI translation" chooses whether translation runs on the CPU or the GPU. To translate on the GPU, download the CUDA build or the DirectML build (Windows) under "ONNX Runtime for translating on the GPU" beside it; the one that suits your GPU is marked "For your GPU". Before the download you check the source, license and size and agree. Then choose it as the processing device and restart ASTAROT. A model that cannot run on the GPU runs on the CPU.
+To translate on the GPU, open Settings → "Advanced" → "Runtime download and license terms". Select "ONNX Runtime · CUDA" or, on Windows, "ONNX Runtime · DirectML". Review the source, license and size before agreeing to the download. Then go to Settings → "Translation", select the GPU under "Processing device for AI translation" and restart ASTAROT. A model that cannot run on the GPU runs on the CPU.
 
 ### Use an external translation API
 

@@ -6,14 +6,14 @@ What you can use depends on the feature.
 
 | Feature | What you can use | Where to set it |
 |---|---|---|
-| Text to speech (TTS) | A <Term tip="A file format that holds an AI model in one file. speech.cpp reads it; the file name ends in .gguf.">GGUF</Term> model, and a voice GGUF (optional). Or a server you run on your PC | "Text to speech (TTS)" → "Models and servers" |
-| Speech recognition (ASR) | A GGUF recognition model, VAD and diarization (optional). Or a server you run on your PC | "Speech recognition (ASR)" → "On your PC (speech.cpp)" → "Models and servers" → "ASR + VAD" |
+| Text to speech (TTS) | A <Term tip="A file format that holds an AI model in one file. speech.cpp reads it; the file name ends in .gguf.">GGUF</Term> model or your own speech.cpp server | "Advanced" → "Models of your own" for files, "Text to speech (TTS)" for servers |
+| Speech recognition (ASR) | Recognition and VAD models in GGUF format, an optional diarization model or your own server | "Advanced" → "Models of your own" for files, "Speech recognition (ASR)" for servers |
 | Whisper | A Whisper server of your own (OpenAI compatible) | "Speech recognition (ASR)" → "API (cloud or your own server)" → "Custom Whisper server" |
 | Voice changer (RVC) | A `.pth` model and a `.index` (optional) | "Voice changer (RVC)" |
 | Translation | A compatible local model folder, a TranslateGemma GGUF file or a model on your own server | Settings → "Translation" |
 | Chat reading (OCR) | Not possible | — |
 
-Each model setting has a "How to use your own model" link that opens its section of this page.
+For local speech and recognition models, open Settings → "Advanced". If the page is hidden, select "More pages".
 
 You can type or paste a file's or a folder's location, or press "Choose file" or "Choose folder" beside the field and pick it on your PC. The picker shows only the kinds of file the field takes, and the picked location goes into the field as if you had typed it. Cancelling the picker changes nothing.
 
@@ -28,15 +28,15 @@ If registration fails, check the list of missing files and correct their paths i
 ### What you can use
 
 - A speech GGUF model that the bundled speech.cpp can load, such as Irodori-TTS or Qwen3-TTS.
-- A voice GGUF (optional): a voice made from reference recordings, for Irodori-TTS. How to make one is in [speech.cpp](https://github.com/nyosegawa/speech.cpp), under `speech voice`.
+- Register the speech model itself here. A separate voice GGUF is not a speech model.
 
 ### Set it
 
-1. Open "Models and servers" below "Multilingual TTS" in Settings → "Text to speech (TTS)".
-2. Enter the file's location in "Model GGUF path" of "Japanese TTS" or "Multilingual TTS". Japanese speech uses "Japanese TTS"; other languages use "Multilingual TTS".
-3. For a voice GGUF, enter its location in "Voice GGUF path (optional)".
-4. Press Enter or leave the field to save it.
-5. For a voice GGUF, choose `custom` as the "Japanese voice name" or "Multilingual voice name" above. While the server runs, it is listed with the model's voices; while it is stopped, enter `custom`.
+1. Open Settings → "Advanced" → "Models of your own".
+2. Under "Register a model of your own", set "Use for" to "Reading Japanese" or "Reading other languages".
+3. Enter a display name and choose the model’s `.gguf` file.
+4. Press "Register". ASTAROT saves the file location, so leave the file there.
+5. Select "Use this model" beside the registered model.
 6. Turn on "Text to speech (TTS)" on the control panel. The server starts then.
 
 ### Use a server you run yourself
@@ -52,7 +52,7 @@ If you run a speech.cpp server yourself on your PC or on another PC on your LAN,
 | The model file of the bundled TTS server needs a newer version of ASTAROT | That ASTAROT is up to date (Settings → "Updater"). If it is, choose another file |
 | The model file of the bundled TTS server is a kind of model this version of ASTAROT cannot use | That the file is a speech model for speech.cpp, not a model for another program, and that ASTAROT is up to date (Settings → "Updater"). If both are, choose another file |
 
-A wrong voice name produces an error code when speech plays. For a voice GGUF, check that the voice name is `custom`.
+If the voice name causes an error, check that the selected model supports that voice.
 
 ## Speech recognition (ASR) {#asr}
 
@@ -64,9 +64,9 @@ A wrong voice name produces an error code when speech plays. For a voice GGUF, c
 
 ### Set it
 
-1. Open "Models and servers" under "On your PC (speech.cpp)" in Settings → "Speech recognition (ASR)", and look at "ASR + VAD".
-2. Enter the file locations in "Model GGUF path" and "VAD GGUF path". To tell speakers apart, also enter "Diarization GGUF path (optional)".
-3. Press Enter or leave the field to save it.
+1. Open Settings → "Advanced" → "Models of your own".
+2. Under "Use for", choose "Speech recognition". Enter a display name, choose the `.gguf` file and press "Register".
+3. Select "Use this model". Repeat these steps for "Voice activity detection (VAD)" and, if needed, "Telling speakers apart (optional)".
 4. Turn on "Mic input" or "Listening" on the control panel.
 
 If you run a recognition server of your own on your PC, choose the external server under "ASR server" in Settings → "Speech recognition (ASR)", and enter its URL.
