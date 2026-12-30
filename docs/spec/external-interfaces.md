@@ -58,7 +58,9 @@ Resident plugins start when a workflow is applied with an `init` frame and must 
 
 ## TRIMASEL
 
-Add TRIMASEL input (`core.trimasel_input`) under Inputs in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
+The VR Keyboard node is dedicated to TRIMASEL, an app for Japanese input. It receives text when you confirm it in TRIMASEL. The protocol accepts UTF-8 text in any language.
+
+Add VR Keyboard (`core.trimasel_input`) under Input in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
 
 While an applied workflow contains an enabled `core.trimasel_input` node, the core binds an OS-native local IPC receiver for confirmed text submitted by TRIMASEL (Linux: `$XDG_RUNTIME_DIR/astarot/trimasel-input.sock`, Windows: `\\.\pipe\astarot-trimasel-input-<SID>` with `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce`). Received lines are word-filtered and routed strictly along enabled graph paths from the node; `Stop all`, workflow switching, or shutdown closes the receiver immediately. See [ADR-044](../adr/adr-044-trimasel-input.md) for Protocol 2 framing, limits, and security checks.
 
@@ -171,6 +173,10 @@ The limits are set by constants in `native/adapters/src/websocket.rs`. Conversat
 For each message, `fan_out` handles all connections before the sender calls `yield_now`. Other connections never wait for a slow connection to drain. The limits above are on the application's buffers and intake, not on the OS socket buffers.
 
 ## OBS browser source
+
+With `OBS_TEXT_FILE` on (default off), a separate writer replaces `obs/caption.txt` under the settings directory with the latest allowed translation in UTF-8. It needs neither network server. It clears the file at startup, after the display duration, on Stop all, on disable and when the parent pipe closes. If both processes die together, stale content can remain until the writer starts again.
+
+The page connects to the authenticated WebSocket path `/obs`. Only completed microphone translations are on by default. `OBS_CHAT`, `OBS_SPEAKER`, `OBS_OCR` and `OBS_NAMES` independently allow submitted text, other voices, OCR and speaker names. Failed, unsupported and empty translations never reach this path. The general feed retains its own contract and shares the connection key.
 
 `native/adapters/src/obs/`. Serves the HTML that shows captions on a stream.
 
@@ -672,7 +678,9 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 ## TRIMASEL
 
-ワークフローの入力にTRIMASEL入力（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
+「VRキーボード」は日本語入力支援アプリのTRIMASELで確定したテキストを受け取る専用ノードです。通信にはUTF-8を使い、テキストの言語は限定しません。
+
+ワークフローの「入力」に「VRキーボード」（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
 
 新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。
 
@@ -787,6 +795,16 @@ Gemini Liveとの通常の対話でVRChatウィンドウを共有すると、返
 メッセージごとに`fan_out`が全接続を処理してから送信側が`yield_now`を呼ぶ。遅い接続のdrainを他の接続が待つことはない。上記はアプリケーションのバッファと受付の上限で、OSのソケットバッファの上限ではない。
 
 ## OBSブラウザソース
+
+`OBS_TEXT_FILE`をオンにすると、別プロセスが設定フォルダーの`obs/caption.txt`を許可した最新の訳で置き換える。初期状態はオフで、文字コードはUTF-8。サーバーは使わない。
+
+起動時と表示時間の経過後にファイルを空にする。全停止や出力解除のほか、親との通信が切れたときも空にする。両方のプロセスが同時に終了すると、次の出力開始まで残ることがある。
+
+ページは認証付きのWebSocketの`/obs`に接続する。既定ではマイクの確定発話の訳だけを送る。
+
+手入力には`OBS_CHAT`、相手の声には`OBS_SPEAKER`を使う。OCRは`OBS_OCR`、話者名は`OBS_NAMES`で個別に許可する。
+
+翻訳失敗、対応外、空の訳は送らない。一般の会話用の接続とキーを共有し、そちらの送信内容は変えない。
 
 `native/adapters/src/obs/`。配信画面に字幕を出すHTMLを配る。
 

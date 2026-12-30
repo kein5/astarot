@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. In CPUI, `/run/update_software` reports a download failure. Use the update page to install an update.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (603: get 263, set 160, delete 16, enable 48, disable 51, run 65)
+## Requests (618: get 268, set 160, delete 16, enable 53, disable 56, run 65)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -216,6 +216,21 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/websocket_auth_token` | get | accepted | masked in the log |
 | `/get/data/websocket_tls` | get | accepted |  |
 | `/get/data/websocket_server` | get | accepted |  |
+| `/get/data/obs_chat` | get | accepted |  |
+| `/set/enable/obs_chat` | enable | accepted |  |
+| `/set/disable/obs_chat` | disable | accepted |  |
+| `/get/data/obs_speaker` | get | accepted |  |
+| `/set/enable/obs_speaker` | enable | accepted |  |
+| `/set/disable/obs_speaker` | disable | accepted |  |
+| `/get/data/obs_ocr` | get | accepted |  |
+| `/set/enable/obs_ocr` | enable | accepted |  |
+| `/set/disable/obs_ocr` | disable | accepted |  |
+| `/get/data/obs_names` | get | accepted |  |
+| `/set/enable/obs_names` | enable | accepted |  |
+| `/set/disable/obs_names` | disable | accepted |  |
+| `/get/data/obs_text_file` | get | accepted |  |
+| `/set/enable/obs_text_file` | enable | waits |  |
+| `/set/disable/obs_text_file` | disable | waits |  |
 | `/get/data/websocket_speaker_names` | get | accepted | masked in the log |
 | `/set/enable/websocket_speaker_names` | enable | accepted | masked in the log |
 | `/set/disable/websocket_speaker_names` | disable | accepted | masked in the log |
@@ -769,7 +784,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`は取得失敗を返す。更新にはアプリの更新画面を使う。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（603件: 取得 263、設定 160、削除 16、有効化 48、無効化 51、実行 65）
+## 要求（618件: 取得 268、設定 160、削除 16、有効化 53、無効化 56、実行 65）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -973,6 +988,21 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/websocket_auth_token` | 取得 | 可 | ログで伏せる |
 | `/get/data/websocket_tls` | 取得 | 可 |  |
 | `/get/data/websocket_server` | 取得 | 可 |  |
+| `/get/data/obs_chat` | 取得 | 可 |  |
+| `/set/enable/obs_chat` | 有効化 | 可 |  |
+| `/set/disable/obs_chat` | 無効化 | 可 |  |
+| `/get/data/obs_speaker` | 取得 | 可 |  |
+| `/set/enable/obs_speaker` | 有効化 | 可 |  |
+| `/set/disable/obs_speaker` | 無効化 | 可 |  |
+| `/get/data/obs_ocr` | 取得 | 可 |  |
+| `/set/enable/obs_ocr` | 有効化 | 可 |  |
+| `/set/disable/obs_ocr` | 無効化 | 可 |  |
+| `/get/data/obs_names` | 取得 | 可 |  |
+| `/set/enable/obs_names` | 有効化 | 可 |  |
+| `/set/disable/obs_names` | 無効化 | 可 |  |
+| `/get/data/obs_text_file` | 取得 | 可 |  |
+| `/set/enable/obs_text_file` | 有効化 | 待つ |  |
+| `/set/disable/obs_text_file` | 無効化 | 待つ |  |
 | `/get/data/websocket_speaker_names` | 取得 | 可 | ログで伏せる |
 | `/set/enable/websocket_speaker_names` | 有効化 | 可 | ログで伏せる |
 | `/set/disable/websocket_speaker_names` | 無効化 | 可 | ログで伏せる |

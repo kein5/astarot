@@ -484,6 +484,30 @@ fn a_press_in_a_field_neither_moves_the_card_nor_opens_the_panel() {
 }
 
 #[test]
+fn the_rvc_card_changes_only_its_own_adjustments() {
+    use astarot_i18n::keys::voice;
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let mut desk = Desk::new();
+    desk.edit_a_copy();
+    desk.open(RVC);
+    let before = desk.config("DIRECT_VOICE_SETTINGS");
+    for (label, value) in [
+        (voice::VC_RVC_PROTECT, "0.33"),
+        (voice::VC_RVC_FILTER_RADIUS, "3"),
+        (voice::VC_RVC_RMS_MIX_RATE, "0.75"),
+    ] {
+        desk.click_on(Role::SpinButton, &field(RVC, label));
+        desk.select_all();
+        desk.typed(value);
+        desk.key(Key::Enter);
+    }
+    let node = desk.node("rvc.self");
+    assert_eq!((node.own_protect(), node.own_filter_radius(), node.own_rms_mix_rate()), (Some(0.33), Some(3), Some(0.75)));
+    assert_eq!(desk.config("DIRECT_VOICE_SETTINGS"), before);
+    desk.done();
+}
+
+#[test]
 fn a_stepper_makes_one_edit_that_the_panel_shows_and_the_panel_changes_the_card() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let mut desk = Desk::new();
@@ -1176,11 +1200,33 @@ fn large_text_and_a_narrow_window_keep_every_field_in_its_card() {
         desk.go_to(&name);
         desk.click_on(Role::Button, &name);
         desk.frames(12);
-        let fields: Vec<_> = desk.ctx.accessibility().nodes.iter()
-            .filter(|(_, node)| node.role() == Role::SpinButton).filter_map(|(_, node)| node.bounds()).collect();
-        assert_eq!(fields.len(), 2, "{width} at {scaling}%");
-        let (left, top) = desk.on_card("rvc.self", 0.0, 74.0);
+        let fields = |desk: &Desk| desk.ctx.accessibility().nodes.iter()
+            .filter(|(_, node)| node.role() == Role::SpinButton).filter_map(|(_, node)| node.bounds()).collect::<Vec<_>>();
         let viewport = desk.app.node_graph().canvas.viewport;
+        let bottom = f64::from(viewport.y + viewport.h);
+        let initial = fields(&desk);
+        assert_eq!(initial.len(), 5, "{width} at {scaling}%");
+        // Pointer expansion leaves the camera in place. The original pitch and index
+        // fields must still fit there. Keyboard expansion brings the taller card into view.
+        let (left, top) = desk.on_card("rvc.self", 0.0, 74.0);
+        let mut above = f64::from(top);
+        for bounds in &initial[..2] {
+            assert!(bounds.y0 >= above && bounds.x0 >= f64::from(left) && bounds.x1 <= f64::from(left + 284.0));
+            assert!(bounds.y1 <= bottom && bounds.y1 - bounds.y0 >= 24.0);
+            above = bounds.y1;
+        }
+        desk.done();
+        let mut desk = Desk::sized(width, height, scaling);
+        desk.go_to(&name);
+        desk.app.node_graph_mut().canvas.request_focus_node("rvc.self".into());
+        desk.frames(2);
+        desk.key(Key::Tab);
+        desk.key(Key::Enter);
+        desk.frames(12);
+        let fields = fields(&desk);
+        assert_eq!(fields.len(), 5);
+        assert!(fields[0].y0 >= f64::from(viewport.y), "{viewport:?} {fields:?}");
+        let (left, top) = desk.on_card("rvc.self", 0.0, 74.0);
         let mut above = f64::from(top);
         for bounds in fields {
             let what = format!("{width} at {scaling}%: {bounds:?} in {left}, {top}");

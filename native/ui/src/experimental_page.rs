@@ -27,8 +27,8 @@ use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::{
-    ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_group, setting_toggle_row,
-    setting_toggle_row_with_lead, status_readout,
+    ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_toggle_row,
+    setting_toggle_row_with_lead,
 };
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ use crate::core_link::CoreLink;
 use crate::setting_rows::{TextRow, Texts, Writes, land, page_pointer, said_under, text_row};
 use crate::settings_frame::{PageId, PageUi, sections};
 
-/// The proxy switch is available only after opting in to Talk AI.
+/// The proxy and Codex switches are available only after opting in to Talk AI.
 pub const FEATURES: &[(&str, Key, Key, Key)] = &[
     ("saved_phrases", text::items::saved_phrases::LABEL, own_text::SAVED_PHRASES_DESC, text::items::saved_phrases::LEAD),
     ("talk_ai_conversation", text::items::talk_ai_conversation::LABEL, text::items::talk_ai_conversation::DESC, text::items::talk_ai_conversation::LEAD),
@@ -57,6 +57,7 @@ pub const FEATURES: &[(&str, Key, Key, Key)] = &[
         text::items::sound_events::DESC,
         text::items::sound_events::LEAD,
     ),
+    ("talk_ai_codex", text::items::talk_ai_codex::LABEL, text::items::talk_ai_codex::DESC, text::items::talk_ai_codex::LEAD),
 ];
 
 /// The avatar link's parts, with their words, and the parameters each part names.
@@ -99,6 +100,7 @@ pub fn feature_row_id(feature: &str) -> &'static str {
     match feature {
         "saved_phrases" => "experimental_features.saved_phrases",
         "talk_ai_conversation" => "experimental_features.talk_ai_conversation",
+        "talk_ai_codex" => "experimental_features.talk_ai_codex",
         "talk_ai_proxy" => "experimental_features.talk_ai_proxy",
         "own_voice" => "experimental_features.own_voice",
         "avatar_parameters" => "experimental_features.avatar_parameters",
@@ -299,46 +301,52 @@ impl ExperimentalPage {
         let features = config.read_json(keys::EXPERIMENTAL_FEATURES);
         let avatar = AvatarParameters::of(&config.read_json(keys::AVATAR_PARAMETERS));
         page.section(ui, sections::EXPERIMENTAL_FEATURES, |ui, page| {
-            setting_group(ui, theme, &text::SECTION_LABEL.to_string(), |ui| {
-                // The heading's note: these features are tried out, and off until turned on.
-                status_readout(ui, theme, ReadoutTone::Info, &text::NOTICE.to_string());
-                for &(id, label, description, lead) in FEATURES {
-                    if id == "talk_ai_proxy" && !is_feature_on(&features, "talk_ai_conversation") {
-                        continue;
-                    }
-                    let on = is_feature_on(&features, id);
-                    let row = feature_row_id(id);
-                    if let Some(on) = self.switch(ui, theme, page, row, label, description, Some(lead), on, ready) {
-                        if let Some(link) = link {
-                            let payload = one(id, json!(on));
-                            self.writes.send_command(
-                                link,
-                                row,
-                                CoreCommand::SetExperimentalFeatures(
-                                    Option::<ExperimentalFeaturesChange>::from_request(&payload),
-                                ),
-                            );
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&text::SECTION_LABEL.to_string()}>
+                    {
+                        // The heading's note: these features are tried out, and off until turned on.
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&text::NOTICE.to_string()} />
+                        });
+                        for &(id, label, description, lead) in FEATURES {
+                            if matches!(id, "talk_ai_proxy" | "talk_ai_codex") && !is_feature_on(&features, "talk_ai_conversation") {
+                                continue;
+                            }
+                            let on = is_feature_on(&features, id);
+                            let row = feature_row_id(id);
+                            if let Some(on) = self.switch(ui, theme, page, row, label, description, Some(lead), on, ready) {
+                                if let Some(link) = link {
+                                    let payload = one(id, json!(on));
+                                    self.writes.send_command(
+                                        link,
+                                        row,
+                                        CoreCommand::SetExperimentalFeatures(
+                                            Option::<ExperimentalFeaturesChange>::from_request(&payload),
+                                        ),
+                                    );
+                                }
+                                ui.request_repaint();
+                            }
+                            if id == "own_voice" && let Some(link) = link {
+                                self.voice(ui, theme, link, on);
+                            }
+                            if !on {
+                                continue;
+                            }
+                            if id == "saved_phrases" {
+                                let label = text::items::saved_phrases::page::LABEL.to_string();
+                                let description = text::items::saved_phrases::page::DESC.to_string();
+                                let action = astarot_i18n::keys::config_page::side_menu_labels::SAVED_PHRASES.to_string();
+                                if page_pointer(ui, theme, page, &label, Some(&description), &action) {
+                                    open = Some(PageId::SavedPhrases);
+                                }
+                            }
+                            if id == "avatar_parameters" {
+                                self.avatar(ui, theme, page, &avatar, link, ready);
+                            }
                         }
-                        ui.request_repaint();
                     }
-                    if id == "own_voice" && let Some(link) = link {
-                        self.voice(ui, theme, link, on);
-                    }
-                    if !on {
-                        continue;
-                    }
-                    if id == "saved_phrases" {
-                        let label = text::items::saved_phrases::page::LABEL.to_string();
-                        let description = text::items::saved_phrases::page::DESC.to_string();
-                        let action = astarot_i18n::keys::config_page::side_menu_labels::SAVED_PHRASES.to_string();
-                        if page_pointer(ui, theme, page, &label, Some(&description), &action) {
-                            open = Some(PageId::SavedPhrases);
-                        }
-                    }
-                    if id == "avatar_parameters" {
-                        self.avatar(ui, theme, page, &avatar, link, ready);
-                    }
-                }
+                </setting_group>
             });
         });
         open
@@ -362,7 +370,9 @@ impl ExperimentalPage {
                         message = words::STARTING.to_string();
                     }
                 }
-                status_readout(ui, theme, ReadoutTone::Info, &message);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&message} />
+                });
                 ui.request_repaint();
                 return;
             }
@@ -371,7 +381,9 @@ impl ExperimentalPage {
         }
         let registered = core.has_own_voice_data();
         if on && !registered && cfg!(any(windows, target_os = "linux")) {
-            status_readout(ui, theme, ReadoutTone::Info, &words::CONSENT.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&words::CONSENT.to_string()} />
+            });
             if ui.button(&words::ENROLL.to_string()).outline().disabled(!core.recognition_stopped()).response().clicked() {
                 let recording = Recording { enrollment: Arc::default(), seconds: Arc::new(AtomicU32::new(u32::MAX)) };
                 self.voice_task = core.start_voice_enrollment(recording.enrollment.clone(), recording.seconds.clone());
@@ -382,7 +394,9 @@ impl ExperimentalPage {
         }
         if registered {
             if core.own_voice_registered() {
-                status_readout(ui, theme, ReadoutTone::Info, &words::REGISTERED.to_string());
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Info} message={&words::REGISTERED.to_string()} />
+                });
             }
             if ui.button(&words::DELETE.to_string()).outline().response().clicked() {
                 let core = core.clone();
@@ -392,7 +406,9 @@ impl ExperimentalPage {
             }
         }
         if self.voice_error {
-            status_readout(ui, theme, ReadoutTone::Warning, &words::FAILED.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&words::FAILED.to_string()} />
+            });
         }
     }
 
@@ -514,16 +530,8 @@ mod tests {
 
     #[test]
     fn switches_match_the_core() {
-        // Experimental feature IDs reserved in the core schema without a CPUI switch (#3038, ADR-020 D5).
-        const UNWIRED_IN_UI: &[&str] = &["talk_ai_codex"];
         let ids: Vec<&str> = FEATURES.iter().map(|(id, ..)| *id).collect();
-        let core_ids: Vec<&str> = astarot_core::config::schema::EXPERIMENTAL_FEATURE_IDS
-            .iter()
-            .copied()
-            .filter(|id| !UNWIRED_IN_UI.contains(id))
-            .collect();
-        assert!(core_ids.contains(&"talk_ai_proxy"));
-        assert_eq!(ids, core_ids);
+        assert_eq!(ids, astarot_core::config::schema::EXPERIMENTAL_FEATURE_IDS);
         let parts: Vec<&str> = AVATAR_DEFAULT_NAMES.iter().map(|(part, _)| *part).collect();
         let core: Vec<&str> = astarot_core::config::schema::AVATAR_PARAMETER_NAMES.iter().map(|(part, _)| *part).collect();
         assert_eq!(parts, core);

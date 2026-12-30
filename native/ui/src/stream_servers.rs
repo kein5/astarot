@@ -33,7 +33,7 @@ use astarot_i18n::keys::path_picker;
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, setting_row_with_focus};
 
 use crate::core_link::CoreLink;
 use crate::fetch_flow::review_buttons;
@@ -442,191 +442,260 @@ impl StreamServers {
             let label = label.to_string();
             setting_row_with_focus(ui, theme, &label, None, |ui| {
                 let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    // i18n-exempt: a URL, with dots in place of its key
-                    ui.text(&url.shown).mono().text_size(small).selectable();
-                    if let Some(note) = note {
-                        ui.text(note.to_string()).text_size(small).text_color(theme.palette.description_text);
-                    }
-                    let response = ui.button(action.to_string()).small().outline().disabled(url_waits).response();
-                    if !url_waits {
-                        page.reveal_target(ui, id, &response);
-                    }
-                    focused = response.focused();
-                    if response.clicked() && !url_waits {
-                        *copy = Some((id, url.url.clone()));
-                    }
-                    if copied.as_ref().is_some_and(|(row, copied)| *row == id && *copied == url.url) {
-                        status_readout(ui, theme, ReadoutTone::Info, &text::gpu_check::COPIED.to_string());
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-xs">
+                        {
+                            // i18n-exempt: a URL, with dots in place of its key
+                            ui.text(&url.shown).mono().text_size(small).selectable();
+                            if let Some(note) = note {
+                                ui.text(note.to_string()).text_size(small).text_color(theme.palette.description_text);
+                            }
+                            let response = ui.button(action.to_string()).small().outline().disabled(url_waits).response();
+                            if !url_waits {
+                                page.reveal_target(ui, id, &response);
+                            }
+                            focused = response.focused();
+                            if response.clicked() && !url_waits {
+                                *copy = Some((id, url.url.clone()));
+                            }
+                            if copied.as_ref().is_some_and(|(row, copied)| *row == id && *copied == url.url) {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Info} message={&text::gpu_check::COPIED.to_string()} />
+                                });
+                            }
+                        }
+                    </col>
                 });
                 focused
             });
         };
 
         page.section(ui, sections::ADVANCED_WEBSOCKET, |ui, page| {
-            setting_group(ui, theme, WEBSOCKET_TITLE, |ui| {
-                // While the OBS Browser Source is on, or is being turned on or off, the server it
-                // needs takes no change: a stop sent meanwhile would stop the OBS source too.
-                let obs_changes = self.writes.is_pending(rows::OBS);
-                let locked = if obs_on || obs_changes { Some(text::enable_websocket::LOCKED_BY_OBS_BROWSER_SOURCE.to_string()) } else { None };
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::WEBSOCKET,
-                        label: text::enable_websocket::LABEL,
-                        description: None,
-                        on: config.read(keys::WEBSOCKET_SERVER),
-                        name: "websocket_server",
-                        blocked: locked.as_deref(),
-                    },
-                );
-                let row = TextRow {
-                    blocked: None,
-                    range: None,
-                    id: rows::HOST,
-                    label: text::websocket_host::LABEL,
-                    description: Some(text::websocket_host::DESC),
-                    saved: &host,
-                    placeholder: Some(example_placeholder("127.0.0.1")),
-                    width: 200.0,
-                    disabled: !ready,
-                    pending: self.writes.is_pending(rows::HOST),
-                    refusal: self.writes.refusal(rows::HOST),
-                };
-                typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::HOST, text)));
-                number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &PORT, &mut typed);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={WEBSOCKET_TITLE}>
+                    {
+                        // While the OBS Browser Source is on, or is being turned on or off, the server it
+                        // needs takes no change: a stop sent meanwhile would stop the OBS source too.
+                        let obs_changes = self.writes.is_pending(rows::OBS);
+                        let locked = if obs_on || obs_changes { Some(text::enable_websocket::LOCKED_BY_OBS_BROWSER_SOURCE.to_string()) } else { None };
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::WEBSOCKET,
+                                label: text::enable_websocket::LABEL,
+                                description: None,
+                                on: config.read(keys::WEBSOCKET_SERVER),
+                                name: "websocket_server",
+                                blocked: locked.as_deref(),
+                            },
+                        );
+                        let row = TextRow {
+                            blocked: None,
+                            range: None,
+                            id: rows::HOST,
+                            label: text::websocket_host::LABEL,
+                            description: Some(text::websocket_host::DESC),
+                            saved: &host,
+                            placeholder: Some(example_placeholder("127.0.0.1")),
+                            width: 200.0,
+                            disabled: !ready,
+                            pending: self.writes.is_pending(rows::HOST),
+                            refusal: self.writes.refusal(rows::HOST),
+                        };
+                        typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::HOST, text)));
+                        number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &PORT, &mut typed);
 
-                // The certificate and the key: two fields, each with a button that chooses a
-                // file, saved together.
-                let pending = self.writes.is_pending(TLS_PAIR);
-                let saved = (config.read(keys::WEBSOCKET_TLS_CERT_FILE), config.read(keys::WEBSOCKET_TLS_KEY_FILE));
-                let (mut group_focused, mut submitted) = (false, false);
-                let fields = [
-                    (rows::TLS_CERT, text::websocket_tls_cert_file::LABEL, text::websocket_tls_cert_file::DESC, &saved.0),
-                    (rows::TLS_KEY, text::websocket_tls_key_file::LABEL, text::websocket_tls_key_file::DESC, &saved.1),
-                ];
-                // Both empty is the state that keeps the server on your PC. One of the two
-                // alone is not sent, so the empty half of a half-filled pair does not promise
-                // that state.
-                let pair_empty = fields.iter().all(|(id, _, _, saved)| {
-                    // What is typed, where the field was changed; the saved path otherwise, so
-                    // that a change from another screen is not read a frame late.
-                    let current = if self.texts.is_changed(id) { self.texts.text(id).unwrap_or(saved) } else { saved };
-                    current.trim().is_empty()
-                });
-                let tls_placeholder = pair_empty.then(|| placeholder_text::TLS_EMPTY.to_string());
-                for (id, label_key, description, saved) in fields {
-                    let label = label_key.to_string();
-                    let description = description.to_string();
-                    setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                        let mut focused = false;
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { blocked: None, range: None, id, name: &label, description: Some(&description), saved, placeholder: tls_placeholder.as_deref(), width: None, disabled: !ready, pending };
-                            let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
-                            submitted |= entered;
-                            let disabled = !ready || pending || !dialogs.is_available();
-                            let words = tr!(path_picker::CHOOSE_FILE_FOR, field = &label).to_string();
-                            let button = ui.button(tr!(path_picker::CHOOSE_FILE)).small().outline().disabled(disabled).aria_label(&words).aria_description(&description).response();
-                            if !disabled {
-                                page.tab_stop(&button);
-                            }
-                            if button.clicked() && !disabled {
-                                pick = Some((id, label_key));
-                            }
-                            focused = field_focused || button.focused();
-                            if id == rows::TLS_KEY {
-                                // What is said of the pair is said under its second field.
-                                let problem = self.texts.problem(rows::TLS_KEY).or(self.picker_problem.as_deref()).or(self.writes.refusal(TLS_PAIR));
-                                said_under(ui, theme, None, problem);
-                            }
+                        // The certificate and the key: two fields, each with a button that chooses a
+                        // file, saved together.
+                        let pending = self.writes.is_pending(TLS_PAIR);
+                        let saved = (config.read(keys::WEBSOCKET_TLS_CERT_FILE), config.read(keys::WEBSOCKET_TLS_KEY_FILE));
+                        let (mut group_focused, mut submitted) = (false, false);
+                        let fields = [
+                            (rows::TLS_CERT, text::websocket_tls_cert_file::LABEL, text::websocket_tls_cert_file::DESC, &saved.0),
+                            (rows::TLS_KEY, text::websocket_tls_key_file::LABEL, text::websocket_tls_key_file::DESC, &saved.1),
+                        ];
+                        // Both empty is the state that keeps the server on your PC. One of the two
+                        // alone is not sent, so the empty half of a half-filled pair does not promise
+                        // that state.
+                        let pair_empty = fields.iter().all(|(id, _, _, saved)| {
+                            // What is typed, where the field was changed; the saved path otherwise, so
+                            // that a change from another screen is not read a frame late.
+                            let current = if self.texts.is_changed(id) { self.texts.text(id).unwrap_or(saved) } else { saved };
+                            current.trim().is_empty()
                         });
-                        group_focused |= focused;
-                        focused
-                    });
-                }
-                // Enter in either field, or the keyboard left the two fields and their buttons.
-                // Not while a picker is open, nor right after it gave one of the two: the
-                // keyboard was taken by the picker's window, not moved on by the user.
-                let picking = [CERT_PICKER, KEY_PICKER].into_iter().any(|picker| dialogs.is_pending(&DialogKey::new(picker)));
-                if group_focused {
-                    self.tls_held = false;
-                }
-                let stays = group_focused || picking || self.tls_held;
-                let cert_changed = self.texts.settle(rows::TLS_CERT, &saved.0, stays, submitted).is_some();
-                let key_changed = self.texts.settle(rows::TLS_KEY, &saved.1, stays, submitted).is_some();
-                save_tls = cert_changed || key_changed;
-
-                let url = websocket_url(&host, config.read(keys::WEBSOCKET_PORT), &token);
-                url_row(ui, page, rows::URL, text::websocket_url::LABEL, text::websocket_url::COPY, &url, None, &mut copy);
-
-                let label = text::websocket_token::LABEL.to_string();
-                let description = text::websocket_token::DESC.to_string();
-                setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let disabled = !ready || self.writes.is_pending(rows::TOKEN);
-                        let response = ui.button(tr!(text::websocket_token::CONFIRM_OK)).small().outline().disabled(disabled).aria_label(&label).aria_description(&description).response();
-                        land(ui, page, rows::TOKEN, &response, disabled);
-                        ask_token = response.clicked() && !disabled;
-                        focused = response.focused();
-                        said_under(ui, theme, None, self.writes.refusal(rows::TOKEN));
-                        if self.token_made {
-                            status_readout(ui, theme, ReadoutTone::Active, &text::websocket_token::DONE.to_string());
+                        let tls_placeholder = pair_empty.then(|| placeholder_text::TLS_EMPTY.to_string());
+                        for (id, label_key, description, saved) in fields {
+                            let label = label_key.to_string();
+                            let description = description.to_string();
+                            setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+                                let mut focused = false;
+                                segal_cpui::view!(ui, theme, {
+                                    <col class="w-full gap-xs">
+                                        {
+                                            let spec = TextSpec { blocked: None, range: None, id, name: &label, description: Some(&description), saved, placeholder: tls_placeholder.as_deref(), width: None, disabled: !ready, pending };
+                                            let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
+                                            submitted |= entered;
+                                            let disabled = !ready || pending || !dialogs.is_available();
+                                            let words = tr!(path_picker::CHOOSE_FILE_FOR, field = &label).to_string();
+                                            let button = ui.button(tr!(path_picker::CHOOSE_FILE)).small().outline().disabled(disabled).aria_label(&words).aria_description(&description).response();
+                                            if !disabled {
+                                                page.tab_stop(&button);
+                                            }
+                                            if button.clicked() && !disabled {
+                                                pick = Some((id, label_key));
+                                            }
+                                            focused = field_focused || button.focused();
+                                            if id == rows::TLS_KEY {
+                                                // What is said of the pair is said under its second field.
+                                                let problem = self.texts.problem(rows::TLS_KEY).or(self.picker_problem.as_deref()).or(self.writes.refusal(TLS_PAIR));
+                                                said_under(ui, theme, None, problem);
+                                            }
+                                        }
+                                    </col>
+                                });
+                                group_focused |= focused;
+                                focused
+                            });
                         }
-                    });
-                    focused
-                });
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::SPEAKER_NAMES,
-                        label: text::websocket_speaker_names::LABEL,
-                        description: Some(text::websocket_speaker_names::DESC),
-                        on: config.read(keys::WEBSOCKET_SPEAKER_NAMES),
-                        name: "websocket_speaker_names",
-                        blocked: None,
-                    },
-                );
+                        // Enter in either field, or the keyboard left the two fields and their buttons.
+                        // Not while a picker is open, nor right after it gave one of the two: the
+                        // keyboard was taken by the picker's window, not moved on by the user.
+                        let picking = [CERT_PICKER, KEY_PICKER].into_iter().any(|picker| dialogs.is_pending(&DialogKey::new(picker)));
+                        if group_focused {
+                            self.tls_held = false;
+                        }
+                        let stays = group_focused || picking || self.tls_held;
+                        let cert_changed = self.texts.settle(rows::TLS_CERT, &saved.0, stays, submitted).is_some();
+                        let key_changed = self.texts.settle(rows::TLS_KEY, &saved.1, stays, submitted).is_some();
+                        save_tls = cert_changed || key_changed;
+
+                        let url = websocket_url(&host, config.read(keys::WEBSOCKET_PORT), &token);
+                        url_row(ui, page, rows::URL, text::websocket_url::LABEL, text::websocket_url::COPY, &url, None, &mut copy);
+
+                        let label = text::websocket_token::LABEL.to_string();
+                        let description = text::websocket_token::DESC.to_string();
+                        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+                            let mut focused = false;
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        let disabled = !ready || self.writes.is_pending(rows::TOKEN);
+                                        let response = ui.button(tr!(text::websocket_token::CONFIRM_OK)).small().outline().disabled(disabled).aria_label(&label).aria_description(&description).response();
+                                        land(ui, page, rows::TOKEN, &response, disabled);
+                                        ask_token = response.clicked() && !disabled;
+                                        focused = response.focused();
+                                        said_under(ui, theme, None, self.writes.refusal(rows::TOKEN));
+                                        if self.token_made {
+                                            segal_cpui::view!(ui, theme, {
+                                                <status_readout tone={ReadoutTone::Active} message={&text::websocket_token::DONE.to_string()} />
+                                            });
+                                        }
+                                    }
+                                </col>
+                            });
+                            focused
+                        });
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::SPEAKER_NAMES,
+                                label: text::websocket_speaker_names::LABEL,
+                                description: Some(text::websocket_speaker_names::DESC),
+                                on: config.read(keys::WEBSOCKET_SPEAKER_NAMES),
+                                name: "websocket_speaker_names",
+                                blocked: None,
+                            },
+                        );
+                    }
+                </setting_group>
             });
         });
 
         page.section(ui, sections::ADVANCED_OBS, |ui, page| {
-            setting_group(ui, theme, &tr!(text::obs_browser_source::SECTION_LABEL).to_string(), |ui| {
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::OBS,
-                        label: text::enable_obs_browser_source::LABEL,
-                        description: Some(text::enable_obs_browser_source::DESC),
-                        on: obs_on,
-                        name: "obs_browser_source",
-                        blocked: None,
-                    },
-                );
-                let url = obs_url(&host, config.read(keys::OBS_BROWSER_SOURCE_PORT), &token);
-                // That the URL carries a key is said while the page is served.
-                let note = obs_on.then_some(text::obs_browser_source_url::DESC);
-                url_row(ui, page, rows::OBS_URL, text::obs_browser_source_url::LABEL, text::obs_browser_source_url::COPY, &url, note, &mut copy);
-                number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_PORT, &mut typed);
-                for number in &OBS_NUMBERS {
-                    number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, number, &mut typed);
-                }
-                color_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_FONT_COLOR, &mut typed);
-                number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_OUTLINE_THICKNESS, &mut typed);
-                color_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_OUTLINE_COLOR, &mut typed);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::obs_browser_source::SECTION_LABEL).to_string()}>
+                    {
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::OBS,
+                                label: text::enable_obs_browser_source::LABEL,
+                                description: Some(text::enable_obs_browser_source::DESC),
+                                on: obs_on,
+                                name: "obs_browser_source",
+                                blocked: None,
+                            },
+                        );
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_chat",
+                            label: text::obs_chat::LABEL,
+                            description: Some(text::obs_chat::DESC),
+                            on: config.read(keys::OBS_CHAT),
+                            name: "obs_chat",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_speaker",
+                            label: text::obs_speaker::LABEL,
+                            description: Some(text::obs_speaker::DESC),
+                            on: config.read(keys::OBS_SPEAKER),
+                            name: "obs_speaker",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_ocr",
+                            label: text::obs_ocr::LABEL,
+                            description: Some(text::obs_ocr::DESC),
+                            on: config.read(keys::OBS_OCR),
+                            name: "obs_ocr",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_names",
+                            label: text::obs_names::LABEL,
+                            description: Some(text::obs_names::DESC),
+                            on: config.read(keys::OBS_NAMES),
+                            name: "obs_names",
+                            blocked: None,
+                        });
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow {
+                            id: "advanced.obs_text_file",
+                            label: text::obs_text_file::LABEL,
+                            description: Some(text::obs_text_file::DESC),
+                            on: config.read(keys::OBS_TEXT_FILE),
+                            name: "obs_text_file",
+                            blocked: None,
+                        });
+                        if config.read(keys::OBS_TEXT_FILE) {
+                            let path = astarot_core::controller::obs_text::path(&config.environment().state_dir).to_string_lossy().into_owned();
+                            let file = CopiedUrl { shown: "caption.txt".to_owned(), url: path };
+                            url_row(ui, page, "advanced.obs_caption_path", text::obs_text_file::PATH, text::obs_text_file::COPY, &file, None, &mut copy);
+                        }
+                        let url = obs_url(&host, config.read(keys::OBS_BROWSER_SOURCE_PORT), &token);
+                        // That the URL carries a key is said while the page is served.
+                        let note = obs_on.then_some(text::obs_browser_source_url::DESC);
+                        url_row(ui, page, rows::OBS_URL, text::obs_browser_source_url::LABEL, text::obs_browser_source_url::COPY, &url, note, &mut copy);
+                        number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_PORT, &mut typed);
+                        for number in &OBS_NUMBERS {
+                            number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, number, &mut typed);
+                        }
+                        color_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_FONT_COLOR, &mut typed);
+                        number_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_OUTLINE_THICKNESS, &mut typed);
+                        color_row(ui, theme, page, &mut self.texts, &self.writes, config, ready, &OBS_OUTLINE_COLOR, &mut typed);
+                    }
+                </setting_group>
             });
         });
 
@@ -635,10 +704,16 @@ impl StreamServers {
         if ui.is_dialog_open(TOKEN_DIALOG) {
             let title = text::websocket_token::CONFIRM_TITLE.to_string();
             dialog(ui, theme, TOKEN_DIALOG, &title, |ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.text(tr!(text::websocket_token::CONFIRM_BODY));
-                    let (no, yes) = (text::websocket_token::CONFIRM_CANCEL.to_string(), text::websocket_token::CONFIRM_OK.to_string());
-                    (cancel, make) = review_buttons(ui, theme.spacing.small, &no, &yes, true, !ready);
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-sm">
+                        {
+                            segal_cpui::view!(ui, theme, {
+                                <text>{tr!(text::websocket_token::CONFIRM_BODY)}</text>
+                            });
+                            let (no, yes) = (text::websocket_token::CONFIRM_CANCEL.to_string(), text::websocket_token::CONFIRM_OK.to_string());
+                            (cancel, make) = review_buttons(ui, theme.spacing.small, &no, &yes, true, !ready);
+                        }
+                    </col>
                 });
             });
         }

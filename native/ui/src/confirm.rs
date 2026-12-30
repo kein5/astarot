@@ -23,7 +23,9 @@ pub(crate) fn ask(
             // As close under the title as in an alert.
             let gap = ui.theme().spacing;
             ui.column().w_fill().mt(-1.25 * gap).children(|ui| {
-                ui.text(description).text_color(theme.palette.description_text);
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-muted">{description}</text>
+                });
             });
         }
         answers(ui, theme, |ui| {

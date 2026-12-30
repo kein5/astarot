@@ -658,7 +658,14 @@ pub struct Subtitle {
     pub translations: Vec<Translation>,
     /// Who spoke a realtime caption, by the speech server's labels ("A", "B", ...), in the
     /// order they spoke (#447). Empty when the voices were not told apart.
-    pub speakers: Vec<String>,
+    pub speakers: Vec<Speaker>,
+}
+
+/// Keep the session label for later renames, separate from its localized fallback.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Speaker {
+    pub label: String,
+    pub fallback: String,
 }
 
 /// The sessions whose names are kept.
@@ -680,14 +687,15 @@ impl Names {
 }
 
 /// Who spoke, as the logs write it: each label's name if the user gave one, else the
-/// label, joined by "·" ("Mika·B").
-fn who(speakers: &[String], names: &[(String, String)]) -> Option<String> {
+/// localized fallback, joined by "·" ("Mika·Speaker B").
+fn who(speakers: &[Speaker], names: &[(String, String)]) -> Option<String> {
     if speakers.is_empty() {
         return None;
     }
     let parts: Vec<&str> = speakers
         .iter()
-        .map(|label| names.iter().find(|(named, _)| named == label).map_or(label.as_str(), |(_, name)| name.as_str()))
+        .map(|speaker| names.iter().find(|(label, _)| label == &speaker.label)
+            .map_or(speaker.fallback.as_str(), |(_, name)| name.as_str()))
         .collect();
     let joined = parts.join("·");
     Some(if joined.chars().count() > MAX_WHO { format!("{}…", joined.chars().take(MAX_WHO - 1).collect::<String>()) } else { joined })
@@ -1362,12 +1370,16 @@ mod tests {
         assert_eq!(subtitles.publish_caption(caption("mic", "n", "0"), CaptionState::Final, 2, Direction::Send, said("0"), &mut show), Ok(None));
     }
 
+    fn speaker(label: &str) -> Speaker {
+        Speaker { label: label.into(), fallback: format!("話者{label}") }
+    }
+
     #[test]
     fn who_spoke_is_written_with_the_names_given_else_the_labels() {
-        let labels = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let labels = |l: &[&str]| l.iter().map(|s| speaker(s)).collect::<Vec<_>>();
         let names = vec![("A".to_string(), "ミカ".to_string())];
-        assert_eq!(who(&labels(&["A", "B"]), &names).as_deref(), Some("ミカ·B"));
-        assert_eq!(who(&labels(&["B"]), &[]).as_deref(), Some("B"));
+        assert_eq!(who(&labels(&["A", "B"]), &names).as_deref(), Some("ミカ·話者B"));
+        assert_eq!(who(&labels(&["B"]), &[]).as_deref(), Some("話者B"));
         assert_eq!(who(&[], &names), None);
         let long = vec![("A".to_string(), "x".repeat(32)), ("B".to_string(), "y".repeat(32))];
         let written = who(&labels(&["A", "B"]), &long).unwrap();
@@ -1379,7 +1391,7 @@ mod tests {
     fn naming_a_voice_draws_the_large_log_again_only_for_its_session() {
         let subtitles = renderer();
         let id: CaptionId = ("speaker".into(), "n1".into(), "1".into());
-        let spoken = Subtitle { original: Some("こんにちは".into()), speakers: vec!["A".into()], ..Subtitle::default() };
+        let spoken = Subtitle { original: Some("こんにちは".into()), speakers: vec![speaker("A")], ..Subtitle::default() };
         let mut show = |_: &LargePicture| true;
         assert_eq!(subtitles.publish_caption(id, CaptionState::Final, 1, Direction::Receive, spoken, &mut show), Ok(Some(true)));
         let mut drawn = 0;
@@ -1410,11 +1422,11 @@ mod tests {
             original: Some("こんにちは".into()),
             language: Some("Japanese".into()),
             translations: vec![Translation { text: "Hello".into(), language: "English".into(), readings: Vec::new() }],
-            speakers: vec!["A".into(), "B".into()],
+            speakers: vec![speaker("A"), speaker("B")],
             ..Subtitle::default()
         };
         let plain = subtitles.renderer.small_log(&spoken, None).unwrap();
-        let named = subtitles.renderer.small_log(&spoken, Some("ミカ·B")).unwrap();
+        let named = subtitles.renderer.small_log(&spoken, Some("ミカ·話者B")).unwrap();
         assert_eq!(named.width, plain.width);
         assert!(named.height > plain.height, "a row for who spoke");
         assert!(rows_with(&plain, TEXT_RECEIVE).is_empty(), "no one is written without a name or a label");
@@ -1484,7 +1496,7 @@ mod tests {
             subtitle: Subtitle { original: Some("こんにちは".into()), language: Some("Japanese".into()), ..Subtitle::default() },
             time: "12:34".into(),
             caption: None,
-            who: Some("ミカ·B".into()),
+            who: Some("ミカ·話者B".into()),
         };
         let sent = Entry {
             direction: Direction::Send,
@@ -1506,10 +1518,10 @@ mod tests {
         let subtitles = renderer();
         assert!(!subtitles.set_speaker_names("n1", vec![("A".into(), "ミカ".into())], &mut |_| panic!("no large log is shown")));
         let names = subtitles.names.lock().unwrap().clone();
-        let labels = vec!["A".to_string()];
+        let labels = vec![speaker("A")];
         assert_eq!(who(&labels, names.of(Some("n1"))).as_deref(), Some("ミカ"));
-        assert_eq!(who(&labels, names.of(Some("n2"))).as_deref(), Some("A"), "another session's voices go by their labels");
-        assert_eq!(who(&labels, names.of(None)).as_deref(), Some("A"));
+        assert_eq!(who(&labels, names.of(Some("n2"))).as_deref(), Some("話者A"), "another session's voices go by their labels");
+        assert_eq!(who(&labels, names.of(None)).as_deref(), Some("話者A"));
         // The row of who spoke is there only when the voices were told apart.
         let spoken = Subtitle { original: Some("こんにちは".into()), speakers: labels, ..Subtitle::default() };
         let untold = Subtitle { speakers: Vec::new(), ..spoken.clone() };

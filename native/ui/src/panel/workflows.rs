@@ -99,34 +99,38 @@ impl ControlPanel {
     pub(super) fn workflows(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
         let current = cx.workflows.map(WorkflowsView::current);
-        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            if let Some(view) = cx.talk.as_ref().filter(|v| crate::settings::talk_ai::visible(v)) {
-                ui.key(("talk", view.generation), |ui| {
-                    card(ui, theme, |ui| card_body(ui, theme, theme.spacing.small, |ui| self.talk_controls(ui, cx, view, actions)));
-                });
-            }
-            // Above the icons, where a low panel shows it without scrolling.
-            if let Some(refusal) = cx.switch_refusal.filter(|refusal| !cx.switches.iter().any(|switch| Some(switch.feature) == refusal.feature)) {
-                ui.key("refusal", |ui| ui.column().w_fill().gap(theme.spacing.small).children(|ui| self.refusal(ui, theme, refusal, actions)));
-            }
-            if let Some(view) = cx.workflows {
-                ui.key("notice", |ui| self.notice(ui, theme, view, actions));
-            }
-            if !cx.switches.is_empty() || cx.workflows.is_some() {
-                // By its name: what comes or goes above leaves the keyboard on its button.
-                ui.key("current", |ui| card(ui, theme, |ui| {
-                    if let Some(view) = cx.workflows {
-                        let rows = view.observed().rows(&view.projects.saved);
-                        if let Some(row) = rows.iter().find(|row| row.id == view.current().id) {
-                            self.workflow_row(ui, cx, view, row, true, actions);
-                        }
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-sm">
+                {
+                    if let Some(view) = cx.talk.as_ref().filter(|v| crate::settings::talk_ai::visible(v)) {
+                        ui.key(("talk", view.generation), |ui| {
+                            card(ui, theme, |ui| card_body(ui, theme, theme.spacing.small, |ui| self.talk_controls(ui, cx, view, actions)));
+                        });
                     }
-                    self.strip(ui, cx, current, actions);
-                }));
-            }
-            if let Some(view) = cx.workflows {
-                ui.key("others", |ui| self.others(ui, cx, view, actions));
-            }
+                    // Above the icons, where a low panel shows it without scrolling.
+                    if let Some(refusal) = cx.switch_refusal.filter(|refusal| !cx.switches.iter().any(|switch| Some(switch.feature) == refusal.feature)) {
+                        ui.key("refusal", |ui| ui.column().w_fill().gap(theme.spacing.small).children(|ui| self.refusal(ui, theme, refusal, actions)));
+                    }
+                    if let Some(view) = cx.workflows {
+                        ui.key("notice", |ui| self.notice(ui, theme, view, actions));
+                    }
+                    if !cx.switches.is_empty() || cx.workflows.is_some() {
+                        // By its name: what comes or goes above leaves the keyboard on its button.
+                        ui.key("current", |ui| card(ui, theme, |ui| {
+                            if let Some(view) = cx.workflows {
+                                let rows = view.observed().rows(&view.projects.saved);
+                                if let Some(row) = rows.iter().find(|row| row.id == view.current().id) {
+                                    self.workflow_row(ui, cx, view, row, true, actions);
+                                }
+                            }
+                            self.strip(ui, cx, current, actions);
+                        }));
+                    }
+                    if let Some(view) = cx.workflows {
+                        ui.key("others", |ui| self.others(ui, cx, view, actions));
+                    }
+                }
+            </col>
         });
     }
 
@@ -140,19 +144,29 @@ impl ControlPanel {
     }
 
     fn dismissible(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, notice: Label, actions: &mut Vec<PanelAction>) {
-        ui.row().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            ui.column().w_fill().children(|ui| {
-                let tone = if is_failure(notice) { ReadoutTone::Failed } else { ReadoutTone::Info };
-                status_readout(ui, theme, tone, &notice.to_string());
-            });
-            // It goes by itself once the stop has ended.
-            if notice != words::STOPPING {
-                let close = icon_button(ui, IconName::Close, &words::DISMISS_NOTICE.to_string(), None);
-                self.stops.add(&close);
-                if close.clicked() {
-                    actions.push(PanelAction::DismissNotice);
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full gap-xs">
+                {
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full">
+                            {
+                                let tone = if is_failure(notice) { ReadoutTone::Failed } else { ReadoutTone::Info };
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={tone} message={&notice.to_string()} />
+                                });
+                            }
+                        </col>
+                    });
+                    // It goes by itself once the stop has ended.
+                    if notice != words::STOPPING {
+                        let close = icon_button(ui, IconName::Close, &words::DISMISS_NOTICE.to_string(), None);
+                        self.stops.add(&close);
+                        if close.clicked() {
+                            actions.push(PanelAction::DismissNotice);
+                        }
+                    }
                 }
-            }
+            </row>
         });
     }
 

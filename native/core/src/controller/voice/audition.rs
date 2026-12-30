@@ -525,6 +525,7 @@ pub(super) fn rvc_start_options(request: &RvcAudition, runtime: &str, model: &st
     let index_rate = if index.is_empty() { json!(0) } else { request.index_rate.clone() };
     json!({
         "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": request.pitch, "index_rate": index_rate,
+            "protect": direct.rvc_protect, "filter_radius": direct.rvc_filter_radius, "rms_mix_rate": direct.rvc_rms_mix_rate,
         "device": direct.rvc_device, "threads": direct.rvc_threads, "highpass": direct.rvc_highpass,
     })
 }
@@ -551,7 +552,7 @@ mod tests {
         let request = RvcAudition { entry: "rvc-saisho".into(), input, seconds: 5, pitch: 5, index_rate: json!(0.75) };
         let direct = DirectSettings::from_stored(&json!({ "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "cpu", "rvc_threads": 4, "rvc_highpass": false }));
         let options = rvc_start_options(&request, "/r", "/v.pth", "/v.index", &direct);
-        assert_eq!(options, json!({ "engine": "rvc", "runtime": "/r", "model": "/v.pth", "index": "/v.index", "pitch": 5, "index_rate": 0.75, "device": "cpu", "threads": 4, "highpass": false }));
+        assert_eq!(options, json!({ "engine": "rvc", "runtime": "/r", "model": "/v.pth", "index": "/v.index", "pitch": 5, "index_rate": 0.75, "protect": 0.5, "filter_radius": 0, "rms_mix_rate": 1.0, "device": "cpu", "threads": 4, "highpass": false }));
         assert!(astarot_voice_conversion::process::rvc_options(&options).is_ok());
         // Without an index file there is nothing to blend. The worker's choices are the saved
         // ones, here the defaults.

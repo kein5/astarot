@@ -6,7 +6,7 @@ use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
 use astarot_i18n::keys::{io_flow as flow_text, node_graph as ng};
 use astarot_i18n::tr;
 use cpui::{IconName, Rect, Ui};
-use segal_cpui::{ReadoutTone, danger_theme, dialog, focus_when_shown, status_readout};
+use segal_cpui::{ReadoutTone, danger_theme, dialog, focus_when_shown};
 
 use super::edit_session::EditSession;
 use super::{GraphToast, NodeGraphAction, NodeGraphContext, NodeGraphViewState};
@@ -343,34 +343,50 @@ impl NodeGraphViewState {
         let (save, discard) = question.leaving.labels();
         let mut answer = None;
         dialog(ui, theme, LEAVE_DIALOG, &title.to_string(), |ui| {
-            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    if let Some(reason) = question.save_failed {
-                        status_readout(ui, theme, ReadoutTone::Failed, &reason.to_string());
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-md">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-xs">
+                                {
+                                    if let Some(reason) = question.save_failed {
+                                        segal_cpui::view!(ui, theme, {
+                                            <status_readout tone={ReadoutTone::Failed} message={&reason.to_string()} />
+                                        });
+                                    }
+                                    if let Some(reason) = refusal {
+                                        segal_cpui::view!(ui, theme, {
+                                            <status_readout tone={ReadoutTone::Warning} message={&reason.to_string()} />
+                                        });
+                                    }
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="w-full text-description">{lost.to_string()}</text>
+                                    });
+                                    if copies_open {
+                                        segal_cpui::view!(ui, theme, {
+                                            <text class="w-full text-description">{tr!(ng::leave::COPY)}</text>
+                                        });
+                                    }
+                                }
+                            </col>
+                        });
+                        crate::confirm::answers(ui, theme, |ui| {
+                            let stay = ui.button(tr!(ng::leave::STAY)).outline().response();
+                            focus_when_shown(ui, &stay);
+                            if stay.clicked() {
+                                answer = Some(Answer::Stay);
+                            }
+                            if ui.with_theme(danger_theme(&ui.theme(), theme), |ui| ui.button(discard.to_string()).outline().clicked()) {
+                                answer = Some(Answer::Discard);
+                            }
+                            let can_save = refusal.is_none();
+                            if ui.button(save.to_string()).icon(IconName::Save)
+                                .when(can_save, |b| b.primary()).disabled(!can_save).clicked() && can_save {
+                                answer = Some(Answer::Save);
+                            }
+                        });
                     }
-                    if let Some(reason) = refusal {
-                        status_readout(ui, theme, ReadoutTone::Warning, &reason.to_string());
-                    }
-                    ui.text(lost.to_string()).w_fill().text_size(theme.typography.description);
-                    if copies_open {
-                        ui.text(tr!(ng::leave::COPY)).w_fill().text_size(theme.typography.description);
-                    }
-                });
-                crate::confirm::answers(ui, theme, |ui| {
-                    let stay = ui.button(tr!(ng::leave::STAY)).outline().response();
-                    focus_when_shown(ui, &stay);
-                    if stay.clicked() {
-                        answer = Some(Answer::Stay);
-                    }
-                    if ui.with_theme(danger_theme(&ui.theme(), theme), |ui| ui.button(discard.to_string()).outline().clicked()) {
-                        answer = Some(Answer::Discard);
-                    }
-                    let can_save = refusal.is_none();
-                    if ui.button(save.to_string()).icon(IconName::Save)
-                        .when(can_save, |b| b.primary()).disabled(!can_save).clicked() && can_save {
-                        answer = Some(Answer::Save);
-                    }
-                });
+                </col>
             });
         });
         // Escape, or a press outside.

@@ -298,7 +298,7 @@ impl App for Host {
                     let _ = self.plugins.show(ui, &theme, page, Some(link.backend().core()), self.dialogs.as_ref());
                 }
                 PageId::AboutVrct => {
-                    self.about.show(ui, &theme, page, &config.environment().version, &self.urls);
+                    self.about.show(ui, &theme, page, &config.environment().version, &self.urls, self.dialogs.as_ref());
                 }
                 }
             });
@@ -1492,6 +1492,18 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
         stage.key(Key::Enter);
     };
 
+    for (label, key) in [
+        ("Include typed messages", keys::OBS_CHAT),
+        ("Include other voices", keys::OBS_SPEAKER),
+        ("Include text read by OCR", keys::OBS_OCR),
+        ("Show speaker names in OBS", keys::OBS_NAMES),
+    ] {
+        assert!(!stage.app.config().read(key));
+        stage.click(Role::Switch, label);
+        stage.frames_until("the permission is saved", |stage| stage.app.config().read(key));
+        stage.click(Role::Switch, label);
+        stage.frames_until("the permission is revoked", |stage| !stage.app.config().read(key));
+    }
     // The host: 0.0.0.0 would listen on every interface, and is not sent.
     let host = "WebSocket host (IPv4)";
     enter(&mut stage, host, "0.0.0.0");
@@ -2263,13 +2275,13 @@ fn losing_focus_on_saved_phrases_resumes_hotkeys_and_refocusing_pauses_again() {
     let mut stage = stage_on(&run, PageId::SavedPhrases);
     stage.frames(3);
     assert!(stage.app.hotkeys.is_paused());
-    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says(&astarot_i18n::keys::config_page::hotkeys::DISABLED_NOTICE.to_string()));
 
     stage.app.keys.forget();
     stage.ctx.set_window_focused(false);
     stage.frames(3);
     assert!(!stage.app.hotkeys.is_paused());
-    assert!(!stage.says("Hotkeys are paused while this page is open."));
+    assert!(!stage.says(&astarot_i18n::keys::config_page::hotkeys::DISABLED_NOTICE.to_string()));
     assert_eq!(stage.app.keys.calls(), ["unregister_all", "register open_quick_chat Ctrl+Shift+Q"]);
 
     stage.app.keys.forget();
@@ -3641,6 +3653,32 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
 // ------------------------------------------------------------------------- the Voice changer page
 
 #[test]
+fn rvc_adjustments_save_independently_without_starting_conversion() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::voice;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    for (key, label, text) in [
+        ("rvc_protect", voice::VC_RVC_PROTECT, "0.33"),
+        ("rvc_filter_radius", voice::VC_RVC_FILTER_RADIUS, "5"),
+        ("rvc_rms_mix_rate", voice::VC_RVC_RMS_MIX_RATE, "0.75"),
+    ] {
+        let label = label.to_string();
+        assert!(stage.app.frame.open_setting(&format!("rvc.{key}")));
+        stage.frames_until("field focused", |stage| stage.focused() == Some((Role::TextInput, label.clone())));
+        stage.key(Key::SelectAll);
+        stage.type_text(text);
+        stage.key(Key::Enter);
+        let expected: serde_json::Value = serde_json::from_str(text).unwrap();
+        stage.frames_until("value saved", |stage| stage.app.config().read_json(keys::DIRECT_VOICE_SETTINGS)[key] == expected);
+        stage.frames_until("save complete", |stage| !stage.node(Role::TextInput, &label).is_disabled());
+    }
+    assert_eq!(run.read("direct_voice_state")["requested"], serde_json::json!(false));
+}
+
+#[test]
 fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
     let _language = astarot_i18n::testing::use_language("en");
     use astarot_i18n::keys::{voice, voice_ui};
@@ -4498,4 +4536,33 @@ fn extra_hotkeys_register_on_leave_and_never_turn_a_hold_into_a_toggle() {
     stage.frames_until("the preset has its own binding", |stage| {
         stage.app.keys.calls().contains(&"register next_language_preset F7".to_owned())
     });
+}
+
+#[test]
+fn diagnostic_summary_copies_and_saves_the_same_preview_until_refresh() {
+    use astarot_core::errors::{DiagnosticCause, UiErrorCode};
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let log = run.link.backend().core().log();
+    let cause = DiagnosticCause::new("translation.load", "missing");
+    log.diagnostic(UiErrorCode::TranslationModelLoadFailed, &cause);
+    let mut stage = stage_on(&run, PageId::AboutVrct);
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Save summary").is_none());
+    stage.click(Role::Button, "Show summary");
+    stage.click(Role::Button, "Copy summary");
+    let copied = stage.clipboard.clone().unwrap();
+    assert!(copied.contains("translation.load / TRANSLATION_MODEL_LOAD_FAILED / missing / 1"));
+    stage.click(Role::Button, "Save summary");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).unwrap();
+    log.diagnostic(UiErrorCode::TranslationModelLoadFailed, &cause);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("summary.txt");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![path.clone()]));
+    stage.frames_until("the summary was saved", |stage| stage.says("Summary saved."));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), copied);
+    stage.click(Role::Button, "Refresh summary");
+    stage.click(Role::Button, "Copy summary");
+    assert!(stage.clipboard.as_deref().unwrap().contains("translation.load / TRANSLATION_MODEL_LOAD_FAILED / missing / 2"));
 }

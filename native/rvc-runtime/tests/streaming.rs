@@ -81,6 +81,7 @@ fn stream_options(json: &serde_json::Value) -> StreamOptions {
         layout: Layout { block: frames("block"), crossfade: frames("crossfade"), search: frames("search"), extra: frames("extra") },
         // The reference's real-time path has no input filter.
         highpass: false,
+        ..StreamOptions::default()
     }
 }
 

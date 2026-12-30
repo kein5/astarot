@@ -1294,7 +1294,57 @@ struct Changed {
     voice: bool,
 }
 
+/// Possible destinations of typed text. A preview cannot promise delivery.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct TypedDestinations {
+    pub chatbox: bool,
+    pub translation: Option<String>,
+    pub speech: bool,
+    pub virtual_mic: bool,
+    pub speakers: bool,
+    pub captions: bool,
+    pub vr_log: bool,
+    pub broadcast: bool,
+    pub log: bool,
+    pub files: bool,
+    pub append: bool,
+}
+
 impl Core {
+    /// Read the same route limits and translator as message admission. Do not reserve a
+    /// sequence, start a workflow or open a log just to display a preview.
+    pub fn typed_destinations(&self) -> TypedDestinations {
+        use crate::config::keys;
+        let config = self.config();
+        let input = self.delivery_inputs(TextSource::Chat);
+        let overlay = config.overlay();
+        let captions = self.captions_take(TextSource::Chat);
+        let (mic, speakers) = self.voice_output_routes();
+        let tts = self.running_features()[4];
+        let saving = self.saving_files();
+        let selected = self.delivery.selected.read().unwrap();
+        let speech = tts && selected.as_ref().is_none_or(|p| {
+            p.graph.node_in_use(runtimes::SPEECH).is_some_and(|n| p.graph.speech_input("core.chat", &n.id) != "off")
+        });
+        TypedDestinations {
+            chatbox: config.read(keys::SEND_MESSAGE_TO_VRC) && input.routes.get("chat_chatbox").on,
+            translation: (config.read(keys::ENABLE_TRANSLATION) && input.available).then_some(input.engine),
+            speech,
+            virtual_mic: speech && mic,
+            speakers: speech && speakers,
+            captions: captions && overlay.desktop,
+            vr_log: overlay.large_log,
+            broadcast: config.read(keys::WEBSOCKET_SERVER) || config.read(keys::OBS_BROWSER_SOURCE),
+            log: config.read(keys::LOGGER_FEATURE),
+            files: saving && selected.as_ref().is_some_and(|p| p.files[1] != 0),
+            append: selected.as_ref().is_some_and(|p| p.graph.nodes.iter().any(|n| {
+                n.kind == free_graph::FILE_APPEND_KIND && p.graph.nodes.iter().any(|src| {
+                    src.kind == "core.chat" && p.graph.has_enabled_path_in_graph(&src.id, &n.id)
+                })
+            })),
+        }
+    }
+
     pub fn default_project(&self) -> Project {
         Project::from_config(self.config())
     }
@@ -1329,6 +1379,7 @@ impl Core {
 
     pub fn revoke_delivery(&self) -> u64 {
         let epoch = self.delivery.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        self.write_obs_text(String::new(), || true);
         self.live.bump_stop_generation();
         let trimasel = self.take_trimasel_receiver_for_stop();
         self.translation.siwc.stop_with(&self.translation.stop_generation);
@@ -1347,6 +1398,7 @@ impl Core {
     pub fn revoke_delivery_since(&self, epoch: u64) -> Option<u64> {
         let next = epoch.wrapping_add(1);
         self.delivery.epoch.compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire).ok()?;
+        self.write_obs_text(String::new(), || true);
         self.live.bump_stop_generation();
         let trimasel = self.take_trimasel_receiver_for_stop();
         self.translation.siwc.stop_with(&self.translation.stop_generation);

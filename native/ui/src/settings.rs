@@ -1051,7 +1051,9 @@ impl SettingsApp {
             .bg(theme.palette.surface)
             .rounded(theme.radii.group)
             .children(|ui| {
-                status_readout(ui, theme, ReadoutTone::Warning, &message);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={ReadoutTone::Warning} message={&message} />
+                });
                 let remute_label =
                     astarot_i18n::keys::cpui::settings::advanced::LIVE_CLI_REMUTE.to_string();
                 if ui.button(&remute_label).small().clicked() {
@@ -1453,7 +1455,7 @@ impl SettingsApp {
             if speech || values.voice.is_some() || values.engine_voice.is_some() { add(graph.node_in_use("core.tts")); }
             if values.output.is_some() { add(graph.node_in_use("core.output")); }
         }
-        if page == PageId::Rvc && (values.pitch.is_some() || values.index_rate.is_some()) {
+        if page == PageId::Rvc && (values.pitch.is_some() || values.index_rate.is_some() || values.protect.is_some() || values.filter_radius.is_some() || values.rms_mix_rate.is_some()) {
             add(graph.node_in_use("core.rvc"));
         }
         let mut preset = false;
@@ -1472,13 +1474,19 @@ impl SettingsApp {
             PageId::Transcription => &[(recognition, select_transcription_engine::LABEL), (values.mic.is_some(), device_text::SECTION_LABEL_MIC)],
             PageId::Device => &[(values.mic.is_some(), device_text::SECTION_LABEL_MIC), (values.speaker.is_some() || values.speaker_app.is_some(), device_text::SECTION_LABEL_SPEAKER)],
             PageId::Tts => &[(speech, voice_ui::engine::LABEL), (values.output.is_some(), voice_text::OUTPUT_DEVICE), (values.voice.is_some() || values.engine_voice.is_some(), node_text::VOICE)],
-            _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE)],
+            _ => &[(values.pitch.is_some(), voice_text::VC_RVC_PITCH), (values.index_rate.is_some(), voice_text::VC_RVC_INDEX_RATE),
+                (values.protect.is_some(), voice_text::VC_RVC_PROTECT),
+                (values.filter_radius.is_some(), voice_text::VC_RVC_FILTER_RADIUS),
+                (values.rms_mix_rate.is_some(), voice_text::VC_RVC_RMS_MIX_RATE),
+            ],
         };
         let items: Vec<String> = items.iter().filter(|(own, _)| *own).map(|(_, label)| label.to_string()).collect();
         if !items.is_empty() {
             let items = items.join(&node_text::ITEM_SEPARATOR.to_string());
             let words = tr!(node_text::PAGE_NOTICE, name = project.name.as_str(), items = items).to_string();
-            segal_cpui::status_readout(ui, theme, ReadoutTone::Info, &words);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&words} />
+            });
             let titles = crate::node_graph::search::distinct_titles(&project, nodes.iter().map(String::as_str));
             for (id, title) in titles {
                 let open = ui.key(("override", id), |ui| crate::node_graph::search::named_node_link(ui, theme, &title));
@@ -1618,7 +1626,9 @@ impl SettingsApp {
                     status_readout(ui, theme, *tone, words);
                 }
                 if let Some((tone, words)) = told(Feature::Listening, listening_coming).filter(|listening| mic_input.as_ref() != Some(listening)) {
-                    status_readout(ui, theme, tone, &format!("{}: {words}", Feature::Listening.label()));
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={tone} message={&format!("{}: {words}", Feature::Listening.label())} />
+                    });
                 }
                 let mic_missing = matches!(progress.step(SetupStepId::Device).detail, StepDetail::Device { mic: None, mic_required: true, .. })
                     && !self.recognition_has_own_input(crate::device_page::Source::Mic);
@@ -1626,32 +1636,38 @@ impl SettingsApp {
                 let captions_missing = suggested && progress.is_missing(SetupStepId::Captions);
                 if mic_missing || vrchat_missing || captions_missing {
                     let of_node = if mic_missing { self.node_that_chose("core.mic") } else { None };
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        if mic_missing {
-                            let words = match &of_node {
-                                Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()).to_string(),
-                                None if self.mic_is_chosen() => device_text::DISCONNECTED.to_string(),
-                                None => fr_text::BRIDGE_MIC_MISSING.to_string(),
-                            };
-                            status_readout(ui, theme, ReadoutTone::Warning, &words);
-                        }
-                        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                            if let Some((project, node)) = &of_node {
-                                let open = crate::node_graph::search::open_node_link(ui, theme, node);
-                                page.tab_stop(&open);
-                                if open.clicked() {
-                                    self.node_graph.open_node(project.id, node.id.clone());
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-xs">
+                            {
+                                if mic_missing {
+                                    let words = match &of_node {
+                                        Some((project, _)) => tr!(node_text::MIC_MISSING, name = project.name.as_str()).to_string(),
+                                        None if self.mic_is_chosen() => device_text::DISCONNECTED.to_string(),
+                                        None => fr_text::BRIDGE_MIC_MISSING.to_string(),
+                                    };
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Warning} message={&words} />
+                                    });
                                 }
-                            } else if mic_missing && page_bridge(ui, page, PageId::Device) {
-                                self.page_to_open = Some(PageId::Device);
+                                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                                    if let Some((project, node)) = &of_node {
+                                        let open = crate::node_graph::search::open_node_link(ui, theme, node);
+                                        page.tab_stop(&open);
+                                        if open.clicked() {
+                                            self.node_graph.open_node(project.id, node.id.clone());
+                                        }
+                                    } else if mic_missing && page_bridge(ui, page, PageId::Device) {
+                                        self.page_to_open = Some(PageId::Device);
+                                    }
+                                    if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
+                                        self.page_to_open = Some(PageId::Vrchat);
+                                    }
+                                    if captions_missing && page_bridge(ui, page, PageId::Vr) {
+                                        self.page_to_open = Some(PageId::Vr);
+                                    }
+                                });
                             }
-                            if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
-                                self.page_to_open = Some(PageId::Vrchat);
-                            }
-                            if captions_missing && page_bridge(ui, page, PageId::Vr) {
-                                self.page_to_open = Some(PageId::Vr);
-                            }
-                        });
+                        </col>
                     });
                 }
             }
@@ -1659,20 +1675,28 @@ impl SettingsApp {
                 let vrchat_missing = progress.is_missing(SetupStepId::Vrchat);
                 let captions_missing = progress.is_missing(SetupStepId::Captions);
                 if vrchat_missing || captions_missing {
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        if vrchat_missing {
-                            status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_VRCHAT_MISSING).to_string());
-                        } else {
-                            status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string());
-                        }
-                        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                            if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
-                                self.page_to_open = Some(PageId::Vrchat);
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-xs">
+                            {
+                                if vrchat_missing {
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Info} message={&tr!(fr_text::BRIDGE_VRCHAT_MISSING).to_string()} />
+                                    });
+                                } else {
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Info} message={&tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string()} />
+                                    });
+                                }
+                                ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                                    if vrchat_missing && page_bridge(ui, page, PageId::Vrchat) {
+                                        self.page_to_open = Some(PageId::Vrchat);
+                                    }
+                                    if captions_missing && page_bridge(ui, page, PageId::Vr) {
+                                        self.page_to_open = Some(PageId::Vr);
+                                    }
+                                });
                             }
-                            if captions_missing && page_bridge(ui, page, PageId::Vr) {
-                                self.page_to_open = Some(PageId::Vr);
-                            }
-                        });
+                        </col>
                     });
                 }
             }
@@ -1681,23 +1705,35 @@ impl SettingsApp {
                 let block = self.setup_monitor.readiness().block(Feature::Tts);
                 let unset = block.is_some_and(|block| std::iter::once(&block.reason).chain(&block.missing).any(|item| item == "tts_engine_voice"));
                 if let Some((project, node)) = if unset { self.node_of_another_voice() } else { None } {
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        status_readout(ui, theme, ReadoutTone::Warning, &tr!(node_text::VOICE_UNSET, name = project.name.as_str()).to_string());
-                        let open = crate::node_graph::search::open_node_link(ui, theme, &node);
-                        page.tab_stop(&open);
-                        if open.clicked() {
-                            self.node_graph.open_node(project.id, node.id.clone());
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-xs">
+                            {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Warning} message={&tr!(node_text::VOICE_UNSET, name = project.name.as_str()).to_string()} />
+                                });
+                                let open = crate::node_graph::search::open_node_link(ui, theme, &node);
+                                page.tab_stop(&open);
+                                if open.clicked() {
+                                    self.node_graph.open_node(project.id, node.id.clone());
+                                }
+                            }
+                        </col>
                     });
                 }
             }
             PageId::Vrchat if suggested => {
                 if progress.is_missing(SetupStepId::Captions) {
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        status_readout(ui, theme, ReadoutTone::Info, &tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string());
-                        if page_bridge(ui, page, PageId::Vr) {
-                            self.page_to_open = Some(PageId::Vr);
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full gap-xs">
+                            {
+                                segal_cpui::view!(ui, theme, {
+                                    <status_readout tone={ReadoutTone::Info} message={&tr!(fr_text::BRIDGE_CAPTIONS_OFF).to_string()} />
+                                });
+                                if page_bridge(ui, page, PageId::Vr) {
+                                    self.page_to_open = Some(PageId::Vr);
+                                }
+                            }
+                        </col>
                     });
                 }
             }
@@ -2043,10 +2079,7 @@ impl App for SettingsApp {
         self.node_graph.set_armed_confirm(armed_main, refocus_stop);
         let plugin_count = self
             .plugins
-            .registered_count(self.core_link.as_ref().map(|link| link.backend().core()));
-        if self.plugins.is_loading() {
-            ui.request_repaint_after(Duration::from_millis(50));
-        }
+            .menu_count(ui, self.core_link.as_ref().map(|link| link.backend().core()));
         frame.set_news(MenuNews {
             update: self.updater.offered().map(|offered| offered.version.clone()),
             usage_data_unanswered: self.telemetry.state().is_some_and(|state| state.pending),
@@ -2487,7 +2520,8 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::PersistViewState(state) => {
-                    let _ = state.save(&self.config.environment().state_dir);
+                    let result = state.save(&self.config.environment().state_dir);
+                    self.node_graph.observe_view_state_save(result);
                 }
                 NodeGraphAction::Quit => self.ending = Some(Ending::Quit),
                 NodeGraphAction::Restart => self.ending = Some(Ending::Restart),
@@ -3239,15 +3273,19 @@ impl SettingsApp {
         let (mut retry, mut quit) = (false, false);
         let title = tr!(common_error::BACKEND_STARTUP_TITLE).to_string();
         dialog(ui, theme, STARTUP_FAILURE_DIALOG, &title, |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(startup_failure_reason(exit_code));
-                ui.text(tr!(common_error::BACKEND_STARTUP_NEXT)).text_size(theme.typography.description);
-                ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
-                    quit = ui.button(tr!(common_error::BACKEND_STARTUP_QUIT)).outline().clicked();
-                    let again = ui.button(tr!(common_error::BACKEND_STARTUP_RETRY)).primary().response();
-                    focus_when_shown(ui, &again);
-                    retry = again.clicked();
-                });
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-sm">
+                    <text>{startup_failure_reason(exit_code)}</text>
+                    <text class="text-description">{tr!(common_error::BACKEND_STARTUP_NEXT)}</text>
+                    <row class="w-full gap-sm justify-end">
+                        {
+                            quit = ui.button(tr!(common_error::BACKEND_STARTUP_QUIT)).outline().clicked();
+                            let again = ui.button(tr!(common_error::BACKEND_STARTUP_RETRY)).primary().response();
+                            focus_when_shown(ui, &again);
+                            retry = again.clicked();
+                        }
+                    </row>
+                </col>
             });
         });
         // Starting again is a quit followed by a new run, as for a setting that needs one.
@@ -3399,6 +3437,13 @@ impl SettingsApp {
         options
     }
 
+    fn review_after_reconnect(&mut self, link: &CoreLink) -> String {
+        use astarot_i18n::keys::message_outputs as words;
+        if !link.is_ready() { return words::OFFLINE.to_string(); }
+        let running = stop_question::running_now(link.backend().core(), self.downloading());
+        format!("{}\n{running}", words::RECONNECTED)
+    }
+
     /// A frame of the control panel's window.
     fn control_panel_ui(&mut self, ui: &mut Ui<'_>) {
         // The panel's window has a theme of its own: it follows the settings also while it is
@@ -3445,8 +3490,26 @@ impl SettingsApp {
         let refusal = self.switch_refusal(realtime_snap.as_ref());
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
+            self.message.observe_link(link);
             self.message.poll(link);
-            self.message.receive_held(link);
+            self.panel.recovery = if self.message.needs_review() {
+                Some(self.review_after_reconnect(link))
+            } else if self.message.timed_out(now) {
+                Some(astarot_i18n::keys::message_outputs::NO_RECEIPT.to_string())
+            } else {
+                None
+            };
+            if self.message.is_sending() {
+                ui.request_repaint_after(Duration::from_millis(100));
+            }
+            if let Some(last) = self.message.take_accepted() {
+                if self.message.text == last.1 && self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX) {
+                    self.message.text.clear();
+                }
+                self.panel.remember(last);
+            }
+            self.panel.held_count = link.held_count();
+            self.panel.overflow = link.held_overflow();
         }
         // Both rules as the core has them now: another screen may have changed them since.
         let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
@@ -3476,11 +3539,12 @@ impl SettingsApp {
         }
         // The saved phrases with words or audio, while their feature is on.
         let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
+            let modes = self.config.read(keys::SAVED_PHRASES);
             crate::saved_phrases_page::SLOTS
                 .iter()
                 .zip(crate::saved_phrases_page::slots(&self.config))
                 .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
-                .map(|(id, slot)| crate::panel::PhraseButton { waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .map(|(id, slot)| crate::panel::PhraseButton { draft: modes.get(id).is_some_and(|s| s.draft && !s.text.trim().is_empty()), waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
                 .collect()
         } else {
             Vec::new()
@@ -3495,6 +3559,7 @@ impl SettingsApp {
         };
         let (armed_panel, escape_consumed) = self.prepare_armed_confirm(ui, &theme, AskedIn::Panel);
         let mut draft = std::mem::take(&mut self.message.text);
+        self.panel.destinations = link.as_deref().map(crate::message_box::destinations).unwrap_or_default();
         let actions = self.panel.show(
             ui,
             &PanelContext {
@@ -3587,9 +3652,20 @@ impl SettingsApp {
                     self.switches.clear_explained();
                     ui.request_repaint();
                 }
+                PanelAction::ResumeDraft => {
+                    self.message.resume_editing();
+                    ui.request_repaint();
+                }
+                PanelAction::OpenHeld => {
+                    if let Some(link) = &link {
+                        self.message.receive_held(link);
+                    }
+                    ui.request_repaint();
+                }
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
-                        self.message.submit(link, rules);
+                        // Keep the draft available even when the link goes away mid-send.
+                        self.message.submit(link, SendRules { clear_on_send: false, ..rules });
                     }
                     ui.request_repaint();
                 }
@@ -3956,7 +4032,9 @@ impl SettingsApp {
         // Surface any unreadable-config backup notice prominently above the form groups.
         if let Some(ref backup_path) = self.unreadable_backup {
             let notice = format_unreadable_backup_message(backup_path);
-            status_readout(ui, theme, ReadoutTone::Warning, &notice);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&notice} />
+            });
         }
 
         // Contextual setup guidance and bridges, backed exclusively by core `feature_readiness`
@@ -4004,7 +4082,9 @@ impl SettingsApp {
                         tts = on_or_off(snap.tts_enabled).to_string(),
                     )
                     .to_string();
-                    status_readout(ui, theme, phase_tone, &summary);
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={phase_tone} message={&summary} />
+                    });
 
                     let changing = self.mic_model_changing();
                     if changing {
@@ -4024,7 +4104,9 @@ impl SettingsApp {
                                 realtime_actions.open_page = Some(target);
                             }
                         } else {
-                            status_readout(ui, theme, ReadoutTone::Failed, &said);
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&said} />
+                            });
                         }
                     }
                     if let Some(ref note) = snap.mute_sync_notice {
@@ -4072,47 +4154,51 @@ impl SettingsApp {
                         Some(desc),
                         |ui| {
                             let mut focused = false;
-                            ui.row().gap(6.0).items_center().children(|ui| {
-                                let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
-                                    && !waiting_for_logs
-                                    && !snap.mic_active
-                                    && !matches!(
-                                        snap.phase,
-                                        RealtimePhase::Starting | RealtimePhase::Stopping
-                                    );
-                                let start = ui.button(tr!(text::voice_route::START));
-                                let start_resp = (if can_start { start.primary() } else { start.ghost() })
-                                    .tooltip(desc)
-                                    .disabled(!can_start)
-                                    .aria_description(desc)
-                                    .response();
-                                if can_start && start_resp.clicked() {
-                                    realtime_actions.start_mic = true;
-                                }
-                                // Nothing to stop while idle: as the Tauri app's stop button.
-                                // A request still on its way counts as something to stop,
-                                // whatever the phase says: only "stop" takes a start back.
-                                let can_stop = stop_is_offered(snap);
-                                let stop_resp = ui.with_theme(segal_cpui::danger_theme(&ui.theme(), theme), |ui| ui
-                                    .button(tr!(text::voice_route::STOP))
-                                    .ghost()
-                                    .disabled(!can_stop)
-                                    .aria_description(desc)
-                                    .response());
-                                if stop_resp.clicked() {
-                                    realtime_actions.stop_mic = true;
-                                }
-                                // A search result lands on the one of the two that can be pressed
-                                // now. While neither can, it lands on the section's head.
-                                if can_start {
-                                    page.reveal_target(ui, "voice_route.start_stop", &start_resp);
-                                    if can_stop {
-                                        page.tab_stop(&stop_resp);
+                            segal_cpui::view!(ui, theme, {
+                                <row class="gap-[6.0] items-center">
+                                    {
+                                        let can_start = !changing && snap.ready && known && mic.block.is_none() && !mic.pending
+                                            && !waiting_for_logs
+                                            && !snap.mic_active
+                                            && !matches!(
+                                                snap.phase,
+                                                RealtimePhase::Starting | RealtimePhase::Stopping
+                                            );
+                                        let start = ui.button(tr!(text::voice_route::START));
+                                        let start_resp = (if can_start { start.primary() } else { start.ghost() })
+                                            .tooltip(desc)
+                                            .disabled(!can_start)
+                                            .aria_description(desc)
+                                            .response();
+                                        if can_start && start_resp.clicked() {
+                                            realtime_actions.start_mic = true;
+                                        }
+                                        // Nothing to stop while idle: as the Tauri app's stop button.
+                                        // A request still on its way counts as something to stop,
+                                        // whatever the phase says: only "stop" takes a start back.
+                                        let can_stop = stop_is_offered(snap);
+                                        let stop_resp = ui.with_theme(segal_cpui::danger_theme(&ui.theme(), theme), |ui| ui
+                                            .button(tr!(text::voice_route::STOP))
+                                            .ghost()
+                                            .disabled(!can_stop)
+                                            .aria_description(desc)
+                                            .response());
+                                        if stop_resp.clicked() {
+                                            realtime_actions.stop_mic = true;
+                                        }
+                                        // A search result lands on the one of the two that can be pressed
+                                        // now. While neither can, it lands on the section's head.
+                                        if can_start {
+                                            page.reveal_target(ui, "voice_route.start_stop", &start_resp);
+                                            if can_stop {
+                                                page.tab_stop(&stop_resp);
+                                            }
+                                        } else if can_stop {
+                                            page.reveal_target(ui, "voice_route.start_stop", &stop_resp);
+                                        }
+                                        focused = start_resp.focused() || stop_resp.focused();
                                     }
-                                } else if can_stop {
-                                    page.reveal_target(ui, "voice_route.start_stop", &stop_resp);
-                                }
-                                focused = start_resp.focused() || stop_resp.focused();
+                                </row>
                             });
                             focused
                         },
@@ -4138,26 +4224,30 @@ impl SettingsApp {
                     let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                         let mut focused = false;
-                        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                            let response = ui
-                                .select(&mut self.selected_mic, &self.realtime_mic_options)
-                                .w_fill()
-                                .disabled(self.auto_mic_select)
-                                .aria_label(label)
-                                .aria_description(desc)
-                                .response();
-                            let again = crate::setting_rows::Again { words: text::voice_route::REFRESH_DEVICES, disabled: false };
-                            // While the automatic choice is on the select takes no keyboard: the
-                            // result then lands on the button beside it.
-                            let refresh = crate::setting_rows::again_icon(ui, label, Some(desc), again);
-                            if self.auto_mic_select {
-                                page.reveal_target(ui, "voice_route.microphone", &refresh);
-                            } else {
-                                page.reveal_target(ui, "voice_route.microphone", &response);
-                                page.tab_stop(&refresh);
-                            }
-                            realtime_actions.refresh_mics |= refresh.clicked();
-                            focused = response.focused() || refresh.focused();
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-xs items-center">
+                                {
+                                    let response = ui
+                                        .select(&mut self.selected_mic, &self.realtime_mic_options)
+                                        .w_fill()
+                                        .disabled(self.auto_mic_select)
+                                        .aria_label(label)
+                                        .aria_description(desc)
+                                        .response();
+                                    let again = crate::setting_rows::Again { words: text::voice_route::REFRESH_DEVICES, disabled: false };
+                                    // While the automatic choice is on the select takes no keyboard: the
+                                    // result then lands on the button beside it.
+                                    let refresh = crate::setting_rows::again_icon(ui, label, Some(desc), again);
+                                    if self.auto_mic_select {
+                                        page.reveal_target(ui, "voice_route.microphone", &refresh);
+                                    } else {
+                                        page.reveal_target(ui, "voice_route.microphone", &response);
+                                        page.tab_stop(&refresh);
+                                    }
+                                    realtime_actions.refresh_mics |= refresh.clicked();
+                                    focused = response.focused() || refresh.focused();
+                                }
+                            </row>
                         });
                         focused
                     });
@@ -4170,47 +4260,51 @@ impl SettingsApp {
                         Some(desc),
                         |ui| {
                             let mut focused = false;
-                            ui.column().w_fill().gap(4.0).children(|ui| {
-                                let r1 = scaled_switch(
-                                    ui,
-                                    theme,
-                                    &mut self.realtime_translation,
-                                    tr!(text::voice_route::TRANSLATION),
-                                    SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
-                                );
-                                page.reveal_target(ui, "voice_route.outputs", &r1);
-                                if r1.changed() {
-                                    realtime_actions.translation_toggled = true;
-                                }
-                                let r2 = scaled_switch(
-                                    ui,
-                                    theme,
-                                    &mut self.realtime_chatbox,
-                                    tr!(text::voice_route::CHATBOX),
-                                    SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
-                                );
-                                if r2.changed() {
-                                    realtime_actions.chatbox_toggled = true;
-                                }
-                                let r3 = scaled_switch(
-                                    ui,
-                                    theme,
-                                    &mut self.realtime_caption_overlay,
-                                    tr!(text::voice_route::CAPTION_OVERLAY),
-                                    SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
-                                );
-                                if r3.changed() {
-                                    realtime_actions.caption_overlay_toggled = true;
-                                }
-                                let r4 = scaled_switch(ui, theme, &mut self.realtime_tts, tr!(main_page::TTS), SwitchOptions { description: Some(desc), ..SwitchOptions::default() });
-                                if r4.changed() {
-                                    realtime_actions.tts_toggled = true;
-                                }
-                                for response in [&r2, &r3, &r4] {
-                                    page.tab_stop(response);
-                                }
-                                focused =
-                                    r1.focused() || r2.focused() || r3.focused() || r4.focused();
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-[4.0]">
+                                    {
+                                        let r1 = scaled_switch(
+                                            ui,
+                                            theme,
+                                            &mut self.realtime_translation,
+                                            tr!(text::voice_route::TRANSLATION),
+                                            SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
+                                        );
+                                        page.reveal_target(ui, "voice_route.outputs", &r1);
+                                        if r1.changed() {
+                                            realtime_actions.translation_toggled = true;
+                                        }
+                                        let r2 = scaled_switch(
+                                            ui,
+                                            theme,
+                                            &mut self.realtime_chatbox,
+                                            tr!(text::voice_route::CHATBOX),
+                                            SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
+                                        );
+                                        if r2.changed() {
+                                            realtime_actions.chatbox_toggled = true;
+                                        }
+                                        let r3 = scaled_switch(
+                                            ui,
+                                            theme,
+                                            &mut self.realtime_caption_overlay,
+                                            tr!(text::voice_route::CAPTION_OVERLAY),
+                                            SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
+                                        );
+                                        if r3.changed() {
+                                            realtime_actions.caption_overlay_toggled = true;
+                                        }
+                                        let r4 = scaled_switch(ui, theme, &mut self.realtime_tts, tr!(main_page::TTS), SwitchOptions { description: Some(desc), ..SwitchOptions::default() });
+                                        if r4.changed() {
+                                            realtime_actions.tts_toggled = true;
+                                        }
+                                        for response in [&r2, &r3, &r4] {
+                                            page.tab_stop(response);
+                                        }
+                                        focused =
+                                            r1.focused() || r2.focused() || r3.focused() || r4.focused();
+                                    }
+                                </col>
                             });
                             focused
                         },
@@ -4229,7 +4323,9 @@ impl SettingsApp {
                             )
                             .to_string()
                         };
-                        status_readout(ui, theme, ReadoutTone::Info, &preview);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&preview} />
+                        });
                     }
                 },
             );
@@ -4280,35 +4376,43 @@ impl SettingsApp {
         self.languages.show(ui, theme, page, translation_link.as_deref());
         self.translation_page.show_local(ui, theme, page, &self.config, translation_link.as_deref());
         page.section(ui, sections::TRANSLATION, |ui, page| {
-        setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
-            let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
-            let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
-            let waits = self.compute_device_waits_for_restart();
-            setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
-                let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui
-                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
-                        .w_fill()
-                        .aria_label(label)
-                        .aria_description(desc)
-                        .response();
-                    page.reveal_target(ui, "translation.compute_device", &response);
-                    focused = response.focused();
-                    if waits {
-                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
-                    }
-                });
-                focused
-            });
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&tr!(text::translation::TITLE).to_string()}>
+                {
+                    let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
+                    let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
+                    let waits = self.compute_device_waits_for_restart();
+                    setting_row_with_focus(ui, theme, &row_label("translation.compute_device", label), Some(desc), |ui| {
+                        let mut focused = false;
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-xs">
+                                {
+                                    let response = ui
+                                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
+                                        .w_fill()
+                                        .aria_label(label)
+                                        .aria_description(desc)
+                                        .response();
+                                    page.reveal_target(ui, "translation.compute_device", &response);
+                                    focused = response.focused();
+                                    if waits {
+                                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
+                                    }
+                                }
+                            </col>
+                        });
+                        focused
+                    });
 
-            let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
-            let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
-            setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
-                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
-                page.reveal_target(ui, "translation.compute_type", &response);
-                response.focused()
-            });
+                    let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
+                    let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
+                    setting_row_with_focus(ui, theme, &row_label("translation.compute_type", label), Some(desc), |ui| {
+                        let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
+                        page.reveal_target(ui, "translation.compute_type", &response);
+                        response.focused()
+                    });
+                }
+            </setting_group>
         });
         });
         let mut drew_instructions = false;
@@ -4318,44 +4422,48 @@ impl SettingsApp {
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
             setting_row_with_focus(ui, theme, &row_label(crate::translation_page::rows::INSTRUCTIONS, label), Some(desc), |ui| {
                 let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui
-                        .text_input(&mut self.llm_instructions)
-                        .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
-                        .w_fill()
-                        .aria_label(label)
-                        .aria_description(desc)
-                        .response();
-                    page.reveal_target(ui, crate::translation_page::rows::INSTRUCTIONS, &response);
-                    focused = response.focused();
-                    if response.changed() {
-                        // A problem is about the text it was said of.
-                        self.llm_instructions_problem = None;
-                        // Typed back to what is saved, the field holds nothing of its own again.
-                        let live = self.config.translation().llm_instructions;
-                        if self.llm_instructions == live {
-                            self.llm_instructions_edit_base = None;
-                        } else if self.llm_instructions_edit_base.is_none() {
-                            self.llm_instructions_edit_base = Some(live);
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-xs">
+                        {
+                            let response = ui
+                                .text_input(&mut self.llm_instructions)
+                                .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
+                                .w_fill()
+                                .aria_label(label)
+                                .aria_description(desc)
+                                .response();
+                            page.reveal_target(ui, crate::translation_page::rows::INSTRUCTIONS, &response);
+                            focused = response.focused();
+                            if response.changed() {
+                                // A problem is about the text it was said of.
+                                self.llm_instructions_problem = None;
+                                // Typed back to what is saved, the field holds nothing of its own again.
+                                let live = self.config.translation().llm_instructions;
+                                if self.llm_instructions == live {
+                                    self.llm_instructions_edit_base = None;
+                                } else if self.llm_instructions_edit_base.is_none() {
+                                    self.llm_instructions_edit_base = Some(live);
+                                }
+                            }
+                            // CPUI takes the keyboard out of the field on Escape, in the same frame.
+                            if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
+                                self.llm_instructions_request = Some(FieldRequest::Revert);
+                            } else if response.submitted() {
+                                self.llm_instructions_request = Some(FieldRequest::Save);
+                            } else if self.llm_instructions_focused && !focused {
+                                self.llm_instructions_request = Some(FieldRequest::Leave);
+                            }
+                            if self.llm_instructions_request.is_some() {
+                                // The request is carried out after this frame is drawn: draw the next
+                                // one at once, so the text put back or the problem said is seen.
+                                ui.request_repaint();
+                            }
+                            self.llm_instructions_focused = focused;
+                            if let Some(problem) = &self.llm_instructions_problem {
+                                ui.text(problem).text_sm().text_color(theme.palette.state_failed);
+                            }
                         }
-                    }
-                    // CPUI takes the keyboard out of the field on Escape, in the same frame.
-                    if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
-                        self.llm_instructions_request = Some(FieldRequest::Revert);
-                    } else if response.submitted() {
-                        self.llm_instructions_request = Some(FieldRequest::Save);
-                    } else if self.llm_instructions_focused && !focused {
-                        self.llm_instructions_request = Some(FieldRequest::Leave);
-                    }
-                    if self.llm_instructions_request.is_some() {
-                        // The request is carried out after this frame is drawn: draw the next
-                        // one at once, so the text put back or the problem said is seen.
-                        ui.request_repaint();
-                    }
-                    self.llm_instructions_focused = focused;
-                    if let Some(problem) = &self.llm_instructions_problem {
-                        ui.text(problem).text_sm().text_color(theme.palette.state_failed);
-                    }
+                    </col>
                 });
                 focused
             });
@@ -4393,218 +4501,230 @@ impl SettingsApp {
         // Group 2: Display, font strategy & behavior, on the appearance page
         if page.id() == PageId::Appearance {
         page.section(ui, sections::DISPLAY, |ui, page| {
-        setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
-            let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
-            let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
-            let waits = self.font_waits_for_restart();
-            setting_row_with_focus(ui, theme, &row_label("display.font", label), Some(desc), |ui| {
-                let mut focused = false;
-                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).aria_description(desc).response();
-                    page.reveal_target(ui, "display.font", &response);
-                    focused = response.focused();
-                    if waits {
-                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
-                    }
-                });
-                focused
-            });
-
-            let desc: &str = &tr!(text::display::SCALING_DESCRIPTION).to_string();
-            let label: &str = &tr!(config_page::appearance::ui_size::LABEL).to_string();
-            setting_row_with_focus(ui, theme, &row_label("display.scaling", label), Some(desc), |ui| {
-                let mut focused = false;
-                // The track keeps a length to aim at beside the widest value, in any font.
-                let value = ui.font_system().measure(cpui::Font::ui(ui.theme().font_size), "200%").ceil();
-                let min_track_with_value = (88.0 + theme.spacing.small + value).max(160.0);
-                // A sibling can overflow on the first layout pass. Bound the row by the page too.
-                let room = page.width() - 2.0 * theme.spacing.medium;
-                let row = Style::row().w_fill().max_w(room.max(min_track_with_value)).flex_wrap().gap(theme.spacing.small).items_center();
-                let (_, controls) = ui.container(row).children_with_response(|ui| {
-                    // Keep the track and its value together. Wrap Reset before it squeezes out the track.
-                    let track = Style::row().w_fill().min_w(min_track_with_value).gap(theme.spacing.small).items_center();
-                    ui.container(track).children(|ui| {
-                        let mut slider_val = self
-                            .ui_scaling
-                            .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
-                        let said = format!("{slider_val} %");
-                        let slider_resp = ui
-                            .slider(
-                                &mut slider_val,
-                                UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
-                            )
-                            // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
-                            .step(UI_SCALING_STEP)
-                            .aria_label(label)
-                            // What a screen reader says for the value: the percentage, as the
-                            // Tauri app's slider says it.
-                            .aria_value(&said)
-                            .aria_description(desc)
-                            .response();
-                        page.reveal_target(ui, "display.scaling", &slider_resp);
-                        if slider_resp.changed() {
-                            self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
-                            // The words for the value were made before the slider took the
-                            // change: draw again at once, so that they follow the number.
-                            ui.request_repaint();
-                        }
-                        self.ui_scaling_held = slider_resp.pressed();
-                        // While the slider is held, the size it will give when let go.
-                        let held_display = self.ui_scaling_held.then(|| format!("{}%", self.ui_scaling));
-                        ui.text(held_display.as_deref().unwrap_or(scaling_display))
-                            .text_align(Align::End)
-                            .text_color(theme.palette.secondary_text);
-                        focused = slider_resp.focused();
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&tr!(text::display::TITLE).to_string()}>
+                {
+                    let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
+                    let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
+                    let waits = self.font_waits_for_restart();
+                    setting_row_with_focus(ui, theme, &row_label("display.font", label), Some(desc), |ui| {
+                        let mut focused = false;
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-xs">
+                                {
+                                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).aria_description(desc).response();
+                                    page.reveal_target(ui, "display.font", &response);
+                                    focused = response.focused();
+                                    if waits {
+                                        focused |= restart_offer_row(ui, theme, page, desc, &mut restart_clicked);
+                                    }
+                                }
+                            </col>
+                        });
+                        focused
                     });
-                    // The way back from a size too small or too large to work with.
-                    let reset_resp = ui
-                        .button(tr!(text::display::SCALING_RESET)).ghost()
-                        .small()
-                        .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
-                        .aria_description(desc)
-                        .response();
-                    if reset_resp.clicked() {
-                        self.ui_scaling = UI_SCALING_DEFAULT;
-                    }
-                    if self.ui_scaling != UI_SCALING_DEFAULT {
-                        page.tab_stop(&reset_resp);
-                    }
-                    focused |= reset_resp.focused();
-                });
-                if self.ui_scaling_applied {
-                    page.keep_in_view(&controls);
-                }
-                focused
-            });
 
-            // Live preview of the current UI font and UI size (updates immediately while dragging
-            // the scaling slider, before the whole window rescales on release).
-            {
-                let p = theme.palette;
-                let ratio = (self.ui_scaling as f32 / theme.ui_scaling_percent.max(40) as f32).clamp(0.4, 2.5);
-                let preview_heading_size = (theme.typography.subheading * ratio).clamp(9.0, 36.0);
-                let preview_body_size = (theme.typography.body * ratio).clamp(8.0, 32.0);
-                let font_label = self
-                    .font_options
-                    .iter()
-                    .find(|(id, _)| id == &self.font_family)
-                    .map(|(_, label)| label.as_str())
-                    .unwrap_or(self.font_family.as_str());
-                // i18n-exempt: font family name joined with live scaling percentage
-                let meta_text = format!("{font_label}  {}%", self.ui_scaling);
+                    let desc: &str = &tr!(text::display::SCALING_DESCRIPTION).to_string();
+                    let label: &str = &tr!(config_page::appearance::ui_size::LABEL).to_string();
+                    setting_row_with_focus(ui, theme, &row_label("display.scaling", label), Some(desc), |ui| {
+                        let mut focused = false;
+                        // The track keeps a length to aim at beside the widest value, in any font.
+                        let value = ui.font_system().measure(cpui::Font::ui(ui.theme().font_size), "200%").ceil();
+                        let min_track_with_value = (88.0 + theme.spacing.small + value).max(160.0);
+                        // A sibling can overflow on the first layout pass. Bound the row by the page too.
+                        let room = page.width() - 2.0 * theme.spacing.medium;
+                        let row = Style::row().w_fill().max_w(room.max(min_track_with_value)).flex_wrap().gap(theme.spacing.small).items_center();
+                        let (_, controls) = ui.container(row).children_with_response(|ui| {
+                            // Keep the track and its value together. Wrap Reset before it squeezes out the track.
+                            let track = Style::row().w_fill().min_w(min_track_with_value).gap(theme.spacing.small).items_center();
+                            ui.container(track).children(|ui| {
+                                let mut slider_val = self
+                                    .ui_scaling
+                                    .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
+                                let said = format!("{slider_val} %");
+                                let slider_resp = ui
+                                    .slider(
+                                        &mut slider_val,
+                                        UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
+                                    )
+                                    // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
+                                    .step(UI_SCALING_STEP)
+                                    .aria_label(label)
+                                    // What a screen reader says for the value: the percentage, as the
+                                    // Tauri app's slider says it.
+                                    .aria_value(&said)
+                                    .aria_description(desc)
+                                    .response();
+                                page.reveal_target(ui, "display.scaling", &slider_resp);
+                                if slider_resp.changed() {
+                                    self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
+                                    // The words for the value were made before the slider took the
+                                    // change: draw again at once, so that they follow the number.
+                                    ui.request_repaint();
+                                }
+                                self.ui_scaling_held = slider_resp.pressed();
+                                // While the slider is held, the size it will give when let go.
+                                let held_display = self.ui_scaling_held.then(|| format!("{}%", self.ui_scaling));
+                                ui.text(held_display.as_deref().unwrap_or(scaling_display))
+                                    .text_align(Align::End)
+                                    .text_color(theme.palette.secondary_text);
+                                focused = slider_resp.focused();
+                            });
+                            // The way back from a size too small or too large to work with.
+                            let reset_resp = ui
+                                .button(tr!(text::display::SCALING_RESET)).ghost()
+                                .small()
+                                .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
+                                .aria_description(desc)
+                                .response();
+                            if reset_resp.clicked() {
+                                self.ui_scaling = UI_SCALING_DEFAULT;
+                            }
+                            if self.ui_scaling != UI_SCALING_DEFAULT {
+                                page.tab_stop(&reset_resp);
+                            }
+                            focused |= reset_resp.focused();
+                        });
+                        if self.ui_scaling_applied {
+                            page.keep_in_view(&controls);
+                        }
+                        focused
+                    });
 
-                ui.column()
-                    .w_fill()
-                    .py(theme.spacing.xsmall)
-                    .children(|ui| {
+                    // Live preview of the current UI font and UI size (updates immediately while dragging
+                    // the scaling slider, before the whole window rescales on release).
+                    {
+                        let p = theme.palette;
+                        let ratio = (self.ui_scaling as f32 / theme.ui_scaling_percent.max(40) as f32).clamp(0.4, 2.5);
+                        let preview_heading_size = (theme.typography.subheading * ratio).clamp(9.0, 36.0);
+                        let preview_body_size = (theme.typography.body * ratio).clamp(8.0, 32.0);
+                        let font_label = self
+                            .font_options
+                            .iter()
+                            .find(|(id, _)| id == &self.font_family)
+                            .map(|(_, label)| label.as_str())
+                            .unwrap_or(self.font_family.as_str());
+                        // i18n-exempt: font family name joined with live scaling percentage
+                        let meta_text = format!("{font_label}  {}%", self.ui_scaling);
+
                         ui.column()
                             .w_fill()
-                            .p(theme.spacing.medium)
-                            .gap(theme.spacing.small)
-                            .bg(p.rail)
-                            .rounded(theme.radii.control)
+                            .py(theme.spacing.xsmall)
                             .children(|ui| {
-                                ui.row()
-                                    .w_fill()
-                                    .flex_wrap()
-                                    .gap(theme.spacing.small)
-                                    .items_center()
-                                    .justify_between()
-                                    .children(|ui| {
-                                        ui.text(tr!(text::display::PREVIEW_TITLE))
-                                            .text_size(theme.typography.description)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(p.secondary_text);
-                                        ui.row().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-                                            ui.text(&meta_text)
-                                                .text_size(theme.typography.description)
-                                                .text_color(p.description_text);
-                                            if waits {
-                                                ui.row()
-                                                    .px(theme.spacing.small)
-                                                    .py(1.0)
-                                                    .bg(segal_cpui::tint_over(p.warning_tint, p.surface))
-                                                    .rounded(theme.radii.control)
-                                                    .children(|ui| {
-                                                        ui.text(tr!(text::display::PREVIEW_PENDING_FONT))
-                                                            .text_size(theme.typography.description)
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(p.state_warning);
-                                                    });
-                                            }
-                                        });
-                                    });
                                 ui.column()
                                     .w_fill()
-                                    .p(theme.spacing.small + 2.0)
-                                    .gap(theme.spacing.xsmall)
+                                    .p(theme.spacing.medium)
+                                    .gap(theme.spacing.small)
+                                    .bg(p.rail)
                                     .rounded(theme.radii.control)
                                     .children(|ui| {
-                                        ui.text(tr!(text::display::PREVIEW_HEADING))
+                                        ui.row()
                                             .w_fill()
-                                            .text_size(preview_heading_size)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(p.text);
-                                        ui.text(tr!(text::display::PREVIEW_SAMPLE))
+                                            .flex_wrap()
+                                            .gap(theme.spacing.small)
+                                            .items_center()
+                                            .justify_between()
+                                            .children(|ui| {
+                                                ui.text(tr!(text::display::PREVIEW_TITLE))
+                                                    .text_size(theme.typography.description)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(p.secondary_text);
+                                                segal_cpui::view!(ui, theme, {
+                                                    <row class="flex-wrap gap-sm items-center">
+                                                        {
+                                                            ui.text(&meta_text)
+                                                                .text_size(theme.typography.description)
+                                                                .text_color(p.description_text);
+                                                            if waits {
+                                                                ui.row()
+                                                                    .px(theme.spacing.small)
+                                                                    .py(1.0)
+                                                                    .bg(segal_cpui::tint_over(p.warning_tint, p.surface))
+                                                                    .rounded(theme.radii.control)
+                                                                    .children(|ui| {
+                                                                        ui.text(tr!(text::display::PREVIEW_PENDING_FONT))
+                                                                            .text_size(theme.typography.description)
+                                                                            .font_weight(FontWeight::MEDIUM)
+                                                                            .text_color(p.state_warning);
+                                                                    });
+                                                            }
+                                                        }
+                                                    </row>
+                                                });
+                                            });
+                                        ui.column()
                                             .w_fill()
-                                            .text_size(preview_body_size)
-                                            .text_color(p.secondary_text);
+                                            .p(theme.spacing.small + 2.0)
+                                            .gap(theme.spacing.xsmall)
+                                            .rounded(theme.radii.control)
+                                            .children(|ui| {
+                                                ui.text(tr!(text::display::PREVIEW_HEADING))
+                                                    .w_fill()
+                                                    .text_size(preview_heading_size)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(p.text);
+                                                ui.text(tr!(text::display::PREVIEW_SAMPLE))
+                                                    .w_fill()
+                                                    .text_size(preview_body_size)
+                                                    .text_color(p.secondary_text);
+                                            });
                                     });
                             });
-                    });
-            }
+                    }
 
-            // One row each, the item's name on the left and its switch in the control's place,
-            // in the order of the Tauri app's pages. The switch carries no text of its own, so
-            // it is named for assistive technology by the row.
-            let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
-                let label = label.to_string();
-                let desc = desc.map(|desc| desc.to_string());
-                let mut switch_resp = None;
-                let interaction = setting_row_trailing(
-                    ui,
-                    theme,
-                    &row_label(id, &label),
-                    desc.as_deref(),
-                    TrailingControl::Switch,
-                    |ui| {
-                        let response = scaled_switch(
+                    // One row each, the item's name on the left and its switch in the control's place,
+                    // in the order of the Tauri app's pages. The switch carries no text of its own, so
+                    // it is named for assistive technology by the row.
+                    let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
+                        let label = label.to_string();
+                        let desc = desc.map(|desc| desc.to_string());
+                        let mut switch_resp = None;
+                        let interaction = setting_row_trailing(
                             ui,
                             theme,
-                            value,
-                            "",
-                            SwitchOptions { name: Some(&label), description: desc.as_deref(), at_row_end: true, ..SwitchOptions::default() },
+                            &row_label(id, &label),
+                            desc.as_deref(),
+                            TrailingControl::Switch,
+                            |ui| {
+                                let response = scaled_switch(
+                                    ui,
+                                    theme,
+                                    value,
+                                    "",
+                                    SwitchOptions { name: Some(&label), description: desc.as_deref(), at_row_end: true, ..SwitchOptions::default() },
+                                );
+                                page.reveal_target(ui, id, &response);
+                                let focused = response.focused();
+                                switch_resp = Some(response);
+                                focused
+                            },
+                            |_| {},
                         );
-                        page.reveal_target(ui, id, &response);
-                        let focused = response.focused();
-                        switch_resp = Some(response);
-                        focused
-                    },
-                    |_| {},
-                );
-                if let Some(switch) = switch_resp.as_ref()
-                    && interaction.apply_to_switch(ui, switch, value, false)
-                {
-                    *changed = true;
+                        if let Some(switch) = switch_resp.as_ref()
+                            && interaction.apply_to_switch(ui, switch, value, false)
+                        {
+                            *changed = true;
+                        }
+                    };
+                    switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
+                    switch_row(
+                        ui,
+                        "display.resend_button",
+                        config_page::appearance::show_resend_button::LABEL,
+                        Some(text::display::RESEND_BUTTON_DESCRIPTION),
+                        &mut self.show_resend_button,
+                        show_resend_changed,
+                    );
+                    switch_row(
+                        ui,
+                        "display.auto_clear",
+                        config_page::others::auto_clear_the_message_box::LABEL,
+                        None,
+                        &mut self.auto_clear_message_box,
+                        auto_clear_changed,
+                    );
                 }
-            };
-            switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
-            switch_row(
-                ui,
-                "display.resend_button",
-                config_page::appearance::show_resend_button::LABEL,
-                Some(text::display::RESEND_BUTTON_DESCRIPTION),
-                &mut self.show_resend_button,
-                show_resend_changed,
-            );
-            switch_row(
-                ui,
-                "display.auto_clear",
-                config_page::others::auto_clear_the_message_box::LABEL,
-                None,
-                &mut self.auto_clear_message_box,
-                auto_clear_changed,
-            );
+            </setting_group>
         });
         });
         } else if self.ui_scaling_held {
@@ -4750,8 +4870,7 @@ impl SettingsApp {
 
         // What the app is, where it comes from, and the notices it owes.
         if page.id() == PageId::AboutVrct {
-            let version = self.platform.updater.current_version().to_owned();
-            self.about.show(ui, theme, page, &version, self.platform.urls.as_ref());
+            self.about.show(ui, theme, page, self.platform.updater.current_version(), self.platform.urls.as_ref(), self.platform.dialogs.as_ref());
         }
 
         // The captions of the headset, and starting with SteamVR.
@@ -4827,9 +4946,13 @@ impl SettingsApp {
                 }
                 if self.virtual_mic.is_supported() {
                     page.section(ui, sections::VIRTUAL_MIC, |ui, _| {
-                        setting_group(ui, theme, &tr!(virtual_mic_text::LABEL).to_string(), |ui| {
-                            let label: &str = &tr!(virtual_mic_text::LABEL).to_string();
-                            setting_row_with_focus(ui, theme, label, None, |ui| self.virtual_mic.show_entry(ui, theme));
+                        segal_cpui::view!(ui, theme, {
+                            <setting_group title={&tr!(virtual_mic_text::LABEL).to_string()}>
+                                {
+                                    let label: &str = &tr!(virtual_mic_text::LABEL).to_string();
+                                    setting_row_with_focus(ui, theme, label, None, |ui| self.virtual_mic.show_entry(ui, theme));
+                                }
+                            </setting_group>
                         });
                     });
                 }
@@ -4867,44 +4990,48 @@ impl SettingsApp {
         // Keep usage data above the settings folder so its wrapped hint fits below the sentence.
         if page.id() == PageId::AdvancedSettings {
             page.section(ui, sections::TELEMETRY, |ui, page| {
-                setting_group(ui, theme, &tr!(telemetry_text::SECTION_LABEL_TELEMETRY).to_string(), |ui| {
-                    let link = self.core_link.clone();
-                    // The answers that came are taken before the row is drawn: what was read of
-                    // the contents shows in the frame its answer woke, with no other event needed.
-                    if let Some(link) = &link {
-                        self.telemetry.poll(link);
-                    }
-                    let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
-                    // What is sent stays on screen under the row's name; what each event carries
-                    // and what is never sent are the hint after that sentence (DESIGN.md: what
-                    // leaves the PC), as the Tauri app's row has them.
-                    let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
-                    let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
-                    let described = lead_description(lead, details);
-                    let mut switch_resp = None;
-                    let interaction = setting_row_trailing_with_lead(
-                        ui,
-                        theme,
-                        label,
-                        lead,
-                        details,
-                        TrailingControl::Switch,
-                        |ui| {
-                            // The switch is a stop of Tab also where it has scrolled out of view,
-                            // and what a search result leads to.
-                            let response = self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
-                                page.reveal_target(ui, "usage_data.send", switch);
-                            });
-                            let focused = response.focused();
-                            switch_resp = Some(response);
-                            focused
-                        },
-                        |_| {},
-                    );
-                    if let Some(switch) = switch_resp.as_ref() {
-                        self.telemetry.apply_setting_row_click(ui, link.as_deref(), interaction, switch);
-                    }
-                    self.telemetry.show_setting_details(ui, theme, link.as_deref());
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(telemetry_text::SECTION_LABEL_TELEMETRY).to_string()}>
+                        {
+                            let link = self.core_link.clone();
+                            // The answers that came are taken before the row is drawn: what was read of
+                            // the contents shows in the frame its answer woke, with no other event needed.
+                            if let Some(link) = &link {
+                                self.telemetry.poll(link);
+                            }
+                            let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
+                            // What is sent stays on screen under the row's name; what each event carries
+                            // and what is never sent are the hint after that sentence (DESIGN.md: what
+                            // leaves the PC), as the Tauri app's row has them.
+                            let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
+                            let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
+                            let described = lead_description(lead, details);
+                            let mut switch_resp = None;
+                            let interaction = setting_row_trailing_with_lead(
+                                ui,
+                                theme,
+                                label,
+                                lead,
+                                details,
+                                TrailingControl::Switch,
+                                |ui| {
+                                    // The switch is a stop of Tab also where it has scrolled out of view,
+                                    // and what a search result leads to.
+                                    let response = self.telemetry.show_setting_switch(ui, theme, link.as_deref(), &described, &mut |ui, switch| {
+                                        page.reveal_target(ui, "usage_data.send", switch);
+                                    });
+                                    let focused = response.focused();
+                                    switch_resp = Some(response);
+                                    focused
+                                },
+                                |_| {},
+                            );
+                            if let Some(switch) = switch_resp.as_ref() {
+                                self.telemetry.apply_setting_row_click(ui, link.as_deref(), interaction, switch);
+                            }
+                            self.telemetry.show_setting_details(ui, theme, link.as_deref());
+                        }
+                    </setting_group>
                 });
             });
         }
@@ -4933,28 +5060,32 @@ impl SettingsApp {
         if page.id() == PageId::AdvancedSettings {
             let mut open_transcription = false;
             page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
-                setting_group(ui, theme, &tr!(model_text::TITLE).to_string(), |ui| {
-                    let now = Instant::now();
-                    let link = self.core_link.clone();
-                    if let Some(link) = &link
-                        && let Some(wait) = self.downloads.poll_with(link, Some(&self.config), now)
-                    {
-                        ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-                    }
-                    self.downloads.use_devices(&self.config);
-                    let mut open_page = || { open_transcription = true; };
-                    self.downloads.show_with_config_and_navigation(
-                        ui,
-                        theme,
-                        Some(&self.config),
-                        link.as_deref(),
-                        self.platform.urls.as_ref(),
-                        now,
-                        &mut |control| page.tab_stop(control),
-                        Some(&mut open_page),
-                    );
-                    self.downloads.reveal_catalog(ui, page);
-                    self.downloads.register_scroll_anchors(page);
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(model_text::TITLE).to_string()}>
+                        {
+                            let now = Instant::now();
+                            let link = self.core_link.clone();
+                            if let Some(link) = &link
+                                && let Some(wait) = self.downloads.poll_with(link, Some(&self.config), now)
+                            {
+                                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+                            }
+                            self.downloads.use_devices(&self.config);
+                            let mut open_page = || { open_transcription = true; };
+                            self.downloads.show_with_config_and_navigation(
+                                ui,
+                                theme,
+                                Some(&self.config),
+                                link.as_deref(),
+                                self.platform.urls.as_ref(),
+                                now,
+                                &mut |control| page.tab_stop(control),
+                                Some(&mut open_page),
+                            );
+                            self.downloads.reveal_catalog(ui, page);
+                            self.downloads.register_scroll_anchors(page);
+                        }
+                    </setting_group>
                 });
             });
             // The models of one's own: registered under a name, used next to the catalog's.
@@ -4986,9 +5117,13 @@ impl SettingsApp {
             // that the search leads to them and not to the top of the models. The same rule
             // holds: the list only reads, and a setup starts from its review alone.
             page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
-                setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
-                    self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
-                    self.runtimes.register_scroll_anchors(page);
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(runtime_text::WARNING_TITLE).to_string()}>
+                        {
+                            self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                            self.runtimes.register_scroll_anchors(page);
+                        }
+                    </setting_group>
                 });
             });
         }
@@ -5180,11 +5315,13 @@ fn render_voice_actions(
     toggle_mute_clicked: &mut bool,
 ) {
     let group_name = voice_ui::STOP_ACTIONS.to_string();
-    let group_style = Style::row().gap(theme.spacing.small).items_center();
+    let group_style = segal_cpui::style!(theme, "flex-row gap-sm items-center");
     group(ui, group_style, &group_name, |ui| {
         if voice.speech_active() {
             // Before the controls, so that they keep their places while something is read.
-            ui.text(voice_ui::SPEECH_ACTIVE).text_color(theme.palette.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <text class="text-secondary">{voice_ui::SPEECH_ACTIVE}</text>
+            });
         }
         let can_stop = voice_ready && voice.can_stop();
         let width = ui.theme().control_height_sm;
@@ -5305,7 +5442,9 @@ fn render_footer_bar(
     }
 
     // Always: what was last changed, and a save that failed or a settings file set aside.
-    status_readout(ui, theme, status_tone, status_message);
+    segal_cpui::view!(ui, theme, {
+        <status_readout tone={status_tone} message={status_message} />
+    });
 }
 
 /// Builds the theme the settings name: the colors of `THEME` (a preset or the user's own two),

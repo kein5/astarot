@@ -94,8 +94,8 @@ See [Chat reading (OCR)](../features/chat-reading).
 3. Choose where the voice goes.
    - On Windows, choose the virtual cable ("CABLE Input") under "Output device", and "CABLE Output" as your microphone in VRChat.
    - On Linux, choose "Managed virtual microphone (Linux)" for "Audio route" under Settings → "Device" → "More settings". This microphone is not in the "Output device" list.
-4. In "Chat voice", choose "Translated text".
-5. In the sidebar, turn on "Default workflow" or a workflow whose speech card is connected.
+4. Set "Chat voice" to "On · Connected input".
+5. Connect the translation output to the speech node and apply the workflow.
 6. Turn on "Translation" and "Text to speech (TTS)" on the control panel and send from the box at the bottom.
 
 See [Text to speech (TTS)](../features/tts), [Windows audio route](./windows-audio) and [Linux audio route](./linux-audio).
@@ -115,7 +115,7 @@ See [Voice changer (RVC)](../features/voice-conversion).
 <Needs>You need: both text to speech (TTS) and the voice changer (RVC) set up</Needs>
 
 1. Do the two sections above (say your translated text aloud, change your voice).
-2. Under Settings → "Text to speech (TTS)", set "Realtime microphone speech" to "Speak final translations" and "Speak through voice conversion" to "On".
+2. Under Settings → "Text to speech (TTS)" → "More settings", set "Realtime microphone speech" to "On · Connected input" and "Speak through voice conversion" to "On". Connect microphone recognition to translation and translation to speech, then apply the workflow.
 3. On the control panel, turn on "Translation", "Mic input", "Text to speech (TTS)" and "Voice changer (RVC)", and speak. Your microphone is captioned by realtime captions.
 
 See [Voice changer (RVC)](../features/voice-conversion).
@@ -181,7 +181,7 @@ Press "Log" at the lower left of the sidebar. What you said, what others said, c
 
 In the workflow editor, "Stop all" also cancels downloads and disconnects services. External servers keep running. You can assign a hotkey to "Stop all" (none is assigned by default).
 
-When you open an older workflow, check Chatbox and Talk AI. If a node has no consent record for the current version, it opens turned off. Review what it shares before turning it on again.
+When you open an older Schema 3 workflow, check Chatbox and Talk AI. If a node has no consent record for the current version, it opens turned off. Review what it shares before turning it on again.
 
 - "Stop speech" on the control panel stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
 - Select "Mute ASTAROT's audio output". On Windows, this stops speech, the changed voice and Talk AI answers on every output (for Talk AI on Windows, even the default speakers ask for sharing confirmation each time and screen sharing is unavailable during that conversation). On Linux, it stops speech, Talk AI answers on outputs that require sharing confirmation, and the changed voice on the managed virtual microphone.

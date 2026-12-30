@@ -21,12 +21,13 @@ use segal_cpui::SegalTheme;
 use serde_json::json;
 use support::{Run, Stage, eventually};
 
-/// Polls as the settings window does, frame after frame, for a while.
-fn poll_for_a_while(first_run: &mut FirstRun, link: &CoreLink, notice_settled: bool) {
-    for _ in 0..30 {
+fn poll_until_loaded(first_run: &mut FirstRun, link: &CoreLink, notice_settled: bool) {
+    eventually("the setup applies both startup flags and finishes any write", || {
         first_run.poll(link, notice_settled);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+        first_run.startup_flags_loaded()
+    });
+    // Give the next frame a chance to act on the loaded flags.
+    first_run.poll(link, notice_settled);
 }
 
 #[test]
@@ -38,7 +39,7 @@ fn on_a_new_profile_it_opens_once_after_the_notice_and_stops_opening_by_itself()
 
     let mut first_run = FirstRun::new();
     // While the usage data notice waits for its answer, it does not open.
-    poll_for_a_while(&mut first_run, &run.link, false);
+    poll_until_loaded(&mut first_run, &run.link, false);
     assert!(!first_run.is_open());
     assert_eq!(run.read("first_run_setup_auto_open"), json!(true), "nothing was written");
 
@@ -54,10 +55,11 @@ fn on_a_new_profile_it_opens_once_after_the_notice_and_stops_opening_by_itself()
 
     // Closed, it does not open again by itself, here or with the next window's state.
     first_run.close();
-    poll_for_a_while(&mut first_run, &run.link, true);
+    assert!(!first_run.is_open());
+    poll_until_loaded(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
     let mut next = FirstRun::new();
-    poll_for_a_while(&mut next, &run.link, true);
+    poll_until_loaded(&mut next, &run.link, true);
     assert!(!next.is_open());
     assert!(run.link.shutdown(support::TIMEOUT));
 }
@@ -69,14 +71,15 @@ fn opened_by_hand_first_it_does_not_open_by_itself_after_later() {
     let mut first_run = FirstRun::new();
     // Opened from its line before the notice is settled, and closed with "Later".
     first_run.open();
-    poll_for_a_while(&mut first_run, &run.link, false);
+    poll_until_loaded(&mut first_run, &run.link, false);
     eventually("the core stops it opening by itself", || {
         first_run.poll(&run.link, false);
         run.read("first_run_setup_auto_open") == json!(false)
     });
     first_run.close();
+    assert!(!first_run.is_open());
     // Once the notice is settled, it does not open again by itself.
-    poll_for_a_while(&mut first_run, &run.link, true);
+    poll_until_loaded(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
     assert!(run.link.shutdown(support::TIMEOUT));
 }
@@ -88,7 +91,7 @@ fn over_saved_settings_it_never_opens_by_itself() {
     run.ready();
     assert_eq!(run.read("first_run_setup_auto_open"), json!(false));
     let mut first_run = FirstRun::new();
-    poll_for_a_while(&mut first_run, &run.link, true);
+    poll_until_loaded(&mut first_run, &run.link, true);
     assert!(!first_run.is_open());
     assert!(run.link.shutdown(support::TIMEOUT));
 }
@@ -511,6 +514,8 @@ mod walkthrough {
         let overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlay { state: Arc::clone(&overlay_state) });
 
         let mut services = test_services();
+        // An empty VR font library makes the missing-font notice independent of the host.
+        services.vr.fonts = Arc::new(|_| Arc::new(astarot_core::vr_overlay::fonts::FontLibrary::only(Vec::new())));
         services.audio = Arc::new(support::TwoOfEach);
         services.transcription.capture = Arc::new(|_| Arc::new(SilentCapture) as Arc<dyn CapturePlatform>);
         services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://127.0.0.1:1");
@@ -656,12 +661,13 @@ mod walkthrough {
 
         // 7. Turn on desktop captions -> Captions step becomes Ready -> open control panel.
         realtime.set_caption_overlay_enabled(true);
-        // The core can report Ready before the page redraws. The link can move
-        // below the caption controls, so take its click coordinates from the updated page.
+        // The font check can finish after the switch turns on. Its notice moves the link
+        // down, so wait for both before taking the click coordinates.
         let desktop = astarot_i18n::keys::config_page::vr::desktop_overlay::LABEL.to_string();
-        stage.until("desktop captions shown as enabled and Captions step Ready", |s| {
+        stage.until("desktop captions enabled, Captions step Ready and font notice visible", |s| {
             s.app.setup_progress().step(SetupStepId::Captions).status == StepStatus::Ready
                 && s.find(Role::Switch, &desktop).and_then(|node| node.toggled()) == Some(cpui::accesskit::Toggled::True)
+                && s.says("No installed font can show")
         });
         stage.click(Role::Button, &own_text::OPEN_CONTROL_PANEL.to_string());
         let drained = commands.drain();

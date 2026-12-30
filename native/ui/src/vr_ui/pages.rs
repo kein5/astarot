@@ -221,15 +221,19 @@ fn workflow(ui: &mut Ui<'_>, theme: &SegalTheme, row: &WorkflowRow, enabled: boo
         .when(enabled, |r| r.hover(|style| style.bg(hover_bg)))
         .children_with_response(|ui| {
             ui.canvas(MARK, MARK).pointer_events_none().paint(move |painter| paint_item_mark(painter, &colors, mark, (0., 0.), MARK, turn));
-            ui.column().w_fill().children(|ui| {
-                ui.text(&row.name).w_fill().text_size(15.).text_color(p.text).truncate();
-                // A workflow that is off says so with its switch alone.
-                if !row.run.line.is_empty() {
-                    ui.canvas(Sizing::FILL, LINE).pointer_events_none().paint(|painter| {
-                        let (w, h) = painter.size();
-                        row.run.line.paint(painter, theme, Rect::new(0., 1., w, h - 1.), 12.);
-                    });
-                }
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full">
+                    {
+                        ui.text(&row.name).w_fill().text_size(15.).text_color(p.text).truncate();
+                        // A workflow that is off says so with its switch alone.
+                        if !row.run.line.is_empty() {
+                            ui.canvas(Sizing::FILL, LINE).pointer_events_none().paint(|painter| {
+                                let (w, h) = painter.size();
+                                row.run.line.paint(painter, theme, Rect::new(0., 1., w, h - 1.), 12.);
+                            });
+                        }
+                    }
+                </col>
             });
             if let Some(armed) = armed {
                 crate::confirm::armed_button(

@@ -38,7 +38,7 @@ use cpui::accesskit::Role;
 use cpui::{Rect, Ui};
 use segal_cpui::{
     ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch, setting_group, setting_row_trailing,
-    setting_row_with_focus, status_readout, working_field,
+    setting_row_with_focus, working_field,
 };
 use serde_json::{Value, json};
 
@@ -768,37 +768,41 @@ impl DevicePage {
                 Source::Speaker => (sections::DEVICE_SPEAKER, text::SECTION_LABEL_SPEAKER),
             };
             page.section(ui, section, |ui, page| {
-                setting_group(ui, theme, &heading.to_string(), |ui| {
-                    let own_input = realtime_input_words(config, link, source, self.endpoints[source.at()].as_deref());
-                    let id = source.captions_row();
-                    // The button that gave the own input up is gone: the keyboard goes on from the choice above it.
-                    let given_up = self.writes.take_ended(id) && self.writes.refusal(id).is_none();
-                    self.show_device(ui, theme, page, config, link, source, given_up);
-                    if let Some(device) = own_input {
-                        let (field, label, status, desc, button) = match source {
-                            Source::Mic => {
-                                use text::realtime_mic_pointer::{ACTION, DESC, IN_USE, LABEL};
-                                ("mic", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
-                            }
-                            Source::Speaker => {
-                                use text::realtime_speaker_pointer::{ACTION, DESC, IN_USE, LABEL};
-                                ("speaker", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
-                            }
-                        };
-                        let description = format!("{status}\n{desc}");
-                        let ready = link.is_some_and(CoreLink::is_ready);
-                        let row = ButtonRow { id, label, description: Some(&description), button, blocked: None };
-                        if button_row(ui, theme, page, &self.writes, ready, row)
-                            && let Some(link) = link
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&heading.to_string()}>
                         {
-                            let change = json!({ field: { "endpoint": null, "follow_default": true, "follow_devices": true } });
-                            self.writes.send_command(
-                                link,
-                                id,
-                                CoreCommand::SetRealtimeAsrSettings(Option::<RealtimeSettingsChange>::from_request(&change)),
-                            );
+                            let own_input = realtime_input_words(config, link, source, self.endpoints[source.at()].as_deref());
+                            let id = source.captions_row();
+                            // The button that gave the own input up is gone: the keyboard goes on from the choice above it.
+                            let given_up = self.writes.take_ended(id) && self.writes.refusal(id).is_none();
+                            self.show_device(ui, theme, page, config, link, source, given_up);
+                            if let Some(device) = own_input {
+                                let (field, label, status, desc, button) = match source {
+                                    Source::Mic => {
+                                        use text::realtime_mic_pointer::{ACTION, DESC, IN_USE, LABEL};
+                                        ("mic", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
+                                    }
+                                    Source::Speaker => {
+                                        use text::realtime_speaker_pointer::{ACTION, DESC, IN_USE, LABEL};
+                                        ("speaker", LABEL, tr!(IN_USE, device = device), DESC, ACTION)
+                                    }
+                                };
+                                let description = format!("{status}\n{desc}");
+                                let ready = link.is_some_and(CoreLink::is_ready);
+                                let row = ButtonRow { id, label, description: Some(&description), button, blocked: None };
+                                if button_row(ui, theme, page, &self.writes, ready, row)
+                                    && let Some(link) = link
+                                {
+                                    let change = json!({ field: { "endpoint": null, "follow_default": true, "follow_devices": true } });
+                                    self.writes.send_command(
+                                        link,
+                                        id,
+                                        CoreCommand::SetRealtimeAsrSettings(Option::<RealtimeSettingsChange>::from_request(&change)),
+                                    );
+                                }
+                            }
                         }
-                    }
+                    </setting_group>
                 });
             });
         }
@@ -810,10 +814,14 @@ impl DevicePage {
                     Source::Speaker => (sections::DEVICE_SPEAKER_SENSITIVITY, text::SECTION_LABEL_SPEAKER_SENSITIVITY),
                 };
                 page.section(ui, section, |ui, page| {
-                    setting_group(ui, theme, &heading.to_string(), |ui| {
-                        self.show_mode(ui, theme, page, config, link, source);
-                        self.show_check(ui, theme, page, config, link, source);
-                        self.show_threshold(ui, theme, page, config, link, source);
+                    segal_cpui::view!(ui, theme, {
+                        <setting_group title={&heading.to_string()}>
+                            {
+                                self.show_mode(ui, theme, page, config, link, source);
+                                self.show_check(ui, theme, page, config, link, source);
+                                self.show_threshold(ui, theme, page, config, link, source);
+                            }
+                        </setting_group>
                     });
                 });
             }
@@ -823,11 +831,15 @@ impl DevicePage {
                 setting_group(ui, theme, &tr!(voice::ROUTING).to_string(), |ui| self.show_route(ui, theme, page, config, link));
             });
             self.route_in_view = in_view;
-            setting_group(ui, theme, &tr!(vrc_mic_mute_sync::LABEL).to_string(), |ui| {
-                let (label, desc, action) = (tr!(vrc_mic_mute_sync::LABEL).to_string(), tr!(text::MUTE_SYNC_POINTER).to_string(), tr!(text::MUTE_SYNC_ACTION).to_string());
-                if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
-                    open = Some(PageId::Vrchat);
-                }
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(vrc_mic_mute_sync::LABEL).to_string()}>
+                    {
+                        let (label, desc, action) = (tr!(vrc_mic_mute_sync::LABEL).to_string(), tr!(text::MUTE_SYNC_POINTER).to_string(), tr!(text::MUTE_SYNC_ACTION).to_string());
+                        if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
+                            open = Some(PageId::Vrchat);
+                        }
+                    }
+                </setting_group>
             });
         });
         if shown.is_none() {
@@ -932,109 +944,127 @@ impl DevicePage {
 
         setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let disabled = !ready;
-                let mut shown = auto;
-                let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
-                land(ui, page, source.device_row(), &response, disabled);
-                if focus {
-                    ui.focus(&response);
-                }
-                auto_pressed = response.changed() && !disabled;
-                focused |= response.focused();
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        let disabled = !ready;
+                        let mut shown = auto;
+                        let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
+                        land(ui, page, source.device_row(), &response, disabled);
+                        if focus {
+                            ui.focus(&response);
+                        }
+                        auto_pressed = response.changed() && !disabled;
+                        focused |= response.focused();
 
-                if auto {
-                    let current = devices.iter().find(|(id, name)| {
-                        *id == selected_key && id != NO_DEVICE && name != &none_found && self.devices[source.at()].iter().any(|(key, _)| !key.is_empty() && astarot_core::controller::audio_devices::same_device_id(source.in_core(), key, id))
-                    });
-                    let missing = list_ready && current.is_none();
-                    let mut line = |ui: &mut Ui<'_>| {
-                        ui.row().w_fill().items_center().gap(theme.spacing.xsmall).flex_wrap().children(|ui| {
-                            if missing {
-                                let key = if source == Source::Mic { feedback::AUTO_NO_MIC } else { feedback::AUTO_NO_SPEAKER };
-                                status_readout(ui, theme, ReadoutTone::Warning, &key.to_string());
-                                let enabled = ready && !auto_pending;
-                                let manual = segal_cpui::text_link_if(ui, theme, &feedback::CHOOSE_MANUAL.to_string(), description.as_deref(), enabled);
-                                if enabled {
-                                    page.tab_stop(&manual);
-                                    auto_pressed |= manual.clicked();
-                                }
-                                focused |= manual.focused();
-                            } else if let Some((_, name)) = current.filter(|_| list_ready) {
-                                ui.text(name).truncate().tooltip(name);
+                        if auto {
+                            let current = devices.iter().find(|(id, name)| {
+                                *id == selected_key && id != NO_DEVICE && name != &none_found && self.devices[source.at()].iter().any(|(key, _)| !key.is_empty() && astarot_core::controller::audio_devices::same_device_id(source.in_core(), key, id))
+                            });
+                            let missing = list_ready && current.is_none();
+                            let mut line = |ui: &mut Ui<'_>| {
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full items-center gap-xs flex-wrap">
+                                        {
+                                            if missing {
+                                                let key = if source == Source::Mic { feedback::AUTO_NO_MIC } else { feedback::AUTO_NO_SPEAKER };
+                                                segal_cpui::view!(ui, theme, {
+                                                    <status_readout tone={ReadoutTone::Warning} message={&key.to_string()} />
+                                                });
+                                                let enabled = ready && !auto_pending;
+                                                let manual = segal_cpui::text_link_if(ui, theme, &feedback::CHOOSE_MANUAL.to_string(), description.as_deref(), enabled);
+                                                if enabled {
+                                                    page.tab_stop(&manual);
+                                                    auto_pressed |= manual.clicked();
+                                                }
+                                                focused |= manual.focused();
+                                            } else if let Some((_, name)) = current.filter(|_| list_ready) {
+                                                ui.text(name).truncate().tooltip(name);
+                                            } else {
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text>{&none_found}</text>
+                                                });
+                                            }
+                                            let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
+                                            let again = Again { words: feedback::REFRESH_DEVICES, disabled: reading || !ready };
+                                            let refresh = again_button(ui, page, &label, description.as_deref(), again);
+                                            if refresh.clicked() && !again.disabled {
+                                                self.asked = false;
+                                                ui.request_repaint();
+                                            }
+                                            focused |= refresh.focused();
+                                        }
+                                    </row>
+                                });
+                            };
+                            if missing || failed {
+                                segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, line);
                             } else {
-                                ui.text(&none_found);
+                                line(ui);
                             }
-                            let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
-                            let again = Again { words: feedback::REFRESH_DEVICES, disabled: reading || !ready };
-                            let refresh = again_button(ui, page, &label, description.as_deref(), again);
-                            if refresh.clicked() && !again.disabled {
-                                self.asked = false;
-                                ui.request_repaint();
+                            said_under(ui, theme, None, self.writes.refusal(source.auto_id()).or(self.writes.refusal(source.device_id())));
+                            return;
+                        }
+                        if source == Source::Mic {
+                            let disabled = !ready || chosen_by_core || self.writes.is_pending("device.mic_host") || self.mic_hosts.is_empty();
+                            let mut chosen = host.clone();
+                            let response = ui.select(&mut chosen, hosts.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_HOST)).row_description(description.as_deref()).response();
+                            if !disabled {
+                                page.tab_stop(&response);
                             }
-                            focused |= refresh.focused();
+                            focused |= response.focused();
+                            if chosen != host && !disabled {
+                                host_chosen = Some(chosen);
+                            }
+                        }
+
+                        // While the microphone's host changes, and until its list is read again, the list
+                        // shown is the old host's: none of it is chosen.
+                        let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
+                        let disabled = !ready || !list_ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || !has_choices;
+                        let mut chosen = selected_key.clone();
+                        let work = work_of(loading.then_some(feedback::LOADING));
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-xs items-center">
+                                {
+                                    let response = working_field(ui, theme, work.as_ref(), |ui| {
+                                        ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response()
+                                    });
+                                    if !disabled {
+                                        page.tab_stop(&response);
+                                    }
+                                    // One press reads the lists of both sources again, as they come from one place.
+                                    let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
+                                    let again = Again { words: feedback::REFRESH_DEVICES, disabled: reading || !ready };
+                                    let refresh = again_button(ui, page, &label, description.as_deref(), again);
+                                    if refresh.clicked() && !again.disabled {
+                                        self.asked = false;
+                                        ui.request_repaint();
+                                    }
+                                    focused |= response.focused() || refresh.focused();
+                                }
+                            </row>
                         });
-                    };
-                    if missing || failed {
-                        segal_cpui::components::status_banner(ui, theme, ReadoutTone::Warning, line);
-                    } else {
-                        line(ui);
-                    }
-                    said_under(ui, theme, None, self.writes.refusal(source.auto_id()).or(self.writes.refusal(source.device_id())));
-                    return;
-                }
-                if source == Source::Mic {
-                    let disabled = !ready || chosen_by_core || self.writes.is_pending("device.mic_host") || self.mic_hosts.is_empty();
-                    let mut chosen = host.clone();
-                    let response = ui.select(&mut chosen, hosts.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_HOST)).row_description(description.as_deref()).response();
-                    if !disabled {
-                        page.tab_stop(&response);
-                    }
-                    focused |= response.focused();
-                    if chosen != host && !disabled {
-                        host_chosen = Some(chosen);
-                    }
-                }
+                        if chosen != selected_key && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
+                            device_chosen = Some(chosen);
+                        }
 
-                // While the microphone's host changes, and until its list is read again, the list
-                // shown is the old host's: none of it is chosen.
-                let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
-                let disabled = !ready || !list_ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || !has_choices;
-                let mut chosen = selected_key.clone();
-                let work = work_of(loading.then_some(feedback::LOADING));
-                ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                    let response = working_field(ui, theme, work.as_ref(), |ui| {
-                        ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response()
-                    });
-                    if !disabled {
-                        page.tab_stop(&response);
+                        let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
+                        let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
+                        let reason = if loading { None } else if failed { Some(feedback::LIST_FAILED) } else { disconnected };
+                        if reason.is_none() && chosen_by_core {
+                            // Nothing is wrong: how to choose one is said in the look of a description.
+                            ui.text(tr!(feedback::MANUAL_DEVICE)).w_fill()
+                                .text_size(theme.typography.description).text_color(theme.palette.description_text);
+                        }
+                        if let Some(reason) = reason {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Warning} message={&reason.to_string()} />
+                            });
+                        }
+                        said_under(ui, theme, None, refusal);
                     }
-                    // One press reads the lists of both sources again, as they come from one place.
-                    let reading = self.hosts_read.is_pending() || self.devices_read.iter().any(RequestSlot::is_pending);
-                    let again = Again { words: feedback::REFRESH_DEVICES, disabled: reading || !ready };
-                    let refresh = again_button(ui, page, &label, description.as_deref(), again);
-                    if refresh.clicked() && !again.disabled {
-                        self.asked = false;
-                        ui.request_repaint();
-                    }
-                    focused |= response.focused() || refresh.focused();
-                });
-                if chosen != selected_key && !disabled && (!pipewire || self.devices[source.at()].iter().any(|(id, _)| *id == chosen && !id.is_empty())) {
-                    device_chosen = Some(chosen);
-                }
-
-                let host_refusal = if source == Source::Mic { self.writes.refusal("device.mic_host") } else { None };
-                let refusal = self.writes.refusal(source.auto_id()).or(host_refusal).or(self.writes.refusal(source.device_id()));
-                let reason = if loading { None } else if failed { Some(feedback::LIST_FAILED) } else { disconnected };
-                if reason.is_none() && chosen_by_core {
-                    // Nothing is wrong: how to choose one is said in the look of a description.
-                    ui.text(tr!(feedback::MANUAL_DEVICE)).w_fill()
-                        .text_size(theme.typography.description).text_color(theme.palette.description_text);
-                }
-                if let Some(reason) = reason {
-                    status_readout(ui, theme, ReadoutTone::Warning, &reason.to_string());
-                }
-                said_under(ui, theme, None, refusal);
+                </col>
             });
             focused
         });
@@ -1098,7 +1128,9 @@ impl DevicePage {
         if !self.vad_available {
             // Why VAD is not among the choices, and what makes it one.
             let why = [names[0].to_string(), text::DESC_VAD_UNAVAILABLE.to_string()].join(": ");
-            ui.text(why).text_size(theme.typography.description).text_color(theme.palette.description_text);
+            segal_cpui::view!(ui, theme, {
+                <text class="text-description text-muted">{why}</text>
+            });
         }
         let (Some(link), Some(to)) = (link, chosen.as_deref().and_then(Mode::parse)) else { return };
         let (vad_switch, automatic_switch) = match source {
@@ -1188,31 +1220,41 @@ impl DevicePage {
         let (mut slid, mut typed) = (None, None);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                if mode != Mode::Manual {
-                    // The core sets it by itself: there is nothing to set here. A drag or a text
-                    // that was under way when the mode changed is dropped: it set a threshold this
-                    // mode does not use, and is not saved later when the field comes back.
-                    self.sliders.forget(row);
-                    self.texts.forget(entry);
-                    self.meter_at[source.at()] = None;
-                    ui.text(automatic_word.to_string()).text_color(theme.palette.secondary_text);
-                    return;
-                }
-                let mut field_focused = false;
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        if mode != Mode::Manual {
+                            // The core sets it by itself: there is nothing to set here. A drag or a text
+                            // that was under way when the mode changed is dropped: it set a threshold this
+                            // mode does not use, and is not saved later when the field comes back.
+                            self.sliders.forget(row);
+                            self.texts.forget(entry);
+                            self.meter_at[source.at()] = None;
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-secondary">{automatic_word.to_string()}</text>
+                            });
+                            return;
+                        }
+                        let mut field_focused = false;
 
-                let mut entered = false;
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = SliderSpec { blocked: None, id: row, name: &label, description: None, value: saved, min: 0, max, step: 1, said: &|value| value.to_string(), disabled: !ready };
-                    let slider = slider_field(ui, page, &mut self.sliders, spec);
-                    focused |= slider.focused;
-                    slid = slider.save;
-                    let spec = TextSpec { blocked: None, range: Some((0, max)), id: entry, name: &label, description: None, saved: &saved_text, placeholder: Some(&placeholder), width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
-                    (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
-                });
-                focused |= field_focused;
-                typed = self.texts.settle(entry, &saved_text, field_focused, entered);
-                said_under(ui, theme, None, self.texts.problem(entry).or(self.writes.refusal(row)));
+                        let mut entered = false;
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-sm items-center">
+                                {
+                                    let spec = SliderSpec { blocked: None, id: row, name: &label, description: None, value: saved, min: 0, max, step: 1, said: &|value| value.to_string(), disabled: !ready };
+                                    let slider = slider_field(ui, page, &mut self.sliders, spec);
+                                    focused |= slider.focused;
+                                    slid = slider.save;
+                                    let spec = TextSpec { blocked: None, range: Some((0, max)), id: entry, name: &label, description: None, saved: &saved_text, placeholder: Some(&placeholder), width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
+                                    (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
+                                }
+                            </row>
+                        });
+                        focused |= field_focused;
+                        typed = self.texts.settle(entry, &saved_text, field_focused, entered);
+                        said_under(ui, theme, None, self.texts.problem(entry).or(self.writes.refusal(row)));
+                    }
+                </col>
             });
             focused
         });
@@ -1269,7 +1311,9 @@ impl DevicePage {
         );
         if routing == "managed" {
             // What to do in VRChat, and how the microphone is prepared.
-            ui.text(tr!(voice::MANAGED_LEAD));
+            segal_cpui::view!(ui, theme, {
+                <text>{tr!(voice::MANAGED_LEAD)}</text>
+            });
             ui.text(tr!(voice::MANAGED_DETAILS)).text_size(small).text_color(quiet);
         }
 
@@ -1277,7 +1321,9 @@ impl DevicePage {
         let managed = route.get("managed").and_then(Value::as_bool) == Some(true);
         let mut close_notice = false;
         if managed && route.get("notice").and_then(Value::as_str) == Some("managed_route_renamed") {
-            status_readout(ui, theme, ReadoutTone::Warning, &tr!(voice_ui::MANAGED_ROUTE_RENAMED).to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&tr!(voice_ui::MANAGED_ROUTE_RENAMED).to_string()} />
+            });
             let disabled = !ready || self.writes.is_pending("device.rename_notice");
             let response = ui.button(tr!(common_text::CLOSE_BUTTON_LABEL)).small().outline().disabled(disabled).response();
             if !disabled {
@@ -1300,30 +1346,42 @@ impl DevicePage {
         let (mut mute, mut resume) = (false, false);
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
             let mut focused = false;
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let disabled = !ready || self.writes.is_pending(rows::MUTE);
-                    let response = ui.button(tr!(voice::MUTE)).small().outline().disabled(disabled).aria_description(&description).response();
-                    land(ui, page, rows::MUTE, &response, disabled);
-                    mute = response.clicked() && !disabled;
-                    focused |= response.focused();
-                    let disabled = !ready || !can_resume || self.writes.is_pending("device.voice_resume");
-                    let response = ui.button(tr!(voice::RESUME)).small().outline().disabled(disabled).aria_description(&description).response();
-                    if !disabled {
-                        page.tab_stop(&response);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full gap-sm items-center">
+                                {
+                                    let disabled = !ready || self.writes.is_pending(rows::MUTE);
+                                    let response = ui.button(tr!(voice::MUTE)).small().outline().disabled(disabled).aria_description(&description).response();
+                                    land(ui, page, rows::MUTE, &response, disabled);
+                                    mute = response.clicked() && !disabled;
+                                    focused |= response.focused();
+                                    let disabled = !ready || !can_resume || self.writes.is_pending("device.voice_resume");
+                                    let response = ui.button(tr!(voice::RESUME)).small().outline().disabled(disabled).aria_description(&description).response();
+                                    if !disabled {
+                                        page.tab_stop(&response);
+                                    }
+                                    resume = response.clicked() && !disabled;
+                                    focused |= response.focused();
+                                }
+                            </row>
+                        });
+                        if !route.is_null() {
+                            let (tone, words) = gate_readout(&route);
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={tone} message={&words.to_string()} />
+                            });
+                        }
+                        let refusal = self.writes.refusal(rows::MUTE).or(self.writes.refusal("device.voice_resume")).map(str::to_owned);
+                        said_under(ui, theme, None, refusal.as_deref());
+                        if let Some(code) = route.get("error").and_then(Value::as_str).filter(|code| !code.is_empty()) {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&route_problem_words(code)} />
+                            });
+                        }
                     }
-                    resume = response.clicked() && !disabled;
-                    focused |= response.focused();
-                });
-                if !route.is_null() {
-                    let (tone, words) = gate_readout(&route);
-                    status_readout(ui, theme, tone, &words.to_string());
-                }
-                let refusal = self.writes.refusal(rows::MUTE).or(self.writes.refusal("device.voice_resume")).map(str::to_owned);
-                said_under(ui, theme, None, refusal.as_deref());
-                if let Some(code) = route.get("error").and_then(Value::as_str).filter(|code| !code.is_empty()) {
-                    status_readout(ui, theme, ReadoutTone::Failed, &route_problem_words(code));
-                }
+                </col>
             });
             focused
         });

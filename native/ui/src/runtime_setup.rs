@@ -30,7 +30,7 @@ use astarot_i18n::keys::vc_runtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, progress, separator, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, progress};
 use serde_json::{Value, json};
 
 use crate::core_link::CoreLink;
@@ -413,7 +413,9 @@ impl RuntimeSetup {
             return;
         }
         if let Some(refusal) = self.refusal() {
-            status_readout(ui, theme, ReadoutTone::Failed, &refusal);
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Failed} message={&refusal} />
+            });
         }
         let busy = self.is_busy();
         let mut review = None;
@@ -422,7 +424,7 @@ impl RuntimeSetup {
         for runtime in self.runtimes.iter().filter(|runtime| only_id.is_none_or(|id| runtime.id == id)) {
             let job = self.jobs.get(&runtime.id);
             let active = job.is_some_and(Job::is_active) || self.asked_of.as_deref() == Some(runtime.id.as_str());
-            let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
+            let style = segal_cpui::style!(theme, "w-full gap-xs py-sm");
             let name = tr!(text::TITLE, name = &runtime.name).to_string();
             let (_, row_resp) = ui.key(("runtime-row", &runtime.id), |ui| {
                 ui.container(style).children_with_response(|ui| {
@@ -432,7 +434,9 @@ impl RuntimeSetup {
                     let gpu = job.is_some_and(|j| j.warning_code.as_deref() == Some("voicevox_gpu_unusable"));
                     ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         use cpui::IconName;
-                        ui.text(if runtime.notice == "onnx_directml" { &runtime.name } else { &name }).font_weight(FontWeight::SEMIBOLD);
+                        segal_cpui::view!(ui, theme, {
+                            <text class="font-semibold">{if runtime.notice == "onnx_directml" { &runtime.name } else { &name }}</text>
+                        });
                         let badge = |ui: &mut Ui<'_>, icon, ink: cpui::Color, words: String| {
                             ui.row().items_center().gap(4).px(6).py(2).rounded(small)
                                 .bg(segal_cpui::tint_over(ink.alpha(0.1), p.surface)).border(1., ink.alpha(0.5)).children(|ui| {
@@ -458,7 +462,9 @@ impl RuntimeSetup {
                     });
                     if let Some(job) = job {
                         if job.is_active() {
-                            status_readout(ui, theme, job.tone(), &job.words(&runtime.notice));
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={job.tone()} message={&job.words(&runtime.notice)} />
+                            });
                             if job.phase != "cancelling" {
                                 progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), job.fraction());
                             }
@@ -508,7 +514,9 @@ impl RuntimeSetup {
                 })
             });
             row_anchors.push((row_resp, active));
-            separator(ui, theme);
+            segal_cpui::view!(ui, theme, {
+                <separator />
+            });
         }
         self.scroll_anchors = row_anchors;
         fetch_flow::after_rows(self, ui, theme, link, urls, now, (review, cancel));
@@ -533,7 +541,9 @@ impl RuntimeSetup {
                 if directml {
                     ui.text(text::REVIEW_SOURCE.to_string()).w_fill().text_size(small);
                 } else {
-                    ui.text(tr!(text::TITLE, name = &runtime.name)).font_weight(FontWeight::SEMIBOLD);
+                    segal_cpui::view!(ui, theme, {
+                        <text class="font-semibold">{tr!(text::TITLE, name = &runtime.name)}</text>
+                    });
                     if let Some(notice) = words_for("notice", &runtime.notice).filter(|_| !runtime.notice.is_empty()) {
                         ui.text(notice.to_string()).w_fill().text_size(small);
                     }
@@ -544,11 +554,15 @@ impl RuntimeSetup {
                     use cpui::IconName;
                     let metric = |ui: &mut Ui<'_>, icon, label: Key, value: String| {
                         ui.column().w_fill().p(gap).bg(p.surface).rounded(theme.radii.control).children(|ui| {
-                            ui.row().w_fill().gap(4).items_center().children(|ui| {
-                                ui.icon(icon).size(small).text_color(p.secondary_text);
-                                ui.text(label.to_string()).w_fill().text_size(small).text_color(p.secondary_text);
+                            segal_cpui::view!(ui, theme, {
+                                <row class="w-full gap-[4] items-center">
+                                    {
+                                        ui.icon(icon).size(small).text_color(p.secondary_text);
+                                        ui.text(label.to_string()).w_fill().text_size(small).text_color(p.secondary_text);
+                                    }
+                                </row>
+                                <text class="w-full font-semibold">{value}</text>
                             });
-                            ui.text(value).w_fill().font_weight(FontWeight::SEMIBOLD);
                         });
                     };
                     metric(ui, IconName::ArrowDown, text::REVIEW_TRANSFER, tr!(text::REVIEW_ABOUT, size = file_size(runtime.download_bytes)).to_string());
@@ -566,20 +580,26 @@ impl RuntimeSetup {
                                 });
                             }
                         });
-                        separator(ui, theme);
+                        segal_cpui::view!(ui, theme, {
+                            <separator />
+                        });
                     }
                     ui.flow().w_fill().gap(gap).children(|ui| {
                         ui.text(model_text::DESTINATION.to_string()).text_size(small).text_color(p.secondary_text);
                         ui.text(&runtime.destination).mono().text_size(small).selectable();
                     });
-                    separator(ui, theme);
+                    segal_cpui::view!(ui, theme, {
+                        <separator />
+                    });
                     ui.flow().w_fill().items_center().gap(4).children(|ui| {
                         ui.text(model_text::LICENSE_LINKS.to_string()).text_size(small).text_color(p.secondary_text);
                         links(ui, theme, urls, &runtime.licenses, &mut review.link_error);
                     });
                 });
                 if let Some(url) = &review.link_error {
-                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_text::LINK_ERROR).to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Failed} message={&tr!(model_text::LINK_ERROR).to_string()} />
+                    });
                     ui.text(url).mono().text_size(small).selectable();
                 }
                 let warning = if directml {
@@ -608,7 +628,9 @@ impl RuntimeSetup {
                 } else if let Some(no_start) = words_for("no_start", &runtime.notice) {
                     ui.text(no_start.to_string()).w_fill().text_size(small);
                 }
-                separator(ui, theme);
+                segal_cpui::view!(ui, theme, {
+                    <separator />
+                });
                 crate::first_run::wrapped_checkbox(ui, theme, &mut review.consent, &text::CONSENT.to_string(), false);
                 let (back_words, start_words) = (model_text::BACK.to_string(), text::START.to_string());
                 (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, review.consent, busy);

@@ -135,7 +135,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
 // TTS_ENGINE_VOICES too: the Python backend kept the voice of the engine in use alone.
 // LIVE_CLI_* (ADR-029) too: the Python backend had no live CLI control.
-const CORE_ONLY_KEYS: [&str; 74] = [
+const CORE_ONLY_KEYS: [&str; 79] = [
     "HOTKEYS_EXTRA",
     "CHATGPT_PLAN_HOST_ID",
     "CHATGPT_PLAN_CONSENT",
@@ -194,6 +194,11 @@ const CORE_ONLY_KEYS: [&str; 74] = [
     "TALK_AI_AVATAR_CORNER",
     "TALK_AI_AVATAR_SIZE",
     "SETTINGS_WINDOW_GEOMETRY",
+    "OBS_CHAT",
+    "OBS_SPEAKER",
+    "OBS_OCR",
+    "OBS_NAMES",
+    "OBS_TEXT_FILE",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
     "AVATAR_PARAMETERS",
@@ -217,18 +222,20 @@ const CORE_ONLY_ENGINES: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 
 fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     for key in CORE_ONLY_KEYS {
-        saved.shift_remove(key);
+        if key == "PAPAGO_CLIENT_ID" {
+            assert!(!saved.contains_key(key), "secret in config.json: {key}");
+        } else {
+            assert!(saved.shift_remove(key).is_some(), "missing core setting {key}");
+        }
     }
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        // Python had none of these switches. A migration must leave Talk AI off (#2197).
-        features.shift_remove("saved_phrases");
-        assert_eq!(features.shift_remove("talk_ai_conversation"), Some(Value::Bool(false)));
-        features.shift_remove("talk_ai_proxy");
-        features.shift_remove("avatar_parameters");
-        assert_eq!(features.shift_remove("own_voice"), Some(Value::Bool(false)));
-        features.shift_remove("external_cli_translation");
-        assert_eq!(features.shift_remove("sound_events"), Some(Value::Bool(false)));
-        assert_eq!(features.shift_remove("talk_ai_codex"), Some(Value::Bool(false)));
+        // None of the old files opted in to these features.
+        for key in [
+            "saved_phrases", "talk_ai_conversation", "talk_ai_proxy", "avatar_parameters",
+            "own_voice", "external_cli_translation", "sound_events", "talk_ai_codex",
+        ] {
+            assert_eq!(features.shift_remove(key), Some(Value::Bool(false)), "migration changed {key}");
+        }
     }
     if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
@@ -496,6 +503,30 @@ fn check_platform(name: &str, platform: Platform) {
 }
 
 // CT-03, CT-04 (docs/spec/contracts.md): settings keys keep their names, and bad values do not stop the start.
+#[test]
+fn a_saved_opt_in_survives_reopening_the_migrated_settings() {
+    let reference = reference();
+    for platform in [Platform::Linux, Platform::Windows] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::new();
+        std::fs::write(dir.path().join("config.json"), r#"{"VERSION":"0.5.0"}"#).unwrap();
+        let open = || Config::open_with(environment(dir.path(), platform, &reference), store.clone());
+        let settings = open();
+        let enabled = json!({
+            "saved_phrases": true, "talk_ai_proxy": true, "avatar_parameters": true,
+            "external_cli_translation": true,
+        });
+        settings.set("EXPERIMENTAL_FEATURES", enabled.clone()).unwrap();
+        settings.close();
+        let reopened = open();
+        let actual = reopened.get("EXPERIMENTAL_FEATURES");
+        for (key, value) in enabled.as_object().unwrap() {
+            assert_eq!(&actual[key], value, "lost {key} on reopen");
+        }
+        reopened.close();
+    }
+}
+
 #[test]
 fn windows_settings_carry_over_as_python_wrote_them() {
     check_platform("win32", Platform::Windows);

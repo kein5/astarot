@@ -65,29 +65,22 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::input::{FromRequest, actions::SpeakerNamesRequest};
+    use crate::protocol::input::actions::SpeakerNamesRequest;
 
     #[test]
-    fn names_are_checked_and_tidied() {
-        let parsed = Option::<SpeakerNamesRequest>::from_request(&json!({ "namespace": "0a1b", "names": { "A": "  ミカ   さん ", "B": "" } })).unwrap();
-        assert_eq!(parsed.namespace, "0a1b");
-        assert_eq!(parsed.names, vec![("A".to_string(), "ミカ さん".to_string())]);
-        for bad in [
-            json!(null),
-            json!({ "namespace": "0a1b" }),
-            json!({ "namespace": "", "names": {} }),
-            json!({ "namespace": "a/b", "names": {} }),
-            json!({ "namespace": "0a1b", "names": { "a": "x" } }),
-            json!({ "namespace": "0a1b", "names": { "ABCD": "x" } }),
-            json!({ "namespace": "0a1b", "names": { "A": 1 } }),
-            json!({ "namespace": "0a1b", "names": { "A": "a\nb" } }),
-            json!({ "namespace": "0a1b", "names": { "A": "x".repeat(33) } }),
-            json!({ "namespace": "0a1b", "names": {}, "extra": 1 }),
-        ] {
-            assert_eq!(Option::<SpeakerNamesRequest>::from_request(&bad), None, "{bad}");
-        }
-        let nine: Map<String, Value> = (0..9).map(|i| (char::from(b'A' + i).to_string(), json!("x"))).collect();
-        assert_eq!(Option::<SpeakerNamesRequest>::from_request(&json!({ "namespace": "n", "names": nine })), None);
+    fn the_controller_keeps_only_the_last_accepted_names_for_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::controller::test_support::core(dir.path(), crate::controller::Services::default());
+        let request = SpeakerNamesRequest {
+            namespace: "session".into(),
+            names: vec![("A".into(), "ミカ".into())],
+        };
+        let reply = set_names(&core, Some(request));
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.result, json!({"namespace": "session", "names": {"A": "ミカ"}}));
+        assert_eq!(set_names(&core, None).status, 400);
+        assert_eq!(Value::Object(core.speaker_names.of("session", &labels(&["A"]))), json!({"A": "ミカ"}));
+        assert!(core.speaker_names.of("other", &labels(&["A"])).is_empty());
     }
 
     fn labels(labels: &[&str]) -> Vec<String> {

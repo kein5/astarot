@@ -370,6 +370,7 @@ pub struct NodeGraphViewState {
     /// Only the startup visit without a saved camera follows initial window growth.
     startup_fit: Option<(f32, f32)>,
     view_state_dirty: bool,
+    view_state_save_failed: bool,
     pub canvas: GraphCanvas,
     /// The main settings of the nodes, on their cards and in the detail panel.
     pub settings: NodeSettings,
@@ -434,6 +435,7 @@ impl Default for NodeGraphViewState {
             needs_initial_fit: true,
             startup_fit: Some((0., 0.)),
             view_state_dirty: false,
+            view_state_save_failed: false,
             canvas: GraphCanvas::new(),
             settings: NodeSettings::default(),
             models: node_models::NodeModels::default(),
@@ -769,6 +771,12 @@ impl NodeGraphViewState {
         self.canvas.view_to_keep()
     }
 
+    /// A failed write leaves the in-memory position ahead of the file. Let the
+    /// next viewport event retry it, without starting a repaint loop on errors.
+    pub(crate) fn observe_view_state_save(&mut self, result: std::io::Result<()>) {
+        self.view_state_save_failed = result.is_err();
+    }
+
     fn record_viewport_dirty(&mut self) {
         // The camera of a new workflow is kept from its first save on.
         let id = self.current_plan_id();
@@ -776,6 +784,11 @@ impl NodeGraphViewState {
             return;
         }
         let vp = self.current_viewport();
+        // A drag can visit the same camera in several layout passes. Keep any other
+        // pending view changes, but only ask to save a given position once.
+        if !self.view_state_save_failed && self.view_state.last_plan_id == id && self.view_state.viewport_for(id) == Some(vp) {
+            return;
+        }
         self.view_state.last_plan_id = id;
         self.view_state.set_viewport(id, vp);
         self.view_state_dirty = true;
@@ -1094,397 +1107,421 @@ impl NodeGraphViewState {
         let full = cx;
         let workspace = NodeGraphContext { height: (cx.height - sidebar::bar_height(theme)).max(1.), ..*cx };
         let cx = &workspace;
-        ui.column().fill().bg(theme.palette.rail).children(|ui| {
-        ui.stack().fill().max_h(cx.height).children(|ui| {
-            ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-                self.render_sidebar(ui, cx, compact, blocked, &mut actions);
-                if self.sidebar_page(ui, cx, compact, blocked, &mut actions) {
-                    return;
-                }
-                // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
-                // The line around the graph takes its room from the space that is left there.
-                let inset = if cx.height < 380. { theme.spacing.xsmall }
-                    else if vertical_mode { theme.spacing.small }
-                    else { pane_inset(theme) };
-                let inset = inset - GRAPH_LINE;
-                ui.column()
-                .fill()
-                .bg(graph_ground(theme)).rounded(theme.radii.group)
-                .border(GRAPH_LINE, graph_border(theme)).p(GRAPH_LINE)
-                .children(|ui| {
-                    // In a shallow window, let the open drawer own the workspace.
-                    // Escape or Close restores the same toolbar and edits.
-                    let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
-                    let shallow = cx.height < 282. * scale;
-                    let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
-                        && (shallow || (!right_drawer && cx.height < 432. * scale));
-                    let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
-                    let (mut preset_field, mut workflow_menu) = (None, None);
-                    // With the graph in rows, or in a shallow window, the tools of a selection and the words
-                    // of a step under way stand in rows too.
-                    let floats = !vertical_mode && !shallow;
-                    // A long name in the rows makes the pane wider than a narrow window. The tools go to
-                    // another line there.
-                    let beside = self.width_beside_sidebar(theme, &ui.theme(), full.width, full.height) - 2. * GRAPH_LINE;
-                    if !focus_drawer {
-                        ui.column().w_fill().max_w(beside).px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
-                        let mut controls = |ui: &mut Ui<'_>| {
-                            ui.flow().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                                let fit = Self::tools_fit(ui, theme, beside - 2. * inset, workflow_preset::NUMBER_WIDTH * scale);
-                                workflow_menu = self.workflow_island(ui, cx, fit.name, blocked, &mut actions);
-                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, blocked, fit.add_labelled);
-                                preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing));
-                            });
-                            if shallow && self.shows_stopped(cx) {
-                                self.stopped_line(ui, cx, blocked, &mut actions);
-                            }
-                        };
-                        if shallow {
-                            // One line leaves space for the canvas. Tab and the wheel bring the next into view.
-                            ui.scroll().w_fill().h(48. * scale).gap(theme.spacing.small).children(controls);
-                        } else {
-                            controls(ui);
-                        }
-                        if !floats {
-                            self.selection_tools(ui, theme, cx.projects, blocked);
-                        }
-                        });
-                    }
-                    // It keeps its place under the tools, and the cards keep theirs in the window.
-                    let stopped = !shallow && !focus_drawer && self.shows_stopped(cx);
-                    self.canvas.begin_lower(if stopped { STOPPED_LINE * scale } else { 0. });
-                    if stopped {
-                        self.stopped_line(ui, cx, blocked, &mut actions);
-                    }
-
-                    let selected_id_owned = self.selected_node_id().map(str::to_owned);
-                    let mut canvas_events = Vec::new();
-                    let mut inspector_action = None;
-                    let mut search_action = None;
-                    let mut return_to_default = false;
-
-                    // Compute overlay rect from last-frame canvas viewport (updated after layout).
-                    let panel_rect = if drawer_open && project_snapshot.unresolved.is_empty() {
-                        self.compute_overlay_rect(right_drawer, focus_drawer)
-                    } else {
-                        None
-                    };
-                    self.canvas.overlay_rect = panel_rect;
-                    let [selection, guide] = std::mem::take(&mut self.floating);
-                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.io_more_rect, self.sidebar.said.rect, selection, guide, self.answered_place(ui)];
-                    let show_tools = !vertical_mode && project_snapshot.unresolved.is_empty();
-                    self.canvas.tools_rect = show_tools
-                        .then(|| self.view_tools(theme, right_drawer, panel_rect))
-                        .flatten()
-                        .map(|strip| strip.rect());
-
-                    if !project_snapshot.unresolved.is_empty() {
-                        let kinds = project_snapshot.unresolved.join(", ");
-                        ui.column().fill().center().px(inset).pb(inset).children(|ui| ui.column()
-                            .w_fill().max_w(480.)
-                            .p(theme.spacing.large)
-                            .gap(theme.spacing.medium)
-                            .bg(theme.palette.rail)
-                            .rounded(theme.radii.control)
-                            .border(1.0, theme.palette.border)
-                            .children(|ui| {
-                                ui.heading(tr!(ng::STATE_READ_ONLY))
-                                    .text_size(theme.typography.subheading)
-                                    .font_weight(FontWeight::SEMIBOLD);
-                                status_readout(
-                                    ui,
-                                    theme,
-                                    ReadoutTone::Warning,
-                                    &ng::MISSING_KINDS.to_string(),
-                                );
-                                ui.text(&kinds).mono().w_fill().text_color(theme.palette.secondary_text);
-                                if ui.button(tr!(ng::CHECK_PLUGINS)).small().outline().disabled(blocked).response().clicked() && !blocked {
-                                    actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Plugins)));
+        segal_cpui::view!(ui, theme, {
+            <col class="size-full bg-rail">
+                {
+                ui.stack().fill().max_h(cx.height).children(|ui| {
+                    segal_cpui::view!(ui, theme, {
+                        <row class="size-full items-start gap-sm">
+                            {
+                                self.render_sidebar(ui, cx, compact, blocked, &mut actions);
+                                if self.sidebar_page(ui, cx, compact, blocked, &mut actions) {
+                                    return;
                                 }
-                                let back_btn = ui
-                                    .button(tr!(ng::SWITCH_DEFAULT))
-                                    .small()
-                                    .primary()
-                                    .disabled(blocked)
-                                    .response();
-                                if back_btn.clicked() && !blocked {
-                                    return_to_default = true;
-                                }
-                            }));
-                    } else {
-                        // What floats stands in the order it is declared. While a card shows its settings,
-                        // the view commands and the panel come first, so that the list of a field in it
-                        // opens over them.
-                        let lists_on_top = self.settings.any_open();
-                        let viewport = self.canvas.viewport;
-                        let show_canvas = |view: &mut Self, ui: &mut Ui<'_>, events: &mut Vec<CanvasEvent>| {
-                            ui.column().fill().children(|ui| {
-                                events.extend(view.canvas.show(
-                                    ui,
-                                    theme,
-                                    &project_snapshot,
-                                    &catalog,
-                                    selected_id_owned.as_deref(),
-                                    view.view_state.wheel_zoom,
-                                    can_edit_graph,
-                                    vertical_mode,
-                                    // Only what runs can say where something flows.
-                                    !displayed_is_active,
-                                    CardSettings {
-                                        state: &mut view.settings,
-                                        can_edit: is_editable_copy && unlocked && !blocked,
-                                        unlocked: unlocked && !blocked,
-                                    },
-                                ));
-                            });
-                        };
-                        if !lists_on_top {
-                            show_canvas(self, ui, &mut canvas_events);
-                        }
+                                // The graph runs to the edges of its pane. Only what stands in rows keeps clear of them.
+                                // The line around the graph takes its room from the space that is left there.
+                                let inset = if cx.height < 380. { theme.spacing.xsmall }
+                                    else if vertical_mode { theme.spacing.small }
+                                    else { pane_inset(theme) };
+                                let inset = inset - GRAPH_LINE;
+                                ui.column()
+                                .fill()
+                                .bg(graph_ground(theme)).rounded(theme.radii.group)
+                                .border(GRAPH_LINE, graph_border(theme)).p(GRAPH_LINE)
+                                .children(|ui| {
+                                    // In a shallow window, let the open drawer own the workspace.
+                                    // Escape or Close restores the same toolbar and edits.
+                                    let scale = (theme.ui_scaling_percent as f32 / 100.).max(1.);
+                                    let shallow = cx.height < 282. * scale;
+                                    let focus_drawer = drawer_open && project_snapshot.unresolved.is_empty()
+                                        && (shallow || (!right_drawer && cx.height < 432. * scale));
+                                    let preset_editing = workflow_preset::Editing { can_edit: can_edit_graph, makes_copy: self.current_plan_id() == 0 };
+                                    let (mut preset_field, mut workflow_menu) = (None, None);
+                                    // With the graph in rows, or in a shallow window, the tools of a selection and the words
+                                    // of a step under way stand in rows too.
+                                    let floats = !vertical_mode && !shallow;
+                                    // A long name in the rows makes the pane wider than a narrow window. The tools go to
+                                    // another line there.
+                                    let beside = self.width_beside_sidebar(theme, &ui.theme(), full.width, full.height) - 2. * GRAPH_LINE;
+                                    if !focus_drawer {
+                                        ui.column().w_fill().max_w(beside).px(inset).pt(inset).pb(theme.spacing.xsmall).gap(theme.spacing.xsmall).children(|ui| {
+                                        let mut controls = |ui: &mut Ui<'_>| {
+                                            ui.flow().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                                                let fit = Self::tools_fit(ui, theme, beside - 2. * inset, workflow_preset::NUMBER_WIDTH * scale);
+                                                workflow_menu = self.workflow_island(ui, cx, fit.name, blocked, &mut actions);
+                                                self.render_canvas_toolbar(ui, theme, &project_snapshot, unlocked, blocked, fit.add_labelled);
+                                                preset_field = Some(workflow_preset::show_field(ui, theme, &project_snapshot, preset_editing));
+                                            });
+                                            if shallow && self.shows_stopped(cx) {
+                                                self.stopped_line(ui, cx, blocked, &mut actions);
+                                            }
+                                        };
+                                        if shallow {
+                                            // One line leaves space for the canvas. Tab and the wheel bring the next into view.
+                                            ui.scroll().w_fill().h(48. * scale).gap(theme.spacing.small).children(controls);
+                                        } else {
+                                            controls(ui);
+                                        }
+                                        if !floats {
+                                            self.selection_tools(ui, theme, cx.projects, blocked);
+                                        }
+                                        });
+                                    }
+                                    // It keeps its place under the tools, and the cards keep theirs in the window.
+                                    let stopped = !shallow && !focus_drawer && self.shows_stopped(cx);
+                                    self.canvas.begin_lower(if stopped { STOPPED_LINE * scale } else { 0. });
+                                    if stopped {
+                                        self.stopped_line(ui, cx, blocked, &mut actions);
+                                    }
 
-                        // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
-                        let active_overlay = if drawer_open {
-                            self.compute_overlay_rect(right_drawer, focus_drawer)
-                        } else {
-                            None
-                        };
-                        self.canvas.overlay_rect = active_overlay;
+                                    let selected_id_owned = self.selected_node_id().map(str::to_owned);
+                                    let mut canvas_events = Vec::new();
+                                    let mut inspector_action = None;
+                                    let mut search_action = None;
+                                    let mut return_to_default = false;
 
-                        let strip = show_tools.then(|| self.view_tools(theme, right_drawer, active_overlay)).flatten();
-                        self.canvas.tools_rect = strip.map(|strip| strip.rect());
-                        if let Some(strip) = strip
-                            && let Some(command) =
-                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open)
-                        {
-                            canvas_events.push(command);
-                        }
+                                    // Compute overlay rect from last-frame canvas viewport (updated after layout).
+                                    let panel_rect = if drawer_open && project_snapshot.unresolved.is_empty() {
+                                        self.compute_overlay_rect(right_drawer, focus_drawer)
+                                    } else {
+                                        None
+                                    };
+                                    self.canvas.overlay_rect = panel_rect;
+                                    let [selection, guide] = std::mem::take(&mut self.floating);
+                                    self.canvas.notice_rects = [self.sidebar.notice_rect, self.sidebar.io_more_rect, self.sidebar.said.rect, selection, guide, self.answered_place(ui)];
+                                    let show_tools = !vertical_mode && project_snapshot.unresolved.is_empty();
+                                    self.canvas.tools_rect = show_tools
+                                        .then(|| self.view_tools(theme, right_drawer, panel_rect))
+                                        .flatten()
+                                        .map(|strip| strip.rect());
 
-                        // They lie over the graph, which stays where it is while they come and go.
-                        if floats && !focus_drawer {
-                            let free = self.free_canvas(right_drawer, active_overlay);
-                            if self.canvas.multi_selected.len() >= 2 {
-                                let (_, tools) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
-                                    .w((free.w - 2. * inset).max(120.))
-                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects, blocked));
-                                self.floating[0] = Some(tools.rect());
-                            }
-                            if let Some(guide) = self.guide(&project_snapshot, &catalog) {
-                                // In the middle, and clear of the view commands in the corner. Where
-                                // those leave too little there, in the middle of what is beside them.
-                                let beside = strip.map_or(inset, |strip| strip.rect().x + strip.rect().w - free.x + theme.spacing.small);
-                                let middle = free.w - 2. * beside;
-                                let room = if middle >= guide.width(ui, theme) { middle } else { (free.w - beside - inset).max(120.) };
-                                let foot = Rect::new(free.x + beside, free.y + free.h - OVERLAY_BOTTOM_MARGIN + 4., room, 0.);
-                                let (ended, place) = ui.overlay(Place::Anchored { anchor: foot, side: Side::Top, align: Align::Center })
-                                    .children_with_response(|ui| guide.show(ui, theme, room));
-                                self.floating[1] = Some(place.rect());
-                                if ended {
-                                    self.end_step();
-                                }
-                            }
-                        }
+                                    if !project_snapshot.unresolved.is_empty() {
+                                        let kinds = project_snapshot.unresolved.join(", ");
+                                        ui.column().fill().center().px(inset).pb(inset).children(|ui| ui.column()
+                                            .w_fill().max_w(480.)
+                                            .p(theme.spacing.large)
+                                            .gap(theme.spacing.medium)
+                                            .bg(theme.palette.rail)
+                                            .rounded(theme.radii.control)
+                                            .border(1.0, theme.palette.border)
+                                            .children(|ui| {
+                                                ui.heading(tr!(ng::STATE_READ_ONLY))
+                                                    .text_size(theme.typography.subheading)
+                                                    .font_weight(FontWeight::SEMIBOLD);
+                                                status_readout(
+                                                    ui,
+                                                    theme,
+                                                    ReadoutTone::Warning,
+                                                    &ng::MISSING_KINDS.to_string(),
+                                                );
+                                                segal_cpui::view!(ui, theme, {
+                                                    <text class="font-mono w-full text-secondary">{&kinds}</text>
+                                                });
+                                                if ui.button(tr!(ng::CHECK_PLUGINS)).small().outline().disabled(blocked).response().clicked() && !blocked {
+                                                    actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Plugins)));
+                                                }
+                                                let back_btn = ui
+                                                    .button(tr!(ng::SWITCH_DEFAULT))
+                                                    .small()
+                                                    .primary()
+                                                    .disabled(blocked)
+                                                    .response();
+                                                if back_btn.clicked() && !blocked {
+                                                    return_to_default = true;
+                                                }
+                                            }));
+                                    } else {
+                                        // What floats stands in the order it is declared. While a card shows its settings,
+                                        // the view commands and the panel come first, so that the list of a field in it
+                                        // opens over them.
+                                        let lists_on_top = self.settings.any_open();
+                                        let viewport = self.canvas.viewport;
+                                        let show_canvas = |view: &mut Self, ui: &mut Ui<'_>, events: &mut Vec<CanvasEvent>| {
+                                            segal_cpui::view!(ui, theme, {
+                                                <col class="size-full">
+                                                    {
+                                                        events.extend(view.canvas.show(
+                                                            ui,
+                                                            theme,
+                                                            &project_snapshot,
+                                                            &catalog,
+                                                            selected_id_owned.as_deref(),
+                                                            view.view_state.wheel_zoom,
+                                                            can_edit_graph,
+                                                            vertical_mode,
+                                                            // Only what runs can say where something flows.
+                                                            !displayed_is_active,
+                                                            CardSettings {
+                                                                state: &mut view.settings,
+                                                                can_edit: is_editable_copy && unlocked && !blocked,
+                                                                unlocked: unlocked && !blocked,
+                                                            },
+                                                        ));
+                                                    }
+                                                </col>
+                                            });
+                                        };
+                                        if !lists_on_top {
+                                            show_canvas(self, ui, &mut canvas_events);
+                                        }
 
-                        if let Some(rect) = active_overlay {
-                            ui.overlay(Place::At(rect.x, rect.y))
-                                .w(rect.w)
-                                .h(rect.h)
-                                .rounded(theme.radii.control)
-                                .bg(theme.palette.surface_elevated)
-                                .overflow_hidden()
-                                .children(|ui| match &self.drawer {
-                                    DetailDrawer::Closed => {}
-                                    DetailDrawer::Node(node_id) => {
-                                        if let Some(meta) = catalog.iter().find(|m| &m.id == node_id) {
-                                            inspector_action = show_inspector(
-                                                ui,
-                                                theme,
-                                                &inspector::Inspected {
-                                                    project: &project_snapshot,
-                                                    catalog: &catalog,
-                                                    meta,
-                                                    panel: rect,
-                                                    is_editable_copy,
-                                                    unlocked,
-                                                    compact,
-                                                    emergency_stopped: self.has_stop_receipt() && displayed_is_active,
-                                                },
-                                                &mut self.focus_inspector_next,
-                                                &mut self.plugins,
-                                                CardSettings {
-                                                    state: &mut self.settings,
-                                                    can_edit: is_editable_copy && unlocked,
-                                                    unlocked,
-                                                },
-                                                &mut self.models,
-                                            );
+                                        // Recompute overlay rect against the live canvas viewport so it tracks resizes immediately.
+                                        let active_overlay = if drawer_open {
+                                            self.compute_overlay_rect(right_drawer, focus_drawer)
+                                        } else {
+                                            None
+                                        };
+                                        self.canvas.overlay_rect = active_overlay;
+
+                                        let strip = show_tools.then(|| self.view_tools(theme, right_drawer, active_overlay)).flatten();
+                                        self.canvas.tools_rect = strip.map(|strip| strip.rect());
+                                        if let Some(strip) = strip
+                                            && let Some(command) =
+                                                self.show_view_tools(ui, theme, strip, &project_snapshot, modal_open || discard_open, can_edit_graph)
+                                        {
+                                            canvas_events.push(command);
+                                        }
+
+                                        // They lie over the graph, which stays where it is while they come and go.
+                                        if floats && !focus_drawer {
+                                            let free = self.free_canvas(right_drawer, active_overlay);
+                                            if self.canvas.multi_selected.len() >= 2 {
+                                                let (_, tools) = ui.overlay(Place::At(free.x + inset, free.y + theme.spacing.xsmall))
+                                                    .w((free.w - 2. * inset).max(120.))
+                                                    .children_with_response(|ui| self.selection_tools(ui, theme, cx.projects, blocked));
+                                                self.floating[0] = Some(tools.rect());
+                                            }
+                                            if let Some(guide) = self.guide(&project_snapshot, &catalog) {
+                                                // In the middle, and clear of the view commands in the corner. Where
+                                                // those leave too little there, in the middle of what is beside them.
+                                                let beside = strip.map_or(inset, |strip| strip.rect().x + strip.rect().w - free.x + theme.spacing.small);
+                                                let middle = free.w - 2. * beside;
+                                                let widths = guide.widths(ui, theme);
+                                                let room = if middle >= widths.stacked { middle } else { (free.w - beside - inset).max(120.) };
+                                                let foot = Rect::new(free.x + beside, free.y + free.h - OVERLAY_BOTTOM_MARGIN + 4., room, 0.);
+                                                let (ended, place) = ui.overlay(Place::Anchored { anchor: foot, side: Side::Top, align: Align::Center })
+                                                    .children_with_response(|ui| guide.show(ui, theme, room, widths));
+                                                self.floating[1] = Some(place.rect());
+                                                if ended {
+                                                    self.end_step();
+                                                }
+                                            }
+                                        }
+
+                                        if let Some(rect) = active_overlay {
+                                            ui.overlay(Place::At(rect.x, rect.y))
+                                                .w(rect.w)
+                                                .h(rect.h)
+                                                .rounded(theme.radii.control)
+                                                .bg(theme.palette.surface_elevated)
+                                                .overflow_hidden()
+                                                .children(|ui| match &self.drawer {
+                                                    DetailDrawer::Closed => {}
+                                                    DetailDrawer::Node(node_id) => {
+                                                        if let Some(meta) = catalog.iter().find(|m| &m.id == node_id) {
+                                                            inspector_action = show_inspector(
+                                                                ui,
+                                                                theme,
+                                                                &inspector::Inspected {
+                                                                    project: &project_snapshot,
+                                                                    catalog: &catalog,
+                                                                    meta,
+                                                                    panel: rect,
+                                                                    is_editable_copy,
+                                                                    unlocked,
+                                                                    compact,
+                                                                    emergency_stopped: self.has_stop_receipt() && displayed_is_active,
+                                                                },
+                                                                &mut self.focus_inspector_next,
+                                                                &mut self.plugins,
+                                                                CardSettings {
+                                                                    state: &mut self.settings,
+                                                                    can_edit: is_editable_copy && unlocked,
+                                                                    unlocked,
+                                                                },
+                                                                &mut self.models,
+                                                            );
+                                                        }
+                                                    }
+                                                    DetailDrawer::Search => {
+                                                        search_action = self.search.show_in_rect(
+                                                            ui,
+                                                            theme,
+                                                            &catalog,
+                                                            selected_id_owned.as_deref(),
+                                                            rect,
+                                                        );
+                                                    }
+                                                });
+                                        }
+                                        if lists_on_top {
+                                            show_canvas(self, ui, &mut canvas_events);
+                                            if self.canvas.viewport != viewport {
+                                                ui.request_repaint();
+                                            }
+                                        }
+                                        self.canvas.show_hint(ui);
+                                        if project_snapshot.graph.nodes.is_empty() && !self.canvas.input_blocked && self.toast.is_none() && floats && !focus_drawer {
+                                            let free = self.free_canvas(right_drawer, active_overlay);
+                                            const EMPTY_CARD_RADIUS: f32 = 14.;
+                                            let width = (free.w - inset * 2.).min(360.);
+                                            if width >= 235. && free.h >= 210. {
+                                                ui.overlay(Place::At(free.x + (free.w - width) / 2., free.y + (free.h - 200.) / 2.))
+                                                    .w(width).bg(theme.palette.rail).rounded(EMPTY_CARD_RADIUS).border(1., theme.palette.border)
+                                                    .children(|ui| {
+                                                        segal_cpui::view!(ui, theme, {
+                                                            <col class="w-full items-center p-lg gap-sm">
+                                                                {
+                                                                    ui.icon(IconName::Plus).size(24).text_color(theme.palette.primary);
+                                                                    segal_cpui::view!(ui, theme, {
+                                                                        <heading class="text-subheading">{tr!(ng::EMPTY_TITLE)}</heading>
+                                                                        <text class="text-description">{tr!(ng::settings::FIRST_EMPTY_HINT)}</text>
+                                                                    });
+                                                                    if ui.button(tr!(ng::EMPTY_ADD)).icon(IconName::Plus).primary().small().disabled(!can_edit_graph).response().clicked() && can_edit_graph {
+                                                                        self.add_dialog.open(AddDialogMode::Palette);
+                                                                    }
+                                                                    if ui.button(tr!(ng::EMPTY_TEMPLATE)).outline().small().disabled(blocked).response().clicked() && !blocked {
+                                                                        self.template_dialog.open_dialog();
+                                                                    }
+                                                                    segal_cpui::view!(ui, theme, {
+                                                                        <text class="text-secondary text-description">{tr!(ng::EMPTY_DOUBLE)}</text>
+                                                                    });
+                                                                }
+                                                            </col>
+                                                        });
+                                                    });
+                                            }
                                         }
                                     }
-                                    DetailDrawer::Search => {
-                                        search_action = self.search.show_in_rect(
-                                            ui,
-                                            theme,
-                                            &catalog,
-                                            selected_id_owned.as_deref(),
-                                            rect,
-                                        );
+
+                                    if let Some(more) = workflow_menu {
+                                        self.workflow_menu(ui, cx, &more, modal_open || discard_open, &mut actions);
                                     }
+                                    if let Some(field) = preset_field.filter(|_| preset_editing.can_edit) {
+                                        let (open, chosen) = workflow_preset::show_menu(ui, &project_snapshot, &cx.projects.default, preset_editing, &field);
+                                        self.preset_menu_open |= open;
+                                        if let Some(choice) = chosen {
+                                            self.choose_in_preset_menu(&choice, cx.projects);
+                                        }
+                                    }
+
+                                    if defer_history && !self.search.editing_query() && !self.sidebar.tools.typing() && !self.settings.typing() {
+                                        self.graph_history_keys(ui);
+                                    }
+
+                                    let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
+                                        self.compute_overlay_rect(right_drawer, focus_drawer)
+                                    } else {
+                                        None
+                                    };
+                                    self.metrics = GraphLayoutMetrics {
+                                        vertical_mode,
+                                        compact,
+                                        right_drawer,
+                                        drawer_open,
+                                        canvas_w: self.canvas.viewport.w,
+                                        canvas_h: self.canvas.viewport.h,
+                                        drawer_w: final_overlay.map_or(0.0, |r| r.w),
+                                        drawer_h: final_overlay.map_or(0.0, |r| r.h),
+                                        panel_rect: final_overlay,
+                                        tools_rect: self.canvas.tools_rect,
+                                    };
+
+                                    if !floats && !focus_drawer && let Some(guide) = self.guide(&project_snapshot, &catalog) {
+                                        let room = (self.canvas.viewport.w - 2. * inset).max(120.);
+                                        let widths = guide.widths(ui, theme);
+                                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room, widths));
+                                        if ended {
+                                            self.end_step();
+                                        }
+                                    }
+
+                                    if return_to_default {
+                                        self.ask_to_leave(Leaving::Open(0));
+                                    }
+
+                                    // Global Escape closes Search or Node panel while keeping selection (per screen rules),
+                                    // only when no higher-priority modal / confirmation dialog / placement / inline-rename / keyboard-wire is active.
+                                    // A menu or a list that is open claims the key, and closes alone.
+                                    let canvas_submode = self.canvas.placing_kind.is_some()
+                                        || self.canvas.inline_rename.is_some()
+                                        || self.canvas.keyboard_wire.is_some();
+                                    if ui.input().preedit.is_empty()
+                                        && !modal_open
+                                        && !discard_open
+                                        && !canvas_submode
+                                        && !preset_menu_open
+                                        && drawer_open
+                                        && ui.key_pressed(Key::Escape)
+                                        && ui.take_key(Key::Escape)
+                                    {
+                                        match &self.drawer {
+                                            DetailDrawer::Search => self.close_search(),
+                                            DetailDrawer::Node(_) => self.close_inspector_keeping_selection(),
+                                            DetailDrawer::Closed => {}
+                                        }
+                                    }
+
+                                    // Apply canvas, search, and inspector events.
+                                    self.apply_canvas_events(
+                                        canvas_events,
+                                        &project_snapshot,
+                                        cx.projects,
+                                        right_drawer,
+                                        can_edit_graph,
+                                        &mut actions,
+                                    );
+                                    if let Some(sa) = search_action {
+                                        self.apply_search_action(sa, &project_snapshot, right_drawer);
+                                    }
+                                    if let Some(ia) = inspector_action {
+                                        self.apply_inspector_action(ia, cx.projects, &mut actions);
+                                    }
+                                    self.apply_node_edits(cx.projects);
+
                                 });
-                        }
-                        if lists_on_top {
-                            show_canvas(self, ui, &mut canvas_events);
-                            if self.canvas.viewport != viewport {
-                                ui.request_repaint();
                             }
-                        }
-                        self.canvas.show_hint(ui);
-                        if project_snapshot.graph.nodes.is_empty() && !self.canvas.input_blocked && self.toast.is_none() && floats && !focus_drawer {
-                            let free = self.free_canvas(right_drawer, active_overlay);
-                            const EMPTY_CARD_RADIUS: f32 = 14.;
-                            let width = (free.w - inset * 2.).min(360.);
-                            if width >= 235. && free.h >= 210. {
-                                ui.overlay(Place::At(free.x + (free.w - width) / 2., free.y + (free.h - 200.) / 2.))
-                                    .w(width).bg(theme.palette.rail).rounded(EMPTY_CARD_RADIUS).border(1., theme.palette.border)
-                                    .children(|ui| {
-                                        ui.column().w_fill().items_center().p(theme.spacing.large).gap(theme.spacing.small).children(|ui| {
-                                            ui.icon(IconName::Plus).size(24).text_color(theme.palette.primary);
-                                            ui.heading(tr!(ng::EMPTY_TITLE)).text_size(theme.typography.subheading);
-                                            ui.text(tr!(ng::settings::FIRST_EMPTY_HINT)).text_size(theme.typography.description);
-                                            if ui.button(tr!(ng::EMPTY_ADD)).icon(IconName::Plus).primary().small().disabled(!can_edit_graph).response().clicked() && can_edit_graph {
-                                                self.add_dialog.open(AddDialogMode::Palette);
-                                            }
-                                            if ui.button(tr!(ng::EMPTY_TEMPLATE)).outline().small().disabled(blocked).response().clicked() && !blocked {
-                                                self.template_dialog.open_dialog();
-                                            }
-                                            ui.text(tr!(ng::EMPTY_DOUBLE)).text_color(theme.palette.secondary_text).text_size(theme.typography.description);
-                                        });
-                                    });
-                            }
-                        }
-                    }
-
-                    if let Some(more) = workflow_menu {
-                        self.workflow_menu(ui, cx, &more, modal_open || discard_open, &mut actions);
-                    }
-                    if let Some(field) = preset_field.filter(|_| preset_editing.can_edit) {
-                        let (open, chosen) = workflow_preset::show_menu(ui, &project_snapshot, &cx.projects.default, preset_editing, &field);
-                        self.preset_menu_open |= open;
-                        if let Some(choice) = chosen {
-                            self.choose_in_preset_menu(&choice, cx.projects);
-                        }
-                    }
-
-                    if defer_history && !self.search.editing_query() && !self.sidebar.tools.typing() && !self.settings.typing() {
-                        self.graph_history_keys(ui);
-                    }
-
-                    let final_overlay = if drawer_open && project_snapshot.unresolved.is_empty() {
-                        self.compute_overlay_rect(right_drawer, focus_drawer)
-                    } else {
-                        None
-                    };
-                    self.metrics = GraphLayoutMetrics {
-                        vertical_mode,
-                        compact,
-                        right_drawer,
-                        drawer_open,
-                        canvas_w: self.canvas.viewport.w,
-                        canvas_h: self.canvas.viewport.h,
-                        drawer_w: final_overlay.map_or(0.0, |r| r.w),
-                        drawer_h: final_overlay.map_or(0.0, |r| r.h),
-                        panel_rect: final_overlay,
-                        tools_rect: self.canvas.tools_rect,
-                    };
-
-                    if !floats && !focus_drawer && let Some(guide) = self.guide(&project_snapshot, &catalog) {
-                        let room = (self.canvas.viewport.w - 2. * inset).max(120.);
-                        let ended = ui.row().w_fill().px(inset).py(theme.spacing.xsmall).justify_center().children(|ui| guide.show(ui, theme, room));
-                        if ended {
-                            self.end_step();
-                        }
-                    }
-
-                    if return_to_default {
-                        self.ask_to_leave(Leaving::Open(0));
-                    }
-
-                    // Global Escape closes Search or Node panel while keeping selection (per screen rules),
-                    // only when no higher-priority modal / confirmation dialog / placement / inline-rename / keyboard-wire is active.
-                    // A menu or a list that is open claims the key, and closes alone.
-                    let canvas_submode = self.canvas.placing_kind.is_some()
-                        || self.canvas.inline_rename.is_some()
-                        || self.canvas.keyboard_wire.is_some();
-                    if ui.input().preedit.is_empty()
-                        && !modal_open
-                        && !discard_open
-                        && !canvas_submode
-                        && !preset_menu_open
-                        && drawer_open
-                        && ui.key_pressed(Key::Escape)
-                        && ui.take_key(Key::Escape)
-                    {
-                        match &self.drawer {
-                            DetailDrawer::Search => self.close_search(),
-                            DetailDrawer::Node(_) => self.close_inspector_keeping_selection(),
-                            DetailDrawer::Closed => {}
-                        }
-                    }
-
-                    // Apply canvas, search, and inspector events.
-                    self.apply_canvas_events(
-                        canvas_events,
-                        &project_snapshot,
-                        cx.projects,
-                        right_drawer,
-                        can_edit_graph,
-                        &mut actions,
-                    );
-                    if let Some(sa) = search_action {
-                        self.apply_search_action(sa, &project_snapshot, right_drawer);
-                    }
-                    if let Some(ia) = inspector_action {
-                        self.apply_inspector_action(ia, cx.projects, &mut actions);
-                    }
-                    self.apply_node_edits(cx.projects);
-
-                });
-            });
-
-            // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
-            // Mounted via `ui.overlay` AFTER the inspector overlay so modals and their scrim always sit on top.
-            self.dialog_stops.begin();
-            if modal_open {
-                ui.overlay(Place::At(0.0, 0.0))
-                    .w(cx.width)
-                    .h(cx.height)
-                    .children(|ui| {
-                        if self.add_dialog.is_open() {
-                            self.add_dialog.services_run = project_snapshot.config_summary.services_run;
-                            self.add_dialog.irodori_cpu_runs = project_snapshot.config_summary.irodori_cpu_runs;
-                            self.add_dialog.plugins = self.plugins.cached_entries();
-                            add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops);
-                        }
-                        if self.template_dialog.open {
-                            template_dialog_action = self.template_dialog.show(ui, theme, &mut self.dialog_stops, |name| {
-                                workflow_name::is_taken(name, &cx.projects.saved, self.session.as_ref(), None)
-                            });
-                        }
-                        if let Some(pending) = self.pending_consent.as_mut() {
-                            consent_action = show_consent_dialog(ui, theme, &mut self.dialog_stops, pending);
-                        }
+                        </row>
                     });
-            }
-        });
 
-        let stop = self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
-        // A dialog of the graph keeps Tab among its own controls and Stop, which works over it.
-        if modal_open && !discard_open {
-            if let Some(stop) = &stop {
-                self.dialog_stops.add(stop);
-            }
-            self.dialog_stops.end_apart(ui);
-        } else {
-            self.dialog_stops = TabStops::new().closed();
-        }
+                    // Modal overlays (Add Node / Link Release, New Workflow from Template, Consent confirmation).
+                    // Mounted via `ui.overlay` AFTER the inspector overlay so modals and their scrim always sit on top.
+                    self.dialog_stops.begin();
+                    if modal_open {
+                        ui.overlay(Place::At(0.0, 0.0))
+                            .w(cx.width)
+                            .h(cx.height)
+                            .children(|ui| {
+                                if self.add_dialog.is_open() {
+                                    self.add_dialog.services_run = project_snapshot.config_summary.services_run;
+                                    self.add_dialog.irodori_cpu_runs = project_snapshot.config_summary.irodori_cpu_runs;
+                                    self.add_dialog.plugins = self.plugins.cached_entries();
+                                    add_dialog_action = self.add_dialog.show(ui, theme, &mut self.dialog_stops, (cx.width, cx.height));
+                                }
+                                if self.template_dialog.open {
+                                    template_dialog_action = self.template_dialog.show(ui, theme, &mut self.dialog_stops, |name| {
+                                        workflow_name::is_taken(name, &cx.projects.saved, self.session.as_ref(), None)
+                                    });
+                                }
+                                if let Some(pending) = self.pending_consent.as_mut() {
+                                    consent_action = show_consent_dialog(ui, theme, &mut self.dialog_stops, pending);
+                                }
+                            });
+                    }
+                });
+
+                let stop = self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
+                // A dialog of the graph keeps Tab among its own controls and Stop, which works over it.
+                if modal_open && !discard_open {
+                    if let Some(stop) = &stop {
+                        self.dialog_stops.add(stop);
+                    }
+                    self.dialog_stops.end_apart(ui);
+                } else {
+                    self.dialog_stops = TabStops::new().closed();
+                }
+                }
+            </col>
         });
         self.workflow_dialog(ui, cx, &mut actions);
         if let Some(action) = add_dialog_action {
@@ -1627,35 +1664,39 @@ impl NodeGraphViewState {
         let can_undo = self.session.as_ref().is_some_and(EditSession::can_undo);
         let can_redo = self.session.as_ref().is_some_and(EditSession::can_redo);
         let can_add = unlocked && project.unresolved.is_empty();
-        ui.row().items_center().gap(theme.spacing.small).children(|ui| {
-            let locked = ng::EDIT_LOCKED.to_string();
-            let add = ui.row().disabled(blocked).children(|ui| {
-                island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!blocked && !can_add).then_some(locked.as_str()))
-            });
-            if add.clicked() && can_add && !blocked {
-                self.add_dialog.open(AddDialogMode::Palette);
-            }
-            tool_island(ui, theme, |ui, tools| {
-                tools.lock(blocked);
-                if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo && !blocked {
-                    self.undo_current();
-                }
-                if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo && !blocked {
-                    self.redo_current();
-                }
-                let mut search_open = matches!(self.drawer, DetailDrawer::Search);
-                let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
-                if !blocked && std::mem::take(&mut self.return_to_search) {
-                    ui.focus(&search_btn);
-                }
-                if search_btn.changed() && !blocked {
-                    if search_open {
-                        self.open_search();
-                    } else {
-                        self.close_search();
+        segal_cpui::view!(ui, theme, {
+            <row class="items-center gap-sm">
+                {
+                    let locked = ng::EDIT_LOCKED.to_string();
+                    let add = ui.row().disabled(blocked).children(|ui| {
+                        island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!blocked && !can_add).then_some(locked.as_str()))
+                    });
+                    if add.clicked() && can_add && !blocked {
+                        self.add_dialog.open(AddDialogMode::Palette);
                     }
+                    tool_island(ui, theme, |ui, tools| {
+                        tools.lock(blocked);
+                        if tools.command(ui, IconName::Undo, &ng::UNDO.to_string(), (!can_undo).then_some(&ng::NO_UNDO.to_string())).clicked() && can_undo && !blocked {
+                            self.undo_current();
+                        }
+                        if tools.command(ui, IconName::Redo, &ng::REDO.to_string(), (!can_redo).then_some(&ng::NO_REDO.to_string())).clicked() && can_redo && !blocked {
+                            self.redo_current();
+                        }
+                        let mut search_open = matches!(self.drawer, DetailDrawer::Search);
+                        let search_btn = tools.toggle(ui, theme, IconName::Search, &ng::SEARCH_LIST.to_string(), &mut search_open);
+                        if !blocked && std::mem::take(&mut self.return_to_search) {
+                            ui.focus(&search_btn);
+                        }
+                        if search_btn.changed() && !blocked {
+                            if search_open {
+                                self.open_search();
+                            } else {
+                                self.close_search();
+                            }
+                        }
+                    });
                 }
-            });
+            </row>
         });
     }
 
@@ -2062,6 +2103,11 @@ impl NodeGraphViewState {
                 CanvasEvent::ZoomIn => self.step_zoom(ZOOM_STEP),
                 CanvasEvent::ZoomOut => self.step_zoom(1. / ZOOM_STEP),
                 CanvasEvent::ResetZoom => self.set_zoom(1.),
+                CanvasEvent::Arrange => {
+                    if can_edit_graph {
+                        self.arrange(projects, right_drawer);
+                    }
+                }
                 CanvasEvent::FitView => self.fit_view(project, right_drawer),
                 CanvasEvent::CenterSelection => self.center_on_selected(project),
             }
@@ -2495,6 +2541,40 @@ impl NodeGraphViewState {
         }
     }
 
+    // Place sources first. Keep the project order within a column, including disconnected
+    // nodes. Any cycle left after the last complete layer goes into a single final column.
+    fn arrange(&mut self, projects: &Projects, right_drawer: bool) {
+        let mut project = self.current_project(projects);
+        let mut remaining: std::collections::HashSet<_> = project.graph.nodes.iter().map(|n| n.id.clone()).collect();
+        let mut x = 40;
+        let mut changed = false;
+        while !remaining.is_empty() {
+            let blocked: std::collections::HashSet<_> = project.graph.edges.iter()
+                .filter(|e| remaining.contains(&e.from[0])).map(|e| &e.to[0]).collect();
+            let cycle = remaining.iter().all(|id| blocked.contains(id));
+            let mut y = 40;
+            let mut width = 0;
+            for node in &mut project.graph.nodes {
+                if (!cycle && blocked.contains(&node.id)) || !remaining.remove(&node.id) {
+                    continue;
+                }
+                let card = self.canvas.card(node);
+                if x > 50_000 || y > 50_000 {
+                    return;
+                }
+                changed |= node.xy != [x, y];
+                node.xy = [x, y];
+                width = width.max(card.w.ceil() as i32);
+                y += card.h.ceil() as i32 + 32;
+            }
+            x += width + 80;
+        }
+        self.fit_view(&project, right_drawer);
+        if changed {
+            self.commit_candidate_edit(project, projects);
+        }
+    }
+
     fn align_multi_selected(&mut self, align_left: bool, projects: &Projects) {
         let ids: Vec<String> = self.canvas.multi_selected.iter().cloned().collect();
         if ids.len() < 2 {
@@ -2916,6 +2996,7 @@ impl NodeGraphViewState {
         strip: ToolStrip,
         project: &Project,
         blocked: bool,
+        can_edit_graph: bool,
     ) -> Option<CanvasEvent> {
         let camera = self.canvas.camera;
         let mut command = None;
@@ -2950,6 +3031,9 @@ impl NodeGraphViewState {
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
                 ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {
+                    if ui.menu_item(ng::view::ARRANGE.to_string()).disabled(!can_edit_graph).clicked() {
+                        command = Some(CanvasEvent::Arrange);
+                    }
                     wheel = ui.menu_item(ng::view::WHEEL_ZOOMS.to_string()).checked(self.view_state.wheel_zoom).clicked();
                     // Reduced motion leaves nothing to switch: the item says why.
                     let reduced = theme.motion.reduced;
@@ -3401,6 +3485,26 @@ pub(crate) mod tests {
         view.discard_edits(&projects);
         assert_eq!(view.current_project(&projects).name, "External again");
         assert_eq!(view.edits().file(), Some(SavedFile::Same));
+    }
+
+    #[test]
+    fn keeping_the_same_view_twice_only_asks_for_one_write() {
+        let mut view = NodeGraphView::new();
+        view.record_viewport_dirty();
+        assert!(std::mem::take(&mut view.view_state_dirty));
+        view.record_viewport_dirty();
+        assert!(!view.view_state_dirty);
+
+        view.canvas.camera.pan_x += 1.;
+        view.record_viewport_dirty();
+        assert!(std::mem::take(&mut view.view_state_dirty));
+        assert_eq!(view.view_state.viewport_for(0), Some(view.current_viewport()));
+
+        // Another workflow can have the same camera. The last opened one still matters.
+        view.view_state.last_plan_id = 1;
+        view.record_viewport_dirty();
+        assert!(view.view_state_dirty);
+        assert_eq!(view.view_state.last_plan_id, 0);
     }
 
     #[test]
@@ -4585,6 +4689,58 @@ pub(crate) mod tests {
         left.graph.edges.retain(|e| !ids.contains(&e.from[0].as_str()) && !ids.contains(&e.to[0].as_str()));
         assert_eq!(left.graph.nodes.len(), plan.graph.nodes.len() - ids.len());
         left
+    }
+
+    #[test]
+    fn enter_does_not_place_a_node_over_the_bottom_card_at_the_limit() {
+        let mut stage = EditStage::open(|plan| assert!(plan.set_node_xy("in.mic", [40, 50_000])));
+        let before = stage.plan();
+        stage.page.view.canvas.placing_kind = Some("core.translate".to_owned());
+        stage.key(Key::Enter);
+        assert_eq!(stage.page.view.canvas.placing_kind.as_deref(), Some("core.translate"));
+        assert_eq!(stage.plan(), before);
+        stage.key(Key::Escape);
+        assert!(stage.page.view.canvas.placing_kind.is_none());
+    }
+
+    #[test]
+    fn f2_edits_the_focused_node_and_escape_keeps_its_name() {
+        for width in [1200.0, 540.0] {
+            let mut stage = EditStage::open(|_| {});
+            stage.page.width = width;
+            let before = stage.plan();
+            stage.page.view.canvas.request_focus_node("in.mic".into());
+            stage.frames(4);
+            stage.key(Key::F2);
+            stage.frames(2);
+            let rename = stage.page.view.canvas.inline_rename.as_mut().expect("name field");
+            assert_eq!(rename.node_id, "in.mic");
+            rename.text = "changed".to_owned();
+            stage.key(Key::Escape);
+            assert!(stage.page.view.canvas.inline_rename.is_none());
+            assert_eq!(stage.plan(), before);
+        }
+    }
+
+    #[test]
+    fn arranging_is_stable_and_one_undo_restores_every_node() {
+        let mut stage = EditStage::open(|_| {});
+        let before = stage.plan();
+        stage.page.view.arrange(&stage.page.projects, false);
+        let after = stage.plan();
+        assert_ne!(after, before);
+        assert_eq!(after.graph.edges, before.graph.edges);
+        for (i, n) in after.graph.nodes.iter().enumerate() {
+            let a = stage.page.view.canvas.card(n);
+            for other in &after.graph.nodes[i+1..] {
+                let b = stage.page.view.canvas.card(other);
+                assert!(a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y);
+            }
+        }
+        stage.page.view.arrange(&stage.page.projects, false);
+        assert_eq!(stage.plan(), after);
+        stage.key(Key::Undo);
+        assert_eq!(stage.plan(), before);
     }
 
     #[test]

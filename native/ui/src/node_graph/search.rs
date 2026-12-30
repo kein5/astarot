@@ -13,7 +13,7 @@ use astarot_i18n::keys::node_graph as ng;
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
 use cpui::{Font, FontWeight, Key as CpuiKey, Sizing, Ui};
-use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{ItemMark, ReadoutTone, SegalTheme};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::settings_frame::PageId;
@@ -618,13 +618,21 @@ impl SearchPanel {
                             &tr!(ng::SEARCH_RESULTS_COUNT, count = matches.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
                         track_close(ui, close, &mut action);
                     } else {
-                        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                            ui.column().w_fill().children(|ui| {
-                                title(ui);
-                                count(ui);
-                            });
-                            let button = close(ui);
-                            track_close(ui, button, &mut action);
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full items-center gap-sm">
+                                {
+                                    segal_cpui::view!(ui, theme, {
+                                        <col class="w-full">
+                                            {
+                                                title(ui);
+                                                count(ui);
+                                            }
+                                        </col>
+                                    });
+                                    let button = close(ui);
+                                    track_close(ui, button, &mut action);
+                                }
+                            </row>
                         });
                     }
                 }
@@ -716,7 +724,9 @@ impl SearchPanel {
                 // Ordered result list.
                 let mut visible = false;
                 if matches.is_empty() {
-                    status_readout(ui, theme, ReadoutTone::Info, &ng::SEARCH_EMPTY.to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Info} message={&ng::SEARCH_EMPTY.to_string()} />
+                    });
                 } else {
                     let mut candidate = None;
                     let mut highlighted_row = None;
@@ -901,11 +911,17 @@ impl SearchPanel {
                 let pending = self.pending_jump.take();
                 if rect.h >= 250. * scale {
                     ui.column().w_fill().h(1.).bg(theme.palette.border).children(|_| {});
-                    ui.row().w_fill().gap(theme.spacing.xsmall).items_center().flex_wrap().children(|ui| {
-                        for (key, label) in [("↑↓", ng::SEARCH_MOVE), ("Enter", ng::OPEN_ACTION), ("Esc", ng::INSPECTOR_CLOSE)] {
-                            ui.kbd(key);
-                            ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                        }
+                    segal_cpui::view!(ui, theme, {
+                        <row class="w-full gap-xs items-center flex-wrap">
+                            {
+                                for (key, label) in [("↑↓", ng::SEARCH_MOVE), ("Enter", ng::OPEN_ACTION), ("Esc", ng::INSPECTOR_CLOSE)] {
+                                    ui.kbd(key);
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="text-description text-secondary">{label.to_string()}</text>
+                                    });
+                                }
+                            }
+                        </row>
                     });
                 }
                 if action.is_none() && ui.input().preedit.is_empty()

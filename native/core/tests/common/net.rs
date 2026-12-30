@@ -80,11 +80,15 @@ pub fn obs_get(host: &str, port: u16, path: &str) -> (u16, String) {
 
 /// Opens a WebSocket with `?token=`; the status of the handshake and, on 101, the connection.
 pub fn websocket(host: &str, port: u16, token: Option<&str>) -> (u16, Option<TcpStream>) {
+    websocket_path(host, port, "/", token)
+}
+
+pub fn websocket_path(host: &str, port: u16, path: &str, token: Option<&str>) -> (u16, Option<TcpStream>) {
     let mut stream = connect(host, port);
     let query = token.map(|t| format!("?token={t}")).unwrap_or_default();
     write!(
         stream,
-        "GET /{query} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        "GET {path}{query} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     )
     .unwrap();

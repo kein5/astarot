@@ -26,7 +26,7 @@ use astarot_i18n::{Key, tr};
 use cpui::{IconName, Rect, Sizing, Ui};
 use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors};
 use segal_cpui::{
-    ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_group, setting_row_with_focus, status_readout, theme_preview_card,
+    ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_row_with_focus, theme_preview_card,
 };
 use serde_json::{Value, json};
 
@@ -282,80 +282,88 @@ impl AppearancePage {
 
                 let mut chosen: Option<String> = None;
 
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    let current = if active_preset == CUSTOM_PRESET {
-                        text::theme::CUSTOM.to_string()
-                    } else {
-                        Key::find(&format!("config_page.appearance.theme.presets.{active_preset}"))
-                            .map_or_else(|| active_preset.clone(), |key| key.to_string())
-                    };
-                    let label = format!("{theme_label}  {current}");
-                    setting_row_with_focus(ui, theme, &theme_label, Some(&theme_desc), |ui| {
-                        // As a field of the other rows, but it opens the previews under the row.
-                        let height = ui.theme().control_height;
-                        let open = self.theme_choices_open;
-                        let trigger = drawn_button(ui, theme, (Sizing::FILL, height), |painter| theme_face(painter, theme, &current, open), |ui| {
-                            // A toggle has no width of its own to set, so the column stretches it over the field.
-                            ui.column().w_fill().items_stretch().children(|ui| {
-                                ui.toggle(&mut self.theme_choices_open, &label).aria_label(&label).row_description(Some(&theme_desc)).response()
-                            })
-                        });
-                        land(ui, page, rows::THEME, &trigger, false);
-                        trigger.focused()
-                    });
-                    if self.theme_choices_open {
-                        for (light, heading) in [(false, text::theme::DARK), (true, text::theme::LIGHT)] {
-                            ui.text(heading.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                            ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_start().pb(theme.spacing.small).children(|ui| {
-                                for item in PRESETS.iter().filter(|item| item.colors.is_light() == light) {
-                                    let id = Theme::preset_id(item.id);
-                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{id}"))
-                                        .map_or_else(|| id.to_owned(), |key| key.to_string());
-                                    let selected = active_preset == id;
-                                    let card = theme_preview_card(
-                                        ui,
-                                        theme,
-                                        ThemePreviewCard {
-                                            name: &name,
-                                            palette: SegalPalette::from_colors(item.colors),
-                                            selected,
-                                            disabled: theme_disabled,
-                                            description: Some(&theme_desc),
-                                        },
-                                    );
-                                    if !theme_disabled {
-                                        page.tab_stop(&card.button);
-                                    }
-                                    if card.activated && !selected {
-                                        chosen = Some(id.to_owned());
-                                    }
-                                }
-
-                                if light { return; }
-                                let custom_name = text::theme::CUSTOM.to_string();
-                                let custom_selected = active_preset == CUSTOM_PRESET;
-                                let custom_card = theme_preview_card(
-                                    ui,
-                                    theme,
-                                    ThemePreviewCard {
-                                        name: &custom_name,
-                                        palette: SegalPalette::from_colors(custom_colors),
-                                        selected: custom_selected,
-                                        disabled: theme_disabled,
-                                        description: Some(&theme_desc),
-                                    },
-                                );
-                                if !theme_disabled {
-                                    page.tab_stop(&custom_card.button);
-                                }
-                                if custom_card.activated && !custom_selected {
-                                    chosen = Some(CUSTOM_PRESET.to_owned());
-                                }
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-sm">
+                        {
+                            let current = if active_preset == CUSTOM_PRESET {
+                                text::theme::CUSTOM.to_string()
+                            } else {
+                                Key::find(&format!("config_page.appearance.theme.presets.{active_preset}"))
+                                    .map_or_else(|| active_preset.clone(), |key| key.to_string())
+                            };
+                            let label = format!("{theme_label}  {current}");
+                            setting_row_with_focus(ui, theme, &theme_label, Some(&theme_desc), |ui| {
+                                // As a field of the other rows, but it opens the previews under the row.
+                                let height = ui.theme().control_height;
+                                let open = self.theme_choices_open;
+                                let trigger = drawn_button(ui, theme, (Sizing::FILL, height), |painter| theme_face(painter, theme, &current, open), |ui| {
+                                    // A toggle has no width of its own to set, so the column stretches it over the field.
+                                    ui.column().w_fill().items_stretch().children(|ui| {
+                                        ui.toggle(&mut self.theme_choices_open, &label).aria_label(&label).row_description(Some(&theme_desc)).response()
+                                    })
+                                });
+                                land(ui, page, rows::THEME, &trigger, false);
+                                trigger.focused()
                             });
-                        }
-                    }
+                            if self.theme_choices_open {
+                                for (light, heading) in [(false, text::theme::DARK), (true, text::theme::LIGHT)] {
+                                    segal_cpui::view!(ui, theme, {
+                                        <text class="text-description text-secondary">{heading.to_string()}</text>
+                                        <row class="w-full flex-wrap gap-sm items-start pb-sm">
+                                            {
+                                                for item in PRESETS.iter().filter(|item| item.colors.is_light() == light) {
+                                                    let id = Theme::preset_id(item.id);
+                                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{id}"))
+                                                        .map_or_else(|| id.to_owned(), |key| key.to_string());
+                                                    let selected = active_preset == id;
+                                                    let card = theme_preview_card(
+                                                        ui,
+                                                        theme,
+                                                        ThemePreviewCard {
+                                                            name: &name,
+                                                            palette: SegalPalette::from_colors(item.colors),
+                                                            selected,
+                                                            disabled: theme_disabled,
+                                                            description: Some(&theme_desc),
+                                                        },
+                                                    );
+                                                    if !theme_disabled {
+                                                        page.tab_stop(&card.button);
+                                                    }
+                                                    if card.activated && !selected {
+                                                        chosen = Some(id.to_owned());
+                                                    }
+                                                }
 
-                    said_under(ui, theme, None, refusal.as_deref());
+                                                if light { return; }
+                                                let custom_name = text::theme::CUSTOM.to_string();
+                                                let custom_selected = active_preset == CUSTOM_PRESET;
+                                                let custom_card = theme_preview_card(
+                                                    ui,
+                                                    theme,
+                                                    ThemePreviewCard {
+                                                        name: &custom_name,
+                                                        palette: SegalPalette::from_colors(custom_colors),
+                                                        selected: custom_selected,
+                                                        disabled: theme_disabled,
+                                                        description: Some(&theme_desc),
+                                                    },
+                                                );
+                                                if !theme_disabled {
+                                                    page.tab_stop(&custom_card.button);
+                                                }
+                                                if custom_card.activated && !custom_selected {
+                                                    chosen = Some(CUSTOM_PRESET.to_owned());
+                                                }
+                                            }
+                                        </row>
+                                    });
+                                }
+                            }
+
+                            said_under(ui, theme, None, refusal.as_deref());
+                        }
+                    </col>
                 });
 
                 if let (Some(preset), Some(link)) = (chosen, link) {
@@ -399,51 +407,57 @@ impl AppearancePage {
         let ready = link.is_some_and(CoreLink::is_ready);
         page.advanced(ui, |ui, page| {
             page.section(ui, sections::APPEARANCE_MORE, |ui, page| {
-                setting_group(ui, theme, &tr!(text::SECTION_LABEL_SEND_BUTTONS).to_string(), |ui| {
-                    let saved: String = config.read(keys::SEND_MESSAGE_BUTTON_TYPE);
-                    let options: Vec<(String, String)> = SEND_BUTTON_TYPES
-                        .iter()
-                        .map(|kind| {
-                            let name = Key::find(&format!("config_page.appearance.send_message_button_type.{kind}")).map_or_else(|| (*kind).to_owned(), |key| key.to_string());
-                            ((*kind).to_owned(), name)
-                        })
-                        .collect();
-                    let refusal = self.writes.refusal(rows::SEND_BUTTON).map(str::to_owned);
-                    let chosen = choice_row(
-                        ui,
-                        theme,
-                        page,
-                        ChoiceRow {
-                            blocked: None,
-                            id: rows::SEND_BUTTON,
-                            label: text::send_message_button_type::LABEL,
-                            description: None,
-                            value: &saved,
-                            options: &options,
-                            disabled: !ready,
-                            refusal: refusal.as_deref(),
-                        },
-                    );
-                    if let (Some(kind), Some(link)) = (chosen, link) {
-                        self.writes.send_command(
-                            link,
-                            rows::SEND_BUTTON,
-                            CoreCommand::SetSendMessageButtonType(
-                                Option::<SendMessageButtonTypeInput>::from_request(&json!(kind)),
-                            ),
-                        );
-                        ui.request_repaint();
-                    }
-                });
-                setting_group(ui, theme, &tr!(others::SECTION_LABEL_READING_AIDS).to_string(), |ui| {
-                    let rows = [
-                        (rows::HIRAGANA, others::convert_message_to_hiragana::LABEL, config.read(keys::CONVERT_MESSAGE_TO_HIRAGANA), "convert_message_to_hiragana"),
-                        (rows::ROMAJI, others::convert_message_to_romaji::LABEL, config.read(keys::CONVERT_MESSAGE_TO_ROMAJI), "convert_message_to_romaji"),
-                    ];
-                    for (id, label, on, name) in rows {
-                        let description = Some(others::common_convert_message_hiragana_romaji::DESC_1);
-                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow { id, label, description, on, name, blocked: None });
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&tr!(text::SECTION_LABEL_SEND_BUTTONS).to_string()}>
+                        {
+                            let saved: String = config.read(keys::SEND_MESSAGE_BUTTON_TYPE);
+                            let options: Vec<(String, String)> = SEND_BUTTON_TYPES
+                                .iter()
+                                .map(|kind| {
+                                    let name = Key::find(&format!("config_page.appearance.send_message_button_type.{kind}")).map_or_else(|| (*kind).to_owned(), |key| key.to_string());
+                                    ((*kind).to_owned(), name)
+                                })
+                                .collect();
+                            let refusal = self.writes.refusal(rows::SEND_BUTTON).map(str::to_owned);
+                            let chosen = choice_row(
+                                ui,
+                                theme,
+                                page,
+                                ChoiceRow {
+                                    blocked: None,
+                                    id: rows::SEND_BUTTON,
+                                    label: text::send_message_button_type::LABEL,
+                                    description: None,
+                                    value: &saved,
+                                    options: &options,
+                                    disabled: !ready,
+                                    refusal: refusal.as_deref(),
+                                },
+                            );
+                            if let (Some(kind), Some(link)) = (chosen, link) {
+                                self.writes.send_command(
+                                    link,
+                                    rows::SEND_BUTTON,
+                                    CoreCommand::SetSendMessageButtonType(
+                                        Option::<SendMessageButtonTypeInput>::from_request(&json!(kind)),
+                                    ),
+                                );
+                                ui.request_repaint();
+                            }
+                        }
+                    </setting_group>
+                    <setting_group title={&tr!(others::SECTION_LABEL_READING_AIDS).to_string()}>
+                        {
+                            let rows = [
+                                (rows::HIRAGANA, others::convert_message_to_hiragana::LABEL, config.read(keys::CONVERT_MESSAGE_TO_HIRAGANA), "convert_message_to_hiragana"),
+                                (rows::ROMAJI, others::convert_message_to_romaji::LABEL, config.read(keys::CONVERT_MESSAGE_TO_ROMAJI), "convert_message_to_romaji"),
+                            ];
+                            for (id, label, on, name) in rows {
+                                let description = Some(others::common_convert_message_hiragana_romaji::DESC_1);
+                                switch_row(ui, theme, page, &mut self.writes, link, SwitchRow { id, label, description, on, name, blocked: None });
+                            }
+                        }
+                    </setting_group>
                 });
             });
         });
@@ -483,7 +497,9 @@ impl AppearancePage {
                 }
                 if !self.missing.is_empty() {
                     let languages = self.missing.iter().map(|language| caption_language_name(language)).collect::<Vec<_>>().join(&LIST_SEPARATOR.to_string());
-                    status_readout(ui, theme, ReadoutTone::Warning, &tr!(font_text::MISSING, languages = languages).to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Warning} message={&tr!(font_text::MISSING, languages = languages).to_string()} />
+                    });
                 }
             });
         });

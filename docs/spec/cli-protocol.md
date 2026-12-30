@@ -153,7 +153,7 @@ File mode and live mode share one `FreeGraph` editing engine in `native/core`. T
 | `graph connect <PLAN> <FROM:PORT> <TO:PORT>` | Connects ports with type, cycle, privacy, and guard checks (`Multi` appends, `Single` replaces); returns `added`, `replaced`, or `unchanged` |
 | `graph disconnect <PLAN> <FROM:PORT> <TO:PORT>` | Disconnects an existing edge; returns error when absent |
 | `graph node enable\|disable <PLAN> <NODE_ID>` | Toggles node enabled state; rejects enabling unconsented `core.chatbox` / `core.talk_ai` or unregistered `core.plugin` |
-| `graph node set <PLAN> <NODE_ID> <KEY=VALUE>...` | Sets validated `NodeValue` fields (`device`, `languagePreset`, `voice`, `engineVoice`, `pitch` in `-24..=24`, `indexRate` in `0..=1`); hard-rejects `consentConfirmed`, `consentVersion`, `guard`, `bypassGuard`, `requiredGuard` |
+| `graph node set <PLAN> <NODE_ID> <KEY=VALUE>...` | Sets validated `NodeValue` fields (`device`, `languagePreset`, `voice`, `engineVoice`, `pitch` in `-24..=24`, `indexRate` in `0..=1`, `protect` in `0..=0.5`, integer `filterRadius` in `0..=7`, `rmsMixRate` in `0..=1`); hard-rejects `consentConfirmed`, `consentVersion`, `guard`, `bypassGuard`, `requiredGuard` |
 | `graph node clear <PLAN> <NODE_ID>` | Clears per-node overrides back to common settings |
 | `graph node rename <PLAN> <NODE_ID> <NAME>` | Renames a node with control-character stripping and length limits |
 | `graph node mv <PLAN> <NODE_ID> <X> <Y>` | Moves a node, clamping coordinates to `±50_000` |
@@ -355,7 +355,7 @@ UIは`(open_plan_id, dirty, editor_generation)`を`native/core`側の軽量な�
 | `graph connect <PLAN> <FROM:PORT> <TO:PORT>` | 型・循環・非公開出力・必須ガードを検査して接続する（`Multi`は追記、`Single`は置換）。`added`、`replaced`、`unchanged`を返す |
 | `graph disconnect <PLAN> <FROM:PORT> <TO:PORT>` | 既存の辺を切断する。存在しない辺はエラーを返す |
 | `graph node enable\|disable <PLAN> <NODE_ID>` | ノードの有効・無効を切り替える。未同意の`core.chatbox`・`core.talk_ai`、未登録の`core.plugin`の有効化は拒否する |
-| `graph node set <PLAN> <NODE_ID> <KEY=VALUE>...` | 検証済みの`NodeValue`（`device`、`languagePreset`、`voice`、`engineVoice`、`-24..=24`の`pitch`、`0..=1`の`indexRate`）を設定する。`consentConfirmed`、`consentVersion`、`guard`、`bypassGuard`、`requiredGuard`はハード拒否する |
+| `graph node set <PLAN> <NODE_ID> <KEY=VALUE>...` | 検証済みの`NodeValue`（`device`・`languagePreset`・`voice`・`engineVoice`・`-24..=24`の`pitch`・`0..=1`の`indexRate`・`0..=0.5`の`protect`・整数`0..=7`の`filterRadius`・`0..=1`の`rmsMixRate`）を設定する。`consentConfirmed`・`consentVersion`・`guard`・`bypassGuard`・`requiredGuard`は受け付けない |
 | `graph node clear <PLAN> <NODE_ID>` | ノード固有設定を消去して共通設定へ戻す |
 | `graph node rename <PLAN> <NODE_ID> <NAME>` | 制御文字を除去し文字数上限を守って改名する |
 | `graph node mv <PLAN> <NODE_ID> <X> <Y>` | 座標を`±50_000`へクランプして移動する |

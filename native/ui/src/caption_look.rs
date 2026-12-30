@@ -29,7 +29,7 @@ use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::vr as text;
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot};
@@ -307,97 +307,103 @@ impl CaptionLook {
         let (mut toggle_sample, mut restore) = (false, false);
         let sliders = &mut self.sliders;
         page.section(ui, sections::VR_LOOK, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_OVERLAY_LOOK).to_string(), |ui| {
-                // Which of the two overlays the rows under it set.
-                let mut selected = log;
-                let mut current = None;
-                ui.segmented(&mut selected).small().aria_label(text::SECTION_LABEL_OVERLAY).children(|group| {
-                    for other in Log::ALL {
-                        let button = group.item(other, other.label()).response();
-                        if other == log { current = Some(button); }
-                    }
-                });
-                if let Some(button) = current { page.reveal_target(ui, "vr.overlay_look", &button); }
-                if selected != log { edit_other = Some(selected); }
-                if let Some(reason) = writes.refusal(log.write_id()) {
-                    status_readout(ui, theme, ReadoutTone::Failed, reason);
-                }
-                let info = crate::resources_page::quiet_line_with_hint(ui, theme, &text::PREVIEW_TITLE.to_string(), &text::PREVIEW_HINT.to_string());
-                page.tab_stop(&info);
-                let mut sample = look.clone();
-                for part in PARTS {
-                    if let Some(held) = sliders.held(part.id) {
-                        sample[part.field] = part.unit.to_saved(held);
-                    }
-                }
-                preview(ui, theme, &sample);
-                let mut draw_part = |ui: &mut Ui<'_>, part: Part| {
-                    let said = |shown: i64| part.unit.said(shown);
-                    let value = part.unit.of_saved(&look[part.field]);
-                    let let_go = slider_row(
-                        ui,
-                        theme,
-                        page,
-                        sliders,
-                        SliderRow { blocked: None, id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
-                    );
-                    if let Some(shown) = let_go {
-                        changed = Some((part.field, part.unit.to_saved(shown)));
-                    }
-                };
-                for [a, b] in [[0, 1], [2, 6]] {
-                    let pair = if ui.available_width() >= 4.4 * theme.ui_scaling_percent as f32 { ui.row() } else { ui.column() };
-                    pair.w_fill().gap(theme.spacing.small).children(|ui| {
-                        for index in [a, b] {
-                            ui.column().w_fill().children(|ui| draw_part(ui, PARTS[index]));
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::SECTION_LABEL_OVERLAY_LOOK).to_string()}>
+                    {
+                        // Which of the two overlays the rows under it set.
+                        let mut selected = log;
+                        let mut current = None;
+                        ui.segmented(&mut selected).small().aria_label(text::SECTION_LABEL_OVERLAY).children(|group| {
+                            for other in Log::ALL {
+                                let button = group.item(other, other.label()).response();
+                                if other == log { current = Some(button); }
+                            }
+                        });
+                        if let Some(button) = current { page.reveal_target(ui, "vr.overlay_look", &button); }
+                        if selected != log { edit_other = Some(selected); }
+                        if let Some(reason) = writes.refusal(log.write_id()) {
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={reason} />
+                            });
                         }
-                    });
-                }
-                for index in [3, 4, 5, 7, 8, 9] { draw_part(ui, PARTS[index]); }
+                        let info = crate::resources_page::quiet_line_with_hint(ui, theme, &text::PREVIEW_TITLE.to_string(), &text::PREVIEW_HINT.to_string());
+                        page.tab_stop(&info);
+                        let mut sample = look.clone();
+                        for part in PARTS {
+                            if let Some(held) = sliders.held(part.id) {
+                                sample[part.field] = part.unit.to_saved(held);
+                            }
+                        }
+                        preview(ui, theme, &sample);
+                        let mut draw_part = |ui: &mut Ui<'_>, part: Part| {
+                            let said = |shown: i64| part.unit.said(shown);
+                            let value = part.unit.of_saved(&look[part.field]);
+                            let let_go = slider_row(
+                                ui,
+                                theme,
+                                page,
+                                sliders,
+                                SliderRow { blocked: None, id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
+                            );
+                            if let Some(shown) = let_go {
+                                changed = Some((part.field, part.unit.to_saved(shown)));
+                            }
+                        };
+                        for [a, b] in [[0, 1], [2, 6]] {
+                            let pair = if ui.available_width() >= 4.4 * theme.ui_scaling_percent as f32 { ui.row() } else { ui.column() };
+                            pair.w_fill().gap(theme.spacing.small).children(|ui| {
+                                for index in [a, b] {
+                                    ui.column().w_fill().children(|ui| draw_part(ui, PARTS[index]));
+                                }
+                            });
+                        }
+                        for index in [3, 4, 5, 7, 8, 9] { draw_part(ui, PARTS[index]); }
 
-                let trackers: Vec<(String, String)> = TRACKERS.iter().map(|(id, label)| ((*id).to_owned(), label.to_string())).collect();
-                let tracker = look["tracker"].as_str().unwrap_or_default();
-                let chosen = choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow { blocked: None, id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
-                );
-                if let Some(tracker) = chosen {
-                    changed = Some(("tracker", json!(tracker)));
-                }
+                        let trackers: Vec<(String, String)> = TRACKERS.iter().map(|(id, label)| ((*id).to_owned(), label.to_string())).collect();
+                        let tracker = look["tracker"].as_str().unwrap_or_default();
+                        let chosen = choice_row(
+                            ui,
+                            theme,
+                            page,
+                            ChoiceRow { blocked: None, id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
+                        );
+                        if let Some(tracker) = chosen {
+                            changed = Some(("tracker", json!(tracker)));
+                        }
 
-                // Sample text in the headset while the look is adjusted: only with an overlay on.
-                let needs_overlay = text::sample_text_button::NEEDS_OVERLAY.to_string();
-                let sample_desc = text::sample_text_button::DESC.to_string();
-                toggle_sample = button_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    ready,
-                    ButtonRow {
-                        id: "vr.sample_text",
-                        label: text::sample_text_button::LABEL,
-                        description: Some(&sample_desc),
-                        button: if sampling { text::sample_text_button::STOP } else { text::sample_text_button::START },
-                        blocked: (!any_on).then_some(needs_overlay.as_str()),
-                    },
-                );
-                restore = button_row(
-                    ui,
-                    theme,
-                    page,
-                    writes,
-                    ready && !any_pending,
-                    ButtonRow {
-                        id: "vr.restore_default_settings",
-                        label: text::RESTORE_DEFAULT_SETTINGS,
-                        description: None,
-                        button: astarot_i18n::keys::common::RESET_TO_DEFAULT,
-                        blocked: None,
-                    },
-                );
+                        // Sample text in the headset while the look is adjusted: only with an overlay on.
+                        let needs_overlay = text::sample_text_button::NEEDS_OVERLAY.to_string();
+                        let sample_desc = text::sample_text_button::DESC.to_string();
+                        toggle_sample = button_row(
+                            ui,
+                            theme,
+                            page,
+                            writes,
+                            ready,
+                            ButtonRow {
+                                id: "vr.sample_text",
+                                label: text::sample_text_button::LABEL,
+                                description: Some(&sample_desc),
+                                button: if sampling { text::sample_text_button::STOP } else { text::sample_text_button::START },
+                                blocked: (!any_on).then_some(needs_overlay.as_str()),
+                            },
+                        );
+                        restore = button_row(
+                            ui,
+                            theme,
+                            page,
+                            writes,
+                            ready && !any_pending,
+                            ButtonRow {
+                                id: "vr.restore_default_settings",
+                                label: text::RESTORE_DEFAULT_SETTINGS,
+                                description: None,
+                                button: astarot_i18n::keys::common::RESET_TO_DEFAULT,
+                                blocked: None,
+                            },
+                        );
+                    }
+                </setting_group>
             });
         });
 

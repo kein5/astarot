@@ -6,7 +6,7 @@
 //! and its links, the VOICEVOX credits, and VRChat's disclaimer. The pictures of the shipping
 //! page are left out; the names stand in their place.
 //!
-//! - Nothing on the page is a setting, and nothing is asked of the core or the network.
+//! - Nothing on the page is a setting, and the diagnostic summary stays local.
 //! - A link opens in the browser, through the list of addresses the app may open. A link that
 //!   could not be opened shows its address to copy.
 //! - VRChat's disclaimer is shown in the language of the screen, with its English original
@@ -15,11 +15,13 @@
 use astarot_i18n::keys::config_page::{about_vrct as text, common as common_text};
 use astarot_i18n::keys::cpui::settings::about as own_text;
 use astarot_i18n::{Key, tr};
-use astarot_platform::UrlOpener;
-use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, fold, setting_group, status_readout};
+use astarot_platform::{DialogService, UrlOpener};
+use cpui::Ui;
+use segal_cpui::{ReadoutTone, SegalTheme, fold};
 
 use crate::settings_frame::{PageUi, sections};
+
+mod diagnostics;
 
 /// What the app is, in the words under its name. Never translated: it spells the name out.
 // i18n-exempt: the app's name spelled out
@@ -50,6 +52,7 @@ pub fn upstream_documents_url(language: &str) -> &'static str {
 /// The page's own state: whether the fold of the disclaimer is open, and a link that failed.
 #[derive(Debug, Default)]
 pub struct AboutPage {
+    diagnostics: diagnostics::Diagnostics,
     original_open: bool,
     credits_open: bool,
     /// The link pressed last, whether it could not be opened, and whether its address was
@@ -69,8 +72,8 @@ impl AboutPage {
         Self::default()
     }
 
-    /// Draws the page. `version` is the app's own.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, version: &str, urls: &dyn UrlOpener) {
+    /// Draws the page.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, version: &str, urls: &dyn UrlOpener, dialogs: &dyn DialogService) {
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
         let language = astarot_i18n::language();
@@ -81,97 +84,131 @@ impl AboutPage {
         // line. Under them stands the address of the one pressed last with a button that copies
         // it: the browser may not open, and a failure is said there.
         let mut links = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, links: &[(String, &'static str)]| {
-            ui.row().w_fill().flex_wrap().gap(theme.spacing.small).children(|ui| {
-                for (name, url) in links {
-                    let short = match *url {
-                        UPSTREAM_REPOSITORY_URL => text::UPSTREAM_CODE.to_string(),
-                        UPSTREAM_DOCUMENTS_URL | UPSTREAM_DOCUMENTS_URL_JA => text::UPSTREAM_GUIDE.to_string(),
-                        _ => name.clone(),
-                    };
-                    let button = ui.button(short).aria_label(name).small();
-                    let button = if matches!(*url, ISSUES_URL | LICENSES_URL) { button.outline() } else { button.ghost() }.response();
-                    page.tab_stop(&button);
-                    if button.clicked() {
-                        opened = Some(url);
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full flex-wrap gap-sm">
+                    {
+                        for (name, url) in links {
+                            let short = match *url {
+                                UPSTREAM_REPOSITORY_URL => text::UPSTREAM_CODE.to_string(),
+                                UPSTREAM_DOCUMENTS_URL | UPSTREAM_DOCUMENTS_URL_JA => text::UPSTREAM_GUIDE.to_string(),
+                                _ => name.clone(),
+                            };
+                            let button = ui.button(short).aria_label(name).small();
+                            let button = if matches!(*url, ISSUES_URL | LICENSES_URL) { button.outline() } else { button.ghost() }.response();
+                            page.tab_stop(&button);
+                            if button.clicked() {
+                                opened = Some(url);
+                            }
+                        }
                     }
-                }
+                </row>
             });
             if let Some(last) = last.as_ref().filter(|last| links.iter().any(|(_, url)| *url == last.url)) {
                 let url = last.url;
                 if last.failed {
-                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Failed} message={&tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string()} />
+                    });
                 }
-                ui.row().w_fill().flex_wrap().gap(theme.spacing.small).items_center().children(|ui| {
-                    // i18n-exempt: a URL to copy
-                    ui.text(url).mono().text_size(small).selectable();
-                    let button = ui.button(tr!(own_text::COPY_LINK)).small().outline().response();
-                    page.tab_stop(&button);
-                    if button.clicked() {
-                        copy = Some(url);
-                    }
+                segal_cpui::view!(ui, theme, {
+                    <row class="w-full flex-wrap gap-sm items-center">
+                        {
+                            // i18n-exempt: a URL to copy
+                            ui.text(url).mono().text_size(small).selectable();
+                            let button = ui.button(tr!(own_text::COPY_LINK)).small().outline().response();
+                            page.tab_stop(&button);
+                            if button.clicked() {
+                                copy = Some(url);
+                            }
+                        }
+                    </row>
                 });
                 if last.copied {
-                    status_readout(ui, theme, ReadoutTone::Info, &tr!(own_text::COPIED).to_string());
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Info} message={&tr!(own_text::COPIED).to_string()} />
+                    });
                 }
             }
         };
 
         page.section(ui, sections::ABOUT, |ui, page| {
             // i18n-exempt: the app's name
-            setting_group(ui, theme, "ASTAROT", |ui| {
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    if !version.is_empty() {
-                        ui.text(tr!(common_text::VERSION, version = version)).font_weight(FontWeight::SEMIBOLD);
-                    }
-                    ui.text(SUBTITLE).text_size(small).text_color(quiet);
-                    ui.text(tr!(text::SUMMARY));
-                    ui.text(tr!(text::FORK_NOTICE)).text_size(small);
-                    links(ui, page, &LINKS.map(|(name, url)| (name.to_string(), url)));
-                });
-            });
-
-            setting_group(ui, theme, &tr!(text::ORIGINAL_HEADING).to_string(), |ui| {
-                let wide = ui.available_width() >= 500. * theme.ui_scaling_percent as f32 / 100.;
-                let row = if wide { ui.row().items_center() } else { ui.column() };
-                row.w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.text(tr!(text::ORIGINAL_DESC)).w_fill().text_size(small);
-                    let area = ui.column();
-                    let area = if wide { area.w(220. * theme.ui_scaling_percent as f32 / 100.) } else { area.w_fill() };
-                    area.children(|ui| {
-                        links(ui, page, &[
-                            (text::image_links::PROJECT_LINK_DOCUMENTS.to_string(), upstream_documents_url(language)),
-                            (text::image_links::PROJECT_LINK_VRCT_GITHUB.to_string(), UPSTREAM_REPOSITORY_URL),
-                        ]);
-                    });
-                });
-            });
-
-            setting_group(ui, theme, &tr!(text::VOICEVOX_HEADING).to_string(), |ui| {
-                ui.text(text::VOICEVOX.to_string()).w_fill().text_size(small);
-                let credits = text::VOICE_CREDITS.to_string();
-                let count = credits.lines().count();
-                let summary = tr!(text::CREDITS_SUMMARY, count = count).to_string();
-                fold(ui, theme, &summary, &mut self.credits_open, |ui| {
-                    ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-                        for name in credits.lines() {
-                            ui.text(name).text_size(small);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={"ASTAROT"}>
+                    <col class="w-full gap-sm">
+                        {
+                            if !version.is_empty() {
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="font-semibold">{tr!(common_text::VERSION, version = version)}</text>
+                                });
+                            }
+                            ui.text(SUBTITLE).text_size(small).text_color(quiet);
+                            segal_cpui::view!(ui, theme, {
+                                <text>{tr!(text::SUMMARY)}</text>
+                            });
+                            ui.text(tr!(text::FORK_NOTICE)).text_size(small);
+                            links(ui, page, &LINKS.map(|(name, url)| (name.to_string(), url)));
                         }
-                    });
-                });
+                    </col>
+                </setting_group>
+            });
+
+            self.diagnostics.show(ui, theme, page, version, dialogs);
+
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::ORIGINAL_HEADING).to_string()}>
+                    {
+                        let wide = ui.available_width() >= 500. * theme.ui_scaling_percent as f32 / 100.;
+                        let row = if wide { ui.row().items_center() } else { ui.column() };
+                        row.w_fill().gap(theme.spacing.small).children(|ui| {
+                            ui.text(tr!(text::ORIGINAL_DESC)).w_fill().text_size(small);
+                            let area = ui.column();
+                            let area = if wide { area.w(220. * theme.ui_scaling_percent as f32 / 100.) } else { area.w_fill() };
+                            area.children(|ui| {
+                                links(ui, page, &[
+                                    (text::image_links::PROJECT_LINK_DOCUMENTS.to_string(), upstream_documents_url(language)),
+                                    (text::image_links::PROJECT_LINK_VRCT_GITHUB.to_string(), UPSTREAM_REPOSITORY_URL),
+                                ]);
+                            });
+                        });
+                    }
+                </setting_group>
+            });
+
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::VOICEVOX_HEADING).to_string()}>
+                    {
+                        ui.text(text::VOICEVOX.to_string()).w_fill().text_size(small);
+                        let credits = text::VOICE_CREDITS.to_string();
+                        let count = credits.lines().count();
+                        let summary = tr!(text::CREDITS_SUMMARY, count = count).to_string();
+                        fold(ui, theme, &summary, &mut self.credits_open, |ui| {
+                            ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+                                for name in credits.lines() {
+                                    ui.text(name).text_size(small);
+                                }
+                            });
+                        });
+                    }
+                </setting_group>
             });
 
             // VRChat's disclaimer: in the language of the screen, and its English original
             // under a fold where the two differ.
             let shown = text::VRCHAT_DISCLAIMER.to_string();
             let original = text::VRCHAT_DISCLAIMER.reference_text();
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.text(&shown).text_size(small).text_color(quiet);
-                if shown != original {
-                    let title = tr!(text::VRCHAT_DISCLAIMER_ORIGINAL).to_string();
-                    fold(ui, theme, &title, &mut self.original_open, |ui| {
-                        ui.text(original).text_size(small).text_color(quiet);
-                    });
-                }
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-xs">
+                    {
+                        ui.text(&shown).text_size(small).text_color(quiet);
+                        if shown != original {
+                            let title = tr!(text::VRCHAT_DISCLAIMER_ORIGINAL).to_string();
+                            fold(ui, theme, &title, &mut self.original_open, |ui| {
+                                ui.text(original).text_size(small).text_color(quiet);
+                            });
+                        }
+                    }
+                </col>
             });
         });
 

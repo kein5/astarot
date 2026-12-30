@@ -1721,7 +1721,11 @@ fn status_payload(core: &Core) -> Value {
     snapshot.to_json(core)
 }
 
-fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
+pub(crate) fn set_working_dir(core: &Core, dir: Option<TalkAiCodexWorkdirInput>) -> Reply {
+    super::store_typed(core, keys::TALK_AI_CODEX_WORKDIR, dir.map(|v| json!(v.0)))
+}
+
+pub(crate) fn set_consent(core: &Core, consent: Option<crate::protocol::input::StrictBool>) -> Reply {
     let Some(crate::protocol::input::StrictBool(accepted)) = consent else {
         return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
     };
@@ -1821,9 +1825,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_codex_status", OPEN, |core, _| ok(status_payload(core)));
     b.command("/set/data/talk_ai_codex_consent", WAIT, |core, consent| set_consent(core, consent));
     b.get("/get/data/talk_ai_codex_working_dir", OPEN, keys::TALK_AI_CODEX_WORKDIR);
-    b.command("/set/data/talk_ai_codex_working_dir", OPEN, |core, dir: Option<TalkAiCodexWorkdirInput>| {
-        super::store_typed(core, keys::TALK_AI_CODEX_WORKDIR, dir.map(|v| json!(v.0)))
-    });
+    b.command("/set/data/talk_ai_codex_working_dir", OPEN, |core, dir| set_working_dir(core, dir));
     b.get("/get/data/talk_ai_codex_permission", OPEN, keys::TALK_AI_CODEX_PERMISSION);
     b.command("/set/data/talk_ai_codex_permission", OPEN, |core, perm: Option<TalkAiCodexPermissionInput>| {
         super::store_typed(core, keys::TALK_AI_CODEX_PERMISSION, perm.map(|v| json!(v.0)))

@@ -307,13 +307,19 @@ impl LogPage {
         self.newest = self.seen;
         let separator = flow_text::LIST_SEPARATOR.to_string();
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(|kind| self.kinds.contains(kind)).map(|kind| kind.name().to_string()).collect();
-        ui.scroll().fill().items_center().justify_center().gap(theme.spacing.small).children(|ui| {
-            if kinds.is_empty() {
-                ui.text(words::EMPTY.to_string()).text_size(theme.typography.body);
-                ui.text(words::EMPTY_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            } else {
-                ui.text(tr!(words::EMPTY_KINDS, kinds = kinds.join(&separator)).to_string()).text_size(theme.typography.body);
-            }
+        segal_cpui::view!(ui, theme, {
+            <scroll class="size-full items-center justify-center gap-sm">
+                {
+                    if kinds.is_empty() {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-body">{words::EMPTY.to_string()}</text>
+                            <text class="text-description text-secondary">{words::EMPTY_HINT.to_string()}</text>
+                        });
+                    } else {
+                        ui.text(tr!(words::EMPTY_KINDS, kinds = kinds.join(&separator)).to_string()).text_size(theme.typography.body);
+                    }
+                }
+            </scroll>
         });
     }
 
@@ -628,9 +634,13 @@ fn show_details(ui: &mut Ui<'_>, theme: &SegalTheme, columns: &Columns, entry: &
         if !facts.is_empty() {
             ui.flow().w_fill().gap(theme.spacing.medium).gap_y(theme.spacing.xsmall).items_center().children(|ui| {
                 for (label, value) in &facts {
-                    ui.row().gap(6.).items_center().children(|ui| {
-                        ui.text(label).text_size(small).text_color(palette.secondary_text);
-                        ui.text(value).text_size(small).tabular_nums(true);
+                    segal_cpui::view!(ui, theme, {
+                        <row class="gap-[6] items-center">
+                            {
+                                ui.text(label).text_size(small).text_color(palette.secondary_text);
+                                ui.text(value).text_size(small).tabular_nums(true);
+                            }
+                        </row>
                     });
                 }
             });

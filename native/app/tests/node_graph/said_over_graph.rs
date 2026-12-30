@@ -99,10 +99,14 @@ fn a_step_under_way_is_told_at_the_foot_of_the_canvas() {
         assert_eq!(desk.places(), before, "nothing stands over the canvas");
         let words = desk.find(&placing).expect("what is being placed");
         let canvas = desk.app.node_graph().canvas.viewport;
+        let instruction = desk.find(&ng::stage2::PLACEMENT_CLICK.to_string()).expect("both click and Enter are explained");
+        let cancel = desk.find(&ng::stage2::STEP_CANCEL.to_string()).expect("cancel placement");
+        assert!(instruction.x0 >= canvas.x as f64 && instruction.x1 <= (canvas.x + canvas.w) as f64);
+        assert!(words.y0 < cancel.y1 && cancel.y0 < words.y1, "the status and cancel stay together at {width}×{height}");
         let foot = canvas.y + canvas.h;
         assert!((foot - words.y1 as f32).abs() < 40., "{words:?} at {foot}");
         if height > 400. {
-            let centre = (words.x0 as f32 + desk.find(&ng::stage2::STEP_CANCEL.to_string()).unwrap().x1 as f32) / 2.;
+            let centre = (words.x0 as f32 + cancel.x1 as f32) / 2.;
             assert!((centre - (canvas.x + canvas.w / 2.)).abs() < 12., "in the middle: {centre} of {canvas:?}");
             assert_eq!(canvas, nodes);
         }

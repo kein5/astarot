@@ -28,9 +28,8 @@ use astarot_i18n::keys::node_graph as graph_text;
 use astarot_i18n::keys::{resource_forecast as forecast_text, resource_usage as usage_text};
 use astarot_i18n::tr;
 use cpui::accesskit::Role;
-use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Style, Theme, Ui};
-use segal_cpui::setting_surface::setting_group;
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout, text_link, tint_over};
+use cpui::{Color, Font, FontWeight, IconName, LineCap, Path, Rect, Sizing, StrokeStyle, Theme, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, text_link, tint_over};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
@@ -456,73 +455,99 @@ impl ResourcesPage {
 
         // 1. The GPU memory, and the limit safe mode holds it to.
         page.section(ui, sections::RESOURCES_USAGE, |ui, page| {
-            setting_group(ui, theme, &text::SECTION_VRAM.to_string(), |ui| {
-                ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
-                    show_vram(ui, theme, page, &snap, &mut self.preview);
-                });
-                rule(ui, theme);
-                self.show_safe_mode(ui, theme, page, &snap, link, &mut action);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&text::SECTION_VRAM.to_string()}>
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full py-sm gap-sm">
+                                {
+                                    show_vram(ui, theme, page, &snap, &mut self.preview);
+                                }
+                            </col>
+                        });
+                        rule(ui, theme);
+                        self.show_safe_mode(ui, theme, page, &snap, link, &mut action);
+                    }
+                </setting_group>
             });
         });
 
         // 2. What each feature is estimated to take, on the same ruler.
         page.section(ui, sections::RESOURCES_MODELS, |ui, page| {
-            setting_group(ui, theme, &text::SECTION_MODELS.to_string(), |ui| {
-                show_feature_breakdown(ui, theme, page, &snap, &mut self.preview, &mut action);
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&text::SECTION_MODELS.to_string()}>
+                    {
+                        show_feature_breakdown(ui, theme, page, &snap, &mut self.preview, &mut action);
+                    }
+                </setting_group>
             });
         });
 
         // 3. What safe mode holds off now, and what it held off in this session.
         if !snap.hold_history.is_empty() {
             page.section(ui, sections::RESOURCES_HOLDS, |ui, page| {
-                setting_group(ui, theme, &text::SECTION_HOLDS.to_string(), |ui| {
-                    show_hold_history(ui, theme, page, &snap.hold_history);
+                segal_cpui::view!(ui, theme, {
+                    <setting_group title={&text::SECTION_HOLDS.to_string()}>
+                        {
+                            show_hold_history(ui, theme, page, &snap.hold_history);
+                        }
+                    </setting_group>
                 });
             });
         }
 
         // 4. The main memory, which has a limit of its own, and the processor.
-        setting_group(ui, theme, &text::SECTION_RAM_CPU.to_string(), |ui| {
-            ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
-                show_ram(ui, theme, page, &snap, self.preview);
-                rule(ui, theme);
-                show_cpu(ui, theme, &snap);
-            });
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&text::SECTION_RAM_CPU.to_string()}>
+                <col class="w-full py-sm gap-sm">
+                    {
+                        show_ram(ui, theme, page, &snap, self.preview);
+                        rule(ui, theme);
+                        show_cpu(ui, theme, &snap);
+                    }
+                </col>
+            </setting_group>
         });
 
         // 5. External plugins (unmeasured load slot) and serial execution limits (ADR-032).
         if snap.plugins.total_nodes > 0 {
-            setting_group(ui, theme, &text::SECTION_PLUGINS.to_string(), |ui| {
-                ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
-                    let p = snap.plugins;
-                    let active_line = tr!(
-                        text::PLUGIN_ACTIVE_SUMMARY,
-                        active = p.active_nodes,
-                        total = p.total_nodes
-                    )
-                    .to_string();
-                    let serial_line = tr!(
-                        text::PLUGIN_SERIAL_LIMIT,
-                        depth = p.max_serial_depth,
-                        limit = p.serial_stage_limit
-                    )
-                    .to_string();
-                    let timeout_line = tr!(
-                        text::PLUGIN_TIMEOUT_LIMIT,
-                        chain_sec = p.chain_timeout_ms / 1000,
-                        stage_sec = p.stage_timeout_ms / 1000
-                    )
-                    .to_string();
-                    ui.text(active_line).w_fill().text_size(theme.typography.body);
-                    ui.text(serial_line).w_fill().text_size(theme.typography.body);
-                    ui.text(timeout_line).w_fill().text_size(theme.typography.body);
-                    quiet_line_with_hint(
-                        ui,
-                        theme,
-                        &text::STATE_UNMEASURED.to_string(),
-                        &text::PLUGIN_UNMEASURED.to_string(),
-                    );
-                });
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&text::SECTION_PLUGINS.to_string()}>
+                    <col class="w-full py-sm gap-xs">
+                        {
+                            let p = snap.plugins;
+                            let active_line = tr!(
+                                text::PLUGIN_ACTIVE_SUMMARY,
+                                active = p.active_nodes,
+                                total = p.total_nodes
+                            )
+                            .to_string();
+                            let serial_line = tr!(
+                                text::PLUGIN_SERIAL_LIMIT,
+                                depth = p.max_serial_depth,
+                                limit = p.serial_stage_limit
+                            )
+                            .to_string();
+                            let timeout_line = tr!(
+                                text::PLUGIN_TIMEOUT_LIMIT,
+                                chain_sec = p.chain_timeout_ms / 1000,
+                                stage_sec = p.stage_timeout_ms / 1000
+                            )
+                            .to_string();
+                            segal_cpui::view!(ui, theme, {
+                                <text class="w-full text-body">{active_line}</text>
+                                <text class="w-full text-body">{serial_line}</text>
+                                <text class="w-full text-body">{timeout_line}</text>
+                            });
+                            quiet_line_with_hint(
+                                ui,
+                                theme,
+                                &text::STATE_UNMEASURED.to_string(),
+                                &text::PLUGIN_UNMEASURED.to_string(),
+                            );
+                        }
+                    </col>
+                </setting_group>
             });
         }
 
@@ -543,7 +568,7 @@ impl ResourcesPage {
         let ready = link.is_some_and(CoreLink::is_ready);
         let chosen = page.section(ui, sections::RESOURCES_SAFE_MODE, |ui, page| {
             let title = text::SECTION_SAFE_MODE.to_string();
-            block(ui, Style::column().w_fill(), Role::Group, &title, |ui| {
+            block(ui, segal_cpui::style!(theme, "w-full"), Role::Group, &title, |ui| {
                 switch_row(
                     ui,
                     theme,
@@ -779,19 +804,27 @@ fn show_vram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &
     let quiet = theme.palette.secondary_text;
     // The card's own width: a column as wide as its lines would only repeat what they took.
     let room = ui.available_width();
-    ui.row().w_fill().flex_wrap().items_start().justify_between().gap(theme.spacing.small).children(|ui| {
-        ui.column().children(|ui| {
-            if let Some(data) = &data {
-                show_figure(ui, theme, data, large(theme));
-            }
-            if let Some(gpu) = &snap.usage.gpu_name {
-                let width = (280.0 * factor(theme)).min(room);
-                ui.column().w(width).children(|ui| {
-                    segal_cpui::compact_text::identifier_label(ui, "gpu-name", gpu, Font::ui(theme.typography.description), quiet);
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full flex-wrap items-start justify-between gap-sm">
+            {
+                segal_cpui::view!(ui, theme, {
+                    <col>
+                        {
+                            if let Some(data) = &data {
+                                show_figure(ui, theme, data, large(theme));
+                            }
+                            if let Some(gpu) = &snap.usage.gpu_name {
+                                let width = (280.0 * factor(theme)).min(room);
+                                ui.column().w(width).children(|ui| {
+                                    segal_cpui::compact_text::identifier_label(ui, "gpu-name", gpu, Font::ui(theme.typography.description), quiet);
+                                });
+                            }
+                        }
+                    </col>
                 });
+                page.tab_stop(&show_standing(ui, theme, snap));
             }
-        });
-        page.tab_stop(&show_standing(ui, theme, snap));
+        </row>
     });
     let Some(data) = data else {
         if let Some(info) = show_no_memory(ui, theme, snap) {
@@ -838,12 +871,16 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
         quiet_line(ui, theme, &words.to_string());
         return;
     };
-    ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-        show_figure(ui, theme, &data, theme.typography.heading);
-        quiet_line(ui, theme, &text::SECTION_RAM.to_string());
-        if data.reloading {
-            badge(ui, theme, &text::RELOADING_BADGE.to_string(), &text::RELOADING_HINT.to_string());
-        }
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full flex-wrap items-center gap-sm">
+            {
+                show_figure(ui, theme, &data, theme.typography.heading);
+                quiet_line(ui, theme, &text::SECTION_RAM.to_string());
+                if data.reloading {
+                    badge(ui, theme, &text::RELOADING_BADGE.to_string(), &text::RELOADING_HINT.to_string());
+                }
+            }
+        </row>
     });
     show_graph_notes(ui, theme, snap, &data);
     let ruler = Ruler::whole(&data, Resource::Ram);
@@ -853,14 +890,18 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
         let words = forecast_words(&data, forecast_when(preview));
         let hint = forecast_hint();
         let mut tip = None;
-        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            ui.row().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
-                quiet_line(ui, theme, &words);
-                tip = Some(info(ui, theme, &words, &hint));
-            });
-            if data.estimate_has_unmeasured {
-                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full flex-wrap items-center gap-sm">
+                {
+                    ui.row().items_center().gap(theme.spacing.xsmall + 2.0).children(|ui| {
+                        quiet_line(ui, theme, &words);
+                        tip = Some(info(ui, theme, &words, &hint));
+                    });
+                    if data.estimate_has_unmeasured {
+                        badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+                    }
+                }
+            </row>
         });
         if let Some(tip) = tip {
             page.tab_stop(&tip);
@@ -872,14 +913,18 @@ fn show_ram(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: &R
 /// The memory's card on the node graph's Resources screen. `data` holds the nodes of a workflow in
 /// place of the features.
 pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: Option<&MemoryGraphData>, resource: Resource) {
-    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-        if let Some(data) = data {
-            show_figure(ui, theme, data, large(theme));
-        }
-        // That there is room is what the bar shows.
-        if !matches!(standing(snap).0, ReadoutTone::Info | ReadoutTone::Active) {
-            show_standing(ui, theme, snap);
-        }
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full flex-wrap items-center justify-between gap-sm">
+            {
+                if let Some(data) = data {
+                    show_figure(ui, theme, data, large(theme));
+                }
+                // That there is room is what the bar shows.
+                if !matches!(standing(snap).0, ReadoutTone::Info | ReadoutTone::Active) {
+                    show_standing(ui, theme, snap);
+                }
+            }
+        </row>
     });
     let Some(data) = data else {
         if snap.usage.state == UsageState::Measuring && snap.outlook.is_none() {
@@ -895,18 +940,22 @@ pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesS
     if snap.outlook.is_some() {
         let words = forecast_words(data, text::FORECAST_NODES.to_string());
         let over = data.limit.is_some_and(|line| data.forecast_total() > line);
-        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let line = ui
-                .text(&words)
-                .text_size(theme.typography.readout)
-                .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
-                .response();
-            let hint = forecast_hint();
-            ui.tooltip(&line, &hint);
-            info(ui, theme, &words, &hint);
-            if data.estimate_has_unmeasured {
-                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
-            }
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full flex-wrap items-center gap-sm">
+                {
+                    let line = ui
+                        .text(&words)
+                        .text_size(theme.typography.readout)
+                        .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
+                        .response();
+                    let hint = forecast_hint();
+                    ui.tooltip(&line, &hint);
+                    info(ui, theme, &words, &hint);
+                    if data.estimate_has_unmeasured {
+                        badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+                    }
+                }
+            </row>
         });
         estimated_bar(ui, theme, data, &ruler, &words);
     }
@@ -941,12 +990,18 @@ fn badge(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, hint: &str) {
 /// Why a bar is missing, or why no limit holds the memory.
 fn show_graph_notes(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot, data: &MemoryGraphData) {
     if data.limit.is_none() && snap.outlook.is_some() {
-        status_readout(ui, theme, ReadoutTone::Warning, &text::NO_GATE_LIMIT.to_string());
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Warning} message={&text::NO_GATE_LIMIT.to_string()} />
+        });
     }
     if data.capacity_changed {
-        status_readout(ui, theme, ReadoutTone::Warning, &text::CAPACITY_CHANGED.to_string());
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Warning} message={&text::CAPACITY_CHANGED.to_string()} />
+        });
     } else if !data.actual_available && snap.usage.state != UsageState::Measuring {
-        status_readout(ui, theme, ReadoutTone::Warning, &text::ACTUAL_UNAVAILABLE_NOTE.to_string());
+        segal_cpui::view!(ui, theme, {
+            <status_readout tone={ReadoutTone::Warning} message={&text::ACTUAL_UNAVAILABLE_NOTE.to_string()} />
+        });
     }
 }
 
@@ -982,27 +1037,31 @@ fn show_forecast_line(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>
     // As high with its button as without, so that nothing below moves. The words stand on the bar
     // they are about.
     ui.row().w_fill().min_h(height).items_end().children(|ui| {
-        ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-            let words = forecast_words(data, forecast_when(*preview));
-            let over = data.limit.is_some_and(|line| data.forecast_total() > line);
-            let line = ui
-                .text(&words)
-                .text_size(theme.typography.readout)
-                .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
-                .response();
-            let hint = forecast_hint();
-            ui.tooltip(&line, &hint);
-            page.tab_stop(&info(ui, theme, &words, &hint));
-            if data.estimate_has_unmeasured {
-                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
-            }
-            if preview.is_some() {
-                let clear = ui.button(text::PREVIEW_CLEAR.to_string()).ghost().small().response();
-                page.tab_stop(&clear);
-                if clear.clicked() {
-                    *preview = None;
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full flex-wrap items-center gap-sm">
+                {
+                    let words = forecast_words(data, forecast_when(*preview));
+                    let over = data.limit.is_some_and(|line| data.forecast_total() > line);
+                    let line = ui
+                        .text(&words)
+                        .text_size(theme.typography.readout)
+                        .text_color(if over { theme.palette.state_failed } else { theme.palette.secondary_text })
+                        .response();
+                    let hint = forecast_hint();
+                    ui.tooltip(&line, &hint);
+                    page.tab_stop(&info(ui, theme, &words, &hint));
+                    if data.estimate_has_unmeasured {
+                        badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+                    }
+                    if preview.is_some() {
+                        let clear = ui.button(text::PREVIEW_CLEAR.to_string()).ghost().small().response();
+                        page.tab_stop(&clear);
+                        if clear.clicked() {
+                            *preview = None;
+                        }
+                    }
                 }
-            }
+            </row>
         });
     });
 }
@@ -1033,17 +1092,25 @@ fn show_holds(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, snap: 
         };
         list_row(ui, theme).children(|ui| {
             ui.icon(IconName::Warning).size(theme.typography.title).text_color(theme.palette.state_warning);
-            ui.column().w_fill().gap(2.0).children(|ui| {
-                ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-                    ui.text(held.feature.label().to_string()).font_weight(FontWeight::SEMIBOLD);
-                    ui.text(tr!(text::HOLD_ADDS, amount = format_bytes(Some(held.adds_bytes))))
-                        .mono()
-                        .text_size(theme.typography.description)
-                        .text_color(theme.palette.state_warning);
-                });
-                let small = theme.typography.description;
-                let mark = line_with_hint(ui, theme, |ui| { ui.text(&reason).text_size(small); }, &reason, &next);
-                page.tab_stop(&mark);
+            segal_cpui::view!(ui, theme, {
+                <col class="w-full gap-[2.0]">
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full flex-wrap items-center gap-sm">
+                                {
+                                    ui.text(held.feature.label().to_string()).font_weight(FontWeight::SEMIBOLD);
+                                    ui.text(tr!(text::HOLD_ADDS, amount = format_bytes(Some(held.adds_bytes))))
+                                        .mono()
+                                        .text_size(theme.typography.description)
+                                        .text_color(theme.palette.state_warning);
+                                }
+                            </row>
+                        });
+                        let small = theme.typography.description;
+                        let mark = line_with_hint(ui, theme, |ui| { ui.text(&reason).text_size(small); }, &reason, &next);
+                        page.tab_stop(&mark);
+                    }
+                </col>
             });
             let open = ui.key(("hold-open", held.feature.id()), |ui| {
                 text_link(ui, theme, &text::HOLD_OPEN_SETTINGS.to_string(), None)
@@ -1071,13 +1138,17 @@ fn show_hold_history(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>,
         return;
     }
     let heading = tr!(text::HISTORY, count = history.len()).to_string();
-    ui.column().w_fill().pt(theme.spacing.small).children(|ui| {
-        ui.text(&heading)
-            .aria_role(Role::Heading)
-            .aria_label(&heading)
-            .text_size(theme.typography.body)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.palette.text);
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full pt-sm">
+            {
+                ui.text(&heading)
+                    .aria_role(Role::Heading)
+                    .aria_label(&heading)
+                    .text_size(theme.typography.body)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.palette.text);
+            }
+        </col>
     });
     for record in history.iter().rev() {
         let feature = from_core_feature(record.feature).label().to_string();
@@ -1847,38 +1918,50 @@ fn feature_row(
 
     let scale = factor(theme);
     let head = |ui: &mut Ui<'_>| {
-        ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-            let side = (10.0 * scale).round();
-            ui.canvas(side, side).paint(|painter| {
-                let square = Rect::new(0.0, 0.0, side, side);
-                painter.rounded(square, 2.0, color);
-                if !on {
-                    painter.rounded(Rect::new(1.5, 1.5, side - 3.0, side - 3.0), 1.0, p.surface);
+        segal_cpui::view!(ui, theme, {
+            <row class="w-full items-center gap-sm">
+                {
+                    let side = (10.0 * scale).round();
+                    ui.canvas(side, side).paint(|painter| {
+                        let square = Rect::new(0.0, 0.0, side, side);
+                        painter.rounded(square, 2.0, color);
+                        if !on {
+                            painter.rounded(Rect::new(1.5, 1.5, side - 3.0, side - 3.0), 1.0, p.surface);
+                        }
+                    });
+                    segal_cpui::view!(ui, theme, {
+                        <col class="w-full">
+                            {
+                                ui.text(feature.label().to_string()).font_weight(FontWeight::MEDIUM).truncate();
+                                segal_cpui::compact_text::identifier_label(ui, feature.id(), &model, Font::ui(small), p.description_text);
+                            }
+                        </col>
+                    });
                 }
-            });
-            ui.column().w_fill().children(|ui| {
-                ui.text(feature.label().to_string()).font_weight(FontWeight::MEDIUM).truncate();
-                segal_cpui::compact_text::identifier_label(ui, feature.id(), &model, Font::ui(small), p.description_text);
-            });
+            </row>
         });
     };
     let bar = |ui: &mut Ui<'_>| {
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            if let Some(ruler) = ruler {
-                ui.canvas(Sizing::FILL, (10.0 * scale).round()).paint(|painter| {
-                    let (w, h) = painter.size();
-                    let at = |bytes: u64| ruler.reach(bytes, w);
-                    painter.rounded(Rect::new(0.0, 0.0, w, h), theme.radii.small, p.track);
-                    let own = ruler.of_load(load);
-                    if own > 0 {
-                        draw_segment(painter, Rect::new(0.0, 0.0, at(own).max(2.0), h), style, color);
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-xs">
+                {
+                    if let Some(ruler) = ruler {
+                        ui.canvas(Sizing::FILL, (10.0 * scale).round()).paint(|painter| {
+                            let (w, h) = painter.size();
+                            let at = |bytes: u64| ruler.reach(bytes, w);
+                            painter.rounded(Rect::new(0.0, 0.0, w, h), theme.radii.small, p.track);
+                            let own = ruler.of_load(load);
+                            if own > 0 {
+                                draw_segment(painter, Rect::new(0.0, 0.0, at(own).max(2.0), h), style, color);
+                            }
+                            if let Some(limit) = ruler.limit {
+                                painter.line((at(limit), 0.0), (at(limit), h), 2.0, p.secondary_text);
+                            }
+                        });
                     }
-                    if let Some(limit) = ruler.limit {
-                        painter.line((at(limit), 0.0), (at(limit), h), 2.0, p.secondary_text);
-                    }
-                });
-            }
-            ui.text(&rest).text_size(small).text_color(p.secondary_text).truncate();
+                    ui.text(&rest).text_size(small).text_color(p.secondary_text).truncate();
+                }
+            </col>
         });
     };
     let figures = |ui: &mut Ui<'_>| {
@@ -1924,15 +2007,21 @@ fn feature_row(
             button(ui);
         });
     } else {
-        ui.column().w_fill().py(theme.spacing.small).gap(theme.spacing.xsmall).children(|ui| {
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                head(ui);
-                figures(ui);
-            });
-            ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
-                bar(ui);
-                button(ui);
-            });
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full py-sm gap-xs">
+                <row class="w-full items-center gap-sm">
+                    {
+                        head(ui);
+                        figures(ui);
+                    }
+                </row>
+                <row class="w-full items-center gap-sm">
+                    {
+                        bar(ui);
+                        button(ui);
+                    }
+                </row>
+            </col>
         });
     }
 }
@@ -1952,13 +2041,23 @@ fn show_cpu(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
         other = format!("{:.1}", cpu.other)
     )
     .to_string();
-    ui.row().w_fill().flex_wrap().items_center().justify_between().gap(theme.spacing.small).children(|ui| {
-        // i18n-exempt: a figure
-        ui.row().items_center().gap(theme.spacing.small).children(|ui| {
-            ui.text(format!("{total:.1}%")).mono().text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
-            quiet_line(ui, theme, &text::CPU_USED.to_string());
-        });
-        quiet_line(ui, theme, &detail);
+    segal_cpui::view!(ui, theme, {
+        <row class="w-full flex-wrap items-center justify-between gap-sm">
+            {
+                // i18n-exempt: a figure
+                segal_cpui::view!(ui, theme, {
+                    <row class="items-center gap-sm">
+                        {
+                            segal_cpui::view!(ui, theme, {
+                                <text class="font-mono text-subheading font-semibold">{format!("{total:.1}%")}</text>
+                            });
+                            quiet_line(ui, theme, &text::CPU_USED.to_string());
+                        }
+                    </row>
+                });
+                quiet_line(ui, theme, &detail);
+            }
+        </row>
     });
     ui.canvas(Sizing::FILL, 8.0).aria_role(Role::Meter).aria_label(&summary).paint(|painter| {
         let (w, h) = painter.size();

@@ -160,75 +160,79 @@ impl Lights {
                 });
             }
         };
-        ui.row().items_center().children(|ui| {
-            draw_items(ui, &shown, theme.palette.rail, &mut pressed);
-            if hidden.is_empty() {
-                sidebar.io_more_open = false;
-                return;
-            }
-            let more_text = format!("+{}", hidden.len());
-            let more_label = ng::lights::MORE.to_string();
-            let hidden_names = hidden.iter().map(|(_, light)| light.name.as_str()).collect::<Vec<_>>()
-                .join(&flow_text::LIST_SEPARATOR.to_string());
-            let more_tip = format!("{more_label}\n{hidden_names}");
-            let base = ui.theme();
-            let more_theme = cpui::Theme {
-                control_height: cell - 2.0,
-                font_size: (icon * 0.6).max(11.0),
-                radius: theme.radii.control,
-                muted: theme.palette.secondary_hover,
-                secondary: theme.palette.selected,
-                ..base
-            };
-            let mut open = sidebar.io_more_open;
-            let more_btn = ui.with_theme(more_theme, |ui| {
-                ui.column().w(cell).h(cell).p(1.0).children(|ui| {
-                    ui.toggle(&mut open, &more_text)
-                        .self_stretch()
-                        .disabled(blocked)
-                        .aria_label(&more_label)
-                        .aria_description(&hidden_names)
-                        .response()
-                })
-            });
-            ui.tooltip_with(&more_btn, more_tip).side(Side::Top);
-            if !blocked && std::mem::take(&mut sidebar.focus_io_more) {
-                ui.focus(&more_btn);
-            }
-            if more_btn.changed() && !blocked {
-                sidebar.io_more_open = open;
-                if open {
-                    sidebar.notifications_open = false;
-                }
-            }
-            if !sidebar.io_more_open || blocked {
-                return;
-            }
-            let anchor = more_btn.rect();
-            let max_w = (cx.width - 16.).max(cell + 8.);
-            let ((), pop) = ui.overlay(Place::Anchored { anchor, side: Side::Top, align: Align::End })
-                .max_w(max_w)
-                .p(4.)
-                .bg(theme.palette.surface_elevated)
-                .border(1., theme.palette.border)
-                .rounded(theme.radii.group)
-                .children_with_response(|ui| {
-                    let single = items_width(&hidden, cell) + 10. <= max_w;
-                    let line = if single { ui.row() } else { ui.flow() };
-                    line.items_center().children(|ui| {
-                        draw_items(ui, &hidden, theme.palette.surface_elevated, &mut pressed);
+        segal_cpui::view!(ui, theme, {
+            <row class="items-center">
+                {
+                    draw_items(ui, &shown, theme.palette.rail, &mut pressed);
+                    if hidden.is_empty() {
+                        sidebar.io_more_open = false;
+                        return;
+                    }
+                    let more_text = format!("+{}", hidden.len());
+                    let more_label = ng::lights::MORE.to_string();
+                    let hidden_names = hidden.iter().map(|(_, light)| light.name.as_str()).collect::<Vec<_>>()
+                        .join(&flow_text::LIST_SEPARATOR.to_string());
+                    let more_tip = format!("{more_label}\n{hidden_names}");
+                    let base = ui.theme();
+                    let more_theme = cpui::Theme {
+                        control_height: cell - 2.0,
+                        font_size: (icon * 0.6).max(11.0),
+                        radius: theme.radii.control,
+                        muted: theme.palette.secondary_hover,
+                        secondary: theme.palette.selected,
+                        ..base
+                    };
+                    let mut open = sidebar.io_more_open;
+                    let more_btn = ui.with_theme(more_theme, |ui| {
+                        ui.column().w(cell).h(cell).p(1.0).children(|ui| {
+                            ui.toggle(&mut open, &more_text)
+                                .self_stretch()
+                                .disabled(blocked)
+                                .aria_label(&more_label)
+                                .aria_description(&hidden_names)
+                                .response()
+                        })
                     });
-                });
-            let pop_rect = pop.rect();
-            sidebar.io_more_rect = Some(pop_rect);
-            let outside = ui.input().pressed
-                && ui.input().pointer.is_some_and(|(x, y)| !pop_rect.contains(x, y) && !anchor.contains(x, y));
-            if outside {
-                sidebar.io_more_open = false;
-            } else if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
-                sidebar.io_more_open = false;
-                sidebar.focus_io_more = true;
-            }
+                    ui.tooltip_with(&more_btn, more_tip).side(Side::Top);
+                    if !blocked && std::mem::take(&mut sidebar.focus_io_more) {
+                        ui.focus(&more_btn);
+                    }
+                    if more_btn.changed() && !blocked {
+                        sidebar.io_more_open = open;
+                        if open {
+                            sidebar.notifications_open = false;
+                        }
+                    }
+                    if !sidebar.io_more_open || blocked {
+                        return;
+                    }
+                    let anchor = more_btn.rect();
+                    let max_w = (cx.width - 16.).max(cell + 8.);
+                    let ((), pop) = ui.overlay(Place::Anchored { anchor, side: Side::Top, align: Align::End })
+                        .max_w(max_w)
+                        .p(4.)
+                        .bg(theme.palette.surface_elevated)
+                        .border(1., theme.palette.border)
+                        .rounded(theme.radii.group)
+                        .children_with_response(|ui| {
+                            let single = items_width(&hidden, cell) + 10. <= max_w;
+                            let line = if single { ui.row() } else { ui.flow() };
+                            line.items_center().children(|ui| {
+                                draw_items(ui, &hidden, theme.palette.surface_elevated, &mut pressed);
+                            });
+                        });
+                    let pop_rect = pop.rect();
+                    sidebar.io_more_rect = Some(pop_rect);
+                    let outside = ui.input().pressed
+                        && ui.input().pointer.is_some_and(|(x, y)| !pop_rect.contains(x, y) && !anchor.contains(x, y));
+                    if outside {
+                        sidebar.io_more_open = false;
+                    } else if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
+                        sidebar.io_more_open = false;
+                        sidebar.focus_io_more = true;
+                    }
+                }
+            </row>
         });
         if let Some((io, state)) = pressed {
             let chat_told = std::mem::take(&mut sidebar.chat_told);

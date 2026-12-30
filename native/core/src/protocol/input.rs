@@ -77,7 +77,7 @@ pub use settings_scalars::{
 pub use talk_ai::{
     TalkAiAudioStartRequest, TalkAiAvatarCornerInput, TalkAiAvatarModelInput,
     TalkAiAvatarSizeInput, TalkAiInstructionsInput, TalkAiKeyInput, TalkAiLocalUrlInput,
-    TalkAiModelInput, TalkAiProviderInput, TalkAiProxyBackendInput,
+    TalkAiModelInput, TalkAiCodexWorkdirInput, TalkAiProviderInput, TalkAiProxyBackendInput,
     TalkAiProxyInstructionsInput, TalkAiProxyLocalUrlInput, TalkAiProxyModelInput,
     TalkAiProxyNoticeAckInput, TalkAiProxyStartRequest, TalkAiScreenDetailInput,
     TalkAiScreenIntervalMsInput, TalkAiScreenLongEdgeInput, TalkAiScreenStartRequest,
@@ -1560,7 +1560,7 @@ mod tests {
         // A missing field keeps the saved value; a whole number stays whole.
         assert_eq!(
             settings(json!({ "rvc_index_rate": 1, "rvc_pitch": -24 })).unwrap(),
-            r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"/m/voice.pth","rvc_index":"/m/voice.index","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"auto","rvc_threads":4,"rvc_highpass":true}"#
+            r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"/m/voice.pth","rvc_index":"/m/voice.index","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"auto","rvc_threads":4,"rvc_highpass":true,"rvc_protect":0.5,"rvc_filter_radius":0,"rvc_rms_mix_rate":1.0}"#
         );
         assert_eq!(settings(json!({})), Some(saved.to_string()));
         assert_eq!(settings(json!({ "mode": "passthrough", "rvc_model": "" })).map(|made| made.contains(r#""mode":"passthrough","#) && made.contains(r#""rvc_model":"","#)), Some(true));

@@ -17,7 +17,7 @@ use segal_cpui::{ItemMark, ReadoutTone, SegalTheme, status_readout};
 
 use super::card_frame::{
     CardIconGlyph, PORT_AUDIO_COLOR, PORT_IMAGE_COLOR, PORT_TEXT_COLOR, PortDirection,
-    draw_kind_icon, fit_text_width,
+    fit_text_width,
 };
 use super::search::{alias_words, normalize_search};
 use super::workflow_name;
@@ -596,6 +596,7 @@ pub(super) fn node_values(node: &GraphNode, project: &Project, cfg: &NodeConfigS
             let partner = match cfg.talk_ai_provider.as_str() {
                 "gemini" => stage2::SUMMARY_TALK_AI_GEMINI,
                 "vllm_omni" => stage2::SUMMARY_TALK_AI_LOCAL,
+                "codex" => stage2::SUMMARY_TALK_AI_CODEX,
                 "chatgpt_plan" => stage2::SUMMARY_TALK_AI_CHATGPT_PLAN,
                 _ => stage2::SUMMARY_TALK_AI_OPENAI,
             };
@@ -934,7 +935,9 @@ pub enum AddDialogAction {
     Close,
 }
 
-/// Searchable 6-category 2-column Add Node / Link Release modal dialog.
+mod palette;
+
+/// Searchable Add Node / Link Release dialog.
 #[derive(Debug, Default)]
 pub struct AddNodeDialog {
     pub mode: Option<AddDialogMode>,
@@ -946,6 +949,7 @@ pub struct AddNodeDialog {
     /// Registered plugins whose declared nodes appear directly in the catalog (ADR-028 style).
     pub plugins: Vec<Entry>,
     focus_search: bool,
+    browser: palette::Browser,
 }
 
 impl AddNodeDialog {
@@ -954,6 +958,7 @@ impl AddNodeDialog {
     }
 
     pub fn open(&mut self, mode: AddDialogMode) {
+        self.browser.reset();
         self.mode = Some(mode);
         self.query.clear();
         self.focus_search = true;
@@ -1096,9 +1101,8 @@ impl AddNodeDialog {
     }
 
     /// Draws the dialog and adds its controls to `stops`.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops) -> Option<AddDialogAction> {
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, stops: &mut TabStops, area: (f32, f32)) -> Option<AddDialogAction> {
         let mode = self.mode.clone()?;
-        let mut action = None;
         let heading = match &mode {
             AddDialogMode::Palette | AddDialogMode::DirectPlace(_) => {
                 ng::stage2::ADD_NODE_TITLE.to_string()
@@ -1114,173 +1118,8 @@ impl AddNodeDialog {
                 (PortDirection::In, PortKind::Text) => ng::stage2::LINK_RELEASE_TEXT_OUT.to_string(),
             },
         };
-        let matching = self.filtered_entries();
-        let choose = |entry: &CatalogEntry, mode: AddDialogMode| match &entry.plugin {
-            Some(choice) => AddDialogAction::ChoosePlugin {
-                choice: choice.clone(),
-                mode,
-            },
-            None => AddDialogAction::ChooseKind {
-                kind: entry.kind.clone(),
-                mode,
-            },
-        };
-
-        // Modal overlay scrim + centered dialog card (580 px max width, 2-column category grid).
-        ui.column()
-            .absolute()
-            .left(0.0)
-            .top(0.0)
-            .fill()
-            .bg(super::graph_ground(theme).alpha(0.62))
-            .items_center()
-            .p(theme.spacing.large)
-            .children(|ui| {
-                ui.column()
-                    .w_fill()
-                    .max_w(600.0)
-                    .h(480.0)
-                    .bg(theme.palette.surface_elevated)
-                    .rounded(theme.radii.control + 4.0)
-                    .p(theme.spacing.medium)
-                    .gap(theme.spacing.small)
-                    .children(segal_cpui::on_raised(theme, |ui| {
-                        let close = segal_cpui::compact_controls::list_header(ui, theme, &heading,
-                            &tr!(ng::LIST_COUNT, count = matching.len()).to_string(), &ng::INSPECTOR_CLOSE.to_string());
-                        stops.add(&close);
-                        if close.clicked() {
-                            action = Some(AddDialogAction::Close);
-                        }
-                        let field = segal_cpui::compact_controls::list_input(ui, &mut self.query,
-                            &heading, &ng::stage2::ADD_NODE_SEARCH_PLACEHOLDER.to_string());
-                        stops.add(&field);
-                        if std::mem::take(&mut self.focus_search) {
-                            ui.focus(&field);
-                        }
-                        if field.focused() && ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
-                            action = Some(AddDialogAction::Close);
-                        }
-                        if field.submitted()
-                            && ui.input().preedit.is_empty()
-                            && let Some(first) = matching.first()
-                        {
-                            action = Some(choose(first, mode.clone()));
-                        }
-
-                        // Categorized 2-column grid.
-                        if matching.is_empty() {
-                            status_readout(ui, theme, ReadoutTone::Info, &ng::stage2::ADD_NODE_EMPTY.to_string());
-                        } else {
-                            ui.scroll().fill().children(|ui| {
-                                ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                                    for cat in NodeCategory::ALL {
-                                        let in_cat: Vec<&CatalogEntry> = matching
-                                            .iter()
-                                            .filter(|entry| entry.category == cat)
-                                            .collect();
-                                        if in_cat.is_empty() {
-                                            continue;
-                                        }
-                                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                                            ui.text(category_label(cat))
-                                                .text_size(theme.typography.description)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.palette.secondary_text);
-
-                                            for pair in in_cat.chunks(2) {
-                                                ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                                                    for entry in pair {
-                                                        if render_palette_tile(ui, theme, entry, stops) {
-                                                            action = Some(choose(entry, mode.clone()));
-                                                        }
-                                                    }
-                                                    if pair.len() == 1 {
-                                                        ui.column().w_fill().children(|_| {});
-                                                    }
-                                                });
-                                            }
-                                        });
-                                    }
-                                });
-                            });
-                        }
-                    }));
-            });
-
-        action
+        self.show_browser(ui, theme, stops, &heading, mode, area)
     }
-}
-
-fn render_palette_tile(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &CatalogEntry, stops: &mut TabStops) -> bool {
-    let title = entry.title.clone();
-    let desc = entry.description.clone();
-    let (glyph, icon_color) = kind_visual(&entry.kind, theme);
-    // Registered plugins were already allowed at registration (ADR-023 / Decision 3).
-    let needs_confirm = entry.plugin.is_none() && requires_consent_kind(&entry.kind);
-    let confirm_word = ng::stage2::STATUS_CONFIRM_BADGE.to_string();
-    let aria = if needs_confirm {
-        format!("{title} ({})", ng::stage2::STATUS_CONFIRM_ARIA)
-    } else {
-        title.clone()
-    };
-    let palette = theme.palette;
-    let radius = theme.radii.control;
-    const TILE_KEYS: [Key; 2] = [Key::Enter, Key::Space];
-    let tile_key = match &entry.plugin {
-        Some(choice) => format!(
-            "plugin:{}:{}",
-            choice.entry.manifest.id,
-            choice.declared_node.as_deref().unwrap_or("")
-        ),
-        None => entry.kind.clone(),
-    };
-
-    let hint = format!("{aria}\n{desc}");
-    let resp = ui.key(("ng-add-tile", tile_key), |ui| {
-        ui.canvas(Sizing::FILL, 56.0)
-            .keys(&TILE_KEYS)
-            .aria_role(Role::Button)
-            .aria_label(&aria)
-            .aria_description(&desc)
-            .rounded(radius)
-            .paint(move |p| {
-                let (w, h) = p.size();
-                let hovered = p.response().hovered();
-                let focused = p.response().focused();
-                if focused {
-                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
-                }
-                let bg = if p.response().pressed() { palette.primary_active }
-                    else if hovered { palette.secondary_hover } else { palette.surface_elevated };
-                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
-                draw_kind_icon(p, glyph, (26.0, 28.0), icon_color);
-
-                // Optional confirm pill at top-right.
-                let title_font = Font::ui(13.0).weight(FontWeight::SEMIBOLD);
-                let desc_font = Font::ui(12.0);
-                let badge_reserve = if needs_confirm {
-                    let bw = p.measure(desc_font, &confirm_word).ceil() + 10.0;
-                    let bx = (w - 10.0 - bw).max(60.0);
-                    p.rounded(cpui::Rect::new(bx, 9.0, bw, 17.0), 4.0, palette.state_warning.alpha(0.18));
-                    p.text(desc_font, (bx + 5.0, 9.5), &confirm_word, palette.state_warning);
-                    bw + 8.0
-                } else {
-                    0.0
-                };
-
-                let text_x = 50.0;
-                let max_title_w = (w - text_x - 10.0 - badge_reserve).max(40.0);
-                let fitted_title = segal_cpui::node_card::fit_identifier(p, title_font, &title, max_title_w);
-                p.text(title_font, (text_x, 10.0), &fitted_title, palette.text);
-
-                let max_desc_w = (w - text_x - 10.0).max(40.0);
-                let fitted_desc = fit_text_width(p, desc_font, &desc, max_desc_w);
-                p.text(desc_font, (text_x, 31.0), &fitted_desc, palette.secondary_text);
-            })
-    });
-    stops.add(&resp);
-    ui.tooltip(&resp, &hint);
-    resp.clicked() || (resp.focused() && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)))
 }
 
 /// The program a plugin's confirmation asks about. This is the only time the user is asked for it:
@@ -1513,98 +1352,108 @@ pub fn show_plugin_consent_body(
     // capability-rich protocol v3 manifests never push the action buttons off-screen.
     let body_max_h = (ui.window_size().1 - 180.0 * theme.ui_scaling_percent as f32 / 100.).max(160.0);
     ui.scroll().w_fill().max_h(body_max_h).children(|ui| {
-        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-            use cpui::IconName;
-            let p = theme.palette;
-            let small = theme.typography.description;
-            // Declared nodes, capabilities, actions and bundled files (Decision 3 & Decision 10).
-            let node_lines: Vec<String> = plugin_declared_node_lines(info)
-                .into_iter()
-                .enumerate()
-                .map(|(idx, (name, kind))| {
-                    let count = info.nodes.get(idx).map_or(0, |node| node.params.len());
-                    if count > 0 {
-                        format!("{name} · {kind} · {}", tr!(ng::stage2::PLUGIN_DECLARED_PARAMS_COUNT, count = count))
-                    } else {
-                        format!("{name} · {kind}")
-                    }
-                })
-                .collect();
-            ui.column().w_fill().p(theme.spacing.small).gap(3).rounded(theme.radii.control).bg(p.surface).children(|ui| {
-                ui.flow().w_fill().items_center().gap(5).children(|ui| {
-                    ui.icon(IconName::Layers).size(theme.typography.body).text_color(p.primary);
-                    ui.text(format!("{} {}", info.id, info.version)).font_weight(FontWeight::SEMIBOLD);
-                    ui.row().rounded(small).px(5).border(1., p.border).children(|ui| {
-                        ui.text(format!("{} · {}", info.license, tr!(ng::stage2::PLUGIN_PROTOCOL_LABEL, version = info.protocol))).text_size(small);
-                    });
-                });
-                let mut program = info.program.clone();
-                if !node_lines.is_empty() {
-                    program.push_str(&format!(" · {} · {}", ng::stage2::PLUGIN_DECLARED_NODES, node_lines.join(" · ")));
-                }
-                ui.text(program).w_fill().text_size(small);
-                ui.column().w_fill().p(4).rounded(theme.radii.small).bg(p.canvas).children(|ui| {
-                    ui.text(tr!(ng::stage2::PROGRAM_DIGEST, digest = sha256).to_string()).w_fill().mono().selectable().text_size(small * 0.82);
-                    if let PluginConsent::Register { program, .. } = plugin && let Some(archive_sha) = &program.archive_sha256 {
-                        ui.text(format!("{}   {archive_sha}", ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL)).w_fill().mono().selectable().text_size(small);
-                    }
-                });
-            });
-            let warn = p.state_warning;
-            ui.row().w_fill().gap(5).p(theme.spacing.small).rounded(theme.radii.control).border(1., warn.alpha(0.45))
-                .bg(segal_cpui::tint_over(warn.alpha(0.1), p.surface)).children(|ui| {
-                    ui.icon(IconName::Warning).size(small).text_color(warn);
-                    ui.text(ng::stage2::PLUGIN_TRUST.to_string()).w_fill().text_size(small).text_color(warn);
-                });
-
-            if let Some(cap_line) = plugin_declared_capabilities_line(info) {
-                consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_CAPABILITIES, "plugin-consent-cap", &[cap_line], false);
-            }
-
-            let action_lines = plugin_declared_action_lines(info);
-            consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_ACTIONS, "plugin-consent-action", &action_lines, false);
-
-            let file_lines: Vec<String> = info
-                .files
-                .iter()
-                .map(|file| {
-                    let short = &file.sha256[..file.sha256.len().min(12)];
-                    format!("{} · {short}…", file.path)
-                })
-                .collect();
-            consent_info_card(ui, theme, ng::stage2::PLUGIN_BUNDLED_FILES, "plugin-consent-file", &file_lines, true);
-
-            ui.column()
-                .w_fill()
-                .bg(theme.palette.surface)
-                .rounded(theme.radii.control)
-                .border(1.0, theme.palette.border)
-                .p(theme.spacing.small)
-                .gap(theme.spacing.xsmall)
-                .children(|ui| {
-                    for (i, label) in items.iter().enumerate() {
-                        if i > 0 { segal_cpui::separator(ui, theme); }
-                        ui.key(("ng-consent-check", i), |ui| {
-                            use ng::stage2 as words;
-                            let headings = [
-                                (IconName::List, words::CONSENT_DATA), (IconName::ShieldCheck, words::CONSENT_RIGHTS),
-                                (IconName::Send, words::CONSENT_SCOPE), (IconName::Refresh, words::CONSENT_AGAIN),
-                            ];
-                            if info.kind != "media" && let Some((icon, title)) = headings.get(i) {
-                                ui.row().w_fill().items_center().gap(4).children(|ui| {
-                                    ui.icon(*icon).size(small).text_color(p.secondary_text);
-                                    ui.text(title.to_string()).w_fill().text_size(small).font_weight(FontWeight::SEMIBOLD);
-                                });
+        segal_cpui::view!(ui, theme, {
+            <col class="w-full gap-sm">
+                {
+                    use cpui::IconName;
+                    let p = theme.palette;
+                    let small = theme.typography.description;
+                    // Declared nodes, capabilities, actions and bundled files (Decision 3 & Decision 10).
+                    let node_lines: Vec<String> = plugin_declared_node_lines(info)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (name, kind))| {
+                            let count = info.nodes.get(idx).map_or(0, |node| node.params.len());
+                            if count > 0 {
+                                format!("{name} · {kind} · {}", tr!(ng::stage2::PLUGIN_DECLARED_PARAMS_COUNT, count = count))
+                            } else {
+                                format!("{name} · {kind}")
                             }
-                            let resp = ui.with_theme(cpui::Theme { font_size: small, ..ui.theme() }, |ui| {
-                                crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false)
+                        })
+                        .collect();
+                    ui.column().w_fill().p(theme.spacing.small).gap(3).rounded(theme.radii.control).bg(p.surface).children(|ui| {
+                        ui.flow().w_fill().items_center().gap(5).children(|ui| {
+                            ui.icon(IconName::Layers).size(theme.typography.body).text_color(p.primary);
+                            segal_cpui::view!(ui, theme, {
+                                <text class="font-semibold">{format!("{} {}", info.id, info.version)}</text>
                             });
-                            if let Some(stops) = stops.as_deref_mut() {
-                                stops.add(&resp);
+                            ui.row().rounded(small).px(5).border(1., p.border).children(|ui| {
+                                ui.text(format!("{} · {}", info.license, tr!(ng::stage2::PLUGIN_PROTOCOL_LABEL, version = info.protocol))).text_size(small);
+                            });
+                        });
+                        let mut program = info.program.clone();
+                        if !node_lines.is_empty() {
+                            program.push_str(&format!(" · {} · {}", ng::stage2::PLUGIN_DECLARED_NODES, node_lines.join(" · ")));
+                        }
+                        ui.text(program).w_fill().text_size(small);
+                        ui.column().w_fill().p(4).rounded(theme.radii.small).bg(p.canvas).children(|ui| {
+                            ui.text(tr!(ng::stage2::PROGRAM_DIGEST, digest = sha256).to_string()).w_fill().mono().selectable().text_size(small * 0.82);
+                            if let PluginConsent::Register { program, .. } = plugin && let Some(archive_sha) = &program.archive_sha256 {
+                                ui.text(format!("{}   {archive_sha}", ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL)).w_fill().mono().selectable().text_size(small);
                             }
                         });
+                    });
+                    let warn = p.state_warning;
+                    ui.row().w_fill().gap(5).p(theme.spacing.small).rounded(theme.radii.control).border(1., warn.alpha(0.45))
+                        .bg(segal_cpui::tint_over(warn.alpha(0.1), p.surface)).children(|ui| {
+                            ui.icon(IconName::Warning).size(small).text_color(warn);
+                            ui.text(ng::stage2::PLUGIN_TRUST.to_string()).w_fill().text_size(small).text_color(warn);
+                        });
+
+                    if let Some(cap_line) = plugin_declared_capabilities_line(info) {
+                        consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_CAPABILITIES, "plugin-consent-cap", &[cap_line], false);
                     }
-                });
+
+                    let action_lines = plugin_declared_action_lines(info);
+                    consent_info_card(ui, theme, ng::stage2::PLUGIN_DECLARED_ACTIONS, "plugin-consent-action", &action_lines, false);
+
+                    let file_lines: Vec<String> = info
+                        .files
+                        .iter()
+                        .map(|file| {
+                            let short = &file.sha256[..file.sha256.len().min(12)];
+                            format!("{} · {short}…", file.path)
+                        })
+                        .collect();
+                    consent_info_card(ui, theme, ng::stage2::PLUGIN_BUNDLED_FILES, "plugin-consent-file", &file_lines, true);
+
+                    ui.column()
+                        .w_fill()
+                        .bg(theme.palette.surface)
+                        .rounded(theme.radii.control)
+                        .border(1.0, theme.palette.border)
+                        .p(theme.spacing.small)
+                        .gap(theme.spacing.xsmall)
+                        .children(|ui| {
+                            for (i, label) in items.iter().enumerate() {
+                                if i > 0 { segal_cpui::separator(ui, theme); }
+                                ui.key(("ng-consent-check", i), |ui| {
+                                    use ng::stage2 as words;
+                                    let headings = [
+                                        (IconName::List, words::CONSENT_DATA), (IconName::ShieldCheck, words::CONSENT_RIGHTS),
+                                        (IconName::Send, words::CONSENT_SCOPE), (IconName::Refresh, words::CONSENT_AGAIN),
+                                    ];
+                                    if info.kind != "media" && let Some((icon, title)) = headings.get(i) {
+                                        segal_cpui::view!(ui, theme, {
+                                            <row class="w-full items-center gap-[4]">
+                                                {
+                                                    ui.icon(*icon).size(small).text_color(p.secondary_text);
+                                                    ui.text(title.to_string()).w_fill().text_size(small).font_weight(FontWeight::SEMIBOLD);
+                                                }
+                                            </row>
+                                        });
+                                    }
+                                    let resp = ui.with_theme(cpui::Theme { font_size: small, ..ui.theme() }, |ui| {
+                                        crate::first_run::wrapped_checkbox(ui, theme, &mut checks[i], label, false)
+                                    });
+                                    if let Some(stops) = stops.as_deref_mut() {
+                                        stops.add(&resp);
+                                    }
+                                });
+                            }
+                        });
+                }
+            </col>
         });
     });
 
@@ -1671,9 +1520,13 @@ fn show_plugin_download_consent_body(
             let warning = matches!(source_tone, ReadoutTone::Warning) || offer.different_package_host;
             let background = if warning { segal_cpui::tint_over(theme.palette.warning_tint, theme.palette.surface) } else { theme.palette.surface };
             ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(background).rounded(theme.radii.control).children(|ui| {
-                status_readout(ui, theme, source_tone, &source_label);
+                segal_cpui::view!(ui, theme, {
+                    <status_readout tone={source_tone} message={&source_label} />
+                });
                 if offer.different_package_host {
-                    ui.text(ng::stage2::PLUGIN_CONSENT_DIFFERENT_HOST.to_string()).w_fill();
+                    segal_cpui::view!(ui, theme, {
+                        <text class="w-full">{ng::stage2::PLUGIN_CONSENT_DIFFERENT_HOST.to_string()}</text>
+                    });
                 }
             });
 
@@ -1695,17 +1548,23 @@ fn show_plugin_download_consent_body(
             }
 
             let size = |bytes: u64| format!("{:.2} MB", bytes as f64 / 1_000_000.);
-            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
-                for (label, value) in [
-                    (ng::stage2::ARCHIVE_SIZE, size(offer.archive_bytes)),
-                    (ng::stage2::EXPANDED_SIZE, size(offer.unpacked_bytes)),
-                    (ng::stage2::OFFER_LICENSE, offer.license.clone()),
-                ] {
-                    ui.column().w_fill().p(theme.spacing.small).gap(theme.spacing.xsmall).bg(theme.palette.surface).rounded(theme.radii.control).children(|ui| {
-                        ui.text(label.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                        ui.text(value).w_fill().font_weight(FontWeight::SEMIBOLD);
-                    });
-                }
+            segal_cpui::view!(ui, theme, {
+                <row class="w-full gap-sm">
+                    {
+                        for (label, value) in [
+                            (ng::stage2::ARCHIVE_SIZE, size(offer.archive_bytes)),
+                            (ng::stage2::EXPANDED_SIZE, size(offer.unpacked_bytes)),
+                            (ng::stage2::OFFER_LICENSE, offer.license.clone()),
+                        ] {
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full p-sm gap-xs bg-surface rounded-control">
+                                    <text class="text-description text-secondary">{label.to_string()}</text>
+                                    <text class="w-full font-semibold">{value}</text>
+                                </col>
+                            });
+                        }
+                    }
+                </row>
             });
             let mut lines = vec![
                 format!("{} {}", offer.plugin_id, offer.version),
@@ -1725,11 +1584,15 @@ fn show_plugin_download_consent_body(
                 lines.push(offer.repository.clone());
             }
             for line in lines {
-                ui.text(&line).w_fill().text_size(theme.typography.description);
+                segal_cpui::view!(ui, theme, {
+                    <text class="w-full text-description">{&line}</text>
+                });
             }
 
             if !offer.capabilities.is_empty() {
-                ui.text(ng::stage2::OFFER_CAPS.to_string()).text_size(theme.typography.description);
+                segal_cpui::view!(ui, theme, {
+                    <text class="text-description">{ng::stage2::OFFER_CAPS.to_string()}</text>
+                });
                 ui.flow().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     for capability in &offer.capabilities {
                         let label = match capability.as_str() {
@@ -1747,7 +1610,9 @@ fn show_plugin_download_consent_body(
                             other => other.to_owned(),
                         };
                         ui.row().bg(theme.palette.selected).rounded(theme.radii.group).px(theme.spacing.small).children(|ui| {
-                            ui.text(label).text_size(theme.typography.description);
+                            segal_cpui::view!(ui, theme, {
+                                <text class="text-description">{label}</text>
+                            });
                         });
                     }
                 });
@@ -1841,8 +1706,10 @@ fn show_plugin_download_consent_body(
                 .gap(theme.spacing.small)
                 .children(|ui| {
                     for (label, hash) in [(ng::stage2::PLUGIN_ARCHIVE_SHA_LABEL.to_string(), &offer.archive_sha256), ("SHA-256".to_owned(), &offer.program_sha256)] {
-                        ui.text(label).text_size(theme.typography.description);
-                        ui.text(hash).mono().selectable().w_fill().text_size(theme.typography.description);
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-description">{label}</text>
+                            <text class="font-mono select-text w-full text-description">{hash}</text>
+                        });
                     }
                     for (i, label) in items.iter().enumerate() {
                         ui.key(("ng-download-consent-check", i), |ui| {
@@ -1854,7 +1721,9 @@ fn show_plugin_download_consent_body(
                     }
                 });
 
-            status_readout(ui, theme, ReadoutTone::Warning, &ng::stage2::PLUGIN_TRUST.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Warning} message={&ng::stage2::PLUGIN_TRUST.to_string()} />
+            });
         });
 
     let all_checked = !checks.is_empty() && checks.iter().all(|c| *c);
@@ -1964,7 +1833,9 @@ pub fn show_consent_dialog(
                         ui.flow().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                             ui.row().rounded(theme.radii.group).bg(theme.palette.selected).px(theme.spacing.small).items_center().gap(4.).children(|ui| {
                                 ui.icon(cpui::IconName::Code).size(theme.typography.body);
-                                ui.text(&pending.node_name);
+                                segal_cpui::view!(ui, theme, {
+                                    <text>{&pending.node_name}</text>
+                                });
                             });
                             ui.text(tr!(ng::stage2::CONSENT_WORKFLOW, name = pending.plan_name.as_str()))
                                 .text_size(theme.typography.description).text_color(theme.palette.secondary_text);
@@ -2046,11 +1917,17 @@ pub fn show_consent_dialog(
                             .p(theme.spacing.small)
                             .gap(theme.spacing.small)
                             .children(|ui| {
-                                ui.row().w_fill().items_center().children(|ui| {
-                                    ui.text(ng::stage2::REVIEW_ALL.to_string()).w_fill();
-                                    let checked = pending.checks.iter().filter(|c| **c).count();
-                                    let count = tr!(ng::stage2::CHECKS_DONE, checked = checked, total = items.len()).to_string();
-                                    segal_cpui::components::state_chip(ui, theme, &count, ReadoutTone::Info);
+                                segal_cpui::view!(ui, theme, {
+                                    <row class="w-full items-center">
+                                        {
+                                            segal_cpui::view!(ui, theme, {
+                                                <text class="w-full">{ng::stage2::REVIEW_ALL.to_string()}</text>
+                                            });
+                                            let checked = pending.checks.iter().filter(|c| **c).count();
+                                            let count = tr!(ng::stage2::CHECKS_DONE, checked = checked, total = items.len()).to_string();
+                                            segal_cpui::components::state_chip(ui, theme, &count, ReadoutTone::Info);
+                                        }
+                                    </row>
                                 });
                                 for (i, label) in items.iter().enumerate() {
                                     ui.key(("ng-consent-check", i), |ui| {
@@ -2059,7 +1936,9 @@ pub fn show_consent_dialog(
                                 }
                             });
 
-                        status_readout(ui, theme, ReadoutTone::Info, &note);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&note} />
+                        });
 
                         let all_checked = pending.checks.iter().all(|c| *c);
                         crate::confirm::answers(ui, theme, |ui| {
@@ -2084,8 +1963,10 @@ pub fn show_consent_dialog(
                             }
                         });
                         if !all_checked {
-                            ui.row().w_fill().justify_end().children(|ui| {
-                                ui.text(tr!(ng::stage2::CHECK_TO_ENABLE, total = items.len())).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                            segal_cpui::view!(ui, theme, {
+                                <row class="w-full justify-end">
+                                    <text class="text-description text-secondary">{tr!(ng::stage2::CHECK_TO_ENABLE, total = items.len())}</text>
+                                </row>
                             });
                         }
                     }
@@ -2197,86 +2078,96 @@ impl TemplateDialog {
                             action = Some(TemplateDialogAction::Close);
                         }
 
-                        ui.scroll().fill().children(|ui| {
-                            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                                for (tpl_idx, tpl) in WorkflowTemplate::ALL.into_iter().enumerate() {
-                                    let is_sel = self.selected == tpl;
-                                    let title = template_name(tpl);
-                                    let flow = template_flow(tpl);
-                                    let palette = theme.palette;
-                                    let radius = theme.radii.control;
-                                    const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
-                                    let title_sz = theme.typography.body;
-                                    let flow_sz = theme.typography.description;
-                                    let (flow_y, row_height) = template_layout(title_sz, flow_sz);
-                                    let hint = format!("{title}\n{flow}");
-                                    let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
-                                        ui.canvas(Sizing::FILL, row_height)
-                                            .keys(&TPL_ROW_KEYS)
-                                            .aria_role(Role::Button)
-                                            .aria_label(&title)
-                                            .aria_description(&flow)
-                                            .rounded(radius)
-                                            .paint(move |p| {
-                                                let (w, h) = p.size();
-                                                let hovered = p.response().hovered();
-                                                let focused = p.response().focused();
-                                                if focused {
-                                                    p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
+                        segal_cpui::view!(ui, theme, {
+                            <scroll class="size-full">
+                                <col class="w-full gap-xs">
+                                    {
+                                        for (tpl_idx, tpl) in WorkflowTemplate::ALL.into_iter().enumerate() {
+                                            let is_sel = self.selected == tpl;
+                                            let title = template_name(tpl);
+                                            let flow = template_flow(tpl);
+                                            let palette = theme.palette;
+                                            let radius = theme.radii.control;
+                                            const TPL_ROW_KEYS: [Key; 2] = [Key::Enter, Key::Space];
+                                            let title_sz = theme.typography.body;
+                                            let flow_sz = theme.typography.description;
+                                            let (flow_y, row_height) = template_layout(title_sz, flow_sz);
+                                            let hint = format!("{title}\n{flow}");
+                                            let resp = ui.key(("ng-tpl-row", tpl_idx), |ui| {
+                                                ui.canvas(Sizing::FILL, row_height)
+                                                    .keys(&TPL_ROW_KEYS)
+                                                    .aria_role(Role::Button)
+                                                    .aria_label(&title)
+                                                    .aria_description(&flow)
+                                                    .rounded(radius)
+                                                    .paint(move |p| {
+                                                        let (w, h) = p.size();
+                                                        let hovered = p.response().hovered();
+                                                        let focused = p.response().focused();
+                                                        if focused {
+                                                            p.rounded(cpui::Rect::new(0., 0., w, h), radius, palette.focus);
+                                                        }
+                                                        let bg = if p.response().pressed() { palette.primary_active }
+                                                            else if hovered { palette.secondary_hover }
+                                                            else if is_sel { palette.selected } else { palette.surface_elevated };
+                                                        p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
+                                                        if is_sel { p.rounded(cpui::Rect::new(4., 8., 3., h - 16.), 1.5, palette.primary); }
+                                                        let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
+                                                        let ff = Font::ui(flow_sz);
+                                                        let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0).max(40.0));
+                                                        let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
+                                                        p.text(tf, (12.0, 8.0), &t_fit, palette.text);
+                                                        p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
+                                                    })
+                                            });
+                                            stops.add(&resp);
+                                            ui.tooltip(&resp, &hint);
+                                            let activated = resp.clicked()
+                                                || (resp.focused()
+                                                    && ui.input().preedit.is_empty()
+                                                    && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)));
+                                            if activated {
+                                                self.selected = tpl;
+                                                if self.name.trim().is_empty() {
+                                                    self.name.clone_from(&self.suggested);
                                                 }
-                                                let bg = if p.response().pressed() { palette.primary_active }
-                                                    else if hovered { palette.secondary_hover }
-                                                    else if is_sel { palette.selected } else { palette.surface_elevated };
-                                                p.rounded(cpui::Rect::new(2., 2., w - 4., h - 4.), radius - 2., bg);
-                                                if is_sel { p.rounded(cpui::Rect::new(4., 8., 3., h - 16.), 1.5, palette.primary); }
-                                                let tf = Font::ui(title_sz).weight(FontWeight::SEMIBOLD);
-                                                let ff = Font::ui(flow_sz);
-                                                let t_fit = segal_cpui::node_card::fit_identifier(p, tf, &title, (w - 24.0).max(40.0));
-                                                let f_fit = fit_text_width(p, ff, &flow, (w - 24.0).max(40.0));
-                                                p.text(tf, (12.0, 8.0), &t_fit, palette.text);
-                                                p.text(ff, (12.0, flow_y), &f_fit, palette.secondary_text);
-                                            })
-                                    });
-                                    stops.add(&resp);
-                                    ui.tooltip(&resp, &hint);
-                                    let activated = resp.clicked()
-                                        || (resp.focused()
-                                            && ui.input().preedit.is_empty()
-                                            && (ui.take_key(Key::Enter) || ui.take_key(Key::Space)));
-                                    if activated {
-                                        self.selected = tpl;
-                                        if self.name.trim().is_empty() {
-                                            self.name.clone_from(&self.suggested);
+                                            }
                                         }
                                     }
-                                }
-                            });
+                                </col>
+                            </scroll>
                         });
 
                         let trimmed_name = self.name.trim();
                         let name_error = workflow_name::refusal(trimmed_name, taken(trimmed_name));
                         if let Some(err) = name_error {
-                            status_readout(ui, theme, ReadoutTone::Failed, &err.to_string());
+                            segal_cpui::view!(ui, theme, {
+                                <status_readout tone={ReadoutTone::Failed} message={&err.to_string()} />
+                            });
                         }
                         let can_create = name_error.is_none() && ui.input().preedit.is_empty();
                         // Keep a second press away from the setup and workflow switches underneath.
-                        ui.row().w_fill().justify_center().gap(theme.spacing.small).children(|ui| {
-                            let create = ui
-                                .button(tr!(ng::stage2::TEMPLATE_CREATE_BUTTON))
-                                .small()
-                                .when(can_create, |b| b.primary())
-                                .when(!can_create, |b| b.ghost())
-                                .disabled(!can_create)
-                                .response();
-                            if can_create {
-                                stops.add(&create);
-                            }
-                            if (create.clicked() || (field.submitted() && can_create)) && can_create {
-                                action = Some(TemplateDialogAction::Create {
-                                    name: trimmed_name.to_owned(),
-                                    template: self.selected,
-                                });
-                            }
+                        segal_cpui::view!(ui, theme, {
+                            <row class="w-full justify-center gap-sm">
+                                {
+                                    let create = ui
+                                        .button(tr!(ng::stage2::TEMPLATE_CREATE_BUTTON))
+                                        .small()
+                                        .when(can_create, |b| b.primary())
+                                        .when(!can_create, |b| b.ghost())
+                                        .disabled(!can_create)
+                                        .response();
+                                    if can_create {
+                                        stops.add(&create);
+                                    }
+                                    if (create.clicked() || (field.submitted() && can_create)) && can_create {
+                                        action = Some(TemplateDialogAction::Create {
+                                            name: trimmed_name.to_owned(),
+                                            template: self.selected,
+                                        });
+                                    }
+                                }
+                            </row>
                         });
                     }));
             });
@@ -2557,15 +2448,21 @@ mod tests {
 
     #[test]
     fn trimasel_input_is_searchable_in_inputs_and_outputs_text_only() {
-        for lang in ["en", "ja"] {
+        for (lang, name, purpose) in [
+            ("en", "VR Keyboard", "Japanese input"),
+            ("ja", "VRキーボード", "日本語入力"),
+        ] {
             let _language = astarot_i18n::testing::use_language(lang);
             let mut dialog = AddNodeDialog::default();
             dialog.open(AddDialogMode::Palette);
-            dialog.query = "trimasel".into();
-            assert_eq!(dialog.filtered_kinds(), ["core.trimasel_input"]);
+            for query in [name, "trimasel"] {
+                dialog.query = query.into();
+                assert_eq!(dialog.filtered_kinds(), ["core.trimasel_input"], "{query}");
+            }
             assert_eq!(category_for_kind("core.trimasel_input"), NodeCategory::Input);
-            assert!(display_kind_name("core.trimasel_input").contains("TRIMASEL"));
-            assert!(kind_description("core.trimasel_input").contains("TRIMASEL"));
+            assert_eq!(display_kind_name("core.trimasel_input"), name);
+            let description = kind_description("core.trimasel_input");
+            assert!(description.contains("TRIMASEL") && description.contains(purpose), "{description}");
             assert!(!dialog.filtered_kinds().contains(&"core.trimasel"));
         }
     }
@@ -2788,6 +2685,10 @@ mod tests {
         assert_eq!(all[1].title, "Output sink (Log Out)");
         assert_eq!(all[2].title, "Event source (Emit Ev)");
         assert_eq!(all[3].title, "Event receiver (Recv Ev)");
+        // The palette filter and port glyphs must use the same declared role as Link Release.
+        for (entry, role) in all.iter().zip(["input", "sink", "event_source", "event_sink"]) {
+            assert_eq!(entry.ports(), ports_for_plugin_role(Some(role)));
+        }
 
         // Dragging from a Text output should match text.sink (has Text in), NOT text.input.
         dialog.open(AddDialogMode::LinkRelease(LinkReleaseFilter {

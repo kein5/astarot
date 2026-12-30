@@ -243,7 +243,9 @@ A save that fails keeps the edits and says what to do about it. It waits half a 
 
 ## Nodes and wires
 
-`KNOWN_NODE_KINDS` lists the kinds this version reads, and `ADDABLE_NODE_KINDS` the ones in "Add a node". They come in five groups: Input, Recognition & Transform, Speech, Output and Extension. Each kind has ports for audio or text (`ports_for_kind`). A port is named by its type, "Audio" or "Text", on every node (decided on 2026-12-23). The captions take two texts, so their ports add which one: "Text (original)" and "Text (translated)".
+`KNOWN_NODE_KINDS` lists the kinds this version reads. The picker starts with all available kinds from `ADDABLE_NODE_KINDS` and registered plugins. The six categories are Input, Recognition & Transform, Speech, Output, Triggers & Control and Extension. Ports can carry audio, text, events or images. Ports of the same type can have distinct labels, such as original and translated text on captions.
+
+The left rail filters the list. All uses one or two columns depending on width. A single category shows descriptions in one column. Typing searches across categories without dropping the port filter or the restrictions of a dragged wire. Recent lists the last four distinct choices. Recent and Favorites last until exit and refer only to entries still in the catalog.
 
 `FreeGraph::connect_ports` refuses a wire that breaks one of these rules, and the screen gives the reason:
 
@@ -628,7 +630,15 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 
 ## ノードと線
 
-この版が読む種類は`KNOWN_NODE_KINDS`、「ノードを追加」に出す種類は`ADDABLE_NODE_KINDS`にある。入力、認識と変換、読み上げ、出力、拡張の5つに分かれる。種類ごとに、音声かテキストのポートを持つ（`ports_for_kind`）。ポートの名前は、どのノードでも型の名前の「音声」か「テキスト」にする（2026-12-23の決定）。字幕だけはテキストの入力が2つあるので、「テキスト（原文）」「テキスト（翻訳）」と中身を添える。
+ASTAROTが読み込める種類は`KNOWN_NODE_KINDS`にあります。「ノードを追加」には`ADDABLE_NODE_KINDS`のうち利用できる種類と登録済みプラグインが並びます。
+
+分類は「入力」「認識と変換」「読み上げ」「出力」「トリガと制御」「拡張」の6つです。ポートは音声・テキスト・イベント・画像を扱います。同じ型のポートが複数あるときは、字幕の原文と訳文のように中身も示します。
+
+左の一覧で絞り込めます。「すべて」は幅に応じて1列か2列で表示し、分類を選ぶと説明付きの1列になります。
+
+文字を入力すると全分類から探します。ポートの型での絞り込みと、線を引いたときの接続条件は保ちます。
+
+「最近使った」には直近で選んだ4種類を表示します。履歴とお気に入りはアプリの終了まで保ち、現在選べるものだけを表示します。
 
 次の決まりに合わない線は`FreeGraph::connect_ports`が断り、画面に理由を出す。
 

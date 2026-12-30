@@ -43,7 +43,7 @@ use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRe
 use cpui::{IconName, Ui};
 use segal_cpui::{
     ReadoutTone, RowDescription, SegalTheme, SwitchOptions, TrailingControl, scaled_switch,
-    setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus, status_readout,
+    setting_group, setting_group_with_hint, setting_row_trailing, setting_row_with_focus,
 };
 use serde_json::Value;
 
@@ -599,73 +599,85 @@ impl AdvancedPage {
         let (mut choose, mut reset, mut open_logs) = (false, false, false);
         let mut folder_to_save = None;
         page.section(ui, sections::ADVANCED_LOGS, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_LOGS).to_string(), |ui| {
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::LOGGER,
-                        label: log_text::LABEL,
-                        description: Some(log_text::DESC),
-                        on: config.read(keys::LOGGER_FEATURE),
-                        name: "logger_feature",
-                        blocked: None,
-                    },
-                );
-                let label = log_text::DESTINATION_LABEL.to_string();
-                // The field always holds the folder in use and an empty one is refused:
-                // going back to the default is its own button, not an empty field.
-                let placeholder = placeholder_text::LOG_FOLDER.to_string();
-                let (mut focused, mut submitted) = (false, false);
-                setting_row_with_focus(ui, theme, &label, None, |ui| {
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let disabled = !ready || log_pending;
-                        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                            let spec = TextSpec { blocked: None, range: None, id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
-                            (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
-                            // Compact icon-only buttons inline beside the path field keep the row single-line.
-                            let mut style = ui.theme();
-                            let side = style.control_height;
-                            style.spacing = 0.0;
-                            let mut icon_btn = |ui: &mut Ui<'_>, icon: IconName, words: String, disabled: bool| {
-                                let said = [label.as_str(), words.as_str()].join(": ");
-                                let response = ui.with_theme(style, |ui| {
-                                    ui.button("")
-                                        .w(side)
-                                        .icon(icon)
-                                        .icon_only()
-                                        .outline()
-                                        .disabled(disabled)
-                                        .aria_label(&said)
-                                        .tooltip(&words)
-                                        .response()
-                                });
-                                if !disabled {
-                                    page.tab_stop(&response);
-                                }
-                                focused |= response.focused();
-                                response.clicked() && !disabled
-                            };
-                            choose = icon_btn(ui, IconName::Folder, log_text::CHOOSE_FOLDER.to_string(), disabled || !dialogs.is_available());
-                            reset = icon_btn(ui, IconName::RotateCcw, log_text::RESET_FOLDER.to_string(), disabled);
-                            // Not while a change of the folder waits: the core would open the
-                            // folder from before it.
-                            open_logs = icon_btn(ui, IconName::ExternalLink, log_text::OPEN_FOLDER.to_string(), !ready || log_pending || self.writes.is_pending(OPEN_LOG_FOLDER));
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::SECTION_LABEL_LOGS).to_string()}>
+                    {
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::LOGGER,
+                                label: log_text::LABEL,
+                                description: Some(log_text::DESC),
+                                on: config.read(keys::LOGGER_FEATURE),
+                                name: "logger_feature",
+                                blocked: None,
+                            },
+                        );
+                        let label = log_text::DESTINATION_LABEL.to_string();
+                        // The field always holds the folder in use and an empty one is refused:
+                        // going back to the default is its own button, not an empty field.
+                        let placeholder = placeholder_text::LOG_FOLDER.to_string();
+                        let (mut focused, mut submitted) = (false, false);
+                        setting_row_with_focus(ui, theme, &label, None, |ui| {
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        let disabled = !ready || log_pending;
+                                        segal_cpui::view!(ui, theme, {
+                                            <row class="w-full gap-xs items-center">
+                                                {
+                                                    let spec = TextSpec { blocked: None, range: None, id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, placeholder: Some(&placeholder), width: None, disabled: !ready, pending: log_pending };
+                                                    (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
+                                                    // Compact icon-only buttons inline beside the path field keep the row single-line.
+                                                    let mut style = ui.theme();
+                                                    let side = style.control_height;
+                                                    style.spacing = 0.0;
+                                                    let mut icon_btn = |ui: &mut Ui<'_>, icon: IconName, words: String, disabled: bool| {
+                                                        let said = [label.as_str(), words.as_str()].join(": ");
+                                                        let response = ui.with_theme(style, |ui| {
+                                                            ui.button("")
+                                                                .w(side)
+                                                                .icon(icon)
+                                                                .icon_only()
+                                                                .outline()
+                                                                .disabled(disabled)
+                                                                .aria_label(&said)
+                                                                .tooltip(&words)
+                                                                .response()
+                                                        });
+                                                        if !disabled {
+                                                            page.tab_stop(&response);
+                                                        }
+                                                        focused |= response.focused();
+                                                        response.clicked() && !disabled
+                                                    };
+                                                    choose = icon_btn(ui, IconName::Folder, log_text::CHOOSE_FOLDER.to_string(), disabled || !dialogs.is_available());
+                                                    reset = icon_btn(ui, IconName::RotateCcw, log_text::RESET_FOLDER.to_string(), disabled);
+                                                    // Not while a change of the folder waits: the core would open the
+                                                    // folder from before it.
+                                                    open_logs = icon_btn(ui, IconName::ExternalLink, log_text::OPEN_FOLDER.to_string(), !ready || log_pending || self.writes.is_pending(OPEN_LOG_FOLDER));
+                                                }
+                                            </row>
+                                        });
+                                        // What was typed and not sent, before what the core said.
+                                        let interrupted = self.folder_interrupted.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string());
+                                        let problem = self.texts.problem(rows::LOG_FOLDER).or(self.log_problem.as_deref()).or(interrupted.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
+                                        said_under(ui, theme, None, problem);
+                                        // Building a clipped row does not acknowledge the warning.
+                                        self.show_opened(ui, theme, OPEN_LOG_FOLDER);
+                                    }
+                                </col>
+                            });
+                            focused
                         });
-                        // What was typed and not sent, before what the core said.
-                        let interrupted = self.folder_interrupted.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string());
-                        let problem = self.texts.problem(rows::LOG_FOLDER).or(self.log_problem.as_deref()).or(interrupted.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
-                        said_under(ui, theme, None, problem);
-                        // Building a clipped row does not acknowledge the warning.
-                        self.show_opened(ui, theme, OPEN_LOG_FOLDER);
-                    });
-                    focused
-                });
-                // Enter, or the keyboard left the field and its buttons.
-                folder_to_save = self.texts.settle(rows::LOG_FOLDER, &saved_folder, focused, submitted);
+                        // Enter, or the keyboard left the field and its buttons.
+                        folder_to_save = self.texts.settle(rows::LOG_FOLDER, &saved_folder, focused, submitted);
+                    }
+                </setting_group>
             });
         });
 
@@ -703,7 +715,9 @@ impl AdvancedPage {
 
     fn show_opened(&self, ui: &mut Ui<'_>, theme: &SegalTheme, row: &str) {
         if self.opened == Some(row) {
-            status_readout(ui, theme, ReadoutTone::Info, &OPENED_FOLDER.to_string());
+            segal_cpui::view!(ui, theme, {
+                <status_readout tone={ReadoutTone::Info} message={&OPENED_FOLDER.to_string()} />
+            });
         }
     }
 
@@ -730,44 +744,56 @@ impl AdvancedPage {
         let mut open_config = false;
         let config_path: String = config.read(keys::PATH_CONFIG);
         page.section(ui, sections::ADVANCED_CONFIG_FILE, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_CONFIG_FILE).to_string(), |ui| {
-                let label = text::open_config_filepath::LABEL.to_string();
-                setting_row_with_focus(ui, theme, &label, None, |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                            if !config_path.is_empty() {
-                                // i18n-exempt: a path of this PC
-                                // Keep the original string selectable. An unbroken Windows path would
-                                // otherwise set the minimum width of the entire settings page.
-                                ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
-                            }
-                            let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
-                            let open_words = tr!(text::open_config_filepath::OPEN_FOLDER).to_string();
-                            let mut style = ui.theme();
-                            let side = style.control_height_sm;
-                            style.spacing = 0.0;
-                            let response = ui.with_theme(style, |ui| {
-                                ui.button("")
-                                    .w(side)
-                                    .icon(IconName::ExternalLink)
-                                    .icon_only()
-                                    .small()
-                                    .outline()
-                                    .disabled(disabled)
-                                    .aria_label(&open_words)
-                                    .tooltip(&open_words)
-                                    .response()
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::SECTION_LABEL_CONFIG_FILE).to_string()}>
+                    {
+                        let label = text::open_config_filepath::LABEL.to_string();
+                        setting_row_with_focus(ui, theme, &label, None, |ui| {
+                            let mut focused = false;
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        segal_cpui::view!(ui, theme, {
+                                            <row class="w-full gap-xs items-center">
+                                                {
+                                                    if !config_path.is_empty() {
+                                                        // i18n-exempt: a path of this PC
+                                                        // Keep the original string selectable. An unbroken Windows path would
+                                                        // otherwise set the minimum width of the entire settings page.
+                                                        ui.text(&config_path).mono().w_fill().truncate().text_size(theme.typography.description).aria_label(&config_path).tooltip(&config_path).selectable();
+                                                    }
+                                                    let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
+                                                    let open_words = tr!(text::open_config_filepath::OPEN_FOLDER).to_string();
+                                                    let mut style = ui.theme();
+                                                    let side = style.control_height_sm;
+                                                    style.spacing = 0.0;
+                                                    let response = ui.with_theme(style, |ui| {
+                                                        ui.button("")
+                                                            .w(side)
+                                                            .icon(IconName::ExternalLink)
+                                                            .icon_only()
+                                                            .small()
+                                                            .outline()
+                                                            .disabled(disabled)
+                                                            .aria_label(&open_words)
+                                                            .tooltip(&open_words)
+                                                            .response()
+                                                    });
+                                                    land(ui, page, rows::CONFIG_FILE, &response, disabled);
+                                                    open_config = response.clicked() && !disabled;
+                                                    focused = response.focused();
+                                                }
+                                            </row>
+                                        });
+                                        said_under(ui, theme, None, self.writes.refusal(rows::CONFIG_FILE));
+                                        self.show_opened(ui, theme, rows::CONFIG_FILE);
+                                    }
+                                </col>
                             });
-                            land(ui, page, rows::CONFIG_FILE, &response, disabled);
-                            open_config = response.clicked() && !disabled;
-                            focused = response.focused();
+                            focused
                         });
-                        said_under(ui, theme, None, self.writes.refusal(rows::CONFIG_FILE));
-                        self.show_opened(ui, theme, rows::CONFIG_FILE);
-                    });
-                    focused
-                });
+                    }
+                </setting_group>
             });
         });
 
@@ -791,53 +817,59 @@ impl AdvancedPage {
 
         let mut typed = Vec::new();
         page.section(ui, sections::ADVANCED_OSC, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_OSC).to_string(), |ui| {
-                ui.text(tr!(osc_pointer::DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                let address: String = config.read(keys::OSC_IP_ADDRESS);
-                let row = TextRow {
-                    blocked: None,
-                    range: None,
-                    id: rows::OSC_IP,
-                    label: text::osc_ip_address::LABEL,
-                    description: None,
-                    saved: &address,
-                    placeholder: Some(placeholder_text::OSC_IP.to_string()),
-                    width: 200.0,
-                    disabled: !ready,
-                    pending: self.writes.is_pending(rows::OSC_IP),
-                    refusal: self.writes.refusal(rows::OSC_IP),
-                };
-                typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_IP, text)));
-                let port = config.read(keys::OSC_PORT).to_string();
-                let row = TextRow {
-                    blocked: None,
-                    range: Some((1, 65535)),
-                    id: rows::OSC_PORT,
-                    label: text::osc_port::LABEL,
-                    description: None,
-                    saved: &port,
-                    placeholder: Some(range_placeholder(1, 65535)),
-                    width: 140.0,
-                    disabled: !ready,
-                    pending: self.writes.is_pending(rows::OSC_PORT),
-                    refusal: self.writes.refusal(rows::OSC_PORT),
-                };
-                typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_PORT, text)));
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::OSC_QUERY,
-                        label: text::osc_query::LABEL,
-                        description: Some(text::osc_query::DESC),
-                        on: config.read(keys::OSC_QUERY),
-                        name: "osc_query",
-                        blocked: None,
-                    },
-                );
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::SECTION_LABEL_OSC).to_string()}>
+                    {
+                        segal_cpui::view!(ui, theme, {
+                            <text class="text-description text-muted">{tr!(osc_pointer::DESC)}</text>
+                        });
+                        let address: String = config.read(keys::OSC_IP_ADDRESS);
+                        let row = TextRow {
+                            blocked: None,
+                            range: None,
+                            id: rows::OSC_IP,
+                            label: text::osc_ip_address::LABEL,
+                            description: None,
+                            saved: &address,
+                            placeholder: Some(placeholder_text::OSC_IP.to_string()),
+                            width: 200.0,
+                            disabled: !ready,
+                            pending: self.writes.is_pending(rows::OSC_IP),
+                            refusal: self.writes.refusal(rows::OSC_IP),
+                        };
+                        typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_IP, text)));
+                        let port = config.read(keys::OSC_PORT).to_string();
+                        let row = TextRow {
+                            blocked: None,
+                            range: Some((1, 65535)),
+                            id: rows::OSC_PORT,
+                            label: text::osc_port::LABEL,
+                            description: None,
+                            saved: &port,
+                            placeholder: Some(range_placeholder(1, 65535)),
+                            width: 140.0,
+                            disabled: !ready,
+                            pending: self.writes.is_pending(rows::OSC_PORT),
+                            refusal: self.writes.refusal(rows::OSC_PORT),
+                        };
+                        typed.extend(text_row(ui, theme, page, &mut self.texts, row).map(|text| (rows::OSC_PORT, text)));
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::OSC_QUERY,
+                                label: text::osc_query::LABEL,
+                                description: Some(text::osc_query::DESC),
+                                on: config.read(keys::OSC_QUERY),
+                                name: "osc_query",
+                                blocked: None,
+                            },
+                        );
+                    }
+                </setting_group>
             });
         });
 
@@ -846,93 +878,107 @@ impl AdvancedPage {
         let saved_block = rvc_block_choice(config.read(keys::RVC_BLOCK_MS));
         let mut block_chosen = None;
         page.section(ui, sections::ADVANCED_RVC, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_RVC).to_string(), |ui| {
-                let label = text::rvc_block_ms::LABEL.to_string();
-                let description = text::rvc_block_ms::DESC.to_string();
-                let options: Vec<(String, String)> = rvc_block_lengths().into_iter().map(|length| (length.to_string(), rvc_block_words(length))).collect();
-                let saved_str = saved_block.to_string();
-                let mut chosen = saved_str.clone();
-                let disabled = !ready || self.writes.is_pending(rows::RVC_BLOCK);
-                setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let response = ui.select(&mut chosen, options.as_slice()).w_fill().disabled(disabled).aria_label(&label).row_description(Some(&description)).response();
-                        land(ui, page, rows::RVC_BLOCK, &response, disabled);
-                        focused |= response.focused();
-                        if saved_block == RVC_BLOCK_AUTO {
-                            // A select reports only changes to another choice; offer an explicit
-                            // action to re-time the GPU when Automatic is already selected.
-                            let words = own_text::RVC_BLOCK_REMEASURE.to_string();
-                            let said = [label.as_str(), words.as_str()].join(": ");
-                            let remeasure = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(Some(&description)).response();
-                            if !disabled {
-                                page.tab_stop(&remeasure);
-                            }
-                            focused |= remeasure.focused();
-                            if remeasure.clicked() && !disabled {
-                                block_chosen = Some(RVC_BLOCK_AUTO);
-                            }
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::SECTION_LABEL_RVC).to_string()}>
+                    {
+                        let label = text::rvc_block_ms::LABEL.to_string();
+                        let description = text::rvc_block_ms::DESC.to_string();
+                        let options: Vec<(String, String)> = rvc_block_lengths().into_iter().map(|length| (length.to_string(), rvc_block_words(length))).collect();
+                        let saved_str = saved_block.to_string();
+                        let mut chosen = saved_str.clone();
+                        let disabled = !ready || self.writes.is_pending(rows::RVC_BLOCK);
+                        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+                            let mut focused = false;
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-xs">
+                                    {
+                                        let response = ui.select(&mut chosen, options.as_slice()).w_fill().disabled(disabled).aria_label(&label).row_description(Some(&description)).response();
+                                        land(ui, page, rows::RVC_BLOCK, &response, disabled);
+                                        focused |= response.focused();
+                                        if saved_block == RVC_BLOCK_AUTO {
+                                            // A select reports only changes to another choice; offer an explicit
+                                            // action to re-time the GPU when Automatic is already selected.
+                                            let words = own_text::RVC_BLOCK_REMEASURE.to_string();
+                                            let said = [label.as_str(), words.as_str()].join(": ");
+                                            let remeasure = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(Some(&description)).response();
+                                            if !disabled {
+                                                page.tab_stop(&remeasure);
+                                            }
+                                            focused |= remeasure.focused();
+                                            if remeasure.clicked() && !disabled {
+                                                block_chosen = Some(RVC_BLOCK_AUTO);
+                                            }
+                                        }
+                                        said_under(ui, theme, None, self.writes.refusal(rows::RVC_BLOCK));
+                                    }
+                                </col>
+                            });
+                            focused
+                        });
+                        if chosen != saved_str && !disabled {
+                            block_chosen = chosen.parse::<i64>().ok();
                         }
-                        said_under(ui, theme, None, self.writes.refusal(rows::RVC_BLOCK));
-                    });
-                    focused
-                });
-                if chosen != saved_str && !disabled {
-                    block_chosen = chosen.parse::<i64>().ok();
-                }
+                    }
+                </setting_group>
             });
         });
 
         let saved_deduction: i64 = config.read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
         let mut deduction_chosen = None;
         page.section(ui, sections::ADVANCED_SAFE_MODE, |ui, page| {
-            setting_group(ui, theme, &tr!(text::SECTION_LABEL_SAFE_MODE).to_string(), |ui| {
-                switch_row(
-                    ui,
-                    theme,
-                    page,
-                    &mut self.writes,
-                    link,
-                    SwitchRow {
-                        id: rows::SAFE_MODE,
-                        label: text::safe_mode::LABEL,
-                        description: Some(text::safe_mode::DESC),
-                        on: config.read(keys::SAFE_MODE),
-                        name: "safe_mode",
-                        blocked: None,
-                    },
-                );
-                let options: Vec<(String, String)> = BUDGET_DEDUCTIONS_GIB.iter().map(|&gib| (gib.to_string(), budget_deduction_words(gib))).collect();
-                let saved_str = saved_deduction.to_string();
-                if let Some(chosen) = choice_row(
-                    ui,
-                    theme,
-                    page,
-                    ChoiceRow {
-                        blocked: None,
-                        id: rows::BUDGET_DEDUCTION,
-                        label: text::resource_budget_deduction::LABEL,
-                        description: Some(text::resource_budget_deduction::DESC),
-                        value: &saved_str,
-                        options: &options,
-                        disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
-                        refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
-                    },
-                ) {
-                    deduction_chosen = chosen.parse::<i64>().ok();
-                }
-                if let Some(link) = link.filter(|link| link.is_ready()) {
-                    if let Some(machine) = link.backend().core().cached_memory_sizes() {
-                        let (vram, ram) = Budget::limits(machine, saved_deduction);
-                        if vram.is_some() || ram.is_some() {
-                            let limits = tr!(own_text::MEMORY_LIMITS, vram = format_bytes(vram), ram = format_bytes(ram));
-                            status_readout(ui, theme, ReadoutTone::Info, &limits.to_string());
+            segal_cpui::view!(ui, theme, {
+                <setting_group title={&tr!(text::SECTION_LABEL_SAFE_MODE).to_string()}>
+                    {
+                        switch_row(
+                            ui,
+                            theme,
+                            page,
+                            &mut self.writes,
+                            link,
+                            SwitchRow {
+                                id: rows::SAFE_MODE,
+                                label: text::safe_mode::LABEL,
+                                description: Some(text::safe_mode::DESC),
+                                on: config.read(keys::SAFE_MODE),
+                                name: "safe_mode",
+                                blocked: None,
+                            },
+                        );
+                        let options: Vec<(String, String)> = BUDGET_DEDUCTIONS_GIB.iter().map(|&gib| (gib.to_string(), budget_deduction_words(gib))).collect();
+                        let saved_str = saved_deduction.to_string();
+                        if let Some(chosen) = choice_row(
+                            ui,
+                            theme,
+                            page,
+                            ChoiceRow {
+                                blocked: None,
+                                id: rows::BUDGET_DEDUCTION,
+                                label: text::resource_budget_deduction::LABEL,
+                                description: Some(text::resource_budget_deduction::DESC),
+                                value: &saved_str,
+                                options: &options,
+                                disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
+                                refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
+                            },
+                        ) {
+                            deduction_chosen = chosen.parse::<i64>().ok();
                         }
-                    } else {
-                        // The capacity reading can finish without changing any switch's readiness.
-                        ui.request_repaint_after(Duration::from_millis(250));
+                        if let Some(link) = link.filter(|link| link.is_ready()) {
+                            if let Some(machine) = link.backend().core().cached_memory_sizes() {
+                                let (vram, ram) = Budget::limits(machine, saved_deduction);
+                                if vram.is_some() || ram.is_some() {
+                                    let limits = tr!(own_text::MEMORY_LIMITS, vram = format_bytes(vram), ram = format_bytes(ram));
+                                    segal_cpui::view!(ui, theme, {
+                                        <status_readout tone={ReadoutTone::Info} message={&limits.to_string()} />
+                                    });
+                                }
+                            } else {
+                                // The capacity reading can finish without changing any switch's readiness.
+                                ui.request_repaint_after(Duration::from_millis(250));
+                            }
+                        }
                     }
-                }
+                </setting_group>
             });
         });
 
@@ -1010,7 +1056,9 @@ impl AdvancedPage {
                 };
                 let under = |ui: &mut Ui<'_>| {
                     if let Some((tone, ref msg)) = extra_warning {
-                        status_readout(ui, theme, tone, msg);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={tone} message={msg} />
+                        });
                     }
                 };
                 let interaction = setting_row_trailing(
@@ -1126,7 +1174,9 @@ impl AdvancedPage {
                         )),
                     );
                     if let Some(ref err) = self.live_cli_error {
-                        status_readout(ui, theme, ReadoutTone::Failed, err);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={err} />
+                        });
                     }
                 },
             );
@@ -1350,61 +1400,73 @@ impl RemotePanel {
             self.server = None;
             self.failed = true;
         }
-        setting_group(ui, theme, &words::TITLE.to_string(), |ui| {
-            status_readout(ui, theme, ReadoutTone::Warning, &words::WARNING.to_string());
-            if let Some(server) = &self.server {
-                let url = format!("http://{}", self.address);
-                status_readout(ui, theme, ReadoutTone::Info, &tr!(words::RUNNING, url = url.as_str()).to_string());
-                if ui.button(words::COPY_URL.to_string()).small().outline().response().clicked() {
-                    ui.copy_text(&url);
-                }
-                if ui.button(words::COPY_KEY.to_string()).small().outline().response().clicked() {
-                    ui.copy_text(server.key());
-                }
-                let stop = ui.button(words::STOP.to_string()).response();
-                land(ui, page, rows::REMOTE_SERVER, &stop, false);
-                if stop.clicked() {
-                    self.server = None;
-                    ui.request_repaint();
-                }
-                return;
-            }
-            if self.pending.is_some() {
-                status_readout(ui, theme, ReadoutTone::Info, &words::STARTING.to_string());
-                return;
-            }
-            let core = link.filter(|l| l.is_ready()).map(|l| l.backend().core());
-            let address_input = page.row(ui, rows::REMOTE_SERVER, 0.0, |ui, page| {
-                let response = ui.text_input(&mut self.address).aria_label(words::ADDRESS.to_string()).placeholder(words::ADDRESS.to_string()).w_fill().response();
-                land(ui, page, rows::REMOTE_SERVER, &response, false);
-                response
-            });
-            let _ = address_input;
-            for (label, rotate) in [(words::START, false), (words::ROTATE, true)] {
-                let button = ui.button(label.to_string()).disabled(core.is_none()).response();
-                if core.is_some() {
-                    page.tab_stop(&button);
-                }
-                if button.clicked()
-                    && let Some(core) = core.cloned()
+        segal_cpui::view!(ui, theme, {
+            <setting_group title={&words::TITLE.to_string()}>
                 {
-                    self.failed = false;
-                    let Ok(address) = self.address.parse() else {
-                        self.failed = true;
-                        break;
-                    };
-                    let (send, receive) = std::sync::mpsc::channel();
-                    self.pending = Some(receive);
-                    std::thread::spawn(move || {
-                        let _ = send.send(Server::start(core, address, rotate));
+                    segal_cpui::view!(ui, theme, {
+                        <status_readout tone={ReadoutTone::Warning} message={&words::WARNING.to_string()} />
                     });
-                    ui.request_repaint();
-                    break;
+                    if let Some(server) = &self.server {
+                        let url = format!("http://{}", self.address);
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&tr!(words::RUNNING, url = url.as_str()).to_string()} />
+                        });
+                        if ui.button(words::COPY_URL.to_string()).small().outline().response().clicked() {
+                            ui.copy_text(&url);
+                        }
+                        if ui.button(words::COPY_KEY.to_string()).small().outline().response().clicked() {
+                            ui.copy_text(server.key());
+                        }
+                        let stop = ui.button(words::STOP.to_string()).response();
+                        land(ui, page, rows::REMOTE_SERVER, &stop, false);
+                        if stop.clicked() {
+                            self.server = None;
+                            ui.request_repaint();
+                        }
+                        return;
+                    }
+                    if self.pending.is_some() {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Info} message={&words::STARTING.to_string()} />
+                        });
+                        return;
+                    }
+                    let core = link.filter(|l| l.is_ready()).map(|l| l.backend().core());
+                    let address_input = page.row(ui, rows::REMOTE_SERVER, 0.0, |ui, page| {
+                        let response = ui.text_input(&mut self.address).aria_label(words::ADDRESS.to_string()).placeholder(words::ADDRESS.to_string()).w_fill().response();
+                        land(ui, page, rows::REMOTE_SERVER, &response, false);
+                        response
+                    });
+                    let _ = address_input;
+                    for (label, rotate) in [(words::START, false), (words::ROTATE, true)] {
+                        let button = ui.button(label.to_string()).disabled(core.is_none()).response();
+                        if core.is_some() {
+                            page.tab_stop(&button);
+                        }
+                        if button.clicked()
+                            && let Some(core) = core.cloned()
+                        {
+                            self.failed = false;
+                            let Ok(address) = self.address.parse() else {
+                                self.failed = true;
+                                break;
+                            };
+                            let (send, receive) = std::sync::mpsc::channel();
+                            self.pending = Some(receive);
+                            std::thread::spawn(move || {
+                                let _ = send.send(Server::start(core, address, rotate));
+                            });
+                            ui.request_repaint();
+                            break;
+                        }
+                    }
+                    if self.failed {
+                        segal_cpui::view!(ui, theme, {
+                            <status_readout tone={ReadoutTone::Failed} message={&words::FAILED.to_string()} />
+                        });
+                    }
                 }
-            }
-            if self.failed {
-                status_readout(ui, theme, ReadoutTone::Failed, &words::FAILED.to_string());
-            }
+            </setting_group>
         });
     }
 }

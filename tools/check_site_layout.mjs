@@ -335,7 +335,22 @@ class CdpClient {
     }
 }
 
-const AUDIT_EXPRESSION = `(() => {
+const AUDIT_EXPRESSION = `(async () => {
+  // Wait for the resized page to lay out its text before comparing consecutive frames.
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  await frame();
+  await document.fonts.ready;
+  const cards = [...document.querySelectorAll("main article")];
+  const geometry = () => JSON.stringify(cards.map(card => card.getBoundingClientRect()));
+  const deadline = performance.now() + 3000;
+  let previous = geometry();
+  for (;;) {
+    await frame();
+    const current = geometry();
+    if (previous === current) break;
+    if (performance.now() >= deadline) throw new Error("home card layout did not settle");
+    previous = current;
+  }
   const issues = [];
   const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
   if (docOverflow > 1) {
@@ -373,16 +388,21 @@ const AUDIT_EXPRESSION = `(() => {
     }
   }
 
-  let visibleArticles = 0;
-  for (const article of document.querySelectorAll("main article")) {
-    if (!isHidden(article)) {
-      const ar = article.getBoundingClientRect();
-      if (ar.width >= 120 && ar.height >= 40) visibleArticles++;
+  const groups = { pillar: 3, pluginCard: 7, stepCard: 3 };
+  for (const [group, expected] of Object.entries(groups)) {
+    const matches = cards.filter(card => [...card.classList].some(name => name.startsWith(group + "-")));
+    if (matches.length !== expected) issues.push(group + ": expected " + expected + ", found " + matches.length);
+  }
+  for (const article of cards) {
+    const kinds = Object.keys(groups).filter(group => [...article.classList].some(name => name.startsWith(group + "-")));
+    if (kinds.length !== 1) issues.push("ambiguous or unknown home card: " + article.className);
+    const rect = article.getBoundingClientRect();
+    if (isHidden(article) || rect.width < 120 || rect.height < 40) {
+      issues.push("missing or collapsed card: " + article.textContent.trim().slice(0, 40));
     }
   }
-  if (visibleArticles < 13) {
-    issues.push("expected at least 13 visible home articles, got " + visibleArticles);
-  }
+  const total = Object.values(groups).reduce((a, b) => a + b, 0);
+  if (cards.length !== total) issues.push("expected " + total + " home articles, got " + cards.length);
 
   const selectors = [
     "main h1",
@@ -605,10 +625,9 @@ async function main() {
                         { width, height: 900, deviceScaleFactor: 1, mobile: width < 640 },
                         sessionId,
                     );
-                    await wait(60);
                     const { result, exceptionDetails } = await cdp.send(
                         "Runtime.evaluate",
-                        { expression: AUDIT_EXPRESSION, returnByValue: true },
+                        { expression: AUDIT_EXPRESSION, awaitPromise: true, returnByValue: true },
                         sessionId,
                     );
                     checks++;

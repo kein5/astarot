@@ -34,11 +34,20 @@ def test_plugins_page_registers_and_removes_bundled_example(tmp_path):
 
         xdo('windowfocus', window, 'windowsize', window, *size)
         click(label('Later', 'setup'))
+        click(label('Settings', 'workflow'))
+        # At this width the current page name opens the list of settings pages.
+        click(label('Appearance', 'selector'))
         click(label('Plugins', 'menu'))
+        def assert_no_installation():
+            assert not registry.exists()
+            assert not list(registry.parent.rglob('plugin.exe'))
+            assert not list(registry.parent.rglob('allowed'))
+
+        assert_no_installation()
         click(label('Register', 'example'))
 
         # Nothing is copied before the user checks all four consent boxes and clicks Allow.
-        assert not registry.exists()
+        assert_no_installation()
 
         # Check all four consent statements in the dialog, then click Allow.
         for marker, tag in (
@@ -51,8 +60,11 @@ def test_plugins_page_registers_and_removes_bundled_example(tmp_path):
             # Click inside the row's left checkbox region.
             click((size[0] // 2 - 190, y))
             time.sleep(0.1)
+            assert_no_installation()
 
-        click(label('Allow', 'confirm'))
+        # The dialog title also says Allow. Tab from the last checkbox past Don't allow to Allow.
+        assert not registry.exists()
+        xdo('key', 'Tab', 'Tab', 'Return')
 
         deadline = time.monotonic() + 10
         while not registry.is_file():

@@ -49,7 +49,7 @@ for (const lang of ['en', 'ja']) {
     assert.match(html, /<main>[\s\S]*<h1\b[^>]*>[\s\S]*ASTAROT[\s\S]*<\/h1>/)
     assert.match(html, new RegExp(`/astarot/screenshots/${lang}/io-flow\\.webp`))
     assert.match(html, new RegExp(`/astarot/screenshots/${lang}/captions-on-screen\\.webp`))
-    assert.match(html, /0\.11\.0/)
+    assert.match(html, /0\.12\.0/)
     const articles = html.match(/<article\b/g) ?? []
     assert.equal(articles.length, 13, `${lang} home should render 3 pillars + 7 plugin cards + 3 onboarding steps`)
     assert.doesNotMatch(html, /closingBand/, `${lang} home should not render the removed bottom CTA band`)
@@ -179,10 +179,23 @@ test('the manual checker accepts mixed-case tags and rejects a changed redirect 
 
 test('home grid layouts do not pair auto tracks with minmax(0, 1fr)', async () => {
   const css = await readFile(new URL('./components/Home.module.css', import.meta.url), 'utf8')
-  for (const [, tracks] of css.matchAll(/grid-template-columns\s*:\s*([^;]+);/g)) {
+  const grids = [...css.matchAll(/grid-template-columns\s*:\s*([^;]+);/g)]
+  assert.ok(grids.length > 0, 'no grid columns found in Home.module.css')
+  for (const [, tracks] of grids) {
     assert.ok(
       !(tracks.includes('minmax(0, 1fr)') && /\bauto\b/.test(tracks)),
       `grid-template-columns "${tracks}" lets an auto track crush minmax(0, 1fr) when a wrapping flex child expands`,
+    )
+  }
+})
+
+test('home and guide notice boxes do not use left-edge accent bars', async () => {
+  for (const rel of ['./components/Home.module.css', './custom.css']) {
+    const css = await readFile(new URL(rel, import.meta.url), 'utf8')
+    assert.doesNotMatch(
+      css,
+      /\bborder-(?:left|inline-start)(?:-width|-color)?\s*:/,
+      `${rel} should use full-perimeter borders or surface fill instead of a left-edge bar`,
     )
   }
 })

@@ -624,6 +624,7 @@ pub fn default_direct() -> Value {
         "mode": "passthrough", "runtime": "", "reference": "", "engine": "rvc", "rvc_runtime": "",
         "rvc_model": "", "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.0,
         "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true,
+        "rvc_protect": 0.5, "rvc_filter_radius": 0, "rvc_rms_mix_rate": 1.0,
     })
 }
 
@@ -639,6 +640,10 @@ pub fn file_direct(value: &Value) -> Value {
     let defaults = default_direct();
     let mut value = value.clone();
     if let Value::Object(object) = &mut value {
+        object.retain(|field, item| {
+            !matches!(field.as_str(), "rvc_protect" | "rvc_filter_radius" | "rvc_rms_mix_rate")
+                || item.as_f64() != defaults[field].as_f64()
+        });
         for field in ADDED_IN_0_5 {
             if object.get(field) == defaults.get(field) {
                 object.remove(field);
@@ -725,8 +730,11 @@ pub fn normalize_direct(value: &Value) -> Option<Value> {
     let device_ok = result["rvc_device"].as_str().is_some_and(|d| DEVICES.contains(&d));
     let threads = &result["rvc_threads"];
     let threads_ok = threads.is_u64() && threads.as_u64().is_some_and(|n| n <= u64::from(MAX_THREADS));
+    let adjustments_ok = result["rvc_protect"].as_f64().is_some_and(|x| (0.0..=0.5).contains(&x))
+        && result["rvc_filter_radius"].as_u64().is_some_and(|x| x <= 7)
+        && result["rvc_rms_mix_rate"].as_f64().is_some_and(|x| (0.0..=1.0).contains(&x));
     let highpass_ok = result["rvc_highpass"].is_boolean();
-    (mode_ok && engine_ok && texts_ok && pitch_ok && rate_ok && device_ok && threads_ok && highpass_ok).then_some(Value::Object(result))
+    (mode_ok && engine_ok && texts_ok && pitch_ok && rate_ok && device_ok && threads_ok && highpass_ok && adjustments_ok).then_some(Value::Object(result))
 }
 
 /// How the direct voice goes out: as the microphone hears it, or converted by RVC.
@@ -778,6 +786,9 @@ pub struct DirectSettings {
     pub rvc_threads: u32,
     /// The RVC worker's `--highpass`.
     pub rvc_highpass: bool,
+    pub rvc_protect: Number,
+    pub rvc_filter_radius: u8,
+    pub rvc_rms_mix_rate: Number,
 }
 
 impl Default for DirectSettings {
@@ -805,6 +816,9 @@ impl SettingValue for DirectSettings {
             rvc_device: text("rvc_device"),
             rvc_threads: field("rvc_threads", Value::is_u64).as_u64().and_then(|threads| u32::try_from(threads).ok()).unwrap_or_default(),
             rvc_highpass: field("rvc_highpass", Value::is_boolean).as_bool().unwrap_or_default(),
+            rvc_protect: number("rvc_protect"),
+            rvc_filter_radius: value["rvc_filter_radius"].as_u64().and_then(|v| u8::try_from(v).ok()).unwrap_or_default(),
+            rvc_rms_mix_rate: number("rvc_rms_mix_rate"),
         }
     }
     fn to_stored(&self) -> Value {
@@ -821,6 +835,9 @@ impl SettingValue for DirectSettings {
             "rvc_device": self.rvc_device,
             "rvc_threads": self.rvc_threads,
             "rvc_highpass": self.rvc_highpass,
+            "rvc_protect": self.rvc_protect,
+            "rvc_filter_radius": self.rvc_filter_radius,
+            "rvc_rms_mix_rate": self.rvc_rms_mix_rate,
         })
     }
     fn holds(value: &Value) -> bool {
@@ -957,6 +974,17 @@ mod tests {
             json!({ "rvc_threads": 2.0 }), json!({ "rvc_threads": "2" }), json!({ "rvc_highpass": "on" }),
         ] {
             assert!(normalize_direct(&bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rvc_adjustments_round_trip_without_changing_older_profiles() {
+        let old = load_direct(&json!({"rvc_model":"voice.pth"})).unwrap();
+        assert_eq!((&old["rvc_protect"],&old["rvc_filter_radius"],&old["rvc_rms_mix_rate"]),(&json!(0.5),&json!(0),&json!(1.0)));
+        let changed = normalize_direct(&json!({"rvc_protect":0,"rvc_filter_radius":7,"rvc_rms_mix_rate":0.1})).unwrap();
+        assert_eq!(load_direct(&file_direct(&changed)),Some(changed));
+        for invalid in [json!({"rvc_protect":0.51}),json!({"rvc_filter_radius":2.5}),json!({"rvc_filter_radius":8}),json!({"rvc_rms_mix_rate":-0.1})] {
+            assert!(normalize_direct(&invalid).is_none());
         }
     }
 

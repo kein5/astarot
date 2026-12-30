@@ -20,7 +20,7 @@ use astarot_i18n::keys::config_page::others::{self as text, message_format_commo
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::{FontWeight, IconName, Rect, Sizing, Style, Ui};
-use segal_cpui::{SegalTheme, fold, group, separator};
+use segal_cpui::{SegalTheme, fold, group};
 
 use astarot_core::dispatch::{CoreCommand, MessageFormatKind};
 use astarot_core::protocol::input::{FromRequest, MessageFormatInput};
@@ -379,7 +379,9 @@ impl FormatEditor {
         let two_col = available >= 520.0 * scale;
 
         if kind == FormatKind::Received {
-            separator(ui, theme);
+            segal_cpui::view!(ui, theme, {
+                <separator />
+            });
         }
 
         ui.column()
@@ -415,23 +417,27 @@ impl FormatEditor {
                             });
                         ui.tooltip(&header_resp, &description);
 
-                        ui.row().gap(theme.spacing.small).items_center().children(|ui| {
-                            // The order, as two words in the order in use; a press exchanges them.
-                            let (original, translated) = (format_text::settings::ORIGINAL.to_string(), format_text::settings::TRANSLATED.to_string());
-                            let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
-                            let order = [first.as_str(), second.as_str()].join(" → ");
-                            let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
-                            let button = ui.button(&order).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
-                            land(ui, page, id, &button, disabled);
-                            swap = button.clicked();
-                            any_focused |= button.focused();
-                            let said = [format_text::settings::TITLE.to_string(), common_text::RESET_TO_DEFAULT.to_string()].join(": ");
-                            let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
-                            if !disabled {
-                                page.tab_stop(&button);
-                            }
-                            reset = button.clicked();
-                            any_focused |= button.focused();
+                        segal_cpui::view!(ui, theme, {
+                            <row class="gap-sm items-center">
+                                {
+                                    // The order, as two words in the order in use; a press exchanges them.
+                                    let (original, translated) = (format_text::settings::ORIGINAL.to_string(), format_text::settings::TRANSLATED.to_string());
+                                    let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
+                                    let order = [first.as_str(), second.as_str()].join(" → ");
+                                    let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
+                                    let button = ui.button(&order).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
+                                    land(ui, page, id, &button, disabled);
+                                    swap = button.clicked();
+                                    any_focused |= button.focused();
+                                    let said = [format_text::settings::TITLE.to_string(), common_text::RESET_TO_DEFAULT.to_string()].join(": ");
+                                    let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
+                                    if !disabled {
+                                        page.tab_stop(&button);
+                                    }
+                                    reset = button.clicked();
+                                    any_focused |= button.focused();
+                                }
+                            </row>
                         });
                     });
 
@@ -473,16 +479,24 @@ impl FormatEditor {
                                 .items_start()
                                 .children(|ui| {
                                     for shown in &primary {
-                                        ui.column().w_fill().children(|ui| {
-                                            chatbox_preview(ui, theme, shown);
+                                        segal_cpui::view!(ui, theme, {
+                                            <col class="w-full">
+                                                {
+                                                    chatbox_preview(ui, theme, shown);
+                                                }
+                                            </col>
                                         });
                                     }
                                 });
                         } else {
-                            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
-                                for shown in &primary {
-                                    chatbox_preview(ui, theme, shown);
-                                }
+                            segal_cpui::view!(ui, theme, {
+                                <col class="w-full gap-md">
+                                    {
+                                        for shown in &primary {
+                                            chatbox_preview(ui, theme, shown);
+                                        }
+                                    }
+                                </col>
                             });
                         }
                     });
@@ -505,8 +519,12 @@ impl FormatEditor {
                                         .items_start()
                                         .children(|ui| {
                                             for kept in &more {
-                                                ui.column().w_fill().children(|ui| {
-                                                    chatbox_preview(ui, theme, kept);
+                                                segal_cpui::view!(ui, theme, {
+                                                    <col class="w-full">
+                                                        {
+                                                            chatbox_preview(ui, theme, kept);
+                                                        }
+                                                    </col>
                                                 });
                                             }
                                         });
@@ -520,73 +538,89 @@ impl FormatEditor {
                 }
 
                 // Structured affix inputs arranged in the active output order.
-                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    ui.text(tr!(format_text::settings::TITLE))
-                        .text_size(small)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(quiet);
-
-                    let mut draw_field = |ui: &mut Ui<'_>, name: Key, value: &mut String| {
-                        let name = name.to_string();
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            ui.text(&name).text_size(small).text_color(quiet);
-                            let response = ui
-                                .text_input(value)
-                                .placeholder(tr!(placeholder_text::MESSAGE_FORMAT_NOTHING))
-                                .w_fill()
-                                .disabled(disabled)
-                                .aria_label(&name)
-                                .aria_description(&description)
-                                .response();
-                            if !disabled {
-                                page.tab_stop(&response);
-                            }
-                            any_focused |= response.focused();
-                            // CPUI takes the keyboard out of the field on Escape, in the same frame.
-                            if (response.focused() || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
-                                revert = true;
-                            } else if response.submitted() {
-                                submit = true;
-                            }
-                        });
-                    };
-
-                    let pair = |ui: &mut Ui<'_>,
-                                draw: &mut dyn FnMut(&mut Ui<'_>, Key, &mut String),
-                                left_key: Key,
-                                left_val: &mut String,
-                                right_key: Key,
-                                right_val: &mut String| {
-                        if two_col {
-                            ui.row().w_fill().gap(theme.spacing.medium).items_start().children(|ui| {
-                                draw(ui, left_key, left_val);
-                                draw(ui, right_key, right_val);
-                            });
-                        } else {
-                            draw(ui, left_key, left_val);
-                            draw(ui, right_key, right_val);
-                        }
-                    };
-
-                    if fields.translation_first {
-                        pair(ui, &mut draw_field, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
-                        draw_field(ui, format_text::settings::BETWEEN, &mut fields.between);
-                        pair(ui, &mut draw_field, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
-                    } else {
-                        pair(ui, &mut draw_field, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
-                        draw_field(ui, format_text::settings::BETWEEN, &mut fields.between);
-                        pair(ui, &mut draw_field, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
-                    }
-
-                    if kind == FormatKind::Send {
-                        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            ui.text(tr!(format_text::settings::FOR_MULTI_TRANSLATION))
+                segal_cpui::view!(ui, theme, {
+                    <col class="w-full gap-sm">
+                        {
+                            ui.text(tr!(format_text::settings::TITLE))
                                 .text_size(small)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(quiet);
-                            draw_field(ui, format_text::settings::BETWEEN_TRANSLATIONS, &mut fields.between_translations);
-                        });
-                    }
+
+                            let mut draw_field = |ui: &mut Ui<'_>, name: Key, value: &mut String| {
+                                let name = name.to_string();
+                                segal_cpui::view!(ui, theme, {
+                                    <col class="w-full gap-xs">
+                                        {
+                                            ui.text(&name).text_size(small).text_color(quiet);
+                                            let response = ui
+                                                .text_input(value)
+                                                .placeholder(tr!(placeholder_text::MESSAGE_FORMAT_NOTHING))
+                                                .w_fill()
+                                                .disabled(disabled)
+                                                .aria_label(&name)
+                                                .aria_description(&description)
+                                                .response();
+                                            if !disabled {
+                                                page.tab_stop(&response);
+                                            }
+                                            any_focused |= response.focused();
+                                            // CPUI takes the keyboard out of the field on Escape, in the same frame.
+                                            if (response.focused() || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
+                                                revert = true;
+                                            } else if response.submitted() {
+                                                submit = true;
+                                            }
+                                        }
+                                    </col>
+                                });
+                            };
+
+                            let pair = |ui: &mut Ui<'_>,
+                                        draw: &mut dyn FnMut(&mut Ui<'_>, Key, &mut String),
+                                        left_key: Key,
+                                        left_val: &mut String,
+                                        right_key: Key,
+                                        right_val: &mut String| {
+                                if two_col {
+                                    segal_cpui::view!(ui, theme, {
+                                        <row class="w-full gap-md items-start">
+                                            {
+                                                draw(ui, left_key, left_val);
+                                                draw(ui, right_key, right_val);
+                                            }
+                                        </row>
+                                    });
+                                } else {
+                                    draw(ui, left_key, left_val);
+                                    draw(ui, right_key, right_val);
+                                }
+                            };
+
+                            if fields.translation_first {
+                                pair(ui, &mut draw_field, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
+                                draw_field(ui, format_text::settings::BETWEEN, &mut fields.between);
+                                pair(ui, &mut draw_field, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
+                            } else {
+                                pair(ui, &mut draw_field, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
+                                draw_field(ui, format_text::settings::BETWEEN, &mut fields.between);
+                                pair(ui, &mut draw_field, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
+                            }
+
+                            if kind == FormatKind::Send {
+                                segal_cpui::view!(ui, theme, {
+                                    <col class="w-full gap-xs">
+                                        {
+                                            ui.text(tr!(format_text::settings::FOR_MULTI_TRANSLATION))
+                                                .text_size(small)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(quiet);
+                                            draw_field(ui, format_text::settings::BETWEEN_TRANSLATIONS, &mut fields.between_translations);
+                                        }
+                                    </col>
+                                });
+                            }
+                        }
+                    </col>
                 });
 
                 said_under(ui, theme, None, writes.refusal(id));
@@ -625,13 +659,17 @@ fn preview_legend(ui: &mut Ui<'_>, theme: &SegalTheme) {
     ];
     ui.row().flex_wrap().gap(theme.spacing.small + 4.0).items_center().children(|ui| {
         for (color, key) in items {
-            ui.row().gap(theme.spacing.xsmall).items_center().children(|ui| {
-                ui.canvas(8.0, 8.0).paint(|painter| {
-                    painter.rounded(Rect::new(0.0, 0.0, 8.0, 8.0), 4.0, color);
-                });
-                ui.text(key.to_string())
-                    .text_size(theme.typography.description)
-                    .text_color(p.secondary_text);
+            segal_cpui::view!(ui, theme, {
+                <row class="gap-xs items-center">
+                    {
+                        ui.canvas(8.0, 8.0).paint(|painter| {
+                            painter.rounded(Rect::new(0.0, 0.0, 8.0, 8.0), 4.0, color);
+                        });
+                        ui.text(key.to_string())
+                            .text_size(theme.typography.description)
+                            .text_color(p.secondary_text);
+                    }
+                </row>
             });
         }
     });
@@ -642,71 +680,79 @@ fn preview_legend(ui: &mut Ui<'_>, theme: &SegalTheme) {
 fn chatbox_preview(ui: &mut Ui<'_>, theme: &SegalTheme, example: &Example) {
     let p = theme.palette;
     let lines = preview_lines(&example.spans);
-    ui.column().w_fill().items_center().gap(theme.spacing.xsmall).children(|ui| {
-        ui.text(example.name.to_string())
-            .text_size(theme.typography.description)
-            .text_color(p.description_text);
+    segal_cpui::view!(ui, theme, {
+        <col class="w-full items-center gap-xs">
+            {
+                ui.text(example.name.to_string())
+                    .text_size(theme.typography.description)
+                    .text_color(p.description_text);
 
-        // VRChat chatbox bubble surface.
-        group(
-            ui,
-            Style::column()
-                .w_fill()
-                .px(theme.spacing.medium)
-                .py(theme.spacing.small + 2.0)
-                .gap(2.0)
-                .items_center()
-                .bg(p.canvas)
-                .rounded(theme.radii.dialog),
-            &example.message,
-            |ui| {
-                for line in &lines {
-                    ui.row().items_center().gap(0.0).children(|ui| {
-                        if line.spans.is_empty() && !line.ended_by_break {
-                            ui.text(" ").text_size(theme.typography.body).text_color(p.text);
-                        }
-                        for span in &line.spans {
-                            match span.kind {
-                                SpanKind::Original => {
-                                    ui.text(&span.text)
-                                        .text_size(theme.typography.body)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text);
-                                }
-                                SpanKind::Translation => {
-                                    ui.text(&span.text)
-                                        .text_size(theme.typography.body)
-                                        .text_color(p.state_active);
-                                }
-                                SpanKind::Affix => {
-                                    ui.text(&span.text)
-                                        .text_size(theme.typography.body)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.state_warning);
-                                }
-                            }
-                        }
-                        if line.ended_by_break {
-                            ui.row().pl(2.0).items_center().children(|ui| {
-                                ui.text(LINE_BREAK_MARK)
-                                    .text_size(theme.typography.description)
-                                    .text_color(p.state_warning.alpha(0.75));
+                // VRChat chatbox bubble surface.
+                group(
+                    ui,
+                    Style::column()
+                        .w_fill()
+                        .px(theme.spacing.medium)
+                        .py(theme.spacing.small + 2.0)
+                        .gap(2.0)
+                        .items_center()
+                        .bg(p.canvas)
+                        .rounded(theme.radii.dialog),
+                    &example.message,
+                    |ui| {
+                        for line in &lines {
+                            segal_cpui::view!(ui, theme, {
+                                <row class="items-center gap-[0.0]">
+                                    {
+                                        if line.spans.is_empty() && !line.ended_by_break {
+                                            ui.text(" ").text_size(theme.typography.body).text_color(p.text);
+                                        }
+                                        for span in &line.spans {
+                                            match span.kind {
+                                                SpanKind::Original => {
+                                                    ui.text(&span.text)
+                                                        .text_size(theme.typography.body)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(p.text);
+                                                }
+                                                SpanKind::Translation => {
+                                                    ui.text(&span.text)
+                                                        .text_size(theme.typography.body)
+                                                        .text_color(p.state_active);
+                                                }
+                                                SpanKind::Affix => {
+                                                    ui.text(&span.text)
+                                                        .text_size(theme.typography.body)
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(p.state_warning);
+                                                }
+                                            }
+                                        }
+                                        if line.ended_by_break {
+                                            ui.row().pl(2.0).items_center().children(|ui| {
+                                                ui.text(LINE_BREAK_MARK)
+                                                    .text_size(theme.typography.description)
+                                                    .text_color(p.state_warning.alpha(0.75));
+                                            });
+                                        }
+                                    }
+                                </row>
                             });
                         }
-                    });
-                }
-            },
-        );
+                    },
+                );
 
-        // Subtle VRChat bubble tail + quiet avatar head/shoulder marker below the chatbox.
-        ui.canvas(Sizing::Fixed(28.0), 18.0).paint(|painter| {
-            // Pointer notch connecting the bubble to the avatar marker.
-            painter.line((10.0, 0.0), (14.0, 5.0), 1.25, p.border);
-            painter.line((18.0, 0.0), (14.0, 5.0), 1.25, p.border);
-            // Quiet avatar silhouette (head + shoulders).
-            painter.rounded(Rect::new(11.0, 7.0, 6.0, 6.0), 3.0, p.border);
-            painter.rounded(Rect::new(7.0, 14.0, 14.0, 4.0), 2.0, p.border);
-        });
+                // Subtle VRChat bubble tail + quiet avatar head/shoulder marker below the chatbox.
+                ui.canvas(Sizing::Fixed(28.0), 18.0).paint(|painter| {
+                    // Pointer notch connecting the bubble to the avatar marker.
+                    painter.line((10.0, 0.0), (14.0, 5.0), 1.25, p.border);
+                    painter.line((18.0, 0.0), (14.0, 5.0), 1.25, p.border);
+                    // Quiet avatar silhouette (head + shoulders).
+                    painter.rounded(Rect::new(11.0, 7.0, 6.0, 6.0), 3.0, p.border);
+                    painter.rounded(Rect::new(7.0, 14.0, 14.0, 4.0), 2.0, p.border);
+                });
+            }
+        </col>
     });
 }
 

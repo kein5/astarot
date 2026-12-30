@@ -6,7 +6,7 @@ route: voice-conversion
 
 Changes your microphone's voice into another voice and gets it to VRChat through a virtual microphone. RVC conversion is part of ASTAROT; the libraries it runs on and its base models are fetched separately as its runtime. The settings are under Settings → "Voice changer (RVC)".
 
-It is experimental. Before relying on it, check in your own setup how it sounds and how long the changed voice takes to come through.
+Sound quality and delay vary with your setup. Before using RVC in a conversation, listen to your converted voice and check how long it takes to hear it.
 
 Select "Voice changer (RVC)" in [First setup](../guide/first-setup) to show its settings.
 
@@ -26,6 +26,8 @@ Models you trained or bought work too ([Use your own models](../guide/custom-mod
 Using someone else's voice as a model needs their permission. For a model you bought, also check the provider's terms ([Models you bought or found published](../guide/custom-models#bought-models)).
 
 ## Steps
+
+Check the model and runtime requirements before adjusting the voice controls. With automatic device selection, check which device ASTAROT chose.
 
 ### Set up RVC
 
@@ -111,6 +113,14 @@ As a default model, you can get Saisho Utane's RVC v2 model (CC BY 4.0, about 0.
 - After you restart ASTAROT, it starts as the microphone under "Device" again. If you use another input, choose it again. Check the choice after you unplug a device and connect it again, too.
 - ASTAROT's own virtual microphone is not in the list, because your voice would loop back to you.
 
+### Adjust the converted voice
+
+Stop conversion before editing the RVC settings. You can also override each value on an RVC node.
+
+- **Protect unvoiced sounds** (0–0.5). If an index makes consonants or breaths sound harsh, try 0.33. Lower values keep more of the original sound. The default of 0.5 turns protection off. This needs a pitch-based model and a nonzero index blend.
+- **Pitch filter radius** (whole numbers from 0 to 7). If the pitch jumps briefly, try 3. Values 3 through 7 all replace each RMVPE pitch estimate with the median of three frames. Values 0 through 2 leave it unchanged. The default is 0.
+- **RMS mix rate** (0–1). The default of 1 keeps the converted volume. Lower the value to follow the original voice more closely. At 0 the output follows the input volume envelope.
+
 ### About Seed-VC {#seed-vc}
 
 Seed-VC was removed in 0.5.0, and RVC is now the only voice changer. Changing your voice toward a reference WAV is no longer possible. A Seed-VC runtime fetched by an earlier version is not used from 0.5.0.
@@ -119,7 +129,7 @@ Seed-VC was removed in 0.5.0, and RVC is now the only voice changer. Changing yo
 
 Set "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" to On. While the voice changer runs, the speech voice is changed by the voice changer too, before it reaches the virtual microphone.
 
-Together with speaking the translation of what you say ("Speak final translations"), others hear the translation in your changed voice.
+To speak translations in your changed voice, turn on "Realtime microphone speech", connect the translation output to the speech node and apply the workflow.
 
 - While speech plays, the voice changer changes the speech instead of your microphone, and goes back to your microphone when it ends. It cannot change both at once, so this does not work together with mixing direct input and speech.
 - With "Suppress direct input" chosen, your microphone is not heard and only the changed speech is.

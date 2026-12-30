@@ -22,7 +22,7 @@ For skills installed separately, the links below identify reference versions. Co
 
 ### unslop for removing an AI-made look
 
-- Get [heydamir/unslop at `1d13095`](https://github.com/heydamir/unslop/tree/1d13095e4bef6ad6c74f1dd828d84c4ba309a4dc/skills/unslop) for UI work. Keep its CC BY 4.0 credit. The [pstack skill of the same name](https://github.com/backnotprop/pstack/blob/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills/unslop/SKILL.md) edits prose.
+- Get [heydamir/unslop at `68e8e0d`](https://github.com/heydamir/unslop/tree/68e8e0dbaae64307b4abed48a972eedb02f6f408/skills/unslop) for UI work. Published 2026-12-04 (UTC). Keep its CC BY 4.0 credit. The [pstack skill of the same name](https://github.com/backnotprop/pstack/blob/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills/unslop/SKILL.md) edits prose.
 - What it does: finds and removes a look that seems AI-made. Targets include purple gradients, glows, gradient text, emoji labels and uneven spacing.
 - When to use it: to finish UI work, together with the impeccable audit.
 - Source: [DESIGN.md](../DESIGN.md). When unslop's suggestions and DESIGN.md disagree, follow DESIGN.md.
@@ -38,15 +38,32 @@ For skills installed separately, the links below identify reference versions. Co
 - What it does: records a Japanese document's requirements, structure and sentence-by-sentence writing intent before drafting ([MaryCache/tsuzuri](https://github.com/MaryCache/tsuzuri)).
 - When to use it: before drafting developer documents or user-facing text in Japanese (not for pull requests, issues, work reports, short notes, ordinary replies, or English-only release notes and changelogs).
 - Source: the jp-writing skill ([skills/jp-writing/SKILL.md](../skills/jp-writing/SKILL.md)) for when and how to run it (for installation, follow the pinned commit below rather than the bare repository name) and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for the prose rules. When tsuzuri's conventions and the Japanese writing guideline disagree, follow the guideline.
-- Version and installation: `tsuzuri` is pinned to `v1.0.0` (`1ee82cb91424ad793fca0d64f55a9d6c271805c4`, published `2026-11-23T10:06:50Z`, the earliest release in `MaryCache/tsuzuri`), and the `skills` CLI is pinned to `1.9.0` (published `2026-11-16`). Before reading `~/.claude/skills/tsuzuri/SKILL.md` (`$CLAUDE_CONFIG_DIR/skills/tsuzuri/SKILL.md` when `CLAUDE_CONFIG_DIR` is set), check `~/.agents/.skill-lock.json` (`$XDG_STATE_HOME/skills/.skill-lock.json` when `XDG_STATE_HOME` is set) and confirm that `skills.tsuzuri.commit` is `1ee82cb91424ad793fca0d64f55a9d6c271805c4`. When `tsuzuri` is not installed, has no lock entry, or points to another commit, skip it until 14 full days have passed since `v1.0.0` was published (`2026-12-07T10:06:50Z`, per "Versions of the tools" in [docs/development.md](development.md)), and after that install or replace it with `npx skills@1.9.0 add https://github.com/MaryCache/tsuzuri/tree/1ee82cb91424ad793fca0d64f55a9d6c271805c4 -g -a claude-code --skill tsuzuri -y` rather than an unpinned command or `npx skills update` (`-a claude-code` writes to Claude Code's skill directory even when run from Codex or another agent; pass additional `-a <agent>` flags alongside it if needed). When updating either `skills` or `MaryCache/tsuzuri`, pick the latest release that has been public for at least 14 days (except for security fixes), review the diff from the previous pinned version or commit (`SKILL.md` and bundled files), and update the version, 40-character commit SHA and release date here in a pull request.
+- Use [tsuzuri v1.2.0](https://github.com/MaryCache/tsuzuri/tree/45662f33af171271f8889822a187d7758f8a6438/skills/tsuzuri), published 2026-12-08, and the [skills CLI 1.9.1](https://github.com/vercel-labs/skills/tree/e7fd0e9e52f029fe87729d8185cb8caf7049f678), published 2026-11-27.
+- Before reading `~/.claude/skills/tsuzuri/SKILL.md` (`$CLAUDE_CONFIG_DIR/skills/tsuzuri/SKILL.md` when set), check `skills.tsuzuri.commit` in `~/.agents/.skill-lock.json` (`$XDG_STATE_HOME/skills/.skill-lock.json` when set). It must match the commit in the command below.
+- If the skill or lock entry is missing or the commit differs, install the pinned copy with this command. Keep `-a claude-code` even when running from another agent. Add `-a <agent>` for each additional agent.
+
+  ```sh
+  npx skills@1.9.1 add https://github.com/MaryCache/tsuzuri/tree/45662f33af171271f8889822a187d7758f8a6438 -g -a claude-code --skill tsuzuri -y
+  ```
+
+- Avoid unpinned commands and `npx skills update`. For either tool, choose the latest release that meets the [14-day rule and its security exception](development.md). Review the changes to `SKILL.md` and the bundled files as described below. Update the version, full commit SHA and publication date here in a pull request.
 
 ### humanizer and yomiyasu
 
-- For English, use the root folder of [blader/humanizer 4.0.0](https://github.com/blader/humanizer/tree/71aef30c9260c0404c5292473a198af81af4c535) as the `humanizer` skill directory.
-- For Japanese, get [nanaism/yomiyasu 3.3.0](https://github.com/nanaism/yomiyasu/tree/ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd/skills/yomiyasu).
+- For English, use the root folder of [blader/humanizer 5.0.0](https://github.com/blader/humanizer/tree/a7d8ee075f06e624024beac0d4485b179a5e16ab) as the `humanizer` skill directory. Published 2026-12-13.
+- For Japanese, get [nanaism/yomiyasu 3.5.1](https://github.com/nanaism/yomiyasu/tree/f0b626fd7f7a4d466e0f6c6abb31dcd282c1164b/skills/yomiyasu). Published 2026-12-10.
 - What they do: revise text. Use humanizer for English and yomiyasu for Japanese.
 - When to use them: when you finish writing text that people read, such as documents, UI text and release notes. They are not for pull requests, issues and work reports.
 - Source: [docs/writing/english-guideline.md](writing/english-guideline.md) for English and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for Japanese. When a tool's findings and the writing rules disagree, follow the writing rules.
+
+### Prose gates for Korean and Chinese
+
+- For Korean, use [epoko77-ai/im-not-ai 2.5.4](https://github.com/epoko77-ai/im-not-ai/tree/06e8c3d63007343b04bc2640420b551dce3d27c0/skills/humanize-korean) (the `humanize-korean` skill, with the repository's `scripts/` copied into the skill directory). Published 2026-12-09.
+- For Simplified Chinese, use [LifelongLazyLearner/qu-ai-wei 0.11.0](https://github.com/LifelongLazyLearner/qu-ai-wei/tree/bbf8d75083f74f4e6591b1ebde77ee88b3e277ea). Published 2026-12-17.
+- For Traditional Chinese (Taiwan), use [acchuang/zh-tw-humanizer 2.1.1](https://github.com/acchuang/zh-tw-humanizer/tree/2fd78346656e17dd36943fec73efc47d47cffc59). Published 2026-12-22.
+- What they do: revise translated text so it reads as written by a native speaker, the same role as yomiyasu for Japanese.
+- When to use them: when finishing Korean, Simplified Chinese or Traditional Chinese text that users read, such as UI text and guides.
+- Adoption note: the maintainer adopted these three on 2026-12-30 ahead of the 14-day waiting period, after the orchestrator inspected the pinned versions' contents (the skill texts and bundled scripts; no network access or external transmission was found). This exception covers these three pinned versions only.
 
 ### touten-gate and breaks-gate for published Japanese
 

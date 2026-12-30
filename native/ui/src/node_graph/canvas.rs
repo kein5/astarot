@@ -77,7 +77,8 @@ const CULL_MARGIN: f32 = 140.0;
 /// Safety clamp well below CPUI render's 8_000_000 px vector path limit.
 const MAX_SAFE_PATH_COORD: f32 = 100_000.0;
 
-const NODE_KEYS: [Key; 9] = [
+const NODE_KEYS: [Key; 10] = [
+    Key::F2,
     Key::Left,
     Key::Right,
     Key::Up,
@@ -410,6 +411,7 @@ pub enum CanvasEvent {
     ZoomOut,
     ResetZoom,
     FitView,
+    Arrange,
     CenterSelection,
 }
 
@@ -775,6 +777,41 @@ impl GraphCanvas {
         false
     }
 
+    fn over_panel(&self, (x, y): (f32, f32)) -> bool {
+        self.notice_rects.into_iter().chain([self.overlay_rect]).flatten().any(|r| r.contains(x, y))
+    }
+
+    /// The view after this wheel step or pinch. The view commands pass both to the canvas.
+    fn scrolled_view(&self, ui: &mut Ui<'_>, background: &Response, wheel_zoom: bool) -> Option<Camera> {
+        let viewport = background.rect();
+        let pinch = ui.pinch_on(background).or_else(|| {
+            let mut pinch = ui.input().pinch.filter(|p| self.tools_rect.is_some_and(|r| r.contains(p.center.0, p.center.1)))?;
+            pinch.center = (pinch.center.0 - viewport.x, pinch.center.1 - viewport.y);
+            Some(pinch)
+        });
+        let input = ui.input();
+        if self.input_blocked || input.pointer.is_some_and(|at| self.over_panel(at)) {
+            return None;
+        }
+        let mut next = self.camera;
+        if let Some(pinch) = pinch {
+            next.zoom_at(pinch.center.0, pinch.center.1, next.zoom * pinch.factor);
+        }
+        if let Some((x, y)) = input.pointer
+            && viewport.contains(x, y)
+            && (input.scroll.abs() > f32::EPSILON || input.scroll_x.abs() > f32::EPSILON)
+        {
+            if wheel_zoom || input.command {
+                let factor = (-input.scroll / 240.0).clamp(-0.5, 0.5).exp();
+                next.zoom_at(x - viewport.x, y - viewport.y, next.zoom * factor);
+            } else {
+                next.pan_x = (next.pan_x - input.scroll_x).clamp(-PAN_LIMIT, PAN_LIMIT);
+                next.pan_y = (next.pan_y - input.scroll).clamp(-PAN_LIMIT, PAN_LIMIT);
+            }
+        }
+        (next != self.camera).then_some(next)
+    }
+
     /// Renders either the full 2D zoom/pan canvas or the <= 620px vertical lane view.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
@@ -818,7 +855,7 @@ impl GraphCanvas {
         }
 
         if vertical_mode {
-            // Finalize any active wide-mode drag and clear wide-only placement / inline-rename
+            // Finalize any active wide-mode drag and clear wide-only placement
             // overlays so shrinking the window never strands banners or blocks Undo/Redo.
             if let Some(DragGesture::Node { id, start_xy, preview: Some(to_xy), .. }) = self.drag.take()
                 && can_edit_graph
@@ -829,20 +866,15 @@ impl GraphCanvas {
                 self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
             }
-            self.inline_rename = None;
+            if self.inline_rename.as_ref().is_some_and(|edit| !catalog.iter().any(|n| n.id == edit.node_id)) {
+                self.inline_rename = None;
+            }
             self.show_vertical(ui, theme, project, catalog, selected_id, can_edit_graph, &mut events);
             return events;
         }
 
-        // During a drag, only the displayed graph changes. Release commits one edit.
-        let mut preview;
-        let project = if let Some(DragGesture::Resize { id, width, .. }) = &self.drag {
-            preview = project.clone();
-            if let Some(node) = preview.graph.nodes.iter_mut().find(|n| &n.id == id) { node.set_card_width(*width); }
-            &preview
-        } else { project };
         // Resolve this frame's pointer before building either cards or wire endpoints.
-        // Only the moving node needs a temporary copy. The workflow changes once on release.
+        // Only the node being moved or resized needs a copy. Release commits one edit.
         let camera = self.camera;
         let viewport = self.viewport;
         let snap_at = |raw, size, except: Option<&str>| {
@@ -883,7 +915,14 @@ impl GraphCanvas {
         }
         let mut nodes_by_id: HashMap<&str, &GraphNode> =
             project.graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        if let Some(node) = &moving {
+        let mut resized;
+        if let Some(DragGesture::Resize { id, width, .. }) = &self.drag
+            && let Some(node) = nodes_by_id.get_mut(id.as_str())
+        {
+            resized = (**node).clone();
+            resized.set_card_width(*width);
+            *node = &resized;
+        } else if let Some(node) = &moving {
             nodes_by_id.insert(&node.id, node);
         }
         let meta_by_id: HashMap<&str, &NodeMeta> =
@@ -1052,7 +1091,8 @@ impl GraphCanvas {
             .rounded(theme.radii.group)
             .children_with_response(|ui| {
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
-                const CANVAS_KEYS: [Key; 9] = [
+                const CANVAS_KEYS: [Key; 10] = [
+    Key::F2,
                     Key::Delete,
                     Key::Backspace,
                     Key::Escape,
@@ -1074,12 +1114,28 @@ impl GraphCanvas {
                 if canvas_needs_keys {
                     bg_canvas = bg_canvas.keys(&CANVAS_KEYS);
                 }
+                // CPUI may draw only once for a wheel step, including one it routes as a pinch.
+                // Resolve it before painting the grid, wires and cards. A menu or a list over a
+                // card needs the hit test below before we know whether the canvas gets the wheel.
+                let bg_resp = bg_canvas.paint(|_| {});
+                let mut pending_view = self.scrolled_view(ui, &bg_resp, wheel_zoom);
+                if let Some(next) = pending_view
+                    && (bg_resp.hovered() || !(settings.state.any_open() || self.menu_open))
+                    && self.placing_kind.is_none() && self.keyboard_wire.is_none() && self.drag.is_none()
+                    && !ui.input().pressed && !ui.input().middle_pressed
+                {
+                    self.camera = next;
+                    events.push(CanvasEvent::CameraChanged);
+                    pending_view = None;
+                }
+                let camera = self.camera;
+
                 // Keep the large grid canvas unchanged while moving a card. Otherwise
                 // one moving endpoint invalidates all the pixels under every other card.
                 let follows = |edge: &PaintedEdge| moving.as_ref().is_some_and(|n| {
                     edge.key.from_node == n.id || edge.key.to_node == n.id
                 });
-                let bg_resp = bg_canvas.paint(|p| {
+                ui.canvas(Sizing::FILL, Sizing::FILL).pointer_events_none().paint(|p| {
                     let (vw, vh) = p.size();
                     paint_dot_grid(p, vw, vh, camera, palette.border);
                     for pe in edges_snapshot.iter().filter(|e| !follows(e) && !e.selected && !e.hovered)
@@ -1194,9 +1250,14 @@ impl GraphCanvas {
                                 self.handle_pressed = ui.input().pointer.filter(|_| !rows.keyed).map(|at| (at, ui.elapsed()));
                                 let opened = settings.state.toggle_open(&meta.id);
                                 self.taller = settings.state.heights(catalog, theme);
-                                // The view stays as it is. The keyboard goes on into the settings,
-                                // so the card comes into view as with every move of the focus.
+                                // A pointer press leaves the view alone. For keyboard entry, pan
+                                // alone cannot reveal both ends of a card taller than the canvas.
                                 if opened && rows.keyed {
+                                    let height = self.card(node).h;
+                                    if vh > 1.0 && height * camera.zoom > vh {
+                                        self.camera.zoom_at(vw * 0.5, vh * 0.5, vh / height);
+                                        events.push(CanvasEvent::CameraChanged);
+                                    }
                                     events.push(CanvasEvent::FocusNode(meta.id.clone()));
                                 }
                                 ui.request_repaint();
@@ -1286,7 +1347,7 @@ impl GraphCanvas {
                     &edges_snapshot,
                     catalog,
                     selected_id,
-                    wheel_zoom,
+                    pending_view,
                     can_edit_graph,
                     &mut events,
                 );
@@ -1332,36 +1393,33 @@ impl GraphCanvas {
             .camera
             .graph_to_local(node.xy[0] as f32 + TITLE_X, node.xy[1] as f32 + TITLE_Y);
         let w = ((TITLE_W + node.card_width() as f32 - CARD_WIDTH) * self.camera.zoom).max(110.0);
-        let mut commit = false;
-        let mut cancel = false;
+        ui.column().absolute().left(lx).top(ly).w(w).children(|ui| {
+            self.rename_field(ui, can_edit_graph, events);
+        });
+    }
 
-        ui.column()
-            .absolute()
-            .left(lx)
-            .top(ly)
-            .w(w)
-            .children(|ui| {
-                let resp = ui
-                    .text_input(&mut rename.text)
-                    .w_fill()
-                    .aria_label(tr!(ng::stage2::INLINE_RENAME_ARIA))
-                    .response();
-                if rename.needs_focus {
-                    ui.focus(&resp);
-                    rename.needs_focus = false;
-                }
-                if resp.focused() {
-                    rename.was_focused = true;
-                    if ui.input().preedit.is_empty() && ui.take_key(Key::Escape) {
-                        cancel = true;
-                    }
-                } else if rename.was_focused {
-                    commit = true;
-                }
-                if resp.submitted() && ui.input().preedit.is_empty() {
-                    commit = true;
-                }
-            });
+    fn rename_field(&mut self, ui: &mut Ui<'_>, can_edit_graph: bool, events: &mut Vec<CanvasEvent>) {
+        let Some(rename) = self.inline_rename.as_mut() else { return };
+        let mut commit = false;
+        // The text input can lose focus on Escape. Catch it before that looks like a commit.
+        let cancel = rename.was_focused && ui.input().preedit.is_empty() && ui.input().keys.contains(&Key::Escape);
+        let resp = ui
+            .text_input(&mut rename.text)
+            .w_fill()
+            .aria_label(tr!(ng::stage2::INLINE_RENAME_ARIA))
+            .response();
+        if rename.needs_focus {
+            ui.focus(&resp);
+            rename.needs_focus = false;
+        }
+        if resp.focused() {
+            rename.was_focused = true;
+        } else if rename.was_focused {
+            commit = true;
+        }
+        if resp.submitted() && ui.input().preedit.is_empty() {
+            commit = true;
+        }
 
         if cancel {
             self.inline_rename = None;
@@ -1420,85 +1478,92 @@ impl GraphCanvas {
                     .px(theme.spacing.small - super::GRAPH_LINE)
                     .py(theme.spacing.small)
                     .children_with_response(|ui| {
-                        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                    for (lane, heading_key) in lanes {
-                        let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
-                        if lane_nodes.is_empty() {
-                            continue;
-                        }
-                        ui.text(heading_key.to_string())
-                            .text_size(theme.typography.description)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.palette.secondary_text);
-                        for meta in lane_nodes {
-                            let is_selected = selected_id == Some(meta.id.as_str());
-                            let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
-                            let kw_port = kw_target
-                                .as_ref()
-                                .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
-                            let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
-                            let incoming_names: Vec<&str> = project
-                                .graph
-                                .edges
-                                .iter()
-                                .filter(|e| e.to[0] == meta.id)
-                                .filter_map(|e| catalog.iter().find(|m| m.id == e.from[0]).map(|m| m.title.as_str()))
-                                .collect();
-                            let incoming_text = (!incoming_names.is_empty()).then(|| {
-                                tr!(ng::multi_input::VERTICAL_INPUTS, list = incoming_names.join(&sep)).to_string()
-                            });
-                            let base_aria = node_aria_label(meta, is_selected);
-                            let mut aria = if let Some(plabel) = kw_port {
-                                format!("{base_aria} · → {plabel}")
-                            } else {
-                                base_aria
-                            };
-                            if let Some(inc) = &incoming_text {
-                                aria = format!("{aria}\n{inc}");
-                            }
-                            let short_status = &meta.status_line;
-                            let label = if let Some(plabel) = kw_port {
-                                format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
-                            } else {
-                                format!("{:02}  {} · {}", meta.number, meta.title, short_status)
-                            };
-                            let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
-                                let resp = ui.button(&label)
-                                    .tooltip(&aria)
-                                    .small()
-                                    .when(is_selected || kw_port.is_some(), |b| b.primary())
-                                    .when(!is_selected && kw_port.is_none(), |b| b.outline())
-                                    .w_fill()
-                                    .tab_stop(is_roving)
-                                    .aria_label(&aria)
-                                    .response();
-                                if let Some(inc) = &incoming_text {
-                                    ui.text(inc)
-                                        .w_fill()
-                                        .ml(theme.spacing.small)
-                                        .text_size(theme.typography.description)
-                                        .text_color(theme.palette.description_text)
-                                        .truncate();
+                        segal_cpui::view!(ui, theme, {
+                            <col class="w-full gap-sm">
+                                {
+                            for (lane, heading_key) in lanes {
+                                let lane_nodes: Vec<&NodeMeta> = catalog.iter().filter(|m| m.lane == lane).collect();
+                                if lane_nodes.is_empty() {
+                                    continue;
                                 }
-                                resp
-                            });
-                            if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
-                                ui.focus(&resp);
-                                self.pending_focus = None;
+                                ui.text(heading_key.to_string())
+                                    .text_size(theme.typography.description)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.palette.secondary_text);
+                                for meta in lane_nodes {
+                                    let is_selected = selected_id == Some(meta.id.as_str());
+                                    let is_roving = self.roving_focus_id.as_deref() == Some(meta.id.as_str());
+                                    let kw_port = kw_target
+                                        .as_ref()
+                                        .and_then(|(tid, plabel)| (tid == &meta.id).then_some(plabel.as_str()));
+                                    let sep = astarot_i18n::keys::io_flow::LIST_SEPARATOR.to_string();
+                                    let incoming_names: Vec<&str> = project
+                                        .graph
+                                        .edges
+                                        .iter()
+                                        .filter(|e| e.to[0] == meta.id)
+                                        .filter_map(|e| catalog.iter().find(|m| m.id == e.from[0]).map(|m| m.title.as_str()))
+                                        .collect();
+                                    let incoming_text = (!incoming_names.is_empty()).then(|| {
+                                        tr!(ng::multi_input::VERTICAL_INPUTS, list = incoming_names.join(&sep)).to_string()
+                                    });
+                                    let base_aria = node_aria_label(meta, is_selected);
+                                    let mut aria = if let Some(plabel) = kw_port {
+                                        format!("{base_aria} · → {plabel}")
+                                    } else {
+                                        base_aria
+                                    };
+                                    if let Some(inc) = &incoming_text {
+                                        aria = format!("{aria}\n{inc}");
+                                    }
+                                    let short_status = &meta.status_line;
+                                    let label = if let Some(plabel) = kw_port {
+                                        format!("{:02}  {} · → {} · {}", meta.number, meta.title, plabel, short_status)
+                                    } else {
+                                        format!("{:02}  {} · {}", meta.number, meta.title, short_status)
+                                    };
+                                    let resp = ui.key(("ng-vnode", meta.id.as_str()), |ui| {
+                                        let resp = ui.button(&label)
+                                            .tooltip(&aria)
+                                            .small()
+                                            .when(is_selected || kw_port.is_some(), |b| b.primary())
+                                            .when(!is_selected && kw_port.is_none(), |b| b.outline())
+                                            .w_fill()
+                                            .tab_stop(is_roving)
+                                            .aria_label(&aria)
+                                            .response();
+                                        if let Some(inc) = &incoming_text {
+                                            ui.text(inc)
+                                                .w_fill()
+                                                .ml(theme.spacing.small)
+                                                .text_size(theme.typography.description)
+                                                .text_color(theme.palette.description_text)
+                                                .truncate();
+                                        }
+                                        resp
+                                    });
+                                    if self.inline_rename.as_ref().is_some_and(|edit| edit.node_id == meta.id) {
+                                        self.rename_field(ui, can_edit_graph, events);
+                                    }
+                                    if self.pending_focus.as_deref() == Some(meta.id.as_str()) {
+                                        ui.focus(&resp);
+                                        self.pending_focus = None;
+                                    }
+                                    if is_roving {
+                                        self.entry = Some(resp);
+                                    }
+                                    if resp.clicked() {
+                                        self.roving_focus_id = Some(meta.id.clone());
+                                        events.push(CanvasEvent::SelectNode {
+                                            id: meta.id.clone(),
+                                            focus_inspector: false,
+                                        });
+                                    }
+                                    row_resps.push((meta.id.clone(), resp));
+                                }
                             }
-                            if is_roving {
-                                self.entry = Some(resp);
-                            }
-                            if resp.clicked() {
-                                self.roving_focus_id = Some(meta.id.clone());
-                                events.push(CanvasEvent::SelectNode {
-                                    id: meta.id.clone(),
-                                    focus_inspector: false,
-                                });
-                            }
-                            row_resps.push((meta.id.clone(), resp));
-                        }
-                    }
+                                }
+                            </col>
                         });
                     })
                     .1
@@ -1543,7 +1608,7 @@ impl GraphCanvas {
         edges_snapshot: &[PaintedEdge],
         catalog: &[NodeMeta],
         selected_id: Option<&str>,
-        wheel_zoom: bool,
+        pending_view: Option<Camera>,
         can_edit_graph: bool,
         events: &mut Vec<CanvasEvent>,
     ) {
@@ -1556,9 +1621,7 @@ impl GraphCanvas {
             return;
         }
         let pointer = ui.input().pointer;
-        let pointer_over_panel = covered || pointer.is_some_and(|(x, y)| {
-            self.notice_rects.into_iter().chain([self.overlay_rect]).flatten().any(|r| r.contains(x, y))
-        });
+        let pointer_over_panel = covered || pointer.is_some_and(|at| self.over_panel(at));
         let tools_rect = self.tools_rect;
         let over_tools = |(x, y): (f32, f32)| tools_rect.is_some_and(|r| r.contains(x, y));
         let pointer_over_overlay = pointer_over_panel || pointer.is_some_and(over_tools);
@@ -1604,16 +1667,24 @@ impl GraphCanvas {
             }
         }
 
-        if let Some(DragGesture::Resize { id, origin, start, width }) = self.drag.clone() {
+        if let Some(DragGesture::Resize { id, origin, start, width }) = &mut self.drag {
             if !can_edit_graph || ui.take_key(Key::Escape) || ui.input().secondary {
                 self.drag = None;
             } else {
-                let width = pointer.map_or(width, |(x,_)| (start + ((x - origin) / self.camera.zoom).round() as i32).clamp(GraphNode::MIN_WIDTH, GraphNode::MAX_WIDTH));
+                let next = pointer.map_or(*width, |(x, _)| {
+                    (*start + ((x - *origin) / self.camera.zoom).round() as i32)
+                        .clamp(GraphNode::MIN_WIDTH, GraphNode::MAX_WIDTH)
+                });
                 if ui.input().down {
-                    self.drag = Some(DragGesture::Resize { id, origin, start, width });
+                    if *width == next {
+                        return;
+                    }
+                    *width = next;
                 } else {
+                    if next != *start {
+                        events.push(CanvasEvent::ResizeNode { id: id.clone(), width: next });
+                    }
                     self.drag = None;
-                    if width != start { events.push(CanvasEvent::ResizeNode { id, width }); }
                 }
             }
             ui.request_repaint();
@@ -1626,6 +1697,20 @@ impl GraphCanvas {
                 self.placing_kind = None;
                 self.placing_label = None;
                 events.push(CanvasEvent::CancelPlacement);
+                return;
+            }
+            if can_edit_graph && ui.input().preedit.is_empty() && ui.take_key(Key::Enter) {
+                let bottom = nodes_by_id.values().map(|node| {
+                    let card = self.card(node);
+                    (card.y + card.h).ceil() as i32
+                }).max().unwrap_or(40);
+                // Never clamp onto a card at the coordinate limit. Leave placement active
+                // so the user can choose another position or cancel it.
+                if bottom <= 49_960 {
+                    self.placing_kind = None;
+                    self.placing_label = None;
+                    events.push(CanvasEvent::PlaceNodeAt { kind, xy: [40, bottom + 40] });
+                }
                 return;
             }
             if pointer_in_viewport && ui.input().secondary {
@@ -1653,35 +1738,11 @@ impl GraphCanvas {
             return;
         }
 
-        // 1. Pinch zoom (trackpad pinch or Ctrl+wheel via CPUI).
-        // `Ui::pinch_on` already returns viewport-local coordinates (`pinch.center - rect.origin`).
-        let pinch = ui.pinch_on(bg_resp).or_else(|| {
-            let mut pinch = ui.input().pinch.filter(|pinch| over_tools(pinch.center))?;
-            pinch.center = (pinch.center.0 - viewport.x, pinch.center.1 - viewport.y);
-            Some(pinch)
-        });
-        if !pointer_over_panel && let Some(pinch) = pinch {
-            let next = self.camera.zoom * pinch.factor;
-            self.camera.zoom_at(pinch.center.0, pinch.center.1, next);
+        // A menu, field or another gesture had first refusal of the wheel or pinch.
+        if !pointer_over_panel && let Some(next) = pending_view {
+            self.camera = next;
             events.push(CanvasEvent::CameraChanged);
-        }
-
-        // 2. Mouse wheel over viewport: bare wheel zooms by default (22%..180%).
-        let scroll_y = ui.input().scroll;
-        let scroll_x = ui.input().scroll_x;
-        if wheel_in_viewport && (scroll_y.abs() > f32::EPSILON || scroll_x.abs() > f32::EPSILON) {
-            let (px, py) = pointer.unwrap_or((viewport.x + viewport.w * 0.5, viewport.y + viewport.h * 0.5));
-            let lx = px - viewport.x;
-            let ly = py - viewport.y;
-            if wheel_zoom || ui.input().command {
-                let factor = (-scroll_y / 240.0).clamp(-0.5, 0.5).exp();
-                let next = self.camera.zoom * factor;
-                self.camera.zoom_at(lx, ly, next);
-            } else {
-                self.camera.pan_x = (self.camera.pan_x - scroll_x).clamp(-PAN_LIMIT, PAN_LIMIT);
-                self.camera.pan_y = (self.camera.pan_y - scroll_y).clamp(-PAN_LIMIT, PAN_LIMIT);
-            }
-            events.push(CanvasEvent::CameraChanged);
+            ui.request_repaint();
         }
 
         // 3. Keyboard navigation & Delete on focused node or selected edge.
@@ -1894,7 +1955,9 @@ impl GraphCanvas {
                         if dx.hypot(dy) > 3.0 {
                             moved = true;
                         }
-                        if still_down && moved {
+                        // The last movement can arrive together with the button release.
+                        let released = if middle { ui.input().middle_released } else { ui.input().released };
+                        if moved && (still_down || released) && !ui.input().cancel {
                             self.camera.pan_x = (start_pan.0 + dx).clamp(-PAN_LIMIT, PAN_LIMIT);
                             self.camera.pan_y = (start_pan.1 + dy).clamp(-PAN_LIMIT, PAN_LIMIT);
                             events.push(CanvasEvent::CameraChanged);
@@ -1932,13 +1995,7 @@ impl GraphCanvas {
                                 .find(|m| m.id == id)
                                 .map(|m| m.title.clone())
                                 .unwrap_or_default();
-                            self.inline_rename = Some(InlineRenameState {
-                                node_id: id,
-                                original: current_title.clone(),
-                                text: current_title,
-                                needs_focus: true,
-                                was_focused: false,
-                            });
+                            self.begin_rename(id, current_title);
                         } else {
                             self.multi_selected.clear();
                             events.push(CanvasEvent::SelectNode { id, focus_inspector: false });
@@ -2041,6 +2098,12 @@ impl GraphCanvas {
         }
     }
 
+    fn begin_rename(&mut self, node_id: String, text: String) {
+        self.inline_rename = Some(InlineRenameState {
+            node_id, original: text.clone(), text, needs_focus: true, was_focused: false,
+        });
+    }
+
     fn handle_node_keyboard(
         &mut self,
         ui: &mut Ui<'_>,
@@ -2060,7 +2123,9 @@ impl GraphCanvas {
                 ui.take_key(key)
             }
         };
-        if pressed(ui, Key::Right) || pressed(ui, Key::Down) {
+        if can_edit_graph && pressed(ui, Key::F2) {
+            self.begin_rename(current_id.to_owned(), catalog[pos].title.clone());
+        } else if pressed(ui, Key::Right) || pressed(ui, Key::Down) {
             if pos + 1 < catalog.len() {
                 let next_id = catalog[pos + 1].id.clone();
                 self.request_focus_node(next_id.clone());

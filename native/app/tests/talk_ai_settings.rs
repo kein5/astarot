@@ -672,3 +672,46 @@ fn chatgpt_plan_requires_consent_before_sign_in_and_blocks_start_until_signed_in
     assert_eq!(stage.app.urls.opened(), vec!["https://chatgpt.com/settings/usage"]);
     assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai")));
 }
+
+#[test]
+fn codex_selection_requires_opt_in_and_reviews_the_saved_folder_without_starting() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start_with(|settings, services| {
+        settings["TALK_AI_PROVIDER"] = "chatgpt_plan".into();
+        services.audio = Arc::new(Headset);
+        services.talk_ai.codex_spawn = Arc::new(|| panic!("choosing Codex must not run it"));
+    });
+    let config = run.link.backend().core().config();
+    let mut stage = mount(&run, 870.);
+    assert!(!stage.says("codex login"));
+    config.write_json(keys::EXPERIMENTAL_FEATURES, serde_json::json!({"talk_ai_codex":true})).unwrap();
+    stage.frames_until("updated catalog", |s| s.find(Role::ComboBox, "AI service").is_some());
+    stage.tab_to(Role::ComboBox, "AI service");
+    stage.key(Key::Down);
+    stage.frames_until("Codex selected", |s| config.read(keys::TALK_AI_PROVIDER) == "codex" && s.says("codex login"));
+    assert!(!config.read(keys::TALK_AI_CODEX_CONSENT));
+    assert!(stage.node(Role::Button, "Start conversation").is_disabled());
+    stage.click(Role::Button, "Copy Codex sign-in command");
+    assert_eq!(stage.clipboard.as_deref(), Some("codex login"));
+    assert!(stage.app.urls.opened().is_empty());
+    stage.click(Role::CheckBox, "Allow Talk AI to send tasks to Codex");
+    stage.frames_until("consent saved", |_| config.read(keys::TALK_AI_CODEX_CONSENT));
+    assert!(stage.node(Role::Button, "Start conversation").is_disabled());
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().to_str().unwrap();
+    stage.click(Role::TextInput, "Working folder");
+    stage.type_text(folder);
+    stage.key(Key::Enter);
+    stage.frames_until("folder saved", |s| config.read(keys::TALK_AI_CODEX_WORKDIR) == folder
+        && !s.node(Role::Button, "Start conversation").is_disabled());
+    stage.click(Role::Button, "Start conversation");
+    stage.frames_until("review", |s| s.find(Role::Button, "Agree and start").is_some());
+    assert!(stage.says(folder) && stage.says("Read only") && stage.says("Send each task manually"));
+    stage.click(Role::Button, "Cancel");
+    assert_eq!(run.link.talk_ai().phase, Phase::Idle);
+    config.write_json(keys::EXPERIMENTAL_FEATURES, serde_json::json!({"talk_ai_codex":false})).unwrap();
+    stage.frames(4);
+    assert!(stage.says("turn on both Talk AI and Codex Talk AI"));
+    assert!(stage.find(Role::TextInput, "Working folder").is_none());
+    assert!(!run.received().iter().any(|e| e.starts_with("/set/enable/talk_ai") || e.ends_with("_sign_in")));
+}
