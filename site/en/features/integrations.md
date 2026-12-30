@@ -12,6 +12,12 @@ Prepare OBS or a tool that can connect to a WebSocket server. For connections fr
 
 ### Show captions in a stream (OBS browser source)
 
+::: warning Before you go live
+The new OBS caption filtering and TXT output described below are development build features. In the stable release (v0.12.0), OBS may show the original text if translation fails.
+
+Make a private test recording and check what appears on screen before you go live.
+:::
+
 By default OBS receives only translations of your final microphone speech. No translation means no caption, even if the translator returns the original on failure.
 
 Allow typed messages, other voices and OCR separately in Advanced. Reload existing browser sources after updating.
