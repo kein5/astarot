@@ -12,7 +12,7 @@ What the columns mean:
 - CPUI returns an empty release list for `/get/data/available_releases`. In CPUI, `/run/update_software` reports a download failure. Use the update page to install an update.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (618: get 268, set 160, delete 16, enable 53, disable 56, run 65)
+## Requests (621: get 269, set 160, delete 16, enable 54, disable 57, run 65)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -151,6 +151,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/mic_confirm_before_send` | get | accepted |  |
 | `/set/enable/mic_confirm_before_send` | enable | accepted |  |
 | `/set/disable/mic_confirm_before_send` | disable | accepted |  |
+| `/get/data/mic_fast_translation` | get | accepted |  |
+| `/set/enable/mic_fast_translation` | enable | accepted |  |
+| `/set/disable/mic_fast_translation` | disable | accepted |  |
 | `/get/data/speaker_threshold` | get | accepted |  |
 | `/set/data/speaker_threshold` | set | accepted |  |
 | `/get/data/speaker_automatic_threshold` | get | accepted |  |
@@ -784,7 +787,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - CPUIでは`/get/data/available_releases`は空の一覧を返す。`/run/update_software`は取得失敗を返す。更新にはアプリの更新画面を使う。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（618件: 取得 268、設定 160、削除 16、有効化 53、無効化 56、実行 65）
+## 要求（621件: 取得 269、設定 160、削除 16、有効化 54、無効化 57、実行 65）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -923,6 +926,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/mic_confirm_before_send` | 取得 | 可 |  |
 | `/set/enable/mic_confirm_before_send` | 有効化 | 可 |  |
 | `/set/disable/mic_confirm_before_send` | 無効化 | 可 |  |
+| `/get/data/mic_fast_translation` | 取得 | 可 |  |
+| `/set/enable/mic_fast_translation` | 有効化 | 可 |  |
+| `/set/disable/mic_fast_translation` | 無効化 | 可 |  |
 | `/get/data/speaker_threshold` | 取得 | 可 |  |
 | `/set/data/speaker_threshold` | 設定 | 可 |  |
 | `/get/data/speaker_automatic_threshold` | 取得 | 可 |  |

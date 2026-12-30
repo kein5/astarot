@@ -878,6 +878,10 @@ config_page:
             label: "Mic input max queued messages"
             desc: "Maximum number of transcribed messages that can pile up before being sent. If more pile up, the oldest ones are discarded without being sent to VRChat."
         # #1622: recognized microphone lines wait in the message box until the user sends them.
+        mic_fast_translation:
+            label: "Translate microphone speech sooner"
+            lead: "Translation can finish sooner, but extra speech recognition and translation increase processing load. If the words change, you may wait longer for a new translation."
+            desc: "Takes effect the next time Mic input starts. Requires the bundled Qwen3-ASR 0.6B model, 350 ms of silence and M2M100 418M on the CPU. Turn off line confirmation to use this option."
         mic_confirm_before_send:
             label: "Check recognized lines before sending"
             desc: "Puts what Mic input recognizes in the message box instead of sending it. Send a line from there as you send what you type; until then it is not translated, spoken or sent. The message box is in the control panel. Noise and lines the word filter takes are not put there."

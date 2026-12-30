@@ -433,6 +433,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     });
     // Read as each line is recognized (#1622).
     b.switch("mic_confirm_before_send", keys::MIC_CONFIRM_BEFORE_SEND, true);
+    b.switch("mic_fast_translation", keys::MIC_FAST_TRANSLATION, true);
 
     b.get("/get/data/speaker_threshold", OPEN, keys::SPEAKER_THRESHOLD);
     b.command("/set/data/speaker_threshold", OPEN, |core, value: Int| {
@@ -1399,6 +1400,9 @@ impl Core {
             }
             CoreSwitch::MicConfirmBeforeSend => {
                 super::settings::set_switch(self, keys::MIC_CONFIRM_BEFORE_SEND, enabled)
+            }
+            CoreSwitch::MicFastTranslation => {
+                super::settings::set_switch(self, keys::MIC_FAST_TRANSLATION, enabled)
             }
             CoreSwitch::ManagedRouteRenameNotice => {
                 if enabled { Reply::status(404, "Not found") } else { self.close_rename_notice_command() }

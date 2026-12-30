@@ -434,6 +434,7 @@ pub enum CoreSwitch {
     MicVadFilter,
     SpeakerVadFilter,
     MicConfirmBeforeSend,
+    MicFastTranslation,
     ManagedRouteRenameNotice,
     ConvertMessageToHiragana,
     ConvertMessageToRomaji,
@@ -462,7 +463,7 @@ pub enum CoreSwitch {
 
 impl CoreSwitch {
     /// All defined switch variants, for exhaustive lock-key and route tests.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::AutoMicSelect,
         Self::AutoSpeakerSelect,
         Self::SendMessageToVrc,
@@ -485,6 +486,7 @@ impl CoreSwitch {
         Self::MicVadFilter,
         Self::SpeakerVadFilter,
         Self::MicConfirmBeforeSend,
+        Self::MicFastTranslation,
         Self::ManagedRouteRenameNotice,
         Self::ConvertMessageToHiragana,
         Self::ConvertMessageToRomaji,
@@ -541,6 +543,7 @@ impl CoreSwitch {
             Self::MicVadFilter => "mic_vad_filter",
             Self::SpeakerVadFilter => "speaker_vad_filter",
             Self::MicConfirmBeforeSend => "mic_confirm_before_send",
+            Self::MicFastTranslation => "mic_fast_translation",
             Self::ManagedRouteRenameNotice => "managed_route_rename_notice",
             Self::ConvertMessageToHiragana => "convert_message_to_hiragana",
             Self::ConvertMessageToRomaji => "convert_message_to_romaji",
@@ -614,7 +617,9 @@ impl CoreSwitch {
             (Self::SpeakerVadFilter, true) => "/set/enable/speaker_vad_filter",
             (Self::SpeakerVadFilter, false) => "/set/disable/speaker_vad_filter",
             (Self::MicConfirmBeforeSend, true) => "/set/enable/mic_confirm_before_send",
+            (Self::MicFastTranslation, true) => "/set/enable/mic_fast_translation",
             (Self::MicConfirmBeforeSend, false) => "/set/disable/mic_confirm_before_send",
+            (Self::MicFastTranslation, false) => "/set/disable/mic_fast_translation",
             (Self::ManagedRouteRenameNotice, true) => "/set/enable/managed_route_rename_notice",
             (Self::ManagedRouteRenameNotice, false) => "/set/disable/managed_route_rename_notice",
             (Self::ConvertMessageToHiragana, true) => "/set/enable/convert_message_to_hiragana",

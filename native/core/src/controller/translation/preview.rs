@@ -30,6 +30,10 @@ pub(super) fn take(
 
 impl Core {
     pub(in crate::controller) fn preview_languages(&self) -> Option<(String, String, String)> {
+        // Opt in before opening a second socket. Recheck before each inference, too.
+        if !self.config().read(keys::MIC_FAST_TRANSLATION) || self.config().read(keys::MIC_CONFIRM_BEFORE_SEND) {
+            return None;
+        }
         let snapshot = Snapshot::capture(self, &REALTIME_MIC, None);
         if !snapshot.translation_enabled || snapshot.engine != LOCAL_ENGINE || snapshot.weight != "m2m100_418M-ct2-int8" {
             return None;

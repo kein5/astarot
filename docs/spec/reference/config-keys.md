@@ -14,7 +14,7 @@ These keys belong to the app. Plans have their own files. Rust types and descrip
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (193)
+## Keys saved in config.json (194)
 
 | Key | Rust type | Type and validation | Default | Saving | Description |
 |---|---|---|---|---|---|
@@ -188,6 +188,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `SELECTED_DEEPGRAM_MODEL` | `Option<String>` | str or null (one of `SELECTABLE_DEEPGRAM_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |  |
 | `MIC_WORD_FILTER` | `Vec<String>` | validated by `word_filter` | `[]` | batched after 2 seconds | Words a recognized microphone line must not contain. |
 | `MIC_CONFIRM_BEFORE_SEND` | `bool` | bool | `false` | batched after 2 seconds | A recognized microphone line waits in the message box instead of being sent (#1622). |
+| `MIC_FAST_TRANSLATION` | `bool` | bool | `false` | batched after 2 seconds | Prepare local translations while waiting for the microphone final (#556). |
 | `SELECTED_TRANSLATION_ENGINES` | `TabEngines` | validated by `translation_engines_check` | `{"1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2"}` | batched after 2 seconds | The engine of each tab. |
 | `SELECTED_YOUR_LANGUAGES` | `YourLanguages` | validated by `languages_check` | `{"1": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "2": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "3": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}}` | batched after 2 seconds | The user's languages of each tab. |
 | `SELECTED_TARGET_LANGUAGES` | `TargetLanguages` | validated by `languages_check` | `{"1": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "2": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "3": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}}` | batched after 2 seconds | The target languages of each tab. |
@@ -280,7 +281,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（193件）
+## config.jsonに保存するキー（194件）
 
 | キー | Rustの型 | 型・検証 | 既定値 | 保存 | 説明（英語） |
 |---|---|---|---|---|---|
@@ -454,6 +455,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTED_DEEPGRAM_MODEL` | `Option<String>` | str か null（`SELECTABLE_DEEPGRAM_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |  |
 | `MIC_WORD_FILTER` | `Vec<String>` | 検証 `word_filter` | `[]` | 2秒後にまとめて | Words a recognized microphone line must not contain. |
 | `MIC_CONFIRM_BEFORE_SEND` | `bool` | bool | `false` | 2秒後にまとめて | A recognized microphone line waits in the message box instead of being sent (#1622). |
+| `MIC_FAST_TRANSLATION` | `bool` | bool | `false` | 2秒後にまとめて | Prepare local translations while waiting for the microphone final (#556). |
 | `SELECTED_TRANSLATION_ENGINES` | `TabEngines` | 検証 `translation_engines_check` | `{"1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2"}` | 2秒後にまとめて | The engine of each tab. |
 | `SELECTED_YOUR_LANGUAGES` | `YourLanguages` | 検証 `languages_check` | `{"1": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "2": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "3": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}}` | 2秒後にまとめて | The user's languages of each tab. |
 | `SELECTED_TARGET_LANGUAGES` | `TargetLanguages` | 検証 `languages_check` | `{"1": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "2": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "3": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}}` | 2秒後にまとめて | The target languages of each tab. |
