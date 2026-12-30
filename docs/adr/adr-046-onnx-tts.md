@@ -28,9 +28,11 @@ The Rust app already ships ONNX Runtime 1.31.0 for other features.
 
 ## 2. Decision
 
-Limit the exception to ADR-012 §§2.2–2.4 to mili-tts suqing and K2-3481 (Japanese, US English and Mandarin) on Windows and Linux x64.
+This decision covers the local prototype under ADR-012 §2.3 step 4. Product adoption under §2.4 remains subject to the comparison in section 7.
 
-Use the existing CPU library without a GPU or Python.
+Limit the experiment to mili-tts suqing and K2-3481 (Japanese, US English and Mandarin) on Windows and Linux x64.
+
+Keep the process-wide ORT library selected for translation. Run TTS on the CPU even when translation uses a GPU build. Neither a GPU nor Python is required.
 
 Run reviewed ONNX graphs locally and keep pronunciation rules in Rust.
 
@@ -42,7 +44,9 @@ Cancel queued audio on failure and report the error without switching voices.
 
 ## 3. Alternatives considered
 
-A speech.cpp port needs three new synthesis paths or adapters.
+Neither the bundled [model list](https://github.com/nyosegawa/speech.cpp/blob/5397d2bc8bd61063ac279468cf1a88ce381746e6/docs/models.md) nor the families at upstream revision 94dd8f5f include these models. Suqing already comes in GGUF, but the container supplies neither the phoneme mapping nor the synthesis code. We have not verified GGUF conversion for either K2 family.
+
+A speech.cpp port needs three new synthesis paths or adapters. It cannot serve as the reference for this experiment until those paths exist. The ONNX graphs can be checked directly against the original implementations.
 
 Using the published English and Mandarin graphs would also require upstream coordination.
 
@@ -94,7 +98,7 @@ Disable affected voices if a safe update is unavailable.
 
 ## 7. Open questions
 
-Before distribution the maintainers must compare native alternatives on both platforms.
+Before approving product use, record the feasibility of an upstream port and compare native alternatives on both platforms in a follow-up ADR.
 
 Measure latency, memory, package size and maintenance cost.
 
@@ -114,13 +118,19 @@ ASTAROT 4ad3b998 が同梱する speech.cpp v0.20.3 には mili-tts、chibi-tts�
 
 ## 2. 判断
 
-ADR-012 の2.2～2.4節の例外は Windows と Linux の x64 で mili-tts の suqing と K2-3481（日本語・米国英語・普通話）を使う場合に限る。既存の CPU 版を使い、GPU と Python は必要としない。確認済みの ONNX を端末で実行し、読みの規則は Rust で処理する。
+今回は ADR-012 の2.3節の手順4に沿ってローカルでの試作に使う方式を決めた。2.4節に基づく製品への採用には7節の比較が必要になる。
+
+試作は Windows と Linux の x64 で mili-tts の suqing と K2-3481（日本語・米国英語・普通話）を使う場合に限る。翻訳用に選んだ ORT ライブラリを共有する。翻訳が GPU 版を使う場合も読み上げは CPU で動かす。GPU と Python は必須ではない。確認済みの ONNX を端末で実行し、読みの規則は Rust で処理する。
 
 読みの推論モデルは別途審査する。取得時の同意と停止、ミュート、RVC の独立操作を維持する。
 
 失敗時は再生待ちの音声を破棄し、声を切り替えずにエラーを知らせる。
 
 ## 3. 検討した代案
+
+[同梱版の一覧](https://github.com/nyosegawa/speech.cpp/blob/5397d2bc8bd61063ac279468cf1a88ce381746e6/docs/models.md)にも上流の 94dd8f5f の実装にも対象のモデルはない。suqing は GGUF で配布されているが、形式が同じでも音素の対応表と合成処理が必要になる。K2 の2系統は GGUF に変換できるか未確認。
+
+移植が済むまで speech.cpp では元の実装と照合できない。ONNX は元の実装と直接照合できる。
 
 speech.cpp に移植する場合は3系統の合成処理か接続処理を追加し、英中の公開モデルを使えるよう上流と調整する必要がある。上流が断ったという事実はない。
 
@@ -148,6 +158,6 @@ speech.cpp が対応したときや脆弱性を直せないときに見直す。
 
 ## 7. 未決事項
 
-配布前に保守担当者が両 OS でネイティブ実装と比較する。対象は再生までの時間とメモリ、配布サイズ、保守の負担とする。
+製品への採用を承認する前に上流への移植の可否を調べ、両 OS でネイティブ実装と比較する。結果は後続の ADR に記録する。対象は再生までの時間とメモリ、配布サイズ、保守の負担とする。
 
 段階1では移植版に対する速度の優位は確かめていない。読みの範囲と INT4 を標準にするかは言語別の PR で決める。
