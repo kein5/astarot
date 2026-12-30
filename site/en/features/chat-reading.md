@@ -35,6 +35,8 @@ Reads the text of chatboxes shown on the VRChat screen, so it can be logged or t
 
 ### Narrow where to read
 
+Drag the corners of the box in the preview to fit the chatbox. Use the sliders beside it for fine adjustments.
+
 - "Reading area" is the part of the VRChat window to read. Enclosing only where chatboxes appear is faster and picks up less world text. The default is the whole window.
 - "Only read chatbox-style text" reads only light text on a dark background, the way VRChat's chatbox looks. Turn it off if some chatboxes are not read; world signs and menus are then read too.
 

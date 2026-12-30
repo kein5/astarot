@@ -1,6 +1,6 @@
 # ライブCLIの使い方
 
-**既定ではASTAROTはライブCLI接続を受け付けません。** 0.11.0からは、同じPCの端末やスクリプトから`astarot-cli`で実行中のASTAROTを操作できます。
+**既定ではASTAROTはライブCLI接続を受け付けません。** 同じPCの端末やスクリプトから`astarot-cli`で実行中のASTAROTを操作できます。
 
 ## 接続して状態を確認する
 
@@ -22,6 +22,10 @@ astarot-cli --mode live --json plan list
 ```sh
 astarot-cli --mode live --json live watch
 ```
+
+## ローカルのMCPクライアントで状態を調べる
+
+[プロトコル2対応のCLI](../features/cli)を使い、クライアントから`astarot-cli --mode live live mcp`を起動します。`astarot_pipeline_activity`で動作中の機能を、`astarot_pipeline_readiness`で準備状況を確認できます。
 
 ## ワークフローを保存して切り替える
 

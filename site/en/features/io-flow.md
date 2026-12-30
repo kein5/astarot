@@ -10,13 +10,15 @@ ASTAROT opens on the graph. To copy the default workflow, press the **Edit a cop
 
 ### Add and connect nodes
 
+On an empty canvas, add the first node or choose a template. A mark on an input port means you can connect several wires to it.
+
 1. Press **Add node** and choose what to add.
 2. Press the place for it on the graph. To stop, press **Cancel** below the graph or Esc.
 3. Drag from an output port to an input port on the next card. Audio connects to audio inputs, and text to text inputs. The captions card has two inputs, **Text (original)** and **Text (translated)**. Hover over a port to see its name.
 
 A translation input accepts several wires. A plugin input accepts only one. If you replace a wire by mistake, press **Undo**.
 
-A new card starts on, except Talk AI, VRC chat, Avatar Link and plugins, which start off. The first time you turn on Talk AI, Avatar Link or VRC chat, ASTAROT asks you to confirm what will happen.
+Talk AI, VRC chat, Avatar Link and plugins start off. When a card asks for confirmation, follow the progress indicator and review each step before turning it on. The VRC chat details show which safeguards you cannot change.
 
 Without an Avatar Link node, the workflow follows your Experimental settings as before. To control the link per workflow, add **Avatar Link** under **Extension**. It needs no wires. Turn on the link in Experimental settings and confirm at least one node when you turn it on. **Stop all** resets the values sent to your avatar before closing OSC.
 
@@ -29,9 +31,13 @@ Speech recognition (ASR) and text to speech (TTS) have a card for each engine. C
 
 Set the model and the API key under Settings → "Speech recognition (ASR)" and "Text to speech (TTS)". You can also choose the voice in the details of a text to speech card, which open on the right when you select it. Only that card uses this voice. For the voices of VOICEVOX and similar engines, the credit and the terms of use are under the choice.
 
-The default workflow runs with the engines chosen in the settings. So does a workflow made with an earlier version, until you save it. Saving gives its cards the engines they have at that moment, and later changes in the settings do not affect them. To use another engine, replace the card with the one of that engine.
+The default workflow runs with the engines chosen in the settings. For older files, follow the [conversion steps](../guide/install#before-update) before editing.
+
+Saving gives its cards the engines they have at that moment, and later changes in the settings do not affect them. To use another engine, replace the card with the one of that engine.
 
 ### Turn on a workflow
+
+When asked to switch, check both the running workflow and the one you are about to start.
 
 Press the switch to the right of the workflow's name in the sidebar. **Apply this route** at the upper left of the graph does the same. If another workflow is running, ASTAROT stops it before it switches.
 
@@ -62,6 +68,27 @@ You make, change and save workflows in the graph only. If you open another workf
 Apply the workflow to register its hotkeys. For example, connect a Hotkey trigger to a phrase and set the hotkey to `Ctrl+F9`. Choose a different key if a saved action already uses it. ASTAROT pauses hotkeys while you record a new one.
 
 Connect a microphone or speaker to an Audio level trigger and set the threshold in dBFS. The trigger listens only during speech recognition. While the level stays at or above the threshold, it can fire again after each cooldown. It cannot start a screen capture.
+
+### Control which messages get through
+
+Under **Triggers & Control**, use **Rate limit** to pass at most one message per interval. Use **Debounce** to suppress duplicates or messages that arrive too close together. A counter can pass every third message, for example. You can also delay messages or open and close a gate.
+
+- Connect a trigger to **Phrase source** for a fixed reply. Use **Random choice** to pick from a list.
+- Connect **Language detect** to **Conditional switch** to route text by language. Detection runs offline. You can also branch by keyword or speaker.
+- Under **Recognition & Transform**, use **Replace & filter** with a regular expression to replace matching text. A template can add the speaker's name, and **Text split** can divide long lines for the chatbox.
+- To use text you confirm in TRIMASEL, connect **TRIMASEL input** to translation or speech, turn it on and apply the workflow.
+
+### Match captions to audio
+
+Use **Audio mixer** to combine sources and **Audio gain** to adjust the level. To show captions before you hear the voice, leave **Caption delay** at zero and put **Audio delay** on the audio path. If a preset adds that node, connect it yourself.
+
+### Capture a region or send output locally
+
+Choose an area in **Screen region capture** and review the capture permission. Each button press or hotkey captures one image. Connect the image output to an image input.
+
+The image and its recognized text stay on the receiving side. They cannot reach the VRChat chatbox or public audio. After **Stop all**, you need to confirm capture again.
+
+**Local file append** writes lines to a .txt, .csv or .jsonl file in a folder ASTAROT manages. **Local OSC send** can send only to your PC or a private LAN address.
 
 ## Use a workflow from the control panel
 
@@ -96,6 +123,8 @@ The menu of the icon (right mouse button) has the name of the workflow that is o
 
 ## Save text, subtitles or speech
 
+Check the file formats under each source before saving. If you see several notices, address the save error first, then review the file warnings.
+
 In the graph, select an input card in your copy and turn on the formats under **File outputs**. TXT saves the original text. SRT saves the original subtitles or the first translation. WAV saves speech before voice conversion. WAV for typed messages excludes Talk AI proxy replies. Turn on text to speech for WAV.
 
 If speech stops unexpectedly, you can play the WAV file to hear the audio saved up to that point. If no speech audio arrives, ASTAROT does not create a WAV file.
@@ -117,6 +146,8 @@ If the private subfolder was renamed, the search misses its files. Enter the ren
 The search lists up to 64 files in total. On Linux, it checks the private subfolder first. If it finds 64 files there, it skips the selected folder without a warning. To check both locations yourself, show hidden files in your file manager. Look for names starting with `astarot-` and ending in `.part` in both `.astarot-parts-<UID>` and the selected folder itself. On Windows, check the selected folder directly.
 
 ## Share a workflow
+
+Before exporting, compare the list of data the file includes with the list of data that stays on your PC.
 
 Open the menu of the workflow in the sidebar with the right mouse button or Shift+F10, and choose **Export to a file**. The menu beside the name of the open workflow has it too. Review what the file will hold, enter the full path to a new .json file and press **Check destination folder**. Check the resolved path before you press **Export**. The file holds the cards with their places, connections, names and settings, and the languages and translators of the language presets. The dialog shows the names that you gave to cards before you export. The file leaves out the workflow name, devices, reference recordings, chosen plugins, what you agreed to, folder, keys and conversations. Unsaved changes are not in it either. If export fails, a partial file may remain. Choose a new file name and export again before sharing.
 

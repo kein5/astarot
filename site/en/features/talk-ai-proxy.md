@@ -6,7 +6,7 @@ route: talk-ai-proxy
 
 Open Settings → Experimental and turn on Talk AI. If Experimental is missing, select More pages. This adds the Talk AI page and a separate switch for proxy conversation. Neither switch starts a conversation. Turning Talk AI off ends either kind of conversation.
 
-- **Direct conversation.** ASTAROT sends your microphone audio and instructions to the service you choose. Sharing screen images requires separate consent.
+- **Direct conversation.** ChatGPT Plan receives your words as text. Other services receive microphone audio and instructions. Sharing screen images requires separate consent.
 - **Proxy conversation.** ASTAROT sends the service a transcript of recent speech around you, along with the names you answer to and your note. It sends no microphone audio or screen images.
 
 Charges depend on your plan with the service.

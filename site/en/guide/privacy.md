@@ -66,6 +66,7 @@ Turning off usage data does not make every feature offline. Services you choose 
 | LLM translation engines (OpenAI, Gemini, Groq, OpenRouter, PLaMo, OpenAI-compatible, LM Studio, Ollama) | The service or server you choose | The text to translate and up to five recent messages (your chat and microphone utterances and others' speech from speaker transcription), each with a timestamp (hour and minute). When speaker diarization is on, voice labels ("A", "B" and so on) are included without the names you assigned |
 | Checking translation and speech recognition engines | Services whose API key you saved | The API key and a model-list request. At startup this goes only to the selected engines, and to other engines when you select them. No conversation is sent |
 | Cloud speech recognition (Groq Whisper, OpenAI Whisper, Deepgram, custom Whisper server) | The service or server you choose | The audio of each utterance |
+| ChatGPT Plan in [Talk AI](../features/talk-ai) | OpenAI | What you say as text or type, plus one screen image only when you choose to attach it |
 | [Talk AI](../features/talk-ai) (OpenAI Realtime, Gemini Live or your vLLM-Omni server) | The service or server you choose (asks for consent on every start) | Microphone audio until the session ends, your instructions, and (only after you start screen sharing and agree separately) images of the shared window, headset view or monitor |
 | [Talk AI proxy conversation](../features/talk-ai-proxy) (experimental) | OpenAI or the OpenAI-compatible server you choose (asks for consent on every start) | Your call names, situation note and recent speech as text (the newest line from Listening and up to 12 earlier lines, including prior proxy replies). Each line includes elapsed seconds and, when speaker diarization is on, voice labels ("A", "B" and so on) without assigned names. No audio or microphone input is sent |
 
@@ -110,6 +111,8 @@ When you change the URL of an OpenAI-compatible server or Custom Whisper server,
 - Optional API keys for external `speech.cpp` servers are stored in the OS credential store instead of `config.json`. Changing the URL while a key is saved asks you to re-enter or remove the key so it is never sent automatically to the new URL.
 
 ## What is stored on your PC
+
+ChatGPT sign-in tokens stay in the OS credential store. If you [register your voice](../features/transcription), a full backup of your settings folder may include identifying voice data. Shared workflows exclude it.
 
 - **Settings file (`config.json`)**: stores the keys for the OBS browser source and WebSocket.
 - **API keys**: keys for translation, speech recognition and [Talk AI](../features/talk-ai) (OpenAI Realtime and Gemini Live, stored separately from other keys) are kept in the OS credential store rather than `config.json` (Credential Manager on Windows, Secret Service such as GNOME Keyring or KWallet on Linux). Up to 0.5.2, keys were stored in `secrets.json` beside `config.json` (encrypted for the signed-in user on Windows); starting an updated version moves them to the credential store. Any key that cannot be moved stays in `secrets.json` and keeps working. On Linux, if no keyring is running or it is locked, a newly entered key lasts only until ASTAROT closes.
