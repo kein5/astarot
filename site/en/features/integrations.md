@@ -12,7 +12,9 @@ Prepare OBS or a tool that can connect to a WebSocket server. For connections fr
 
 ### Show captions in a stream (OBS browser source)
 
-By default OBS receives only translations of your final microphone speech. No translation means no caption, even if the translator returns the original on failure. Allow typed messages, other voices and OCR separately in Advanced. Reload existing browser sources after updating.
+By default OBS receives only translations of your final microphone speech. No translation means no caption, even if the translator returns the original on failure.
+
+Allow typed messages, other voices and OCR separately in Advanced. Reload existing browser sources after updating.
 
 1. Turn on "Enable OBS Browser Source".
 2. Press the copy button on the "OBS URL" row in the app to copy the URL, including its key. With the default host and port, it has the form `http://127.0.0.1:2232/obs?token=<key>`. The key is masked on screen but included when copied.
