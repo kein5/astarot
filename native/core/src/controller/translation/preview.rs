@@ -24,8 +24,17 @@ pub(super) fn take(
 ) -> Option<String> {
     let ready = std::mem::take(slot).upgrade()?;
     let input = &ready.input;
-    (input.text == text && input.source == source && input.target == target && &input.setup == setup
-        && input.generation == generation && (ready.current)()).then(|| ready.output.clone())
+    if input.text != text || input.source != source || &input.setup != setup
+        || input.generation != generation || !(ready.current)()
+    {
+        return None;
+    }
+    // Destinations race for the model lock. A sibling must leave the result for its target.
+    if input.target != target {
+        *slot = Arc::downgrade(&ready);
+        return None;
+    }
+    Some(ready.output.clone())
 }
 
 impl Core {
@@ -108,9 +117,10 @@ mod tests {
     }
 
     #[test]
-    fn only_one_matching_final_can_use_the_translation() {
+    fn a_sibling_target_leaves_the_translation_for_one_matching_final() {
         let result = prepared(true);
         let mut slot = Arc::downgrade(&result);
+        assert_eq!(take(&mut slot, "続きます。", "ja", "fr", &setup(), 4), None);
         let mut consume = || take(&mut slot, "続きます。", "ja", "en", &setup(), 4);
         assert_eq!(consume().as_deref(), Some("It continues."));
         assert_eq!(consume(), None);
@@ -122,7 +132,6 @@ mod tests {
         for (live, text, from, to, model, generation) in [
             (true, "続きます。次です。", "ja", "en", setup(), 4),
             (true, "続きます。", "ko", "en", setup(), 4),
-            (true, "続きます。", "ja", "fr", setup(), 4),
             (true, "続きます。", "ja", "en", other, 4),
             (true, "続きます。", "ja", "en", setup(), 5),
             (false, "続きます。", "ja", "en", setup(), 4),
