@@ -224,19 +224,35 @@ fn stalled_upload(cancel_upload: bool) -> std::io::ErrorKind {
     let (peer, _) = listener.accept().unwrap();
     socket2::SockRef::from(socket.tcp()).set_send_buffer_size(8192).unwrap();
     socket2::SockRef::from(&peer).set_recv_buffer_size(8192).unwrap();
-    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
     assert!(socket.deadline().is_some());
-    if !cancel_upload {
-        socket.set_deadline(Some(Instant::now() + Duration::from_millis(250)));
-    }
+    let (full, ready) = std::sync::mpsc::channel();
     let (done, result) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(move || {
-            let error = socket.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap_err();
-            let _ = done.send(error.kind());
+            // A single large write can succeed even with small buffers on Windows.
+            // Disable waiting during setup so we can observe actual backpressure.
+            let block = [b'x'; 16 * 1024];
+            socket.set_deadline(None);
+            loop {
+                match socket.write(&block) {
+                    Ok(n) => assert_ne!(n, 0),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("filling the send buffer: {e}"),
+                }
+            }
+            let wait = if cancel_upload { TIMEOUT } else { Duration::from_millis(250) };
+            socket.set_deadline(Some(Instant::now() + wait));
+            full.send(()).unwrap();
+            // More space may become available as in-flight bytes are acknowledged.
+            loop {
+                if let Err(error) = socket.write_all(&block) {
+                    let _ = done.send(error.kind());
+                    break;
+                }
+            }
         });
+        ready.recv_timeout(TIMEOUT).expect("the send buffer never filled");
         if cancel_upload {
-            assert_eq!(peer.peek(&mut [0]).unwrap(), 1);
             cancel.cancel();
         }
         let outcome = result.recv_timeout(Duration::from_secs(3));
