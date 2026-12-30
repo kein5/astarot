@@ -768,10 +768,19 @@ where
         match (expected, supplied) {
             (Some(expected), Some(supplied)) if !expected.trim().is_empty() && tokens_match(&supplied, &expected) => {
                 let port = check.obs_port.load(Ordering::Acquire);
-                let legacy = port != 0 && request.headers().get("origin")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse::<tokio_tungstenite::tungstenite::http::Uri>().ok())
-                    .is_some_and(|uri| uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") {443} else {80}) == port);
+                // The old page opened "/" on location.hostname. Compare the two hosts
+                // in this handshake, so aliases work without classifying unrelated origins
+                // on the same port as OBS. New pages use the explicit /obs path.
+                use tokio_tungstenite::tungstenite::http::{Uri, uri::Authority};
+                let headers = request.headers();
+                let origin = headers.get("origin").and_then(|h| h.to_str().ok()?.parse::<Uri>().ok());
+                let target = headers.get("host").and_then(|h| h.to_str().ok()?.parse::<Authority>().ok());
+                let legacy = port != 0 && request.uri().path() == "/"
+                    && origin.zip(target).is_some_and(|(origin, host)| {
+                        let default_port = if origin.scheme_str() == Some("https") { 443 } else { 80 };
+                        origin.port_u16().unwrap_or(default_port) == port
+                            && origin.host().is_some_and(|name| name.eq_ignore_ascii_case(host.host()))
+                    });
                 let feed = if request.uri().path() == "/obs" || legacy { Feed::Obs } else { Feed::Conversation };
                 *remember.lock().unwrap_or_else(|e| e.into_inner()) = Some((expected, feed));
                 Ok(response)
