@@ -1287,7 +1287,15 @@ impl NodeValues {
             }
         }
         if let Some(voice) = &self.voice {
-            settings.japanese_voice.clone_from(voice);
+            if let Some(tag) = astarot_tts::onnx::language(voice) {
+                let model = if tag == "ja" { "japanese" } else { "multilingual" };
+                settings.language_voices.insert(tag.into(), astarot_tts::settings::LanguageVoice { model: model.into(), voice: voice.clone() });
+            } else {
+                if settings.language_voices.get("ja").is_some_and(|v| v.voice.starts_with("onnx:")) {
+                    settings.language_voices.remove("ja");
+                }
+                settings.japanese_voice.clone_from(voice);
+            }
         }
         if let Some((_, voice)) = self.engine_voice.as_ref().filter(|(engine, _)| *engine == settings.japanese_engine) {
             settings.engine_voice_id.clone_from(&voice.id);
@@ -1645,6 +1653,22 @@ mod tests {
         assert!(plan.used_instead(&second).is_none());
         plan.graph.set_node_enabled(asr[0], false).unwrap();
         assert_eq!(of(&plan.graph, TextSource::Mic), Some(second));
+    }
+
+    #[test]
+    fn a_speech_node_switches_only_its_local_language_assignment() {
+        let common = VoiceSettings::read_fields(&json!({"language_voices":{
+            "zh":{"model":"multilingual","voice":"onnx:suqing-zh-CN"},
+            "ja":{"model":"japanese","voice":"onnx:k2-ja"}
+        }})).unwrap();
+        let select = |id: &str| NodeValues { voice: Some(id.into()), ..Default::default() }
+            .over_voice(&common, &EngineVoices::default());
+        let chinese = select("onnx:k2-zh-CN");
+        assert_eq!(chinese.local_voice("zh"), Ok(Some("onnx:k2-zh-CN")));
+        assert_eq!(chinese.local_voice("ja"), Ok(Some("onnx:k2-ja")));
+        let ordinary = select("none");
+        assert_eq!(ordinary.local_voice("ja"), Ok(None));
+        assert_eq!(ordinary.local_voice("zh"), Ok(Some("onnx:suqing-zh-CN")));
     }
 
     #[test]

@@ -183,6 +183,7 @@ impl Drop for AuditionLease {
 /// last press that uses it): an ON shares it, and the last of the two to let go stops it.
 #[derive(Default)]
 struct TtsOwner {
+    local: Vec<astarot_tts::onnx::VoiceLease>,
     owned: HashMap<&'static str, u64>,
     held: HashMap<&'static str, u64>,
     auditioned: HashMap<&'static str, (u64, u64)>,
@@ -243,6 +244,7 @@ pub struct Voice {
     voicevox_places: VoicevoxPlaces,
     /// In-app `irodori-cpu` (ADR-031): Linux CPU-only Irodori-TTS v5 worker.
     irodori_cpu: IrodoriCpu,
+    local_voices: astarot_tts::onnx::LocalVoices,
     /// Where in-app `irodori-cpu` finds its shipped binary, downloads and isolated cache.
     irodori_cpu_places: IrodoriCpuPlaces,
     /// The saved phrases being sent whose audio plays in place of reading them aloud (#1746): the
@@ -623,6 +625,8 @@ impl Voice {
         irodori_cpu.on_left_change(Arc::new(move || readiness.poke()));
         // Japanese from an installed engine (ADR-008), in-app VOICEVOX (ADR-019), or Linux
         // in-app `irodori-cpu` (ADR-031).
+        let local_voices = astarot_tts::onnx::LocalVoices::default();
+        let local = local_voices.clone();
         let installed = astarot_tts::engines::engine_factory();
         let in_app = voicevox.clone();
         let in_app_irodori = irodori_cpu.clone();
@@ -632,6 +636,9 @@ impl Voice {
             }
             if engine == tts_settings::IRODORI_CPU {
                 return Ok(Box::new(in_app_irodori.clone()));
+            }
+            if engine == astarot_tts::onnx::ENGINE {
+                return Ok(Box::new(local.clone()));
             }
             installed(engine, url)
         }));
@@ -772,6 +779,7 @@ impl Voice {
             voicevox,
             voicevox_places,
             irodori_cpu,
+            local_voices,
             irodori_cpu_places,
             saved_phrases: Mutex::new(HashMap::new()),
             recorder: recording::Recorder::new(),
@@ -828,6 +836,9 @@ impl Voice {
         let leaves_voicevox = in_app(&self.bus.settings()) && !in_app(&settings);
         let leaves_irodori = is_irodori(&self.bus.settings()) && !is_irodori(&settings);
         self.bus.configure(settings);
+        if let Some(core) = self.core() {
+            self.refresh_local_voices(&core);
+        }
         if leaves_voicevox {
             self.voicevox.stop();
         }
@@ -1032,10 +1043,9 @@ impl Voice {
         Self::roles_of(core, &self.bus.settings(), core.config().read(keys::ENABLE_TRANSLATION))
     }
 
-    /// The roles TTS reads in with `settings`, `translating` or not: the languages that the modes
-    /// read, of the preset that translates typed chat and of the one that translates the
-    /// microphone, each as its server's role, before checking playback output.
-    pub(crate) fn speech_roles(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
+    // Resolve the same inputs for server startup and local session ownership. Keep
+    // duplicate languages: each active route owns a lease, including TRIMASEL inputs.
+    fn speech_languages(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<String>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
             return Err(UiErrorCode::TtsSourceNotSelected.as_str());
         }
@@ -1087,9 +1097,32 @@ impl Voice {
                 }
             }
         }
+        Ok(languages)
+    }
+
+    fn refresh_local_voices(&self, core: &Core) {
+        let settings = self.bus.settings();
+        let mut owner = self.owner.lock().unwrap();
+        if !self.bus.tts_enabled() || !settings.language_voices.values().any(|v| v.voice.starts_with("onnx:")) {
+            owner.local.clear();
+            return;
+        }
+        // Build the replacement first. A route still using the same voice keeps its
+        // session even if the graph or the other routes changed.
+        owner.local = Self::speech_languages(core, &settings, core.config().read(keys::ENABLE_TRANSLATION))
+            .unwrap_or_default().iter().filter_map(|language| {
+                let tag = tts_settings::language_tag(language).ok()?;
+                self.local_voices.acquire(settings.local_voice(tag).ok()??, tag)
+            }).collect();
+    }
+
+    pub(crate) fn speech_roles(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         let mut roles = Vec::new();
-        for language in languages {
+        for language in Self::speech_languages(core, settings, translating)? {
             let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;
+            if settings.local_voice(tag).map_err(|_| TtsCode::TtsEngineVoiceMissing.as_str())?.is_some() {
+                continue;
+            }
             let role = settings.role_for_tag(tag);
             if !roles.contains(&role) {
                 roles.push(role);
@@ -1242,6 +1275,7 @@ impl Voice {
         if !enabled {
             return Err(UiErrorCode::TtsStateChanged.as_str());
         }
+        self.refresh_local_voices(core);
         Ok(())
     }
 
@@ -1408,11 +1442,12 @@ impl Voice {
             // registers under (#1971): an ON that comes after reads the generation this moves on,
             // so it keeps no worker of in-app VOICEVOX before the ONs under way are cancelled,
             // and their starts of the worker leave its worker alone (`InAppVoicevox::prepare`).
-            let owner = self.owner.lock().unwrap();
+            let mut owner = self.owner.lock().unwrap();
             for attempt in &owner.attempts {
                 attempt.store(true, Ordering::SeqCst);
             }
             self.bus.set_enabled(false, None);
+            owner.local.clear();
         }
         // OFF also cancels an ON that is still waiting for its server.
         self.release_tts_servers(core, None, true);
@@ -1494,6 +1529,7 @@ impl Voice {
                 let Some(generation) = self.tts_dependency(core, role, run) else { return };
                 // Settings, Stop and Mute can change the epoch without this lock.
                 if self.bus.set_enabled(false, Some(generation)) {
+                    owner.local.clear();
                     break;
                 }
             }
@@ -1752,6 +1788,11 @@ impl Voice {
     pub(crate) fn stop_workflow_voice(&self, core: &Core, generation: u64, current: impl Fn() -> bool) -> bool {
         if !current() { return false; }
         self.stop_voice(core);
+        {
+            let mut owner = self.owner.lock().unwrap();
+            if !current() { return false; }
+            owner.local.clear();
+        }
         if !current() { return false; }
         self.recorder.stop();
         if !current() { return false; }
@@ -2751,6 +2792,13 @@ impl Core {
             .map_err(|_| RouteCode::SourceBridgeSourceInvalid.as_str())
     }
 
+    pub(crate) fn refresh_local_speech(&self) {
+        if let Some(voice) = self.voice() && voice.bus.tts_enabled() {
+            let _settings = voice.settings_lock.lock().unwrap();
+            voice.refresh_local_voices(self);
+        }
+    }
+
     pub(crate) fn enable_tts_command(self: &Arc<Self>, on: TtsOn) -> Reply {
         with_voice(self, |voice| voice.enable_tts(self, Some(on)))
     }
@@ -3220,6 +3268,8 @@ impl Core {
         if !voice.direct.close(Duration::from_secs(3)) {
             self.step("[voice] input forwarding shutdown unconfirmed");
         }
+        voice.owner.lock().unwrap().local.clear();
+        voice.local_voices.close();
         if !voice.bus.close(Duration::from_secs(5)) {
             self.step("shutdown: TTS did not stop within 5s");
         }
@@ -3464,6 +3514,123 @@ mod tests {
         assert!(owner.join(Duration::from_secs(2)), "the run's waiter is left behind");
         assert!(registry.owned(&address).is_none() && registry.external_count() == 0);
         drop(watches);
+    }
+
+    #[test]
+    #[ignore = "requires ADR-046 local fixtures and CPU ORT"]
+    fn local_onnx_activation_and_switch() {
+        use crate::config::{LanguageChoice, TABS};
+        use std::time::Instant;
+        assert_eq!(std::env::var("ORT_DISABLE_TELEMETRY").as_deref(), Ok("1"));
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = core.voice().unwrap();
+        let cases = [
+            (
+                "zh",
+                "Chinese Simplified",
+                "China",
+                "onnx:suqing-zh-CN",
+                "你好",
+                17664,
+            ),
+            (
+                "zh",
+                "Chinese Simplified",
+                "China",
+                "onnx:k2-zh-CN",
+                "你好，世界！",
+                37376,
+            ),
+            ("ja", "Japanese", "Japan", "onnx:k2-ja", "こんにちは", 29184),
+            (
+                "en",
+                "English",
+                "United States",
+                "onnx:k2-en-US",
+                "Hello, world!",
+                28928,
+            ),
+        ];
+        let select = |i: usize| {
+            let (tag, _, _, id, _, _) = cases[i];
+            VoiceSettings::read_fields(&json!({
+                    "mode":"original", "output_device":"Speakers",
+                    "language_voices":{(tag):{"model":if tag == "ja" {"japanese"} else {"multilingual"},"voice":id}}
+                })).unwrap()
+        };
+        let wait = |i: usize| {
+            let start = Instant::now();
+            while !voice.local_voices.ready(cases[i].3, cases[i].0) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "voice {i} never became ready"
+                );
+                std::thread::sleep(Duration::from_micros(100));
+            }
+        };
+        let pcm = |i: usize| {
+            let (tag, _, _, _, text, n) = cases[i];
+            let (mut frames, _) = voice
+                .bus
+                .synthesize(text, Some(tag), &CancelToken::new())
+                .unwrap();
+            assert_eq!(frames.next().unwrap().unwrap().pcm().len(), 2 * n);
+        };
+        for round in 0..10 {
+            for (i, &(tag, language, country, id, _, _)) in cases.iter().enumerate() {
+                let mut your = core.config().read(keys::SELECTED_YOUR_LANGUAGES);
+                for tab in TABS {
+                    *your.tab_mut(tab).unwrap().first_mut().unwrap() =
+                        LanguageChoice::new(language, country, true);
+                }
+                core.config()
+                    .write(keys::SELECTED_YOUR_LANGUAGES, your)
+                    .unwrap();
+                voice.configure_speech(select(i));
+                assert!(voice.owner.lock().unwrap().local.is_empty());
+                let generation = voice.bus.status().tts_generation;
+                let start = Instant::now();
+                let reply = voice.enable_tts(&core, Some(TtsOn { generation }));
+                let returned = start.elapsed();
+                assert_eq!(reply.status, 200, "{id} {:?}", reply.result);
+                wait(i);
+                let ready = start.elapsed();
+                pcm(i);
+                println!(
+                    "on {round} {id} {:.3} {:.3} {:.3}",
+                    returned.as_secs_f64() * 1000.,
+                    ready.as_secs_f64() * 1000.,
+                    start.elapsed().as_secs_f64() * 1000.
+                );
+                if tag == "zh" {
+                    let j = 1 - i;
+                    let next = select(j);
+                    let start = Instant::now();
+                    voice.configure_speech(next);
+                    let returned = start.elapsed();
+                    assert!(!voice.local_voices.ready(id, tag));
+                    wait(j);
+                    let ready = start.elapsed();
+                    pcm(j);
+                    println!(
+                        "switch {round} {} {:.3} {:.3} {:.3}",
+                        cases[j].3,
+                        returned.as_secs_f64() * 1000.,
+                        ready.as_secs_f64() * 1000.,
+                        start.elapsed().as_secs_f64() * 1000.
+                    );
+                }
+                if round == 0 {
+                    assert!(voice.stop_workflow_voice(&core, 0, || true));
+                    assert!(cases.iter().all(|c| !voice.local_voices.ready(c.3, c.0)));
+                }
+                voice.disable_tts(&core);
+                assert!(cases.iter().all(|c| !voice.local_voices.ready(c.3, c.0)));
+            }
+        }
+        core.close_voice();
     }
 
     // #1971: text to speech that is on starts no server when the tab or the settings change: only a

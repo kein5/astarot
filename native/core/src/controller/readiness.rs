@@ -505,7 +505,14 @@ impl Core {
                 engine_voice_missing: false,
                 voice_ready: Some(true),
             },
-            Ok(roles) if !roles.is_empty() => {
+            Err(code) if code == astarot_tts::Code::TtsEngineVoiceMissing.as_str() => Speech {
+                reads_nothing: false,
+                output_missing,
+                translation_off: false,
+                engine_voice_missing: true,
+                voice_ready: Some(false),
+            },
+            Ok(roles) => {
                 let japanese_needed = roles.contains(&"japanese");
                 let multilingual_needed = roles.contains(&"multilingual");
                 let engine_voice_missing = japanese_needed

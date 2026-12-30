@@ -7,7 +7,7 @@
 //! Speech servers are fakes on loopback ports (`common::fake_tts`) or the speech.cpp stand-in
 //! (`fake-speech-core`); outputs, microphones and the managed route's gate are in memory
 //! (`common::fake_voice`); the RVC worker is the `fake-rvc-worker` stand-in. No model, GPU,
-//! audio device or network outside this PC.
+//! audio device or network outside this PC. The ignored ADR-046 test uses local models.
 //!
 //! [`src-python/test/test_voice_settings_patches.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_voice_settings_patches.py
 //! [`test_voice_route_monitor_mute.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_voice_route_monitor_mute.py
@@ -3740,4 +3740,35 @@ fn irodori_cpu_speaks_on_linux_and_refuses_windows_and_missing_fast_24k() {
     run.ui.ok("/run/disable_tts", None);
     assert_eq!(launcher.stops.load(Ordering::SeqCst), 1, "worker stops when TTS turns off");
     run.ui.stop();
+}
+
+#[test]
+#[ignore = "requires the ADR-046 local fixtures and CPU ONNX Runtime"]
+fn local_onnx_reads_through_the_core_and_respects_mute() {
+    assert_eq!(std::env::var("ORT_DISABLE_TELEMETRY").as_deref(), Ok("1"));
+    let run = start(json!({}), Platform::Windows);
+    let saved = run.settings(json!({
+        "mode":"original", "output_device": OUTPUT,
+        "language_voices":{"ja":{"model":"japanese","voice":"onnx:k2-ja"}}
+    }));
+    assert_eq!(saved["status"], 200, "{saved}");
+    let answer = run.enable();
+    assert_eq!(answer["status"], 200, "{answer}");
+    let mut attempt = 0;
+    eventually("the Japanese session accepts a new message", || {
+        let status = run.status();
+        if status["completed"] == 1 { return true; }
+        if status["errors"] == attempt {
+            if attempt > 0 { assert_eq!(status["last_error"], "tts_engine_not_ready", "{status}"); }
+            attempt += 1;
+            run.ui.ok("/run/send_message_box", Some(json!({"id":format!("local-{attempt}"), "message":"こんにちは。ありがとう。"})));
+        }
+        false
+    });
+    eventually("two complete local sentences", || run.played_on(OUTPUT) == (29184 + 33792) * 2);
+    run.ui.ok("/run/mute_voice", None);
+    assert_eq!(run.status()["muted"], true);
+    run.ui.ok("/run/send_message_box", Some(json!({"id":"muted", "message":"こんにちは。"})));
+    run.ui.stop();
+    assert_eq!(run.voice.played().iter().filter(|p| p.device == OUTPUT).map(|p| p.bytes.len()).sum::<usize>(), (29184 + 33792) * 2);
 }

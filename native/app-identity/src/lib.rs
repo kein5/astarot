@@ -279,6 +279,8 @@ pub mod env {
 
     /// A loopback HTTP receiver that takes the usage events in place of the real one.
     pub const TELEMETRY_URL: &str = "ASTAROT_TELEMETRY_URL";
+    /// Local fixtures for the ADR-046 experiment.
+    pub const ONNX_TTS_DIR: &str = "ASTAROT_ONNX_TTS_DIR";
     /// A local file the speech timings are appended to while measuring.
     pub const VOICE_TRACE: &str = "ASTAROT_VOICE_TRACE";
     /// `1` adds the `gc_pauses` field to the records of [`VOICE_TRACE`] (empty in Rust; Python

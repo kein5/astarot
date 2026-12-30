@@ -12,6 +12,8 @@ name = "astarot_tts"
 
 [dependencies]
 num-integer.workspace = true
+astarot-onnx-runtime = { path = "../onnx-runtime" }
+ort = { workspace = true, features = ["std", "api-17"] }
 # The names the app goes by outside its code (ADR-014): the timing record's variables.
 astarot-app-identity = { path = "../app-identity" }
 # The connections to the speech.cpp servers (#1343).
