@@ -2453,6 +2453,7 @@ impl Core {
                                 utility_gen,
                                 epoch,
                                 *spec,
+                                upstream,
                                 Arc::clone(&snapshot),
                                 id.clone(),
                                 source.to_owned(),
@@ -3290,20 +3291,8 @@ impl Core {
                     let session = voices.map(|v| v.session.as_str()).unwrap_or("");
                     event["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
                 }
-                if (config.read(keys::OBS_BROWSER_SOURCE) || config.read(keys::OBS_TEXT_FILE))
-                    && let Some(mut caption) = obs_caption(spec, upstream, &outcomes, speakers, |key| config.read(key))
-                {
-                    if config.read(keys::OBS_NAMES) {
-                        let session = voices.map(|v| v.session.as_str()).unwrap_or("");
-                        caption["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
-                    }
-                    if config.read(keys::OBS_TEXT_FILE) {
-                        self.write_obs_text(super::obs_text::format_caption(&caption), &current);
-                    }
-                    if config.read(keys::OBS_BROWSER_SOURCE) && current()
-                        && let Some(a) = self.adapters() && a.obs_send(&caption.to_string()).is_err() {
-                        self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
-                    }
+                if self.send_obs_translation(spec, upstream, &outcomes, voices, &current).is_err() {
+                    self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
                 }
                 if let Some(Err(_)) = self.websocket_send(&event.to_string()) {
                     self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
@@ -3906,6 +3895,35 @@ impl Core {
         });
     }
 
+    fn send_obs_translation(
+        &self,
+        spec: &Spec,
+        upstream: Upstream,
+        outcomes: &[super::translation::Translated],
+        voices: Option<&Voices>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(), astarot_adapters::websocket::SendError> {
+        let config = self.config();
+        if !(config.read(keys::OBS_BROWSER_SOURCE) || config.read(keys::OBS_TEXT_FILE)) || !current() {
+            return Ok(());
+        }
+        let speakers = voices.map(|v| v.speakers.as_slice()).unwrap_or(&[]);
+        let Some(mut caption) = obs_caption(spec, upstream, outcomes, speakers, |key| config.read(key)) else {
+            return Ok(());
+        };
+        if config.read(keys::OBS_NAMES) {
+            let session = voices.map(|v| v.session.as_str()).unwrap_or("");
+            caption["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
+        }
+        if config.read(keys::OBS_TEXT_FILE) {
+            self.write_obs_text(super::obs_text::format_caption(&caption), current);
+        }
+        if config.read(keys::OBS_BROWSER_SOURCE) && let Some(adapters) = self.adapters() && current() {
+            adapters.obs_send(&caption.to_string())?;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn schedule_delayed_pre_translate(
         self: &Arc<Self>,
@@ -3913,6 +3931,7 @@ impl Core {
         utility_gen: u64,
         epoch: u64,
         spec: Spec,
+        upstream: Upstream,
         snapshot: Arc<Snapshot>,
         id: Option<String>,
         source: String,
@@ -3932,6 +3951,9 @@ impl Core {
             };
             if !still() {
                 return;
+            }
+            if core.send_obs_translation(&spec, upstream, &outcomes, voices.as_ref(), &still).is_err() {
+                core.output_failed("websocket", &spec, id.as_ref(), &still, &mut Vec::new());
             }
             let translations: Vec<String> = outcomes.iter().map(|o| o.text.clone()).collect();
             let joined = outcomes

@@ -539,18 +539,26 @@ async fn only_projected_captions_reach_the_browser() {
             .unwrap();
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     server.set_obs_port(2232);
-    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let mut old = format!("ws://127.0.0.1:{port}/?token={TOKEN}")
-        .into_client_request()
-        .unwrap();
-    old.headers_mut()
-        .insert("Origin", "http://127.0.0.1:2232".parse().unwrap());
-    let (mut old, _) = tokio_tungstenite::client_async(old, stream).await.unwrap();
-    wait_for_clients(&server, 3);
+    let browser = |host: &'static str, origin: &'static str| async move {
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut request = format!("ws://{host}:{port}/?token={TOKEN}").into_client_request().unwrap();
+        request.headers_mut().insert("Origin", origin.parse().unwrap());
+        tokio_tungstenite::client_async(request, stream).await.unwrap().0
+    };
+    let mut old = browser("127.0.0.1", "http://127.0.0.1:2232").await;
+    let mut alias = browser("localhost", "http://localhost:2232").await;
+    let mut lan = browser("192.168.1.10", "https://192.168.1.10:2232").await;
+    let mut unrelated = browser("127.0.0.1", "http://192.168.1.20:2232").await;
+    wait_for_clients(&server, 6);
     server.send("private").unwrap();
     server.send_obs("caption").unwrap();
     server.send_settings("settings").unwrap();
-    assert_eq!(recv_text(&mut old).await, "caption");
+    for client in [&mut old, &mut alias, &mut lan] {
+        assert_eq!(recv_text(client).await, "caption");
+        assert_eq!(recv_text(client).await, "settings");
+    }
+    assert_eq!(recv_text(&mut unrelated).await, "private");
+    assert_eq!(recv_text(&mut unrelated).await, "settings");
     assert_eq!(recv_text(&mut obs).await, "caption");
     assert_eq!(recv_text(&mut obs).await, "settings");
     assert_eq!(recv_text(&mut general).await, "private");
