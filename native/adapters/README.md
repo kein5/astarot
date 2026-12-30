@@ -6,6 +6,8 @@ This Rust crate connects the app to outside tools: OSC and OSCQuery for VRChat, 
 
 ## Connection to the app
 
+The [Anki adapter](src/anki.rs) has no caller in the app yet. See the [language learning design](../../docs/design/language-learning.md) for the planned selection and confirmation steps.
+
 Since 0.5.0, the app's core (`native/core`) has used this crate. The callers of OSC, OBS and WebSocket are in `native/core/src/controller/adapters/`, and the caller of the clipboard is `native/core/src/controller/clipboard.rs`.
 
 ## What replaces what in the Python version
@@ -87,6 +89,8 @@ The clipboard tests do not touch the real clipboard or real key input. On a fake
 外部のツールとつなぐ部分（VRChat への OSC と OSCQuery、OBS のブラウザソース、ローカルの WebSocket サーバ、クリップボードへのコピーと自動貼り付け）を受け持つ Rust クレートです。由来は Python のバックエンドの `src-python/models/` にあった `osc/`、`obs/`、`websocket/`、`clipboard/` で、Issue #283 で移しました。
 
 ## アプリとの接続
+
+[Anki との接続処理](src/anki.rs)はまだアプリから呼び出しません。文の選択と登録前の確認は[言語学習の設計](../../docs/design/language-learning.md)にまとめました。
 
 0.5.0から、アプリの中核（`native/core`）がこのクレートを使います。OSC、OBS、WebSocketの呼び出し元は `native/core/src/controller/adapters/`、クリップボードは `native/core/src/controller/clipboard.rs` です。
 
