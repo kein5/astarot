@@ -2147,6 +2147,8 @@ impl Core {
                 .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
                 .unwrap_or_else(|| endpoint.name.clone()),
         };
+        let translate_early = source == Source::Mic && bundled.is_some() && !external && resume.is_none()
+            && self.preview_languages().is_some();
         let registration = match self.begin_realtime_handoff(source, generation, bundled.as_ref()) {
             Ok(guard) => guard,
             Err(code) if code == UiErrorCode::RealtimeStaleStart.as_str() => return Err(code),
@@ -2254,6 +2256,7 @@ impl Core {
         } else {
             session
         };
+        let session = if translate_early { self.with_mic_translation(session) } else { session };
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { preview_refusal, starter, bundled, plan: plan.clone(), id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded, app: speaker_app, preset });
         state.awaiting[i] = None;

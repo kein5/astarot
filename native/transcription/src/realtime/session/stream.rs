@@ -1,5 +1,5 @@
-//! A best-effort second transcription of the same gated PCM. This worker has a
-//! display callback only. It cannot enqueue updates on the ordinary session.
+//! A best-effort second transcription of the same gated PCM. It can update a display
+//! or prepare local translation. It cannot enqueue updates on the ordinary session.
 use super::*;
 use crate::realtime::delivery::{Delivery, Display};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -13,7 +13,12 @@ type Block = (Instant, Vec<u8>);
 
 pub(super) struct Preview {
     start: Box<Start>,
-    show: Arc<Show>,
+    sink: Sink,
+}
+
+enum Sink {
+    Display(Arc<Show>),
+    Translation(Box<dyn Fn(&str, String) + Send + Sync>),
 }
 
 impl Session {
@@ -25,7 +30,26 @@ impl Session {
         start: impl Fn(&dyn Fn() -> bool) -> Result<Lease, &'static str> + Send + Sync + 'static,
     ) -> Self {
         if self.source() == Source::Mic && !self.uses_caption_child() && self.inner.options.model.id == "Haas-ja-v1.5" {
-            self.preview = Some(Arc::new(Preview { start: Box::new(start), show: delivery.display_sink() }));
+            self.preview = Some(Arc::new(Preview { start: Box::new(start), sink: Sink::Display(delivery.display_sink()) }));
+        }
+        self
+    }
+
+    /// Only the bundled server can share the microphone session for local translation.
+    pub fn with_translation_preview(
+        mut self,
+        offer: impl Fn(&str, String) + Send + Sync + 'static,
+    ) -> Self {
+        let options = &self.inner.options;
+        if self.source() == Source::Mic && !self.uses_caption_child() && self.verification.is_none()
+            && self.auth_key.is_none() && options.model.id == "Qwen3-ASR-0.6B"
+            && options.silence_duration_ms.unwrap_or(DEFAULT_SILENCE_MS) == DEFAULT_SILENCE_MS
+        {
+            let url = options.base_url.clone();
+            self.preview = Some(Arc::new(Preview {
+                start: Box::new(move |_| Ok((url.clone(), Box::new(())))),
+                sink: Sink::Translation(Box::new(offer)),
+            }));
         }
         self
     }
@@ -35,6 +59,10 @@ impl Session {
     }
 
     pub fn preview_active(&self) -> bool {
+        self.inner.options.model.id == "Haas-ja-v1.5" && self.relay_ready()
+    }
+
+    pub(super) fn relay_ready(&self) -> bool {
         self.inner.preview_ready.load(Ordering::Acquire) && !self.inner.preview_stopped.load(Ordering::Acquire)
     }
 }
@@ -153,7 +181,12 @@ impl Preview {
         if receive(socket)?["type"] != "session.created" {
             return Err(setup);
         }
-        let update = json!({"type":"session.update","session":session.settings(&options, false)});
+        let mut settings = session.settings(&options, false);
+        if matches!(self.sink, Sink::Translation(_)) {
+            // Keep the same leading context. Only the private candidate ends early.
+            settings["audio"]["input"]["turn_detection"]["silence_duration_ms"] = json!(225);
+        }
+        let update = json!({"type":"session.update","session":settings});
         socket.send(Message::text(update.to_string())).map_err(|_| setup)?;
         let answer = receive(socket)?;
         session.check_config(&answer, &options, false).map_err(|_| setup)?;
@@ -190,6 +223,19 @@ impl Preview {
                     if !live() {
                         break;
                     }
+                    let show = match &self.sink {
+                        Sink::Translation(offer) => {
+                            if update.is_final && !update.text.is_empty() {
+                                limit = limits.pending;
+                                let text = terms.corrected(&update.text);
+                                if !speechcpp::echoes_vocabulary(&text, &session.inner.options.vocabulary) {
+                                    offer(ns, text);
+                                }
+                            }
+                            continue;
+                        }
+                        Sink::Display(show) => show,
+                    };
                     if update.state == "partial" {
                         update.text = terms.corrected(&update.text);
                         if speechcpp::echoes_vocabulary(&update.text, &session.inner.options.vocabulary) {
@@ -206,7 +252,7 @@ impl Preview {
                             limit = limits.pending;
                         }
                     }
-                    (self.show)(Display::from_stream(update));
+                    show(Display::from_stream(update));
                 }
                 pending = events
                     .pending_ids()
@@ -220,8 +266,10 @@ impl Preview {
             Err("preview_ended")
         })();
         session.inner.preview_ready.store(false, Ordering::Release);
-        for discard in withdrawals.into_values() {
-            (self.show)(Display::from_stream(discard));
+        if let Sink::Display(show) = &self.sink {
+            for discard in withdrawals.into_values() {
+                show(Display::from_stream(discard));
+            }
         }
         result
     }

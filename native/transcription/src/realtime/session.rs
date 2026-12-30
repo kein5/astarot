@@ -1150,7 +1150,7 @@ impl Session {
                         if let Some(w) = &mut window { w.append(&block); }
                         let bytes = pcm::bytes(&block);
                         socket.audio(&bytes).map_err(|_| Failure::session("send_failed"))?;
-                        if let Some(relay) = &relay && self.preview_active() {
+                        if let Some(relay) = &relay && self.relay_ready() {
                             relay.offer(bytes, heard);
                         }
                     }
@@ -1696,6 +1696,31 @@ mod tests {
         };
         let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
         Session::new(Source::Mic, options, endpoint, Arc::new(NoDevice))
+    }
+
+    #[test]
+    fn private_translation_never_replaces_caption_partials_or_the_ordinary_turn_boundary() {
+        let qwen = || {
+            let mut mic = session();
+            Arc::get_mut(&mut mic.inner).unwrap().options.model.id = "Qwen3-ASR-0.6B".into();
+            mic
+        };
+        let attach = |mic: Session| mic.with_translation_preview(|_, _| panic!("no audio sent"));
+        let mic = attach(qwen());
+        assert!(mic.preview.is_some());
+        mic.inner.preview_ready.store(true, Ordering::Release);
+        assert!(mic.relay_ready());
+        assert!(!mic.preview_active());
+        let settings = mic.settings(&serde_json::Map::new(), false);
+        assert_eq!(settings["audio"]["input"]["turn_detection"]["silence_duration_ms"], 350);
+        mic.stop_preview();
+        assert!(!mic.relay_ready());
+
+        let mut custom = qwen();
+        Arc::get_mut(&mut custom.inner).unwrap().options.silence_duration_ms = Some(500);
+        assert!(attach(custom).preview.is_none());
+        assert!(attach(qwen().with_auth_key(Some(AuthKey("key".into())))).preview.is_none());
+        assert!(attach(session()).preview.is_none());
     }
 
     #[test]
