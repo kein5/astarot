@@ -65,9 +65,11 @@ impl SettingsApp {
             ui.close_dialog(DIALOG);
             return;
         }
+        let mut delivered = false;
         if let Some(rx) = &draft.pending {
             match rx.try_recv() {
                 Ok(true) => {
+                    delivered = true;
                     draft.body.clear();
                     draft.pending = None;
                 }
@@ -104,7 +106,11 @@ impl SettingsApp {
                             field
                         }
                         .response();
-                        focus_when_shown(ui, &field);
+                        if delivered && foreground {
+                            ui.focus(&field);
+                        } else {
+                            focus_when_shown(ui, &field);
+                        }
                         if draft.unknown {
                             ui.text(text::FOCUSED_UNKNOWN.to_string()).w_fill();
                         }
@@ -191,8 +197,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn focused_text_mock_keyboard_commits_to_draft_and_only_send_delivers() {
+    fn with_keyboard(
+        exercise: impl FnOnce(&mut Context, &mut Offscreen, &mut Host, Receiver<String>),
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let mut options = astarot_core::backend::Options::new(Environment {
             version: "0.10.0-test".into(),
@@ -242,24 +249,64 @@ mod tests {
         for _ in 0..3 {
             let _ = ctx.frame(&mut screen, &mut host);
         }
-        ctx.input.preedit = "きょう".into();
-        let _ = ctx.frame(&mut screen, &mut host);
-        ctx.input.preedit.clear();
-        ctx.input.text = "今日🐈".into();
-        ctx.input.push_key(Key::Enter);
-        let _ = ctx.frame(&mut screen, &mut host);
-        let _ = ctx.frame(&mut screen, &mut host);
-        let body = host.0.focused_text.as_ref().unwrap().body.clone();
-        assert_eq!(body.trim(), "今日🐈");
-        assert!(rx.try_recv().is_err());
-        ctx.input.push_key(Key::Tab);
-        let _ = ctx.frame(&mut screen, &mut host);
-        ctx.input.push_key(Key::Enter);
-        let _ = ctx.frame(&mut screen, &mut host);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), body);
+        exercise(&mut ctx, &mut screen, &mut host, rx);
         core.revoke_delivery();
         let _ = ctx.frame(&mut screen, &mut host);
         assert!(host.0.focused_text.is_none());
         let _ = link.shutdown(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn focused_text_mock_keyboard_commits_to_draft_and_only_send_delivers() {
+        with_keyboard(|ctx, screen, host, rx| {
+            ctx.input.preedit = "きょう".into();
+            let _ = ctx.frame(screen, host);
+            ctx.input.preedit.clear();
+            ctx.input.text = "今日🐈".into();
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(screen, host);
+            let _ = ctx.frame(screen, host);
+            let body = host.0.focused_text.as_ref().unwrap().body.clone();
+            assert_eq!(body.trim(), "今日🐈");
+            assert!(rx.try_recv().is_err());
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(screen, host);
+            ctx.input.push_key(Key::Enter);
+            let _ = ctx.frame(screen, host);
+            assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), body);
+        });
+    }
+
+    #[test]
+    fn focused_text_accepts_repeated_unicode_input_without_an_enter_key() {
+        with_keyboard(|ctx, screen, host, rx| {
+            ctx.set_window_focused(false);
+            ctx.input.text = "ignored".into();
+            let _ = ctx.frame(screen, host);
+            assert!(host.0.focused_text.as_ref().unwrap().body.is_empty());
+            ctx.set_window_focused(true);
+            let _ = ctx.frame(screen, host);
+
+            // Mock committed text at the CPUI boundary. ViME sends no trailing Enter.
+            for message in ["日本語 ABC", "次の文"] {
+                for ch in message.chars() {
+                    ctx.input.text.push(ch);
+                    let _ = ctx.frame(screen, host);
+                }
+                assert_eq!(host.0.focused_text.as_ref().unwrap().body, message);
+                assert!(rx.try_recv().is_err());
+                ctx.input.push_key(Key::Tab);
+                let _ = ctx.frame(screen, host);
+                ctx.input.push_key(Key::Enter);
+                let _ = ctx.frame(screen, host);
+                assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), message);
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                while host.0.focused_text.as_ref().unwrap().pending.is_some() {
+                    assert!(std::time::Instant::now() < deadline);
+                    let _ = ctx.frame(screen, host);
+                }
+                assert!(host.0.focused_text.as_ref().unwrap().body.is_empty());
+            }
+        });
     }
 }

@@ -58,7 +58,9 @@ Resident plugins start when a workflow is applied with an `init` frame and must 
 
 ## Keyboard input
 
-Connect Keyboard input (`core.focused_text_input`) to a text destination. New and imported nodes start off. Enable the node, apply the workflow and choose **Open input** in its details. Type or paste into the foreground field. Enter inserts a line break. **Send** passes the draft through the word filter and along the selected node's enabled paths. This opens no listener and does not monitor the clipboard.
+Connect Keyboard input (`core.focused_text_input`) to a text destination. New and imported nodes start off. Enable the node, apply the workflow and choose **Open input** in its details. Type or paste into the foreground field. Enter inserts a line break. **Send** passes the draft through the word filter and along the selected node's enabled paths. After a successful send, focus returns to the field if the window is still in the foreground. This opens no listener and does not monitor the clipboard.
+
+[ViME 1.2.1](https://github.com/Harukoto-Project/vime/blob/5965598619d2dfdcc52812ee1f913e80b6aa4e86/src/output.rs#L55-L93) sends Windows text input only when the current SteamVR scene owns the foreground window. ASTAROT connects to SteamVR as a background app. While VRChat runs the scene, bringing ASTAROT to the foreground cannot make ViME send text to it.
 
 The UTF-8 limit is 16 KiB. Blank text and NUL characters are rejected. Closing the dialog or stopping or reapplying the workflow discards the draft. Windows with SteamVR and Linux are unverified.
 
@@ -686,7 +688,9 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 「キーボード入力」（`core.focused_text_input`）の出力を読み上げなどにつなぎます。追加時と共有ファイルの読み込み時はオフです。オンにしてワークフローを適用し、ノードの詳細で「入力欄を開く」を押してください。
 
-前面の欄に文字を入力するか貼り付けます。Enterで改行できます。「送信」を押すとワードフィルターを通った文が選んだノードの有効な接続先に届きます。
+前面の欄に文字を入力するか貼り付けます。Enterで改行できます。「送信」を押すとワードフィルターを通った文が選んだノードの有効な接続先に届きます。送信に成功したときにウィンドウが前面にあれば、入力欄にフォーカスが戻ります。
+
+[ViME 1.2.1](https://github.com/Harukoto-Project/vime/blob/5965598619d2dfdcc52812ee1f913e80b6aa4e86/src/output.rs#L55-L93)がWindowsの文字入力を送るのは、SteamVRのシーンを描画するアプリが前面にあるときだけです。ASTAROTはバックグラウンドアプリとしてSteamVRに接続します。VRChatがシーンを描画している間は、ASTAROTを前面に出してもViMEから文字は届きません。
 
 上限はUTF-8で16 KiBです。空白だけの文やNUL文字を含む文は送れません。欄を閉じるかワークフローを停止または再適用すると下書きは消えます。
 
