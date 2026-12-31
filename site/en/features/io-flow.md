@@ -83,11 +83,11 @@ Under **Triggers & Control**, use **Rate limit** to pass at most one message per
 - Connect a trigger to **Phrase source** for a fixed reply. Use **Random choice** to pick from a list.
 - Connect **Language detect** to **Conditional switch** to route text by language. Detection runs offline. You can also branch by keyword or speaker.
 - Under **Recognition & Transform**, use **Replace & filter** with a regular expression to replace matching text. A template can add the speaker's name, and **Text split** can divide long lines for the chatbox.
-- To use text you confirm in TRIMASEL, connect **TRIMASEL input** to translation or speech, turn it on and apply the workflow.
+- To use text you confirm in TRIMASEL, connect **VR Keyboard (TRIMASEL)** to translation or speech, turn it on and apply the workflow.
 
 ### Send text from a foreground field
 
-Connect **Keyboard input** to speech or translation. Turn the node on and apply the workflow. Select the node and choose **Open input**.
+If your keyboard types into the foreground window, connect **VR Keyboard (Generic)** to speech or translation. Turn the node on and apply the workflow. Select the node and choose **Open input**.
 
 Type or paste text and use Enter for line breaks. Check the destinations and select **Send**. Windows with SteamVR and Linux are unverified.
 
