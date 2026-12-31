@@ -3,7 +3,7 @@ use astarot_i18n::{keys::{cpui::settings::fonts as text, model_downloads as acti
 use astarot_ops::downloads::{Downloads, fonts::{self, FONTS}};
 use astarot_platform::UrlOpener;
 use cpui::{FontSet, FontSpec, Ui};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
 use std::path::Path;
 use crate::{fetch_flow::{review_buttons, review_in}, model_downloads::file_size};
@@ -81,7 +81,7 @@ struct Review {
 }
 
 pub(crate) struct FontDownloads {
-    downloads: Downloads,
+    downloads: Arc<Downloads>,
     review: Option<Review>,
     active: Option<String>,
     offered: Vec<usize>,
@@ -90,7 +90,11 @@ pub(crate) struct FontDownloads {
 impl FontDownloads {
     pub fn new(data: &Path) -> Self {
         let offered = FONTS.iter().enumerate().filter_map(|(i, font)| installed(font.tag).is_none().then_some(i)).collect();
-        Self { downloads: fonts::manager(data).expect("reviewed UI font catalog"), review: None, active: None, offered }
+        Self { downloads: Arc::new(fonts::manager(data).expect("reviewed UI font catalog")), review: None, active: None, offered }
+    }
+
+    pub fn connect(&mut self, core: &astarot_core::controller::Core) {
+        self.downloads = core.share_font_downloads(Arc::clone(&self.downloads));
     }
 
     pub fn busy(&self) -> bool {

@@ -982,6 +982,7 @@ impl SettingsApp {
         }
         let snap = realtime.snapshot();
         self.sync_realtime_fields(&snap);
+        self.font_downloads.connect(realtime.backend().core());
         self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
         self.sync_live_editor_state();
@@ -1101,6 +1102,7 @@ impl SettingsApp {
         let same_settings = Arc::ptr_eq(&self.config, link.backend().core().config());
         let same_core = self.realtime.as_ref().is_none_or(|realtime| Arc::ptr_eq(realtime.link(), &link));
         if same_settings && same_core {
+            self.font_downloads.connect(link.backend().core());
             self.core_link = Some(link);
         }
         self

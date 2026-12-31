@@ -854,3 +854,26 @@ fn a_late_stop_neither_cancels_a_new_download_nor_reports_it_stopped() {
     assert_eq!(delayed.downloads, StopState::Unconfirmed);
     ui.stop();
 }
+
+#[test]
+fn stop_all_tracks_font_downloads_and_spares_a_later_start() {
+    use astarot_core::controller::messages::plan::workflow::StopState;
+    let world = World::default();
+    let ui = world.start();
+    let core = ui.backend.core();
+    let manager = (world.services().ops.model_downloads)(&ui.dir.join("ui-fonts")).unwrap();
+    let fonts = core.share_font_downloads(Arc::new(manager));
+    let earlier = core.workflow_stop_targets(core.delivery_epoch(), None);
+    let mut report = core.stop_workflow_targets(earlier);
+    assert_eq!(report.downloads, StopState::Stopped);
+    fonts.start(&consent("slow-x")).unwrap();
+    common::net::eventually("font transfer", || !world.opened().is_empty());
+    common::net::eventually("font listed", || core.workflow_downloads_idle() == Some(false));
+    assert_eq!(core.stop_workflow_targets(earlier).downloads, StopState::StillRunning);
+    assert_eq!(core.stop_workflow_resources().downloads, StopState::Stopped);
+    assert_eq!(core.workflow_downloads_idle(), Some(true));
+    assert_eq!(serde_json::to_value(fonts.state()).unwrap()["jobs"]["slow-x"]["phase"], "cancelled");
+    core.recheck_workflow_stop(earlier, &mut report);
+    assert_eq!(report.downloads, StopState::Unconfirmed);
+    ui.stop();
+}

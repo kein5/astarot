@@ -196,8 +196,8 @@ pub fn start_realtime_controller(
 /// 2. Bundled Japanese typeface discovered under `<app_dir>/fonts/`,
 ///    `<app_dir>/_internal/fonts/`, packaged Linux resource folders
 ///    (`usr/lib/astarot/_internal/fonts/`), or `<data_dir>/fonts/`.
-/// 3. OS Japanese font stack fallback (`FontStrategy::OsJapanese`) when no bundled asset is
-///    packaged yet.
+/// 3. A verified Japanese download, regardless of the language of the UI.
+/// 4. The OS Japanese font stack (`FontStrategy::OsJapanese`).
 pub fn resolve_font_strategy(folders: &AppFolders) -> FontStrategy {
     let env_override = std::env::var("ASTAROT_CPUI_FONT_FILE").ok();
     resolve_font_strategy_with_override(folders, env_override.as_deref())
@@ -221,7 +221,13 @@ pub fn resolve_font_strategy_with_override(
     search_owned.extend(astarot_core::resources::folders(&folders.app_dir));
     search_owned.push(folders.data_dir.clone());
     let search_refs: Vec<&Path> = search_owned.iter().map(PathBuf::as_path).collect();
-    FontStrategy::discover_bundled_in(&search_refs)
+    let bundled = FontStrategy::discover_bundled_in(&search_refs);
+    if bundled.font_file_path().is_some() {
+        return bundled;
+    }
+    astarot_ops::downloads::fonts::for_language("ja")
+        .and_then(|font| font.verified_path(&folders.data_dir))
+        .map_or(bundled, |path| FontStrategy::FontFile { path, fallback_os: true })
 }
 
 /// Shows the UI's text in the saved language (`UI_LANGUAGE`) and returns the language shown.
@@ -589,6 +595,27 @@ mod tests {
         )
         .expect("write empty secrets config");
         assert!(!has_legacy_inline_secrets(dir.path()));
+    }
+
+    #[test]
+    fn resolve_font_strategy_uses_only_verified_japanese_downloads_after_local_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = AppFolders {
+            state_dir: dir.path().into(),
+            app_dir: dir.path().into(),
+            data_dir: dir.path().into(),
+        };
+        let font = astarot_ops::downloads::fonts::for_language("ja").unwrap().entry();
+        let folder = dir.path().join("ui-fonts").join(font.id).join(font.revision);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(&font.artifacts[0].filename);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/NotoSansJP[wght].ttf");
+        std::fs::copy(source, &file).unwrap();
+        let resolve = |path: Option<&str>| resolve_font_strategy_with_override(&folders, path);
+        assert_eq!(resolve(None).font_file_path(), Some(file.as_path()));
+        assert_eq!(resolve(Some("custom.ttf")).font_file_path(), Some(Path::new("custom.ttf")));
+        std::fs::write(&file, b"invalid").unwrap();
+        assert_eq!(resolve(None), FontStrategy::OsJapanese);
     }
 
     #[test]
