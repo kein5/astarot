@@ -4,7 +4,7 @@
 
 ## Optional UI fonts
 
-In Appearance, choose **Download UI fonts**. The list omits recommended families already installed on the system. When all are installed, the download button is hidden. Choose a language to review the font, exact size, license, copyright and destination. Check the consent box and start the download. Changing the selection clears consent. The app verifies the file before publishing it under `ui-fonts/` in the data folder. The UI uses it after a restart if the recommended family is absent and you have not chosen another font. Without either source CPUI uses the system default. Downloading a font does not add a translation.
+In Appearance, choose **Download UI fonts**. The list omits recommended families already installed on the system. When all are installed, the download button is hidden. Select a language to see the font and its size. Open the license by name or choose **Details** for the copyright, source and storage folder. Check the consent box and start the download. Changing the selection clears consent. The app verifies the file before publishing it under `ui-fonts/` in the data folder. The UI uses it after a restart if the recommended family is absent and you have not chosen another font. Without either source CPUI uses the system default. Downloading a font does not add a translation.
 
 The font catalog in `native/ops/src/downloads/fonts.rs` uses the model download manager with a separate root and a transport limited to `raw.githubusercontent.com`. Each entry's ID includes its pinned revision. Font downloads leave the model catalog and model settings alone.
 
@@ -441,7 +441,15 @@ Archived React relay (0.8.x): The overlay relay refuses all 7 new routes (catalo
 
 ## 任意で取得するUIフォント
 
-「デザイン」の「UIフォントをダウンロード」を開きます。OSに推奨書体が入っている言語は一覧に出ません。すべて入っていると取得ボタンも表示されません。言語を選ぶと、書体、正確なサイズ、ライセンス、帰属、保存先を確認できます。同意欄にチェックを入れて取得を開始します。選択を変えるとチェックが外れます。アプリは検証したファイルをデータフォルダーの`ui-fonts/`に保存します。再起動時に、利用者が別の書体を指定しておらず、OSに推奨書体がなければ、このファイルを使います。どちらにもなければOSの標準フォントを使います。書体を取得しても画面の翻訳は増えません。
+「デザイン」の「UIフォントをダウンロード」を開きます。OSに推奨書体が入っている言語は一覧に出ません。すべて入っていると取得ボタンも表示されません。
+
+言語を選ぶと書体とサイズが表示されます。ライセンス名から原文を開けます。「詳細」には著作権表記と配布元のリンクと保存先があります。
+
+同意欄にチェックを入れて取得を開始します。選択を変えるとチェックが外れます。
+
+アプリは検証したファイルをデータフォルダーの`ui-fonts/`に保存します。利用者が書体を指定していない場合は再起動時にOSの推奨書体を探し、なければ取得したファイルを使います。
+
+どちらもなければOSの標準フォントを使います。書体を取得しても画面の翻訳は増えません。
 
 `native/ops/src/downloads/fonts.rs`の一覧はモデル取得と同じ処理を使います。保存先を分け、接続先を`raw.githubusercontent.com`に限定し、各項目のIDには固定した版を含めます。モデルの一覧や設定は変わりません。
 

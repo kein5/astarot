@@ -72,7 +72,22 @@ fn keyboard_opens_the_review_without_downloading() {
             let tree = ctx.accessibility();
             let labels = tree.nodes.iter().flat_map(|(_, n)| [n.label(), n.value()]).flatten().collect::<Vec<_>>();
             assert!(labels.iter().any(|s| s.contains("SIL Open Font License 1.1")), "{labels:?}");
-            assert!(labels.iter().any(|s| s.contains("Copyright")));
+            assert!(labels.contains(&"Details"));
+            assert!(!labels.iter().any(|s| s.contains("Copyright") || s.contains("https://") || s.contains("ui-fonts") || s.contains(" bytes")));
+            for _ in 0..15 {
+                let tree = ctx.accessibility();
+                if tree.nodes.iter().any(|(id, node)| *id == tree.focus && node.label() == Some("Details")) {
+                    ctx.input.keys.push(Key::Enter);
+                    for _ in 0..4 { let _ = ctx.frame(&mut target, &mut app); }
+                    break;
+                }
+                ctx.input.keys.push(Key::Tab);
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let expanded = tree.nodes.iter().flat_map(|(_, n)| [n.label(), n.value()]).flatten().collect::<Vec<_>>();
+            assert!(expanded.contains(&"Hide details"), "{expanded:?}");
+            assert!(expanded.iter().any(|s| s.contains("Copyright")), "{expanded:?}");
             assert!(!dir.path().join("ui-fonts").exists());
             config.close();
             return;
@@ -81,4 +96,14 @@ fn keyboard_opens_the_review_without_downloading() {
         let _ = ctx.frame(&mut target, &mut app);
     }
     panic!("font review was unreachable");
+}
+
+#[test]
+fn font_review_links_are_allowed() {
+    let scope = astarot_platform::UrlScope::app();
+    for font in &astarot_ops::downloads::fonts::FONTS {
+        let entry = font.entry();
+        assert!(scope.allows(&entry.licenses[0]));
+        assert!(scope.allows(&format!("https://github.com/{}/tree/{}", entry.repo, entry.revision)));
+    }
 }

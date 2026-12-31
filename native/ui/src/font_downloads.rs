@@ -6,7 +6,7 @@ use cpui::{FontSet, FontSpec, Ui};
 use std::sync::OnceLock;
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
 use std::path::Path;
-use crate::{fetch_flow::{review_buttons, review_in}, model_downloads::{file_size, grouped, links}};
+use crate::{fetch_flow::{review_buttons, review_in}, model_downloads::file_size};
 
 pub const DIALOG: &str = "optional-ui-font";
 
@@ -74,9 +74,10 @@ pub fn strategy(data: &Path, language: &str, override_path: Option<&str>) -> Fon
 struct Review {
     selected: String,
     agreed: bool,
+    expanded: bool,
     version: &'static str,
     failed: bool,
-    link_error: Option<String>,
+    link_error: bool,
 }
 
 pub(crate) struct FontDownloads {
@@ -105,7 +106,7 @@ impl FontDownloads {
             let default = fonts::for_language(language).filter(|font| installed(font.tag).is_none()).unwrap_or(&FONTS[first]);
             self.review = Some(Review {
                 selected: self.active.clone().unwrap_or_else(|| default.entry().id),
-                agreed: false, version: self.downloads.catalog_version(), failed: false, link_error: None,
+                agreed: false, expanded: false, version: self.downloads.catalog_version(), failed: false, link_error: false,
             });
             ui.open_dialog(DIALOG);
         }
@@ -123,28 +124,41 @@ impl FontDownloads {
         }).collect();
         let mut close = false;
         segal_cpui::dialog(ui, theme, DIALOG, &text::DOWNLOAD.to_string(), |ui| {
-            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(tr!(text::EXPLANATION)).w_fill();
+            ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                 if ui.select(&mut review.selected, &options).aria_label(tr!(text::DOWNLOAD)).w_fill().disabled(busy).response().changed() {
                     review.agreed = false;
+                    review.expanded = false;
                     review.failed = false;
-                    review.link_error = None;
+                    review.link_error = false;
                 }
                 let Some(entry) = entries.iter().find(|item| item.id == review.selected) else { return };
                 let job = &state["jobs"][&entry.id];
-                let size = grouped(entry.total_bytes());
-                ui.text(tr!(text::DETAILS, bytes = &size, license = &entry.license)).w_fill();
-                ui.text(&entry.notice).w_fill().text_size(theme.typography.description);
-                ui.text(tr!(text::DESTINATION, path = self.downloads.destination(entry).display().to_string())).w_fill()
-                    .text_size(theme.typography.description);
-                links(ui, theme, urls, &entry.licenses, &mut review.link_error);
-                if review.link_error.is_some() {
+                ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                    if ui.button(entry.license.as_str()).ghost().response().clicked() {
+                        review.link_error = urls.open(&entry.licenses[0]).is_err();
+                    }
+                    let label = if review.expanded { text::HIDE_DETAILS } else { text::DETAILS };
+                    if ui.button(label.to_string()).outline().response().clicked() {
+                        review.expanded = !review.expanded;
+                    }
+                });
+                if review.expanded {
+                    ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                        ui.text(&entry.notice).w_fill().text_size(theme.typography.description);
+                        ui.text(tr!(text::DESTINATION)).w_fill().text_size(theme.typography.description);
+                        if ui.button(tr!(text::SOURCE, repo = &entry.repo)).ghost().response().clicked() {
+                            let url = format!("https://github.com/{}/tree/{}", entry.repo, entry.revision);
+                            review.link_error = urls.open(&url).is_err();
+                        }
+                    });
+                }
+                if review.link_error {
                     ui.text(tr!(text::LINK_FAILED)).w_fill();
                 }
                 if busy {
                     ui.request_repaint_after(crate::fetch_flow::POLL_EVERY);
-                    let received = grouped(job["received_bytes"].as_u64().unwrap_or(0));
-                    ui.text(tr!(text::PROGRESS, received = received, total = size)).w_fill();
+                    let received = file_size(job["received_bytes"].as_u64().unwrap_or(0));
+                    ui.text(tr!(text::PROGRESS, received = received)).w_fill();
                     if ui.button(tr!(actions::CANCEL)).outline().response().clicked()
                         && let Some(id) = job["job_id"].as_str() {
                         review.failed = self.downloads.cancel(&entry.id, id).is_err();
