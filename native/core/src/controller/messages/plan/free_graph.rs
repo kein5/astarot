@@ -2705,11 +2705,7 @@ pub enum GraphValidationError {
     Invalid(String),
 }
 
-/// Bundled workflow templates (2026-12-19 decision: 5 templates + Empty workflow).
-///
-/// Templates use the exact same Schema 3 [`FreeGraph`] format as user-created workflows,
-/// never embed machine-specific device names, start with every node OFF, and preserve all
-/// consent and safety-guard invariants.
+/// Bundled workflow templates and the empty canvas. Creating a workflow grants no consent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WorkflowTemplate {
     CaptionOnly,
@@ -2750,7 +2746,8 @@ impl WorkflowTemplate {
         })
     }
 
-    /// Builds a fresh Schema 3 [`FreeGraph`] from this template. Every node starts on, machine-specific device bindings are omitted (resolving to defaults),
+    /// Builds a fresh Schema 3 [`FreeGraph`] from this template. Every node starts on.
+    /// Device bindings resolve to defaults,
     /// consent-requiring nodes never pre-populate `consentConfirmed`, and bundled templates
     /// record their [`TemplateOrigin`] (`None` for [`WorkflowTemplate::Empty`]).
     pub fn build_graph(self, tab: &str) -> FreeGraph {
@@ -2791,22 +2788,28 @@ impl WorkflowTemplate {
             (nodes, edges)
         };
 
+        let add_speech = |graph: &mut FreeGraph, source: &str, speech: GraphNode, output: GraphNode| {
+            graph.edges.extend([
+                edge(source, "text", &speech.id, "text"),
+                edge(&speech.id, "audio", &output.id, "audio"),
+            ]);
+            graph.nodes.extend([speech, output]);
+        };
+
         match self {
             Self::CaptionOnly => {
                 (g.nodes, g.edges) = captions("tpl.mic", "core.mic", 80, 80);
             }
             Self::CaptionAndSpeech => {
                 (g.nodes, g.edges) = captions("tpl.mic", "core.mic", 80, 40);
-                g.nodes.extend([
-                    make("tpl.chatbox", "core.chatbox", [1060, 210], &[]),
+                g.nodes.push(make("tpl.chatbox", "core.chatbox", [1060, 210], &[]));
+                g.edges.push(edge("tpl.tx", "text", "tpl.chatbox", "text"));
+                add_speech(
+                    &mut g,
+                    "tpl.tx",
                     make("tpl.voicevox", "core.tts.voicevox_core", [1060, 360], &[]),
                     make("tpl.vmic", "core.output", [1400, 360], &[]),
-                ]);
-                g.edges.extend([
-                    edge("tpl.tx", "text", "tpl.chatbox", "text"),
-                    edge("tpl.tx", "text", "tpl.voicevox", "text"),
-                    edge("tpl.voicevox", "audio", "tpl.vmic", "audio"),
-                ]);
+                );
             }
             Self::Listening => {
                 (g.nodes, g.edges) = captions("tpl.speaker", "core.speaker", 80, 80);
@@ -2816,14 +2819,14 @@ impl WorkflowTemplate {
                 g.nodes.extend([
                     make("tpl.srt", "core.file.srt", [1060, 210], &[]),
                     make("tpl.chat", "core.chat", [380, 350], &[]),
+                ]);
+                g.edges.push(edge("tpl.tx", "text", "tpl.srt", "text"));
+                add_speech(
+                    &mut g,
+                    "tpl.chat",
                     make("tpl.irodori", "core.tts.speechcpp", [720, 350], &[]),
                     make("tpl.speaker_out", "core.speaker_output", [1060, 350], &[]),
-                ]);
-                g.edges.extend([
-                    edge("tpl.tx", "text", "tpl.srt", "text"),
-                    edge("tpl.chat", "text", "tpl.irodori", "text"),
-                    edge("tpl.irodori", "audio", "tpl.speaker_out", "audio"),
-                ]);
+                );
             }
             Self::TalkAi => {
                 g.nodes = vec![
