@@ -2084,7 +2084,7 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
             // Compare the window on the first reduced frame and at rest.
             let snap = target.snapshot();
             let pixels = snap.pixels.clone();
-            if !reduced && matches!(ms, 380 | 580 | 750) {
+            if !reduced && matches!(ms, 380 | 580 | 790) {
                 settled.push(pixels.clone());
             }
             if reduced && let Some(index) = [220, 420, 590].iter().position(|&time| ms == time) {
@@ -2128,16 +2128,14 @@ fn graph_feedback_settles_after_interruptions_and_skips_motion_when_reduced() {
 
         // Keep the card selection unchanged so only the keyed list rows transition.
         host.projects.saved[0].graph = host.projects.default.graph.clone();
-        host.view = NodeGraphView::new();
-        // The app keeps one view, which knows where its canvas is.
-        host.view.canvas.viewport = viewport;
+        // Keep the ItemList that measured the previous selection.
         host.view.restore_view_state(GraphViewState { last_plan_id: 1, ..Default::default() }, &host.projects);
         host.view.selected_node = Some(mic.into());
         assert_eq!(frame(&mut host, 590, None).repaint, !reduced);
-        for ms in [630, 670, 710] {
+        for ms in [630, 670, 710, 750] {
             frame(&mut host, ms, None);
         }
-        let idle = frame(&mut host, 750, None);
+        let idle = frame(&mut host, 790, None);
         assert!(!idle.repaint && idle.wake.is_none());
     }
     run.shutdown();
@@ -4541,7 +4539,8 @@ fn the_graph_shows_each_wheel_step_without_waiting_for_another_frame() {
     }).expect("visible microphone");
     app.node_graph_mut().canvas.camera = Camera { zoom: 1., pan_x: 40., pan_y: 60. };
     // Hold the pointer over empty space, so a change of hover cannot mask a missed frame.
-    ctx.input.pointer = Some((vp.x + 420., vp.y + 18.));
+    // Zoom near the left edge to keep the whole card inside the viewport.
+    ctx.input.pointer = Some((vp.x + 80., vp.y + 18.));
     step_frames(&mut ctx, &mut target, &mut app, 3);
     let initial = mic(&ctx);
     for i in 1..=3 {
@@ -5482,6 +5481,13 @@ fn setup_shortcut_fits_the_sidebar(lang: &str) {
     }
 }
 
+// CPUI clips accessibility bounds at the scroll viewport. Both lists
+// start at the top, so the first row gives the full height at this scale.
+fn whole_workflow_rows(rows: &[cpui::accesskit::Rect], bottom: f64) -> usize {
+    let Some(first) = rows.first() else { return 0 };
+    rows.iter().filter(|r| r.height() > 0. && r.height() == first.height() && r.y0 >= 0. && r.y1 <= bottom).count()
+}
+
 #[test]
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
@@ -5525,7 +5531,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
                 n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
             }).collect::<Vec<_>>();
             eprintln!("pages {height} {scale} {state} {pages:?} rows {rows:?}");
-            let visible = rows.iter().filter(|r| r.y0 >= 0. && r.y1 <= pages[0].y0 - 4.).count();
+            let visible = whole_workflow_rows(&rows, pages[0].y0 - 4.);
             assert_eq!(visible, if state.ends_with("rail") { 0 } else { expected });
             assert_eq!(pages[2].x1, 1268.);
             if height == 320. { break; }
