@@ -218,6 +218,7 @@ enum OnName {
 /// The frame's own state. See the [module](self).
 #[derive(Debug, Default)]
 pub struct SettingsFrame {
+    selection: crate::selection::Selection,
     page: PageId,
     query: String,
     search_matches: search::SearchMatches,
@@ -952,7 +953,19 @@ impl SettingsFrame {
                             let (name, _) = split_feature_label(&full);
                             let Summary { words, attention } = summary(*page, cx.config, &news);
                             let row = MenuRow { icon: page.icon(), name, full: &full, value: Some(&words), attention, action: None };
-                            let row = ui.key(page.id(), |ui| menu_row(ui, &rows, &mut current, *page, row));
+                            let row = ui.key(page.id(), |ui| {
+                                if self.menu_open {
+                                    // The pop-up closes on selection.
+                                    return menu_row(ui, &rows, &mut current, *page, row);
+                                }
+                                self.selection.row(ui, &rows, *page == open, |ui, moving| {
+                                    let mut colors = rows;
+                                    if moving {
+                                        colors.palette.surface = colors.palette.rail;
+                                    }
+                                    menu_row(ui, &colors, &mut current, *page, row)
+                                })
+                            });
                             stops.push(row);
                             if *page == open {
                                 open_row = Some(row);

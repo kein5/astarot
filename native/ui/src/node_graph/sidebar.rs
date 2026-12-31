@@ -100,6 +100,7 @@ impl Page {
 
 #[derive(Debug, Default)]
 pub(super) struct Sidebar {
+    selection: crate::selection::Selection,
     page: Page,
     pub(super) unconfirmed: bool,
     pub(super) offline: bool,
@@ -650,14 +651,21 @@ impl NodeGraphViewState {
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        let page = |ui: &mut Ui<'_>, icon: IconName, name: astarot_i18n::Key, current: bool| {
+        if !compact && self.sidebar.page.shows_workflows() {
+            self.sidebar.selection = Default::default();
+        }
+        let mut selection = std::mem::take(&mut self.sidebar.selection);
+        let mut page = |ui: &mut Ui<'_>, icon: IconName, name: astarot_i18n::Key, current: bool| {
             let name = name.to_string();
             let selected = if current { words::SELECTED.to_string() } else { String::new() };
-            if compact {
-                icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current, !blocked)
-            } else {
-                column.named_button(ui, theme, icon, &name, &selected, current, !blocked)
-            }
+            selection.row(ui, theme, current, |ui, moving| {
+                let active = current && !moving;
+                if compact {
+                    icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, active, !blocked)
+                } else {
+                    column.named_button(ui, theme, icon, &name, &selected, active, !blocked)
+                }
+            })
         };
         let buttons = |ui: &mut Ui<'_>| {
             let in_settings = self.sidebar.page == Page::Settings;
@@ -710,6 +718,7 @@ impl NodeGraphViewState {
         } else {
             ui.column().w_fill().gap(rail::GAP).children(buttons);
         }
+        self.sidebar.selection = selection;
     }
 
     pub(super) fn close_sidebar_page(&mut self) {
@@ -1001,7 +1010,11 @@ impl NodeGraphViewState {
         let hint = if shown.hint.is_empty() { &name } else { &shown.hint };
         let say = Words { name: &name, description: &says.join("\n"), hint };
         let turn = segal_cpui::mark_turn(ui, theme, shown.mark);
-        let open = column.button(ui, theme, say, current, !blocked, |p, ink| rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail));
+        let open = self.sidebar.selection.row(ui, theme, current, |ui, moving| {
+            column.button(ui, theme, say, current && !moving, !blocked, |p, ink| {
+                rail::paint_workflows(p, theme, (shown.mark, turn), ink, theme.palette.rail)
+            })
+        });
         self.sidebar.note(&open);
         if current {
             self.sidebar.area.entry = Some(open);

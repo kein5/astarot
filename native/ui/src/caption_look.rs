@@ -312,14 +312,11 @@ impl CaptionLook {
                     {
                         // Which of the two overlays the rows under it set.
                         let mut selected = log;
-                        let mut current = None;
-                        ui.segmented(&mut selected).small().aria_label(text::SECTION_LABEL_OVERLAY).children(|group| {
-                            for other in Log::ALL {
-                                let button = group.item(other, other.label()).response();
-                                if other == log { current = Some(button); }
-                            }
-                        });
-                        if let Some(button) = current { page.reveal_target(ui, "vr.overlay_look", &button); }
+                        let buttons = crate::selection::tabs(
+                            ui, theme, &mut selected, text::SECTION_LABEL_OVERLAY, None,
+                            Log::ALL.map(|kind| (kind, kind.label())),
+                        );
+                        page.reveal_target(ui, "vr.overlay_look", &buttons[usize::from(log == Log::Large)]);
                         if selected != log { edit_other = Some(selected); }
                         if let Some(reason) = writes.refusal(log.write_id()) {
                             segal_cpui::view!(ui, theme, {

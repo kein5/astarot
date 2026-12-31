@@ -217,10 +217,10 @@ pub(super) fn show(ui: &mut Ui<'_>, theme: &SegalTheme, tune: &Tune) -> Option<C
                 group(ui, theme, words::CAPTIONS, reset, tune.refusals[0].as_deref(), |ui| {
                     row(ui, theme, None, |ui| {
                         let mut log = tune.log;
-                        let picked = ui.segmented(&mut log).w_fill().aria_label(words::CAPTIONS).children(|each| {
-                            each.item(Log::Small, look_text::SINGLE_LINE);
-                            each.item(Log::Large, look_text::MULTI_LINES);
-                        });
+                        let picked = segal_cpui::segmented(ui, theme, &words::CAPTIONS.to_string(), &mut log, &[
+                            segal_cpui::Segment::new(Log::Small, &look_text::SINGLE_LINE.to_string()),
+                            segal_cpui::Segment::new(Log::Large, &look_text::MULTI_LINES.to_string()),
+                        ], false);
                         if picked {
                             change.set(Some(Change::Edit(log)));
                         }
