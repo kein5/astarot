@@ -59,7 +59,6 @@ From 0.7.0 the package names start with `ASTAROT` (section 2.10 of ADR-014). Dur
 
 | Path | Contents |
 |---|---|
-| `_internal/fonts/` | `NotoSansJP[wght].ttf` with license files in `_internal/licenses/noto-sans-jp/` |
 | `_internal/build/speechcpp/` | The speech.cpp executable, the GGML DLLs on Windows, `bundle.json` and the license texts |
 | `_internal/build/speechcpp-cpu/` (Linux) | The executables of the CPU build of speech.cpp, `bundle.json` and the license texts. It runs when "CPU" is chosen in the settings, and when "Automatic" cannot use a GPU |
 | `_internal/build/astarot-rvc-worker.exe` | The voice conversion worker (no `.exe` on Linux) |
@@ -168,7 +167,6 @@ Windowsの配布物は1つです。0.5まではCUDA版（`VRCT-VOX_cuda.zip`）�
 
 | パス | 内容 |
 |---|---|
-| `_internal/fonts/` | `NotoSansJP[wght].ttf`。ライセンスは`_internal/licenses/noto-sans-jp/` |
 | `_internal/build/speechcpp/` | speech.cppの実行ファイル、GGMLのDLL（Windowsのみ）、`bundle.json`、ライセンス文 |
 | `_internal/build/speechcpp-cpu/`（Linux） | speech.cppのCPU版の実行ファイル、`bundle.json`、ライセンス文。設定で「CPU」を選んだときと、「自動」でGPUを使えないときに動く |
 | `_internal/build/astarot-rvc-worker.exe` | 声質変換のworker（Linuxでは`.exe`なし） |

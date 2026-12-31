@@ -9,6 +9,7 @@
 //! fails. Applying a download to the settings is a separate, explicit call.
 
 pub mod catalog;
+pub mod fonts;
 pub mod guidance;
 pub mod hardware;
 mod manager;

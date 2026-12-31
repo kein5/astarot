@@ -478,6 +478,7 @@ pub struct StopTargets {
     deadline: Option<Instant>,
     speech: u64,
     models: u64,
+    fonts: u64,
     runtime: u64,
 }
 
@@ -490,6 +491,7 @@ impl Core {
             deadline,
             speech: self.speech_servers().hub().next_owner(),
             models: self.download_generation(),
+            fonts: self.font_download_generation(),
             runtime: self.voice().map_or(0, |voice| voice.runtime_generation()),
         }
     }
@@ -514,7 +516,7 @@ impl Core {
         let runtime = self
             .voice()
             .is_none_or(|voice| voice.stop_workflow_voice(self, targets.runtime, current));
-        let downloads = current() && self.cancel_workflow_downloads(targets.models, current);
+        let downloads = current() && self.cancel_workflow_downloads(targets.models, targets.fonts, current);
         let speech = current() && self.speech_servers().stop_owned(targets.speech, current);
         if current() {
             self.stop_talk_proxy();
@@ -544,7 +546,7 @@ impl Core {
     /// an unconfirmed child exit to success based on an empty model slot.
     pub fn recheck_workflow_stop(&self, targets: StopTargets, report: &mut StopReport) {
         use StopState::*;
-        // Both owners confirmed completion under their locks. Every subsequent
+        // The owners confirmed completion under their locks. Every subsequent
         // start increments its generation before publishing work. A concurrent
         // status reader alone cannot invalidate that confirmation.
         if self.workflow_downloads_idle() == Some(false) {
@@ -565,6 +567,7 @@ impl Core {
         // otherwise arrive between checking its slot and confirming the stop.
         if report.downloads == Stopped
             && (self.download_generation() != targets.models
+                || self.font_download_generation() != targets.fonts
                 || self
                     .voice()
                     .is_some_and(|v| v.runtime_generation() != targets.runtime))

@@ -18,8 +18,7 @@ import subprocess
 import sys
 
 try:
-    from .app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
-                                stage as stage_resources)
+    from .app_resources import stage as stage_resources
     from .ced_tiny_model import archive_name as ced_tiny_archive_name, ensure as ensure_ced_tiny
     from .irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
                                      load_manifest as load_irodori_cpu_manifest,
@@ -30,8 +29,7 @@ try:
     from .runtime_libraries import stage as stage_runtime_libraries
     from .sudachi_dictionary import SHIPPED_EDITION, archive_name, ensure as ensure_dictionary
 except ImportError:
-    from app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
-                               stage as stage_resources)
+    from app_resources import stage as stage_resources
     from ced_tiny_model import archive_name as ced_tiny_archive_name, ensure as ensure_ced_tiny
     from irodori_cpu_bundle import (fetch_archive as fetch_irodori_cpu_archive,
                                     load_manifest as load_irodori_cpu_manifest,
@@ -98,7 +96,7 @@ def ced_tiny_archive(directory):
     return Path(directory) / ced_tiny_archive_name()
 
 
-def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, ced_tiny=None, download_ced_tiny=False, include_cpui_fonts=False):
+def stage_internal(work, archives, *, app='cpui', offline=False, download=False, dictionary=None, irodori_cpu=None, ced_tiny=None, download_ced_tiny=False):
     """Builds the helpers and returns the staged `_internal` folder (tools/app_resources.py).
 
     `archives` maps each variant of SPEECH_BUILDS to its pinned speech.cpp archive; `dictionary`
@@ -141,7 +139,7 @@ def stage_internal(work, archives, *, app='cpui', offline=False, download=False,
     ensure_ced_tiny(build / 'ced-tiny',
                     archive=ced_tiny if ced_tiny is not None else ced_tiny_archive(work), download=download_ced_tiny)
     internal = work / 'internal'
-    missing = stage_resources(internal, 'linux', build=build, include_cpui_fonts=include_cpui_fonts)
+    missing = stage_resources(internal, 'linux', build=build)
     if missing:
         raise ValueError(f'Missing from the Linux _internal folder: {", ".join(missing)}')
     (internal / 'docs').mkdir()
@@ -201,10 +199,7 @@ def main():
     parser.add_argument('--offline', action='store_true', help='use cached Cargo dependencies')
     parser.add_argument('--appimage', action='store_true', help='also package/inspect an AppImage candidate')
     parser.add_argument('--download-appimage-tools', action='store_true', help='fetch pinned build tools for --appimage')
-    parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
-                        help=f'stage the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     args = parser.parse_args()
-    include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'AMD64'):
         parser.error('Linux x86_64 required (no cross compilation)')
     if not (args.speech_archive_dir or args.download_speech):
@@ -219,8 +214,7 @@ def main():
     internal = stage_internal(work, archives, app=args.app, offline=args.offline, download=args.download_speech,
                               dictionary=dictionary_archive(archive_dir),
                               irodori_cpu=irodori_path,
-                              ced_tiny=model, download_ced_tiny=args.download_ced_tiny,
-                              include_cpui_fonts=include_cpui_fonts)
+                              ced_tiny=model, download_ced_tiny=args.download_ced_tiny)
     if args.resources_only:
         print(f'Staged _internal ready: {internal}')
         return
@@ -235,14 +229,13 @@ def main():
     shutil.copy2(binary, candidate / 'astarot')
     shutil.copy2(cli_binary, candidate / 'astarot-cli')
     normalize_modes(candidate)
-    check_tree(candidate, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
+    check_tree(candidate, require_runtime=True)
     for _, folder in SPEECH_BUILDS:
         verify_bundle(candidate / '_internal/build' / folder)
     verify_irodori_cpu_bundle(candidate / '_internal/build' / IRODORI_CPU_BUILD[1])
     version = tomllib.loads((ROOT / "native/app/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     report = {'schema': 1, 'version': version, 'app': args.app, 'profile': args.profile, 'variant': PACKAGE_VARIANT,
               'speech_builds': [variant for variant, _ in SPEECH_BUILDS],
-              'include_cpui_fonts': include_cpui_fonts,
               'platform': platform.platform(), 'libc': platform.libc_ver(),
               'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
               'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=ROOT)),
@@ -254,14 +247,13 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
     # The release file's name (ADR-014, 2.10; VRCT-VOX-… up to 0.6.x).
     output = args.output_dir / f'ASTAROT-{version}-{PACKAGE_VARIANT}-{args.profile}.tar.gz'
-    pack(candidate, output, include_cpui_fonts=include_cpui_fonts)
+    pack(candidate, output)
     shutil.copyfile(candidate / 'build-manifest.json', output.with_suffix('').with_suffix('.manifest.json'))
     print(f'Unpublished candidate: {output.resolve()}')
     if args.appimage:
         run([sys.executable, ROOT / 'tools/build_appimage.py', '--candidate', candidate,
              '--work-dir', work / 'appimage', '--tools-dir', work / 'appimage-tools',
              '--output-dir', args.output_dir,
-             '--include-cpui-fonts' if include_cpui_fonts else '--no-include-cpui-fonts',
              *(['--download-tools'] if args.download_appimage_tools else [])])
 
 

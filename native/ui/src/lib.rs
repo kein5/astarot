@@ -25,6 +25,7 @@ pub mod feature_switches;
 mod confirm;
 pub mod fetch_flow;
 pub mod first_run;
+pub mod font_downloads;
 pub mod gpu_report;
 pub mod hotkey_state;
 pub mod hotkeys_page;

@@ -29,7 +29,7 @@ typography:
     fontSize: "13px"
     fontWeight: 500
   body:
-    fontFamily: "Configured UI font, Noto Sans JP, system Japanese fonts"
+    fontFamily: "Configured UI font, verified download for the UI language, system fonts"
     fontSize: "14px"
     fontWeight: 400
   item-label:
@@ -177,7 +177,7 @@ A color that misses these numbers is fixed by its lightness and keeps its hue.
 
 ## Typography
 
-Keep the user's configured UI font and UI size. CPUI bundles `NotoSansJP[wght].ttf` and falls back to the system's Japanese fonts, with no remote font requests.
+Keep the user's configured UI font and UI size. At startup CPUI looks for the recommended family installed for the UI language, then a verified download, then the system default. Only the download dialog in Appearance can start a font download, after consent.
 
 Text in the app takes the eight sizes in the front matter's `typography` (#568): 12, 13, 14, 15, 16, 18, 20 and 24px at 100%. They scale with the UI size, from 40% to 200%. A size in between moves to the nearest step and is not added. The pages inside VR take the same sizes.
 
@@ -652,7 +652,7 @@ Lilacの塗りの上の文字はDark Plumです（5.4:1）。白では3.1:1し�
 
 ## 文字
 
-利用者が設定したUIフォントとUIの大きさを保ちます。CPUI版は`NotoSansJP[wght].ttf`を同梱し、なければOSの日本語フォントを使います。フォントを外部から取り寄せることはしません。
+利用者が設定したUIフォントとUIの大きさを保ちます。起動時に画面の言語に合う推奨書体をOSから探します。なければ検証済みの取得ファイル、OSの標準フォントの順に使います。フォントの取得は「デザイン」の確認画面で利用者が同意して開始したときに限ります。
 
 アプリの文字はfront matterの`typography`にある8つの大きさを使います（#568）。100%で12、13、14、15、16、18、20、24pxです。
 

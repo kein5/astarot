@@ -52,7 +52,7 @@ fn run(controller: &Arc<RealtimeController>, fonts: &FontConfig, stop: &AtomicBo
             None => std::thread::park_timeout(START_EVERY),
         }
     };
-    let mut ui = VrUi::new(Arc::clone(controller), fonts.to_cpui_font_set());
+    let mut ui = VrUi::new(Arc::clone(controller), astarot_ui::font_downloads::font_set(fonts));
     let mut wait = Duration::ZERO;
     while !stop.load(Ordering::Relaxed) {
         let (view, events) = pages.events(wait);

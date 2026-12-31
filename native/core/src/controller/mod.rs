@@ -226,6 +226,7 @@ pub struct Core {
     speech: speech::SpeechServers,
     /// The model downloads and the usage events, made on first use.
     ops: std::sync::OnceLock<downloads::Ops>,
+    font_downloads: std::sync::OnceLock<Arc<astarot_ops::downloads::Downloads>>,
     adapters: std::sync::OnceLock<Arc<adapters::Adapters>>,
     translation: translation::Translators,
     messages: messages::Messages,
@@ -300,6 +301,7 @@ impl Core {
             translation_available: Mutex::new(None),
             speech,
             ops: std::sync::OnceLock::new(),
+            font_downloads: std::sync::OnceLock::new(),
             adapters: std::sync::OnceLock::new(),
             translation,
             messages: messages::Messages::default(),

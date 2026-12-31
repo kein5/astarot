@@ -132,6 +132,20 @@ impl Core {
         self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops, Arc::clone(self.readiness_watch())))
     }
 
+    /// Share the Appearance page's manager with Stop all, including across window rebuilds.
+    pub fn share_font_downloads(&self, manager: Arc<Downloads>) -> Arc<Downloads> {
+        let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fonts = self.font_downloads.get_or_init(|| manager);
+        if self.shutdown_requested() {
+            fonts.request_close();
+        }
+        Arc::clone(fonts)
+    }
+
+    pub(crate) fn font_download_generation(&self) -> u64 {
+        self.font_downloads.get().map_or(0, |fonts| fonts.generation())
+    }
+
     pub(crate) fn download_generation(&self) -> u64 {
         self.ops.get().map_or(0, |ops| ops.downloads.generation())
     }
@@ -140,19 +154,30 @@ impl Core {
     pub fn workflow_downloads_idle(&self) -> Option<bool> {
         let models = self.ops.get().map_or(Some(true), |ops| ops.downloads.idle());
         let setup = self.voice().map_or(Some(true), |v| v.runtime_idle());
-        if models == Some(false) || setup == Some(false) { return Some(false); }
-        Some(models? && setup?)
+        let fonts = self.font_downloads.get().map_or(Some(true), |fonts| fonts.idle());
+        if [models, setup, fonts].contains(&Some(false)) { return Some(false); }
+        Some(models? && setup? && fonts?)
     }
 
-    pub(crate) fn cancel_workflow_downloads(&self, generation: u64, current: impl Fn() -> bool) -> bool {
-        self.ops.get().is_none_or(|ops| ops.downloads.cancel_active(generation, current))
+    pub(crate) fn cancel_workflow_downloads(&self, models: u64, fonts: u64, current: impl Fn() -> bool) -> bool {
+        let fonts_stopped = self.font_downloads.get().is_none_or(|manager| manager.cancel_active(fonts, &current));
+        let models_stopped = self.ops.get().is_none_or(|ops| ops.downloads.cancel_active(models, current));
+        fonts_stopped && models_stopped
     }
 
     /// Stops the downloads and the probe at shutdown: every owner is told first, then each is
     /// waited for (`Controller.shutdown`).
-    pub(crate) fn close_model_downloads(&self) {
-        let Some(ops) = self.ops.get() else { return };
-        ops.downloads.request_close();
+    pub(crate) fn close_downloads(&self) {
+        let ops = self.ops.get();
+        if let Some(ops) = ops {
+            ops.downloads.request_close();
+        }
+        if let Some(fonts) = self.font_downloads.get()
+            && !fonts.close(CLOSE_TIMEOUT)
+        {
+            self.step("[fonts] download shutdown pending");
+        }
+        let Some(ops) = ops else { return };
         if !ops.downloads.close(CLOSE_TIMEOUT) {
             self.step("[models] download/apply shutdown pending");
         }

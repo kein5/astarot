@@ -5,26 +5,19 @@ The installer and the in-app updater read the existing package layout.
     ASTAROT.zip
       astarot.exe          the CPUI app (Cargo's astarot-app.exe, under the packages' name)
       astarot.vrmanifest   the SteamVR application manifest that names it (#1384)
-      _internal/           tools/build.bat's resources, with the CPUI app's bundled font
+      _internal/           tools/build.bat's resources
 
     python tools/build_windows.py --package ASTAROT.zip
 
-tools/build.bat stages `_internal` in build/windows/_internal, and the
-bundled font comes in through ASTAROT_INCLUDE_CPUI_FONTS. tools/nsis_installer.py builds the
+tools/build.bat stages `_internal` in build/windows/_internal. tools/nsis_installer.py builds the
 installer from the executable and that folder.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-
-try:
-    from .app_resources import INCLUDE_CPUI_FONTS_ENV
-except ImportError:
-    from app_resources import INCLUDE_CPUI_FONTS_ENV
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERNAL = ROOT / 'build/windows/_internal'
@@ -42,9 +35,7 @@ def run(argv, *, env=None):
 
 
 def stage_resources():
-    """tools/build.bat with the CPUI app's bundled font."""
-    env = dict(os.environ, **{INCLUDE_CPUI_FONTS_ENV: '1'})
-    run(['cmd', '/d', '/c', r'tools\build.bat'], env=env)
+    run(['cmd', '/d', '/c', r'tools\build.bat'])
 
 
 def build_app(profile):

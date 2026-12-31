@@ -20,8 +20,7 @@ and `data_dir` to `$XDG_DATA_HOME/astarot`. The [environment variables](../spec/
 [move an old folder](../spec/data-and-persistence.md#moving-the-storage-folders-on-linux),
 it keeps using that `vrct-vox` folder and tries again at the next start.
 
-The manifest records `app: cpui`. The CI also passes
-`--include-cpui-fonts`, which puts the bundled Noto Sans JP in `_internal/fonts`. The CPUI app
+The manifest records `app: cpui`. The packages omit UI fonts. The CPUI app
 draws its window on the CPU and needs no GTK or WebKitGTK. Besides glibc it links libpipewire, and
 it loads the Wayland, X11, xkbcommon, fontconfig, EGL and Vulkan libraries at run time, so its
 AppImage is built without linuxdeploy's GTK plugin.
@@ -241,7 +240,7 @@ These are the gates that still apply; the first releases have been published.
 
 0.9.0から候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。このビルドでは、`state_dir`の既定値は`$XDG_CONFIG_HOME/astarot`、`data_dir`の既定値は`$XDG_DATA_HOME/astarot`です。[環境変数](../spec/data-and-persistence.md#環境変数)の`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`で、それぞれの既定値を上書きできます。[旧フォルダーを移動](../spec/data-and-persistence.md#linuxの保存先の移動)できないときは、その`vrct-vox`フォルダーを使い続け、次の起動時にもう一度移動を試みます。
 
-マニフェストの `app` には `cpui` を記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
+マニフェストの `app` には `cpui` を記録します。UIフォントは配布物に含めません。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
 
 CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）とlibpipewireが要ります。CPUIのアプリでは、実行時に読み込む画面のライブラリ（Waylandのクライアント、xkbcommon、X11とxcb、Xcursor、Xi、fontconfig。`tools/linux_packages.py`の`DISPLAY`）も要り、EGLを推奨の依存にします。EGLが要るのは、SteamVRのミラーからのチャット読み取りだけです。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](../records/core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること（CPUIのアプリでは、実行時に読み込むライブラリが入っていることも）、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
 

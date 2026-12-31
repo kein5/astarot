@@ -2,6 +2,13 @@
     "allow": [
         "https://kein5.github.io/astarot",
         "https://kein5.github.io/astarot/**",
+        "https://github.com/google/fonts/tree/66a36c8c94b1a5d992ee4e7f392fccfe4945767c",
+        "https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/inter/OFL.txt",
+        "https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosansjp/OFL.txt",
+        "https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosanssc/OFL.txt",
+        "https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosanstc/OFL.txt",
+        "https://github.com/orioncactus/pretendard/tree/5c41199ea0024a9e0b2cb31735265056e5472d76",
+        "https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/LICENSE",
         "https://github.com/kein5/astarot",
         "https://github.com/kein5/astarot/**",
         "https://discord.gg/2kd3MSTnbE",

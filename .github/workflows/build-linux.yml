@@ -119,7 +119,7 @@ jobs:
         id: build
         run: |
           python tools/build_linux.py \
-            --app cpui --include-cpui-fonts \
+            --app cpui \
             --download-speech --download-ced-tiny \
             --appimage --download-appimage-tools \
             > linux-build.log 2>&1
