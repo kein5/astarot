@@ -464,6 +464,7 @@ fn legacy_alias_key(kind: &str) -> Option<Key> {
     Some(match runtimes::feature_of(kind) {
         "core.mic" => ng::aliases::MIC,
         "core.chat" => ng::aliases::CHAT,
+        "core.focused_text_input" => ng::aliases::FOCUSED_TEXT_INPUT,
         "core.speaker" => ng::aliases::SPEAKER,
         "core.ocr" => ng::aliases::OCR,
         "core.asr" => ng::aliases::ASR,

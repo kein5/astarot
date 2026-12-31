@@ -287,10 +287,11 @@ mod tests {
             ctx.set_window_focused(true);
             let _ = ctx.frame(screen, host);
 
-            // Mock committed text at the CPUI boundary. ViME sends no trailing Enter.
-            for message in ["日本語 ABC", "次の文"] {
-                for ch in message.chars() {
-                    ctx.input.text.push(ch);
+            // A keyboard can commit a whole phrase or send it in chunks across frames.
+            for chunks in [&["日本語", " ", "ABC"][..], &["次の文🐈"][..]] {
+                let message = chunks.concat();
+                for chunk in chunks {
+                    ctx.input.text.push_str(chunk);
                     let _ = ctx.frame(screen, host);
                 }
                 assert_eq!(host.0.focused_text.as_ref().unwrap().body, message);

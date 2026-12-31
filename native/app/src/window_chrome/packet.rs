@@ -50,6 +50,25 @@ mod tests {
     }
 
     #[test]
+    fn unicode_packets_preserve_mixed_text_and_leave_ordinary_keys_alone() {
+        let mut state = PacketText::default();
+        let text = "入力 A🐈🚀e\u{301}";
+        let received: String = text
+            .encode_utf16()
+            .filter_map(|unit| packet(&mut state, usize::from(unit)))
+            .map(|scalar| char::from_u32(scalar as u32).unwrap())
+            .collect();
+        assert_eq!(received, text);
+
+        // A physical key interrupts a partial packet pair.
+        assert_eq!(packet(&mut state, 0xd83d), None);
+        for (msg, value) in [(WM_KEYDOWN, 0x41), (WM_CHAR, 0x61), (WM_KEYUP, 0x41)] {
+            assert_eq!(state.filter(msg, value), Some(value));
+        }
+        assert_eq!(packet(&mut state, 0xdc08), Some(0xdc08));
+    }
+
+    #[test]
     fn packet_text_joins_only_adjacent_unicode_packets_in_the_same_window() {
         let mut state = PacketText::default();
         assert_eq!(packet(&mut state, 0x65e5), Some(0x65e5));

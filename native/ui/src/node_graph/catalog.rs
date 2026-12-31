@@ -2452,12 +2452,21 @@ mod tests {
 
     #[test]
     fn focused_text_input_has_its_own_name_and_search_result() {
-        for (lang, name) in [("en", "Keyboard input"), ("ja", "キーボード入力")] {
+        for (lang, common, name, old_name) in [
+            ("en", "VR Keyboard", "VR Keyboard (Generic)", "Keyboard input"),
+            ("ja", "VRキーボード", "VRキーボード（汎用）", "キーボード入力"),
+        ] {
             let _language = astarot_i18n::testing::use_language(lang);
             let mut dialog = AddNodeDialog::default();
             dialog.open(AddDialogMode::Palette);
+            dialog.query = common.into();
+            let keyboards = dialog.filtered_kinds();
+            assert!(keyboards.contains(&"core.focused_text_input"));
+            assert!(keyboards.contains(&"core.trimasel_input"));
+            dialog.query = old_name.into();
+            assert!(dialog.filtered_kinds().contains(&"core.focused_text_input"), "{old_name}");
             dialog.query = name.into();
-            assert!(dialog.filtered_kinds().contains(&"core.focused_text_input"));
+            assert_eq!(dialog.filtered_kinds(), ["core.focused_text_input"]);
             assert_eq!(display_kind_name("core.focused_text_input"), name);
             assert_eq!(category_for_kind("core.focused_text_input"), NodeCategory::Input);
             assert!(kind_description("core.focused_text_input").contains("Linux"));
@@ -2467,8 +2476,8 @@ mod tests {
     #[test]
     fn trimasel_input_is_searchable_in_inputs_and_outputs_text_only() {
         for (lang, name, purpose) in [
-            ("en", "VR Keyboard", "Japanese input"),
-            ("ja", "VRキーボード", "日本語入力"),
+            ("en", "VR Keyboard (TRIMASEL)", "Japanese input"),
+            ("ja", "VRキーボード（TRIMASEL）", "日本語入力"),
         ] {
             let _language = astarot_i18n::testing::use_language(lang);
             let mut dialog = AddNodeDialog::default();

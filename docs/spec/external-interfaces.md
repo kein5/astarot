@@ -58,19 +58,21 @@ Resident plugins start when a workflow is applied with an `init` frame and must 
 
 ## Keyboard input
 
-Connect Keyboard input (`core.focused_text_input`) to a text destination. New and imported nodes start off. Enable the node, apply the workflow and choose **Open input** in its details. Type or paste into the foreground field. Enter inserts a line break. **Send** passes the draft through the word filter and along the selected node's enabled paths. After a successful send, focus returns to the field if the window is still in the foreground. This opens no listener and does not monitor the clipboard.
+Connect VR Keyboard (Generic) (`core.focused_text_input`) to a text destination. New and imported nodes start off. Enable the node, apply the workflow and choose **Open input** in its details. Type or paste into the foreground field. Enter inserts a line break. **Send** passes the draft through the word filter and along the selected node's enabled paths. After a successful send, focus returns to the field if the window is still in the foreground. This opens no listener and does not monitor the clipboard.
 
-[ViME 1.2.1](https://github.com/Harukoto-Project/vime/blob/5965598619d2dfdcc52812ee1f913e80b6aa4e86/src/output.rs#L55-L93) sends Windows text input only when the current SteamVR scene owns the foreground window. ASTAROT connects to SteamVR as a background app. While VRChat runs the scene, bringing ASTAROT to the foreground cannot make ViME send text to it.
+Any keyboard that sends text to the focused field can use this path. On Windows, ASTAROT accepts Unicode input from SendInput (KEYEVENTF_UNICODE), including supplementary characters split across VK_PACKET keystrokes. The field does not check the sender or the SteamVR scene. Some keyboards restrict which window they can target.
+
+For example, [ViME 1.2.1](https://github.com/Harukoto-Project/vime/blob/5965598619d2dfdcc52812ee1f913e80b6aa4e86/src/output.rs#L55-L93) sends Windows text input only when the current SteamVR scene owns the foreground window. ASTAROT connects to SteamVR as a background app. While VRChat runs the scene, bringing ASTAROT to the foreground cannot make ViME send text to it.
 
 The UTF-8 limit is 16 KiB. Blank text and NUL characters are rejected. Closing the dialog or stopping or reapplying the workflow discards the draft. Windows with SteamVR and Linux are unverified.
 
 ## TRIMASEL
 
-The VR Keyboard node is dedicated to TRIMASEL, an app for Japanese input. It receives text when you confirm it in TRIMASEL. The protocol accepts UTF-8 text in any language.
+VR Keyboard (TRIMASEL) receives text when you confirm it in TRIMASEL, an app for Japanese input. The protocol accepts UTF-8 text in any language.
 
 On Windows x64, open the node settings to download TRIMASEL from its official GitHub release. ASTAROT checks the archive size and SHA-256 before extraction. Launch or uninstall this copy from the same settings. Installation leaves the node and the workflow unchanged.
 
-Add VR Keyboard (`core.trimasel_input`) under Input in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
+Add VR Keyboard (TRIMASEL) (`core.trimasel_input`) under Input in a workflow and wire its single `text` output to speech synthesis, translation, text utilities, captions, or Chatbox. Turn the node on and apply the workflow. New and shared nodes start off.
 
 While an applied workflow contains an enabled `core.trimasel_input` node, the core binds an OS-native local IPC receiver for confirmed text submitted by TRIMASEL (Linux: `$XDG_RUNTIME_DIR/astarot/trimasel-input.sock`, Windows: `\\.\pipe\astarot-trimasel-input-<SID>` with `%LOCALAPPDATA%\ASTAROT\trimasel-input.nonce`). Received lines are word-filtered and routed strictly along enabled graph paths from the node; `Stop all`, workflow switching, or shutdown closes the receiver immediately. See [ADR-044](../adr/adr-044-trimasel-input.md) for Protocol 2 framing, limits, and security checks.
 
@@ -688,11 +690,13 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 ## キーボード入力
 
-「キーボード入力」（`core.focused_text_input`）の出力を読み上げなどにつなぎます。追加時と共有ファイルの読み込み時はオフです。オンにしてワークフローを適用し、ノードの詳細で「入力欄を開く」を押してください。
+「VRキーボード（汎用）」（`core.focused_text_input`）の出力を読み上げなどにつなぎます。追加時と共有ファイルの読み込み時はオフです。オンにしてワークフローを適用し、ノードの詳細で「入力欄を開く」を押してください。
 
 前面の欄に文字を入力するか貼り付けます。Enterで改行できます。「送信」を押すとワードフィルターを通った文が選んだノードの有効な接続先に届きます。送信に成功したときにウィンドウが前面にあれば、入力欄にフォーカスが戻ります。
 
-[ViME 1.2.1](https://github.com/Harukoto-Project/vime/blob/5965598619d2dfdcc52812ee1f913e80b6aa4e86/src/output.rs#L55-L93)がWindowsの文字入力を送るのは、SteamVRのシーンを描画するアプリが前面にあるときだけです。ASTAROTはバックグラウンドアプリとしてSteamVRに接続します。VRChatがシーンを描画している間は、ASTAROTを前面に出してもViMEから文字は届きません。
+フォーカスのある欄に文字を送れるキーボードなら、この入力欄を使えます。WindowsではSendInput（KEYEVENTF_UNICODE）による入力を受け取ります。絵文字などが2回のキー入力（VK_PACKET）に分かれて届いても1文字として扱います。入力欄は送信元やSteamVRのシーンを確認しません。キーボードによっては送信先に制限があります。
+
+たとえば[ViME 1.2.1](https://github.com/Harukoto-Project/vime/blob/5965598619d2dfdcc52812ee1f913e80b6aa4e86/src/output.rs#L55-L93)がWindowsの文字入力を送るのは、SteamVRのシーンを描画するアプリが前面にあるときだけです。ASTAROTはバックグラウンドアプリとしてSteamVRに接続します。VRChatがシーンを描画している間は、ASTAROTを前面に出してもViMEから文字は届きません。
 
 上限はUTF-8で16 KiBです。空白だけの文やNUL文字を含む文は送れません。欄を閉じるかワークフローを停止または再適用すると下書きは消えます。
 
@@ -700,11 +704,11 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 
 ## TRIMASEL
 
-「VRキーボード」は日本語入力支援アプリのTRIMASELで確定したテキストを受け取る専用ノードです。通信にはUTF-8を使い、テキストの言語は限定しません。
+「VRキーボード（TRIMASEL）」は日本語入力支援アプリのTRIMASELで確定したテキストを受け取る専用ノードです。通信にはUTF-8を使い、テキストの言語は限定しません。
 
 Windows x64では、ノード設定からTRIMASELの公式GitHubリリースをダウンロードできます。ASTAROTは展開前にファイルサイズとSHA-256を照合します。起動とアンインストールも同じ画面で行えます。インストールしてもノードやワークフローの設定は変わりません。
 
-ワークフローの「入力」に「VRキーボード」（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
+ワークフローの「入力」に「VRキーボード（TRIMASEL）」（`core.trimasel_input`）を追加し、単一の`text`出力を読み上げ・翻訳・テキスト加工・字幕・チャット欄などへつなぎます。ノードをオンにしてワークフローを適用します。
 
 新しく追加したノードと共有ファイルから読み込んだノードはオフで始まります。
 
