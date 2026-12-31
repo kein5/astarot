@@ -92,6 +92,7 @@ const sidebarGroups = [
     pages: [
       { path: 'api/live-cli', en: 'Live CLI reference', ja: 'ライブCLIリファレンス' },
       { path: 'api/plugins', en: 'Plugin API reference', ja: 'プラグインAPIリファレンス' },
+      { path: 'api/vr-keyboard', en: 'VR keyboard input reference', ja: 'VRキーボード入力リファレンス' },
     ],
   },
   {
