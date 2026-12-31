@@ -5752,7 +5752,11 @@ fn keyboard_guidance_opens_the_template_and_applying_it_without_a_model_captures
         std::thread::yield_now();
     }
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert_eq!(app.setup_progress().total, 3);
+    // The template includes translation, so setup shows the full checklist.
+    let progress = app.setup_progress();
+    assert!(!progress.original_captions);
+    assert!(progress.feature(astarot_ui::feature_switches::Feature::Translation).is_some());
+    assert_eq!(progress.total, 4);
     let tree = ctx.accessibility();
     let applied = ng::bar::APPLIED.to_string();
     assert!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))));
