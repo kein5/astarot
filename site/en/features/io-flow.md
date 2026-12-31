@@ -85,6 +85,12 @@ Under **Triggers & Control**, use **Rate limit** to pass at most one message per
 - Under **Recognition & Transform**, use **Replace & filter** with a regular expression to replace matching text. A template can add the speaker's name, and **Text split** can divide long lines for the chatbox.
 - To use text you confirm in TRIMASEL, connect **TRIMASEL input** to translation or speech, turn it on and apply the workflow.
 
+### Send text from a foreground field
+
+Connect **Keyboard input** to speech or translation. Turn the node on and apply the workflow. Select the node and choose **Open input**.
+
+Type or paste text and use Enter for line breaks. Check the destinations and select **Send**. Windows with SteamVR and Linux are unverified.
+
 ### Match captions to audio
 
 Use **Audio mixer** to combine sources and **Audio gain** to adjust the level. To show captions before you hear the voice, leave **Caption delay** at zero and put **Audio delay** on the audio path. If a preset adds that node, connect it yourself.

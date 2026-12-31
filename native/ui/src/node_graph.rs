@@ -251,6 +251,7 @@ pub enum NodeGraphAction {
     OpenFiles,
     /// Trigger one explicit single-shot capture for a consented `core.screen_region` node.
     TriggerScreenRegionOnce(String),
+    OpenFocusedText(u64, String),
     /// Open this workflow on the graph (e.g. from a chatbox consent reason while in Settings).
     OpenInGraph(u64),
     /// Hide the blocked or refused reason shown for a bottom bar icon.
@@ -2930,6 +2931,9 @@ impl NodeGraphViewState {
                     node.revoke_consent();
                     self.commit_candidate_edit(candidate, projects);
                 }
+            }
+            InspectorAction::OpenFocusedText(project, id) => {
+                actions.push(NodeGraphAction::OpenFocusedText(project, id));
             }
             InspectorAction::TriggerScreenRegionOnce(id) => {
                 actions.push(NodeGraphAction::TriggerScreenRegionOnce(id));

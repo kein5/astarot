@@ -160,6 +160,7 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
         "core.mic" => CardIconGlyph::Mic,
         "core.speaker" => CardIconGlyph::SpeakerListen,
         "core.chat" => CardIconGlyph::TextInput,
+        "core.focused_text_input" => CardIconGlyph::FocusedTextInput,
         "core.ocr" => CardIconGlyph::Ocr,
         _ if runtimes::is_recognition(kind) => CardIconGlyph::Asr,
         "core.translate" => CardIconGlyph::Translate,
@@ -215,6 +216,7 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::AudioMixer => port_kind_color(PortKind::Audio, theme),
         CardIconGlyph::Trimasel
         | CardIconGlyph::TextInput
+        | CardIconGlyph::FocusedTextInput
         | CardIconGlyph::Ocr
         | CardIconGlyph::ScreenRegion
         | CardIconGlyph::Translate
@@ -330,6 +332,7 @@ pub fn display_kind_name(kind: &str) -> String {
         "core.audio_delay" => ng::stage2::KIND_AUDIO_DELAY.to_string(),
         "core.audio_mixer" => ng::stage2::KIND_AUDIO_MIXER.to_string(),
         "core.screen_region" => ng::stage2::KIND_SCREEN_REGION.to_string(),
+        "core.focused_text_input" => ng::stage2::KIND_FOCUSED_TEXT_INPUT.to_string(),
         "core.trimasel_input" => ng::stage2::KIND_TRIMASEL_INPUT.to_string(),
         "core.rvc" => ng::stage2::KIND_RVC_SHORT.to_string(),
         "core.talk_ai" => ng::stage2::KIND_TALK_AI.to_string(),
@@ -445,6 +448,7 @@ pub fn kind_description(kind: &str) -> String {
         "core.audio_delay" => ng::stage2::DESC_AUDIO_DELAY.to_string(),
         "core.audio_mixer" => ng::stage2::DESC_AUDIO_MIXER.to_string(),
         "core.screen_region" => ng::stage2::DESC_SCREEN_REGION.to_string(),
+        "core.focused_text_input" => ng::stage2::DESC_FOCUSED_TEXT_INPUT.to_string(),
         "core.trimasel_input" => ng::stage2::DESC_TRIMASEL_INPUT.to_string(),
         "core.rvc" => ng::stage2::DESC_RVC.to_string(),
         "core.talk_ai" => ng::stage2::DESC_TALK_AI.to_string(),
@@ -2443,6 +2447,20 @@ mod tests {
             } else {
                 assert!(self_off.starts_with("オフ"), "expected オフ for {kind}: {self_off}");
             }
+        }
+    }
+
+    #[test]
+    fn focused_text_input_has_its_own_name_and_search_result() {
+        for (lang, name) in [("en", "Keyboard input"), ("ja", "キーボード入力")] {
+            let _language = astarot_i18n::testing::use_language(lang);
+            let mut dialog = AddNodeDialog::default();
+            dialog.open(AddDialogMode::Palette);
+            dialog.query = name.into();
+            assert!(dialog.filtered_kinds().contains(&"core.focused_text_input"));
+            assert_eq!(display_kind_name("core.focused_text_input"), name);
+            assert_eq!(category_for_kind("core.focused_text_input"), NodeCategory::Input);
+            assert!(kind_description("core.focused_text_input").contains("Linux"));
         }
     }
 

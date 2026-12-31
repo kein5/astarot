@@ -344,6 +344,7 @@ pub enum InspectorAction {
     RevokeScreenRegionConsent(String),
     /// Triggers one explicit single-shot screen-region capture (never continuous polling).
     TriggerScreenRegionOnce(String),
+    OpenFocusedText(u64, String),
 }
 
 /// Built-in pairing preset combining `core.caption_delay` and `core.audio_delay`.
@@ -771,6 +772,17 @@ pub(super) fn show_inspector(
                                 let own = settings.state.of(meta, project, can_edit, settings.unlocked);
                                 if let Some(way) = settings.state.show_in_panel(ui, theme, &rows, panel.w, meta, &own, settings.unlocked) {
                                     action = Some(way);
+                                }
+                                if meta.kind == "core.focused_text_input" {
+                                    let available = meta.enabled && unlocked && !emergency_stopped;
+                                    let open = rows.action_row(
+                                        ui, "focused-open", &ng::stage2::KIND_FOCUSED_TEXT_INPUT.to_string(),
+                                        Some(&ng::stage2::FOCUSED_APPLY.to_string()),
+                                        &ng::stage2::FOCUSED_OPEN.to_string(), None, false, !available,
+                                    );
+                                    if open.clicked() && available {
+                                        action = Some(InspectorAction::OpenFocusedText(project.id, meta.id.clone()));
+                                    }
                                 }
                                 delay_pairing_section(ui, theme, &rows, project, node, meta, can_edit, &mut action);
                                 screen_region_section(ui, theme, &rows, node, meta, can_edit, unlocked, settings.state, &mut action);
