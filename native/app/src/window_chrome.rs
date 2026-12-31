@@ -241,6 +241,9 @@ pub(crate) mod hit {
 }
 
 #[cfg(windows)]
+mod packet;
+
+#[cfg(windows)]
 pub mod win32 {
     use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -261,7 +264,7 @@ pub mod win32 {
         SetForegroundWindow, SetWindowPos, ShowWindow, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEMOVE, WM_NCDESTROY,
         WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEHOVER, WM_NCMOUSELEAVE,
         WM_NCMOUSEMOVE, WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SHOWWINDOW, WM_SIZE,
-        WM_WINDOWPOSCHANGED,
+        WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_SYSKEYDOWN, WM_WINDOWPOSCHANGED,
     };
 
     use super::hit::{self, Hit, Layout};
@@ -271,6 +274,7 @@ pub mod win32 {
 
     #[derive(Default)]
     struct State {
+        packet: super::packet::PacketText,
         /// The window, once found and subclassed. 0 before that and after it is destroyed.
         hwnd: isize,
         /// Whether Windows rounds the window's corners at our asking (Windows 11).
@@ -702,6 +706,9 @@ pub mod win32 {
 
     /// The window procedure in front of winit's.
     ///
+    /// Joins surrogate pairs split across Unicode packet keystrokes before passing
+    /// the resulting character to winit. Focus loss clears the pending half.
+    ///
     /// Answers itself, without winit:
     /// - `WM_NCHITTEST` over the title bar.
     /// - `WM_NCMOUSEMOVE`, `WM_NCMOUSEHOVER`, `WM_NCLBUTTONDOWN`, `WM_NCLBUTTONUP`,
@@ -727,6 +734,13 @@ pub mod win32 {
         reference: usize,
     ) -> LRESULT {
         let shared = unsafe { &*(reference as *const Shared) };
+        if matches!(msg, WM_CHAR | WM_KEYDOWN | WM_KEYUP | WM_KILLFOCUS | WM_SYSKEYDOWN) {
+            let filtered = shared.state().packet.filter(msg, wparam);
+            return match filtered {
+                Some(value) => unsafe { DefSubclassProc(hwnd, msg, value, lparam) },
+                None => 0,
+            };
+        }
         if show_message() == Some(msg) {
             // Asked through `show_window`, from any thread: back from hidden or minimized,
             // unless the window was hidden again after the asking.
