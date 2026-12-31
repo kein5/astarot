@@ -217,6 +217,18 @@ pub const CHAT: Spec = Spec {
     ..MIC
 };
 
+const FOCUSED_TEXT_INPUT: Spec = Spec {
+    kind: "focused_text_input",
+    word_filter: true,
+    log_prefix: "[Keyboard]",
+    payload_source: Some("focused_text_input"),
+    ..CHAT
+};
+
+fn keyboard_node(source: &str) -> Option<&str> {
+    source.strip_prefix("focused_text_input:").or_else(|| source.strip_prefix("trimasel_input:"))
+}
+
 /// Confirmed text received from TRIMASEL over local IPC (ADR-044).
 /// Treated as the user's own outgoing text input, word-filtered, and routed strictly along
 /// enabled graph paths from the active `core.trimasel_input` node.
@@ -450,7 +462,7 @@ pub enum SpeechStage {
 #[derive(Clone, Debug)]
 pub struct SpokenMessage {
     pub stage: SpeechStage,
-    /// "chat" or "mic".
+    /// Source of this speech request, including individually wired keyboard inputs.
     pub kind: &'static str,
     pub id: Option<String>,
     pub message: String,
@@ -1308,6 +1320,41 @@ impl Core {
     /// Returns whether the TRIMASEL local IPC input receiver is currently listening.
     pub fn trimasel_receiver_active(&self) -> bool {
         self.messages().trimasel_receiver.lock().unwrap().is_some()
+    }
+
+    /// A draft belongs to one applied graph. No listener, file or chat request is involved.
+    pub fn focused_text_target(&self, epoch: u64, project_id: u64, id: &str) -> Option<plan::Project> {
+        let project = self.active_project()?;
+        let graph = &project.graph;
+        (project.id == project_id
+            && graph.nodes.iter().any(|n| n.id == id && n.kind == plan::free_graph::FOCUSED_TEXT_INPUT_KIND)
+            && graph.node_is_enabled_in_graph(id)
+            && graph.nodes.iter().any(|n| n.id != id && graph.has_enabled_path_in_graph(id, &n.id))
+            && !self.shutdown_requested() && self.delivery.current(epoch)).then_some(project)
+    }
+
+    /// Called once per explicit submit on a worker. Never retry a partial delivery.
+    pub fn send_focused_text(self: &Arc<Self>, epoch: u64, project_id: u64, id: &str, text: &str) -> bool {
+        if text.trim().is_empty() || text.contains('\0') || text.len() > 16 * 1024
+            || self.focused_text_target(epoch, project_id, id).is_none()
+        {
+            return false;
+        }
+        let owner = Arc::clone(self);
+        let guard: Guard = Arc::new(move || !owner.shutdown_requested() && owner.delivery.current(epoch));
+        let seq = self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1;
+        let admitted = Admitted {
+            plugin_input: Some(format!("focused_text_input:{id}")),
+            snapshot: Arc::new(Snapshot::capture_for(self, &FOCUSED_TEXT_INPUT, None, Some(id))),
+            sequence: Some(seq),
+            plan: None,
+            admitted_at: Instant::now(),
+            interval: None,
+        };
+        guard() && self.process_message_stamped(
+            &FOCUSED_TEXT_INPUT, text, None, Some(format!("focused-text-{id}-{seq}")),
+            Upstream::Unknown, Some(Arc::clone(&guard)), None, Some(admitted), None, None, None, None,
+        ).is_some()
     }
 
     fn deliver_trimasel_input_for(
@@ -2171,7 +2218,7 @@ impl Core {
         let route_key = plugin_input.as_ref().map(|id| {
             if id.starts_with("phrase_source:")
                 || id.starts_with("screen_region:")
-                || id.starts_with("trimasel_input:")
+                || keyboard_node(id).is_some()
             {
                 id.clone()
             } else {
@@ -2201,7 +2248,7 @@ impl Core {
         let mut failures: Vec<Value> = Vec::new();
 
         if spec.word_filter && self.matches_word_filter(message) {
-            if current() {
+            if current() && spec.kind != FOCUSED_TEXT_INPUT.kind {
                 self.word_filter_took(spec.kind, id.as_deref(), message);
             }
             return None;
@@ -2285,11 +2332,13 @@ impl Core {
         }
         let started = Instant::now();
         let started_ns = astarot_tts::clock::monotonic_ns();
-        let trace = self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream);
+        let trace = if spec.kind == FOCUSED_TEXT_INPUT.kind { None } else {
+            self.io_trace_begin(spec.kind, message, id.as_deref(), started_ns, upstream)
+        };
         let voice = (voice_generation, started_ns, file_run);
         let slots = snapshot.target_slots();
-        let trimasel_node_id = source.strip_prefix("trimasel_input:");
-        let trimasel_speech_stage = trimasel_node_id.map(|node_id| {
+        let keyboard_node_id = keyboard_node(source);
+        let keyboard_speech_stage = keyboard_node_id.map(|node_id| {
             active_project
                 .as_ref()
                 .and_then(|p| {
@@ -2299,19 +2348,19 @@ impl Core {
                 })
                 .unwrap_or("off")
         });
-        let speaks = match trimasel_speech_stage {
+        let speaks = match keyboard_speech_stage {
             Some(stage) => stage != "off",
             None => plan.map_or_else(|| matches!(spec.kind, "chat" | "mic"), |p| p.speech),
         };
-        let speaks_original = match trimasel_speech_stage {
+        let speaks_original = match keyboard_speech_stage {
             Some(stage) => stage == "original",
             None => speaks,
         };
-        let speaks_translated = match trimasel_speech_stage {
+        let speaks_translated = match keyboard_speech_stage {
             Some(stage) => stage == "translated",
             None => speaks,
         };
-        let translate = match trimasel_node_id {
+        let translate = match keyboard_node_id {
             Some(node_id) => {
                 snapshot.translation_enabled
                     && active_project.as_ref().is_some_and(|p| {
@@ -2650,7 +2699,7 @@ impl Core {
 
         let graph_source_id = source
             .strip_prefix("phrase_source:")
-            .or_else(|| source.strip_prefix("trimasel_input:"));
+            .or_else(|| keyboard_node(source));
         // Sends the line to the chatbox: `transformed` is what the plugin on this route made of it.
         let send_chatbox = |gate: Setting<bool>,
                             sequence: u64,
@@ -2912,7 +2961,7 @@ impl Core {
             if let Some(node_id) = id
                 .strip_prefix("phrase_source:")
                 .or_else(|| id.strip_prefix("screen_region:"))
-                .or_else(|| id.strip_prefix("trimasel_input:"))
+                .or_else(|| keyboard_node(id))
             {
                 active_project.as_ref().is_some_and(|p| {
                     p.graph.nodes.iter().any(|n| {
@@ -3272,9 +3321,9 @@ impl Core {
                 push_row(&payload);
             }
 
-            // The general conversation feed. TRIMASEL input flows strictly to
+            // The general conversation feed. Keyboard input flows strictly to
             // explicitly wired graph nodes and never leaks to the unwired legacy WebSocket feed.
-            if spec.kind != "trimasel_input" && current() {
+            if !matches!(spec.kind, "trimasel_input" | "focused_text_input") && current() {
                 let sources = if spec.multi_target { &snapshot.your } else { &snapshot.target };
                 let mut event = json!({
                     "type": spec.websocket_type,
@@ -3299,9 +3348,9 @@ impl Core {
                 }
             }
 
-            // The conversation log. TRIMASEL input flows strictly to wired graph sinks
+            // The conversation log. Keyboard input flows strictly to wired graph sinks
             // (such as `core.file_append`) and never writes to the unwired legacy conversation log.
-            if spec.kind != "trimasel_input" && config.read(keys::LOGGER_FEATURE) && current() {
+            if !matches!(spec.kind, "trimasel_input" | "focused_text_input") && config.read(keys::LOGGER_FEATURE) && current() {
                 let joined =
                     if translations.is_empty() { String::new() } else { format!(" ({})", translations.join("/")) };
                 let line = format!("{} {message}{joined}", spec.log_prefix);
@@ -3551,7 +3600,9 @@ impl Core {
             return None;
         }
         let history_source = plan.map_or(spec.kind, |p| p.history_source);
-        self.add_history(history_source, message, voices, &snapshot);
+        if spec.kind != FOCUSED_TEXT_INPUT.kind {
+            self.add_history(history_source, message, voices, &snapshot);
+        }
 
         if !failures.is_empty() {
             payload.insert("output_failures".into(), Value::Array(failures));
@@ -3964,7 +4015,7 @@ impl Core {
                 .join(" / ");
             let graph_source_id = source
                 .strip_prefix("phrase_source:")
-                .or_else(|| source.strip_prefix("trimasel_input:"));
+                .or_else(|| keyboard_node(&source));
             if let Some(gate) = spec.chatbox {
                 let route = core.chatbox_route_for(&spec, graph_source_id);
                 if core.config().read(gate) && route.on && route.translate && !joined.is_empty() {
@@ -3985,8 +4036,7 @@ impl Core {
             }
             let speak_delayed = match spec.kind {
                 "chat" | "mic" => true,
-                "trimasel_input" => source
-                    .strip_prefix("trimasel_input:")
+                "trimasel_input" | "focused_text_input" => keyboard_node(&source)
                     .is_some_and(|node_id| {
                         core.active_project().is_some_and(|p| {
                             p.graph

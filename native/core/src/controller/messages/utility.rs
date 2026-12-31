@@ -1154,6 +1154,8 @@ fn matches_source_node(node: &GraphNode, source: &str) -> bool {
         node.id == plugin_id && node.kind == "core.plugin"
     } else if let Some(phrase_id) = source.strip_prefix("phrase_source:") {
         node.id == phrase_id && node.kind == PHRASE_SOURCE_KIND
+    } else if let Some(id) = source.strip_prefix("focused_text_input:") {
+        node.id == id && node.kind == super::plan::free_graph::FOCUSED_TEXT_INPUT_KIND
     } else if let Some(trimasel_id) = source.strip_prefix("trimasel_input:") {
         node.id == trimasel_id && node.kind == TRIMASEL_INPUT_KIND
     } else if let Some(region_id) = source.strip_prefix("screen_region:") {

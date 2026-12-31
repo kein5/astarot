@@ -39,6 +39,7 @@ pub const AUDIO_GAIN_KIND: &str = "core.audio_gain";
 pub const AUDIO_DELAY_KIND: &str = "core.audio_delay";
 pub const AUDIO_MIXER_KIND: &str = "core.audio_mixer";
 pub const SCREEN_REGION_KIND: &str = "core.screen_region";
+pub const FOCUSED_TEXT_INPUT_KIND: &str = "core.focused_text_input";
 pub const TRIMASEL_INPUT_KIND: &str = "core.trimasel_input";
 pub const FILE_APPEND_KIND: &str = "core.file_append";
 pub const OSC_SEND_KIND: &str = "core.osc_send";
@@ -114,6 +115,7 @@ pub const KNOWN_NODE_KINDS: &[&str] = &[
     "core.rvc",
     "core.chatbox",
     TRIMASEL_INPUT_KIND,
+    FOCUSED_TEXT_INPUT_KIND,
     "core.caption",
     "core.output",
     "core.speaker_output",
@@ -137,6 +139,7 @@ pub const ADDABLE_NODE_KINDS: &[&str] = &[
     PHRASE_SOURCE_KIND,
     SCREEN_REGION_KIND,
     TRIMASEL_INPUT_KIND,
+    FOCUSED_TEXT_INPUT_KIND,
     // Recognize & Transform
     "core.asr.speechcpp",
     "core.asr.groq",
@@ -218,7 +221,7 @@ pub fn category_for_kind(kind: &str) -> NodeCategory {
         | "core.ocr"
         | PHRASE_SOURCE_KIND
         | SCREEN_REGION_KIND
-        | TRIMASEL_INPUT_KIND => NodeCategory::Input,
+        | TRIMASEL_INPUT_KIND | FOCUSED_TEXT_INPUT_KIND => NodeCategory::Input,
         runtimes::RECOGNITION
         | "core.translate"
         | "core.glossary"
@@ -690,7 +693,7 @@ pub fn ports_for_kind(kind: &str) -> (&'static [PortSpec], &'static [PortSpec]) 
 
     match runtimes::feature_of(kind) {
         "core.mic" | "core.speaker" => (EMPTY, AUDIO_OUT),
-        "core.chat" | TRIMASEL_INPUT_KIND => (EMPTY, TEXT_OUT),
+        "core.chat" | TRIMASEL_INPUT_KIND | FOCUSED_TEXT_INPUT_KIND => (EMPTY, TEXT_OUT),
         "core.ocr" => (IMAGE_IN_MULTI, TEXT_OUT),
         PHRASE_SOURCE_KIND => (EVENT_IN_MULTI, TEXT_OUT),
         SCREEN_REGION_KIND => (EVENT_IN_MULTI, SCREEN_REGION_OUT),
@@ -1263,7 +1266,7 @@ impl FreeGraph {
         };
         let clamped = [xy[0].clamp(-50_000, 50_000), xy[1].clamp(-50_000, 50_000)];
         let mut settings = BTreeMap::new();
-        if kind == TRIMASEL_INPUT_KIND || requires_consent_kind(kind) {
+        if matches!(kind, TRIMASEL_INPUT_KIND | FOCUSED_TEXT_INPUT_KIND) || requires_consent_kind(kind) {
             settings.insert("enabled".into(), json!(false));
         } else {
             settings.insert("enabled".into(), json!(true));
@@ -1758,7 +1761,7 @@ impl FreeGraph {
         let Some(node) = self.nodes.iter().find(|n| n.id == node_id) else {
             return false;
         };
-        if node.kind == TRIMASEL_INPUT_KIND {
+        if matches!(node.kind.as_str(), TRIMASEL_INPUT_KIND | FOCUSED_TEXT_INPUT_KIND) {
             return node.explicit_enabled() == Some(true);
         }
         if node.kind == "core.plugin" {
@@ -1916,14 +1919,21 @@ impl FreeGraph {
         crate::config::RouteSwitch { on, translate }
     }
 
-    /// Evaluates whether any enabled `core.trimasel_input` node has an unambiguous speech stage
+    pub(crate) fn keyboard_input_ids(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().filter(|node| {
+            matches!(node.kind.as_str(), FOCUSED_TEXT_INPUT_KIND | TRIMASEL_INPUT_KIND)
+                && node.explicit_enabled() == Some(true)
+        }).map(|node| node.id.as_str())
+    }
+
+    /// Evaluates whether any enabled keyboard input node has an unambiguous speech stage
     /// to `sink`, checking each input node individually so distinct TRIMASEL inputs wired to
     /// original vs translated branches do not cancel each other out.
-    pub(crate) fn trimasel_speech_stage(&self, sink: &str) -> &'static str {
+    pub(crate) fn keyboard_speech_stage(&self, sink: &str) -> &'static str {
         let mut saw_original = false;
         let mut saw_translated = false;
-        for id in self.enabled_trimasel_input_ids() {
-            match self.speech_input_for_node(&id, sink) {
+        for id in self.keyboard_input_ids() {
+            match self.speech_input_for_node(id, sink) {
                 "original" => saw_original = true,
                 "translated" => saw_translated = true,
                 _ => {}
@@ -3735,12 +3745,12 @@ mod tests {
         g.connect_ports(&tx, "text", &tts, "text").unwrap();
         assert_eq!(g.speech_input_for_node(&in_a, &tts), "off", "in_a reaches tts both directly and via tx");
         assert_eq!(g.speech_input_for_node(&in_b, &tts), "translated");
-        assert_eq!(g.trimasel_speech_stage(&tts), "translated");
+        assert_eq!(g.keyboard_speech_stage(&tts), "translated");
 
         // Remove A -> tx edge so A is purely original and B is purely translated.
         g.edges.retain(|e| !(e.from[0] == in_a && e.to[0] == tx));
         assert_eq!(g.speech_input_for_node(&in_a, &tts), "original");
         assert_eq!(g.speech_input_for_node(&in_b, &tts), "translated");
-        assert_ne!(g.trimasel_speech_stage(&tts), "off");
+        assert_ne!(g.keyboard_speech_stage(&tts), "off");
     }
 }

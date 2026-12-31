@@ -3996,3 +3996,97 @@ fn obs_receives_both_immediate_and_queued_translations_without_originals() {
     }
     run.ui.stop();
 }
+
+#[test]
+fn focused_text_mock_sender_targets_one_applied_node_and_expires_on_reapply() {
+    use astarot_core::controller::messages::plan::free_graph::FOCUSED_TEXT_INPUT_KIND;
+    let run = start(json!({
+        "SEND_MESSAGE_TO_VRC": true, "ENABLE_TRANSLATION": false,
+        "OVERLAY_LARGE_LOG": true, "LOGGER_FEATURE": true,
+    }), None);
+    let (_, stream) = websocket("127.0.0.1", run.websocket_port, Some("test-token"));
+    let mut stream = stream.unwrap();
+    let core = run.ui.backend.core();
+    let (speech, spoken) = channel();
+    let (caption, shown) = channel();
+    core.set_message_hooks(
+        Some(Arc::new(move |msg: &OverlayMessage| {
+            caption.send(msg.message.clone()).unwrap();
+            Ok(())
+        })),
+        Some(Arc::new(move |msg: &SpokenMessage| {
+            speech.send((msg.kind, msg.stage, msg.message.clone())).unwrap();
+            Ok(())
+        })),
+    );
+    let mut project = core.default_project().duplicate("Keyboard".into());
+    let a = project.graph.add_node(FOCUSED_TEXT_INPUT_KIND, [0, 0]).unwrap();
+    let b = project.graph.add_node(FOCUSED_TEXT_INPUT_KIND, [0, 100]).unwrap();
+    assert!(!project.graph.node_is_enabled_in_graph(&a));
+    project.graph.connect_ports(&a, "text", "tts.self", "text").unwrap();
+    project.graph.connect_ports(&b, "text", "out.caption", "text").unwrap();
+    for id in [&a, &b] {
+        project.graph.set_node_enabled(id, true).unwrap();
+    }
+    let saved = core.save_project(project).unwrap();
+    let project = saved.id;
+    assert!(core.select_project(saved.clone(), core.revoke_delivery()));
+    assert!(!core.trimasel_receiver_active());
+    let epoch = core.delivery_epoch();
+    let send = |id: &str, body: &str| core.send_focused_text(epoch, project, id, body);
+    for invalid in [" ", "\0", &"x".repeat(16385)] {
+        assert!(!send(&a, invalid));
+    }
+    assert!(!send("tts.self", "invalid"));
+    let body = "今日🐈e\u{301}\n次の行";
+    assert!(send(&a, body));
+    assert_eq!(spoken.recv_timeout(Duration::from_secs(3)).unwrap(),
+        ("focused_text_input", SpeechStage::Original, body.to_owned()));
+    assert!(shown.try_recv().is_err());
+    assert!(send(&b, body));
+    assert_eq!(shown.recv_timeout(Duration::from_secs(3)).unwrap().as_deref(), Some(body));
+    assert!(spoken.try_recv().is_err());
+    assert_eq!(run.chatbox_text(Duration::from_millis(100)), None);
+    assert!(read_text(&mut stream, Duration::from_millis(200)).is_none());
+    assert!(!run.conversation_log().contains("今日"));
+    assert!(!run.process_log().contains("今日"));
+    assert!(run.clipboard.lock().unwrap().is_empty());
+    for size in [16383, 16384] {
+        let boundary = "x".repeat(size);
+        assert!(send(&a, &boundary));
+        assert_eq!(spoken.recv_timeout(Duration::from_secs(3)).unwrap().2, boundary);
+    }
+    assert!(core.select_project(saved, core.revoke_delivery()));
+    assert!(!send(&a, body));
+}
+
+#[test]
+fn focused_text_translation_reaches_only_the_translated_speech_stage() {
+    let run = start(json!({}), None);
+    let mut engines = run.ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!("DeepL_API");
+    run.ui.ok("/set/data/selected_translation_engines", Some(engines));
+    let core = run.ui.backend.core();
+    let mut project = core.default_project().duplicate("Keyboard translation".into());
+    let translator = project.graph.nodes.iter_mut().find(|n| n.id == "tx.send").unwrap();
+    translator.settings.insert("translate".into(), json!(true));
+    project.graph.edges.retain(|e| e.to[0] != "tts.self" && e.from[0] != "tx.send");
+    let id = project.graph.add_node("core.focused_text_input", [0, 0]).unwrap();
+    project.graph.set_node_enabled(&id, true).unwrap();
+    project.graph.connect_ports(&id, "text", "tx.send", "text").unwrap();
+    project.graph.connect_ports("tx.send", "text", "tts.self", "text").unwrap();
+    let saved = core.save_project(project).unwrap();
+    let project_id = saved.id;
+    assert!(core.select_project(saved, core.revoke_delivery()));
+    assert_eq!(run.ui.ok("/set/enable/translation", None), true);
+    let (speech, spoken) = channel();
+    core.set_message_hooks(None, Some(Arc::new(move |msg| {
+        speech.send((msg.stage, msg.translations.clone())).unwrap();
+        Ok(())
+    })));
+    assert!(core.send_focused_text(core.delivery_epoch(), project_id, &id, "今日"));
+    let (stage, translations) = spoken.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(stage, SpeechStage::Translated);
+    assert_eq!(translations, ["deepl-free:EN-US:今日"]);
+    assert!(spoken.try_recv().is_err());
+}
