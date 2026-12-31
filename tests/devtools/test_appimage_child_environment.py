@@ -39,6 +39,7 @@ SITES = {
     "native/talk-ai/src/codex.rs": ".env_clear(",
     "native/core/src/gpu_memory/linux.rs": "appimage::restore_host_environment(",
     "native/ops/src/downloads/hardware.rs": "appimage::restore_host_environment(",
+    "native/ops/src/downloads/trimasel.rs": "appimage::restore_host_environment(",
     # The CPUI app's links, handed to `xdg-open` or `gio`.
     "native/platform/src/opener.rs": "appimage::restore_host_environment(",
     "native/platform/src/portal/screencast.rs": "appimage::restore_host_environment(",

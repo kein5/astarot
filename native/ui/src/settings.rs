@@ -595,6 +595,8 @@ impl SettingsApp {
         }
 
         let applied_language = config.read(keys::UI_LANGUAGE);
+        let mut node_graph = NodeGraphView::new();
+        node_graph.settings.trimasel.data = Some(config.environment().data_dir.clone());
 
         let mut app = Self {
             font_downloads: crate::font_downloads::FontDownloads::new(&config.environment().data_dir),
@@ -743,7 +745,7 @@ impl SettingsApp {
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             graph_workspace: false,
-            node_graph: NodeGraphView::new(),
+            node_graph,
             recovery: None,
             input_starts: None,
             project_epoch: 0,

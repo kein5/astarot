@@ -342,6 +342,7 @@ pub struct CardSettings<'a> {
 /// The main settings of the nodes over the common settings, and which cards show them.
 #[derive(Default)]
 pub struct NodeSettings {
+    pub(crate) trimasel: super::trimasel::Installer,
     language_voices: language_voices::Editor,
     /// The opened cards of each workflow. Kept while the app runs.
     open: HashMap<u64, BTreeSet<String>>,
