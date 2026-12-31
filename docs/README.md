@@ -35,6 +35,7 @@ To find what to read for a change, start from the table in [`AGENTS.md`](../AGEN
 | Document | What it is about |
 |---|---|
 | [`core.md`](internals/core.md) | The Rust backend core: how it is divided and where the details are |
+| [`vr-keyboard-protocol.md`](internals/vr-keyboard-protocol.md) | How a VR keyboard sends confirmed text (protocol 2 draft) |
 | [`project-rename.md`](internals/project-rename.md) | Names, identifiers and storage locations |
 | [`publication-and-upstream.md`](internals/publication-and-upstream.md) | Publishing, and the relationship to upstream VRCT |
 | [`release-candidates.md`](internals/release-candidates.md) | Release candidates, drafts and the checks before publishing |
@@ -116,6 +117,7 @@ Add it to the table of its folder here. A document without a row or a link from 
 | 文書 | 内容 |
 |---|---|
 | [`core.md`](internals/core.md) | Rustの中核。分け方と、詳しいことの場所 |
+| [`vr-keyboard-protocol.md`](internals/vr-keyboard-protocol.md) | VRキーボードから確定テキストを送る手順（プロトコル2の草案） |
 | [`project-rename.md`](internals/project-rename.md) | 名前、識別子、保存先 |
 | [`publication-and-upstream.md`](internals/publication-and-upstream.md) | 公開と、上流のVRCTとの関係 |
 | [`release-candidates.md`](internals/release-candidates.md) | 配布候補、下書き、公開前の確認 |
