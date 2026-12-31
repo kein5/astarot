@@ -208,7 +208,7 @@ mod tests {
         config.write_json(keys::THEME, json!({ "preset": "midnight", "custom": { "base": "#261633", "accent": "#a47af5" } })).unwrap();
         config.write(keys::UI_LANGUAGE, "ja".into()).unwrap();
         config.write(keys::UI_SCALING, 125).unwrap();
-        assert_eq!(said(PageId::Appearance), "Midnight, 日本語, 125%");
+        assert_eq!(said(PageId::Appearance), "Nocturnal, 日本語, 125%");
 
         assert_eq!(said(PageId::Hotkeys), "None set");
         let mut hotkeys = config.read_json(keys::HOTKEYS);

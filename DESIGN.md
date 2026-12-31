@@ -89,7 +89,7 @@ components:
 
 **Conversation and audio controls come first**
 
-Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. Graphite has been the default theme since 2026-12-23. To use the previous colors, select Lilac. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
+Conversation and audio control take precedence over visual effects. Keep familiar settings and native window controls. The maintainer chose the redesign on 2026-10-30 and its dark plum and lilac colors on 2026-11-18. Graphite has been the default theme since 2026-12-23. Saved Lilac settings now select Indigo. Since 0.9.0, ASTAROT ships only the CPUI app, for desktop and VR (ADR-021).
 
 **What every screen keeps.** A screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3):
 
@@ -151,7 +151,7 @@ The palette of Lilac comes from the three ASTAROT brand colors (`docs/brand/asta
 
 ### Steps and themes
 
-The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The theme picker groups the six dark presets and custom colors under Dark, and Diurnal, Tabloid and Papyrus under Light. ASTAROT saves Diurnal as `diurnal` and migrates the old ID `paper` when it loads settings.
+The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The theme picker groups the six dark presets and custom colors under Dark, and Tabloid, Papyrus, Diurnal, Celeste, Sakura and Wisteria under Light. ASTAROT saves Diurnal as `diurnal` and migrates the old ID `paper` when it loads settings.
 
 The front matter holds the values of the theme Lilac, which are also those of the user guide. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
@@ -542,7 +542,7 @@ The guide is a reading surface in the same Dark Studio direction (chosen on 2026
 
 見た目の演出より会話と音声の操作を優先します。使い慣れた設定とウィンドウの操作は保ちます。
 
-保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。2026-12-23から既定のテーマはGraphiteです。以前の配色はテーマ「Lilac」で選べます。
+保守担当者は2026-10-30に作り直しを決め、2026-11-18に濃い紫とライラックの配色を選びました。2026-12-23から既定のテーマはGraphiteです。以前のテーマ「Lilac」を保存していた場合は「Indigo」が選ばれます。
 
 0.9.0からはデスクトップもVRもCPUI版だけを配布しています（ADR-021）。
 
@@ -618,7 +618,7 @@ Lilacの配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から�
 
 Graphiteを含むほかのダークプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
 
-段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。テーマ選択ではダークに6種類とカスタムを、ライトに Diurnal、Tabloid、Papyrus を並べます。Diurnal は `diurnal` として保存します。設定を読み込むときに旧 ID の `paper` を `diurnal` に移行します。
+段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。テーマ選択ではダークに6種類とカスタムを、ライトに Tabloid、Papyrus、Diurnal、Celeste、Sakura、Wisteria を並べます。Diurnal は `diurnal` として保存します。設定を読み込むときに旧 ID の `paper` を `diurnal` に移行します。
 
 front matterの値はテーマ「Lilac」のもので、利用者向けマニュアルの配色も同じ値です。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 

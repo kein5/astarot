@@ -1904,20 +1904,23 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     let own = theme_of(&stage).custom;
     assert_eq!(theme_of(&stage).preset, "graphite");
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
-    stage.tab_to(Role::Button, "Midnight");
+    stage.tab_to(Role::Button, "Nocturnal");
     stage.key(Key::Space);
-    stage.frames_until("the core saves the theme", |stage| theme_of(stage).preset == "midnight");
-    assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::True));
+    stage.frames_until("the core saves the theme", |stage| theme_of(stage).preset == "nocturnal");
+    assert_eq!(stage.node(Role::Button, "Nocturnal").toggled(), Some(Toggled::True));
     assert_eq!(theme_of(&stage).custom, own);
 
     for (name, id) in [
-        ("Lagoon", "lagoon"),
+        ("Burgundy", "burgundy"),
         ("Forest", "forest"),
-        ("Rose", "rose"),
-        ("Lilac", "dark_plum"),
+        ("Amber", "amber"),
+        ("Indigo", "indigo"),
         ("Diurnal", "diurnal"),
         ("Tabloid", "tabloid"),
         ("Papyrus", "papyrus"),
+        ("Celeste", "celeste"),
+        ("Sakura", "sakura"),
+        ("Wisteria", "wisteria"),
         ("Graphite", "graphite"),
     ] {
         stage.frames_until("theme choices ready", |stage| !stage.node(Role::Button, name).is_disabled());

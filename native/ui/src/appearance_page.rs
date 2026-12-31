@@ -24,7 +24,7 @@ use astarot_i18n::keys::cpui::settings::appearance as own_text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
 use cpui::{IconName, Rect, Sizing, Ui};
-use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors};
+use segal_cpui::themes::{ALL_PRESETS, CUSTOM_PRESET, DEFAULT_PRESET, ThemeColors};
 use segal_cpui::{
     ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_row_with_focus, theme_preview_card,
 };
@@ -69,15 +69,16 @@ pub fn color_of(typed: &str) -> Option<String> {
 /// The preset a saved theme names, as one of the choices: one this version does not know shows
 /// as the default.
 pub fn preset_choice(saved: &str) -> &str {
-    if saved == CUSTOM_PRESET
-        || PRESETS
-            .iter()
-            .any(|preset| Theme::preset_id(preset.id) == saved)
-    {
-        saved
-    } else {
-        DEFAULT_PRESET
+    if saved == CUSTOM_PRESET {
+        return CUSTOM_PRESET;
     }
+    // Segal resolves former IDs when it loads a palette. The custom colors are
+    // required to be valid even for a preset, where they do not affect the result.
+    let colors = ThemeColors::for_setting(saved, "#000000", "#ffffff");
+    ALL_PRESETS
+        .iter()
+        .find(|preset| preset.colors == colors)
+        .map_or(DEFAULT_PRESET, |preset| Theme::preset_id(preset.id))
 }
 
 /// The theme to save for a choice of `preset`: the user's own two colors go with it, whichever
@@ -311,7 +312,7 @@ impl AppearancePage {
                                         <text class="text-description text-secondary">{heading.to_string()}</text>
                                         <row class="w-full flex-wrap gap-sm items-start pb-sm">
                                             {
-                                                for item in PRESETS.iter().filter(|item| item.colors.is_light() == light) {
+                                                for item in ALL_PRESETS.iter().filter(|item| item.colors.is_light() == light) {
                                                     let id = Theme::preset_id(item.id);
                                                     let name = Key::find(&format!("config_page.appearance.theme.presets.{id}"))
                                                         .map_or_else(|| id.to_owned(), |key| key.to_string());
@@ -529,10 +530,22 @@ mod tests {
         assert_eq!(theme_with_color(&saved, "accent", "#333333"), json!({ "preset": "custom", "custom": { "base": "#111111", "accent": "#333333" } }));
         // A preset this version does not know shows as the default one; the user's own stays.
         assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
-        assert_eq!(preset_choice("rose"), "rose");
-        assert_eq!(preset_choice("diurnal"), "diurnal");
-        // Lilac's id is the one it had as the default, so a theme saved then is still a choice.
-        assert_eq!(preset_choice("dark_plum"), "dark_plum");
+        for preset in ALL_PRESETS {
+            let id = Theme::preset_id(preset.id);
+            assert_eq!(preset_choice(id), id);
+        }
+        for (saved, current) in [
+            ("dark_plum", "indigo"),
+            ("lilac", "indigo"),
+            ("rose", "amber"),
+            ("lagoon", "burgundy"),
+            ("midnight", "nocturnal"),
+            ("airmail", "celeste"),
+            ("petal", "sakura"),
+            ("paper", "diurnal"),
+        ] {
+            assert_eq!(preset_choice(saved), current);
+        }
         assert_eq!(preset_choice(CUSTOM_PRESET), CUSTOM_PRESET);
     }
 

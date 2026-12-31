@@ -22,7 +22,7 @@ use astarot_ui::settings::{
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::SettingsApp;
 use cpui::{App, Color, Context, FontWeight, FrameOutput, Key, Offscreen};
-use segal_cpui::{FontConfig, FontStrategy, PRESETS, ReadoutTone, SegalPalette, SegalTheme, ThemeColors};
+use segal_cpui::{FontConfig, FontStrategy, ReadoutTone, SegalPalette, SegalTheme, ThemeColors};
 use serde_json::json;
 
 fn open_temp_config(dir: &Path) -> Arc<Config> {
@@ -842,7 +842,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     let nodes = ctx.accessibility().nodes;
     assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "使用フォント"]);
     let trigger = nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("テーマ  Graphite")).expect("current theme").0;
-    assert!(!named(&nodes, Role::Button).iter().any(|name| name == "Midnight"));
+    assert!(!named(&nodes, Role::Button).iter().any(|name| name == "Nocturnal"));
     assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
         action: cpui::accesskit::Action::Click,
         target_tree: cpui::accesskit::TreeId::ROOT,
@@ -852,7 +852,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     for _ in 0..3 { let _ = ctx.frame(&mut target, &mut app); }
     let nodes = ctx.accessibility().nodes;
     let buttons = named(&nodes, Role::Button);
-    for preset in ["Graphite", "Lilac", "Midnight", "Lagoon", "Forest", "Rose", "Custom"] {
+    for preset in ["Graphite", "Indigo", "Nocturnal", "Burgundy", "Forest", "Amber", "Celeste", "Sakura", "Wisteria", "Custom"] {
         assert!(buttons.iter().any(|name| name == preset), "{preset}: {buttons:?}");
     }
 
@@ -1588,12 +1588,13 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
     let mut app = SettingsApp::new(Arc::clone(&config), platform, FontConfig::default())
         .with_close_config_on_exit(false)
         .with_bench_disabled();
-    let midnight = PRESETS
+    assert!(!app.theme().glass);
+    let nocturnal = segal_cpui::themes::ALL_PRESETS
         .iter()
-        .find(|preset| preset.id == "midnight")
-        .expect("midnight preset")
+        .find(|preset| preset.id == "nocturnal")
+        .expect("nocturnal preset")
         .colors;
-    assert_eq!(app.theme().palette, SegalPalette::from_colors(midnight));
+    assert_eq!(app.theme().palette, SegalPalette::from_colors(nocturnal));
     assert_ne!(app.theme().palette, SegalTheme::default().palette);
     // The theme's colors come with the saved size and the reduced-motion preference.
     assert_eq!(app.theme().ui_scaling_percent, 125);
@@ -1779,6 +1780,9 @@ fn light_theme_settings_survive_reopening_the_config_and_window() {
         ("diurnal", "diurnal"),
         ("tabloid", "tabloid"),
         ("papyrus", "papyrus"),
+        ("celeste", "celeste"),
+        ("sakura", "sakura"),
+        ("wisteria", "wisteria"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.json");
@@ -1796,7 +1800,7 @@ fn light_theme_settings_survive_reopening_the_config_and_window() {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         assert_eq!(reopened.read(keys::THEME).preset, id);
-        let preset = PRESETS
+        let preset = segal_cpui::themes::ALL_PRESETS
             .iter()
             .find(|preset| astarot_core::config::Theme::preset_id(preset.id) == id)
             .unwrap();

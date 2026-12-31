@@ -197,7 +197,7 @@ mod tests {
     /// its own, the one under the pointer and the one of the row in use.
     #[test]
     fn a_cap_stands_out_on_every_ground_of_its_row_in_every_theme() {
-        for preset in segal_cpui::themes::PRESETS {
+        for preset in segal_cpui::themes::ALL_PRESETS {
             let p = SegalTheme::from_colors(preset.colors).palette;
             for ground in [p.surface, p.secondary_hover, p.selected] {
                 let cap = tint_over(p.text.alpha(CAP_TINT), ground);

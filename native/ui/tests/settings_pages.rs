@@ -1600,19 +1600,19 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
 fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Appearance);
-    assert!(stage.find(Role::Button, "Midnight").is_none());
+    assert!(stage.find(Role::Button, "Nocturnal").is_none());
     // The theme opens from the whole width of its field, which lines up with the choice above it.
     let span = |stage: &Stage, role, name| stage.node(role, name).bounds().map(|at| (at.x0.round(), at.x1.round()));
     assert_eq!(span(&stage, Role::Button, "Theme  Graphite"), span(&stage, Role::ComboBox, "UI language"));
     stage.click(Role::Button, "Theme  Graphite");
     assert!(stage.says("Dark") && stage.says("Light"));
-    for name in ["Diurnal", "Tabloid", "Papyrus"] {
+    for name in ["Diurnal", "Tabloid", "Papyrus", "Celeste", "Sakura", "Wisteria"] {
         assert_eq!(stage.node(Role::Button, name).toggled(), Some(Toggled::False));
     }
     // The language of the screen and the theme preview cards, as they are saved.
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
-    assert_eq!(stage.node(Role::Button, "Midnight").toggled(), Some(Toggled::False));
+    assert_eq!(stage.node(Role::Button, "Nocturnal").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::Button, "Custom").toggled(), Some(Toggled::False));
     assert!(stage.find(Role::TextInput, "Base").is_none(), "the user's own colors are shown with the custom theme only");
     let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
@@ -1632,10 +1632,10 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::TextInput, "Base").value(), Some("#14203a"));
     assert_eq!(stage.node(Role::TextInput, "Accent").value(), Some("#6ea8fe"));
-    // A theme saved while Lilac was the default shows as Lilac.
+    // The former default, saved as dark_plum, selects Indigo.
     stage.app.config.write_json(keys::THEME, serde_json::json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })).expect("saved");
     stage.frames(3);
-    assert_eq!(stage.node(Role::Button, "Lilac").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Indigo").toggled(), Some(Toggled::True));
     assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
     // A preset this version does not know shows as the default one.
     stage.app.config.write_json(keys::THEME, serde_json::json!({ "preset": "neon", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
@@ -1650,7 +1650,7 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     assert_eq!(stage.node(Role::Switch, "Show hiragana").toggled(), Some(Toggled::False));
     assert_eq!(stage.node(Role::Switch, "Show romaji").toggled(), Some(Toggled::False));
     // Without a core nothing takes a change.
-    for (role, name) in [(Role::ComboBox, "UI language"), (Role::Button, "Graphite"), (Role::Button, "Midnight"), (Role::Button, "Custom"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
+    for (role, name) in [(Role::ComboBox, "UI language"), (Role::Button, "Graphite"), (Role::Button, "Nocturnal"), (Role::Button, "Custom"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
         assert!(stage.node(role, name).is_disabled(), "{name}");
     }
     for id in ["appearance.ui_language", "appearance.theme", "appearance.theme_base", "appearance.theme_accent", "appearance.send_message_button_type", "appearance.convert_message_to_hiragana", "appearance.convert_message_to_romaji"] {

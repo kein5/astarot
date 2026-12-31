@@ -78,7 +78,7 @@ fn is_hex_color(value: &str) -> bool {
 }
 
 impl Theme {
-    /// Segal 0.5.1 still lists Diurnal under its old ID, as do older settings.
+    /// Segal lists Diurnal under its old ID, as do older settings.
     pub fn preset_id(id: &str) -> &str {
         if id == "paper" { "diurnal" } else { id }
     }
