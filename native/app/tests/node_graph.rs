@@ -225,6 +225,16 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     click_at(ctx, target, app, cx, cy);
 }
 
+// The launcher also contains the word "Create". Match the dialog button exactly.
+fn click_template_create(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    let label = ng::stage2::TEMPLATE_CREATE_BUTTON.to_string();
+    let tree = ctx.accessibility();
+    let button = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(label.as_str()))
+        .expect("template creation button");
+    let (x, y) = middle(button.1.bounds().unwrap());
+    click_at(ctx, target, app, x, y);
+}
+
 /// Opens the Resources screen and waits for what the workflow uses.
 fn open_resources(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
     click_access_node(ctx, target, app, &ng::sidebar::RESOURCES.to_string());
@@ -2566,12 +2576,7 @@ fn sidebar_asks_before_replacing_an_unsaved_workflow_and_recovers_a_broken_one_w
     }
     app.node_graph_mut().template_dialog.name = "字幕用".into();
     step_frames(&mut ctx, &mut target, &mut app, 3);
-    click_access_node(
-        &mut ctx,
-        &mut target,
-        &mut app,
-        &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
-    );
+    click_template_create(&mut ctx, &mut target, &mut app);
     let new = app.node_graph().current_plan_id();
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(new));
     let question = astarot_i18n::tr!(ng::leave::TITLE_NEW, name = "字幕用").to_string();
@@ -2661,12 +2666,7 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
     app.node_graph_mut().template_dialog.name = "保存前".into();
     step_frames(&mut ctx, &mut target, &mut app, 3);
-    click_access_node(
-        &mut ctx,
-        &mut target,
-        &mut app,
-        &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
-    );
+    click_template_create(&mut ctx, &mut target, &mut app);
     let draft = app.node_graph().current_plan_id();
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(draft));
     mode(0o500);
@@ -3858,7 +3858,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"setup-card.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::NEW_WORKFLOW.to_string());
     save_offscreen_png(&target,"caption-template.png");
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+    click_template_create(&mut ctx, &mut target, &mut app);
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
     assert!(!core.active_features().contains(&true));
     save_offscreen_png(&target,"caption-draft.png");
