@@ -861,7 +861,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     assert!(app.node_graph().pending_consent.is_none());
     assert!(!app.node_graph().current_project(&base_projects).graph.node_is_enabled(&talk_id, &base_projects.default.routes));
 
-    // 8. Template Dialog screenshot & creation (starts OFF, never bypasses consent).
+    // 8. Template Dialog screenshot & creation (starts on, never bypasses consent).
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
     assert!(app.node_graph().template_dialog.open);
     save_offscreen_png(&target, "09-template-dialog-1280x720.png");
@@ -873,7 +873,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     );
     step_frames(&mut ctx, &mut target, &mut app, 2);
     let tpl_proj = app.node_graph().current_project(&base_projects);
-    assert!(tpl_proj.graph.nodes.iter().all(|n| n.explicit_enabled() == Some(false)));
+    assert!(tpl_proj.graph.nodes.iter().all(|n| n.explicit_enabled() == Some(true) && !n.consent_confirmed()));
     assert_eq!(tpl_proj.graph.template_origin, WorkflowTemplate::TalkAi.origin());
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::SAVE_PLAN.to_string());
     let saved_tpl = run
@@ -3860,9 +3860,13 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"caption-template.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
+    assert!(!core.active_features().contains(&true));
     save_offscreen_png(&target,"caption-draft.png");
     click_access_node(&mut ctx,&mut target,&mut app,&flow_text::SAVE_PLAN.to_string());
-    assert_eq!(core.saved_projects().len(),1);
+    let saved = core.saved_projects();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].graph.template_origin, WorkflowTemplate::CaptionOnly.origin());
+    assert!(saved[0].graph.nodes.iter().all(|n| n.explicit_enabled() == Some(true)));
     save_offscreen_png(&target,"caption-saved.png");
     assert!(!core.active_features().contains(&true));
     setup_card::unfold(&mut ctx, &mut target, &mut app);
@@ -5773,8 +5777,12 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
     let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
     let on_card = format!("{}  ", ng::OUTSIDE_CAPTURE);
     let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
-    // The workflow is applied in every state. A template starts with every node off, and the
-    // speech recognition page can still start the capture.
+    // The speech recognition page can capture even with all workflow nodes off.
+    for project in [&mut host.projects.saved[0], host.projects.active.as_mut().unwrap()] {
+        for node in &mut project.graph.nodes {
+            node.settings.insert("enabled".into(), false.into());
+        }
+    }
     let states = [
         ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "マイクは収音していません  0/4 ノードが動作中".to_string()),
         ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),

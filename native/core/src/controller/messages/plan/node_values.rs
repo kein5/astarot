@@ -1390,7 +1390,7 @@ mod tests {
     }
 
     #[test]
-    fn template_speech_inputs_start_off_and_follow_only_their_own_branch() {
+    fn template_speech_inputs_start_on_and_follow_only_their_own_branch() {
         use super::super::free_graph::WorkflowTemplate;
         for template in WorkflowTemplate::ALL {
             let mut graph = template.build_graph("1");
@@ -1399,16 +1399,14 @@ mod tests {
                 continue;
             };
             let inputs = |g: &FreeGraph| ["core.chat", "core.mic"].map(|source| g.speech_input(source, &id));
-            assert_eq!(inputs(&graph), ["off", "off"]);
-            for node in &mut graph.nodes {
-                node.settings.insert("enabled".into(), json!(true));
-            }
             let expected = match template {
                 WorkflowTemplate::Streaming => ["original", "off"],
                 WorkflowTemplate::CaptionAndSpeech => ["off", "translated"],
                 _ => panic!("unexpected speech template"),
             };
             assert_eq!(inputs(&graph), expected);
+            graph.set_node_enabled(&id, false).unwrap();
+            assert_eq!(inputs(&graph), ["off", "off"]);
         }
     }
 

@@ -1257,7 +1257,10 @@ mod tests {
         let detail = |project: &Project, audience: &LiveAudienceSummary| {
             capture_detail(project, audience, compute_live_node_ids(project, audience).len())
         };
-        // A template starts with every node off, and the speech recognition page can still capture.
+        // The speech recognition page can capture even with all workflow nodes off.
+        for node in &mut project.graph.nodes {
+            node.settings.insert("enabled".into(), false.into());
+        }
         assert_eq!(detail(&project, &idle), "マイクは収音していません  0/4 ノードが動作中");
         assert_eq!(detail(&project, &capturing), "ノード外で収音中");
         // A microphone node alone does not recognize speech: its count stays beside the capture.

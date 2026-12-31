@@ -2750,8 +2750,7 @@ impl WorkflowTemplate {
         })
     }
 
-    /// Builds a fresh Schema 3 [`FreeGraph`] from this template. Every node starts OFF
-    /// (`enabled: false`), machine-specific device bindings are omitted (resolving to defaults),
+    /// Builds a fresh Schema 3 [`FreeGraph`] from this template. Every node starts on, machine-specific device bindings are omitted (resolving to defaults),
     /// consent-requiring nodes never pre-populate `consentConfirmed`, and bundled templates
     /// record their [`TemplateOrigin`] (`None` for [`WorkflowTemplate::Empty`]).
     pub fn build_graph(self, tab: &str) -> FreeGraph {
@@ -2761,7 +2760,7 @@ impl WorkflowTemplate {
         };
         let make = |id: &str, kind: &str, xy: [i32; 2], extra: &[(&str, Value)]| -> GraphNode {
             let mut settings = BTreeMap::new();
-            settings.insert("enabled".into(), json!(false));
+            settings.insert("enabled".into(), json!(true));
             if kind == "core.chatbox" {
                 settings.insert("guard".into(), json!("confirm_and_filter"));
             }
@@ -2770,9 +2769,7 @@ impl WorkflowTemplate {
             }
             GraphNode { id: id.to_owned(), kind: kind.to_owned(), version: GraphNode::version_for(kind), xy, settings }
         };
-        // Template nodes all start OFF (`enabled: false`), while edges remain structurally enabled
-        // so turning template nodes ON activates the existing wiring without having to rewire.
-        let off_edge = |from_n: &str, from_p: &str, to_n: &str, to_p: &str| GraphEdge {
+        let edge = |from_n: &str, from_p: &str, to_n: &str, to_p: &str| GraphEdge {
             from: [from_n.to_owned(), from_p.to_owned()],
             to: [to_n.to_owned(), to_p.to_owned()],
             enabled: None,
@@ -2787,10 +2784,10 @@ impl WorkflowTemplate {
                     make("tpl.caption", "core.caption", [1060, 80], &[]),
                 ];
                 g.edges = vec![
-                    off_edge("tpl.mic", "audio", "tpl.asr", "audio"),
-                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
-                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
-                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
+                    edge("tpl.mic", "audio", "tpl.asr", "audio"),
+                    edge("tpl.asr", "text", "tpl.tx", "text"),
+                    edge("tpl.asr", "text", "tpl.caption", "text"),
+                    edge("tpl.tx", "text", "tpl.caption", "translated"),
                 ];
             }
             Self::CaptionAndSpeech => {
@@ -2804,13 +2801,13 @@ impl WorkflowTemplate {
                     make("tpl.vmic", "core.output", [1400, 360], &[]),
                 ];
                 g.edges = vec![
-                    off_edge("tpl.mic", "audio", "tpl.asr", "audio"),
-                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
-                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
-                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
-                    off_edge("tpl.tx", "text", "tpl.chatbox", "text"),
-                    off_edge("tpl.tx", "text", "tpl.voicevox", "text"),
-                    off_edge("tpl.voicevox", "audio", "tpl.vmic", "audio"),
+                    edge("tpl.mic", "audio", "tpl.asr", "audio"),
+                    edge("tpl.asr", "text", "tpl.tx", "text"),
+                    edge("tpl.asr", "text", "tpl.caption", "text"),
+                    edge("tpl.tx", "text", "tpl.caption", "translated"),
+                    edge("tpl.tx", "text", "tpl.chatbox", "text"),
+                    edge("tpl.tx", "text", "tpl.voicevox", "text"),
+                    edge("tpl.voicevox", "audio", "tpl.vmic", "audio"),
                 ];
             }
             Self::Listening => {
@@ -2821,10 +2818,10 @@ impl WorkflowTemplate {
                     make("tpl.caption", "core.caption", [1060, 80], &[]),
                 ];
                 g.edges = vec![
-                    off_edge("tpl.speaker", "audio", "tpl.asr", "audio"),
-                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
-                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
-                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
+                    edge("tpl.speaker", "audio", "tpl.asr", "audio"),
+                    edge("tpl.asr", "text", "tpl.tx", "text"),
+                    edge("tpl.asr", "text", "tpl.caption", "text"),
+                    edge("tpl.tx", "text", "tpl.caption", "translated"),
                 ];
             }
             Self::Streaming => {
@@ -2839,13 +2836,13 @@ impl WorkflowTemplate {
                     make("tpl.speaker_out", "core.speaker_output", [1060, 350], &[]),
                 ];
                 g.edges = vec![
-                    off_edge("tpl.mic", "audio", "tpl.asr", "audio"),
-                    off_edge("tpl.asr", "text", "tpl.tx", "text"),
-                    off_edge("tpl.asr", "text", "tpl.caption", "text"),
-                    off_edge("tpl.tx", "text", "tpl.caption", "translated"),
-                    off_edge("tpl.tx", "text", "tpl.srt", "text"),
-                    off_edge("tpl.chat", "text", "tpl.irodori", "text"),
-                    off_edge("tpl.irodori", "audio", "tpl.speaker_out", "audio"),
+                    edge("tpl.mic", "audio", "tpl.asr", "audio"),
+                    edge("tpl.asr", "text", "tpl.tx", "text"),
+                    edge("tpl.asr", "text", "tpl.caption", "text"),
+                    edge("tpl.tx", "text", "tpl.caption", "translated"),
+                    edge("tpl.tx", "text", "tpl.srt", "text"),
+                    edge("tpl.chat", "text", "tpl.irodori", "text"),
+                    edge("tpl.irodori", "audio", "tpl.speaker_out", "audio"),
                 ];
             }
             Self::TalkAi => {
@@ -2856,9 +2853,9 @@ impl WorkflowTemplate {
                     make("tpl.caption", "core.caption", [740, 220], &[]),
                 ];
                 g.edges = vec![
-                    off_edge("tpl.mic", "audio", "tpl.talk_ai", "audio"),
-                    off_edge("tpl.talk_ai", "audio", "tpl.speaker_out", "audio"),
-                    off_edge("tpl.talk_ai", "text", "tpl.caption", "text"),
+                    edge("tpl.mic", "audio", "tpl.talk_ai", "audio"),
+                    edge("tpl.talk_ai", "audio", "tpl.speaker_out", "audio"),
+                    edge("tpl.talk_ai", "text", "tpl.caption", "text"),
                 ];
             }
             Self::Empty => {}
@@ -3148,7 +3145,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_templates_validate_start_off_embed_no_devices_and_preserve_consent_and_guards() {
+    fn bundled_templates_validate_start_on_embed_no_devices_and_preserve_consent_and_guards() {
         let mut seen_origin_ids = BTreeSet::new();
         for tpl in WorkflowTemplate::ALL {
             let graph = tpl.build_graph("1");
@@ -3156,6 +3153,8 @@ mod tests {
             if tpl == WorkflowTemplate::Empty {
                 assert_eq!(graph.template_origin, None);
             } else {
+                assert!(!graph.nodes.is_empty());
+                assert!(graph.edges.iter().all(GraphEdge::is_enabled));
                 let origin = graph
                     .template_origin
                     .as_ref()
@@ -3170,13 +3169,13 @@ mod tests {
             // No private->public leaks in any template.
             assert!(graph.find_private_to_public_path().is_none());
             for node in &graph.nodes {
-                // Every node starts OFF when created from a template.
-                assert_eq!(node.explicit_enabled(), Some(false), "node {} in {tpl:?} must start off", node.id);
+                assert_eq!(node.explicit_enabled(), Some(true), "node {} in {tpl:?} must start on", node.id);
                 // No machine-specific device name embedded in template nodes.
                 assert!(!node.settings.contains_key("deviceName"));
                 assert!(!node.settings.contains_key("deviceId"));
                 // Consent-requiring nodes must never pre-confirm consent.
                 assert!(!node.settings.contains_key("consentConfirmed"));
+                assert!(!node.settings.contains_key("consentVersion"));
                 if node.kind == "core.chatbox" {
                     assert_eq!(node.settings.get("guard"), Some(&json!("confirm_and_filter")));
                 }
@@ -3448,12 +3447,8 @@ mod tests {
         assert!(!g.node_is_enabled(&plugin, &RouteSwitches::default()));
         assert!(matches!(g.validate(), Err(GraphValidationError::Invalid(_))));
 
-        // 4. Template edges start structurally enabled so enabling template nodes yields an enabled path,
-        //    and splicing disabled edges preserves disabled state.
+        // 4. The template path starts enabled. Splicing preserves disabled edges.
         let mut tpl = WorkflowTemplate::CaptionOnly.build_graph("1");
-        for node in &mut tpl.nodes {
-            node.settings.insert("enabled".into(), json!(true));
-        }
         assert!(tpl.has_enabled_path("tpl.mic", "tpl.caption", &RouteSwitches::default()));
         // Disable tpl.tx incoming edge and splice tpl.tx out -> resulting direct edge stays disabled.
         tpl.edges

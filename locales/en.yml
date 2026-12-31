@@ -5991,7 +5991,7 @@ node_graph:
         template_name_placeholder: "Enter a name"
         template_name_too_long: "Keep the workflow name within 64 characters."
         template_name_invalid: "Control characters cannot be used in a workflow name."
-        template_create_button: "Create (starts off)"
+        template_create_button: "Create"
         template_caption_only_name: "Captions only"
         template_caption_only_flow: "Microphone → Speech recognition → Translation → Caption overlay"
         template_caption_tts_name: "Captions & speech"
