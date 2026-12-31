@@ -8,6 +8,7 @@ pub enum CardIconGlyph {
     Mic,
     SpeakerListen,
     TextInput,
+    FocusedTextInput,
     Ocr,
     Asr,
     Translate,
@@ -145,6 +146,19 @@ pub fn draw_kind_icon_zoomed(p: &mut cpui::Painter<'_>, glyph: CardIconGlyph, ce
                 .line_to(cx + 5.5, cy - 1.5)
                 .move_to(cx - 4.0, cy + 2.0)
                 .line_to(cx + 4.0, cy + 2.0);
+            p.stroke_path(&path.path, stroke, color);
+        }
+        CardIconGlyph::FocusedTextInput => {
+            // A text field with an insertion caret.
+            path.move_to(cx - 8.0, cy - 5.0)
+                .line_to(cx + 8.0, cy - 5.0)
+                .line_to(cx + 8.0, cy + 5.0)
+                .line_to(cx - 8.0, cy + 5.0)
+                .close()
+                .move_to(cx - 5.0, cy)
+                .line_to(cx, cy)
+                .move_to(cx + 3.0, cy - 2.5)
+                .line_to(cx + 3.0, cy + 2.5);
             p.stroke_path(&path.path, stroke, color);
         }
         CardIconGlyph::Ocr => {

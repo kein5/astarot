@@ -159,7 +159,8 @@ pub fn kind_glyph(kind: &str) -> CardIconGlyph {
     match kind {
         "core.mic" => CardIconGlyph::Mic,
         "core.speaker" => CardIconGlyph::SpeakerListen,
-        "core.chat" | "core.focused_text_input" => CardIconGlyph::TextInput,
+        "core.chat" => CardIconGlyph::TextInput,
+        "core.focused_text_input" => CardIconGlyph::FocusedTextInput,
         "core.ocr" => CardIconGlyph::Ocr,
         _ if runtimes::is_recognition(kind) => CardIconGlyph::Asr,
         "core.translate" => CardIconGlyph::Translate,
@@ -215,6 +216,7 @@ pub fn kind_visual(kind: &str, theme: &SegalTheme) -> (CardIconGlyph, Color) {
         | CardIconGlyph::AudioMixer => port_kind_color(PortKind::Audio, theme),
         CardIconGlyph::Trimasel
         | CardIconGlyph::TextInput
+        | CardIconGlyph::FocusedTextInput
         | CardIconGlyph::Ocr
         | CardIconGlyph::ScreenRegion
         | CardIconGlyph::Translate
