@@ -59,7 +59,7 @@ fn keyboard_opens_the_review_without_downloading() {
     ctx.set_window_focused(true);
     app.settings_frame_mut().open_page(PageId::Appearance);
     for _ in 0..4 { let _ = ctx.frame(&mut target, &mut app); }
-    if astarot_ops::downloads::fonts::FONTS.iter().all(|font| installed(font.tag).is_some()) {
+    if !cfg!(target_os = "linux") && astarot_ops::downloads::fonts::FONTS.iter().all(|font| installed(font.tag).is_some()) {
         assert!(!ctx.accessibility().nodes.iter().any(|(_, node)| node.label() == Some("Download UI fonts")));
         config.close();
         return;

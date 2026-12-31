@@ -856,6 +856,20 @@ fn a_late_stop_neither_cancels_a_new_download_nor_reports_it_stopped() {
 }
 
 #[test]
+fn a_font_manager_connected_after_shutdown_rejects_downloads() {
+    let world = World::default();
+    let ui = world.start();
+    let core = Arc::clone(ui.backend.core());
+    ui.stop();
+
+    let dir = tempfile::tempdir().unwrap();
+    let manager = (world.services().ops.model_downloads)(dir.path()).unwrap();
+    let fonts = core.share_font_downloads(Arc::new(manager));
+    assert!(matches!(fonts.start(&consent("slow-x")), Err(Error::Code("downloads_closed"))));
+    assert!(world.opened().is_empty());
+}
+
+#[test]
 fn stop_all_tracks_font_downloads_and_spares_a_later_start() {
     use astarot_core::controller::messages::plan::workflow::StopState;
     let world = World::default();

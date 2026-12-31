@@ -4,7 +4,7 @@
 
 ## Optional UI fonts
 
-In Appearance, choose **Download UI fonts**. The list omits recommended families already installed on the system. When all are installed, the download button is hidden. Select a language to see the font and its size. Open the license by name or choose **Details** for the copyright, source and storage folder. Check the consent box and start the download. Changing the selection clears consent. The app verifies the file before publishing it under `ui-fonts/` in the data folder. The UI uses it after a restart if the recommended family is absent and you have not chosen another font. Without either source CPUI uses the system default. Downloading a font does not add a translation.
+In Appearance, choose **Download UI fonts**. The list omits installed families except for Japanese on Linux. On Linux you can always download Noto Sans JP for captions because captions may miss fonts installed for one user. The button is hidden when the list is empty. Select a language to see the font and its size. Open the license by name or choose **Details** for the copyright, source and storage folder. Check the consent box and start the download. Changing the selection clears consent. The app verifies the file before publishing it under `ui-fonts/` in the data folder. The UI uses it after a restart if the recommended family is absent and you have not chosen another font. Without either source CPUI uses the system default. Downloading a font does not add a translation.
 
 The font catalog in `native/ops/src/downloads/fonts.rs` uses the model download manager with a separate root and a transport limited to `raw.githubusercontent.com`. Each entry's ID includes its pinned revision. Font downloads leave the model catalog and model settings alone.
 
@@ -441,7 +441,9 @@ Archived React relay (0.8.x): The overlay relay refuses all 7 new routes (catalo
 
 ## 任意で取得するUIフォント
 
-「デザイン」の「UIフォントをダウンロード」を開きます。OSに推奨書体が入っている言語は一覧に出ません。すべて入っていると取得ボタンも表示されません。
+「デザイン」の「UIフォントをダウンロード」を開きます。OSに推奨書体が入っている言語は一覧から外れます。候補がなければ取得ボタンも表示されません。
+
+Linuxではユーザーごとに入れた書体を字幕が見つけられない場合があります。そのため日本語は一覧に残り、字幕用にNoto Sans JPを取得できます。
 
 言語を選ぶと書体とサイズが表示されます。ライセンス名から原文を開けます。「詳細」には著作権表記と配布元のリンクと保存先があります。
 

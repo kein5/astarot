@@ -134,7 +134,12 @@ impl Core {
 
     /// Share the Appearance page's manager with Stop all, including across window rebuilds.
     pub fn share_font_downloads(&self, manager: Arc<Downloads>) -> Arc<Downloads> {
-        Arc::clone(self.font_downloads.get_or_init(|| manager))
+        let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fonts = self.font_downloads.get_or_init(|| manager);
+        if self.shutdown_requested() {
+            fonts.request_close();
+        }
+        Arc::clone(fonts)
     }
 
     pub(crate) fn font_download_generation(&self) -> u64 {

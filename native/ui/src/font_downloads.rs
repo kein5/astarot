@@ -87,9 +87,14 @@ pub(crate) struct FontDownloads {
     offered: Vec<usize>,
 }
 
+// Linux captions probe fixed paths and can miss a family installed for one user.
+fn offer_download(tag: &str) -> bool {
+    (cfg!(target_os = "linux") && tag == "ja") || installed(tag).is_none()
+}
+
 impl FontDownloads {
     pub fn new(data: &Path) -> Self {
-        let offered = FONTS.iter().enumerate().filter_map(|(i, font)| installed(font.tag).is_none().then_some(i)).collect();
+        let offered = FONTS.iter().enumerate().filter_map(|(i, font)| offer_download(font.tag).then_some(i)).collect();
         Self { downloads: Arc::new(fonts::manager(data).expect("reviewed UI font catalog")), review: None, active: None, offered }
     }
 
@@ -107,7 +112,7 @@ impl FontDownloads {
         }
         let Some(&first) = self.offered.first() else { return };
         if ui.button(tr!(text::DOWNLOAD)).outline().response().clicked() {
-            let default = fonts::for_language(language).filter(|font| installed(font.tag).is_none()).unwrap_or(&FONTS[first]);
+            let default = fonts::for_language(language).filter(|font| offer_download(font.tag)).unwrap_or(&FONTS[first]);
             self.review = Some(Review {
                 selected: self.active.clone().unwrap_or_else(|| default.entry().id),
                 agreed: false, expanded: false, version: self.downloads.catalog_version(), failed: false, link_error: false,
