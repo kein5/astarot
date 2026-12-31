@@ -773,6 +773,9 @@ pub(super) fn show_inspector(
                                 if let Some(way) = settings.state.show_in_panel(ui, theme, &rows, panel.w, meta, &own, settings.unlocked) {
                                     action = Some(way);
                                 }
+                                if meta.kind == "core.trimasel_input" {
+                                    settings.state.trimasel.show(ui, &rows, unlocked);
+                                }
                                 if meta.kind == "core.focused_text_input" {
                                     let available = meta.enabled && unlocked && !emergency_stopped;
                                     let open = rows.action_row(

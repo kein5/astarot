@@ -28,6 +28,7 @@ mod save_files;
 mod share;
 mod sidebar;
 mod lights;
+mod trimasel;
 mod workflow_island;
 mod workflow_name;
 mod workflow_preset;
