@@ -1215,7 +1215,9 @@ mod tests {
         let row = tree.nodes.iter().find_map(|(_, node)| {
             (node.role() == Role::Button && node.label()?.starts_with("01 ")).then(|| node.bounds()).flatten()
         });
-        assert!(row.is_none_or(|r| r.y1 > f64::from(host.height) || r.height() == 0.), "{row:?}");
+        // CPUI clips accessibility bounds to the viewport. Only a fragment of the row fits.
+        let (_, _, row_height, _) = host.panel.result_layout.expect("result layout");
+        assert!(row.is_none_or(|r| r.height() < f64::from(row_height)), "{row:?}");
         let _ = ctx.frame(&mut target, &mut host);
         assert_eq!(host.action, None);
         // Making the row visible later must not replay a cancelled submission.
