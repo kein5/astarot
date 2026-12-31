@@ -250,8 +250,10 @@ pub fn build_window_options(
 ) -> (Options, SegalTheme, FontConfig) {
     let appearance = config.appearance();
     // A saved font that is still the core's default is no choice: the packaged font goes first.
-    let font_config =
-        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy);
+    let font_config = astarot_ui::fonts::for_ui_language(
+        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy),
+        astarot_i18n::language(),
+    );
     let theme = astarot_ui::settings::theme_from_config(config, platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 

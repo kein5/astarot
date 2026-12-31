@@ -1,4 +1,4 @@
-use astarot_ui::fonts::discover_ui_font;
+use astarot_ui::fonts::{discover_ui_font, for_ui_language};
 use segal_cpui::FontStrategy;
 use std::path::Path;
 
@@ -27,9 +27,12 @@ fn only_korean_prefers_pretendard_in_a_checkout_or_package() {
     assert_eq!(discover_ui_font("ko", &[&root]).font_file_path(), Some(korean.as_path()));
     let config = segal_cpui::FontConfig::from_user_family("Meiryo")
         .with_strategy(discover_ui_font("ko", &[&root]));
-    let fonts = config.to_cpui_font_set();
+    let fonts = for_ui_language(config, "ko-KR").to_cpui_font_set();
+    assert_eq!(fonts.cjk_language.as_deref(), Some("ko"));
     assert_eq!(fonts.ui.get(1), Some(&cpui::FontSpec::Path(korean)));
     for language in ["en", "ja", "zh", "zh-Hant", "unknown"] {
+        let config = for_ui_language(segal_cpui::FontConfig::default(), language);
+        assert_eq!(config.to_cpui_font_set().cjk_language.as_deref(), Some("ja"));
         assert_eq!(discover_ui_font(language, &[&root]), FontStrategy::discover_bundled_in(&[&root]));
     }
 

@@ -161,8 +161,7 @@ impl SettingsApp {
         self.font_family = chosen.clone();
         self.persisted_font_family = chosen;
         self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
-        self.font_config = FontConfig::from_user_family(&self.font_family)
-            .with_strategy(self.font_config.strategy.clone());
+        self.font_config.user_family = FontConfig::from_user_family(&self.font_family).user_family;
 
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
@@ -409,8 +408,8 @@ impl SettingsApp {
         match self.config.write(keys::FONT_FAMILY, self.font_family.clone()) {
             Ok(stored) => {
                 self.persisted_font_family = stored.clone();
-                self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
-                    .with_strategy(self.font_config.strategy.clone());
+                self.font_config.user_family =
+                    FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT).user_family;
                 self.record_row_change("display.font",
                     tr!(text::status::FONT_CHANGED, font = font_summary(&self.font_config))
                         .to_string(),
