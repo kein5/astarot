@@ -1218,7 +1218,7 @@ impl Project {
                 if chat != "off" {
                     chat
                 } else {
-                    self.graph.trimasel_speech_stage(&node.id)
+                    self.graph.keyboard_speech_stage(&node.id)
                 }
             }),
             speech.map_or("off", |node| {

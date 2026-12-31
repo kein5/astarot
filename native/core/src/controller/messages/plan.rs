@@ -812,7 +812,7 @@ impl Project {
             } else {
                 node.consent_confirmed()
             };
-            if (reset && node.kind == free_graph::TRIMASEL_INPUT_KIND)
+            if (reset && matches!(node.kind.as_str(), free_graph::TRIMASEL_INPUT_KIND | free_graph::FOCUSED_TEXT_INPUT_KIND))
                 || (free_graph::requires_consent_kind(&node.kind) && (reset || !confirmed)) {
                 node.settings.remove("consentConfirmed");
                 node.settings.remove("consentVersion");

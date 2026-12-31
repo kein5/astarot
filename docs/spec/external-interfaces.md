@@ -56,6 +56,12 @@ With `protocol: 3` ([ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-
 
 Resident plugins start when a workflow is applied with an `init` frame and must answer `{"type":"ready"}` within `RESIDENT_INIT_TIMEOUT` (2 seconds). Each NDJSON line in either direction is bounded to 65,536 bytes. The host sends `text`, `event` and `action` frames and receives `result`, `action_result`, and unsolicited `input`, `event` and `notify` frames. Active `text.input` nodes are treated strictly as receiver-side inputs (equivalent to speaker listening and screen OCR): graph validation and runtime routing refuse any path from a `text.input` node to VRChat Chatbox, speech synthesis or the virtual microphone, and incoming text is length-bounded, stripped of control characters, rate-limited per node, checked against workflow generation and stop state, and passed through the word filter. `Event` frames carry a distinct source identity (`"core"` vs `"plugin"`) so plugins cannot spoof core events or bypass consent. Stop All, workflow switching, rewiring save, plugin update or removal, and shutdown terminate resident process groups immediately without automatic restart; abnormal exit, handshake failure, timeout, framing overflow or capability violation latches a node fault and stops only that branch until the user reapplies the workflow. Active resident plugin actions appear in the Control Panel and System Tray, while only actions marked `vr_menu: true` appear in the VR overlay menu alongside fault and status notifications in VR Notices (Issue #2793); plugin registration, consent, update and removal remain desktop-only.
 
+## Keyboard input
+
+Connect Keyboard input (`core.focused_text_input`) to a text destination. New and imported nodes start off. Enable the node, apply the workflow and choose **Open input** in its details. Type or paste into the foreground field. Enter inserts a line break. **Send** passes the draft through the word filter and along the selected node's enabled paths. This opens no listener and does not monitor the clipboard.
+
+The UTF-8 limit is 16 KiB. Blank text and NUL characters are rejected. Closing the dialog or stopping or reapplying the workflow discards the draft. Windows with SteamVR and Linux are unverified.
+
 ## TRIMASEL
 
 The VR Keyboard node is dedicated to TRIMASEL, an app for Japanese input. It receives text when you confirm it in TRIMASEL. The protocol accepts UTF-8 text in any language.
@@ -675,6 +681,16 @@ OSとCPUの種類はRustでの名前を使います。Windowsでは`.exe`が必�
 `protocol: 3`（[ADR-034](../adr/adr-034-resident-plugins-inputs-events-and-actions.md#adr-034-能力別の登録時同意のもとで常駐プラグイン受信側扱いの入力ノードイベントポート安全な画面アクションを解禁する日本語版)）では、`protocol: 1`・`protocol: 2`の単発実行プラグインとの後方互換性を保ちつつ、標準入出力の改行区切りJSON（NDJSON）による常駐実行を選べます。メディア以外の`protocol: 3`のマニフェストは`resident`・`input`・`event`・`actions`・`network`から必要な`capabilities`を明示宣言し、`text.final`・`text.sink`・`text.input`・`event.source`・`event.sink`（任意のコア購読イベント`speech.start`・`speech.end`・`vrchat.avatar_change`・`vrchat.mute_change`・`workflow.applied`を含む）の最大32ノードと、引数なしの安全な操作`actions`（最大16件、`id`・`label`・任意の`description`・`vr_menu`真偽値）を宣言できます。宣言されたcapabilityと操作一覧はコピーごとのフォルダー内の`capabilities.json`と`actions.json`に保存し、ローカル許可トークン（`allowed`）と結び付けます。中核は、宣言された全capabilityへの明示的な同意が渡されない限り許可を記録しません。
 
 常駐プラグインはワークフロー適用時に`init`フレームで起動し、`RESIDENT_INIT_TIMEOUT`（2秒）以内に`{"type":"ready"}`を返す必要があります。双方向とも1行の上限は65,536バイトです。ホストは`text`・`event`・`action`フレームを送り、`result`・`action_result`および自発的な`input`・`event`・`notify`フレームを受け取ります。`text.input`ノードは既定で受信側入力（スピーカー聞き取りやOCRと同じ扱い）に厳密分類し、グラフ検証と実行時経路解決の双方でVRChatチャット・読み上げ・仮想マイクへの到達を拒否します。受信した文には文字数制限・制御文字除去・ノード単位レート制限・ワークフロー世代と停止状態の検査・ワードフィルターを適用します。`Event`フレームは送信元種別（`"core"`と`"plugin"`）を分離し、プラグインがコアイベントを詐称したり同意を回避したりできないようにします。「すべて停止」・ワークフロー切り替え・配線変更の保存・更新や削除・アプリ終了時は常駐プロセスグループを即座に終了し、自動再起動はしません。異常終了・ハンドシェイク失敗・時間切れ・フレーム上限超過・未宣言capability違反はそのノードに障害を記録し、ワークフローを再適用するまでその枝だけを止めます。稼働中の常駐プラグインの操作はコントロールパネルとタスクトレイへ表示し、VRオーバーレイメニューには`vr_menu: true`の操作とVR通知欄の障害・状態通知だけを出します（Issue #2793）。登録・同意・更新・削除はデスクトップ専用です。
+
+## キーボード入力
+
+「キーボード入力」（`core.focused_text_input`）の出力を読み上げなどにつなぎます。追加時と共有ファイルの読み込み時はオフです。オンにしてワークフローを適用し、ノードの詳細で「入力欄を開く」を押してください。
+
+前面の欄に文字を入力するか貼り付けます。Enterで改行できます。「送信」を押すとワードフィルターを通った文が選んだノードの有効な接続先に届きます。
+
+上限はUTF-8で16 KiBです。空白だけの文やNUL文字を含む文は送れません。欄を閉じるかワークフローを停止または再適用すると下書きは消えます。
+
+受信用のポートは開きません。クリップボードも監視しません。WindowsのSteamVR環境とLinuxでは動作未確認です。
 
 ## TRIMASEL
 

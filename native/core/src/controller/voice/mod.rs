@@ -1068,18 +1068,18 @@ impl Voice {
             }
             languages.extend(ready);
         }
-        // Include roles required by each individually wired TRIMASEL input node so mixed
+        // Include roles required by each individually wired keyboard input node so mixed
         // original + translated TRIMASEL or Chat+TRIMASEL topologies start every needed server role.
         if settings.mode != "off"
             && let Some(project) = core.active_project()
             && let Some(speech) = project.graph.node_in_use(crate::controller::messages::plan::runtimes::SPEECH)
         {
-            for node_id in project.graph.enabled_trimasel_input_ids() {
-                let stage = project.graph.speech_input_for_node(&node_id, &speech.id);
+            for node_id in project.graph.keyboard_input_ids() {
+                let stage = project.graph.speech_input_for_node(node_id, &speech.id);
                 if stage == "off" {
                     continue;
                 }
-                let inputs = core.delivery_inputs_for(TextSource::Chat, Some(&node_id));
+                let inputs = core.delivery_inputs_for(TextSource::Chat, Some(node_id));
                 match stage {
                     "original" => {
                         if let Some(lang) = own(&inputs) {
@@ -2573,14 +2573,15 @@ impl Voice {
         Some(Ok(()))
     }
 
-    /// A chat or TRIMASEL input message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
+    /// A chat or keyboard input message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
     fn spoken(&self, event: &SpokenMessage) -> Result<(), ()> {
-        if event.kind != "chat" && event.kind != "trimasel_input" {
+        let keyboard = matches!(event.kind, "trimasel_input" | "focused_text_input");
+        if event.kind != "chat" && !keyboard {
             // The microphone speaks only realtime finals: `Core::publish_mic_voice`.
             return Ok(());
         }
         let settings = self.bus.settings();
-        let speaks = if event.kind == "trimasel_input" {
+        let speaks = if keyboard {
             settings.mode != "off"
         } else {
             matches!((event.stage, settings.mode.as_str()), (SpeechStage::Original, "original") | (SpeechStage::Translated, "translated"))
@@ -2588,7 +2589,7 @@ impl Voice {
         if !speaks {
             return Ok(());
         }
-        let mode_original = if event.kind == "trimasel_input" {
+        let mode_original = if keyboard {
             event.stage == SpeechStage::Original
         } else {
             settings.mode == "original"
@@ -2621,8 +2622,8 @@ impl Voice {
             &event.target_slots,
             &settings.target_slot,
         );
-        if event.kind == "trimasel_input"
-            && !adapt_trimasel_speech_event(mode_original, &settings.mode, &mut message)
+        if keyboard
+            && !adapt_keyboard_speech_event(mode_original, &settings.mode, &mut message)
         {
             return Ok(());
         }
@@ -2638,7 +2639,7 @@ impl Voice {
     }
 }
 
-fn adapt_trimasel_speech_event(
+fn adapt_keyboard_speech_event(
     mode_original: bool,
     settings_mode: &str,
     message: &mut astarot_tts::SpeechMessageEvent,
@@ -3956,7 +3957,7 @@ mod tests {
             &["1".into()],
             "1",
         );
-        assert!(adapt_trimasel_speech_event(true, &applied.mode, &mut orig_ev));
+        assert!(adapt_keyboard_speech_event(true, &applied.mode, &mut orig_ev));
         let orig_req = applied.request_for(&orig_ev, Some(&resolve)).unwrap();
         assert_eq!((orig_req.text.as_str(), orig_req.language), ("こんにちは", "ja"));
 
@@ -3972,7 +3973,7 @@ mod tests {
             &["1".into()],
             "1",
         );
-        assert!(adapt_trimasel_speech_event(false, &applied.mode, &mut trans_ev));
+        assert!(adapt_keyboard_speech_event(false, &applied.mode, &mut trans_ev));
         let trans_req = applied.request_for(&trans_ev, Some(&resolve)).unwrap();
         assert_eq!((trans_req.text.as_str(), trans_req.language), ("Hello", "en"));
     }

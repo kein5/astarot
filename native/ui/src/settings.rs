@@ -6,6 +6,7 @@
 
 mod avatar;
 mod labels;
+mod focused_text;
 mod place_saver;
 mod presses;
 mod quick_chat_window;
@@ -206,6 +207,7 @@ pub struct SettingsApp {
     platform: Platform,
     /// Shows the file and folder pickers queued for this window in `Platform::dialogs`.
     dialog_pump: crate::dialogs::DialogPump,
+    focused_text: Option<focused_text::Draft>,
     theme: SegalTheme,
     font_config: FontConfig,
     appearance_initialized: bool,
@@ -597,6 +599,7 @@ impl SettingsApp {
             config,
             platform,
             dialog_pump: crate::dialogs::DialogPump::default(),
+            focused_text: None,
             theme,
             font_config,
             appearance_initialized: false,
@@ -1784,7 +1787,8 @@ impl App for SettingsApp {
         self.main_focused = ui.window_focused();
         self.talk_indicator.begin_main_frame();
         // While a hotkey is recorded, F6 is a key of it. The recording ends as its row is drawn.
-        let keeps_keys = self.hotkeys_page.recording().is_some() || self.graph_workspace && self.node_graph.own_dialog_open();
+        let keeps_keys = self.hotkeys_page.recording().is_some() || self.focused_text.is_some()
+            || self.graph_workspace && self.node_graph.own_dialog_open();
         let to_area = crate::areas::asked(ui).filter(|_| !keeps_keys);
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
@@ -2501,6 +2505,9 @@ impl App for SettingsApp {
                     self.node_graph.ask_for_files();
                     ui.request_repaint();
                 }
+                NodeGraphAction::OpenFocusedText(project, id) => {
+                    self.open_focused_text(ui, project, id);
+                }
                 NodeGraphAction::TriggerScreenRegionOnce(node_id) => {
                     if let Some(link) = self.core_link.clone() {
                         link.send_command(astarot_core::dispatch::CoreCommand::TriggerScreenRegionCaptureOnce {
@@ -2779,6 +2786,7 @@ impl App for SettingsApp {
 
         // Single-modal coordination: render at most one global dialog at a time and
         // never nest it on top of an open page or node-graph modal.
+        self.show_focused_text(ui, &theme);
         self.show_active_global_modal(ui, &theme);
 
         self.end_when_asked(ui);
@@ -2864,6 +2872,7 @@ impl App for SettingsApp {
             if self.main_window_options.is_some() {
                 // No window host hides it: the window closes, the app stays, and the tray opens
                 // the window again. The next window sets itself up as the first one did.
+                self.focused_text = None;
                 self.closed_to_tray = true;
                 self.appearance_initialized = false;
                 return true;
@@ -3172,6 +3181,7 @@ impl SettingsApp {
     /// is open in this window.
     fn has_page_dialog_open(&self, ui: &Ui<'_>) -> bool {
         let dialog_keys = [
+            focused_text::DIALOG,
             crate::model_downloads::REVIEW_DIALOG,
             crate::model_downloads::CANCEL_DIALOG,
             crate::runtime_setup::REVIEW_DIALOG,
