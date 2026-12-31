@@ -151,7 +151,7 @@ impl Subsystem for OnceLock<downloads::Ops> {
     fn shutdown(&self, core: &Core, phase: ShutdownPhase) {
         match phase {
             Telemetry => core.stop_telemetry(),
-            _ => core.close_model_downloads(),
+            _ => core.close_downloads(),
         }
     }
 }
@@ -270,6 +270,8 @@ impl Core {
             translation_available: _,
             speech,
             ops,
+            // The downloads subsystem closes this manager too, even without model downloads.
+            font_downloads: _,
             adapters,
             translation,
             messages,

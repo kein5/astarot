@@ -162,9 +162,17 @@ impl Core {
 
     /// Stops the downloads and the probe at shutdown: every owner is told first, then each is
     /// waited for (`Controller.shutdown`).
-    pub(crate) fn close_model_downloads(&self) {
-        let Some(ops) = self.ops.get() else { return };
-        ops.downloads.request_close();
+    pub(crate) fn close_downloads(&self) {
+        let ops = self.ops.get();
+        if let Some(ops) = ops {
+            ops.downloads.request_close();
+        }
+        if let Some(fonts) = self.font_downloads.get()
+            && !fonts.close(CLOSE_TIMEOUT)
+        {
+            self.step("[fonts] download shutdown pending");
+        }
+        let Some(ops) = ops else { return };
         if !ops.downloads.close(CLOSE_TIMEOUT) {
             self.step("[models] download/apply shutdown pending");
         }
