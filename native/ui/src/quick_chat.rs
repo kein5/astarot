@@ -326,9 +326,10 @@ impl QuickChat {
         let (tool, end) = ((TOOL_SIDE * cx.scale()).round(), theme.spacing.small);
         self.close_top = above + ((lines.line - tool) / 2.0).round();
         // Leave room for Stop all and Close, including at high UI scales.
-        let (field, view) = ui.row().w_fill().h_fill().pr(2.0 * tool + 2.0 * end).children(|ui| {
-            ui.scroll().w_fill().h_fill().min_h(lines.height(if failed { 3 } else { 1 }) + above).children_with_response(|ui| {
-                ui.column().w_fill().pl(theme.spacing.medium).pr(theme.spacing.small).pt(above).pb(below).children(|ui| {
+        // Keep the draggable top margin outside the scrolling text, even at the last line.
+        let (field, view) = ui.row().w_fill().h_fill().pt(above).pr(2.0 * tool + 2.0 * end).children(|ui| {
+            ui.scroll().w_fill().h_fill().min_h(lines.height(if failed { 3 } else { 1 })).children_with_response(|ui| {
+                ui.column().w_fill().pl(theme.spacing.medium).pr(theme.spacing.small).pb(below).children(|ui| {
                     ui.with_theme(style, |ui| {
                         let input = ui.text_input(draft).multiline(resting).max_rows(u32::MAX).unframed().w_fill();
                         let input = input.placeholder(tr!(studio::MESSAGE_PLACEHOLDER));
@@ -343,7 +344,7 @@ impl QuickChat {
         });
         let (view, text) = (view.rect(), field.rect());
         // The scrollbar stands beside the text while there is more than the view shows.
-        let end = if above + text.h + below > view.h + 0.5 { view.x + view.w } else { text.x + text.w };
+        let end = if text.h + below > view.h + 0.5 { view.x + view.w } else { text.x + text.w };
         let top = text.y.max(view.y);
         self.controls.push(Rect::new(text.x, top, end - text.x, (text.y + text.h).min(view.y + view.h) - top));
         if std::mem::take(&mut self.focus_next) {

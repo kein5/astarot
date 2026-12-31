@@ -1079,7 +1079,9 @@ fn pointing_at_the_bars_names_what_is_drawn_there() {
     let app = stage.painted(card.measured, palette.speaker_c);
     // The other apps stand at the far end. The room the limit leaves them is hatched, and free
     // as far as they do not fill it.
-    let others = stage.painted(card.measured, palette.field_border);
+    // The ruler labels can also contain border-colored pixels. Sample the bar itself.
+    let bar = Rect::new(card.measured.x, speech.y, card.measured.w, speech.h);
+    let others = stage.painted(bar, palette.field_border);
     let free = Rect::new(
         app.x + app.w + 2.,
         app.y,

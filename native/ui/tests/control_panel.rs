@@ -690,19 +690,18 @@ fn the_icons_fit_narrow_and_scaled_panels_in_both_languages() {
             let icons = stage.icons();
             assert_eq!(icons.len(), 9, "{language}: {icons:?}");
             let least = 24.0 * scaling as f32 / 100.0;
-            let mut rects: Vec<Rect> = Vec::new();
-            for icon in &icons {
-                let r = stage.rect(Role::Button, icon);
-                let at = format!("{language} {width}x{height} at {scaling}%: {icon} {r:?}");
-                assert!(r.w >= least && r.h >= least && r.x >= 0.0 && r.x + r.w <= width + 0.5, "{at}");
-                assert!(rects.iter().all(|o| r.x >= o.x + o.w || o.x >= r.x + r.w || r.y >= o.y + o.h || o.y >= r.y + r.h), "{at} overlaps: {rects:?}");
-                rects.push(r);
-            }
-            // Every one is reached by Tab, also where the panel scrolls, and is then in sight.
+            // Accessibility bounds are clipped to the scroll viewport. Measure each
+            // target after Tab reveals it, comparing neighbours at the same scroll offset.
             for icon in &icons {
                 stage.tab_to(Role::Button, icon);
                 let r = stage.rect(Role::Button, icon);
-                assert!(r.y >= 0.0 && r.y + r.h <= height + 0.5, "{language} {width}x{height} at {scaling}%: {icon} {r:?}");
+                let at = format!("{language} {width}x{height} at {scaling}%: {icon} {r:?}");
+                assert!(r.w >= least && r.h >= least && r.x >= 0.0 && r.x + r.w <= width + 0.5, "{at}");
+                assert!(r.y >= 0.0 && r.y + r.h <= height + 0.5, "{at}");
+                for other in icons.iter().filter(|other| *other != icon) {
+                    let o = stage.rect(Role::Button, other);
+                    assert!(r.x >= o.x + o.w || o.x >= r.x + r.w || r.y >= o.y + o.h || o.y >= r.y + r.h, "{at} overlaps {other}: {o:?}");
+                }
             }
         }
     }

@@ -106,7 +106,7 @@ impl Stage {
         let has = |color| ink.iter().any(|p| near(p.2, color));
         let radius = (to + 1 - from) as f32 / 2.;
         let filled = ink.iter().any(|p| (p.0 as f32 + 0.5 - from as f32 - radius).hypot(p.1 as f32 + 0.5 - (place.y0 + place.y1) as f32 / 2.) < radius * 0.5);
-        let mark = match (has(palette.state_warning), has(segal_cpui::node_card::STATUS_ACTIVE_GREEN), has(palette.state_failed), filled) {
+        let mark = match (has(palette.state_warning), has(palette.success), has(palette.state_failed), filled) {
             (false, false, false, false) => ItemMark::Off,
             (true, false, false, false) => ItemMark::Stopped,
             (false, true, false, true) => ItemMark::Running,
