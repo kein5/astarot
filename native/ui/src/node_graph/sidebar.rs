@@ -4,7 +4,7 @@ use astarot_core::controller::messages::plan::workflow::{
     SidebarChange, StartChoice, StartPrompt, StartResult, StopReport, StopState,
 };
 use crate::feature_switches::Feature;
-use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemMark, ItemRow};
+use segal_cpui::{ItemCommand, ItemEvent, ItemFace, ItemLabels, ItemLine, ItemList, ItemMark, ItemRow};
 
 impl segal_cpui::ItemConfirmation for crate::settings::stop_question::ArmedConfirm {
     fn show(&self, ui: &mut Ui<'_>, theme: &SegalTheme) -> cpui::Response {
@@ -26,7 +26,7 @@ pub(super) enum Command {
 }
 
 #[derive(Default)]
-struct Rows(super::list_compat::ItemList<u64>);
+struct Rows(ItemList<u64>);
 impl std::fmt::Debug for Rows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Workflow rows")

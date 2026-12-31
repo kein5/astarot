@@ -7,8 +7,7 @@ use super::sidebar::{HEADING_OVER_NAMES, TOOLS_GAP, TOOLS_INSET};
 use super::*;
 use cpui::Response;
 use ng::sidebar as words;
-use super::list_compat::PointMenu;
-use segal_cpui::{PointMenuItem, PointMenuResult};
+use segal_cpui::{PointMenu, PointMenuItem, PointMenuResult};
 use std::cmp::Ordering;
 
 #[derive(Debug, Default)]
