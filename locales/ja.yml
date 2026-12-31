@@ -5584,6 +5584,7 @@ node_graph:
         translate_off: "原文のみ（枠{{tab}}）"
         route_disabled: "経路オフ"
     aliases:
+        focused_text_input: "キーボード入力"
         mic: "マイク 入力 音声入力 機器"
         chat: "手入力 定型文 チャット"
         speaker: "聞き取り 再生音 スピーカー 機器"

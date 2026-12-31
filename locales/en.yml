@@ -5598,6 +5598,7 @@ node_graph:
         translate_off: "Original only ({{tab}})"
         route_disabled: "Route off"
     aliases:
+        focused_text_input: "Keyboard input"
         mic: "microphone mic input device"
         chat: "chat typed quick chat phrases"
         speaker: "speaker listening loopback device"

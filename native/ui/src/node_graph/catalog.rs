@@ -2452,9 +2452,9 @@ mod tests {
 
     #[test]
     fn focused_text_input_has_its_own_name_and_search_result() {
-        for (lang, common, name) in [
-            ("en", "VR Keyboard", "VR Keyboard (Generic)"),
-            ("ja", "VRキーボード", "VRキーボード（汎用）"),
+        for (lang, common, name, old_name) in [
+            ("en", "VR Keyboard", "VR Keyboard (Generic)", "Keyboard input"),
+            ("ja", "VRキーボード", "VRキーボード（汎用）", "キーボード入力"),
         ] {
             let _language = astarot_i18n::testing::use_language(lang);
             let mut dialog = AddNodeDialog::default();
@@ -2463,6 +2463,8 @@ mod tests {
             let keyboards = dialog.filtered_kinds();
             assert!(keyboards.contains(&"core.focused_text_input"));
             assert!(keyboards.contains(&"core.trimasel_input"));
+            dialog.query = old_name.into();
+            assert!(dialog.filtered_kinds().contains(&"core.focused_text_input"), "{old_name}");
             dialog.query = name.into();
             assert_eq!(dialog.filtered_kinds(), ["core.focused_text_input"]);
             assert_eq!(display_kind_name("core.focused_text_input"), name);
