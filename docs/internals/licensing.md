@@ -956,6 +956,10 @@ The avatar's window draws a VRM file the user chooses with three.js and pixiv's 
 - No VRM model is bundled or downloaded. The user's file is read on the PC by the window only. A default model is left until one with clear rights is ready (#977).
 - Live2D (Cubism SDK) is not used. Its conditions are listed in the PR of #977 for the decision on whether to support it.
 
+## Optional UI fonts (2026-12-31)
+
+The Windows and Linux packages omit all UI fonts. The earlier entries below describe past packages. The download dialog shows the copyright, the SIL Open Font License 1.1 link, the size and the destination before consent. [NOTICE.md](../../NOTICE.md#optional-ui-fonts) lists Inter, Pretendard and the Japanese, Simplified Chinese and Traditional Chinese editions of Noto Sans with their reserved names. [The font catalog](../../native/ops/src/downloads/fonts.rs) pins each source revision, file, byte count and SHA-256. The repository copy of Noto Sans JP is for tests.
+
 ## Bundled Noto Sans JP font (2026-12-06, ADR-020)
 
 To give the CPUI desktop interface and caption overlay a consistent Japanese typeface on Windows and Linux without embedding a font inside executables, the variable font Noto Sans JP (`fonts/NotoSansJP[wght].ttf`) is kept unmodified in `fonts/` alongside its license texts in `licenses/noto-sans-jp/`. Until the CPUI switch, default Tauri release packages (`ASTAROT.zip`, the NSIS installer, Linux `tar.gz` and AppImage) do **not** include this 9.15 MiB font or its notices; staging is opt-in behind `--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`). When the font is not bundled, CPUI falls back to OS Japanese fonts (`FontStrategy::OsJapanese`). The CPUI executable (`astarot-app`) itself remains disconnected from release packaging per ADR-020 D5.
@@ -1971,6 +1975,10 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 - npmの開発の依存：`@types/three` 0.187.0（MIT）と、型だけに使う依存の`@tweenjs/tween.js`、`@types/stats.js`、`@types/webxr`、`fflate`、`meshoptimizer`（MIT）、`@dimforge/rapier3d-compat`（Apache-2.0）。どれも同梱しない。
 - VRMのモデルは同梱も取得もしない。利用者のファイルはPCの上で姿のウィンドウだけが読む。既定のモデルは、権利のはっきりしたモデルを用意できるまで入れない（#977）。
 - Live2D（Cubism SDK）は使わない。対応するかの判断のため、条件は#977のPRに挙げた。
+
+## 任意で取得するUIフォント（2026-12-31）
+
+Windows版とLinux版の配布物にはUIフォントを含めません。以下の旧版の記録とは扱いが変わりました。取得前に著作権表示、SIL Open Font License 1.1のリンク、サイズ、保存先を示して同意を求めます。Inter、Pretendard、Noto Sansの日本語版、簡体字版、繁体字版の帰属と予約名は[NOTICE.md](../../NOTICE.md#optional-ui-fonts)に記載し、[フォントの一覧](../../native/ops/src/downloads/fonts.rs)に取得元の版、ファイル、バイト数、SHA-256を固定しています。リポジトリのNoto Sans JPはテスト用です。
 
 ## 同梱フォント Noto Sans JP（2026-12-06、ADR-020）
 

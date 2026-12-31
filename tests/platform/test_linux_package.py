@@ -30,9 +30,8 @@ def installation(tmp_path):
     roots = list(location.iterdir())
     assert len(roots) == 1
     root = roots[0]
-    # A CPUI candidate carries its bundled font when it was built with --include-cpui-fonts.
-    manifest = json.loads((root / 'build-manifest.json').read_text(encoding='utf-8'))
-    check_tree(root, require_runtime=True, include_cpui_fonts=manifest.get('include_cpui_fonts', False))
+    assert isinstance(json.loads((root / 'build-manifest.json').read_text(encoding='utf-8')), dict)
+    check_tree(root, require_runtime=True)
     from tools.speechcpp_bundle import verify_bundle
     from tools.irodori_cpu_bundle import verify_bundle as verify_irodori_cpu_bundle
     # Both engine builds: the Vulkan build and the CPU build, each pinned, plus irodori-cpu.

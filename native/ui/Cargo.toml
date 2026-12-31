@@ -11,12 +11,14 @@ name = "astarot_ui"
 
 [dependencies]
 astarot-app-identity = { path = "../app-identity" }
+astarot-ops = { path = "../ops" }
 astarot-core = { path = "../core", default-features = false }
 astarot-transcription = { path = "../transcription" }
 astarot-i18n = { path = "../i18n" }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 cpui = { workspace = true }
+cpui-render = { workspace = true }
 segal-cpui = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

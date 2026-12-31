@@ -64,5 +64,5 @@ runs:
       run: |
         python tools/check_voice_distribution.py $env:PACKAGE build/windows/_internal
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/app_resources.py --platform windows check --include-cpui-fonts build/windows/_internal
+        python tools/app_resources.py --platform windows check build/windows/_internal
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

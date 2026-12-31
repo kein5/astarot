@@ -1,8 +1,8 @@
 //! Bootstrap helpers for the CPUI ASTAROT desktop application (`astarot-app`).
 //!
 //! Resolves the application's configuration folders using `astarot-app-identity`, opens
-//! `astarot-core`'s settings store directly in-process, configures Segal for CPUI with explicit
-//! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
+//! `astarot-core`'s settings store directly in-process, configures Segal for CPUI with
+//! language-specific fonts via [`cpui::Options::fonts`], and builds the main window options.
 
 pub mod cli;
 pub mod folders;
@@ -190,7 +190,7 @@ pub fn start_realtime_controller(
     RealtimeController::start(core_options, overlay_backend)
 }
 
-/// Resolves the active [`FontStrategy`] for the bundled-font policy:
+/// Resolves the caption [`FontStrategy`] for legacy installations and development:
 ///
 /// 1. Explicit override from `ASTAROT_CPUI_FONT_FILE` (when non-empty).
 /// 2. Bundled Japanese typeface discovered under `<app_dir>/fonts/`,
@@ -232,16 +232,18 @@ pub fn install_ui_language(config: &Config) -> &'static str {
     astarot_i18n::install(&config.read(astarot_core::config::keys::UI_LANGUAGE))
 }
 
-/// Builds CPUI [`Options`] configured with the saved theme and explicit Japanese fonts.
+/// Builds CPUI [`Options`] configured with the saved theme and UI font.
 pub fn build_window_options(
     config: &Config,
     platform: &Platform,
     font_strategy: FontStrategy,
 ) -> (Options, SegalTheme, FontConfig) {
     let appearance = config.appearance();
-    // A saved font that is still the core's default is no choice: the packaged font goes first.
-    let font_config =
-        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy);
+    // A saved font that is still the core's default is no choice: the automatic selection applies.
+    let font_config = astarot_ui::font_downloads::configure(
+        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy),
+        astarot_i18n::language(),
+    );
     let theme = astarot_ui::settings::theme_from_config(config, platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
@@ -261,7 +263,7 @@ pub fn build_window_options(
         // opting into OS text scaling would double-scale or alter the default appearance).
         .text_scale(TextScale::Fixed(1.0))
         .themes(cpui_theme, cpui_theme)
-        .fonts(font_config.to_cpui_font_set());
+        .fonts(astarot_ui::font_downloads::font_set(&font_config));
     if let Ok(icon) = Bitmap::from_png(WINDOW_ICON_PNG) {
         options = options.icon(icon);
     }
@@ -608,9 +610,7 @@ mod tests {
 
     #[test]
     fn resolve_font_strategy_falls_back_to_os_japanese_when_packaged_internal_has_no_fonts() {
-        // Default current Tauri releases omit `_internal/fonts/NotoSansJP[wght].ttf` until the
-        // CPUI switch (`--include-cpui-fonts` / `ASTAROT_INCLUDE_CPUI_FONTS=1` is off by default).
-        // Verify CPUI cleanly falls back to the OS Japanese font stack without errors.
+        // A new package has no UI fonts. CPUI can select an installed family or the OS default.
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(dir.path().join("_internal").join("build").join("speechcpp"))
             .expect("create default _internal without fonts");
@@ -629,10 +629,7 @@ mod tests {
         let platform = Platform::noop("0.8.0-cpui", true);
         let (options, _, font_config) = build_window_options(&config, &platform, strategy);
         assert_eq!(font_config.strategy, FontStrategy::OsJapanese);
-        assert!(
-            !options.fonts.ui.is_empty(),
-            "OS Japanese fallback must populate a non-empty UI font stack"
-        );
+        assert!(options.fonts.ui.iter().all(|spec| matches!(spec, cpui::FontSpec::Name(_))));
         config.close();
     }
 

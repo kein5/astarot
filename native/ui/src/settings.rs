@@ -329,6 +329,7 @@ pub struct SettingsApp {
     stop_question: Option<stop_question::StopQuestion>,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
+    font_downloads: crate::font_downloads::FontDownloads,
     /// The models of one's own, under the model list.
     user_models: crate::user_models::UserModels,
     runtimes: RuntimeSetup,
@@ -594,6 +595,7 @@ impl SettingsApp {
         let applied_language = config.read(keys::UI_LANGUAGE);
 
         let mut app = Self {
+            font_downloads: crate::font_downloads::FontDownloads::new(&config.environment().data_dir),
             config,
             platform,
             dialog_pump: crate::dialogs::DialogPump::default(),
@@ -1234,6 +1236,7 @@ impl SettingsApp {
     fn downloading(&mut self) -> bool {
         self.updater.fetch_progress().is_some()
             || self.runtimes.is_busy()
+            || self.font_downloads.busy()
             || self.downloads.busy_on_exit()
             || self.transcription_page.downloads_mut().busy_on_exit()
             || self.tts_page.downloads_mut().busy_on_exit()
@@ -3172,6 +3175,7 @@ impl SettingsApp {
     /// is open in this window.
     fn has_page_dialog_open(&self, ui: &Ui<'_>) -> bool {
         let dialog_keys = [
+            crate::font_downloads::DIALOG,
             crate::model_downloads::REVIEW_DIALOG,
             crate::model_downloads::CANCEL_DIALOG,
             crate::runtime_setup::REVIEW_DIALOG,
@@ -4672,6 +4676,8 @@ impl SettingsApp {
                             });
                     }
 
+                    self.font_downloads.button(ui, astarot_i18n::language());
+
                     // One row each, the item's name on the left and its switch in the control's place,
                     // in the order of the Tauri app's pages. The switch carries no text of its own, so
                     // it is named for assistive technology by the row.
@@ -5169,6 +5175,8 @@ impl SettingsApp {
         if !page.has_content() {
             page.pending(ui);
         }
+
+        self.font_downloads.show(ui, theme, self.platform.urls.as_ref());
 
         // If an ASR model apply completed in the background while viewing another Settings page,
         // surface at most one bundled-server proposal dialog and never over another open dialog.

@@ -282,49 +282,32 @@ class LinuxStagingTests(unittest.TestCase):
                 build_linux.stage_internal(self.work, ARCHIVES)
 
 
-    def test_appimage_payload_respects_cpui_font_flag_under_usr_lib(self):
+    def test_appimage_payload_excludes_ui_fonts(self):
         import shutil
-        from tools import build_appimage, linux_package
+        from tools import build_appimage
 
-        font_files = (
-            '_internal/fonts/NotoSansJP[wght].ttf',
-            '_internal/licenses/noto-sans-jp/OFL.txt',
-            '_internal/licenses/noto-sans-jp/NOTICE.md',
-        )
-        for rel in font_files:
-            self.assertNotIn(rel, linux_package.RUNTIME)
-            self.assertIn(rel, linux_package.runtime_files(include_cpui_fonts=True))
+        subwork = self.work / 'without_fonts'
+        subwork.mkdir()
+        with patch.object(build_linux, 'run', side_effect=self.fake_run), \
+                patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
+                patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
+                patch.object(build_linux, 'verify_bundle'), \
+                patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
+                patch.object(build_linux, 'verify_irodori_cpu_bundle'):
+            internal = build_linux.stage_internal(
+                subwork,
+                ARCHIVES,
+            )
 
-        for include_fonts in (False, True):
-            label = 'flagged' if include_fonts else 'default'
-            subwork = self.work / label
-            subwork.mkdir()
-            with patch.object(build_linux, 'run', side_effect=self.fake_run), \
-                    patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
-                    patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
-                    patch.object(build_linux, 'verify_bundle'), \
-                    patch.object(build_linux, 'stage_irodori_cpu_bundle', side_effect=self.fake_irodori_bundle), \
-                    patch.object(build_linux, 'verify_irodori_cpu_bundle'):
-                internal = build_linux.stage_internal(
-                    subwork,
-                    ARCHIVES,
-                    include_cpui_fonts=include_fonts,
-                )
+        candidate = subwork / 'candidate/ASTAROT'
+        candidate.mkdir(parents=True)
+        (candidate / 'astarot').write_bytes(b'\x7fELF')
+        shutil.copytree(internal, candidate / '_internal')
 
-            candidate = subwork / 'candidate/ASTAROT'
-            candidate.mkdir(parents=True)
-            (candidate / 'astarot').write_bytes(b'\x7fELF')
-            shutil.copytree(internal, candidate / '_internal')
-
-            appdir = subwork / 'ASTAROT.AppDir'
-            build_appimage.install_payload(candidate, appdir)
-            for rel in font_files:
-                target = appdir / 'usr/lib/astarot' / rel
-                if include_fonts:
-                    self.assertTrue(target.is_file(), f'{label} AppDir must include {rel}')
-                else:
-                    self.assertFalse(target.exists(), f'{label} AppDir must omit {rel}')
-            self.assertFalse(any(p.name.startswith('astarot-app') for p in appdir.rglob('*')))
+        appdir = subwork / 'ASTAROT.AppDir'
+        build_appimage.install_payload(candidate, appdir)
+        self.assertFalse((appdir / 'usr/lib/astarot/_internal/fonts').exists())
+        self.assertFalse((appdir / 'usr/lib/astarot/_internal/licenses/noto-sans-jp').exists())
 
 
 if __name__ == '__main__':

@@ -53,7 +53,7 @@ def test_the_package_job_uses_the_shared_steps():
     # The CPUI app, with its bundled font (beta-090-prep 1.2): no npm script, no Node.
     assert "python tools/build_windows.py --package $env:PACKAGE" in runs
     assert "npm" not in runs
-    assert "check --include-cpui-fonts build/windows/_internal" in runs
+    assert "check build/windows/_internal" in runs
     for step in action["runs"]["steps"]:
         if "uses" in step:
             assert "@" in step["uses"] and len(step["uses"].split("@", 1)[1].split()[0]) == 40, step["uses"]

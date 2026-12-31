@@ -1292,8 +1292,8 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
         "Display",
         "UI size",
         "Always on top",
-        "Default (system Japanese fonts)",
-        "Settings loaded | Font: System Japanese fonts (default stack) | Reduce motion: on",
+        "Default (system fonts)",
+        "Settings loaded | Font: System fonts | Reduce motion: on",
         "Saves: 0 | Scale: 100% | Settings: ",
         "Core settings: ",
         "Selected: none",
@@ -1366,7 +1366,7 @@ fn a_font_never_chosen_gives_way_to_the_packaged_font() {
     assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
     assert_eq!(app.snapshot().font_family, "", "shown as not chosen");
     let options = app.font_options();
-    assert_eq!(options[0], (String::new(), "同梱（Noto Sans JP）".to_string()));
+    assert_eq!(options[0], (String::new(), "既定（Noto Sans JP）".to_string()));
     assert!(options.iter().all(|(saved, _)| saved != FONT_FAMILY_DEFAULT), "a font that cannot be picked is not offered");
     assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT, "reading the setting writes nothing");
     config.close();
@@ -1411,9 +1411,9 @@ fn the_font_summary_and_the_packaged_font_are_named_in_the_ui_language() {
             "同梱フォント",
             "Meiryo、次に 同梱フォント",
             "OS フォント（優先: Meiryo）",
-            "OS 日本語フォント（既定スタック）",
+            "OSのフォント",
             "同梱",
-            "同梱（Noto Sans JP）",
+            "既定（Noto Sans JP）",
         ]
     );
     drop(language);
@@ -1427,9 +1427,9 @@ fn the_font_summary_and_the_packaged_font_are_named_in_the_ui_language() {
             "Bundled font",
             "Meiryo, then Bundled font",
             "System font (preferred: Meiryo)",
-            "System Japanese fonts (default stack)",
+            "System fonts",
             "Bundled",
-            "Bundled (Noto Sans JP)",
+            "Default (Noto Sans JP)",
         ]
     );
 }

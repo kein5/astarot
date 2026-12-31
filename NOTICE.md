@@ -138,25 +138,20 @@ Font License 1.1, Copyright 2021 The Outfit Project Authors. ASTAROT does
 not bundle the Outfit font files. The license text and the
 sources are in `licenses/outfit/`.
 
-## Noto Sans JP typeface (CPUI Japanese UI font)
+## Optional UI fonts
 
-The CPUI desktop interface uses the variable font Noto Sans JP
-(`fonts/NotoSansJP[wght].ttf`, weight axis 100–900) as an unmodified external
-font file placed in `fonts/`. Noto Sans JP is licensed under the SIL Open Font
-License 1.1, Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved
-Font Name 'Source'. The full license text and provenance are in
-`licenses/noto-sans-jp/`. From 0.9.0-beta.1 the release packages carry the CPUI
-app (`astarot-app`, installed as `astarot`) and bundle this font in
-`_internal/fonts/`, with `_internal/licenses/noto-sans-jp/` (`OFL.txt` and
-`NOTICE.md`) beside it: on Windows in the ZIP, which the NSIS installer
-downloads and unpacks, and on Linux in the `tar.gz`, the AppImage, the deb and
-the rpm. On Windows, `tools/build_windows.py` sets `ASTAROT_INCLUDE_CPUI_FONTS=1`.
-The Linux candidate build uses `--include-cpui-fonts`. The Tauri packages
-through 0.8.x did not bundle the font.
+The packages contain no UI font files. Each font is a separate download from
+a pinned revision after consent. All use the SIL Open Font License 1.1.
+The links in the table point to the full terms at the same revisions.
 
-| Component | File | Version | Size | SHA-256 | License |
-|---|---|---|---|---|---|
-| Noto Sans JP (variable, `wght` 100–900) | `fonts/NotoSansJP[wght].ttf` | `2.004-H2` (`Sans2.004`, Google Fonts commit `66a36c8c94b1`) | 9,589,900 bytes (9.15 MiB) | `c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f` | SIL Open Font License 1.1 |
+| Typeface | Copyright and reserved names | License |
+|---|---|---|
+| Inter | Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter) | [OFL](https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/inter/OFL.txt) |
+| Pretendard | Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard), with Reserved Font Name Pretendard | [OFL](https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/LICENSE) |
+| Noto Sans JP, SC and TC | Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source' | [JP](https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosansjp/OFL.txt), [SC](https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosanssc/OFL.txt), [TC](https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosanstc/OFL.txt) |
+
+The source tree keeps a Japanese font for rendering tests. Its notice and
+license are in `licenses/noto-sans-jp/`.
 
 ## Segal for CPUI
 

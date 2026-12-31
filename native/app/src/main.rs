@@ -203,7 +203,10 @@ fn main() -> Result<(), cpui::Error> {
         startup_log::line(&format!("Live CLI IPC server did not start: {err}"));
     }
     let config = realtime.config();
-    install_ui_language(&config);
+    let language = install_ui_language(&config);
+    let font_strategy = astarot_ui::font_downloads::strategy(
+        &folders.data_dir, language, std::env::var("ASTAROT_CPUI_FONT_FILE").ok().as_deref(),
+    );
     let mut platform = Platform::detect(version);
     platform.commands = Arc::clone(&commands);
     platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));

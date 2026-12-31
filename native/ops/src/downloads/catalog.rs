@@ -310,6 +310,9 @@ pub fn catalog() -> Vec<Model> {
 /// model comes from its GitHub release instead: `https://github.com/<repo>/releases/download/
 /// <tag>/<filename>`, which answers with a redirect to `release-assets.githubusercontent.com`.
 pub fn artifact_url(model: &Model, artifact: &Artifact) -> String {
+    if model.target == "font" {
+        return super::fonts::reviewed(model).map_or_else(String::new, |font| font.source());
+    }
     if model.target == VOICEVOX_TARGET {
         let release = voicevox::find_pack(&model.id).map_or("", |pack| pack.release);
         return format!("https://github.com/{}/releases/download/{}/{}", model.repo, quote(release, ""), quote(&artifact.filename, ""));
@@ -348,7 +351,7 @@ pub fn validate_catalog(catalog: &[Model]) -> Result<(), &'static str> {
             || !full(&model.id, |i, c| c.is_ascii_lowercase() || c.is_ascii_digit() || (i > 0 && c == '-'))
             || !valid_repo(&model.repo)
             || !hex(&model.revision, 40)
-            || !known_target(&model.target)
+            || !(known_target(&model.target) || (model.target == "font" && super::fonts::reviewed(model).is_some()))
             || model.artifacts.is_empty()
             || model.checked_total_bytes().is_none()
         {
@@ -361,6 +364,7 @@ pub fn validate_catalog(catalog: &[Model]) -> Result<(), &'static str> {
         }
         let (suffixes, roles): (&[&str], &[&str]) = match model.target.as_str() {
             "ocr" => (&["onnx", "yml"], &["det", "rec", "dict", "detector"]),
+            "font" => (&["ttf"], &["font"]),
             VOICEVOX_TARGET => (&["vvm"], &["model"]),
             // Graphs over 2 GB keep their weights in `<graph>.onnx_data` (or `.data`).
             TRANSLATION_TARGET => (&["onnx", "json", "onnx_data", "data"], &TRANSLATION_ROLES),
