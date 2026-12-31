@@ -499,7 +499,7 @@ pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core
         return evaluate(&inputs);
     }
     let kind = |id: &str| graph.nodes.iter().find(|n| n.id == id).map(|n| runtimes::feature_of(&n.kind));
-    // Templates start with their nodes off. Only the links must be enabled.
+    // Check the wiring even when the microphone or captions are switched off.
     if !graph.edges.iter().any(|edge| {
         edge.is_enabled() && kind(&edge.from[0]) == Some("core.mic") && kind(&edge.to[0]) == Some("core.asr")
             && graph.edges.iter().any(|out| out.is_enabled() && out.from[0] == edge.to[0]
@@ -719,6 +719,8 @@ mod tests {
             readiness: ReadinessSource::Loaded(serde_json::json!({"transcription_send":{"ready":true}})),
             mic: Some("mic".into()), desktop_captions: Some(true), ..Default::default()
         };
+        assert!(!for_workflow(inputs.clone(), Some(&project)).original_captions);
+        project.graph.set_node_enabled("tpl.tx", false).unwrap();
         let progress = for_workflow(inputs.clone(), Some(&project));
         assert_eq!((progress.completed, progress.total), (3, 3));
         assert!(progress.next_step().is_none());

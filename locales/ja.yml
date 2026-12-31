@@ -5987,7 +5987,7 @@ node_graph:
         template_name_placeholder: "名前を入力"
         template_name_too_long: "ワークフロー名は64文字以内にしてください。"
         template_name_invalid: "制御文字はワークフロー名に使えません。"
-        template_create_button: "オフで作成"
+        template_create_button: "作成"
         template_caption_only_name: "字幕だけ"
         template_caption_only_flow: "マイク → 音声認識 → 翻訳 → 字幕オーバーレイ"
         template_caption_tts_name: "字幕と読み上げ"

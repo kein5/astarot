@@ -2201,7 +2201,7 @@ impl NodeGraphViewState {
     }
 
     /// Opens a new workflow, saved nowhere yet, in place of the open one, from one of the 5 bundled templates (or empty canvas).
-    /// All routes and nodes start OFF; consent-requiring nodes keep consent unconfirmed.
+    /// Template nodes start on. Creating the draft grants no consent.
     pub fn create_workflow_from_template(
         &mut self,
         name: String,
@@ -2322,7 +2322,7 @@ impl NodeGraphViewState {
 
     fn commit_wiring(&mut self, candidate: Project, projects: &Projects) {
         // Only prompt when the wire would turn on an unconfirmed sink. Respect an
-        // explicit OFF (including templates). Cancellation keeps the wire safely off.
+        // explicit OFF. Cancellation keeps the wire safely off.
         let before = self.current_project(projects);
         let held = candidate.graph.nodes.iter().find(|node| {
             node.kind == "core.chatbox"
@@ -4389,6 +4389,9 @@ pub(crate) mod tests {
         let mut project = sample_projects().default;
         project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
         let audience = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
+        for node in &mut project.graph.nodes {
+            node.settings.insert("enabled".into(), false.into());
+        }
         let mut cards = search::build_node_catalog(&project);
         mark_independent_capture(&project, &mut cards, &audience);
         assert!(compute_live_node_ids(&project, &audience).is_empty());
@@ -5099,6 +5102,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn template_chatbox_waits_for_first_approval_even_when_enabled() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let projects = sample_projects();
+        let mut view = NodeGraphView::new();
+        view.create_workflow_from_template("Speech".into(), WorkflowTemplate::CaptionAndSpeech, &projects);
+        let confirmed = |view: &NodeGraphView| view.current_project(&projects).graph.nodes.iter()
+            .find(|node| node.id == "tpl.chatbox").unwrap().consent_confirmed();
+        assert!(!confirmed(&view));
+        view.toggle_node_with_consent("tpl.chatbox", Some(true), &projects);
+        assert!(!view.pending_consent.as_ref().unwrap().checks.contains(&true));
+        view.apply_consent_action(ConsentAction::Cancelled, &projects);
+        assert!(!confirmed(&view));
+        view.toggle_node_with_consent("tpl.chatbox", Some(true), &projects);
+        view.apply_consent_action(ConsentAction::Approved { node_id: "tpl.chatbox".into() }, &projects);
+        assert!(confirmed(&view));
+    }
+
+    #[test]
     fn duplicate_chatbox_explains_consent_and_waits_for_approval() {
         let _lang = astarot_i18n::testing::use_language("ja");
         let projects = sample_projects();
@@ -5287,12 +5308,8 @@ pub(crate) mod tests {
         assert!(!view.edits().project.routes.get("chat_chatbox").on, "originally-off chat_chatbox must stay off");
 
         // 3. Thread 8a regression (UI path):
-        //    Streaming template starts all OFF (`files == [0; 4]`); enabling tpl.mic..tpl.srt sets files[0] |= SRT.
+        //    Streaming starts with its SRT output enabled.
         view.create_workflow_from_template("Streaming".into(), WorkflowTemplate::Streaming, &projects);
-        assert_eq!(view.edits().project.files, [0; 4]);
-        for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
-            view.toggle_node_with_consent(id, Some(true), &projects);
-        }
         assert_eq!(view.edits().project.files[0] & files::SRT, files::SRT);
     }
 

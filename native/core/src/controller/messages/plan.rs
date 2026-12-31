@@ -2389,6 +2389,41 @@ mod tests {
     }
 
     #[test]
+    fn enabled_template_nodes_cannot_send_without_consent() {
+        use free_graph::WorkflowTemplate;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Services::default());
+        for (template, id) in [
+            (WorkflowTemplate::CaptionAndSpeech, "tpl.chatbox"),
+            (WorkflowTemplate::TalkAi, "tpl.talk_ai"),
+        ] {
+            let mut draft = core.default_project().duplicate(format!("{template:?}"));
+            draft.graph = template.build_graph(&draft.tab);
+            draft.sync_runtime_from_graph();
+            let node = draft.graph.nodes.iter().find(|n| n.id == id).unwrap();
+            assert_eq!(node.explicit_enabled(), Some(true));
+            assert!(!node.consent_confirmed());
+            // Draft routes describe wiring. Delivery also requires consent.
+            assert!(!draft.graph.chatbox_route_for_node("tpl.mic").on);
+            let saved = core.save_project(draft.clone()).unwrap();
+            let blocked = saved.graph.nodes.iter().find(|n| n.id == id).unwrap();
+            assert_eq!(blocked.explicit_enabled(), Some(false));
+            assert!(!blocked.consent_confirmed());
+            assert!(!saved.routes.get("mic_chatbox").on);
+            assert!(core.activate_workflow(saved, core.revoke_delivery()));
+            assert!(!core.output_route(Some("mic_chatbox")).on);
+            assert!(!core.running_workflow().unwrap().graph.node_is_enabled_in_graph(id));
+
+            if template == WorkflowTemplate::CaptionAndSpeech {
+                draft.graph.nodes.iter_mut().find(|n| n.id == id).unwrap().confirm_consent();
+                draft.sync_runtime_from_graph();
+                assert!(draft.graph.chatbox_route_for_node("tpl.mic").on);
+                assert!(draft.routes.get("mic_chatbox").on);
+            }
+        }
+    }
+
+    #[test]
     fn schema4_template_origin_round_trips_for_bundled_empty_existing_and_share_export() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path(), Services::default());
@@ -3224,16 +3259,10 @@ mod tests {
         core.stop_files();
 
         // Regression 8a (Thread 8 / Major):
-        // Streaming template starts all OFF (`files == [0; 4]`); enabling `tpl.mic -> tpl.asr -> tpl.tx -> tpl.srt`
-        // sets `files[0] |= SRT` without spawning a duplicate `out.file.mic.srt`, survives save/reload,
+        // Streaming starts with SRT enabled without spawning a duplicate `out.file.mic.srt`, survives save/reload,
         // and records SRT through `select_project` + `start_files`.
         let mut p3 = core.default_project().duplicate("StreamingSrt".into());
         p3.graph = free_graph::WorkflowTemplate::Streaming.build_graph(&p3.tab);
-        p3.sync_runtime_from_graph();
-        assert_eq!(p3.files, [0; 4]);
-        for id in ["tpl.mic", "tpl.asr", "tpl.tx", "tpl.srt"] {
-            p3.graph.set_node_enabled(id, true).unwrap();
-        }
         p3.sync_runtime_from_graph();
         assert_eq!(p3.files[0] & files::SRT, files::SRT);
         let p3_saved = core.save_project(p3).unwrap();
@@ -3266,11 +3295,7 @@ mod tests {
         tpl_listen.graph = free_graph::WorkflowTemplate::Listening.build_graph("1");
         tpl_listen.sync_runtime_from_graph();
         // Thread 5 (Minor): Listening template `tpl.tx` has `translate: true`, so even when default
-        // config had `speaker_caption.translate = false`, turning Listening nodes ON derives `translate: true`.
-        for id in ["tpl.speaker", "tpl.asr", "tpl.tx", "tpl.caption"] {
-            tpl_listen.graph.set_node_enabled(id, true).unwrap();
-        }
-        tpl_listen.sync_runtime_from_graph();
+        // config had `speaker_caption.translate = false`, Listening derives `translate: true`.
         assert!(tpl_listen.routes.get("speaker_caption").on);
         assert!(
             tpl_listen.routes.get("speaker_caption").translate,

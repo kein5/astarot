@@ -270,6 +270,7 @@ fn first_download(held: &Held) -> (TestRealtime, Stage<SettingsApp>) {
     let core = run.realtime.backend().core();
     let mut captions = core.default_project().duplicate("字幕だけ".into());
     captions.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
+    captions.graph.set_node_enabled("tpl.tx", false).unwrap();
     let captions = core.save_project(captions).unwrap();
     assert!(core.select_project(captions, core.delivery_epoch()));
     let app = run.build_app().with_core_link(run.realtime.link().clone());

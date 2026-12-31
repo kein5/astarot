@@ -225,6 +225,16 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     click_at(ctx, target, app, cx, cy);
 }
 
+// The launcher also contains the word "Create". Match the dialog button exactly.
+fn click_template_create(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    let label = ng::stage2::TEMPLATE_CREATE_BUTTON.to_string();
+    let tree = ctx.accessibility();
+    let button = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(label.as_str()))
+        .expect("template creation button");
+    let (x, y) = middle(button.1.bounds().unwrap());
+    click_at(ctx, target, app, x, y);
+}
+
 /// Opens the Resources screen and waits for what the workflow uses.
 fn open_resources(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
     click_access_node(ctx, target, app, &ng::sidebar::RESOURCES.to_string());
@@ -861,7 +871,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     assert!(app.node_graph().pending_consent.is_none());
     assert!(!app.node_graph().current_project(&base_projects).graph.node_is_enabled(&talk_id, &base_projects.default.routes));
 
-    // 8. Template Dialog screenshot & creation (starts OFF, never bypasses consent).
+    // 8. Template Dialog screenshot & creation (starts on, never bypasses consent).
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
     assert!(app.node_graph().template_dialog.open);
     save_offscreen_png(&target, "09-template-dialog-1280x720.png");
@@ -873,7 +883,7 @@ fn stage2_add_node_placement_wiring_link_release_keyboard_wire_consent_safety_an
     );
     step_frames(&mut ctx, &mut target, &mut app, 2);
     let tpl_proj = app.node_graph().current_project(&base_projects);
-    assert!(tpl_proj.graph.nodes.iter().all(|n| n.explicit_enabled() == Some(false)));
+    assert!(tpl_proj.graph.nodes.iter().all(|n| n.explicit_enabled() == Some(true) && !n.consent_confirmed()));
     assert_eq!(tpl_proj.graph.template_origin, WorkflowTemplate::TalkAi.origin());
     click_access_node(&mut ctx, &mut target, &mut app, &flow_text::SAVE_PLAN.to_string());
     let saved_tpl = run
@@ -2566,12 +2576,7 @@ fn sidebar_asks_before_replacing_an_unsaved_workflow_and_recovers_a_broken_one_w
     }
     app.node_graph_mut().template_dialog.name = "字幕用".into();
     step_frames(&mut ctx, &mut target, &mut app, 3);
-    click_access_node(
-        &mut ctx,
-        &mut target,
-        &mut app,
-        &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
-    );
+    click_template_create(&mut ctx, &mut target, &mut app);
     let new = app.node_graph().current_plan_id();
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(new));
     let question = astarot_i18n::tr!(ng::leave::TITLE_NEW, name = "字幕用").to_string();
@@ -2661,12 +2666,7 @@ fn sidebar_distinguishes_directory_errors_from_empty_and_keeps_unsaved_edits() {
     click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
     app.node_graph_mut().template_dialog.name = "保存前".into();
     step_frames(&mut ctx, &mut target, &mut app, 3);
-    click_access_node(
-        &mut ctx,
-        &mut target,
-        &mut app,
-        &ng::stage2::TEMPLATE_CREATE_BUTTON.to_string(),
-    );
+    click_template_create(&mut ctx, &mut target, &mut app);
     let draft = app.node_graph().current_plan_id();
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(draft));
     mode(0o500);
@@ -3858,11 +3858,15 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"setup-card.png");
     click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::NEW_WORKFLOW.to_string());
     save_offscreen_png(&target,"caption-template.png");
-    click_access_node(&mut ctx,&mut target,&mut app,&ng::stage2::TEMPLATE_CREATE_BUTTON.to_string());
+    click_template_create(&mut ctx, &mut target, &mut app);
     assert!(astarot_ui::node_graph::is_unsaved_plan_id(app.node_graph().current_plan_id()));
+    assert!(!core.active_features().contains(&true));
     save_offscreen_png(&target,"caption-draft.png");
     click_access_node(&mut ctx,&mut target,&mut app,&flow_text::SAVE_PLAN.to_string());
-    assert_eq!(core.saved_projects().len(),1);
+    let saved = core.saved_projects();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].graph.template_origin, WorkflowTemplate::CaptionOnly.origin());
+    assert!(saved[0].graph.nodes.iter().all(|n| n.explicit_enabled() == Some(true)));
     save_offscreen_png(&target,"caption-saved.png");
     assert!(!core.active_features().contains(&true));
     setup_card::unfold(&mut ctx, &mut target, &mut app);
@@ -5748,7 +5752,11 @@ fn keyboard_guidance_opens_the_template_and_applying_it_without_a_model_captures
         std::thread::yield_now();
     }
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert_eq!(app.setup_progress().total, 3);
+    // The template includes translation, so setup shows the full checklist.
+    let progress = app.setup_progress();
+    assert!(!progress.original_captions);
+    assert!(progress.feature(astarot_ui::feature_switches::Feature::Translation).is_some());
+    assert_eq!(progress.total, 4);
     let tree = ctx.accessibility();
     let applied = ng::bar::APPLIED.to_string();
     assert!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))));
@@ -5773,8 +5781,12 @@ fn workflow_row_names_a_capture_outside_its_nodes_as_the_cards_do() {
     let mut target = offscreen_with_jp_fonts(host.width, host.height, 1.);
     let on_card = format!("{}  ", ng::OUTSIDE_CAPTURE);
     let capturing = LiveAudienceSummary { mic_live: true, mic_captions_live: true, ..Default::default() };
-    // The workflow is applied in every state. A template starts with every node off, and the
-    // speech recognition page can still start the capture.
+    // The speech recognition page can capture even with all workflow nodes off.
+    for project in [&mut host.projects.saved[0], host.projects.active.as_mut().unwrap()] {
+        for node in &mut project.graph.nodes {
+            node.settings.insert("enabled".into(), false.into());
+        }
+    }
     let states = [
         ("mic-idle", LiveAudienceSummary { translation_live: true, ..Default::default() }, false, "マイクは収音していません  0/4 ノードが動作中".to_string()),
         ("outside", capturing.clone(), false, ng::sidebar::OUTSIDE_CAPTURE.to_string()),

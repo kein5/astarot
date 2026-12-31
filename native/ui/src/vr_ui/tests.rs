@@ -170,7 +170,7 @@ impl Stage {
         stage
     }
 
-    /// Saves a workflow as another window does. All of its nodes are off.
+    /// Saves the captions template as another window does.
     fn save(&self, name: &str) {
         self.save_graph(name, WorkflowTemplate::CaptionOnly.build_graph("1"));
     }
