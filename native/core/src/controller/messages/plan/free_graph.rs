@@ -2775,75 +2775,55 @@ impl WorkflowTemplate {
             enabled: None,
         };
 
+        let captions = |input: &str, kind: &str, y: i32, caption_y: i32| {
+            let nodes = vec![
+                make(input, kind, [40, y], &[]),
+                make("tpl.asr", "core.asr", [380, y], &[]),
+                make("tpl.tx", "core.translate", [720, y], &[("tab", json!(tab)), ("translate", json!(true))]),
+                make("tpl.caption", "core.caption", [1060, caption_y], &[]),
+            ];
+            let edges = vec![
+                edge(input, "audio", "tpl.asr", "audio"),
+                edge("tpl.asr", "text", "tpl.tx", "text"),
+                edge("tpl.asr", "text", "tpl.caption", "text"),
+                edge("tpl.tx", "text", "tpl.caption", "translated"),
+            ];
+            (nodes, edges)
+        };
+
         match self {
             Self::CaptionOnly => {
-                g.nodes = vec![
-                    make("tpl.mic", "core.mic", [40, 80], &[]),
-                    make("tpl.asr", "core.asr", [380, 80], &[]),
-                    make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
-                    make("tpl.caption", "core.caption", [1060, 80], &[]),
-                ];
-                g.edges = vec![
-                    edge("tpl.mic", "audio", "tpl.asr", "audio"),
-                    edge("tpl.asr", "text", "tpl.tx", "text"),
-                    edge("tpl.asr", "text", "tpl.caption", "text"),
-                    edge("tpl.tx", "text", "tpl.caption", "translated"),
-                ];
+                (g.nodes, g.edges) = captions("tpl.mic", "core.mic", 80, 80);
             }
             Self::CaptionAndSpeech => {
-                g.nodes = vec![
-                    make("tpl.mic", "core.mic", [40, 80], &[]),
-                    make("tpl.asr", "core.asr", [380, 80], &[]),
-                    make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
-                    make("tpl.caption", "core.caption", [1060, 40], &[]),
+                (g.nodes, g.edges) = captions("tpl.mic", "core.mic", 80, 40);
+                g.nodes.extend([
                     make("tpl.chatbox", "core.chatbox", [1060, 210], &[]),
                     make("tpl.voicevox", "core.tts.voicevox_core", [1060, 360], &[]),
                     make("tpl.vmic", "core.output", [1400, 360], &[]),
-                ];
-                g.edges = vec![
-                    edge("tpl.mic", "audio", "tpl.asr", "audio"),
-                    edge("tpl.asr", "text", "tpl.tx", "text"),
-                    edge("tpl.asr", "text", "tpl.caption", "text"),
-                    edge("tpl.tx", "text", "tpl.caption", "translated"),
+                ]);
+                g.edges.extend([
                     edge("tpl.tx", "text", "tpl.chatbox", "text"),
                     edge("tpl.tx", "text", "tpl.voicevox", "text"),
                     edge("tpl.voicevox", "audio", "tpl.vmic", "audio"),
-                ];
+                ]);
             }
             Self::Listening => {
-                g.nodes = vec![
-                    make("tpl.speaker", "core.speaker", [40, 80], &[]),
-                    make("tpl.asr", "core.asr", [380, 80], &[]),
-                    make("tpl.tx", "core.translate", [720, 80], &[("tab", json!(tab)), ("translate", json!(true))]),
-                    make("tpl.caption", "core.caption", [1060, 80], &[]),
-                ];
-                g.edges = vec![
-                    edge("tpl.speaker", "audio", "tpl.asr", "audio"),
-                    edge("tpl.asr", "text", "tpl.tx", "text"),
-                    edge("tpl.asr", "text", "tpl.caption", "text"),
-                    edge("tpl.tx", "text", "tpl.caption", "translated"),
-                ];
+                (g.nodes, g.edges) = captions("tpl.speaker", "core.speaker", 80, 80);
             }
             Self::Streaming => {
-                g.nodes = vec![
-                    make("tpl.mic", "core.mic", [40, 60], &[]),
-                    make("tpl.asr", "core.asr", [380, 60], &[]),
-                    make("tpl.tx", "core.translate", [720, 60], &[("tab", json!(tab)), ("translate", json!(true))]),
-                    make("tpl.caption", "core.caption", [1060, 40], &[]),
+                (g.nodes, g.edges) = captions("tpl.mic", "core.mic", 60, 40);
+                g.nodes.extend([
                     make("tpl.srt", "core.file.srt", [1060, 210], &[]),
                     make("tpl.chat", "core.chat", [380, 350], &[]),
                     make("tpl.irodori", "core.tts.speechcpp", [720, 350], &[]),
                     make("tpl.speaker_out", "core.speaker_output", [1060, 350], &[]),
-                ];
-                g.edges = vec![
-                    edge("tpl.mic", "audio", "tpl.asr", "audio"),
-                    edge("tpl.asr", "text", "tpl.tx", "text"),
-                    edge("tpl.asr", "text", "tpl.caption", "text"),
-                    edge("tpl.tx", "text", "tpl.caption", "translated"),
+                ]);
+                g.edges.extend([
                     edge("tpl.tx", "text", "tpl.srt", "text"),
                     edge("tpl.chat", "text", "tpl.irodori", "text"),
                     edge("tpl.irodori", "audio", "tpl.speaker_out", "audio"),
-                ];
+                ]);
             }
             Self::TalkAi => {
                 g.nodes = vec![
