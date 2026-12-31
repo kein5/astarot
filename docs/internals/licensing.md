@@ -968,6 +968,15 @@ To give the CPUI desktop interface and caption overlay a consistent Japanese typ
 | Packaged paths | Omitted from default Tauri releases. When `--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`) is enabled, staged by `tools/app_resources.py` into `_internal/fonts/NotoSansJP[wght].ttf`, `_internal/licenses/noto-sans-jp/OFL.txt` and `_internal/licenses/noto-sans-jp/NOTICE.md` for Windows (ZIP and NSIS installer) and Linux (`tar.gz` and AppImage under `usr/lib/astarot/_internal/`), and verified by `tools/app_resources.py` and `tools/linux_package.py` (`CPUI_FONT_RUNTIME`) |
 | Conditions | Under SIL OFL 1.1, the font file may be bundled and redistributed with software as long as it is not sold by itself, remains accompanied by its copyright notice and full `OFL.txt`, and is kept unmodified so the Reserved Font Name `'Source'` is preserved |
 
+## Bundled Pretendard font (2026-12-31)
+
+| Item | Details |
+|---|---|
+| Typeface | [Pretendard Variable v1.3.9](https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/packages/pretendard/dist/public/variable/PretendardVariable.ttf) (`wght` 45–930). SIL Open Font License 1.1, Copyright (c) 2021, Kil Hyung-jin, with Reserved Font Name Pretendard |
+| File | `fonts/PretendardVariable.ttf` (6,739,336 bytes / 6.43 MiB, SHA-256 `3090ccde0442bb347aa7685d9ba8b17436a60682df6e8f92a9a670de14056e22`) |
+| License texts | `licenses/pretendard/OFL.txt` ([LICENSE](https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/LICENSE)), `licenses/pretendard/NOTICE.md` |
+| Packaged paths | Windows, Linux: `_internal/fonts/PretendardVariable.ttf`, `_internal/licenses/pretendard/` |
+
 ## The CPUI app in the release packages (2026-12-11, 0.9.0-beta.1)
 
 From 0.9.0-beta.1 the release packages carry the CPUI app (`native/app`, the Cargo package `astarot-app`) as `astarot` (`astarot.exe` on Windows) in place of the Tauri app. The maintainers decided on 2026-12-11 to ship the beta with the CPUI app only. What changed for licenses:
@@ -1983,6 +1992,15 @@ CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxの�
 | ライセンス文書 | `licenses/noto-sans-jp/OFL.txt`（Google Fontsのコミット`66a36c8c94b1a5d992ee4e7f392fccfe4945767c`から無改変）と`licenses/noto-sans-jp/NOTICE.md` |
 | 配布物での配置 | 既定のTauri配布物には含めない。`--include-cpui-fonts`（または`ASTAROT_INCLUDE_CPUI_FONTS=1`）を有効にしたとき、`tools/app_resources.py`がWindows配布物（ZIP・NSISインストーラー）とLinux配布物（`tar.gz`・AppImageの`usr/lib/astarot/_internal/`）の`_internal/fonts/NotoSansJP[wght].ttf`、`_internal/licenses/noto-sans-jp/OFL.txt`、`_internal/licenses/noto-sans-jp/NOTICE.md`へ配置し、`tools/app_resources.py`と`tools/linux_package.py`（`CPUI_FONT_RUNTIME`）で欠落を検査する |
 | 条件 | SIL OFL 1.1では、フォント単体での販売はできないが、ソフトウェアに同梱して再配布できる。再配布時は著作権表示と`OFL.txt`の全文を添え、予約フォント名`'Source'`を守るため無改変のまま配置する |
+
+## 同梱フォントのPretendard（2026-12-31）
+
+| 項目 | 内容 |
+|---|---|
+| 書体 | [Pretendard Variable v1.3.9](https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/packages/pretendard/dist/public/variable/PretendardVariable.ttf) (`wght` 45–930). SIL Open Font License 1.1, Copyright (c) 2021, Kil Hyung-jin, with Reserved Font Name Pretendard |
+| ファイル | `fonts/PretendardVariable.ttf` (6,739,336 bytes / 6.43 MiB, SHA-256 `3090ccde0442bb347aa7685d9ba8b17436a60682df6e8f92a9a670de14056e22`) |
+| ライセンス文書 | `licenses/pretendard/OFL.txt` ([LICENSE](https://github.com/orioncactus/pretendard/blob/5c41199ea0024a9e0b2cb31735265056e5472d76/LICENSE)), `licenses/pretendard/NOTICE.md` |
+| 配布物での配置 | Windows, Linux: `_internal/fonts/PretendardVariable.ttf`, `_internal/licenses/pretendard/` |
 
 ## 配布物のCPUIのアプリ（2026-12-11、0.9.0-beta.1）
 

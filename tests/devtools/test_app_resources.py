@@ -136,16 +136,19 @@ class AppResourcesTests(unittest.TestCase):
         (build / "ced-tiny/model.onnx").unlink()
         self.assertEqual(app_resources.stage(self.output, "windows", build, ROOT), ["build/ced-tiny/model.onnx"])
 
-    def test_bundled_noto_sans_jp_font_is_excluded_by_default_and_staged_when_flagged(self):
+    def test_bundled_fonts_are_excluded_by_default_and_staged_when_flagged(self):
         from unittest.mock import patch
 
         expected = (
             "fonts/NotoSansJP[wght].ttf",
             "licenses/noto-sans-jp/NOTICE.md",
             "licenses/noto-sans-jp/OFL.txt",
+            "fonts/PretendardVariable.ttf",
+            "licenses/pretendard/NOTICE.md",
+            "licenses/pretendard/OFL.txt",
         )
         for platform in ("windows", "linux"):
-            # Default (flag off): current Tauri releases omit the 9.15 MiB CPUI font and OFL notices.
+            # Default (flag off): omit CPUI fonts and OFL notices.
             for rel in expected:
                 self.assertNotIn(rel, app_resources.required(platform))
                 self.assertIn(rel, app_resources.required(platform, include_cpui_fonts=True))
@@ -209,6 +212,10 @@ class AppResourcesTests(unittest.TestCase):
         (fake_root / "distribution/nsis/licenses/nscurl/LICENSE.md").write_text("nscurl", encoding="utf-8")
         (fake_root / "fonts").mkdir(parents=True)
         (fake_root / "fonts/NotoSansJP[wght].ttf").write_bytes(b"ttf")
+        (fake_root / "fonts/PretendardVariable.ttf").write_bytes(b"ttf")
+        (fake_root / "licenses/pretendard").mkdir(parents=True)
+        (fake_root / "licenses/pretendard/NOTICE.md").write_text("notice", encoding="utf-8")
+        (fake_root / "licenses/pretendard/OFL.txt").write_text("ofl", encoding="utf-8")
         (fake_root / "fonts/stray-extra.ttf").write_bytes(b"stray")
         (fake_root / "licenses/noto-sans-jp").mkdir(parents=True)
         (fake_root / "licenses/noto-sans-jp/NOTICE.md").write_text("notice", encoding="utf-8")
@@ -218,7 +225,7 @@ class AppResourcesTests(unittest.TestCase):
         build = _build(self.base / "explicit_b", "windows")
         out = self.base / "explicit_out"
         self.assertEqual(app_resources.stage(out, "windows", build, fake_root, include_cpui_fonts=True), [])
-        # Only the 3 explicitly declared files are copied; stray files in the source folders are skipped.
+        # Only the explicitly declared files are copied; stray files in the source folders are skipped.
         self.assertTrue((out / "fonts/NotoSansJP[wght].ttf").is_file())
         self.assertTrue((out / "licenses/noto-sans-jp/NOTICE.md").is_file())
         self.assertTrue((out / "licenses/noto-sans-jp/OFL.txt").is_file())
@@ -283,6 +290,9 @@ class AppResourcesTests(unittest.TestCase):
                     "_internal/fonts/NotoSansJP[wght].ttf",
                     "_internal/licenses/noto-sans-jp/OFL.txt",
                     "_internal/licenses/noto-sans-jp/NOTICE.md",
+                    "_internal/fonts/PretendardVariable.ttf",
+                    "_internal/licenses/pretendard/OFL.txt",
+                    "_internal/licenses/pretendard/NOTICE.md",
                 ):
                     if include_fonts:
                         self.assertIn(rel, names, f"{label} ZIP must include {rel}")

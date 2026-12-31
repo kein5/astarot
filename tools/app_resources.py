@@ -49,13 +49,14 @@ SUDACHI_FILES = ('system.dic', 'LEGAL', 'LICENSE-2.0.txt', 'dictionary.json')
 # The CED-Tiny sound-event classifier and its Apache-2.0 notices (ced_tiny_model.py, #386).
 CED_TINY_FILES = ('model.onnx', 'LICENSE-2.0.txt', 'NOTICE.md', 'model.json')
 
-# Bundled Japanese UI typeface for the CPUI desktop interface and caption overlay (SIL OFL 1.1;
+# CPUI typefaces and their SIL OFL 1.1 notices.
 # The release flag `--include-cpui-fonts` or `ASTAROT_INCLUDE_CPUI_FONTS=1`
-# stages the exact declared files into `_internal/fonts/` and `_internal/licenses/noto-sans-jp/`.
+# stages the exact declared files into `_internal/fonts/` and `_internal/licenses/`.
 INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
-BUNDLED_FONT_FILES = ('fonts/NotoSansJP[wght].ttf',)
-BUNDLED_FONT_LICENSE_FILES = ('licenses/noto-sans-jp/NOTICE.md', 'licenses/noto-sans-jp/OFL.txt')
-BUNDLED_FONT_DIRS = ('fonts', 'licenses/noto-sans-jp')
+BUNDLED_FONT_FILES = ('fonts/NotoSansJP[wght].ttf', 'fonts/PretendardVariable.ttf')
+BUNDLED_FONT_LICENSE_FILES = ('licenses/noto-sans-jp/NOTICE.md', 'licenses/noto-sans-jp/OFL.txt',
+                              'licenses/pretendard/NOTICE.md', 'licenses/pretendard/OFL.txt')
+BUNDLED_FONT_DIRS = ('fonts', 'licenses/noto-sans-jp', 'licenses/pretendard')
 BUNDLED_FONT_DECLARED = frozenset((*BUNDLED_FONT_FILES, *BUNDLED_FONT_LICENSE_FILES))
 
 
@@ -89,7 +90,6 @@ def required(platform, *, include_cpui_fonts=False):
     # CED-Tiny sound-event classifier with its Apache-2.0 license text and notice (ced_tiny_model.py, #386).
     names += [f'build/ced-tiny/{name}' for name in CED_TINY_FILES]
     if include_cpui_fonts:
-        # Bundled Noto Sans JP font and its SIL OFL 1.1 license/notice (opt-in until CPUI switch).
         names += list(BUNDLED_FONT_FILES)
         names += list(BUNDLED_FONT_LICENSE_FILES)
     if platform == 'windows':
@@ -163,7 +163,7 @@ def missing(internal, platform, *, include_cpui_fonts=False):
 
 
 def unexpected(internal, *, include_cpui_fonts=False):
-    """Undeclared files under `_internal/fonts/` or `_internal/licenses/noto-sans-jp/`."""
+    """Undeclared files in the CPUI font and license directories."""
     allowed = BUNDLED_FONT_DECLARED if include_cpui_fonts else frozenset()
     internal = Path(internal)
     found = []
@@ -207,11 +207,11 @@ def main(argv=None):
     staging.add_argument('--allow-missing', action='store_true',
                          help='development: report what is missing but succeed (a debug build reads build/ in the checkout)')
     staging.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
-                         help=f'stage the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
+                         help=f'stage the bundled CPUI fonts and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     checking = commands.add_parser('check', help='list what a staged folder lacks')
     checking.add_argument('internal', type=Path)
     checking.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
-                          help=f'require the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
+                          help=f'require the bundled CPUI fonts and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     args = parser.parse_args(argv)
     include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if args.command == 'stage':

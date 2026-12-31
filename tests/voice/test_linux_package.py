@@ -72,7 +72,7 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     with pytest.raises(ValueError, match='NotoSansJP'):
         check_tree(root, require_runtime=True, include_cpui_fonts=True)
 
-    # Adding the 3 declared font/license files satisfies flag-on verification,
+    # Adding the declared font/license files satisfies flag-on verification,
     # while flag-off verification rejects leftover CPUI font files in a reused candidate.
     for rel in CPUI_FONT_RUNTIME:
         target = root / rel
@@ -82,7 +82,7 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     with pytest.raises(ValueError, match='Unexpected CPUI font'):
         check_tree(root, require_runtime=True, include_cpui_fonts=False)
 
-    # Extra undeclared files inside `_internal/fonts/` or `_internal/licenses/noto-sans-jp/`
+    # Extra undeclared files in the font and license directories
     # must be rejected even when `--include-cpui-fonts` is enabled.
     stray = root / '_internal/fonts/stray.ttf'
     stray.write_bytes(b'stray')
@@ -152,7 +152,7 @@ def test_inspect_tar_and_cli_enforce_cpui_font_flag(tmp_path):
         (f'ASTAROT/{rel}', tarfile.REGTYPE, '') for rel in CPUI_FONT_RUNTIME
     ]
     flagged_tar = tar_with(with_font_dir, flagged_entries)
-    assert inspect_tar(flagged_tar, include_cpui_fonts=True) == 4
+    assert inspect_tar(flagged_tar, include_cpui_fonts=True) == len(flagged_entries)
     with pytest.raises(ValueError, match='Unexpected CPUI font'):
         inspect_tar(flagged_tar, include_cpui_fonts=False)
     linux_package_main([str(flagged_tar), '--include-cpui-fonts'])
@@ -163,7 +163,7 @@ def test_inspect_tar_and_cli_enforce_cpui_font_flag(tmp_path):
     stray_dir.mkdir()
     stray_tar = tar_with(
         stray_dir,
-        flagged_entries + [('ASTAROT/_internal/licenses/noto-sans-jp/extra.txt', tarfile.REGTYPE, '')],
+        flagged_entries + [('ASTAROT/_internal/licenses/pretendard/extra.txt', tarfile.REGTYPE, '')],
     )
     with pytest.raises(ValueError, match='extra.txt'):
         inspect_tar(stray_tar, include_cpui_fonts=True)

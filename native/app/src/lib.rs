@@ -208,6 +208,16 @@ pub fn resolve_font_strategy_with_override(
     folders: &AppFolders,
     override_path: Option<&str>,
 ) -> FontStrategy {
+    resolve_for_language(folders, override_path, "")
+}
+
+/// Captions retain their own font when the UI language changes.
+pub fn ui_font_strategy(folders: &AppFolders, language: &str) -> FontStrategy {
+    let override_path = std::env::var("ASTAROT_CPUI_FONT_FILE").ok();
+    resolve_for_language(folders, override_path.as_deref(), language)
+}
+
+fn resolve_for_language(folders: &AppFolders, override_path: Option<&str>, language: &str) -> FontStrategy {
     if let Some(path) = override_path {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
@@ -221,7 +231,7 @@ pub fn resolve_font_strategy_with_override(
     search_owned.extend(astarot_core::resources::folders(&folders.app_dir));
     search_owned.push(folders.data_dir.clone());
     let search_refs: Vec<&Path> = search_owned.iter().map(PathBuf::as_path).collect();
-    FontStrategy::discover_bundled_in(&search_refs)
+    astarot_ui::fonts::discover_ui_font(language, &search_refs)
 }
 
 /// Shows the UI's text in the saved language (`UI_LANGUAGE`) and returns the language shown.
@@ -232,7 +242,7 @@ pub fn install_ui_language(config: &Config) -> &'static str {
     astarot_i18n::install(&config.read(astarot_core::config::keys::UI_LANGUAGE))
 }
 
-/// Builds CPUI [`Options`] configured with the saved theme and explicit Japanese fonts.
+/// Builds CPUI [`Options`] configured with the saved theme and UI fonts.
 pub fn build_window_options(
     config: &Config,
     platform: &Platform,
@@ -429,7 +439,9 @@ mod tests {
             }
         );
 
+        std::fs::write(fonts_dir.join("PretendardVariable.ttf"), b"dummy").unwrap();
         let overridden = resolve_font_strategy_with_override(&folders, Some("/custom/font.ttf"));
+        assert_eq!(resolve_for_language(&folders, Some("/custom/font.ttf"), "ko"), overridden);
         assert_eq!(
             overridden,
             FontStrategy::FontFile {

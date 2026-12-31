@@ -29,17 +29,20 @@ RUNTIME = ('astarot', 'astarot-cli',
            '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md')
 
 # Opt-in CPUI bundled font and SIL OFL 1.1 notices (enabled via `--include-cpui-fonts` or
-# `ASTAROT_INCLUDE_CPUI_FONTS=1`; omitted from default current Tauri releases).
+# `ASTAROT_INCLUDE_CPUI_FONTS=1`).
 INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
 CPUI_FONT_RUNTIME = ('_internal/fonts/NotoSansJP[wght].ttf',
                      '_internal/licenses/noto-sans-jp/NOTICE.md',
-                     '_internal/licenses/noto-sans-jp/OFL.txt')
-CPUI_FONT_DIRS = ('_internal/fonts', '_internal/licenses/noto-sans-jp')
+                     '_internal/licenses/noto-sans-jp/OFL.txt',
+                     '_internal/fonts/PretendardVariable.ttf',
+                     '_internal/licenses/pretendard/NOTICE.md',
+                     '_internal/licenses/pretendard/OFL.txt')
+CPUI_FONT_DIRS = ('_internal/fonts', '_internal/licenses/noto-sans-jp', '_internal/licenses/pretendard')
 _CPUI_FONT_ALLOWED = frozenset(CPUI_FONT_RUNTIME)
 
 
 def unexpected_cpui_font_files(root, *, include_cpui_fonts=False):
-    """Undeclared files under `_internal/fonts/` or `_internal/licenses/noto-sans-jp/`."""
+    """Undeclared files in the CPUI font and license directories."""
     allowed = _CPUI_FONT_ALLOWED if include_cpui_fonts else frozenset()
     root = Path(root)
     found = []
@@ -236,7 +239,7 @@ def main(argv=None):
     parser.add_argument('path', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
-                        help=f'require the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
+                        help=f'require the bundled CPUI fonts and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     args = parser.parse_args(argv)
     include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if args.output:

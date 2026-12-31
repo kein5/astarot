@@ -158,6 +158,17 @@ through 0.8.x did not bundle the font.
 |---|---|---|---|---|---|
 | Noto Sans JP (variable, `wght` 100–900) | `fonts/NotoSansJP[wght].ttf` | `2.004-H2` (`Sans2.004`, Google Fonts commit `66a36c8c94b1`) | 9,589,900 bytes (9.15 MiB) | `c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f` | SIL Open Font License 1.1 |
 
+## Pretendard Variable (CPUI Korean UI font)
+
+Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),
+with Reserved Font Name Pretendard. The same packages that carry Noto Sans JP
+also carry the unmodified Pretendard font in `_internal/fonts/`. The notice,
+source and full license text are in `licenses/pretendard/` under `_internal/`.
+
+| Component | File | Version | Size | SHA-256 | License |
+|---|---|---|---|---|---|
+| Pretendard Variable (`wght` 45–930) | `fonts/PretendardVariable.ttf` | v1.3.9 | 6,739,336 bytes (6.43 MiB) | `3090ccde0442bb347aa7685d9ba8b17436a60682df6e8f92a9a670de14056e22` | SIL Open Font License 1.1 |
+
 ## Segal for CPUI
 
 The native app uses [segal-cpui](https://crates.io/crates/segal-cpui) and

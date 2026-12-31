@@ -1,3 +1,4 @@
+use astarot_ui::fonts::discover_ui_font;
 use segal_cpui::FontStrategy;
 use std::path::Path;
 
@@ -17,4 +18,30 @@ fn discover_bundled_in_finds_repository_noto_sans_jp_variable_font() {
         }
     );
     assert_eq!(strategy.font_file_path(), Some(expected.as_path()));
+}
+
+#[test]
+fn only_korean_prefers_pretendard_in_a_checkout_or_package() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let korean = root.join("fonts/PretendardVariable.ttf");
+    assert_eq!(discover_ui_font("ko", &[&root]).font_file_path(), Some(korean.as_path()));
+    let config = segal_cpui::FontConfig::from_user_family("Meiryo")
+        .with_strategy(discover_ui_font("ko", &[&root]));
+    let fonts = config.to_cpui_font_set();
+    assert_eq!(fonts.ui.get(1), Some(&cpui::FontSpec::Path(korean)));
+    for language in ["en", "ja", "zh", "zh-Hant", "unknown"] {
+        assert_eq!(discover_ui_font(language, &[&root]), FontStrategy::discover_bundled_in(&[&root]));
+    }
+
+    let package = tempfile::tempdir().unwrap();
+    let fonts = package.path().join("_internal/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    let roots = &[package.path()];
+    assert_eq!(discover_ui_font("ko", roots), FontStrategy::OsJapanese);
+    let noto = fonts.join("NotoSansJP[wght].ttf");
+    std::fs::write(&noto, b"noto").unwrap();
+    assert_eq!(discover_ui_font("ko", roots).font_file_path(), Some(noto.as_path()));
+    let file = fonts.join("PretendardVariable.ttf");
+    std::fs::write(&file, b"pretendard").unwrap();
+    assert_eq!(discover_ui_font("ko-KR", roots), FontStrategy::FontFile { path: file, fallback_os: true });
 }

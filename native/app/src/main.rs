@@ -147,7 +147,7 @@ fn main() -> Result<(), cpui::Error> {
     if let Some(checkout) = astarot_app::development_checkout() {
         astarot_core::resources::use_development_checkout(checkout);
     }
-    let font_strategy = resolve_font_strategy(&folders);
+    let caption_font = resolve_font_strategy(&folders);
     // One updater for the screen and for the core: the core's check at start, which it runs
     // only while "Check for updates at start" is on, asks it, and the Updater page shows what
     // it found. A fetched update is kept in a folder of the updater's own, beside the settings.
@@ -172,7 +172,7 @@ fn main() -> Result<(), cpui::Error> {
         Some(services),
         default_overlay_backend(),
     );
-    realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
+    realtime.set_caption_font_path(caption_font.font_file_path().map(std::path::Path::to_path_buf));
     let core = Arc::clone(realtime.backend().core());
     // Opt-in startup check for the signed official plugin registry and revocation list (stage 6c).
     // Performs zero network requests when CHECK_SOFTWARE_UPDATES is off and never downloads binaries.
@@ -203,7 +203,8 @@ fn main() -> Result<(), cpui::Error> {
         startup_log::line(&format!("Live CLI IPC server did not start: {err}"));
     }
     let config = realtime.config();
-    install_ui_language(&config);
+    let language = install_ui_language(&config);
+    let font_strategy = astarot_app::ui_font_strategy(&folders, language);
     let mut platform = Platform::detect(version);
     platform.commands = Arc::clone(&commands);
     platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));

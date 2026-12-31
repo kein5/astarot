@@ -290,6 +290,9 @@ class LinuxStagingTests(unittest.TestCase):
             '_internal/fonts/NotoSansJP[wght].ttf',
             '_internal/licenses/noto-sans-jp/OFL.txt',
             '_internal/licenses/noto-sans-jp/NOTICE.md',
+            '_internal/fonts/PretendardVariable.ttf',
+            '_internal/licenses/pretendard/OFL.txt',
+            '_internal/licenses/pretendard/NOTICE.md',
         )
         for rel in font_files:
             self.assertNotIn(rel, linux_package.RUNTIME)
