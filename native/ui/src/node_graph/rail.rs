@@ -12,8 +12,8 @@ pub(super) const WIDTH: f32 = 54.;
 pub(super) const INSET: f32 = 1.;
 /// The room between two buttons of the column.
 pub(super) const GAP: f32 = 4.;
-/// How many screens have a button at the foot of the column.
-pub(super) const PAGES: f32 = 4.;
+/// The two full screens and three dialogs in the column.
+pub(super) const PAGES: f32 = 5.;
 /// The size of a screen's name beside its icon and of the list's heading, that of a workflow's name.
 pub(super) const NAME_SIZE: f32 = 14.;
 /// The room between the icon and the name, which then starts where those of the workflows do.
@@ -394,15 +394,15 @@ pub(super) mod tests {
             // The graph on the screen is another one: the hint names only the one that is on.
             assert_eq!(shown.0.view.current_plan_id(), 0);
             let (hint, _) = shown.hint(words::WORKFLOWS);
-            let says = shown.button(words::WORKFLOWS).unwrap().description().unwrap().to_owned();
+            let says = shown.button(words::WORKFLOWS).unwrap().description().unwrap_or_default().to_owned();
             if let Some(state) = state {
                 let (name, detail) = hint.split_once('\n').expect("two lines");
                 assert_eq!(name, "Plan A", "{mark:?}");
                 assert!(detail.lines().next().unwrap().contains(state), "{mark:?}: {hint}");
-                assert_eq!(says, format!("{}\n{hint}", words::SELECTED), "{mark:?}");
+                assert_eq!(says, hint, "{mark:?}");
             } else {
                 assert_eq!(hint, words::WORKFLOWS.to_string());
-                assert_eq!(says, words::SELECTED.to_string());
+                assert!(says.is_empty());
             }
             let r = shown.place(words::WORKFLOWS);
             let (x, y) = (r.x + r.w - 7., r.y + r.h - 7.);
@@ -511,7 +511,7 @@ pub(super) mod tests {
             assert!((heading.x - icons).abs() <= 1., "{size:?} {scale}%: {heading:?} for {icons}");
             let top = plus.y + 1.;
             let ground = |shown: &Shown| (left as u32 + 10..(arrow.x + arrow.w) as u32 - 10).map(|x| shown.pixel(x as f32, top)).collect::<Vec<_>>();
-            for page in [None, Some(words::RESOURCES)] {
+            for page in [None, Some(words::LOG)] {
                 if let Some(page) = page {
                     shown.click(page);
                 }
@@ -667,9 +667,12 @@ pub(super) mod tests {
         assert_eq!([words::WORKFLOWS, ng::stage2::NEW_WORKFLOW, words::RESOURCES].map(|key| shown.place(key)), before);
         shown.click(words::WORKFLOWS);
         assert_eq!(rows(&shown), 0);
-        assert!(open(&shown, words::WORKFLOWS) && !open(&shown, words::RESOURCES));
+        assert!(open(&shown, ng::BACK_TO_GRAPH) && !open(&shown, words::RESOURCES));
         shown.click(words::RESOURCES);
-        assert!(open(&shown, words::RESOURCES) && !open(&shown, words::WORKFLOWS));
+        assert!(shown.0.done.iter().any(|a| matches!(a, NodeGraphAction::OpenResourceDialog)));
+        assert!(open(&shown, ng::BACK_TO_GRAPH) && !open(&shown, words::RESOURCES));
+        shown.click(words::LOG);
+        assert!(open(&shown, words::LOG) && !open(&shown, words::WORKFLOWS));
         // From another screen it opens the list, as before.
         shown.click(words::WORKFLOWS);
         assert_eq!(rows(&shown), 3);

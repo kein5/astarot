@@ -403,11 +403,11 @@ impl NodeGraphViewState {
         // Leave space for a complete row, including its controls, and for the page buttons under
         // the first.
         // Only the list and setup area scale freely. Page buttons stop growing at 40 px.
-        let pages = rail::PAGES * column.side + (rail::PAGES - 1.) * rail::GAP;
+        let pages = rail::PAGES * (column.side + rail::GAP) + 1.;
         let reserved = (164. + setup) * scale + pages;
         let tight = cx.height < reserved;
         // Too low a window for the page buttons and a row: they scroll with the rest.
-        let low = cx.height < pages + 100.;
+        let low = cx.height < 3. * (column.side + rail::GAP) + 100.;
         let changed = self.sidebar.compact != compact;
         if changed && !self.sidebar.collapsed {
             actions.push(NodeGraphAction::AutoWidth);
@@ -458,6 +458,7 @@ impl NodeGraphViewState {
                     data.retain(|row| self.sidebar.tools.finds(&row.name));
                 }
                 let navigation = |ui: &mut Ui<'_>| {
+                    ui.column().w_fill().pr(end).children(|ui| self.screen_buttons(ui, t, column, compact, blocked));
                     if compact {
                         column.show(ui, |ui| self.rail_heading(ui, cx, column, &shown, blocked, actions));
                         if !tight {
@@ -640,8 +641,48 @@ impl NodeGraphViewState {
         stop
     }
 
-    /// The app's other screens, one above the other in the column of the fold button. The open
-    /// sidebar names them beside their icons, and folding it leaves the icons where they are.
+    /// Only full screens own the selection. Opening a dialog leaves the current screen in place.
+    fn screen_buttons(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, compact: bool, blocked: bool) {
+        let mut selection = std::mem::take(&mut self.sidebar.selection);
+        let buttons = |ui: &mut Ui<'_>| {
+            for (screen, icon, name) in [
+                (Page::Graph, IconName::Diagram, ng::BACK_TO_GRAPH),
+                (Page::Log, IconName::History, words::LOG),
+            ] {
+                let current = self.sidebar.page == screen;
+                let name = name.to_string();
+                let selected = if current { words::SELECTED.to_string() } else { String::new() };
+                let button = selection.row(ui, theme, current, |ui, moving| {
+                    if compact {
+                        icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current && !moving, !blocked)
+                    } else {
+                        column.named_button(ui, theme, icon, &name, &selected, current && !moving, !blocked)
+                    }
+                });
+                if screen == Page::Log && !blocked && std::mem::take(&mut self.sidebar.return_log) {
+                    ui.focus(&button);
+                }
+                self.sidebar.note(&button);
+                if current {
+                    if screen == Page::Log {
+                        self.sidebar.area.entry = Some(button);
+                    }
+                } else if button.clicked() && !blocked {
+                    if screen == Page::Log {
+                        self.sidebar.log.opened();
+                    }
+                    self.sidebar.page = screen;
+                }
+            }
+        };
+        if compact {
+            column.show(ui, buttons);
+        } else {
+            ui.column().w_fill().gap(rail::GAP).children(buttons);
+        }
+        self.sidebar.selection = selection;
+    }
+
     fn page_buttons(
         &mut self,
         ui: &mut Ui<'_>,
@@ -651,21 +692,14 @@ impl NodeGraphViewState {
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) {
-        if !compact && self.sidebar.page.shows_workflows() {
-            self.sidebar.selection = Default::default();
-        }
-        let mut selection = std::mem::take(&mut self.sidebar.selection);
-        let mut page = |ui: &mut Ui<'_>, icon: IconName, name: astarot_i18n::Key, current: bool| {
+        let page = |ui: &mut Ui<'_>, icon: IconName, name: astarot_i18n::Key, current: bool| {
             let name = name.to_string();
             let selected = if current { words::SELECTED.to_string() } else { String::new() };
-            selection.row(ui, theme, current, |ui, moving| {
-                let active = current && !moving;
-                if compact {
-                    icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, active, !blocked)
-                } else {
-                    column.named_button(ui, theme, icon, &name, &selected, active, !blocked)
-                }
-            })
+            if compact {
+                icon_button(ui, theme, column, icon, Words { name: &name, description: &selected, hint: &name }, current, !blocked)
+            } else {
+                column.named_button(ui, theme, icon, &name, &selected, current, !blocked)
+            }
         };
         let buttons = |ui: &mut Ui<'_>| {
             let in_settings = self.sidebar.page == Page::Settings;
@@ -676,14 +710,7 @@ impl NodeGraphViewState {
                     ui.focus(button);
                 }
             };
-            let in_log = self.sidebar.page == Page::Log;
-            let log = page(ui, IconName::History, words::LOG, in_log);
-            returns(ui, &log, &mut self.sidebar.return_log);
-            self.sidebar.note(&log);
-            if log.clicked() && !blocked && !in_log {
-                self.sidebar.page = Page::Log;
-                self.sidebar.log.opened();
-            }
+            segal_cpui::separator(ui, theme);
             let hotkeys = page(ui, IconName::Keyboard, PageId::Hotkeys.label(), false);
             returns(ui, &hotkeys, &mut self.sidebar.return_hotkeys);
             self.sidebar.note(&hotkeys);
@@ -691,19 +718,20 @@ impl NodeGraphViewState {
                 if !in_settings {
                     self.sidebar.return_hotkeys = true;
                 }
-                actions.push(NodeGraphAction::OpenCommonSettings(Some(PageId::Hotkeys)));
+                actions.push(NodeGraphAction::OpenHotkeyList);
             }
             let in_resources = self.sidebar.page == Page::Resources;
             let resources = page(ui, IconName::Layers, words::RESOURCES, in_resources);
             returns(ui, &resources, &mut self.sidebar.return_resources);
             self.sidebar.note(&resources);
             if resources.clicked() && !blocked {
-                self.sidebar.page = Page::Resources;
+                self.sidebar.return_resources = !in_settings;
+                actions.push(NodeGraphAction::OpenResourceDialog);
             }
             let settings = page(ui, IconName::Settings, words::SETTINGS, in_settings);
             returns(ui, &settings, &mut self.sidebar.return_settings);
             self.sidebar.note(&settings);
-            for (shown, button) in [(in_log, log), (in_resources, resources), (in_settings, settings)] {
+            for (shown, button) in [(in_resources, resources), (in_settings, settings)] {
                 if shown {
                     self.sidebar.area.entry = Some(button);
                 }
@@ -718,7 +746,6 @@ impl NodeGraphViewState {
         } else {
             ui.column().w_fill().gap(rail::GAP).children(buttons);
         }
-        self.sidebar.selection = selection;
     }
 
     pub(super) fn close_sidebar_page(&mut self) {
@@ -1003,7 +1030,7 @@ impl NodeGraphViewState {
     fn rail_list(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, column: Column, shown: &Shown, blocked: bool) -> cpui::Response {
         let name = words::WORKFLOWS.to_string();
         let listed = self.sidebar.page == Page::List;
-        let current = self.sidebar.page.shows_workflows();
+        let current = listed;
         let selected = words::SELECTED.to_string();
         let says: Vec<_> = [current.then_some(selected.as_str()), Some(shown.hint.as_str())]
             .into_iter().flatten().filter(|part| !part.is_empty()).collect();

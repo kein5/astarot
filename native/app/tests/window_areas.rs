@@ -67,6 +67,8 @@ impl Desk {
             devices: None,
             websocket_token: None,
         });
+        // The link to Device is offered only when there is no microphone.
+        options.services.audio = Arc::new(support::NoAudio);
         options.logs = false;
         options.services.secret_store = Arc::new(|_| MemoryStore::new());
         options.services.ops.telemetry_forced_off = Arc::new(|| true);
@@ -152,7 +154,7 @@ impl Desk {
     /// Where the control that has the keyboard stands.
     fn at(&self) -> Option<At> {
         let (_, _, place) = self.control()?;
-        let side = self.sidebar_end();
+        let side = if self.stage.labels(Role::Dialog).is_empty() { self.sidebar_end() } else { -10. };
         let (x, y) = ((place.x0 + place.x1) / 2., (place.y0 + place.y1) / 2.);
         // The handle of the width stands on the edge.
         if x < side + 7. {
@@ -214,6 +216,13 @@ fn goes_round(size: (f32, f32), scale: i64) {
         }
         if button == words::RESOURCES {
             desk.stage.frames_until("what the workflow uses", |stage| support::resources_are_in(&stage.ctx));
+            assert!(desk.stage.labels(Role::Dialog).contains(&button.to_string()));
+            let focused = desk.stage.focused();
+            desk.f6(false);
+            assert_eq!(desk.stage.focused(), focused);
+            desk.stage.key(Key::Escape);
+            assert!(desk.stage.labels(Role::Dialog).is_empty());
+            continue;
         }
         desk.to_sidebar(button);
         assert_eq!(round(&mut desk, false, 3), [screen, side, screen], "{button}: {:?}", desk.control());
@@ -440,11 +449,14 @@ fn the_setup_takes_the_keyboard_to_the_page_it_opens() {
 
 /// The button of the settings stays beside them, and so does the keyboard.
 #[test]
-fn the_button_of_the_settings_keeps_the_keyboard() {
+fn closing_the_settings_returns_the_keyboard_to_its_button() {
     let _lang = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::new(WIDE, json!({}));
     desk.press(&words::SETTINGS.to_string());
     assert!(!desk.stage.app.is_graph_workspace());
+    assert!(desk.stage.labels(Role::Dialog).contains(&words::SETTINGS.to_string()));
+    assert_ne!(desk.stage.focused(), Some((Role::Button, words::SETTINGS.to_string())));
+    desk.stage.key(Key::Escape);
     assert_eq!(desk.stage.focused(), Some((Role::Button, words::SETTINGS.to_string())));
     desk.end();
 }

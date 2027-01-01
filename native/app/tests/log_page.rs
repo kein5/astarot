@@ -600,6 +600,12 @@ fn the_sidebar_keeps_its_page_buttons_in_one_column_on_every_page_and_in_both_wi
         }
         for (page, name) in [(ng::sidebar::LOG, "log"), (ng::sidebar::RESOURCES, "resources")] {
             stage.click(Role::Button, &page.to_string());
+            if page == ng::sidebar::RESOURCES {
+                assert!(stage.labels(Role::Dialog).contains(&page.to_string()));
+                stage.key(Key::Escape);
+                assert_eq!(page_buttons(&stage), wide);
+                continue;
+            }
             let selected = |stage: &Stage<SettingsApp>| stage.node(Role::Button, &page.to_string()).description() == Some(ng::sidebar::SELECTED.to_string().as_str());
             assert!(selected(&stage), "{name} at {scale}%");
             assert_eq!(page_buttons(&stage), wide, "{name} at {scale}%");

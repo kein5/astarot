@@ -12,6 +12,9 @@ mod presses;
 mod quick_chat_window;
 mod recovery;
 mod saving;
+mod sidebar_dialog;
+pub(crate) use sidebar_dialog::SIDEBAR_DIALOG;
+use sidebar_dialog::{SidebarDialog, show_sidebar_dialog};
 pub(crate) mod stop_question;
 pub(crate) mod talk_ai;
 mod tray;
@@ -410,6 +413,7 @@ pub struct SettingsApp {
     io_flow: IoFlow,
     /// Whether the main window currently shows the C-plan node graph canvas instead of Common settings.
     graph_workspace: bool,
+    sidebar_dialog: Option<SidebarDialog>,
     /// The C-plan node graph canvas workspace.
     node_graph: NodeGraphView,
     recovery: Option<Box<recovery::Recovery>>,
@@ -745,6 +749,7 @@ impl SettingsApp {
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             graph_workspace: false,
+            sidebar_dialog: None,
             node_graph,
             recovery: None,
             input_starts: None,
@@ -795,6 +800,7 @@ impl SettingsApp {
 
     /// Switches the main window to the C-plan node graph canvas workspace.
     pub fn open_graph_workspace(&mut self) {
+        self.sidebar_dialog = None;
         self.graph_workspace = true;
     }
 
@@ -1891,6 +1897,13 @@ impl App for SettingsApp {
         let mut open_graph_clicked = false;
         let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
         let graph_workspace = self.graph_workspace;
+        let sidebar_dialog = self.sidebar_dialog;
+        let settings_dialog = sidebar_dialog == Some(SidebarDialog::Settings);
+        if sidebar_dialog.is_some() {
+            ui.open_dialog(SIDEBAR_DIALOG);
+        } else if ui.is_dialog_open(SIDEBAR_DIALOG) {
+            ui.close_dialog(SIDEBAR_DIALOG);
+        }
         // The sidebar lists the workflows beside the graph, the resources and the settings alike.
         let projects: Projects = {
             let now = Instant::now();
@@ -2003,7 +2016,9 @@ impl App for SettingsApp {
         let close_hides_to_tray = self.close_hides_to_tray();
         let win_h = win_h - chrome_height;
         let scale_factor = theme.ui_scaling_percent as f32 / 100.0;
-        let use_unified_scroll = win_h < (360.0 * scale_factor).max(400.0);
+        let panel_size = sidebar_dialog.map(|dialog| dialog.size(win_w, win_h, scale_factor));
+        let settings_height = panel_size.filter(|_| settings_dialog).map_or(win_h, |(_, h)| h - 64.);
+        let use_unified_scroll = settings_height < (360.0 * scale_factor).max(400.0);
 
         let mut body_rect = Rect::default();
         let mut footer_rect = Rect::default();
@@ -2118,7 +2133,11 @@ impl App for SettingsApp {
             height: (win_h - EDGE - FOOT).max(1.0),
         };
         self.node_graph.measure_sidebar(ui, &projects);
-        let settings_width = self.node_graph.width_beside_sidebar(&theme, &ui.theme(), win_w, workspace_cx.height);
+        let settings_width = if let Some((width, _)) = panel_size.filter(|_| settings_dialog) {
+            width - 2. * theme.spacing.medium
+        } else {
+            self.node_graph.width_beside_sidebar(&theme, &ui.theme(), win_w, workspace_cx.height)
+        };
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
@@ -2135,7 +2154,11 @@ impl App for SettingsApp {
             render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
         let narrow = settings_frame::is_narrow(&theme, settings_width);
-        let mut lead = |ui: &mut Ui<'_>| render_settings_lead(ui, &theme, &page_heading, waits_for_restart);
+        let mut lead = |ui: &mut Ui<'_>| {
+            if !settings_dialog {
+                render_settings_lead(ui, &theme, &page_heading, waits_for_restart);
+            }
+        };
         let mut notices = |ui: &mut Ui<'_>| {
             render_settings_notices(ui, &theme, current_page, waits_for_restart, narrow);
         };
@@ -2147,6 +2170,12 @@ impl App for SettingsApp {
         ui.column().fill().px(EDGE).pt(top).pb(FOOT).gap(6.0).bg(backdrop).children(|ui| {
         self.render_live_unmute_banner(ui, &theme);
         self.talk_frame(ui, false);
+        if !graph_workspace && sidebar_dialog == Some(SidebarDialog::Resources) {
+            self.read_graph_resources(ui, graph_online);
+        }
+        if settings_dialog {
+            graph_actions = self.node_graph.show(ui, &workspace_cx);
+        }
         if graph_workspace {
             self.read_node_models(ui, &projects);
             self.device.left(&self.config, self.core_link.as_deref());
@@ -2186,10 +2215,13 @@ impl App for SettingsApp {
         let settings_sidebar_blocked = self.node_graph.workflow_dialog_open()
             || self.has_page_dialog_open(ui)
             || self.has_global_dialog_open(ui);
-        ui.column().fill().bg(backdrop).children(|ui| {
+        let mut settings_body = |ui: &mut Ui<'_>| {
+        ui.column().fill().bg(if settings_dialog { theme.palette.canvas } else { backdrop }).children(|ui| {
         ui.stack().fill().children(|ui| {
         ui.row().fill().items_start().gap(theme.spacing.small).children(|ui| {
-        self.node_graph.settings_sidebar(ui, &workspace_cx, settings_sidebar_blocked, &mut graph_actions);
+        if !settings_dialog {
+            self.node_graph.settings_sidebar(ui, &workspace_cx, settings_sidebar_blocked, &mut graph_actions);
+        }
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 self.first_run.return_button(ui);
@@ -2337,9 +2369,18 @@ impl App for SettingsApp {
         for event in self.plugins.take_events() {
             self.node_graph.sync_plugin_event(&event, &projects);
         }
-        self.node_graph.status_bar(ui, &workspace_cx, false, settings_bar_blocked, &mut graph_actions);
-        open_graph_clicked = self.node_graph.end_settings(ui, &workspace_cx, &mut graph_actions);
+        let bar_cx = NodeGraphContext { width: if settings_dialog { settings_width } else { workspace_cx.width }, ..workspace_cx };
+        self.node_graph.status_bar(ui, &bar_cx, false, settings_bar_blocked, &mut graph_actions);
+        if !settings_dialog {
+            open_graph_clicked = self.node_graph.end_settings(ui, &workspace_cx, &mut graph_actions);
+        }
         });
+        };
+        if let Some(size) = panel_size.filter(|_| settings_dialog) {
+            show_sidebar_dialog(ui, &theme, SidebarDialog::Settings, size, settings_body);
+        } else {
+            settings_body(ui);
+        }
         });
         };
         let window_actions = match title_bar.as_mut() {
@@ -2386,12 +2427,45 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
-        if let Some(way) = to_area {
+        if let (Some(dialog), Some(size)) = (sidebar_dialog, panel_size) {
+            if !settings_dialog {
+                show_sidebar_dialog(ui, &theme, dialog, size, |ui| {
+                    ui.scroll().fill().gap(theme.spacing.medium).children(|ui| match dialog {
+                        SidebarDialog::Resources => {
+                            // A link can leave an edited workflow. Ask the same question as the
+                            // corresponding link in the graph before handing it to the host.
+                            let mut links = Vec::new();
+                            self.node_graph.resource_cards(ui, &workspace_cx, false, &mut links);
+                            for link in links {
+                                if self.node_graph.may_leave(link.clone()) {
+                                    graph_actions.push(link);
+                                } else {
+                                    ui.close_dialog(SIDEBAR_DIALOG);
+                                }
+                            }
+                        }
+                        SidebarDialog::Hotkeys => self.hotkeys_page.show_list(ui, &theme, &self.config),
+                        SidebarDialog::Settings => unreachable!(),
+                    });
+                    let bar_cx = NodeGraphContext { width: size.0 - 2. * theme.spacing.medium, ..workspace_cx };
+                    let blocked = self.has_global_dialog_open(ui);
+                    self.node_graph.status_bar(ui, &bar_cx, true, blocked, &mut graph_actions);
+                });
+            }
+            if !ui.is_dialog_open(SIDEBAR_DIALOG) {
+                self.sidebar_dialog = None;
+                if settings_dialog {
+                    self.graph_workspace = true;
+                }
+                ui.request_repaint();
+            }
+        }
+        if let Some(way) = to_area.filter(|_| sidebar_dialog.is_none() || settings_dialog) {
             let sidebar = self.node_graph.sidebar_area();
             let [menu, page] = self.frame.areas();
             let graph = [sidebar, self.node_graph.screen_area()];
             let settings = [sidebar, menu, page];
-            if let Some(entry) = crate::areas::entry(if graph_workspace { &graph } else { &settings }, way) {
+            if let Some(entry) = crate::areas::entry(if settings_dialog { &settings[1..] } else if graph_workspace { &graph } else { &settings }, way) {
                 // While the key is there, so that the ring shows.
                 ui.focus(&entry);
             }
@@ -2403,7 +2477,18 @@ impl App for SettingsApp {
         let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
+                NodeGraphAction::OpenHotkeyList => {
+                    self.sidebar_dialog = Some(SidebarDialog::Hotkeys);
+                    ui.request_repaint();
+                }
+                NodeGraphAction::OpenResourceDialog => {
+                    self.sidebar_dialog = Some(SidebarDialog::Resources);
+                    ui.request_repaint();
+                }
                 NodeGraphAction::OpenSetting(id) => {
+                    if self.sidebar_dialog == Some(SidebarDialog::Resources) {
+                        self.sidebar_dialog = Some(SidebarDialog::Settings);
+                    }
                     self.graph_workspace = false;
                     if !self.frame.open_setting(id) {
                         // Its section is not on this device: the page says why.
@@ -2429,6 +2514,9 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::OpenCommonSettings(page) => {
+                    if self.sidebar_dialog == Some(SidebarDialog::Resources) {
+                        self.sidebar_dialog = Some(SidebarDialog::Settings);
+                    }
                     self.graph_workspace = false;
                     if let Some(p) = page {
                         self.frame.follow_link(p);
@@ -2436,6 +2524,7 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::OpenSettings => {
+                    self.sidebar_dialog = Some(SidebarDialog::Settings);
                     self.graph_workspace = false;
                     self.frame.open_page(PageId::Appearance);
                     ui.request_repaint();
@@ -2524,6 +2613,7 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::OpenInGraph(id) => {
+                    self.sidebar_dialog = None;
                     self.node_graph.open_workflow(id);
                     self.graph_workspace = true;
                     ui.request_repaint();
@@ -2918,7 +3008,7 @@ impl App for SettingsApp {
         let unseen = away || !self.main_focused;
         // The graph has a Resources screen of its own, which measures as the settings' page does:
         // for as long as the window shows, also beside the window of a game that has the keyboard.
-        if away || self.graph_workspace && !self.node_graph.shows_resources() {
+        if away || self.graph_workspace && !(self.node_graph.shows_resources() || self.sidebar_dialog == Some(SidebarDialog::Resources)) {
             self.resources.left();
         }
         if !self.graph_workspace {
@@ -4001,7 +4091,7 @@ impl SettingsApp {
 
     /// Before a frame of the graph: measures the memory while its Resources screen is seen.
     fn read_graph_resources(&mut self, ui: &mut Ui<'_>, online: bool) {
-        let seen = online && self.node_graph.shows_resources() && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
+        let seen = online && (self.node_graph.shows_resources() || self.sidebar_dialog == Some(SidebarDialog::Resources)) && !self.hidden_in_tray && !self.closed_to_tray && !self.window_minimized();
         let link = self.core_link.clone().filter(|_| seen);
         if link.is_none() {
             self.resources.left();

@@ -299,15 +299,16 @@ mod tests {
         let mut shown = open_sidebar(false);
         let (heading, arrow) = (shown.heading(), shown.place(words::FOLD_LIST));
         let y = arrow.y + arrow.h / 2.;
-        for page in [None, Some(words::RESOURCES)] {
-            if let Some(page) = page {
-                shown.click(page);
+        for resources in [false, true] {
+            if resources {
+                shown.0.view.sidebar.show_resources();
+                shown.frames(3);
             }
             // The words, what is between them and the buttons, and the arrow.
             for (x, open) in [(heading.x + 2., 0), (heading.x + heading.w + 4., 4), (arrow.x + arrow.w / 2., 0), (heading.x + 2., 4)] {
                 shown.click_at(x, y);
-                assert_eq!(rows(&shown), open, "at {x} on {page:?}");
-                assert_eq!(shown.0.view.sidebar.shows_resources(), page.is_some(), "at {x}");
+                assert_eq!(rows(&shown), open, "at {x} on resources={resources}");
+                assert_eq!(shown.0.view.sidebar.shows_resources(), resources, "at {x}");
                 assert_eq!(shown.place(if open == 0 { words::UNFOLD_LIST } else { words::FOLD_LIST }), arrow);
             }
         }

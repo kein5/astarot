@@ -176,7 +176,7 @@ impl NodeGraphViewState {
     }
 
     /// Returns the first of its buttons.
-    pub(super) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) -> Option<cpui::Response> {
+    pub(crate) fn resource_cards(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, blocked: bool, actions: &mut Vec<NodeGraphAction>) -> Option<cpui::Response> {
         let theme = cx.theme;
         let (mut open, mut first) = (None, None);
         segal_cpui::view!(ui, theme, {
@@ -188,7 +188,9 @@ impl NodeGraphViewState {
                         let button = ui.button(&label).outline().small().icon(IconName::Settings).aria_label(&label).response();
                         first.get_or_insert(button);
                         if button.clicked() && !blocked {
-                            self.sidebar.leave_resources_for_settings();
+                            if self.sidebar.shows_resources() {
+                                self.sidebar.leave_resources_for_settings();
+                            }
                             actions.push(NodeGraphAction::OpenCommonSettings(Some(page)));
                         }
                     }
@@ -272,6 +274,9 @@ impl NodeGraphViewState {
         }
         self.resources = snap;
         if let Some(node) = open.filter(|_| !blocked) {
+            if ui.is_dialog_open(crate::settings::SIDEBAR_DIALOG) {
+                ui.close_dialog(crate::settings::SIDEBAR_DIALOG);
+            }
             if project.id == self.current_plan_id() {
                 self.close_sidebar_page();
                 self.show_node(node, cx);
