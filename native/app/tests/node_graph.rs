@@ -4159,6 +4159,12 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
             }
             step_frames(&mut ctx, &mut target, &mut app, 6);
             assert!(sidebar_dialog_open(&ctx, key), "{width}: {shot}");
+            let tree = ctx.accessibility();
+            for name in [ng::sidebar::CLOSE_DIALOG, flow_text::STOP_ALL] {
+                let label = name.to_string();
+                assert_eq!(tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label() == Some(&label)).count(),
+                    1, "{width}: {shot}: {label}");
+            }
             if key == PageId::Hotkeys.label() {
                 use astarot_i18n::keys::config_page::hotkeys as labels;
                 let tree = ctx.accessibility();
@@ -4170,6 +4176,12 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
             }
             assert_eq!(app.node_graph().canvas.viewport, viewport);
             save_offscreen_png(&target, &format!("modal-{shot}-{width}.png"));
+            if key == PageId::Hotkeys.label() {
+                click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::EDIT_HOTKEYS.to_string());
+                step_frames(&mut ctx, &mut target, &mut app, 6);
+                assert!(sidebar_dialog_open(&ctx, settings));
+                assert_eq!(app.settings_frame().page().id(), "hotkeys");
+            }
             dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
             assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: after {shot}");
         }
@@ -4645,10 +4657,19 @@ fn view_commands_and_other_ways_to_zoom_share_the_camera() {
         assert_eq!((view_tool_bounds(ctx), stop(ctx)), (places, stop_place), "a change of the digits moved a control");
     };
 
-    // The commands change the camera, and the camera keeps the middle of the canvas in place.
+    // Reset must find the workflow even after the camera has moved far away.
+    app.node_graph_mut().canvas.camera.pan_x = -20_000.;
     click(&mut ctx, &mut target, &mut app, 1);
-    assert_eq!(app.node_graph().canvas.camera.zoom, 1.);
-    let vp = app.node_graph().canvas.viewport;
+    let canvas = &app.node_graph().canvas;
+    assert_eq!(canvas.camera.zoom, 1.);
+    let vp = canvas.viewport;
+    let project = run.realtime.backend().core().default_project();
+    assert!(project.graph.nodes.iter().any(|node| {
+        let card = canvas.card(node);
+        let (x, y) = canvas.camera.graph_to_local(card.x + card.w * 0.5, card.y + card.h * 0.5);
+        (0.0..vp.w).contains(&x) && (0.0..vp.h).contains(&y)
+    }), "reset left every node off screen");
+    // Incremental zoom keeps the middle of the canvas in place.
     let center = app.node_graph().canvas.camera.local_to_graph(vp.w / 2., vp.h / 2.);
     click(&mut ctx, &mut target, &mut app, 0);
     assert_eq!(percent(&app), 110);

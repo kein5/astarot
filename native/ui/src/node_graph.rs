@@ -952,6 +952,10 @@ impl NodeGraphViewState {
 
     /// Renders the complete Stage 2 node graph workspace and returns host actions.
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>) -> Vec<NodeGraphAction> {
+        self.show_workspace(ui, cx, false)
+    }
+
+    pub(crate) fn show_workspace(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, defer_leave: bool) -> Vec<NodeGraphAction> {
         let mut actions = Vec::new();
         let theme = cx.theme;
         self.leave_settings();
@@ -1575,7 +1579,10 @@ impl NodeGraphViewState {
             }
         }
 
-        self.settle_leaving(ui, cx, unlocked, &mut actions);
+        // Settings draws the leave prompt after its own dialog.
+        if !defer_leave {
+            self.settle_leaving(ui, cx, unlocked, &mut actions);
+        }
 
         if self.settings.wiring_hint.seen && !self.view_state.wiring_hint_seen {
             self.view_state.wiring_hint_seen = true;
@@ -2114,7 +2121,14 @@ impl NodeGraphViewState {
                 CanvasEvent::OpenSearch => self.open_search(),
                 CanvasEvent::ZoomIn => self.step_zoom(ZOOM_STEP),
                 CanvasEvent::ZoomOut => self.step_zoom(1. / ZOOM_STEP),
-                CanvasEvent::ResetZoom => self.set_zoom(1.),
+                CanvasEvent::ResetZoom => {
+                    let area = self.fit_area(right_drawer);
+                    let mut camera = self.canvas.fitting(&project.graph.nodes, area);
+                    camera.zoom_at(area.x + area.w * 0.5, area.y + area.h * 0.5, 1.);
+                    self.canvas.stop_glide();
+                    self.canvas.camera = camera;
+                    self.record_viewport_dirty();
+                }
                 CanvasEvent::Arrange => {
                     if can_edit_graph {
                         self.arrange(projects, right_drawer);

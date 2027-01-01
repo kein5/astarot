@@ -1,5 +1,5 @@
 //! The heading over the list of workflows: a row that folds the list and opens it again, the "+"
-//! that shows on it when it is wanted, and the menu of the list. In the rail the icon of all
+//! that is always visible, and the menu of the list. In the rail the icon of all
 //! workflows stands in its place, with the same "+" and the same menu.
 use super::list_tools::tool_buttons;
 use super::rail::Column;
@@ -12,11 +12,6 @@ use std::cmp::Ordering;
 
 #[derive(Debug, Default)]
 pub(super) struct ListHeading {
-    /// Whether the pointer or the keyboard was on it when it was last drawn.
-    wanted: bool,
-    /// Whether the last input was a key: a press leaves the keyboard on what it was on, without its
-    /// ring.
-    typed: bool,
     menu: Option<PointMenu>,
     /// The order before the last sort and the one it made.
     sorted: Option<(Vec<u64>, Vec<u64>)>,
@@ -45,27 +40,6 @@ impl Entry {
 }
 
 impl ListHeading {
-    /// How strongly the "+" shows, before the row it is on is drawn.
-    pub fn follow(&mut self, ui: &mut Ui<'_>) -> f32 {
-        let input = ui.input();
-        if input.pressed || input.secondary {
-            self.typed = false;
-        } else if !input.keys.is_empty() || !input.shortcuts.is_empty() {
-            self.typed = true;
-        }
-        ui.animate("new-workflow", f32::from(self.wanted))
-    }
-
-    /// Notes whether the pointer is on the `row` or one of its `buttons`, or the keyboard on one of
-    /// those.
-    pub fn note(&mut self, ui: &mut Ui<'_>, row: &Response, buttons: [&Response; 2]) {
-        let wanted = row.hovered() || buttons.iter().any(|button| button.hovered() || self.typed && button.focused());
-        if wanted != self.wanted {
-            self.wanted = wanted;
-            ui.request_repaint();
-        }
-    }
-
     /// What the menu has for the `saved` workflows.
     fn entries(&self, saved: &[Project]) -> Vec<Entry> {
         let mut entries = Vec::new();
@@ -122,7 +96,6 @@ impl NodeGraphViewState {
     /// the keyboard, as that of the setup does. It goes `over` its row above and below.
     pub(super) fn list_heading(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, over: f32, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
         let t = cx.theme;
-        let shown = self.sidebar.heading.follow(ui);
         let side = column.tool_side(ui);
         let folded = self.sidebar.tools.folded();
         let name = if folded { words::UNFOLD_LIST } else { words::FOLD_LIST }.to_string();
@@ -138,7 +111,7 @@ impl NodeGraphViewState {
                     ui.text(words::WORKFLOWS.to_string()).font_semibold().text_size(size).text_color(heading_color).truncate()
                         .aria_role(cpui::accesskit::Role::Heading);
                 });
-                let add = self.plus(ui, cx, column, shown, blocked);
+                let add = self.plus(ui, cx, column, blocked);
                 let arrow = ui.with_theme(tool_buttons(ui, t, column), |ui| {
                     // The key keeps the keyboard on the button when its name changes.
                     ui.key("fold-workflows", |ui| {
@@ -149,11 +122,6 @@ impl NodeGraphViewState {
                 (add, arrow)
             })
         });
-        if blocked {
-            self.sidebar.heading.wanted = false;
-        } else {
-            self.sidebar.heading.note(ui, &row, [&add, &arrow]);
-        }
         self.sidebar.note(&arrow);
         if self.sidebar.page_shows_workflows() {
             self.sidebar.enter_at(arrow);
@@ -320,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn the_plus_shows_with_the_pointer_or_the_keyboard_on_the_heading_and_moves_nothing() {
+    fn the_plus_stays_visible_with_or_without_pointer_or_keyboard_focus() {
         let _language = astarot_i18n::testing::use_language("ja");
         for collapsed in [false, true] {
             let mut shown = open_sidebar(collapsed);
@@ -331,7 +299,7 @@ mod tests {
                 let ground = shown.pixel(plus.x + 6., plus.y + 6.);
                 (plus.x as u32 + 6..(plus.x + plus.w) as u32 - 6).any(|x| shown.pixel(x as f32, plus.y + plus.h / 2.) != ground)
             };
-            assert!(!drawn(&shown), "{collapsed}: at rest");
+            assert!(drawn(&shown), "{collapsed}: at rest");
             // On another part of it, and on itself.
             for (x, y) in [(at.x + 2., at.y + at.h / 2.), (plus.x + 2., plus.y + plus.h / 2.)] {
                 shown.1.input.pointer = Some((x, y));
@@ -340,19 +308,19 @@ mod tests {
                 assert_eq!((shown.place(ng::stage2::NEW_WORKFLOW), shown.place(home)), (plus, at), "{collapsed}");
                 shown.1.input.pointer = None;
                 shown.frames(3);
-                assert!(!drawn(&shown), "{collapsed}: after {x}, {y}");
+                assert!(drawn(&shown), "{collapsed}: after {x}, {y}");
             }
-            // A press leaves the keyboard on it, which does not keep the "+".
+            // A press leaves the keyboard on it, without changing the "+".
             for _ in 0..2 {
                 shown.click_at(at.x + at.w / 2., at.y + at.h / 2.);
             }
-            assert!(!drawn(&shown), "{collapsed}: after a press");
+            assert!(drawn(&shown), "{collapsed}: after a press");
             let own = [home, ng::stage2::NEW_WORKFLOW].map(|key| key.to_string());
             let mut passed = Vec::new();
             for _ in 0..40 {
                 press(&mut shown, Key::Tab);
                 let name = focused(&shown).unwrap_or_default();
-                assert_eq!(drawn(&shown), own.contains(&name), "{collapsed}: with the keyboard on {name}");
+                assert!(drawn(&shown), "{collapsed}: with the keyboard on {name}");
                 passed.push(name);
             }
             assert!(own.iter().all(|name| passed.contains(name)), "{collapsed}: {passed:?}");

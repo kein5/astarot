@@ -793,6 +793,19 @@ fn show_figure(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, size
     });
 }
 
+/// Keep measured RAM and the node forecast distinct alongside the GPU details.
+pub(crate) fn memory_summary(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ram_label: bool, forecast: bool) {
+    ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+        if ram_label {
+            ui.text(text::SECTION_RAM.to_string()).font_semibold().text_size(theme.typography.readout);
+        }
+        show_figure(ui, theme, data, theme.typography.readout);
+        if forecast {
+            ui.text(forecast_words(data, text::FORECAST_NODES.to_string())).text_size(theme.typography.description);
+        }
+    });
+}
+
 /// The size of the figure of the memory a page is about, beside the headings around it.
 fn large(theme: &SegalTheme) -> f32 {
     theme.typography.display * 1.4

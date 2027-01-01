@@ -2155,7 +2155,7 @@ impl App for SettingsApp {
         let wide_mute = settings_width > 860.0 * scale_factor;
 
         let mut actions = |ui: &mut Ui<'_>| {
-            render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
+            render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, settings_dialog, &mut stop_speech_clicked, &mut toggle_mute_clicked);
         };
         let narrow = settings_frame::is_narrow(&theme, settings_width);
         let mut lead = |ui: &mut Ui<'_>| {
@@ -2216,6 +2216,9 @@ impl App for SettingsApp {
         let settings_sidebar_blocked = self.node_graph.workflow_dialog_open()
             || self.has_page_dialog_open(ui)
             || self.has_global_dialog_open(ui);
+        if settings_dialog {
+            graph_actions = self.node_graph.show_workspace(ui, &workspace_cx, true);
+        }
         let mut settings_body = |ui: &mut Ui<'_>| {
         ui.column().fill().bg(if settings_dialog { theme.palette.canvas } else { backdrop }).children(|ui| {
         ui.stack().fill().children(|ui| {
@@ -2371,7 +2374,7 @@ impl App for SettingsApp {
             self.node_graph.sync_plugin_event(&event, &projects);
         }
         let bar_cx = NodeGraphContext { width: if settings_dialog { settings_width } else { workspace_cx.width }, ..workspace_cx };
-        self.node_graph.status_bar(ui, &bar_cx, false, settings_bar_blocked, &mut graph_actions);
+        self.node_graph.status_bar(ui, &bar_cx, settings_dialog, settings_bar_blocked, &mut graph_actions);
         if !settings_dialog {
             open_graph_clicked = self.node_graph.end_settings(ui, &workspace_cx, &mut graph_actions);
         }
@@ -2380,7 +2383,7 @@ impl App for SettingsApp {
         if let Some(size) = panel_size.filter(|_| settings_dialog) {
             show_sidebar_dialog(ui, &theme, SidebarDialog::Settings, size, settings_body);
             // A node link can ask about unsaved edits. Draw that question above Settings.
-            graph_actions.extend(self.node_graph.show(ui, &workspace_cx));
+            self.node_graph.settle_leaving(ui, &workspace_cx, !projects.busy, &mut graph_actions);
         } else {
             settings_body(ui);
         }
@@ -2433,22 +2436,38 @@ impl App for SettingsApp {
         if let (Some(dialog), Some(size)) = (sidebar_dialog, panel_size) {
             if !settings_dialog {
                 show_sidebar_dialog(ui, &theme, dialog, size, |ui| {
-                    ui.scroll().fill().gap(theme.spacing.medium).children(|ui| match dialog {
-                        SidebarDialog::Resources => {
-                            // A link can leave an edited workflow. Ask the same question as the
-                            // corresponding link in the graph before handing it to the host.
-                            let mut links = Vec::new();
-                            self.node_graph.resource_cards(ui, &workspace_cx, false, &mut links);
-                            for link in links {
-                                if self.node_graph.may_leave(link.clone()) {
-                                    graph_actions.push(link);
-                                } else {
-                                    ui.close_dialog(SIDEBAR_DIALOG);
-                                }
-                            }
+                    if dialog == SidebarDialog::Hotkeys
+                        && ui.button(astarot_i18n::keys::node_graph::sidebar::EDIT_HOTKEYS.to_string()).outline().small().clicked()
+                    {
+                        let step = NodeGraphAction::OpenCommonSettings(Some(PageId::Hotkeys));
+                        if self.node_graph.may_leave(step.clone()) {
+                            graph_actions.push(step);
+                        } else {
+                            ui.close_dialog(SIDEBAR_DIALOG);
                         }
-                        SidebarDialog::Hotkeys => self.hotkeys_page.show_list(ui, &theme, &self.config, self.platform.hotkeys.as_ref()),
-                        SidebarDialog::Settings => unreachable!(),
+                    }
+                    ui.stack().fill().children(|ui| {
+                        let ((_, rows), area) = ui.scroll().fill().children_with_response(|ui| {
+                            ui.column().w_fill().gap(theme.spacing.medium).children_with_response(|ui| match dialog {
+                                SidebarDialog::Resources => {
+                                    // A link can leave an edited workflow. Ask the same question as the
+                                    // corresponding link in the graph before handing it to the host.
+                                    let mut links = Vec::new();
+                                    let panel = NodeGraphContext { width: size.0, height: size.1, ..workspace_cx };
+                                    self.node_graph.resource_cards(ui, &panel, false, &mut links);
+                                    for link in links {
+                                        if self.node_graph.may_leave(link.clone()) {
+                                            graph_actions.push(link);
+                                        } else {
+                                            ui.close_dialog(SIDEBAR_DIALOG);
+                                        }
+                                    }
+                                }
+                                SidebarDialog::Hotkeys => self.hotkeys_page.show_list(ui, &theme, &self.config, self.platform.hotkeys.as_ref()),
+                                SidebarDialog::Settings => unreachable!(),
+                            })
+                        });
+                        segal_cpui::setting_surface::scroll_edges(ui, theme.palette.canvas, &area, &rows);
                     });
                     let bar_cx = NodeGraphContext { width: size.0 - 2. * theme.spacing.medium, ..workspace_cx };
                     let blocked = self.has_global_dialog_open(ui);
@@ -2525,7 +2544,7 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::OpenCommonSettings(page) => {
-                    if self.sidebar_dialog == Some(SidebarDialog::Resources) {
+                    if matches!(self.sidebar_dialog, Some(SidebarDialog::Resources | SidebarDialog::Hotkeys)) {
                         self.sidebar_dialog = Some(SidebarDialog::Settings);
                     }
                     self.graph_workspace = false;
@@ -5438,6 +5457,7 @@ fn render_voice_actions(
     voice_ready: bool,
     voice: &VoiceState,
     wide_mute: bool,
+    mute_in_footer: bool,
     stop_speech_clicked: &mut bool,
     toggle_mute_clicked: &mut bool,
 ) {
@@ -5466,6 +5486,7 @@ fn render_voice_actions(
             ui.column().w(width).children(|_| {});
         }
 
+        if mute_in_footer { return; }
         let mute_name = voice_ui::MUTE_ROW.to_string();
         let mute_scope = voice.mute_scope().to_string();
         let mut pressed = voice.muted();
@@ -5614,7 +5635,7 @@ mod tests {
         struct Host(SegalTheme, VoiceState, bool, bool);
         impl App for Host {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                render_voice_actions(ui, &self.0, true, &self.1, false, &mut self.2, &mut self.3);
+                render_voice_actions(ui, &self.0, true, &self.1, false, false, &mut self.2, &mut self.3);
             }
         }
         let mut host = Host(SegalTheme::lilac().with_ui_scaling(200), VoiceState::default(), false, false);

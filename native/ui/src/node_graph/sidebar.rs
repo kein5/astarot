@@ -569,21 +569,25 @@ impl NodeGraphViewState {
                 .children_with_response(|ui| {
                     // The bell, the mute and Stop keep their places, whatever is said beside them.
                     let armed = self.sidebar.armed_confirm.clone();
-                    let armed_extra = if armed.is_some() { 96. * growth } else { 0. };
-                    let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap) + armed_extra;
-                    let room = cx.width - 2. * super::EDGE - buttons;
-                    let kept = self.state_room(ui, cx, workflow);
-                    // Nothing is known of a core that does not answer.
-                    let active_workflow = self.sidebar.running.as_ref().or(cx.projects.active.as_ref()).unwrap_or(&cx.projects.default);
-                    let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx, active_workflow) };
-                    let told = if self.sidebar.offline { None } else { self.bar_told_line(cx, active_workflow, &lights) };
-                    let lit = lights.width(t).min(room - kept).max(0.);
-                    let room = room - lit - if lights.is_empty() { 0. } else { gap };
-                    ui.row().w_fill().justify_end().items_center().children(|ui| {
-                        over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
-                    });
-                    lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
-                    self.bell(ui, cx, icons, blocked, actions);
+                    if ui.is_dialog_open(crate::settings::SIDEBAR_DIALOG) {
+                        ui.column().w_fill().children(|_| {});
+                    } else {
+                        let armed_extra = if armed.is_some() { 96. * growth } else { 0. };
+                        let buttons = if graph { 3. } else { 2. } * (bar.control_height + gap) + armed_extra;
+                        let room = cx.width - 2. * super::EDGE - buttons;
+                        let kept = self.state_room(ui, cx, workflow);
+                        // Nothing is known of a core that does not answer.
+                        let active_workflow = self.sidebar.running.as_ref().or(cx.projects.active.as_ref()).unwrap_or(&cx.projects.default);
+                        let lights = if self.sidebar.offline { Default::default() } else { super::lights::Lights::of(cx, active_workflow) };
+                        let told = if self.sidebar.offline { None } else { self.bar_told_line(cx, active_workflow, &lights) };
+                        let lit = lights.width(t).min(room - kept).max(0.);
+                        let room = room - lit - if lights.is_empty() { 0. } else { gap };
+                        ui.row().w_fill().justify_end().items_center().children(|ui| {
+                            over = self.show_said(ui, cx, workflow, room, told, blocked, actions);
+                        });
+                        lights.show(ui, cx, &mut self.sidebar, lit, blocked, actions);
+                        self.bell(ui, cx, icons, blocked, actions);
+                    }
                     if graph {
                         let enabled = !blocked && cx.voice_ready && !cx.voice.resume_blocked();
                         if mute_button(ui, t, cx.voice, enabled).changed() {
@@ -766,14 +770,12 @@ impl NodeGraphViewState {
     }
 
     /// The button that adds a workflow: one of the `column` in the rail, one of the heading otherwise.
-    /// It keeps its place, and shows as strongly as `shown`.
-    pub(super) fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, shown: f32, blocked: bool) -> cpui::Response {
+    pub(super) fn plus(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, blocked: bool) -> cpui::Response {
         let empty = cx.projects.saved.is_empty() && self.session.is_none()
             && !self.sidebar.offline && cx.projects.problems.is_empty();
         let hint = if empty { words::EMPTY } else { ng::stage2::NEW_WORKFLOW }.to_string();
         let name = ng::stage2::NEW_WORKFLOW.to_string();
-        // Tab passes over what is wholly clear.
-        let add = ui.column().opacity(shown.max(0.001)).children(|ui| if self.sidebar.compact {
+        let add = ui.column().children(|ui| if self.sidebar.compact {
             let say = Words { name: &name, description: &hint, hint: &hint };
             icon_button(ui, cx.theme, column, IconName::Plus, say, false, !cx.projects.busy && !blocked)
         } else {
@@ -1016,12 +1018,10 @@ impl NodeGraphViewState {
 
     /// What the rail has in place of the heading: the icon of the list, with its "+" and its menu.
     fn rail_heading(&mut self, ui: &mut Ui<'_>, cx: &NodeGraphContext<'_>, column: Column, shown: &Shown, blocked: bool, actions: &mut Vec<NodeGraphAction>) {
-        let faded = self.sidebar.heading.follow(ui);
         let ((list, add), both) = ui.column().w(column.side).gap(rail::GAP).children_with_response(|ui| {
             let list = self.rail_list(ui, cx.theme, column, shown, blocked);
-            (list, self.plus(ui, cx, column, faded, blocked))
+            (list, self.plus(ui, cx, column, blocked))
         });
-        self.sidebar.heading.note(ui, &both, [&list, &add]);
         self.list_menu(ui, cx, [&both, &add, &list], &list, blocked, actions);
     }
 

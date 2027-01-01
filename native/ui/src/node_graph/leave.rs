@@ -201,7 +201,7 @@ impl NodeGraphViewState {
     }
 
     /// Takes the step out of the workflow, or draws the question about it.
-    pub(super) fn settle_leaving(
+    pub(crate) fn settle_leaving(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
