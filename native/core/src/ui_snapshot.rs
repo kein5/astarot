@@ -390,14 +390,14 @@ mod tests {
     fn a_saved_file_reads_as_the_core_reads_its_settings() {
         let slices = slices_of(&values(json!({
             "UI_LANGUAGE": "ja", "UI_SCALING": 125, "FONT_FAMILY": "Noto Sans JP",
-            "THEME": { "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
+            "THEME": { "preset": "nocturnal", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
             "SEND_MESSAGE_BUTTON_TYPE": "show_and_disable_enter_key", "AUTO_CLEAR_MESSAGE_BOX": false,
         })));
         assert!(!slices.status.ready);
         assert_eq!(slices.appearance.language, "ja");
         assert_eq!(slices.appearance.ui_scaling, 125);
         assert_eq!(slices.appearance.font_family, "Noto Sans JP");
-        assert_eq!(slices.appearance.theme.as_ref().map(|theme| theme.preset.as_str()), Some("midnight"));
+        assert_eq!(slices.appearance.theme.as_ref().map(|theme| theme.preset.as_str()), Some("nocturnal"));
         assert_eq!(slices.companion, Companion { saved_phrases: vec![] });
         assert_eq!(slices.quick_chat, QuickChat { enter_to_send: false, clear_on_send: false });
     }

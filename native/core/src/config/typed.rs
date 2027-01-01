@@ -1161,7 +1161,7 @@ mod tests {
             json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe",
                 "background": { "path": std::env::temp_dir().join("mountains.png"), "opacity": 25 } } }),
             json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } }),
-            json!({ "preset": "midnight", "custom": { "base": "#261633", "accent": "#a47af5" } }),
+            json!({ "preset": "nocturnal", "custom": { "base": "#261633", "accent": "#a47af5" } }),
         ] {
             config.write_json(keys::THEME, theme.clone()).unwrap();
             config.save_now();

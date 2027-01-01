@@ -726,7 +726,7 @@ fn a_question_stays_when_the_panel_changes_its_colors_or_its_size() {
     stage.settle();
     stage.press_row("字幕だけ");
     assert!(stage.find(Role::Button, &confirm).is_some());
-    paint(&mut stage, "midnight");
+    paint(&mut stage, "nocturnal");
     assert!(stage.find(Role::Button, &confirm).is_some(), "inline stop: other colors");
     let size = stage.ui.panel_canvas.as_ref().unwrap().size();
     for more in ["1", "2", "3"] {
@@ -750,7 +750,7 @@ fn a_question_stays_when_the_panel_changes_its_colors_or_its_size() {
     stage.settle();
     stage.press_row("配信用");
     assert!(stage.asks(flow_text::APPLY_PLAN));
-    paint(&mut stage, "midnight");
+    paint(&mut stage, "nocturnal");
     assert!(stage.asks(flow_text::APPLY_PLAN), "switch: other colors");
     let size = stage.ui.panel_canvas.as_ref().unwrap().size();
     for more in ["1", "2", "3"] {

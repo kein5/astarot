@@ -205,7 +205,7 @@ mod tests {
         let config = config(dir.path());
         let said = |page| summary(page, &config, &MenuNews::default()).words;
         assert_eq!(said(PageId::Appearance), "Graphite, English, 100%");
-        config.write_json(keys::THEME, json!({ "preset": "midnight", "custom": { "base": "#261633", "accent": "#a47af5" } })).unwrap();
+        config.write_json(keys::THEME, json!({ "preset": "nocturnal", "custom": { "base": "#261633", "accent": "#a47af5" } })).unwrap();
         config.write(keys::UI_LANGUAGE, "ja".into()).unwrap();
         config.write(keys::UI_SCALING, 125).unwrap();
         assert_eq!(said(PageId::Appearance), "Nocturnal, 日本語, 125%");

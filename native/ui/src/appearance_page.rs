@@ -71,9 +71,9 @@ pub fn preset_choice(saved: &str) -> &str {
     if saved == CUSTOM_PRESET {
         return CUSTOM_PRESET;
     }
-    // Segal resolves former IDs when it loads a palette. The custom colors are
+    // Resolve retired IDs before Segal loads a palette. The custom colors are
     // required to be valid even for a preset, where they do not affect the result.
-    let colors = ThemeColors::for_setting(saved, "#000000", "#ffffff");
+    let colors = ThemeColors::for_setting(Theme::preset_id(saved), "#000000", "#ffffff");
     ALL_PRESETS
         .iter()
         .find(|preset| preset.colors == colors)
@@ -601,7 +601,7 @@ mod tests {
             preset: "dark_plum".into(),
             custom: astarot_core::config::ThemeColors { base: "#111111".into(), accent: "#222222".into(), background: None },
         };
-        assert_eq!(theme_with_preset(&saved, "lagoon"), json!({ "preset": "lagoon", "custom": { "base": "#111111", "accent": "#222222" } }));
+        assert_eq!(theme_with_preset(&saved, "burgundy"), json!({ "preset": "burgundy", "custom": { "base": "#111111", "accent": "#222222" } }));
         assert_eq!(theme_with_color(&saved, "accent", "#333333"), json!({ "preset": "custom", "custom": { "base": "#111111", "accent": "#333333" } }));
         // A preset this version does not know shows as the default one; the user's own stays.
         assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
