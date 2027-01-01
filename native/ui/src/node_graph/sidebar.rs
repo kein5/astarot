@@ -943,9 +943,11 @@ impl NodeGraphViewState {
         }
         // A dialog over the screen makes this list ignore its events below.
         self.sidebar.rows.0.lock_switches(blocked);
+        let mut list_theme = *t;
+        list_theme.palette.selected = t.palette.rail.mix(t.palette.selected, 0.48);
         let event = self.sidebar.rows.0.show_with_faces(
             ui,
-            t,
+            &list_theme,
             &items,
             Some(self.current_plan_id()),
             false,

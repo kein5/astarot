@@ -842,7 +842,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     let nodes = ctx.accessibility().nodes;
     assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "使用フォント"]);
     let buttons = named(&nodes, Role::Button);
-    for preset in ["Graphite", "Indigo", "Nocturnal", "Burgundy", "Forest", "Amber", "Tabloid", "Papyrus", "Diurnal", "Celeste", "Sakura", "Wisteria", "Custom"] {
+    for preset in ["Graphite", "Indigo", "Nocturnal", "Burgundy", "Forest", "Amber", "Tabloid", "Papyrus", "Diurnal", "Celeste", "Sakura", "Wisteria", "カスタム"] {
         assert!(buttons.iter().any(|name| name == preset), "{preset}: {buttons:?}");
     }
 

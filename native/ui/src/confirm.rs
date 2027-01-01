@@ -86,11 +86,13 @@ pub(crate) fn armed_button(
                 button = button.small();
             }
             if let Some(desc) = description {
-                let tip = format!("{label}\n{desc}");
-                button = button.aria_description(desc).tooltip(tip);
+                button = button.aria_description(desc);
             }
             button.response()
         });
+        if let Some(desc) = description {
+            ui.tooltip_with(&response, desc).side(cpui::Side::Left);
+        }
         ui.canvas(Sizing::FILL, Sizing::FILL)
             .pointer_events_none()
             .rounded(radius)
@@ -99,10 +101,12 @@ pub(crate) fn armed_button(
                 if w <= 0.0 || h <= 0.0 || remaining <= 0.0 {
                     return;
                 }
-                let fill_w = (w * remaining).clamp(0.0, w);
-                p.rect(Rect::new(0.0, 0.0, fill_w, h), accent.alpha(0.16));
-                let bar_h = 3.5_f32.min(h);
-                p.rect(Rect::new(0.0, h - bar_h, fill_w, bar_h), accent);
+                let inner = (h - 4.).max(0.);
+                let fill = (w - 4.).max(0.) * remaining;
+                let r = (radius - 2.).max(0.).min(inner * 0.5);
+                p.rounded(Rect::new(2., 2., fill, inner), r.min(fill * 0.5), accent.alpha(0.16));
+                let track = (w - 4. - 2. * r).max(0.) * remaining;
+                p.rounded(Rect::new(2. + r, h - 5., track, 3.), 1.5_f32.min(track * 0.5), accent);
             });
         response
     })

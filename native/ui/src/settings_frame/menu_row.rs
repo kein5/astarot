@@ -10,9 +10,9 @@ const ROW: f32 = 36.0;
 const SHORT_ROW: f32 = 40.0;
 const ICON: f32 = 17.0;
 /// Align the icon with the group heading. Leave more room for the value on the right.
-pub(super) const ROW_PADDING: f32 = 12.0;
-const ICON_GAP: f32 = 8.0;
-const VALUE_PADDING: f32 = 8.0;
+pub(super) const ROW_PADDING: f32 = 8.0;
+const ICON_GAP: f32 = 6.0;
+const VALUE_PADDING: f32 = 6.0;
 /// The mark that something on a page waits for the user, and the room before it.
 const DOT: f32 = 7.0;
 const DOT_GAP: f32 = 6.0;
@@ -79,7 +79,7 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
     let room = (width - x - VALUE_PADDING).max(0.0);
 
     let name_font = Font::ui(theme.typography.body).weight(FontWeight::MEDIUM);
-    let value_font = Font::ui(11. * factor);
+    let value_font = Font::ui(12. * factor);
     let name_line = theme.typography.body * LINE;
     let top = ((height - name_line) * 0.5).round();
 
@@ -94,12 +94,12 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
         painter.rounded(Rect::new(at, (top + (name_line - dot) * 0.5).round(), dot, dot), dot * 0.5, p.state_warning);
     }
     if let Some(value) = row.value {
-        let left = name_room - painter.measure(name_font, &name) - gap;
+        let left = name_room - painter.measure(name_font, &name) - (4. * factor).round();
         let shown = if left >= 28. * factor || painter.measure(value_font, value) <= left {
             sentence_prefix(value, left, |words| painter.measure(value_font, words))
         } else { String::new() };
         let start = width - VALUE_PADDING - painter.measure(value_font, &shown);
-        painter.text(value_font, (start, (height - 11. * factor * LINE) * 0.5), &shown, p.secondary_text);
+        painter.text(value_font, (start, (height - 12. * factor * LINE) * 0.5), &shown, p.secondary_text);
         cut |= shown != value;
     }
     cut
