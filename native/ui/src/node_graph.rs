@@ -229,7 +229,7 @@ pub enum NodeGraphAction {
     StartWorkflow(u64, Box<Project>, Option<(Box<StartPrompt>, StartChoice)>),
     OpenCommonSettings(Option<PageId>),
     /// The three dialogs opened by the sidebar.
-    OpenSettings,
+    OpenSettings(Option<PageId>),
     OpenResourceDialog,
     OpenHotkeyList,
     /// The leave guard allowed the navigation and its target was found.
@@ -2123,8 +2123,7 @@ impl NodeGraphViewState {
                 CanvasEvent::ZoomOut => self.step_zoom(1. / ZOOM_STEP),
                 CanvasEvent::ResetZoom => {
                     let area = self.fit_area(right_drawer);
-                    let mut camera = self.canvas.fitting(&project.graph.nodes, area);
-                    camera.zoom_at(area.x + area.w * 0.5, area.y + area.h * 0.5, 1.);
+                    let camera = self.canvas.at_actual_size(&project.graph.nodes, area);
                     self.canvas.stop_glide();
                     self.canvas.camera = camera;
                     self.record_viewport_dirty();

@@ -2439,7 +2439,7 @@ impl App for SettingsApp {
                     if dialog == SidebarDialog::Hotkeys
                         && ui.button(astarot_i18n::keys::node_graph::sidebar::EDIT_HOTKEYS.to_string()).outline().small().clicked()
                     {
-                        let step = NodeGraphAction::OpenCommonSettings(Some(PageId::Hotkeys));
+                        let step = NodeGraphAction::OpenSettings(Some(PageId::Hotkeys));
                         if self.node_graph.may_leave(step.clone()) {
                             graph_actions.push(step);
                         } else {
@@ -2544,7 +2544,7 @@ impl App for SettingsApp {
                     ui.request_repaint();
                 }
                 NodeGraphAction::OpenCommonSettings(page) => {
-                    if matches!(self.sidebar_dialog, Some(SidebarDialog::Resources | SidebarDialog::Hotkeys)) {
+                    if self.sidebar_dialog == Some(SidebarDialog::Resources) {
                         self.sidebar_dialog = Some(SidebarDialog::Settings);
                     }
                     self.graph_workspace = false;
@@ -2553,10 +2553,14 @@ impl App for SettingsApp {
                     }
                     ui.request_repaint();
                 }
-                NodeGraphAction::OpenSettings => {
+                NodeGraphAction::OpenSettings(page) => {
                     self.sidebar_dialog = Some(SidebarDialog::Settings);
                     self.graph_workspace = false;
-                    self.frame.open_page(PageId::Appearance);
+                    if let Some(page) = page {
+                        self.frame.follow_link(page);
+                    } else {
+                        self.frame.open_page(PageId::Appearance);
+                    }
                     ui.request_repaint();
                 }
                 NodeGraphAction::SaveProject { draft_id, project } => {
