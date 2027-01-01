@@ -219,7 +219,7 @@ impl NodeGraphViewState {
         self.unsay(ANSWER);
     }
 
-    fn hear_answer(&mut self, cx: &NodeGraphContext<'_>) {
+    pub(super) fn hear_answer(&mut self, cx: &NodeGraphContext<'_>) {
         // The bar has the progress and the end of a stop itself.
         let answer = cx.projects.notice
             .filter(|key| !matches!(*key, flow_text::STOPPED | flow_text::STOPPING | flow_text::STOP_FAILED));
@@ -389,7 +389,6 @@ impl NodeGraphViewState {
         blocked: bool,
         actions: &mut Vec<NodeGraphAction>,
     ) -> Option<Line> {
-        self.hear_answer(cx);
         self.sidebar.said.rect = None;
         let now = ui.input().time.unwrap_or_else(Instant::now);
         if let Some(wait) = self.sidebar.said.age(now, &mut self.toast) {
@@ -794,6 +793,32 @@ mod tests {
         // Something runs again: nothing says that all is stopped.
         view.say_stopped(false);
         assert_eq!(says(&view).as_deref(), Some("file"));
+    }
+
+    #[test]
+    fn a_stop_in_a_sidebar_dialog_keeps_an_import_failure_in_history() {
+        use cpui::{App, Context, Offscreen};
+        let _lang = astarot_i18n::testing::use_language("ja");
+        struct Dialog(NodeGraphView, crate::io_flow::Projects);
+        impl App for Dialog {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.open_dialog(crate::settings::SIDEBAR_DIALOG);
+                let cx = NodeGraphContext {
+                    theme: &SegalTheme::lilac(), projects: &self.1, voice: &VoiceState::default(),
+                    voice_ready: true, audience: &LiveAudienceSummary::default(), io: None, width: 800., height: 600.,
+                };
+                self.0.status_bar(ui, &cx, true, false, &mut Vec::new());
+            }
+        }
+        let mut dialog = Dialog(NodeGraphView::new(), super::super::tests::sample_projects());
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        let mut target = Offscreen::new(800., 600., 1.).unwrap();
+        for answer in [flow_text::IMPORT_FAILED, flow_text::IMPORT_FAILED, flow_text::STOPPING] {
+            dialog.1.notice = Some(answer);
+            let _ = ctx.frame(&mut target, &mut dialog);
+        }
+        assert_eq!(dialog.0.sidebar.notices.len(), 1);
+        assert_eq!(dialog.0.sidebar.notices[0].notice.text, flow_text::IMPORT_FAILED.to_string());
     }
 
     #[test]

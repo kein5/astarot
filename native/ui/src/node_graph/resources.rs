@@ -237,6 +237,7 @@ impl NodeGraphViewState {
             // On a short window keep the figures and the first breakdown rows together.
             let compact = cx.height < 620. * theme.ui_scaling_percent as f32 / 100.;
             if compact && let Some(data) = &data {
+                crate::resources_page::show_memory_warning(ui, theme, &snap);
                 crate::resources_page::memory_summary(ui, theme, data, false, snap.outlook.is_some());
             } else {
                 show_memory(ui, theme, &snap, data.as_ref(), resource);
@@ -624,6 +625,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compact_totals_keep_the_warning_and_mark_incomplete_forecasts() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut projects = sample_projects();
+        projects.default.graph.add_node("core.plugin", [400, 300]).unwrap();
+        let mut host = Host(NodeGraphView::new(), projects, 1000.);
+        host.0.sidebar.show_resources();
+        host.0.resources.usage.state = UsageState::Ready;
+        host.0.resources.usage.level = Some(crate::resources_page::UsageLevel::NearlyFull);
+        host.0.resources.outlook = Some(outlook([false; 6]));
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        let mut target = Offscreen::new(1000., 560., 1.).unwrap();
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
+        for key in [astarot_i18n::keys::resource_usage::level::NEARLY_FULL, text::UNMEASURED_BADGE] {
+            assert!(texts.contains(&key.to_string()), "{key} missing from {texts:?}");
+        }
+    }
+
     struct Host(NodeGraphView, crate::io_flow::Projects, f32);
     impl App for Host {
         fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -635,7 +658,7 @@ mod tests {
                 audience: &LiveAudienceSummary::default(),
                 io: None,
                 width: self.2,
-                height: 900.,
+                height: ui.window_size().1,
             });
         }
     }

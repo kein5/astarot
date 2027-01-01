@@ -190,12 +190,11 @@ impl Camera {
     /// The camera that shows all variable-height nodes in the middle of `view`, the part of the
     /// viewport no panel covers, in viewport-local coordinates.
     pub fn fitting(nodes: &[GraphNode], view: Rect) -> Self {
-        Self::fitting_cards(nodes.iter().map(|node| card_rect(node, 0.0)), view)
+        Self::framing_cards(nodes.iter().map(|node| card_rect(node, 0.0)), view, None)
     }
 
-    /// Every card shows whole, however far apart they are: where three quarters of `view` do not
-    /// hold them at [`ZOOM_MIN`], they take more of it, and then the zoom goes on down.
-    fn fitting_cards(cards: impl ExactSizeIterator<Item = Rect>, view: Rect) -> Self {
+    /// Center the card bounds at the requested zoom, or fit the whole graph when none is given.
+    fn framing_cards(cards: impl ExactSizeIterator<Item = Rect>, view: Rect, fixed_zoom: Option<f32>) -> Self {
         if cards.len() == 0 || view.w <= 1.0 || view.h <= 1.0 {
             return Self::default();
         }
@@ -216,7 +215,8 @@ impl Camera {
             along(0).min(along(1))
         };
         let middle = (view.x + view.w * 0.5, view.y + view.h * 0.5);
-        let zoom = fill(FIT_SHARE).min(ZOOM_MAX).max(fill(FIT_SHARE_MOST).min(ZOOM_MIN));
+        // Reset uses the actual bounds, before Fit compensates for the minimum drawn card size.
+        let zoom = fixed_zoom.unwrap_or_else(|| fill(FIT_SHARE).min(ZOOM_MAX).max(fill(FIT_SHARE_MOST).min(ZOOM_MIN)));
         if zoom >= CARD_ZOOM_MIN {
             return Self::looking_at(((low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5), zoom, middle);
         }
@@ -554,7 +554,11 @@ impl GraphCanvas {
 
     /// The camera that shows every card in `view`, with the settings of the opened ones.
     pub fn fitting(&self, nodes: &[GraphNode], view: Rect) -> Camera {
-        Camera::fitting_cards(nodes.iter().map(|node| self.card(node)), view)
+        Camera::framing_cards(nodes.iter().map(|node| self.card(node)), view, None)
+    }
+
+    pub(super) fn at_actual_size(&self, nodes: &[GraphNode], view: Rect) -> Camera {
+        Camera::framing_cards(nodes.iter().map(|node| self.card(node)), view, Some(1.))
     }
 
     /// The part of `free` that the view commands leave to the graph, `free` being what a panel
@@ -3178,6 +3182,18 @@ mod tests {
         near(Camera::fitting(&one, Rect::new(0., 0., 2000., 1600.)).zoom, ZOOM_MAX);
         assert_eq!(Camera::fitting(&[], Rect::new(0., 0., 800., 600.)), Camera::default());
         assert_eq!(Camera::fitting(&one, Rect::new(0., 0., 1., 600.)), Camera::default());
+    }
+
+    #[test]
+    fn resetting_a_widely_spaced_graph_centers_the_middle_card_at_actual_size() {
+        let nodes = [node("a", [-50000, 0]), node("b", [0, 0]), node("c", [50000, 0])];
+        let view = Rect::new(60., 10., 800., 600.);
+        let canvas = GraphCanvas::default();
+        assert!(canvas.fitting(&nodes, view).zoom < CARD_ZOOM_MIN);
+        let camera = canvas.at_actual_size(&nodes, view);
+        let card = canvas.card(&nodes[1]);
+        assert_eq!(camera.zoom, 1.);
+        assert_eq!(camera.graph_to_local(card.x + card.w * 0.5, card.y + card.h * 0.5), (460., 310.));
     }
 
     #[test]

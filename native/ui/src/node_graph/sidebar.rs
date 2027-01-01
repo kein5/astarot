@@ -545,6 +545,8 @@ impl NodeGraphViewState {
         actions: &mut Vec<NodeGraphAction>,
     ) -> Option<cpui::Response> {
         let t = cx.theme;
+        // Record answers even when a dialog hides the bell and a stop may replace the answer.
+        self.hear_answer(cx);
         let pending = self.stopping(cx);
         let mut bar = ui.theme();
         let growth = bar_growth(t);
@@ -742,7 +744,7 @@ impl NodeGraphViewState {
             }
             if settings.clicked() && !blocked && !in_settings {
                 self.sidebar.return_settings = true;
-                actions.push(NodeGraphAction::OpenSettings);
+                actions.push(NodeGraphAction::OpenSettings(None));
             }
         };
         if compact {

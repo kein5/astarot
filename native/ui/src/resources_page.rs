@@ -793,7 +793,14 @@ fn show_figure(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, size
     });
 }
 
-/// Keep measured RAM and the node forecast distinct alongside the GPU details.
+/// Show the same warning once for the whole machine, regardless of the chart layout.
+pub(crate) fn show_memory_warning(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesSnapshot) {
+    if !matches!(standing(snap).0, ReadoutTone::Info | ReadoutTone::Active) {
+        show_standing(ui, theme, snap);
+    }
+}
+
+/// Keep measured usage and the node forecast distinct in a short row.
 pub(crate) fn memory_summary(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryGraphData, ram_label: bool, forecast: bool) {
     ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
         if ram_label {
@@ -802,6 +809,9 @@ pub(crate) fn memory_summary(ui: &mut Ui<'_>, theme: &SegalTheme, data: &MemoryG
         show_figure(ui, theme, data, theme.typography.readout);
         if forecast {
             ui.text(forecast_words(data, text::FORECAST_NODES.to_string())).text_size(theme.typography.description);
+            if data.estimate_has_unmeasured {
+                badge(ui, theme, &text::UNMEASURED_BADGE.to_string(), &text::UNMEASURED_HINT.to_string());
+            }
         }
     });
 }
@@ -932,10 +942,7 @@ pub(crate) fn show_memory(ui: &mut Ui<'_>, theme: &SegalTheme, snap: &ResourcesS
                 if let Some(data) = data {
                     show_figure(ui, theme, data, large(theme));
                 }
-                // That there is room is what the bar shows.
-                if !matches!(standing(snap).0, ReadoutTone::Info | ReadoutTone::Active) {
-                    show_standing(ui, theme, snap);
-                }
+                show_memory_warning(ui, theme, snap);
             }
         </row>
     });
