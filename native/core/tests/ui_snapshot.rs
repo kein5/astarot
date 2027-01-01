@@ -110,7 +110,8 @@ fn a_setting_changed_names_the_slice_it_is_in() {
         assert!(change.changed.contains(slice | Changed::SETTINGS), "{endpoint}: {:?}", change.changed);
     }
     let slices = ui.backend.ui_snapshot(false).slices;
-    assert_eq!(slices.appearance.theme.map(|theme| theme.preset), Some("midnight".into()));
+    // The settings endpoint accepts the old ID and publishes the current one.
+    assert_eq!(slices.appearance.theme.map(|theme| theme.preset), Some("nocturnal".into()));
     assert_eq!(slices.companion.saved_phrases.iter().map(|phrase| phrase.label.as_str()).collect::<Vec<_>>(), ["hello"]);
     assert!(!slices.quick_chat.enter_to_send);
     // A read changes no slice.
