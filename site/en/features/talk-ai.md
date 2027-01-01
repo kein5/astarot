@@ -23,7 +23,7 @@ On Linux, if the output changes before you connect, check the new device and con
 
 ### Use your ChatGPT plan
 
-Under "AI service", choose ChatGPT Plan and select "Sign in with ChatGPT". Sign in through your browser and select "Allow ChatGPT Plan in Talk AI". You do not need an API key.
+Under "AI service", choose ChatGPT Plan. Select "Allow ChatGPT Plan in Talk AI", then "Sign in with ChatGPT". If Windows asks which app to use, choose another browser for this sign-in. Sign in through your browser. You do not need an API key.
 
 Once connected, speak or enter text in "Message to Talk AI" and select "Send". To include one image with your next message, select "Attach one screen image" and confirm the capture. If you reach your plan limit, the conversation stops. ASTAROT never switches to a paid API automatically.
 

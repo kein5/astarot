@@ -123,6 +123,13 @@ impl Pending {
     }
 
     fn expire(&mut self, now: Instant) -> bool {
+        // The core owns the browser callback timeout. Keep the row busy until its reply
+        // or disconnection, including while Windows asks which browser to use.
+        if self.endpoint == CoreCommand::ChatgptPlanSignIn.endpoint()
+            || self.endpoint == CoreCommand::TalkAiChatgptPlanSignIn.endpoint()
+        {
+            return false;
+        }
         if self.expired || now.saturating_duration_since(self.since) < Duration::from_secs(5) {
             return false;
         }
@@ -1698,6 +1705,18 @@ mod tests {
         assert!(!save.expire(save.since + Duration::from_millis(4999)));
         assert!(save.expire(save.since + Duration::from_secs(5)));
         assert!(!save.expire(save.since + Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn browser_sign_in_waits_for_the_core_while_sign_out_keeps_the_save_deadline() {
+        for command in [CoreCommand::ChatgptPlanSignIn, CoreCommand::TalkAiChatgptPlanSignIn] {
+            let mut request = Pending::new(command.endpoint());
+            assert!(!request.expire(request.since + Duration::from_secs(5)));
+            assert!(!request.expire(request.since + Duration::from_secs(180)));
+            assert!(!request.expired);
+        }
+        let mut sign_out = Pending::new(CoreCommand::TalkAiChatgptPlanSignOut.endpoint());
+        assert!(sign_out.expire(sign_out.since + Duration::from_secs(5)));
     }
 
     #[test]

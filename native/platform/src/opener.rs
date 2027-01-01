@@ -102,6 +102,71 @@ pub fn system_url_opener() -> ScopedUrlOpener<fn(&str) -> Result<(), OpenUrlErro
     ScopedUrlOpener::new(UrlScope::app(), launch_in_browser)
 }
 
+// A browser launcher can accept the URL and then fail to pass it to a running instance.
+// Only sign-in runs on a worker that can wait for the launcher and offer another browser.
+#[cfg(any(windows, test))]
+fn is_sign_in(url: &str) -> bool {
+    url.starts_with("https://auth.openai.com/api/accounts/authorize?")
+}
+
+#[cfg(any(windows, test))]
+fn finish_sign_in_launch(
+    exit_code: Option<u32>,
+    choose_browser: impl FnOnce() -> Result<(), OpenUrlError>,
+) -> Result<(), OpenUrlError> {
+    match exit_code {
+        // No process handle, a browser still running, or a successful handoff.
+        None | Some(0) => Ok(()),
+        Some(_) => choose_browser(),
+    }
+}
+
+#[cfg(windows)]
+fn launch_sign_in(target: &[u16]) -> Result<(), OpenUrlError> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows_sys::Win32::UI::Shell::{
+        OAIF_EXEC, OAIF_FILE_IS_URI, OAIF_HIDE_REGISTRATION, OPENASINFO, SEE_MASK_NOASYNC,
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHOpenWithDialog, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: windows_sys::core::w!("open"),
+        lpFile: target.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: target is the checked, NUL-terminated URL and lives through both shell calls.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Err(OpenUrlError::Failed(std::io::Error::last_os_error().raw_os_error()));
+    }
+    if info.hProcess.is_null() {
+        return Ok(());
+    }
+    // SAFETY: SEE_MASK_NOCLOSEPROCESS transfers this handle to us. Both calls borrow it.
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    let mut code = 0;
+    // Bound the wait because this can also be the browser itself, not a short-lived launcher.
+    let exited = unsafe {
+        WaitForSingleObject(process.as_raw_handle(), 10_000) == WAIT_OBJECT_0
+            && GetExitCodeProcess(process.as_raw_handle(), &mut code) != 0
+    };
+    finish_sign_in_launch(exited.then_some(code), || {
+        let options = OPENASINFO {
+            pcszFile: target.as_ptr(),
+            pcszClass: std::ptr::null(),
+            oaifInFlags: OAIF_EXEC | OAIF_FILE_IS_URI | OAIF_HIDE_REGISTRATION,
+        };
+        // SAFETY: the same URI is still live. Offer a one-time choice without registration.
+        let result = unsafe { SHOpenWithDialog(std::ptr::null_mut(), &options) };
+        if result == 0 { Ok(()) } else { Err(OpenUrlError::Failed(Some(result))) }
+    })
+}
+
 /// Hands a checked `https` link to the system's default browser.
 #[cfg(windows)]
 fn launch_in_browser(url: &str) -> Result<(), OpenUrlError> {
@@ -111,6 +176,9 @@ fn launch_in_browser(url: &str) -> Result<(), OpenUrlError> {
 
     let wide = |text: &str| -> Vec<u16> { std::ffi::OsStr::new(text).encode_wide().chain(Some(0)).collect() };
     let (verb, target) = (wide("open"), wide(url));
+    if is_sign_in(url) {
+        return launch_sign_in(&target);
+    }
     // SAFETY: both strings are NUL-terminated and outlive the call; the other pointers are null,
     // which the function accepts.
     let result = unsafe {
@@ -210,6 +278,19 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn only_failed_sign_in_launchers_offer_a_one_time_browser_choice() {
+        assert!(is_sign_in("https://auth.openai.com/api/accounts/authorize?state=test&scope=a%20b"));
+        assert!(!is_sign_in("https://platform.openai.com/api-keys"));
+        assert!(!is_sign_in("https://auth.openai.com/api/accounts/authorize-other?state=test"));
+        for exit in [None, Some(0)] {
+            finish_sign_in_launch(exit, || panic!("unexpected picker")).unwrap();
+        }
+        let cancelled = OpenUrlError::Failed(None);
+        assert_eq!(finish_sign_in_launch(Some(21), || Err(cancelled.clone())), Err(cancelled));
+        finish_sign_in_launch(Some(1), || Ok(())).unwrap();
+    }
 
     #[test]
     fn the_links_the_app_shows_can_be_opened() {
