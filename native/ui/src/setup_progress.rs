@@ -12,7 +12,7 @@
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
-use astarot_core::controller::messages::plan::runtimes;
+use astarot_core::controller::messages::plan::{free_graph::WorkflowTemplate, runtimes};
 use astarot_core::dispatch::CoreCommand;
 use serde_json::Value;
 
@@ -486,14 +486,15 @@ fn next_feature(features: &[FeatureProgress]) -> Option<&FeatureProgress> {
         .find_map(|status| features.iter().find(|item| item.status == status))
 }
 
-/// Only the direct mic → ASR → caption route. An edited copy with additional
-/// destinations or enabled translation needs the general checklist again.
+/// The direct mic → ASR → caption path works without translation. In Captions only,
+/// the bundled translator starts on but does not add a setup requirement.
 pub(crate) fn for_workflow(mut inputs: SetupInputs, active: Option<&astarot_core::controller::messages::plan::Project>) -> SetupProgress {
     let Some(project) = active else { return evaluate(&inputs) };
     let graph = &project.graph;
     if !graph.nodes.iter().all(|n| match runtimes::feature_of(&n.kind) {
         "core.mic" | "core.asr" | "core.caption" => true,
-        "core.translate" => !graph.node_is_enabled_in_graph(&n.id),
+        "core.translate" => !graph.node_is_enabled_in_graph(&n.id)
+            || (n.id == "tpl.tx" && graph.template_origin == WorkflowTemplate::CaptionOnly.origin()),
         _ => false,
     }) {
         return evaluate(&inputs);
@@ -712,16 +713,15 @@ mod tests {
 
     #[test]
     fn original_captions_need_only_recognition_device_and_captions() {
-        use astarot_core::controller::messages::plan::free_graph::WorkflowTemplate;
         let mut project = crate::node_graph::tests::sample_projects().default;
         project.graph = WorkflowTemplate::CaptionOnly.build_graph("1");
         let inputs = SetupInputs {
             readiness: ReadinessSource::Loaded(serde_json::json!({"transcription_send":{"ready":true}})),
             mic: Some("mic".into()), desktop_captions: Some(true), ..Default::default()
         };
-        assert!(!for_workflow(inputs.clone(), Some(&project)).original_captions);
-        project.graph.set_node_enabled("tpl.tx", false).unwrap();
+        assert!(project.graph.node_is_enabled_in_graph("tpl.tx"));
         let progress = for_workflow(inputs.clone(), Some(&project));
+        assert!(progress.original_captions);
         assert_eq!((progress.completed, progress.total), (3, 3));
         assert!(progress.next_step().is_none());
         assert_eq!(progress.features.len(), 1);
@@ -731,8 +731,15 @@ mod tests {
                 .unwrap().enabled = Some(false);
             assert!(!for_workflow(inputs.clone(), Some(&disconnected)).original_captions);
         }
-        project.graph.set_node_enabled("tpl.tx", true).unwrap();
-        assert!(!for_workflow(inputs, Some(&project)).original_captions);
+        let mut extended = project.clone();
+        extended.graph.add_node("core.chatbox", [0, 0]).unwrap();
+        assert!(!for_workflow(inputs.clone(), Some(&extended)).original_captions);
+
+        // A custom workflow with translation still gets the general checklist.
+        project.graph.template_origin = None;
+        assert!(!for_workflow(inputs.clone(), Some(&project)).original_captions);
+        project.graph.set_node_enabled("tpl.tx", false).unwrap();
+        assert!(for_workflow(inputs, Some(&project)).original_captions);
     }
 
     #[test]

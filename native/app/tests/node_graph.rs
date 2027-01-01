@@ -5758,11 +5758,12 @@ fn keyboard_guidance_opens_the_template_and_applying_it_without_a_model_captures
         std::thread::yield_now();
     }
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    // The template includes translation, so setup shows the full checklist.
+    // Original captions need no translation setup, even with the translator on.
+    assert!(core.active_project().unwrap().graph.node_is_enabled_in_graph("tpl.tx"));
     let progress = app.setup_progress();
-    assert!(!progress.original_captions);
-    assert!(progress.feature(astarot_ui::feature_switches::Feature::Translation).is_some());
-    assert_eq!(progress.total, 4);
+    assert!(progress.original_captions);
+    assert!(progress.feature(astarot_ui::feature_switches::Feature::Translation).is_none());
+    assert_eq!(progress.total, 3);
     let tree = ctx.accessibility();
     let applied = ng::bar::APPLIED.to_string();
     assert!(tree.nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(applied.as_str()))));
