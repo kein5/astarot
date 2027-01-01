@@ -382,9 +382,10 @@ impl FromRequest for Option<RouteSwitchesChange> {
 }
 
 /// `/set/data/theme`: `{ "preset", "custom": { "base", "accent" } }` with a valid preset ID and
-/// lowercase `#rrggbb` colors.
+/// lowercase `#rrggbb` colors. The custom object may also hold a background path and opacity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeInput {
+    pub background: Option<crate::config::ThemeBackground>,
     pub preset: String,
     pub base: String,
     pub accent: String,
@@ -392,10 +393,14 @@ pub struct ThemeInput {
 
 impl ThemeInput {
     pub fn to_value(&self) -> Value {
-        json!({
+        let mut value = json!({
             "preset": self.preset,
             "custom": { "base": self.base, "accent": self.accent },
-        })
+        });
+        if let Some(image) = &self.background {
+            value["custom"]["background"] = json!(image);
+        }
+        value
     }
 }
 
@@ -409,13 +414,25 @@ impl FromRequest for Option<ThemeInput> {
         if !preset_ok {
             return None;
         }
-        let custom = exactly(&object["custom"], &["base", "accent"])?;
+        let custom = object["custom"].as_object()?;
+        let background = if let Some(value) = custom.get("background") {
+            exactly(&object["custom"], &["base", "accent", "background"])?;
+            let image: crate::config::ThemeBackground = serde_json::from_value(value.clone()).ok()?;
+            if !image.valid() {
+                return None;
+            }
+            Some(image)
+        } else {
+            exactly(&object["custom"], &["base", "accent"])?;
+            None
+        };
         let hex_color = |name: &str| {
             let hex = custom[name].as_str()?;
             let digits = hex.strip_prefix('#')?;
             (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
         };
         Some(ThemeInput {
+            background,
             preset: preset.to_string(),
             base: hex_color("base")?,
             accent: hex_color("accent")?,
@@ -874,6 +891,14 @@ mod tests {
 
     #[test]
     fn theme_and_message_format_validate_exact_shapes() {
+        let mut data = json!({"preset":"custom","custom":{"base":"#14203a","accent":"#6ea8fe",
+            "background":{"path":"/pictures/sky.png","opacity":25}}});
+        assert_eq!(Option::<ThemeInput>::from_request(&data).unwrap().to_value(), data);
+        for bad in [json!({"path":"","opacity":25}), json!({"path":"x","opacity":101}),
+                    json!({"path":"x","opacity":20,"extra":1}), Value::Null] {
+            data["custom"]["background"] = bad;
+            assert!(Option::<ThemeInput>::from_request(&data).is_none());
+        }
         let theme = Option::<ThemeInput>::from_request(&json!({
             "preset": "midnight",
             "custom": { "base": "#14203A", "accent": "#6EA8FE" }

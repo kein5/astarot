@@ -83,14 +83,17 @@ pub fn preset_choice(saved: &str) -> &str {
 /// The theme to save for a choice of `preset`: the user's own two colors go with it, whichever
 /// preset is in use.
 pub fn theme_with_preset(saved: &astarot_core::config::Theme, preset: &str) -> Value {
-    json!({ "preset": preset, "custom": { "base": saved.custom.base, "accent": saved.custom.accent } })
+    json!({ "preset": preset, "custom": saved.custom })
 }
 
 /// The theme to save for one of the user's own colors: the custom theme with that color.
 pub fn theme_with_color(saved: &astarot_core::config::Theme, part: &str, color: &str) -> Value {
     let base = if part == "base" { color } else { &saved.custom.base };
     let accent = if part == "accent" { color } else { &saved.custom.accent };
-    json!({ "preset": CUSTOM_PRESET, "custom": { "base": base, "accent": accent } })
+    let mut theme = theme_with_preset(saved, CUSTOM_PRESET);
+    theme["custom"]["base"] = json!(base);
+    theme["custom"]["accent"] = json!(accent);
+    theme
 }
 
 /// The fonts the captions can be given, as (saved name, shown name): "Automatic" first, then
@@ -118,10 +121,19 @@ pub fn caption_language_name(language: &str) -> String {
     }
 }
 
+/// The desktop supplies the native file picker and the image already loaded for the graph.
+pub struct BackgroundControls<'a> {
+    pub dialogs: &'a dyn astarot_platform::DialogService,
+    pub preview: Option<&'a cpui::Bitmap>,
+    pub failed: bool,
+}
+
 /// The rows over a [`CoreLink`].
 #[derive(Default)]
 pub struct AppearancePage {
     writes: Writes,
+    background_sliders: crate::setting_rows::Sliders,
+    picker_failed: bool,
     texts: Texts,
     /// The languages no installed font can show in the captions, as the core names them.
     missing: Vec<String>,
@@ -192,6 +204,7 @@ impl AppearancePage {
     /// The Appearance page is no longer shown: a color that was typed and not saved yet is
     /// saved now, as when the keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        self.background_sliders.clear();
         for (id, typed) in self.texts.take_left() {
             self.save_color(id, &typed, config, link);
         }
@@ -217,7 +230,7 @@ impl AppearancePage {
     }
 
     /// Draws the language and the theme. Returns whether a restart was requested.
-    pub fn show_look(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) -> bool {
+    pub fn show_look(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, background: Option<BackgroundControls<'_>>) -> bool {
         let ready = link.is_some_and(CoreLink::is_ready);
         let restart = false;
         page.section(ui, sections::APPEARANCE_LOOK, |ui, page| {
@@ -350,9 +363,78 @@ impl AppearancePage {
                         ui.request_repaint();
                     }
                 }
+                if let Some(controls) = background {
+                    self.background_rows(ui, theme, page, link, &saved, controls, !ready || pending);
+                }
             });
         });
         restart
+    }
+
+    fn background_rows(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, saved: &Theme, controls: BackgroundControls<'_>, disabled: bool) {
+        use astarot_platform::{DialogKey, DialogOutcome, FileFilter, PickKind, PickRequest};
+        use crate::setting_rows::{slider_row, SliderRow};
+        use text::theme as labels;
+
+        let picker = DialogKey::new("theme-background");
+        let dialogs = controls.dialogs;
+        let mut next = saved.clone();
+        match dialogs.take_outcome(&picker) {
+            Some(DialogOutcome::Picked(paths)) => {
+                if let Some(path) = paths.first().and_then(|path| path.to_str()) {
+                    next.custom.background = Some(astarot_core::config::ThemeBackground {
+                        path: path.to_owned(),
+                        opacity: saved.custom.background.as_ref().map_or(25, |image| image.opacity),
+                    });
+                    self.picker_failed = false;
+                } else {
+                    self.picker_failed = true;
+                }
+            }
+            Some(DialogOutcome::Unavailable) => self.picker_failed = true,
+            _ => {}
+        }
+        let locked = disabled || dialogs.is_pending(&picker);
+        page.row(ui, "appearance.background", 0., |ui, _| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.text(labels::BACKGROUND.to_string());
+                ui.text(labels::BACKGROUND_DESC.to_string()).text_color(theme.palette.secondary_text);
+                ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
+                    if let Some(bitmap) = controls.preview {
+                        let (w, h) = bitmap.size();
+                        let scale = (84. / w as f32).min(48. / h as f32);
+                        ui.image(bitmap).size(w as f32 * scale, h as f32 * scale);
+                    }
+                    let choose = labels::CHOOSE_IMAGE.to_string();
+                    if ui.button(&choose).disabled(locked || !dialogs.is_available()).clicked() {
+                        let request = PickRequest::new(PickKind::File).title(choose)
+                            .filter(FileFilter::new("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"]));
+                        self.picker_failed = dialogs.request(picker, request).is_err();
+                    }
+                    if saved.custom.background.is_some() && ui.button(labels::REMOVE_IMAGE.to_string()).disabled(locked).clicked() {
+                        next.custom.background = None;
+                        self.picker_failed = false;
+                    }
+                });
+                if controls.failed || self.picker_failed {
+                    ui.text(labels::IMAGE_ERROR.to_string()).text_color(theme.palette.state_warning);
+                }
+            });
+        });
+        if let Some(image) = &saved.custom.background {
+            let value = slider_row(ui, theme, page, &mut self.background_sliders, SliderRow {
+                blocked: None, id: "appearance.background_opacity", label: labels::OPACITY, description: None,
+                value: i64::from(image.opacity), min: 0, max: 100, step: 1,
+                said: &|value| format!("{value}%"), disabled: locked, refusal: None,
+            });
+            if let (Some(value), Some(image)) = (value, &mut next.custom.background) {
+                image.opacity = value as u8;
+            }
+        }
+        if &next != saved && let Some(link) = link {
+            self.writes.send_command(link, rows::THEME, CoreCommand::SetTheme(Option::<ThemeInput>::from_request(&json!(next))));
+            ui.request_repaint();
+        }
     }
 
     /// Draws what the page keeps behind "More settings": how the message box sends, and the
@@ -477,7 +559,7 @@ mod tests {
     fn a_preset_keeps_the_users_colors_and_a_color_makes_the_theme_custom() {
         let saved = astarot_core::config::Theme {
             preset: "dark_plum".into(),
-            custom: astarot_core::config::ThemeColors { base: "#111111".into(), accent: "#222222".into() },
+            custom: astarot_core::config::ThemeColors { base: "#111111".into(), accent: "#222222".into(), background: None },
         };
         assert_eq!(theme_with_preset(&saved, "lagoon"), json!({ "preset": "lagoon", "custom": { "base": "#111111", "accent": "#222222" } }));
         assert_eq!(theme_with_color(&saved, "accent", "#333333"), json!({ "preset": "custom", "custom": { "base": "#111111", "accent": "#333333" } }));

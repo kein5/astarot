@@ -674,6 +674,12 @@ config_page:
         ui_language:
             label: "UIの言語"
         theme:
+            background: "背景画像"
+            background_desc: "カスタムテーマのノードグラフにだけ表示します。元の画像を移動すると表示できなくなります。"
+            choose_image: "画像を選択"
+            remove_image: "画像を外す"
+            opacity: "画像の濃さ"
+            image_error: "画像を開けません。24 MiB以下、長辺8192ピクセル以下、2400万画素以下のPNG、JPEG、WebPを選んでください。"
             label: "テーマ"
             desc: "メイン画面と設定画面、ダイアログの配色を選びます。"
             dark: "ダーク"

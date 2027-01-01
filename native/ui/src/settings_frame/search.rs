@@ -1777,6 +1777,16 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[],
         )
     },
+    SettingEntry {
+        under: Some("appearance.theme"),
+        ..entry("appearance.background", PageId::Appearance, sections::APPEARANCE_LOOK,
+            config_page::appearance::theme::BACKGROUND, Some(config_page::appearance::theme::BACKGROUND_DESC), &[])
+    },
+    SettingEntry {
+        under: Some("appearance.theme"),
+        ..entry("appearance.background_opacity", PageId::Appearance, sections::APPEARANCE_LOOK,
+            config_page::appearance::theme::OPACITY, None, &[])
+    },
     entry(
         "display.font",
         PageId::Appearance,

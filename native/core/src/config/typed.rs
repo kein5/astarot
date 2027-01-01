@@ -1158,6 +1158,8 @@ mod tests {
         }
         for theme in [
             config.read_json(keys::THEME),
+            json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe",
+                "background": { "path": "/pictures/mountains.png", "opacity": 25 } } }),
             json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } }),
             json!({ "preset": "midnight", "custom": { "base": "#261633", "accent": "#a47af5" } }),
         ] {

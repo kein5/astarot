@@ -6493,6 +6493,103 @@ fn sidebar_stop_confirms_where_the_switch_was() {
 }
 
 #[test]
+fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing() {
+    use astarot_core::config::{ThemeBackground, keys};
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let config = run.realtime.config();
+    config.write(keys::UI_LANGUAGE, "ja".to_owned()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("夕暮れ.png");
+    // A wide scene makes stretching and cropping easy to distinguish.
+    image::RgbImage::from_fn(1200, 600, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let ridge = |a: f32| 310. + a * 65. + (x / 105. + a * 1.8).sin() * 62. + (x / 37. + a).cos() * 14.;
+        let t = (y / 340.).min(1.);
+        image::Rgb(if y > ridge(3.) { [18, 30, 57] }
+            else if y > ridge(2.) { [50, 67, 112] }
+            else if y > ridge(1.) { [103, 92, 146] }
+            else if y > ridge(0.) { [177, 113, 143] }
+            else if (x - 815.).hypot(y - 195.) < 61. { [255, 248, 195] }
+            else { [(62. + 190. * t) as u8, (85. + 86. * t) as u8, (167. - 39. * t) as u8] })
+    }).save(&path).unwrap();
+    let mut saved = config.read(keys::THEME);
+    saved.preset = "custom".into();
+    config.write(keys::THEME, saved.clone()).unwrap();
+    use astarot_platform::{DialogKey, DialogOutcome, DialogService, QueuedDialogs};
+    use astarot_i18n::keys::config_page::appearance::theme as words;
+    let dialogs = Arc::new(QueuedDialogs::new());
+    let mut platform = Platform::noop("0.10.0-test", true);
+    platform.dialogs = dialogs.clone();
+    let mut app = SettingsApp::new(config.clone(), platform, jp_font_config())
+        .with_graph_workspace(true)
+        .with_realtime(Arc::clone(&run.realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 800., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    let canvas = app.node_graph().canvas.viewport;
+    let sample = |target: &Offscreen| {
+        let shot = target.snapshot();
+        shot.pixels[(canvas.y as usize + 90) * shot.width as usize + canvas.x as usize + 100]
+    };
+    let plain = sample(&target);
+    saved.custom.background = Some(ThemeBackground { path: path.to_str().unwrap().into(), opacity: 55 });
+    config.write(keys::THEME, saved.clone()).unwrap();
+    let end = Instant::now() + TIMEOUT;
+    while sample(&target) == plain {
+        assert!(Instant::now() < end, "the graph never displayed the background");
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+    }
+    save_offscreen_png(&target, "background-55.png");
+    saved.custom.background.as_mut().unwrap().opacity = 0;
+    config.write(keys::THEME, saved.clone()).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    assert_eq!(sample(&target), plain);
+    saved.custom.background.as_mut().unwrap().opacity = 25;
+    config.write(keys::THEME, saved.clone()).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    assert_ne!(sample(&target), plain);
+    save_offscreen_png(&target, "background-25.png");
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    ctx.input.pointer = Some((760., 520.));
+    ctx.input.scroll = 680.;
+    step_frames(&mut ctx, &mut target, &mut app, 10);
+    save_offscreen_png(&target, "background-settings.png");
+    let mut tall = offscreen_with_jp_fonts(1280., 1900., 1.);
+    step_frames(&mut ctx, &mut tall, &mut app, 6);
+    click_access_node(&mut ctx, &mut tall, &mut app, &words::REMOVE_IMAGE.to_string());
+    let end = Instant::now() + TIMEOUT;
+    while config.read(keys::THEME).custom.background.is_some() {
+        assert!(Instant::now() < end, "remove the reference");
+        step_frames(&mut ctx, &mut tall, &mut app, 2);
+    }
+    assert!(path.is_file());
+    step_frames(&mut ctx, &mut tall, &mut app, 6);
+    click_access_node(&mut ctx, &mut tall, &mut app, &words::CHOOSE_IMAGE.to_string());
+    let key = DialogKey::new("theme-background");
+    assert!(dialogs.is_pending(&key));
+    dialogs.finish(&key, DialogOutcome::Picked(vec![path.clone()]));
+    let end = Instant::now() + TIMEOUT;
+    while config.read(keys::THEME).custom.background.is_none() {
+        assert!(Instant::now() < end, "save the original path");
+        step_frames(&mut ctx, &mut tall, &mut app, 2);
+    }
+    assert_eq!(config.read(keys::THEME), saved);
+    app.open_graph_workspace();
+    saved.custom.background.as_mut().unwrap().path = dir.path().join("missing.png").to_str().unwrap().into();
+    config.write(keys::THEME, saved).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    assert_eq!(sample(&target), plain);
+    assert!(path.exists());
+    run.shutdown();
+}
+
+#[test]
 fn light_presets_follow_the_window_between_settings_and_graph() {
     use astarot_core::config::keys;
     let _lang = astarot_i18n::testing::use_language("ja");

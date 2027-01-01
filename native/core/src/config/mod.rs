@@ -29,7 +29,7 @@ pub use persistence::{
     SaveFailed, SaveOutcome, SaveRecovered, SecretFailed, SecretStored, UnreadableBackupNotice,
     infer_linux_ui_language, linux_ui_language_from_env, to_python_json, version_newer,
 };
-pub use bootstrap::{Theme, ThemeColors};
+pub use bootstrap::{Theme, ThemeBackground, ThemeColors};
 pub use objects::{
     AvailabilityMap, AvatarParameters, CaptureRegion, EngineVoices, ExperimentalFeatures, ExternalCliTranslation, HotkeyBindings, HotkeyEntry, MessageAffixes, MessageFormat, ModelLanguages, ROUTE_IDS, RouteSwitch, RouteSwitches, SavedPhrase, SavedPhraseAudio, SavedPhrases, SavedWindowGeometry, TranslationAffixes,
 };

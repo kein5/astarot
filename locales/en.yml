@@ -674,6 +674,12 @@ config_page:
         ui_language:
             label: "UI language"
         theme:
+            background: "Background image"
+            background_desc: "Only the node graph in the custom theme shows this image. Moving the file breaks the link."
+            choose_image: "Choose image"
+            remove_image: "Remove image"
+            opacity: "Image opacity"
+            image_error: "Cannot open this image. Choose a PNG, JPEG or WebP up to 24 MiB, 8192 pixels per side and 24 megapixels."
             label: "Theme"
             desc: "Choose colors for the main window, settings and dialogs."
             dark: "Dark"

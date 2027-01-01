@@ -70,6 +70,22 @@ pub struct Theme {
 pub struct ThemeColors {
     pub base: String,
     pub accent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<ThemeBackground>,
+}
+
+/// A local reference, never the contents of the user's image.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeBackground {
+    pub path: String,
+    pub opacity: u8,
+}
+
+impl ThemeBackground {
+    pub(crate) fn valid(&self) -> bool {
+        self.opacity <= 100 && !self.path.trim().is_empty() && !self.path.contains('\0')
+    }
 }
 
 fn is_hex_color(value: &str) -> bool {
@@ -98,6 +114,7 @@ impl Theme {
             && self.preset.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
             && is_hex_color(&self.custom.base)
             && is_hex_color(&self.custom.accent)
+            && self.custom.background.as_ref().is_none_or(ThemeBackground::valid)
     }
 }
 
@@ -187,7 +204,7 @@ mod tests {
     }
 
     fn theme_of(preset: &str, base: &str, accent: &str) -> Theme {
-        Theme { preset: preset.into(), custom: ThemeColors { base: base.into(), accent: accent.into() } }
+        Theme { preset: preset.into(), custom: ThemeColors { base: base.into(), accent: accent.into(), background: None } }
     }
 
     #[test]

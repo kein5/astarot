@@ -226,7 +226,7 @@ impl App for Host {
                 }
                 PageId::Appearance => {
                     self.appearance.poll(&link, false);
-                    let _ = self.appearance.show_look(ui, &theme, page, config, Some(&link));
+                    let _ = self.appearance.show_look(ui, &theme, page, config, Some(&link), None);
                     self.appearance.show_more(ui, &theme, page, config, Some(&link));
                 }
                 PageId::Hotkeys => {

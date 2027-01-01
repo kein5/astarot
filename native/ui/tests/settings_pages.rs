@@ -107,7 +107,7 @@ impl App for Host {
                     }
                 }
                 PageId::Appearance => {
-                    self.restart |= self.appearance.show_look(ui, &theme, page, &config, None);
+                    self.restart |= self.appearance.show_look(ui, &theme, page, &config, None, None);
                     self.appearance.show_more(ui, &theme, page, &config, None);
                 }
                 PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),

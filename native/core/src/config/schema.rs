@@ -229,7 +229,7 @@ pub(super) fn normalize_theme(value: &Value) -> Option<Value> {
         && preset.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
         && preset.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     let custom = value.get("custom")?.as_object()?;
-    if !id || custom.len() != 2 {
+    if !id || custom.len() != 2 + usize::from(custom.contains_key("background")) {
         return None;
     }
     let color = |name: &str| {
@@ -237,7 +237,15 @@ pub(super) fn normalize_theme(value: &Value) -> Option<Value> {
         let digits = hex.strip_prefix('#')?;
         (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
     };
-    Some(json!({ "preset": preset, "custom": { "base": color("base")?, "accent": color("accent")? } }))
+    let mut normalized = json!({ "preset": preset, "custom": { "base": color("base")?, "accent": color("accent")? } });
+    if let Some(value) = custom.get("background") {
+        let image = <super::ThemeBackground as serde::Deserialize>::deserialize(value).ok()?;
+        if !image.valid() {
+            return None;
+        }
+        normalized["custom"]["background"] = value.clone();
+    }
+    Some(normalized)
 }
 
 /// The app's theme (#965): the preset in use and the user's own two colours, kept while a preset
@@ -1278,7 +1286,7 @@ pub fn keys() -> Vec<Key> {
         // How the model catalogs lay out their cards: "grid" or "list" (the settings' catalogs). It
         // changes no model and no feature.
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| CATALOG_LAYOUTS.contains(&s)))),
-        // The app's theme (#965): its colours only. It changes no feature.
+        // The palette and optional custom graph image change no feature.
         key("THEME", theme()),
         key("SPEAKER_THRESHOLD", managed(Ty::Int, false, |v, ctx| {
             v.as_i64().is_some_and(|v| v >= 0 && v <= ctx.get("MAX_SPEAKER_THRESHOLD").as_i64().unwrap_or(0))

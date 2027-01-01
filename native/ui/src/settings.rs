@@ -1890,6 +1890,7 @@ impl App for SettingsApp {
         let mut toggle_mute_clicked = false;
         let mut open_graph_clicked = false;
         let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
+        self.node_graph.canvas.background.update(ui, &self.applied_theme);
         let graph_workspace = self.graph_workspace;
         // The sidebar lists the workflows beside the graph, the resources and the settings alike.
         let projects: Projects = {
@@ -4509,7 +4510,11 @@ impl SettingsApp {
             if let Some(link) = &link {
                 self.appearance.poll(link, false);
             }
-            restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref());
+            restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref(), Some(crate::appearance_page::BackgroundControls {
+                dialogs: self.platform.dialogs.as_ref(),
+                preview: self.node_graph.canvas.background.bitmap.as_ref(),
+                failed: self.node_graph.canvas.background.failed(),
+            }));
         } else {
             // Also on the captions' page, which shows the caption font: a color typed on the
             // Appearance page is saved as on any other page.
