@@ -134,6 +134,7 @@ pub struct AppearancePage {
     writes: Writes,
     background_sliders: crate::setting_rows::Sliders,
     picker_failed: bool,
+    pub(crate) reload_background: bool,
     texts: Texts,
     /// The languages no installed font can show in the captions, as the core names them.
     missing: Vec<String>,
@@ -386,7 +387,9 @@ impl AppearancePage {
                         path: path.to_owned(),
                         opacity: saved.custom.background.as_ref().map_or(25, |image| image.opacity),
                     });
+                    self.reload_background = next.custom.background == saved.custom.background;
                     self.picker_failed = false;
+                    ui.request_repaint();
                 } else {
                     self.picker_failed = true;
                 }

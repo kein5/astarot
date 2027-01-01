@@ -84,7 +84,7 @@ pub struct ThemeBackground {
 
 impl ThemeBackground {
     pub(crate) fn valid(&self) -> bool {
-        self.opacity <= 100 && !self.path.trim().is_empty() && !self.path.contains('\0')
+        self.opacity <= 100 && std::path::Path::new(&self.path).is_absolute() && !self.path.contains('\0')
     }
 }
 

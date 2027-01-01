@@ -1890,6 +1890,9 @@ impl App for SettingsApp {
         let mut toggle_mute_clicked = false;
         let mut open_graph_clicked = false;
         let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
+        if std::mem::take(&mut self.appearance.reload_background) {
+            self.node_graph.canvas.background = Default::default();
+        }
         self.node_graph.canvas.background.update(ui, &self.applied_theme);
         let graph_workspace = self.graph_workspace;
         // The sidebar lists the workflows beside the graph, the resources and the settings alike.

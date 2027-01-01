@@ -6543,6 +6543,7 @@ fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing()
         assert!(Instant::now() < end, "the graph never displayed the background");
         step_frames(&mut ctx, &mut target, &mut app, 2);
     }
+    let strong = sample(&target);
     save_offscreen_png(&target, "background-55.png");
     saved.custom.background.as_mut().unwrap().opacity = 0;
     config.write(keys::THEME, saved.clone()).unwrap();
@@ -6552,6 +6553,7 @@ fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing()
     config.write(keys::THEME, saved.clone()).unwrap();
     step_frames(&mut ctx, &mut target, &mut app, 6);
     assert_ne!(sample(&target), plain);
+    assert_ne!(sample(&target), strong);
     save_offscreen_png(&target, "background-25.png");
     app.open_common_settings();
     app.settings_frame_mut().open_page(PageId::Appearance);

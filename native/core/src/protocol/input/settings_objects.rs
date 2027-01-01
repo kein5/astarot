@@ -892,9 +892,9 @@ mod tests {
     #[test]
     fn theme_and_message_format_validate_exact_shapes() {
         let mut data = json!({"preset":"custom","custom":{"base":"#14203a","accent":"#6ea8fe",
-            "background":{"path":"/pictures/sky.png","opacity":25}}});
+            "background":{"path":std::env::temp_dir().join("sky.png"),"opacity":25}}});
         assert_eq!(Option::<ThemeInput>::from_request(&data).unwrap().to_value(), data);
-        for bad in [json!({"path":"","opacity":25}), json!({"path":"x","opacity":101}),
+        for bad in [json!({"path":"relative.png","opacity":25}), json!({"path":std::env::temp_dir(),"opacity":101}),
                     json!({"path":"x","opacity":20,"extra":1}), Value::Null] {
             data["custom"]["background"] = bad;
             assert!(Option::<ThemeInput>::from_request(&data).is_none());
