@@ -753,8 +753,8 @@ fn the_theme_starts_as_graphite_and_keeps_the_preset_and_the_own_colours_chosen(
     assert_eq!(ui.ok("/set/data/theme", Some(json!({ "preset": "a_newer_preset_2", "custom": saved["custom"] })))["preset"],
         "a_newer_preset_2");
     for bad in [
-        json!("midnight"),
-        json!({ "preset": "midnight" }),
+        json!("nocturnal"),
+        json!({ "preset": "nocturnal" }),
         json!({ "preset": "Midnight", "custom": default["custom"] }),
         json!({ "preset": "", "custom": default["custom"] }),
         json!({ "preset": "2nd", "custom": default["custom"] }),

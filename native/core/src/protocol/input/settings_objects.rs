@@ -900,16 +900,16 @@ mod tests {
             assert!(Option::<ThemeInput>::from_request(&data).is_none());
         }
         let theme = Option::<ThemeInput>::from_request(&json!({
-            "preset": "midnight",
+            "preset": "nocturnal",
             "custom": { "base": "#14203A", "accent": "#6EA8FE" }
         }))
         .unwrap();
         assert_eq!(
             theme.to_value(),
-            json!({ "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })
+            json!({ "preset": "nocturnal", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })
         );
         assert_eq!(Option::<ThemeInput>::from_request(&json!({ "preset": "Bad", "custom": { "base": "#000000", "accent": "#ffffff" } })), None);
-        assert_eq!(Option::<ThemeInput>::from_request(&json!({ "preset": "midnight", "custom": { "base": "red", "accent": "#ffffff" } })), None);
+        assert_eq!(Option::<ThemeInput>::from_request(&json!({ "preset": "nocturnal", "custom": { "base": "red", "accent": "#ffffff" } })), None);
 
         let format = Option::<MessageFormatInput>::from_request(&json!({
             "separator": " ",

@@ -94,9 +94,16 @@ fn is_hex_color(value: &str) -> bool {
 }
 
 impl Theme {
-    /// Segal lists Diurnal under its old ID, as do older settings.
+    /// Keep old settings readable after Segal retired these preset IDs.
     pub fn preset_id(id: &str) -> &str {
-        if id == "paper" { "diurnal" } else { id }
+        match id {
+            "paper" => "diurnal",
+            "lilac" => "indigo",
+            "lagoon" => "burgundy",
+            "midnight" => "nocturnal",
+            "rose" => "amber",
+            _ => id,
+        }
     }
 
     /// The theme a saved `THEME` holds, when it is one [`Theme::is_valid`] allows.
@@ -267,20 +274,18 @@ mod tests {
 
     #[test]
     fn the_saved_theme_is_read_when_it_is_valid() {
-        let midnight = theme_of("midnight", "#14203a", "#6ea8fe");
         let read = |text: &str| BootstrapConfig::parse(text).theme().cloned();
-        assert_eq!(
-            read(
-                r##"{"UI_LANGUAGE": "en", "THEME": {"preset": "midnight", "custom": {"base": "#14203a", "accent": "#6ea8fe"}}}"##
-            ),
-            Some(midnight)
-        );
-        assert_eq!(
-            read(
-                r##"{"THEME": {"preset": "paper", "custom": {"base": "#14203a", "accent": "#6ea8fe"}}}"##
-            ),
-            Some(theme_of("diurnal", "#14203a", "#6ea8fe"))
-        );
+        for (saved, current) in [
+            ("paper", "diurnal"),
+            ("lilac", "indigo"),
+            ("lagoon", "burgundy"),
+            ("midnight", "nocturnal"),
+            ("rose", "amber"),
+        ] {
+            let theme = theme_of(saved, "#14203a", "#6ea8fe");
+            let text = serde_json::json!({ "THEME": theme }).to_string();
+            assert_eq!(read(&text), Some(theme_of(current, "#14203a", "#6ea8fe")));
+        }
         // A user's own colours, and fields a later version may add.
         assert_eq!(read(r##"{"THEME": {"preset": "custom", "custom": {"base": "#102030", "accent": "#ABCDEF", "glow": 1}, "v": 2}}"##),
             Some(theme_of("custom", "#102030", "#ABCDEF")));

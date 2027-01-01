@@ -678,18 +678,20 @@ config_page:
             desc: "주요 창, 설정 및 대화에 대한 색상을 선택합니다."
             dark: "어둡게"
             light: "밝게"
-            # The presets' names are the same English names in every language. `dark_plum` is the id
-            # under which saved settings know Lilac.
+            # Preset names are the same in every language.
             presets:
                 graphite: "Graphite"
-                dark_plum: "Lilac"
-                midnight: "Midnight"
-                lagoon: "Lagoon"
+                amber: "Amber"
+                nocturnal: "Nocturnal"
                 forest: "Forest"
-                rose: "Rose"
-                diurnal: "Diurnal"
+                indigo: "Indigo"
+                burgundy: "Burgundy"
                 tabloid: "Tabloid"
                 papyrus: "Papyrus"
+                diurnal: "Diurnal"
+                celeste: "Celeste"
+                sakura: "Sakura"
+                wisteria: "Wisteria"
             custom: "Custom"
             base:
                 label: "Base"
