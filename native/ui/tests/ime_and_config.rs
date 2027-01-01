@@ -918,7 +918,9 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
         .with_close_config_on_exit(false)
         .with_bench_disabled();
-    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    // AccessKit clips bounds to the viewport. Keep all three switches below the theme
+    // previews visible together so the pixel and alignment checks cover each label.
+    let mut target = Offscreen::with_fonts(860.0, 2600.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
