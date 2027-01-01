@@ -6521,14 +6521,6 @@ fn light_presets_follow_the_window_between_settings_and_graph() {
             .find(|p| astarot_core::config::Theme::preset_id(p.id) == id)
             .unwrap()
             .name();
-        if !ctx
-            .accessibility()
-            .nodes
-            .iter()
-            .any(|(_, n)| n.role() == Role::Button && n.label() == Some(name))
-        {
-            click_access_node(&mut ctx, &mut target, &mut app, &format!("  {name}"));
-        }
         ctx.input.pointer = None;
         step_frames(&mut ctx, &mut target, &mut app, 8);
         save_offscreen_png(&target, &format!("{id}-settings.png"));

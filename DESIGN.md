@@ -151,7 +151,7 @@ The palette of Lilac comes from the three ASTAROT brand colors (`docs/brand/asta
 
 ### Steps and themes
 
-The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The theme picker groups the six dark presets and custom colors under Dark, and Tabloid, Papyrus, Diurnal, Celeste, Sakura and Wisteria under Light. ASTAROT saves Diurnal as `diurnal` and migrates the old ID `paper` when it loads settings.
+The app takes its colors from two scales of ten steps, one from the theme's accent color and one from its base color. Each role takes one step. In the theme Lilac the two colors are Lilac and Dark Plum. The other dark presets, Graphite among them, and the user's own two colors derive their steps from Lilac's: each step keeps its lightness and takes the hue of the new color. [Segal theme for CPUI](docs/design/components/segal-theme.md) lists the steps, the roles and the tests. Graphite remains the default. The Design page shows six dark presets under Dark and six light presets under Light. A check mark identifies the selected theme. Custom colors follow both groups. ASTAROT saves Diurnal as `diurnal` and migrates the old ID `paper` when it loads settings.
 
 The front matter holds the values of the theme Lilac, which are also those of the user guide. One differs in the app: the primary fill under the pointer is `state-active` (`#b797f8`). The user guide takes `primary-hover` from here.
 
@@ -618,7 +618,7 @@ Lilacの配色はASTAROTのブランドの3色（`docs/brand/astarot/`）から�
 
 Graphiteを含むほかのダークプリセットと利用者が決めた2色では、Lilacの段をもとに段を作ります。それぞれの段の明るさを保ち、色相を新しい色に合わせます。
 
-段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。テーマ選択ではダークに6種類とカスタムを、ライトに Tabloid、Papyrus、Diurnal、Celeste、Sakura、Wisteria を並べます。Diurnal は `diurnal` として保存します。設定を読み込むときに旧 ID の `paper` を `diurnal` に移行します。
+段と役割と試験の一覧は[CPUI版Segalのテーマ](docs/design/components/segal-theme.md)にあります。既定は Graphite です。「デザイン」にはダークとライトのテーマを6種類ずつ並べ、選択中のテーマにチェックマークを付けます。一覧の下でカスタム配色を選べます。Diurnal は `diurnal` として保存します。設定を読み込むときに旧 ID の `paper` を `diurnal` に移行します。
 
 front matterの値はテーマ「Lilac」のもので、利用者向けマニュアルの配色も同じ値です。アプリで違うのは1つだけで、ポインターを載せた主なボタンの塗りは`state-active`（`#b797f8`）です。`primary-hover`は利用者向けマニュアルがここから読みます。
 

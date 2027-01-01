@@ -1597,47 +1597,11 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
 // ------------------------------------------------------------------------- the Appearance page
 
 #[test]
-fn hovering_the_theme_field_keeps_its_face_and_the_open_previews_visible() {
-    let _language = astarot_i18n::testing::use_language("en");
-    let mut stage = Stage::on(PageId::Appearance);
-    let label = "Theme  Graphite";
-    let b = stage.node(Role::Button, label).bounds().expect("theme field");
-    let center = (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
-    // Compare the swatch, name and arrow, leaving out the border and focus ring.
-    let face = |stage: &Stage| {
-        let snap = stage.target.snapshot();
-        let mut pixels = Vec::new();
-        for y in b.y0 as usize + 5..b.y1 as usize - 5 {
-            let row = y * snap.width as usize;
-            pixels.extend_from_slice(&snap.pixels[row + b.x0 as usize + 6..row + b.x1 as usize - 6]);
-        }
-        pixels
-    };
-    let resting = face(&stage);
-    stage.ctx.input.pointer = Some(center);
-    stage.frames(3);
-    assert!(face(&stage) == resting, "hover covered the theme field");
-    stage.click(Role::Button, label);
-    let preview = stage.node(Role::Button, "Wisteria").bounds().expect("preview");
-    stage.ctx.input.pointer = Some(center);
-    stage.frames(3);
-    stage.ctx.input.pointer = Some((((preview.x0 + preview.x1) / 2.0) as f32, ((preview.y0 + preview.y1) / 2.0) as f32));
-    stage.frames(3);
-    assert_eq!(stage.node(Role::Button, label).toggled(), Some(Toggled::True));
-    assert!(stage.find(Role::Button, "Wisteria").is_some());
-}
-
-#[test]
 fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Appearance);
-    assert!(stage.find(Role::Button, "Nocturnal").is_none());
-    // The theme opens from the whole width of its field, which lines up with the choice above it.
-    let span = |stage: &Stage, role, name| stage.node(role, name).bounds().map(|at| (at.x0.round(), at.x1.round()));
-    assert_eq!(span(&stage, Role::Button, "Theme  Graphite"), span(&stage, Role::ComboBox, "UI language"));
-    stage.click(Role::Button, "Theme  Graphite");
     assert!(stage.says("Dark") && stage.says("Light"));
-    for name in ["Diurnal", "Tabloid", "Papyrus", "Celeste", "Sakura", "Wisteria"] {
+    for name in ["Burgundy", "Forest", "Amber", "Indigo", "Diurnal", "Tabloid", "Papyrus", "Celeste", "Sakura", "Wisteria"] {
         assert_eq!(stage.node(Role::Button, name).toggled(), Some(Toggled::False));
     }
     // The language of the screen and the theme preview cards, as they are saved.
