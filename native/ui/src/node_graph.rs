@@ -232,6 +232,8 @@ pub enum NodeGraphAction {
     OpenSettings,
     OpenResourceDialog,
     OpenHotkeyList,
+    /// The leave guard allowed the navigation and its target was found.
+    NodeOpened,
     SaveProject { draft_id: u64, project: Box<Project> },
     /// Brings a workflow in from a file, or writes one to a file.
     Files(FileAction),
@@ -2728,10 +2730,13 @@ impl NodeGraphViewState {
 
     /// Shows the node in the open workflow. What runs can be older than the workflow, where the
     /// node may be gone.
-    fn show_node(&mut self, node: String, cx: &NodeGraphContext<'_>) {
+    fn show_node(&mut self, node: String, cx: &NodeGraphContext<'_>) -> bool {
         let project = self.current_project(cx.projects);
         if project.graph.nodes.iter().any(|each| each.id == node) {
             self.apply_search_action(SearchAction::JumpToNode(node), &project, cx.width >= RIGHT_DRAWER_BREAKPOINT);
+            true
+        } else {
+            false
         }
     }
 

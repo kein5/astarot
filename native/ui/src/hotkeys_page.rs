@@ -88,6 +88,15 @@ fn list_groups() -> [(astarot_i18n::Key, &'static [&'static str]); 5] {
     ]
 }
 
+/// A portal can assign a different chord, or leave a requested shortcut unassigned.
+/// Keep the desktop's localized description intact.
+fn displayed_keys<'a>(status: &'a ShortcutStatus, action: &str, requested: Vec<&'a str>) -> Vec<&'a str> {
+    match status {
+        ShortcutStatus::Active { assigned, .. } => assigned.get(action).map(String::as_str).into_iter().collect(),
+        _ => requested,
+    }
+}
+
 fn shortcut_row(ui: &mut Ui<'_>, theme: &SegalTheme, action: &str, keys: &[&str]) {
     ui.row().w_fill().items_center().gap(theme.spacing.medium).children(|ui| {
         ui.text(action_label(action)).w_fill();
@@ -101,7 +110,8 @@ fn shortcut_row(ui: &mut Ui<'_>, theme: &SegalTheme, action: &str, keys: &[&str]
 
 impl HotkeysPage {
     /// Reading the list neither enters recording mode nor pauses global shortcuts.
-    pub(crate) fn show_list(&self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config) {
+    pub(crate) fn show_list(&self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) {
+        let status = hotkeys.desktop().map(|desktop| desktop.status()).unwrap_or_default();
         let bindings = config.hotkey_bindings();
         let served = served_actions(config);
         for (title, actions) in list_groups() {
@@ -113,7 +123,7 @@ impl HotkeysPage {
                 ui.heading(title.to_string());
                 for action in visible {
                     let keys = saved_keys(&bindings, action).unwrap_or_default();
-                    shortcut_row(ui, theme, action, &keys.iter().map(String::as_str).collect::<Vec<_>>());
+                    shortcut_row(ui, theme, action, &displayed_keys(&status, action, keys.iter().map(String::as_str).collect()));
                 }
             });
         }
@@ -121,7 +131,7 @@ impl HotkeysPage {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                 ui.heading(astarot_i18n::keys::node_graph::sidebar::WORKFLOWS.to_string());
                 for binding in &self.workflow {
-                    shortcut_row(ui, theme, &binding.id.0, &binding.accelerator.split('+').collect::<Vec<_>>());
+                    shortcut_row(ui, theme, &binding.id.0, &displayed_keys(&status, &binding.id.0, binding.accelerator.split('+').collect()));
                 }
             });
         }
@@ -1215,6 +1225,17 @@ mod tests {
         // Its own keys are not another action's.
         assert_eq!(taken_by(&saved, "toggle_tts", &chord), None);
         assert_eq!(taken_by(&saved, "toggle_translation", &Chord::from_keys(&["Ctrl", "R"]).unwrap()), None);
+    }
+
+    #[test]
+    fn the_list_uses_the_desktop_assignment_even_when_the_request_was_different() {
+        let status = ShortcutStatus::Active {
+            configurable: true,
+            assigned: std::sync::Arc::new([("toggle_translation".into(), "Ctrl+Y".into())].into()),
+        };
+        assert_eq!(displayed_keys(&status, "toggle_translation", vec!["Ctrl", "T"]), ["Ctrl+Y"]);
+        assert!(displayed_keys(&status, "stop_all", vec!["Ctrl", "S"]).is_empty());
+        assert_eq!(displayed_keys(&ShortcutStatus::Empty, "toggle_translation", vec!["Ctrl", "T"]), ["Ctrl", "T"]);
     }
 
     #[test]

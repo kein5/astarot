@@ -5624,6 +5624,30 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
 }
 
 #[test]
+fn the_resources_dialog_keeps_measuring_over_common_settings() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    open_resources(&mut ctx, &mut target, &mut app);
+    let measuring = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
+    let end = Instant::now() + TIMEOUT;
+    while ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(measuring.as_str()))) {
+        assert!(Instant::now() < end, "the settings page cancelled the measurement");
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+    }
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+    assert!(!app.is_graph_workspace());
+    assert_eq!(app.settings_frame().page(), PageId::Appearance);
+    run.shutdown();
+}
+
+#[test]
 fn the_resources_are_measured_beside_another_window_that_has_the_keyboard() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();

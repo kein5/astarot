@@ -86,7 +86,7 @@ On Settings → "Saved phrases", expand the audio settings for a phrase to see w
 
 ### Hotkeys
 
-Choose Hotkeys in the sidebar to see the list of shortcuts. To change a shortcut or check for conflicts, open Settings and choose Hotkeys. If two actions share a key, change one of them.
+Open Hotkeys directly from the sidebar. Each action shows its key and any conflicts. If two actions share a key, change one of them.
 
 Under Settings → "Hotkeys" you can assign keys to the actions below. Stop and mute controls are at the top. Open "More settings" for the language shortcuts.
 

@@ -2444,7 +2444,7 @@ impl App for SettingsApp {
                                 }
                             }
                         }
-                        SidebarDialog::Hotkeys => self.hotkeys_page.show_list(ui, &theme, &self.config),
+                        SidebarDialog::Hotkeys => self.hotkeys_page.show_list(ui, &theme, &self.config, self.platform.hotkeys.as_ref()),
                         SidebarDialog::Settings => unreachable!(),
                     });
                     let bar_cx = NodeGraphContext { width: size.0 - 2. * theme.spacing.medium, ..workspace_cx };
@@ -2477,6 +2477,14 @@ impl App for SettingsApp {
         let requested = graph_actions.iter().any(|a| matches!(a, NodeGraphAction::ApplyProject(_)));
         for action in graph_actions {
             match action {
+                NodeGraphAction::NodeOpened => {
+                    if self.sidebar_dialog == Some(SidebarDialog::Settings) {
+                        ui.close_dialog(SIDEBAR_DIALOG);
+                        self.sidebar_dialog = None;
+                        self.graph_workspace = true;
+                        ui.request_repaint();
+                    }
+                }
                 NodeGraphAction::OpenHotkeyList => {
                     self.sidebar_dialog = Some(SidebarDialog::Hotkeys);
                     ui.request_repaint();
@@ -4966,7 +4974,7 @@ impl SettingsApp {
             if let Some(ResourcesAction::OpenPage(target)) = self.resources.show(ui, theme, page, &self.config, link.as_deref()) {
                 self.page_to_open = Some(target);
             }
-        } else {
+        } else if self.sidebar_dialog != Some(SidebarDialog::Resources) {
             self.resources.left();
         }
 
@@ -5666,6 +5674,31 @@ mod tests {
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         (dir, app)
+    }
+
+    #[test]
+    fn settings_node_link_closes_only_after_the_graph_finds_the_node() {
+        let _lang = astarot_i18n::testing::use_language("en");
+        let (_dir, mut app) = settings_for_test();
+        let project = astarot_core::controller::messages::plan::Project::from_config(&app.config);
+        let node = project.graph.nodes[0].id.clone();
+        app.graph_workspace = false;
+        app.sidebar_dialog = Some(SidebarDialog::Settings);
+        let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+        let mut target = cpui::Offscreen::new(1280., 720., 1.).unwrap();
+        let mut draw = |app: &mut SettingsApp| {
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, app);
+            }
+        };
+        draw(&mut app);
+        app.node_graph.open_node(project.id, "missing".into());
+        draw(&mut app);
+        assert!(app.sidebar_dialog == Some(SidebarDialog::Settings));
+        app.node_graph.open_node(project.id, node.clone());
+        draw(&mut app);
+        assert!(app.graph_workspace && app.sidebar_dialog.is_none());
+        assert_eq!(app.node_graph.selected_node_id(), Some(node.as_str()));
     }
 
     #[test]
