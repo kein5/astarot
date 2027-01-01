@@ -1043,7 +1043,9 @@ impl NodeGraphViewState {
             })
         });
         self.sidebar.note(&open);
-        if current {
+        // F6 enters at the workflow list on both the graph and the list, even
+        // though only the button for the current screen is highlighted.
+        if self.sidebar.page.shows_workflows() {
             self.sidebar.area.entry = Some(open);
         }
         // While the list is open, it stands on a page of its own and keeps its own focus.
