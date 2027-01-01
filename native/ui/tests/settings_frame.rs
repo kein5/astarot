@@ -431,7 +431,8 @@ fn a_page_without_content_says_that_its_settings_are_not_ready() {
 #[test]
 fn a_feature_shows_its_name_without_the_bracket_and_keeps_the_whole_as_its_name() {
     let _language = astarot_i18n::testing::use_language("ja");
-    let stage = Stage::new();
+    // AccessKit reports only the visible part of a row. Show all rows at once.
+    let stage = Stage::tall();
     // The accessible name is the whole label, with the short name in its bracket; the row shows
     // the name before the bracket (`split_feature_label`).
     assert!(stage.find(Role::Link, "テキスト読み上げ（TTS）").is_some());
@@ -441,7 +442,7 @@ fn a_feature_shows_its_name_without_the_bracket_and_keeps_the_whole_as_its_name(
         .filter(|page| !page.spec().hidden)
         .map(|page| stage.rect(Role::Link, &label(page)).h)
         .collect();
-    assert!(heights.windows(2).all(|pair| pair[0] == pair[1]), "{heights:?}");
+    assert!(heights[0] > 0. && heights.windows(2).all(|pair| pair[0] == pair[1]), "{heights:?}");
 }
 
 fn settings_contract() -> Value {
@@ -988,6 +989,8 @@ fn the_menu_and_the_page_stay_inside_the_window_at_every_size_and_scale() {
                 // The page has the whole width until the button opens the menu over it.
                 assert_eq!((layout.menu.w, layout.page.w), (0.0, layout.pane.w), "{at}");
                 assert_eq!(stage.labels(Role::Link).len(), 0, "{at}");
+                // The outer scroll view can start with the button above the viewport.
+                stage.tab_to(Role::Button, MENU_BUTTON);
                 stage.click(Role::Button, MENU_BUTTON);
             } else {
                 // Side by side, neither over the other.
@@ -1229,9 +1232,10 @@ fn long_japanese_names_stay_on_one_line_inside_the_menu() {
     for percent in [100, 200] {
         let theme = SegalTheme::lilac().with_ui_scaling(percent).with_reduced_motion(true);
         let scale = percent as f32 / 100.0;
-        let mut stage = Stage::with(theme, 1000.0 * scale, 700.0 * scale, false);
+        let mut stage = Stage::with(theme, 1000.0 * scale, 1500.0 * scale, false);
         let menu = stage.frame().layout().menu;
         let first = stage.rect(Role::Link, &label(PageId::Translation));
+        assert!(first.h > 0.);
         // The longest names of the menu: one row high, inside the rail.
         for page in [PageId::Rvc, PageId::Tts, PageId::Ocr, PageId::ExperimentalFeatures] {
             let row = stage.rect(Role::Link, &label(page));

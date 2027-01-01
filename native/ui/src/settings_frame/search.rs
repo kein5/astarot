@@ -1739,16 +1739,19 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::appearance::theme::DESC),
         &[
             config_page::appearance::theme::presets::GRAPHITE,
-            config_page::appearance::theme::presets::DARK_PLUM,
-            config_page::appearance::theme::presets::MIDNIGHT,
-            config_page::appearance::theme::presets::LAGOON,
+            config_page::appearance::theme::presets::AMBER,
+            config_page::appearance::theme::presets::NOCTURNAL,
             config_page::appearance::theme::presets::FOREST,
-            config_page::appearance::theme::presets::ROSE,
-            config_page::appearance::theme::DARK,
-            config_page::appearance::theme::LIGHT,
-            config_page::appearance::theme::presets::DIURNAL,
+            config_page::appearance::theme::presets::INDIGO,
+            config_page::appearance::theme::presets::BURGUNDY,
             config_page::appearance::theme::presets::TABLOID,
             config_page::appearance::theme::presets::PAPYRUS,
+            config_page::appearance::theme::presets::DIURNAL,
+            config_page::appearance::theme::presets::CELESTE,
+            config_page::appearance::theme::presets::SAKURA,
+            config_page::appearance::theme::presets::WISTERIA,
+            config_page::appearance::theme::DARK,
+            config_page::appearance::theme::LIGHT,
             config_page::appearance::theme::CUSTOM,
         ],
     ),
@@ -2571,6 +2574,16 @@ mod tests {
 
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
+    }
+
+    #[test]
+    fn every_theme_name_finds_the_picker_in_both_languages() {
+        for language in ["en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            for preset in segal_cpui::themes::ALL_PRESETS {
+                assert!(found(preset.name(), language).contains(&"appearance.theme"), "{language}: {}", preset.name());
+            }
+        }
     }
 
     #[test]

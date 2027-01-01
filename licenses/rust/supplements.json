@@ -174,10 +174,10 @@
       },
       "note": "Published from 8271551172eb6fa4cba47369aedd93790c623df9. Use the matching upstream repository texts."
     },
-    "segal-cpui-macros-0.5.1": {
+    "segal-cpui-macros-0.6.1": {
       "license": "MIT",
       "files": {
-        "LICENSE": "https://github.com/kein5/segal/blob/17d899a99790ef65cf8116e5a3c2fb6be8a0146f/LICENSE"
+        "LICENSE": "https://github.com/kein5/segal/blob/c3d88b65bdccd78fe44db2a7696c9f82e2031c45/LICENSE"
       },
       "note": "The macros package omits the license file. The sibling segal-cpui package includes the repository license at the same commit, as recorded in both .cargo_vcs_info.json files."
     },

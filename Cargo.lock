@@ -795,8 +795,8 @@ dependencies = [
  "astarot-app-identity",
  "astarot-core",
  "astarot-i18n",
- "astarot-overlay",
  "astarot-ops",
+ "astarot-overlay",
  "astarot-platform",
  "astarot-transcription",
  "astarot-vr-overlay",
@@ -2708,14 +2708,15 @@ dependencies = [
 
 [[package]]
 name = "cpui"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "238c63fa9c57ca44f14883eba22430314958aabe1a27d6872f11a95a30049687"
+checksum = "b0a645f17282ff28dcaed9b23f9ed1ae43d1d9c2de7aae25468d0b28a1b1ca2c"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_winit",
  "cpui-icons",
  "cpui-render",
+ "encoding_rs",
  "fluent-bundle",
  "fluent-langneg",
  "fluent-syntax",
@@ -2744,15 +2745,15 @@ dependencies = [
 
 [[package]]
 name = "cpui-icons"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d251bf5fa820a78614674f5e28c3fa4f48600cd6f52af32af5d3514403a0b40"
+checksum = "0106dcb72a9e76626f2311afea8c0c87900371e1bbfb5317661c38d9e8d1bf6a"
 
 [[package]]
 name = "cpui-render"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "923e5953e7bfdd3f512db2dc91292524b912d2b0ef46626b7c46cf3378fd6d8b"
+checksum = "5891e64ef429becf48aef97e26aa7ba28f3aff24f43b7123f6e5f7e08a13b0bd"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -2777,7 +2778,6 @@ dependencies = [
  "wayland-client",
  "web-sys",
  "web-time",
- "windows 0.62.2",
  "windows-sys 0.59.0",
  "winit",
  "x11rb 0.13.2",
@@ -6078,9 +6078,9 @@ dependencies = [
 
 [[package]]
 name = "segal-cpui"
-version = "0.5.1"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1e8dc9c0edbb4cbe675b43f124c0665fc33d6a11aa04ac512cd315fc45b473a"
+checksum = "358162fb6411ebfc1370942b588b09add2683af21c21b7de5d1647c5ff673581"
 dependencies = [
  "cpui",
  "segal-cpui-macros",
@@ -6089,9 +6089,9 @@ dependencies = [
 
 [[package]]
 name = "segal-cpui-macros"
-version = "0.5.1"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7f80cc1715a35d2ad8d07a36f7313fe51dac9a62ba0f7e0e5d3ef40f4ffca17"
+checksum = "98d8927b74ed33fb585baebce9d3c0776e2b2b25baee5602aaf11c5c9a96519e"
 
 [[package]]
 name = "self_cell"

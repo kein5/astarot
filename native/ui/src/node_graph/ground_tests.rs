@@ -2,7 +2,7 @@
 
 use astarot_core::controller::messages::plan::free_graph::PortKind;
 use super::{catalog::port_kind_color, graph_border};
-use segal_cpui::{PRESETS, SegalTheme, contrast_ratio, tint_over};
+use segal_cpui::{SegalTheme, contrast_ratio, themes::ALL_PRESETS, tint_over};
 use astarot_i18n::keys::node_graph::{self as ng, sidebar as words};
 use cpui::accesskit::Role;
 use cpui::{Color, Rect};
@@ -35,7 +35,7 @@ fn bare(shown: &Shown, graph: Rect) -> (f32, f32) {
 #[test]
 fn the_graph_stands_on_a_contrasting_ground_with_a_line_around_it() {
     let _language = astarot_i18n::testing::use_language("en");
-    for preset in PRESETS {
+    for preset in ALL_PRESETS {
         // The canvas, and the list a narrow window has in its place.
         for size in [(1280., 720.), (560., 720.)] {
             let at = format!("{} {size:?}", preset.id);
@@ -91,7 +91,7 @@ fn the_other_screens_keep_their_ground_and_have_no_line() {
 
 #[test]
 fn what_is_drawn_on_the_graphs_ground_can_be_read() {
-    for preset in PRESETS {
+    for preset in ALL_PRESETS {
         let theme = SegalTheme::from_colors(preset.colors);
         let (p, ground) = (theme.palette, graph_ground(&theme));
         let check = |what: &str, ink: Color, on: Color, least: f32| {

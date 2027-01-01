@@ -89,12 +89,12 @@ def test_small_settings_save_and_reopen(tmp_path):
                 # The value on the left and the dropdown button on the right must both fit.
                 picker = (small[0] - 45, preset_row)
                 click(picker)
-                # Lilac is on the first row at this width. Selecting a card leaves the grid open.
-                click(label('Lilac', small))
+                # Amber is on the first row at this width. Selecting a card leaves the grid open.
+                click(label('Amber', small))
                 click(picker)
                 # Read the field without the pointer over it.
                 xdo('mousemove', '--window', window, 10, 10)
             # Check the closed picker, not the entry in the open menu.
-            label('Lilac', small, row=preset_row)
+            label('Amber', small, row=preset_row)
             close_settings(process, window)
-            assert json.loads(config.read_text(encoding='utf-8'))['THEME']['preset'] == 'dark_plum'
+            assert json.loads(config.read_text(encoding='utf-8'))['THEME']['preset'] == 'amber'

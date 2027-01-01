@@ -177,7 +177,7 @@ fn whole_rows_stay_above_the_card_at_double_scale() {
             let rows: Vec<_> = ctx.accessibility().nodes.iter().filter_map(|(_, n)|
                 (n.role() == Role::Button && n.label()?.contains(" / 7  ")).then(|| n.bounds()).flatten()
             ).collect();
-            let whole = rows.iter().filter(|row| row.y0 >= 0. && row.y1 <= head.y0).count();
+            let whole = whole_workflow_rows(&rows, head.y0);
             assert_eq!(whole, expected, "height {height}, open {open}: {rows:?} {head:?}");
         }
         run.shutdown();

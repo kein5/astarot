@@ -244,7 +244,7 @@ pub(super) mod tests {
     use cpui::accesskit::{Node, Role};
     use cpui::{App, Context, Offscreen};
     use ng::sidebar as words;
-    use segal_cpui::node_card::{INACTIVE_OPACITY, STATUS_ACTIVE_GREEN};
+    use segal_cpui::node_card::INACTIVE_OPACITY;
     use std::time::Duration;
 
     pub(in crate::node_graph) struct Stage {
@@ -411,7 +411,7 @@ pub(super) mod tests {
                 ItemMark::Off => ((x + 4., y), segal_cpui::tint_over(p.secondary_text.alpha(INACTIVE_OPACITY), ground)),
                 ItemMark::Stopped => ((x + 4., y), p.state_warning),
                 ItemMark::Starting => ((x + 4., y), p.state_active),
-                ItemMark::Running => ((x + 4., y), STATUS_ACTIVE_GREEN),
+                ItemMark::Running => ((x + 4., y), p.success),
                 ItemMark::Attention => ((x, y - 2.), p.state_warning),
                 ItemMark::Failed => ((x, y), p.state_failed),
             };

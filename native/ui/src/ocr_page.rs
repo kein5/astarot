@@ -491,13 +491,13 @@ impl OcrPage {
                             self.edit_vr = false;
                         }
                         if vr {
-                            ui.segmented(&mut self.edit_vr).small().aria_label(text::region::LABEL)
-                                .aria_description(text::region::SOURCE_SWITCH).children(|group| {
-                                for (value, title) in [(false, text::region::DESKTOP_TAB), (true, text::region::VR_TAB)] {
-                                    let button = group.item(value, title).response();
-                                    page.tab_stop(&button);
-                                }
-                            });
+                            let buttons = crate::selection::tabs(
+                                ui, theme, &mut self.edit_vr, text::region::LABEL, Some(text::region::SOURCE_SWITCH),
+                                [(false, text::region::DESKTOP_TAB), (true, text::region::VR_TAB)],
+                            );
+                            for button in &buttons {
+                                page.tab_stop(button);
+                            }
                         }
                         self.show_region(ui, theme, page, config, link, vr && self.edit_vr);
                         switch_row(

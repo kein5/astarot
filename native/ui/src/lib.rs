@@ -56,6 +56,7 @@ pub mod saved_phrases_page;
 pub mod scroll_anchor;
 pub mod setting_rows;
 pub mod settings;
+mod selection;
 pub mod settings_frame;
 pub mod setup_progress;
 pub mod stream_servers;

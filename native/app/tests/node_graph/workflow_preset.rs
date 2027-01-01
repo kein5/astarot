@@ -386,7 +386,12 @@ fn a_low_window_scrolls_the_field_into_view_by_tab() {
     // The line above the graph has the open workflow. The field stands on the next one.
     let line = desk.get(Role::Button, &ng::bar::EDIT_COPY.to_string()).bounds().unwrap();
     let place = |desk: &Desk| desk.get(Role::Button, &desk.preset_field()).bounds().unwrap();
-    let seen = |desk: &Desk| place(desk).y0 >= 0.0 && place(desk).y1 as f32 <= desk.app.node_graph().canvas.viewport.y;
+    // A partly clipped field already ends at the viewport edge.
+    let height = f64::from(segal_cpui::island_height(&desk.app.theme()));
+    let seen = |desk: &Desk| {
+        let field = place(desk);
+        field.height() == height && field.y0 >= 0.0 && field.y1 as f32 <= desk.app.node_graph().canvas.viewport.y
+    };
     assert!(place(&desk).y0 >= line.y1 && !seen(&desk), "{:?}", place(&desk));
     desk.tab_to_preset_field();
     desk.frames(20);
