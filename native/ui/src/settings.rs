@@ -2173,9 +2173,6 @@ impl App for SettingsApp {
         if !graph_workspace && sidebar_dialog == Some(SidebarDialog::Resources) {
             self.read_graph_resources(ui, graph_online);
         }
-        if settings_dialog {
-            graph_actions = self.node_graph.show(ui, &workspace_cx);
-        }
         if graph_workspace {
             self.read_node_models(ui, &projects);
             self.device.left(&self.config, self.core_link.as_deref());
@@ -2378,6 +2375,8 @@ impl App for SettingsApp {
         };
         if let Some(size) = panel_size.filter(|_| settings_dialog) {
             show_sidebar_dialog(ui, &theme, SidebarDialog::Settings, size, settings_body);
+            // A node link can ask about unsaved edits. Draw that question above Settings.
+            graph_actions.extend(self.node_graph.show(ui, &workspace_cx));
         } else {
             settings_body(ui);
         }

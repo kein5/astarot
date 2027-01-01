@@ -5659,14 +5659,22 @@ fn the_resources_are_measured_beside_another_window_that_has_the_keyboard() {
     let measuring = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
     let waits = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(measuring.as_str())));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
-    for settings in [false, true] {
-        if settings {
+    for view in ["graph dialog", "resources settings", "dialog over common settings"] {
+        if view == "resources settings" {
             click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCE_SETTINGS.to_string());
             assert_eq!(app.settings_frame().page().id(), "resources");
+        } else if view == "dialog over common settings" {
+            dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+            app.open_common_settings();
+            app.settings_frame_mut().open_page(PageId::Appearance);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert!(!app.is_graph_workspace());
+            click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+            assert!(sidebar_dialog_open(&ctx, ng::sidebar::RESOURCES));
         }
         let deadline = Instant::now() + TIMEOUT;
         while waits(&ctx) {
-            assert!(Instant::now() < deadline, "nothing was measured (the settings' page: {settings})");
+            assert!(Instant::now() < deadline, "nothing was measured in {view}");
             std::thread::sleep(std::time::Duration::from_millis(20));
             step_frames(&mut ctx, &mut target, &mut app, 1);
         }
