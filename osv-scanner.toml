@@ -32,19 +32,6 @@ id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-02-21
 reason = "zvariant_derive is part of zbus 6; CPUI uses zbus 5 through AccessKit and AT-SPI"
 
-# zbus < 6.9.0 stops reading from D-Bus when a message carries an unknown header field.
-# The workspace's direct zbus dependency is updated to 6.9.0; zbus 5.19.0 remains through
-# AccessKit and AT-SPI (cpui) with no zbus 5 fix.
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0724"
-ignoreUntil = 2027-02-21
-reason = "zbus 6 is updated to 6.9.0; zbus 5.19.0 remains through AccessKit and AT-SPI (cpui) with no zbus 5 fix"
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0740"
-ignoreUntil = 2027-01-10
-reason = "zbus 5.19.2 and 6.10.0 shipped on 2026-12-29 and fall within the 14-day waiting period"
-
 # paste: unmaintained. It comes through tokenizers (the local translation's tokenizer).
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0436"

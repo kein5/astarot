@@ -1890,14 +1890,43 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
 // ------------------------------------------------------------------------- the Appearance page
 
 #[test]
+fn hovering_theme_cards_keeps_their_names_visible_and_selects_nothing_until_clicked() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Appearance);
+    stage.frames_until("theme choices ready", |stage| !stage.node(Role::Button, "Wisteria").is_disabled());
+
+    for name in ["Graphite", "Wisteria"] {
+        let bounds = stage.node(Role::Button, name).bounds().expect("theme name");
+        assert!(bounds.x1 - bounds.x0 >= 22.0 && bounds.y1 - bounds.y0 >= 10.0, "{name}: {bounds:?}");
+        let x = f64::midpoint(bounds.x0, bounds.x1) as usize;
+        let middle = f64::midpoint(bounds.y0, bounds.y1) as usize;
+        stage.ctx.input.pointer = Some((x as f32, middle as f32));
+        stage.frames(3);
+        let snap = stage.target.snapshot();
+        // Look inside the label, away from the rounded edges and the selection check.
+        let background = snap.pixels[middle * snap.width as usize + x];
+        assert!((middle - 4..middle + 4).any(|y| {
+            let at = y * snap.width as usize + x;
+            snap.pixels[at - 10..at + 10].iter().any(|pixel| *pixel != background)
+        }), "hover covered {name}");
+        assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::True));
+        assert_eq!(stage.node(Role::Button, "Wisteria").toggled(), Some(Toggled::False));
+    }
+    stage.click(Role::Button, "Wisteria");
+    stage.frames_until("the clicked theme is saved", |stage| stage.app.config().read(keys::THEME).preset == "wisteria");
+    assert_eq!(stage.node(Role::Button, "Wisteria").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Graphite").toggled(), Some(Toggled::False));
+}
+
+#[test]
 fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
     let mut stage = stage_on(&run, PageId::Appearance);
     let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
-    stage.tab_to(Role::Button, "Theme  Graphite");
-    stage.key(Key::Space);
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::Button, "Graphite").is_disabled());
 
     // A preset, with the keyboard: the user's own colors stay as they are.

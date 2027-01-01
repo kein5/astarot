@@ -1,12 +1,12 @@
 //! Buttons with a face CPUI's own button cannot draw, such as the caps of a hotkey.
 //!
-//! The face is painted, and a real button without paint of its own lies over it: it takes the
-//! pointer and the keyboard, draws the focus ring, and is what assistive technology reads.
+//! A real button takes pointer and keyboard input, draws the focus ring and supplies the
+//! accessible name. A canvas paints the face over the button.
 
 use cpui::{Color, Font, FontWeight, Painter, Rect, Response, Sizing, Theme, Ui};
 use segal_cpui::SegalTheme;
 
-/// Draws `face` in a box `width` by `height`, and `button` over it. The button fills the box
+/// Draws `face` over `button` in a box `width` by `height`. The button fills the box
 /// when it is declared with the same height and `w_fill`.
 pub(crate) fn drawn_button(
     ui: &mut Ui<'_>,
@@ -18,7 +18,6 @@ pub(crate) fn drawn_button(
     let hover = theme.palette.secondary_hover;
     let radius = ui.theme().radius;
     ui.stack().w(width).h(height).rounded(radius).hover(|style| style.bg(hover)).children(|ui| {
-        ui.canvas(Sizing::FILL, height).paint(face);
         let base = ui.theme();
         let clear = |color: Color| color.alpha(0.0);
         let unpainted = Theme {
@@ -28,7 +27,10 @@ pub(crate) fn drawn_button(
             secondary: clear(base.secondary),
             ..base
         };
-        ui.with_theme(unpainted, button)
+        let response = ui.with_theme(unpainted, button);
+        // CPUI's toggle replaces the muted color's alpha on hover, even when it starts at zero.
+        ui.canvas(Sizing::FILL, height).pointer_events_none().paint(face);
+        response
     })
 }
 
