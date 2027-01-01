@@ -23,10 +23,10 @@ use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
 use astarot_i18n::keys::cpui::settings::placeholders as placeholder_text;
 use astarot_i18n::{Key, tr};
-use cpui::{IconName, Rect, Sizing, Ui};
+use cpui::Ui;
 use segal_cpui::themes::{ALL_PRESETS, CUSTOM_PRESET, DEFAULT_PRESET, ThemeColors};
 use segal_cpui::{
-    ReadoutTone, RowDescription, SegalPalette, SegalTheme, ThemePreviewCard, setting_row_with_focus, theme_preview_card,
+    ReadoutTone, SegalPalette, SegalTheme, ThemePreviewCard, theme_preview_card,
 };
 use serde_json::{Value, json};
 
@@ -35,7 +35,6 @@ use astarot_core::protocol::input::{
     FromRequest, OverlayFontFamily, SendMessageButtonTypeInput, ThemeInput, UiLanguageInput,
 };
 use crate::core_link::{CoreLink, RequestSlot};
-use crate::drawn_button::drawn_button;
 use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
 
@@ -106,23 +105,6 @@ pub fn caption_font_options(saved: &str, families: &[(String, String)]) -> Vec<(
     options
 }
 
-/// The face of the button that opens the theme's previews: the theme in use, in its own color,
-/// in the frame of a select.
-fn theme_face(painter: &mut cpui::Painter<'_>, theme: &SegalTheme, name: &str, open: bool) {
-    let (width, height) = painter.size();
-    let p = theme.palette;
-    let radius = theme.radii.control;
-    painter.rounded(Rect::new(0.0, 0.0, width, height), radius, if open { p.state_active } else { p.field_border });
-    painter.rounded(Rect::new(1.0, 1.0, width - 2.0, height - 2.0), radius - 1.0, p.surface);
-    let size = theme.typography.body;
-    let pad = theme.spacing.small + theme.spacing.xsmall;
-    painter.rounded(Rect::new(pad, ((height - size) * 0.5).floor(), size, size), size * 0.5, p.primary);
-    let at = (pad + size + theme.spacing.small, ((height - size * 1.35) * 0.5).floor());
-    painter.text(cpui::Font::ui(size), at, name, p.text);
-    let icon = if open { IconName::ChevronUp } else { IconName::ChevronDown };
-    painter.icon(icon, Rect::new(width - pad - size, ((height - size) * 0.5).floor(), size, size), p.secondary_text);
-}
-
 /// A language the core names for the caption fonts, in the language of the screen
 /// (`fontLanguages.ts`); a name this screen does not know is shown as the core gave it.
 pub fn caption_language_name(language: &str) -> String {
@@ -139,7 +121,6 @@ pub fn caption_language_name(language: &str) -> String {
 /// The rows over a [`CoreLink`].
 #[derive(Default)]
 pub struct AppearancePage {
-    theme_choices_open: bool,
     writes: Writes,
     texts: Texts,
     /// The languages no installed font can show in the captions, as the core names them.
@@ -270,7 +251,7 @@ impl AppearancePage {
 
                 // The theme: a visual preview grid of every preset plus the user's own two colors.
                 let saved = config.read(keys::THEME);
-                let active_preset = preset_choice(&saved.preset).to_owned();
+                let active_preset = preset_choice(&saved.preset);
                 let colors_pending = self.writes.is_pending(rows::THEME_BASE) || self.writes.is_pending(rows::THEME_ACCENT);
                 let theme_disabled = !ready || self.writes.is_pending(rows::THEME) || colors_pending;
                 let refusal = self.writes.refusal(rows::THEME).map(str::to_owned);
@@ -285,81 +266,53 @@ impl AppearancePage {
 
                 segal_cpui::view!(ui, theme, {
                     <col class="w-full gap-sm">
+                        <heading class="w-full text-body font-semibold">{theme_label}</heading>
+                        <text class="w-full text-description text-secondary">{theme_desc.clone()}</text>
                         {
-                            let current = if active_preset == CUSTOM_PRESET {
-                                text::theme::CUSTOM.to_string()
-                            } else {
-                                Key::find(&format!("config_page.appearance.theme.presets.{active_preset}"))
-                                    .map_or_else(|| active_preset.clone(), |key| key.to_string())
-                            };
-                            let label = format!("{theme_label}  {current}");
-                            setting_row_with_focus(ui, theme, &theme_label, Some(&theme_desc), |ui| {
-                                // As a field of the other rows, but it opens the previews under the row.
-                                let height = ui.theme().control_height;
-                                let open = self.theme_choices_open;
-                                let trigger = drawn_button(ui, theme, (Sizing::FILL, height), |painter| theme_face(painter, theme, &current, open), |ui| {
-                                    // A toggle has no width of its own to set, so the column stretches it over the field.
-                                    ui.column().w_fill().items_stretch().children(|ui| {
-                                        ui.toggle(&mut self.theme_choices_open, &label).aria_label(&label).row_description(Some(&theme_desc)).response()
-                                    })
-                                });
-                                land(ui, page, rows::THEME, &trigger, false);
-                                trigger.focused()
-                            });
-                            if self.theme_choices_open {
-                                for (light, heading) in [(false, text::theme::DARK), (true, text::theme::LIGHT)] {
-                                    segal_cpui::view!(ui, theme, {
-                                        <text class="text-description text-secondary">{heading.to_string()}</text>
-                                        <row class="w-full flex-wrap gap-sm items-start pb-sm">
-                                            {
-                                                for item in ALL_PRESETS.iter().filter(|item| item.colors.is_light() == light) {
-                                                    let id = Theme::preset_id(item.id);
-                                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{id}"))
-                                                        .map_or_else(|| id.to_owned(), |key| key.to_string());
-                                                    let selected = active_preset == id;
-                                                    let card = theme_preview_card(
-                                                        ui,
-                                                        theme,
-                                                        ThemePreviewCard {
-                                                            name: &name,
-                                                            palette: SegalPalette::from_colors(item.colors),
-                                                            selected,
-                                                            disabled: theme_disabled,
-                                                            description: Some(&theme_desc),
-                                                        },
-                                                    );
-                                                    if !theme_disabled {
-                                                        page.tab_stop(&card.button);
-                                                    }
-                                                    if card.activated && !selected {
-                                                        chosen = Some(id.to_owned());
-                                                    }
-                                                }
-
-                                                if light { return; }
-                                                let custom_name = text::theme::CUSTOM.to_string();
-                                                let custom_selected = active_preset == CUSTOM_PRESET;
-                                                let custom_card = theme_preview_card(
+                            for (light, heading) in [
+                                (Some(false), text::theme::DARK),
+                                (Some(true), text::theme::LIGHT),
+                                (None, text::theme::CUSTOM),
+                            ] {
+                                segal_cpui::view!(ui, theme, {
+                                    <text class="text-description text-secondary">{heading.to_string()}</text>
+                                    <row class="w-full flex-wrap gap-sm items-start pb-sm">
+                                        {
+                                            let mut show_card = |id: &str, name: &str, colors| {
+                                                let selected = active_preset == id;
+                                                let card = theme_preview_card(
                                                     ui,
                                                     theme,
                                                     ThemePreviewCard {
-                                                        name: &custom_name,
-                                                        palette: SegalPalette::from_colors(custom_colors),
-                                                        selected: custom_selected,
+                                                        name,
+                                                        palette: SegalPalette::from_colors(colors),
+                                                        selected,
                                                         disabled: theme_disabled,
                                                         description: Some(&theme_desc),
                                                     },
                                                 );
-                                                if !theme_disabled {
-                                                    page.tab_stop(&custom_card.button);
+                                                if selected {
+                                                    land(ui, page, rows::THEME, &card.button, theme_disabled);
+                                                } else if !theme_disabled {
+                                                    page.tab_stop(&card.button);
                                                 }
-                                                if custom_card.activated && !custom_selected {
-                                                    chosen = Some(CUSTOM_PRESET.to_owned());
+                                                if card.activated && !selected {
+                                                    chosen = Some(id.to_owned());
                                                 }
+                                            };
+                                            if let Some(light) = light {
+                                                for item in ALL_PRESETS.iter().filter(|item| item.colors.is_light() == light) {
+                                                    let id = Theme::preset_id(item.id);
+                                                    let name = Key::find(&format!("config_page.appearance.theme.presets.{id}"))
+                                                        .map_or_else(|| id.to_owned(), |key| key.to_string());
+                                                    show_card(id, &name, item.colors);
+                                                }
+                                            } else {
+                                                show_card(CUSTOM_PRESET, &text::theme::CUSTOM.to_string(), custom_colors);
                                             }
-                                        </row>
-                                    });
-                                }
+                                        }
+                                    </row>
+                                });
                             }
 
                             said_under(ui, theme, None, refusal.as_deref());
