@@ -158,7 +158,7 @@ fn card(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, stopped: bool, body: i
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.secondary_text);
                     if stopped {
-                        ui.column().w(172. * theme.ui_scaling_percent as f32 / 100.).children(|ui| {
+                        ui.column().w_fill().children(|ui| {
                             quiet_line_with_hint(ui, theme, &words::OFF.to_string(), &words::OFF_HINT.to_string());
                         });
                     }
@@ -218,13 +218,33 @@ impl NodeGraphViewState {
         } else {
             Resource::Ram
         };
-        let data = {
+        let totals = |resource| {
             let uses = uses.as_deref().unwrap_or_default();
             graph_of_nodes(&snap, theme, resource, parts(uses, resource, theme), uses.iter().any(|each| !each.measured))
         };
+        let data = totals(resource);
         let title = if resource == Resource::Vram { text::SECTION_VRAM } else { text::SECTION_RAM };
         card(ui, theme, &title.to_string(), false, |ui| {
-            show_memory(ui, theme, &snap, data.as_ref(), resource);
+            ui.row().w_fill().flex_wrap().gap(theme.spacing.small).children(|ui| {
+                if resource == Resource::Vram && let Some(name) = &snap.usage.gpu_name {
+                    ui.text(name).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                }
+                if let Some(limit) = data.as_ref().and_then(|data| data.limit) {
+                    ui.text(tr!(sidebar::MEMORY_LIMIT, limit = format_bytes(Some(limit))).to_string())
+                        .text_size(theme.typography.description);
+                }
+            });
+            // On a short window keep the figures and the first breakdown rows together.
+            let compact = cx.height < 620. * theme.ui_scaling_percent as f32 / 100.;
+            if compact && let Some(data) = &data {
+                crate::resources_page::show_memory_warning(ui, theme, &snap);
+                crate::resources_page::memory_summary(ui, theme, data, false, snap.outlook.is_some());
+            } else {
+                show_memory(ui, theme, &snap, data.as_ref(), resource);
+            }
+            if resource == Resource::Vram && let Some(ram) = totals(Resource::Ram) {
+                crate::resources_page::memory_summary(ui, theme, &ram, true, snap.outlook.is_some());
+            }
             if let Some(reason) = self.preview_refusal {
                 segal_cpui::view!(ui, theme, {
                     <status_readout tone={ReadoutTone::Warning} message={&preview_notice(reason)} />
@@ -605,6 +625,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compact_totals_keep_the_warning_and_mark_incomplete_forecasts() {
+        let _lang = astarot_i18n::testing::use_language("ja");
+        let mut projects = sample_projects();
+        projects.default.graph.add_node("core.plugin", [400, 300]).unwrap();
+        let mut host = Host(NodeGraphView::new(), projects, 1000.);
+        host.0.sidebar.show_resources();
+        host.0.resources.usage.state = UsageState::Ready;
+        host.0.resources.usage.level = Some(crate::resources_page::UsageLevel::NearlyFull);
+        host.0.resources.outlook = Some(outlook([false; 6]));
+        let mut ctx = Context::new(SegalTheme::lilac().to_cpui_theme());
+        let mut target = Offscreen::new(1000., 560., 1.).unwrap();
+        for _ in 0..4 {
+            let _ = ctx.frame(&mut target, &mut host);
+        }
+        let tree = ctx.accessibility();
+        let texts: Vec<_> = tree.nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect();
+        for key in [astarot_i18n::keys::resource_usage::level::NEARLY_FULL, text::UNMEASURED_BADGE] {
+            assert!(texts.contains(&key.to_string()), "{key} missing from {texts:?}");
+        }
+    }
+
     struct Host(NodeGraphView, crate::io_flow::Projects, f32);
     impl App for Host {
         fn ui(&mut self, ui: &mut Ui<'_>) {
@@ -616,7 +658,7 @@ mod tests {
                 audience: &LiveAudienceSummary::default(),
                 io: None,
                 width: self.2,
-                height: 900.,
+                height: ui.window_size().1,
             });
         }
     }

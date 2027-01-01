@@ -97,9 +97,9 @@ fn displayed_keys<'a>(status: &'a ShortcutStatus, action: &str, requested: Vec<&
     }
 }
 
-fn shortcut_row(ui: &mut Ui<'_>, theme: &SegalTheme, action: &str, keys: &[&str]) {
+fn shortcut_row(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, keys: &[&str]) {
     ui.row().w_fill().items_center().gap(theme.spacing.medium).children(|ui| {
-        ui.text(action_label(action)).w_fill();
+        ui.text(label).w_fill();
         if keys.is_empty() {
             ui.text(text::UNASSIGNED_PLACEHOLDER.to_string()).text_color(theme.palette.secondary_text);
         } else {
@@ -114,24 +114,31 @@ impl HotkeysPage {
         let status = hotkeys.desktop().map(|desktop| desktop.status()).unwrap_or_default();
         let bindings = config.hotkey_bindings();
         let served = served_actions(config);
+        let heading = |ui: &mut Ui<'_>, title: String| {
+            ui.text(&title).font_semibold().text_size(theme.typography.readout)
+                .text_color(theme.palette.secondary_text)
+                .aria_role(cpui::accesskit::Role::Heading).aria_label(&title);
+        };
         for (title, actions) in list_groups() {
             let mut visible = actions.iter().filter(|action| served.contains(action)).peekable();
             if visible.peek().is_none() {
                 continue;
             }
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.heading(title.to_string());
+                heading(ui, title.to_string());
                 for action in visible {
                     let keys = saved_keys(&bindings, action).unwrap_or_default();
-                    shortcut_row(ui, theme, action, &displayed_keys(&status, action, keys.iter().map(String::as_str).collect()));
+                    shortcut_row(ui, theme, &action_label(action), &displayed_keys(&status, action, keys.iter().map(String::as_str).collect()));
                 }
             });
         }
         if !self.workflow.is_empty() {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.heading(astarot_i18n::keys::node_graph::sidebar::WORKFLOWS.to_string());
+                heading(ui, astarot_i18n::keys::node_graph::sidebar::WORKFLOWS.to_string());
                 for binding in &self.workflow {
-                    shortcut_row(ui, theme, &binding.id.0, &displayed_keys(&status, &binding.id.0, binding.accelerator.split('+').collect()));
+                    let label = self.workflow_labels.get(&binding.id.0).map_or_else(|| action_label(&binding.id.0),
+                        |name| format!("{} · {name}", action_label(&binding.id.0)));
+                    shortcut_row(ui, theme, &label, &displayed_keys(&status, &binding.id.0, binding.accelerator.split('+').collect()));
                 }
             });
         }
@@ -450,6 +457,7 @@ enum Said {
 pub struct HotkeysPage {
     workflow_epoch: Option<u64>,
     workflow: Vec<HotkeyBinding>,
+    workflow_labels: std::collections::HashMap<String, String>,
     writes: Writes,
     /// The action whose row waits for keys.
     recording: Option<&'static str>,
@@ -553,6 +561,7 @@ impl HotkeysPage {
         self.workflow_epoch = Some(epoch);
         let had_keys = !self.workflow.is_empty();
         self.workflow.clear();
+        self.workflow_labels.clear();
         if let Some(project) = core.active_project() {
             for node in &project.graph.nodes {
                 if node.kind != astarot_core::controller::messages::plan::free_graph::TRIGGER_HOTKEY_KIND
@@ -564,8 +573,11 @@ impl HotkeysPage {
                 let Ok(chord) = Chord::parse(combo) else { continue };
                 let accelerator = chord.accelerator();
                 if !self.workflow.iter().any(|other| other.accelerator == accelerator) {
+                    let id = format!("workflow:{epoch}:{combo}");
+                    let name = node.custom_name().map_or_else(|| node.id.clone(), |name| format!("{name} ({})", node.id));
+                    self.workflow_labels.insert(id.clone(), format!("{} · {}", project.name, name));
                     self.workflow.push(HotkeyBinding {
-                        id: HotkeyId(format!("workflow:{epoch}:{combo}")),
+                        id: HotkeyId(id),
                         accelerator,
                     });
                 }
@@ -1184,6 +1196,7 @@ mod tests {
         assert!(page.follow_workflow(&link));
         let id = page.workflow[0].id.clone();
         assert_eq!(page.workflow[0].accelerator, "Ctrl+F9");
+        assert!(page.workflow_labels[&id.0].contains(&key));
         page.fire_workflow(&link, &id);
         assert_eq!(core.toggle_gate_node(&gate), Some(true));
         page.paused = true;

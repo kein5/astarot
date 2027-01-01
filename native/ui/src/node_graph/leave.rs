@@ -91,7 +91,7 @@ enum Answer {
 }
 
 fn leaves_page(step: &NodeGraphAction) -> bool {
-    matches!(step, NodeGraphAction::OpenSetting(_) | NodeGraphAction::OpenCommonSettings(_) | NodeGraphAction::OpenSettings)
+    matches!(step, NodeGraphAction::OpenSetting(_) | NodeGraphAction::OpenCommonSettings(_) | NodeGraphAction::OpenSettings(_))
 }
 
 impl NodeGraphViewState {
@@ -201,7 +201,7 @@ impl NodeGraphViewState {
     }
 
     /// Takes the step out of the workflow, or draws the question about it.
-    pub(super) fn settle_leaving(
+    pub(crate) fn settle_leaving(
         &mut self,
         ui: &mut Ui<'_>,
         cx: &NodeGraphContext<'_>,
@@ -549,6 +549,7 @@ mod tests {
             Leaving::Duplicate(Some(2)),
             Leaving::Rename { id: 2, name: "Renamed".into() },
             host(NodeGraphAction::OpenCommonSettings(Some(PageId::Tts))),
+            host(NodeGraphAction::OpenSettings(Some(PageId::Hotkeys))),
             host(NodeGraphAction::OpenSetting("models.catalog")),
             host(NodeGraphAction::Quit),
             host(NodeGraphAction::Restart),
@@ -639,6 +640,7 @@ mod tests {
             (save::DUPLICATE, discard::DUPLICATE_OPEN), // the edits go into the copy
             (save::DUPLICATE, discard::DUPLICATE),
             (save::SWITCH, discard::SWITCH), // a new name for another workflow
+            (save::PAGE, discard::PAGE),
             (save::PAGE, discard::PAGE),
             (save::PAGE, discard::PAGE),
             (save::QUIT, discard::QUIT),
