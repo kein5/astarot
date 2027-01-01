@@ -54,7 +54,7 @@ jobs:
         run: |
           python -m tools.prepare_release --linux-run "$LINUX_RUN" --windows-run "$WINDOWS_RUN" \
             --commit "$CANDIDATE_COMMIT" --branch "$RELEASE_BRANCH" --output build/release-draft
-      # The in-app updater (issue #330) takes ASTAROT_setup.exe and the Linux AppImage and tar.gz from this
+      # The in-app updater (issue #330) takes the Windows installer and the Linux AppImage and tar.gz from this
       # release, checked against the public key in native/app/updater.pub. Sign exactly the
       # files verified above, then write latest.json from the signatures. Their copies under the
       # names up to 0.6.x (VRCT-VOX…, tools/release_candidate.py) are not signed: latest.json
@@ -87,10 +87,11 @@ jobs:
           fi
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("native/app/Cargo.toml", "rb"))["package"]["version"])')"
           payload=build/release-draft/payload
-          for file in "$payload/ASTAROT_setup.exe" "$payload/ASTAROT-$version-linux-x64-release.AppImage" "$payload/ASTAROT-$version-linux-x64-release.tar.gz"; do
+          files="$(python3 -c 'from pathlib import Path; import sys; from tools.updater_manifest import updater_files; print(*updater_files(Path(sys.argv[1]), sys.argv[2]).values(), sep="\n")' "$payload" "$version")"
+          while IFS= read -r file; do
             # The app checks the version in the trusted comment.
             build/signing/release/updater-sign "$version" "$file" < /dev/null
-          done
+          done <<< "$files"
           unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           # Verifies every signature with the app's key (python3-cryptography), then
           # moves them into latest.json.

@@ -2,7 +2,7 @@
 
     python -m tools.updater_manifest --payload build/release-draft/payload --version 0.4.0
 
-The release draft job signs ASTAROT_setup.exe, the AppImage and the Linux tar.gz with
+The release draft job signs the Windows installer, the AppImage and the Linux tar.gz with
 `updater-sign <version> <file>`. Each gets a `.sig` beside it.
 latest.json names these files only, never their copies under the names up to 0.6.x
 (tools/release_candidate.py, ADR-014 2.10). This writes latest.json into the
@@ -25,9 +25,8 @@ import json
 import tomllib
 from pathlib import Path
 
-from tools.release_candidate import REPOSITORY, ROOT, WINDOWS_INSTALLER, linux_stem
+from tools.release_candidate import REPOSITORY, ROOT, linux_stem, windows_files
 
-WINDOWS_ASSET = WINDOWS_INSTALLER
 MANIFEST = "latest.json"
 
 
@@ -119,10 +118,10 @@ def linux_asset(version):
 
 def updater_files(payload, version):
     """{platform key: file} the app reads from latest.json (native/app/src/update.rs)."""
-    windows = payload / WINDOWS_ASSET
+    windows = payload / windows_files(version)[1]
     appimage = payload / linux_asset(version)
     if not windows.is_file():
-        raise ManifestError(f"The payload has no {WINDOWS_ASSET}")
+        raise ManifestError(f"The payload has no {windows.name}")
     if not appimage.is_file():
         raise ManifestError(f"The payload has no {appimage.name}")
     archive = payload / (linux_stem(version) + ".tar.gz")

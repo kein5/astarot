@@ -1215,9 +1215,12 @@ Section Install
     StrCpy $effective_version "${VERSION}"
   ${EndIf}
   StrCpy $release_revision "v$effective_version"
-  ; Another version (/VERSION) from 0.0 to 0.6 has the package under its name of then. This
-  ; installer's own version always has it under the new name, whatever its number.
+  ; Keep the local filename fixed. Only the URL includes the requested version.
+  Var /GLOBAL remote_package
+  StrCpy $remote_package "ASTAROT-$effective_version-windows-x64.zip"
   ${If} $effective_version != "${VERSION}"
+    ${StrLoc} $2 $effective_version "." ">"
+    ${IfThen} $2 == "" ${|} StrCpy $remote_package $file_name ${|}
     StrCpy $0 $effective_version 2
     ${If} $0 == "0."
       StrCpy $1 $effective_version "" 2
@@ -1226,13 +1229,17 @@ Section Install
         StrCpy $1 $1 $2
         IntOp $3 $1 + 0
         ${If} "$3" == "$1"
-        ${AndIf} $3 < 7
-          StrCpy $file_name "${OLD_SOFTWARE_DOWNLOAD_FILENAME}"
+          ${If} $3 < 7
+            StrCpy $file_name "${OLD_SOFTWARE_DOWNLOAD_FILENAME}"
+            StrCpy $remote_package $file_name
+          ${ElseIf} $3 < 11
+            StrCpy $remote_package $file_name
+          ${EndIf}
         ${EndIf}
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  StrCpy $cmder_dl "https://github.com/kein5/astarot/releases/download/$release_revision/$file_name"
+  StrCpy $cmder_dl "https://github.com/kein5/astarot/releases/download/$release_revision/$remote_package"
   DetailPrint "Got URL : $cmder_dl"
 
   StrCpy $package_hash_path ""
