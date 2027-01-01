@@ -3,7 +3,7 @@ use std::{fs::File, io::{Cursor, Read}, path::Path, sync::mpsc, time::Duration};
 
 use astarot_core::config::Theme;
 use cpui::{Bitmap, Color, Rect, Ui};
-use image::{ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use segal_cpui::themes::CUSTOM_PRESET;
 
 const MAX_BYTES: u64 = 24 * 1024 * 1024;
@@ -29,9 +29,16 @@ fn decode(path: &Path) -> Option<Bitmap> {
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(192 * 1024 * 1024);
-    reader.limits(limits);
-    let pixels = reader.decode().ok()?.into_rgba8();
-    Bitmap::from_rgba(w, h, pixels.into_raw())
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().ok()?;
+    // Keep the allocation budget that ImageReader::decode reserves for the output.
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    let pixels = image.into_rgba8();
+    Bitmap::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
 }
 
 #[derive(Default, Debug)]
@@ -87,5 +94,26 @@ impl Background {
             ui.image(bitmap).size(w, h);
         });
         ui.column().absolute().top(0.).left(0.).fill().bg(ground.alpha(1. - f32::from(self.opacity) / 100.)).children(|_| {});
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
+
+    #[test]
+    fn jpeg_orientation_rotates_the_background_before_sizing_the_bitmap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("portrait.jpg");
+        let mut bytes = Vec::new();
+        let mut encoder = JpegEncoder::new(&mut bytes);
+        // Little-endian TIFF with a single Orientation tag (6 = 90 degrees clockwise).
+        encoder.set_exif_metadata(b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec()).unwrap();
+        encoder.encode(&[0, 255], 2, 1, ExtendedColorType::L8).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let bitmap = decode(&path).unwrap();
+        assert_eq!(bitmap.size(), (1, 2));
+        assert!(bitmap.rgba()[0] < bitmap.rgba()[4], "the left pixel should be on top");
     }
 }

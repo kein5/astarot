@@ -174,15 +174,20 @@ fn next_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) 
 }
 
 fn click_at(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, x: f32, y: f32) {
+    click_at_frame(ctx, target, app, x, y);
+}
+
+fn click_at_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, x: f32, y: f32) -> cpui::FrameOutput {
     ctx.input.pointer = Some((x, y));
     let _ = ctx.frame(target, app);
     (ctx.input.pressed, ctx.input.down) = (true, true);
     let _ = ctx.frame(target, app);
     (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
-    let _ = ctx.frame(target, app);
+    let release = ctx.frame(target, app);
     ctx.input.released = false;
     ctx.input.pointer = None;
     step_frames(ctx, target, app, 3);
+    release
 }
 
 fn drag_between(
@@ -210,6 +215,10 @@ fn drag_between(
 }
 
 fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, needle: &str) {
+    click_access_node_frame(ctx, target, app, needle);
+}
+
+fn click_access_node_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, needle: &str) -> cpui::FrameOutput {
     let tree = ctx.accessibility();
     let bounds = tree
         .nodes
@@ -222,7 +231,7 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     // Click near the vertical center-middle of the button (avoids top title/toggle hit zones on node cards).
     let cx = ((bounds.x0 + bounds.x1) * 0.5) as f32;
     let cy = (bounds.y0 + (bounds.y1 - bounds.y0) * 0.58) as f32;
-    click_at(ctx, target, app, cx, cy);
+    click_at_frame(ctx, target, app, cx, cy)
 }
 
 // The launcher also contains the word "Create". Match the dialog button exactly.
@@ -6516,7 +6525,7 @@ fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing()
     let mut saved = config.read(keys::THEME);
     saved.preset = "custom".into();
     config.write(keys::THEME, saved.clone()).unwrap();
-    use astarot_platform::{DialogKey, DialogOutcome, DialogService, QueuedDialogs};
+    use astarot_platform::{DialogKey, DialogService, QueuedDialogs};
     use astarot_i18n::keys::config_page::appearance::theme as words;
     let dialogs = Arc::new(QueuedDialogs::new());
     let mut platform = Platform::noop("0.10.0-test", true);
@@ -6572,10 +6581,11 @@ fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing()
     }
     assert!(path.is_file());
     step_frames(&mut ctx, &mut tall, &mut app, 6);
-    click_access_node(&mut ctx, &mut tall, &mut app, &words::CHOOSE_IMAGE.to_string());
+    let (picker, _) = click_access_node_frame(&mut ctx, &mut tall, &mut app, &words::CHOOSE_IMAGE.to_string())
+        .file_dialog.expect("open the image picker");
     let key = DialogKey::new("theme-background");
     assert!(dialogs.is_pending(&key));
-    dialogs.finish(&key, DialogOutcome::Picked(vec![path.clone()]));
+    ctx.input.file_dialog = Some((picker, vec![path.clone()]));
     let end = Instant::now() + TIMEOUT;
     while config.read(keys::THEME).custom.background.is_none() {
         assert!(Instant::now() < end, "save the original path");
@@ -6583,10 +6593,32 @@ fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing()
     }
     assert_eq!(config.read(keys::THEME), saved);
     app.open_graph_workspace();
-    saved.custom.background.as_mut().unwrap().path = dir.path().join("missing.png").to_str().unwrap().into();
+    let missing = dir.path().join("missing.png");
+    saved.custom.background.as_mut().unwrap().path = missing.to_str().unwrap().into();
     config.write(keys::THEME, saved).unwrap();
     step_frames(&mut ctx, &mut target, &mut app, 6);
     assert_eq!(sample(&target), plain);
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    let end = Instant::now() + TIMEOUT;
+    let error = words::IMAGE_ERROR.to_string();
+    while !ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(&error)) {
+        assert!(Instant::now() < end, "show the failed image load");
+        step_frames(&mut ctx, &mut tall, &mut app, 2);
+    }
+    std::fs::copy(&path, &missing).unwrap();
+    let (picker, _) = click_access_node_frame(&mut ctx, &mut tall, &mut app, &words::CHOOSE_IMAGE.to_string())
+        .file_dialog.expect("open the image picker");
+    assert!(dialogs.is_pending(&key));
+    ctx.input.file_dialog = Some((picker, vec![missing]));
+    step_frames(&mut ctx, &mut tall, &mut app, 4);
+    app.open_graph_workspace();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    let end = Instant::now() + TIMEOUT;
+    while sample(&target) == plain {
+        assert!(Instant::now() < end, "reload the restored image at the same path");
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+    }
     assert!(path.exists());
     run.shutdown();
 }
