@@ -1896,6 +1896,10 @@ impl App for SettingsApp {
         let mut toggle_mute_clicked = false;
         let mut open_graph_clicked = false;
         let mut graph_actions: Vec<NodeGraphAction> = Vec::new();
+        if std::mem::take(&mut self.appearance.reload_background) {
+            self.node_graph.canvas.background = Default::default();
+        }
+        self.node_graph.canvas.background.update(ui, &self.applied_theme);
         let graph_workspace = self.graph_workspace;
         let sidebar_dialog = self.sidebar_dialog;
         let settings_dialog = sidebar_dialog == Some(SidebarDialog::Settings);
@@ -4606,7 +4610,11 @@ impl SettingsApp {
             if let Some(link) = &link {
                 self.appearance.poll(link, false);
             }
-            restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref());
+            restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref(), Some(crate::appearance_page::BackgroundControls {
+                dialogs: self.platform.dialogs.as_ref(),
+                preview: self.node_graph.canvas.background.bitmap.as_ref(),
+                failed: self.node_graph.canvas.background.failed(),
+            }));
         } else {
             // Also on the captions' page, which shows the caption font: a color typed on the
             // Appearance page is saved as on any other page.

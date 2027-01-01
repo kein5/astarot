@@ -153,15 +153,13 @@ impl SettingValue for Theme {
             custom: ThemeColors {
                 base: text(custom.and_then(|c| c.get("base"))),
                 accent: text(custom.and_then(|c| c.get("accent"))),
+                background: custom.and_then(|c| c.get("background")).and_then(|v| serde_json::from_value(v.clone()).ok()),
             },
         }
     }
 
     fn to_stored(&self) -> Value {
-        json!({
-            "preset": self.preset,
-            "custom": { "base": self.custom.base, "accent": self.custom.accent },
-        })
+        json!(self)
     }
 
     fn holds(value: &Value) -> bool {

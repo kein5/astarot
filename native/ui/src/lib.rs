@@ -7,6 +7,7 @@
 pub mod about_page;
 pub mod advanced_page;
 pub mod appearance_page;
+mod theme_background;
 mod areas;
 pub mod avatar_controls;
 pub mod bench;

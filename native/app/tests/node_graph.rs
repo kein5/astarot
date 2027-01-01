@@ -174,15 +174,20 @@ fn next_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) 
 }
 
 fn click_at(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, x: f32, y: f32) {
+    click_at_frame(ctx, target, app, x, y);
+}
+
+fn click_at_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, x: f32, y: f32) -> cpui::FrameOutput {
     ctx.input.pointer = Some((x, y));
     let _ = ctx.frame(target, app);
     (ctx.input.pressed, ctx.input.down) = (true, true);
     let _ = ctx.frame(target, app);
     (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
-    let _ = ctx.frame(target, app);
+    let release = ctx.frame(target, app);
     ctx.input.released = false;
     ctx.input.pointer = None;
     step_frames(ctx, target, app, 3);
+    release
 }
 
 fn drag_between(
@@ -210,6 +215,10 @@ fn drag_between(
 }
 
 fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, needle: &str) {
+    click_access_node_frame(ctx, target, app, needle);
+}
+
+fn click_access_node_frame(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, needle: &str) -> cpui::FrameOutput {
     let tree = ctx.accessibility();
     let bounds = tree
         .nodes
@@ -222,7 +231,7 @@ fn click_access_node(ctx: &mut Context, target: &mut Offscreen, app: &mut Settin
     // Click near the vertical center-middle of the button (avoids top title/toggle hit zones on node cards).
     let cx = ((bounds.x0 + bounds.x1) * 0.5) as f32;
     let cy = (bounds.y0 + (bounds.y1 - bounds.y0) * 0.58) as f32;
-    click_at(ctx, target, app, cx, cy);
+    click_at_frame(ctx, target, app, cx, cy)
 }
 
 // The launcher also contains the word "Create". Match the dialog button exactly.
@@ -6542,6 +6551,128 @@ fn sidebar_stop_confirms_where_the_switch_was() {
     step_frames(&mut ctx, &mut target, &mut app, 2);
     click_at(&mut ctx, &mut target, &mut app, x, y);
     assert!(!core.saving_files());
+    run.shutdown();
+}
+
+#[test]
+fn custom_background_follows_the_graph_and_falls_back_when_the_file_is_missing() {
+    use astarot_core::config::{ThemeBackground, keys};
+    let _lang = astarot_i18n::testing::use_language("ja");
+    let run = TestRealtime::start();
+    let config = run.realtime.config();
+    config.write(keys::UI_LANGUAGE, "ja".to_owned()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("夕暮れ.png");
+    // A wide scene makes stretching and cropping easy to distinguish.
+    image::RgbImage::from_fn(1200, 600, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let ridge = |a: f32| 310. + a * 65. + (x / 105. + a * 1.8).sin() * 62. + (x / 37. + a).cos() * 14.;
+        let t = (y / 340.).min(1.);
+        image::Rgb(if y > ridge(3.) { [18, 30, 57] }
+            else if y > ridge(2.) { [50, 67, 112] }
+            else if y > ridge(1.) { [103, 92, 146] }
+            else if y > ridge(0.) { [177, 113, 143] }
+            else if (x - 815.).hypot(y - 195.) < 61. { [255, 248, 195] }
+            else { [(62. + 190. * t) as u8, (85. + 86. * t) as u8, (167. - 39. * t) as u8] })
+    }).save(&path).unwrap();
+    let mut saved = config.read(keys::THEME);
+    saved.preset = "custom".into();
+    config.write(keys::THEME, saved.clone()).unwrap();
+    use astarot_platform::{DialogKey, DialogService, QueuedDialogs};
+    use astarot_i18n::keys::config_page::appearance::theme as words;
+    let dialogs = Arc::new(QueuedDialogs::new());
+    let mut platform = Platform::noop("0.10.0-test", true);
+    platform.dialogs = dialogs.clone();
+    let mut app = SettingsApp::new(config.clone(), platform, jp_font_config())
+        .with_graph_workspace(true)
+        .with_realtime(Arc::clone(&run.realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 800., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    let canvas = app.node_graph().canvas.viewport;
+    let sample = |target: &Offscreen| {
+        let shot = target.snapshot();
+        shot.pixels[(canvas.y as usize + 90) * shot.width as usize + canvas.x as usize + 100]
+    };
+    let plain = sample(&target);
+    saved.custom.background = Some(ThemeBackground { path: path.to_str().unwrap().into(), opacity: 55 });
+    config.write(keys::THEME, saved.clone()).unwrap();
+    let end = Instant::now() + TIMEOUT;
+    while sample(&target) == plain {
+        assert!(Instant::now() < end, "the graph never displayed the background");
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+    }
+    let strong = sample(&target);
+    save_offscreen_png(&target, "background-55.png");
+    saved.custom.background.as_mut().unwrap().opacity = 0;
+    config.write(keys::THEME, saved.clone()).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    assert_eq!(sample(&target), plain);
+    saved.custom.background.as_mut().unwrap().opacity = 25;
+    config.write(keys::THEME, saved.clone()).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    assert_ne!(sample(&target), plain);
+    assert_ne!(sample(&target), strong);
+    save_offscreen_png(&target, "background-25.png");
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    ctx.input.pointer = Some((760., 520.));
+    ctx.input.scroll = 680.;
+    step_frames(&mut ctx, &mut target, &mut app, 10);
+    save_offscreen_png(&target, "background-settings.png");
+    let mut tall = offscreen_with_jp_fonts(1280., 1900., 1.);
+    step_frames(&mut ctx, &mut tall, &mut app, 6);
+    click_access_node(&mut ctx, &mut tall, &mut app, &words::REMOVE_IMAGE.to_string());
+    let end = Instant::now() + TIMEOUT;
+    while config.read(keys::THEME).custom.background.is_some() {
+        assert!(Instant::now() < end, "remove the reference");
+        step_frames(&mut ctx, &mut tall, &mut app, 2);
+    }
+    assert!(path.is_file());
+    step_frames(&mut ctx, &mut tall, &mut app, 6);
+    let (picker, _) = click_access_node_frame(&mut ctx, &mut tall, &mut app, &words::CHOOSE_IMAGE.to_string())
+        .file_dialog.expect("open the image picker");
+    let key = DialogKey::new("theme-background");
+    assert!(dialogs.is_pending(&key));
+    ctx.input.file_dialog = Some((picker, vec![path.clone()]));
+    let end = Instant::now() + TIMEOUT;
+    while config.read(keys::THEME).custom.background.is_none() {
+        assert!(Instant::now() < end, "save the original path");
+        step_frames(&mut ctx, &mut tall, &mut app, 2);
+    }
+    assert_eq!(config.read(keys::THEME), saved);
+    app.open_graph_workspace();
+    let missing = dir.path().join("missing.png");
+    saved.custom.background.as_mut().unwrap().path = missing.to_str().unwrap().into();
+    config.write(keys::THEME, saved).unwrap();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    assert_eq!(sample(&target), plain);
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    let end = Instant::now() + TIMEOUT;
+    let error = words::IMAGE_ERROR.to_string();
+    while !ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(&error)) {
+        assert!(Instant::now() < end, "show the failed image load");
+        step_frames(&mut ctx, &mut tall, &mut app, 2);
+    }
+    std::fs::copy(&path, &missing).unwrap();
+    let (picker, _) = click_access_node_frame(&mut ctx, &mut tall, &mut app, &words::CHOOSE_IMAGE.to_string())
+        .file_dialog.expect("open the image picker");
+    assert!(dialogs.is_pending(&key));
+    ctx.input.file_dialog = Some((picker, vec![missing]));
+    step_frames(&mut ctx, &mut tall, &mut app, 4);
+    app.open_graph_workspace();
+    step_frames(&mut ctx, &mut target, &mut app, 6);
+    let end = Instant::now() + TIMEOUT;
+    while sample(&target) == plain {
+        assert!(Instant::now() < end, "reload the restored image at the same path");
+        step_frames(&mut ctx, &mut target, &mut app, 2);
+    }
+    assert!(path.exists());
     run.shutdown();
 }
 

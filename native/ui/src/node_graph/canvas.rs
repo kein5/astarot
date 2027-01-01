@@ -485,6 +485,7 @@ pub(super) fn classify_wire_preview(
 
 #[derive(Debug, Default)]
 pub struct GraphCanvas {
+    pub(crate) background: crate::theme_background::Background,
     pub camera: Camera,
     /// How far under the tools the canvas begins: a line may stand between them.
     lower_by: f32,
@@ -1090,6 +1091,7 @@ impl GraphCanvas {
             .bg(super::graph_ground(theme))
             .rounded(theme.radii.group)
             .children_with_response(|ui| {
+                self.background.paint(ui, self.viewport, super::graph_ground(theme));
                 // Layer 1: Background grid + viewport-culled cubic Bezier edges + temporary wire + marquee.
                 const CANVAS_KEYS: [Key; 10] = [
     Key::F2,

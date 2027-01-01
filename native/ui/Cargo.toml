@@ -18,6 +18,7 @@ astarot-i18n = { path = "../i18n" }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 cpui = { workspace = true }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 cpui-render = "=0.5.0"
 segal-cpui = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
