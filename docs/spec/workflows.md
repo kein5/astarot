@@ -126,6 +126,8 @@ Audio level triggers use the RMS level of unmuted microphone or speaker blocks d
 - No device is chosen for the user, and no consent is filled in.
 - The new workflow opens unsaved.
 
+When the user applies "Captions only", setup lists speech recognition, the microphone and captions. The template's translation node stays on. The direct path from speech recognition to captions works without a translation model. If the user breaks that path or adds another output such as VRC chat, setup shows the general checklist.
+
 Duplicating a workflow also opens an unsaved one. The copy keeps the nodes, wires and widths, and drops every consent. It is called "Copy of" and the name of the original, with a number from 2 when another workflow has that name. A name that would be longer than 64 characters loses the end of the original's name. The default workflow cannot be edited, so its first edit opens a copy and goes into that. Above the canvas it has "Edit a copy" where the other workflows have "Save workflow", and no menu. When the open workflow has unsaved edits, creating or duplicating a workflow [asks about them](#editing-and-saving) first.
 
 ## Editing on the canvas
@@ -512,6 +514,8 @@ F6を押すとウィンドウの次の領域へ、Shift+F6を押すと前の領�
 - 同梱テンプレートのノードはすべてオンである。作成しただけではワークフローは動き出さない。
 - 機器は代わりに選ばず、同意も済ませない。
 - 新しいワークフローは未保存の状態で開く。
+
+「字幕だけ」を適用すると初期設定では音声認識とマイクと字幕の準備を案内する。翻訳ノードはオンのままだが、音声認識から字幕表示へ直接つながっているため原文の表示に翻訳モデルは要らない。この経路を切ったり「VRC送信」などの出力を追加したりすると通常の案内に戻る。
 
 複製も未保存の状態で開く。ノード、線、幅は引き継ぎ、同意はすべて外す。名前は元の名前に「のコピー」を付けたもので、同じ名前のワークフローがあれば2からの番号を足す。64文字を超えるときは、元の名前の終わりを省く。既定のワークフローは編集できないので、最初の編集でコピーを開き、編集はそのコピーに入れる。キャンバスの上では、ほかのワークフローの「ワークフローを保存」の所に「複製して編集」を出し、メニューは出さない。開いているワークフローに未保存の編集があるときは、作成や複製の前に[確認する](#編集と保存)。
 
