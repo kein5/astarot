@@ -609,7 +609,13 @@ pub(super) fn show_inspector(
         if languages.trim().is_empty() { name } else { format!("{languages} · {name}") }
     });
     // What a node lacks comes before what it would use.
-    let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && band.way != Some(InspectorAction::OpenResources) { None } else {
+    let usage = if matches!(band.mark, ItemMark::Attention | ItemMark::Failed) && band.way != Some(InspectorAction::OpenResources) {
+        None
+    } else if meta.kind == "core.rvc" && meta.card_state != NodeCardState::Running
+        && settings.state.values.direct["rvc_model"].as_str().unwrap_or_default().trim().is_empty()
+    {
+        Some(ng::stage2::SUMMARY_MODEL_UNSET.to_string())
+    } else {
         let listening = node.is_some_and(|node| super::node_models::is_listening(node, &project.graph));
         models.usage(meta, listening, meta.card_state == NodeCardState::Running)
     };

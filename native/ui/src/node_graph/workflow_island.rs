@@ -221,12 +221,18 @@ impl NodeGraphViewState {
                 command = Some(Command::Duplicate);
             }
             let saved = cx.projects.saved.iter().any(|p| p.id == self.current_plan_id());
-            if ui.menu_item(ng::share::EXPORT_ITEM.to_string()).icon(IconName::Upload).disabled(!saved).clicked() {
+            let export = ui.menu_item(ng::share::EXPORT_ITEM.to_string()).icon(IconName::Upload);
+            let export = if saved { export } else { export.description(ng::sidebar::SAVE_TO_EXPORT).disabled(true) };
+            if export.clicked() {
                 command = Some(Command::Export);
             }
             ui.menu_separator();
-            discard = ui.menu_item(flow_text::DISCARD.to_string()).icon(IconName::RotateCcw).danger()
-                .disabled(!can_discard).clicked();
+            let item = ui.menu_item(flow_text::DISCARD.to_string()).icon(IconName::RotateCcw).danger();
+            discard = if can_discard {
+                item.clicked()
+            } else {
+                item.description(if dirty { ng::EDIT_LOCKED } else { ng::sidebar::NO_EDITS }).disabled(true).clicked()
+            };
         });
         self.canvas.menu_open |= shown.is_some();
         if blocked {

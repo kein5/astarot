@@ -79,7 +79,7 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
     let room = (width - x - VALUE_PADDING).max(0.0);
 
     let name_font = Font::ui(theme.typography.body).weight(FontWeight::MEDIUM);
-    let value_font = Font::ui(11. * factor);
+    let value_font = Font::ui(12. * factor);
     let name_line = theme.typography.body * LINE;
     let top = ((height - name_line) * 0.5).round();
 
@@ -99,7 +99,7 @@ fn face(painter: &mut Painter<'_>, theme: &SegalTheme, row: &MenuRow<'_>, factor
             sentence_prefix(value, left, |words| painter.measure(value_font, words))
         } else { String::new() };
         let start = width - VALUE_PADDING - painter.measure(value_font, &shown);
-        painter.text(value_font, (start, (height - 11. * factor * LINE) * 0.5), &shown, p.secondary_text);
+        painter.text(value_font, (start, (height - 12. * factor * LINE) * 0.5), &shown, p.secondary_text);
         cut |= shown != value;
     }
     cut

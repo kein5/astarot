@@ -87,7 +87,12 @@ impl Column {
             })
         });
         if enabled {
-            ui.tooltip_with(&response, words.hint).side(Side::Right).align(Align::Center);
+            let side = if words.name == astarot_i18n::keys::node_graph::sidebar::SETTINGS.to_string() {
+                Side::Top
+            } else {
+                Side::Right
+            };
+            ui.tooltip_with(&response, words.hint).side(side).align(Align::Center);
         }
         response
     }

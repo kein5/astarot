@@ -23,7 +23,7 @@ use segal_cpui::{ItemMark, SegalTheme};
 
 use super::card_frame::{
     CARD_WIDTH, CardFeedback, CardHitZone, CardFrameSpec, CardPortSpec, CardSettingsLayout,
-    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, CARD_RADIUS, PORT_OVERHANG, PORT_RADIUS, PORT_RADIUS_COMPATIBLE, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
+    CARD_FOOT_HEIGHT, CARD_HEADER_HEIGHT, PORT_OVERHANG, PORT_RADIUS, PORT_RADIUS_COMPATIBLE, PortDirection, PortVisualState, TITLE_W, TITLE_X, TITLE_Y,
     card_drawer_handle, card_height, card_settings_top, card_status_way,
     hit_test_at, paint_compact_card_frame, paint_compact_ghost_card, port_center_at,
 };
@@ -1131,6 +1131,7 @@ impl GraphCanvas {
                     pending_view = None;
                 }
                 let camera = self.camera;
+                let wallpaper = self.background.visible();
 
                 // Keep the large grid canvas unchanged while moving a card. Otherwise
                 // one moving endpoint invalidates all the pixels under every other card.
@@ -1144,7 +1145,7 @@ impl GraphCanvas {
                         .chain(edges_snapshot.iter().filter(|e| !follows(e) && e.hovered && !e.selected))
                         .chain(edges_snapshot.iter().filter(|e| !follows(e) && e.selected))
                     {
-                        paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                        paint_edge(p, pe, camera, vw, vh, dash_phase, animate_edges, wallpaper, palette.state_failed, palette.state_warning);
                     }
                 });
                 if moving.is_some() {
@@ -1153,7 +1154,7 @@ impl GraphCanvas {
                             let local = Camera { pan_x: camera.pan_x - area.x, pan_y: camera.pan_y - area.y, ..camera };
                             ui.stack().absolute().left(area.x).top(area.y).w(area.w).h(area.h).children(|ui| {
                                 ui.canvas(area.w, area.h).pointer_events_none().paint(|p| {
-                                    paint_edge(p, edge, local, area.w, area.h, dash_phase, animate_edges, palette.state_failed, palette.state_warning);
+                                    paint_edge(p, edge, local, area.w, area.h, dash_phase, animate_edges, wallpaper, palette.state_failed, palette.state_warning);
                                 });
                             });
                         }
@@ -2407,8 +2408,6 @@ fn render_node_widget(
         .left(node.xy[0] as f32 * nearer - PORT_OVERHANG)
         .top(node.xy[1] as f32 * nearer)
         .children(|ui| {
-            let shadow = cpui::BoxShadow::new(14, theme.palette.shadow).offset(0, 4);
-            ui.column().absolute().left(PORT_OVERHANG).top(0).w(width).h(full_h).rounded(CARD_RADIUS).box_shadow(shadow).children(|_| {});
             let pointer = ui.pointer().filter(|_| active_wire.is_none() && kb_wire.is_none());
             let mut canvas = ui
                 .canvas(width + 2. * PORT_OVERHANG, full_h)
@@ -2464,7 +2463,7 @@ fn render_node_widget(
                     width,
                     title: &label,
                     icon_color,
-                    confirmed,
+                    confirmed: confirmed.filter(|_| show_detail),
                     toggle_on,
                     // What has to be put right stays as clear as what runs.
                     inactive_dimmed: mark == ItemMark::Off,
@@ -2487,6 +2486,21 @@ fn render_node_widget(
                 paint_compact_card_frame(p, &theme_copy, &spec, feedback, |p, center, color| {
                     super::card_frame::draw_kind_icon_zoomed(p, icon_glyph, center, glyph, color);
                 });
+                let right = PORT_OVERHANG + width;
+                // Keep the resize grip at the hit target, rather than beside every selected switch.
+                if !hovered && !focused {
+                    p.rect(Rect::new(right - 5., 7., 3., 26.), theme_copy.palette.rail);
+                }
+                if !show_detail {
+                    let diameter = (4. / zoom.max(CARD_ZOOM_MIN)).clamp(10., 16.);
+                    let x = right - if toggle_on { 22. } else { 36. };
+                    let half = diameter * 0.5;
+                    p.rounded(Rect::new(x - half, CARD_HEADER_HEIGHT * 0.5 - half, diameter, diameter),
+                        half, if toggle_on { theme_copy.palette.on_primary } else { theme_copy.palette.secondary_text });
+                    if confirmed == Some(false) {
+                        p.rounded(Rect::new(PORT_OVERHANG + 39., 4., 10., 10.), 5., theme_copy.palette.state_warning);
+                    }
+                }
             });
             if active_wire.is_none() && !resp.pressed() && (resp.focused() || resp.hovered()) {
                 let rect = resp.rect();
@@ -2844,6 +2858,7 @@ fn paint_edge(
     vh: f32,
     dash_phase: f32,
     animate_edges: bool,
+    wallpaper: bool,
     danger_color: Color,
     warning_color: Color,
 ) {
@@ -2879,6 +2894,9 @@ fn paint_edge(
         (2.0 * camera.zoom).clamp(1.3, 3.0)
     };
 
+    if wallpaper {
+        p.stroke_path(&path, StrokeStyle::new(width + 2.5).cap(LineCap::Round), Color::hex(0x10131c).alpha(0.78));
+    }
     if edge.will_replace {
         // Foreshadow replacement of an existing single-input wire with a dashed warning stroke.
         let scale = camera.zoom.clamp(0.5, 1.5);

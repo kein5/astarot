@@ -26,7 +26,7 @@ use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::themes::{ALL_PRESETS, CUSTOM_PRESET, DEFAULT_PRESET, ThemeColors};
 use segal_cpui::{
-    ReadoutTone, SegalPalette, SegalTheme, ThemePreviewCard, theme_preview_card,
+    ReadoutTone, SegalPalette, SegalTheme, ThemePreviewCard,
 };
 use serde_json::{Value, json};
 
@@ -55,8 +55,8 @@ pub mod rows {
 pub const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("ja", "日本語")];
 /// How the message box sends, in the order the choices are shown.
 const SEND_BUTTON_TYPES: [&str; 3] = ["hide", "show", "show_and_disable_enter_key"];
-/// The width of a color's field.
-const COLOR_WIDTH: f32 = 112.0;
+/// Let the color field fill the same control column as the other settings.
+const COLOR_WIDTH: f32 = 0.0;
 
 /// The color a typed text names: `#` and six hex digits, in lower case.
 pub fn color_of(typed: &str) -> Option<String> {
@@ -144,6 +144,23 @@ pub struct AppearancePage {
     /// The font was changed since the last read was sent: the languages are read again.
     read_again: bool,
     was_ready: bool,
+}
+
+fn preview_card(ui: &mut Ui<'_>, width: f32, theme: &SegalTheme, spec: ThemePreviewCard<'_>) -> segal_cpui::ThemeCardResponse {
+    let pad = theme.spacing.xsmall;
+    ui.column().w(width).items_center().gap(pad).p(pad).rounded(theme.radii.control).bg(theme.palette.surface)
+        .hover(|style| style.bg(theme.palette.secondary_hover)).children(|ui| {
+            let sample = ui.canvas(cpui::Sizing::FILL, width * 0.48).rounded(theme.radii.control).paint(|p| {
+                let (w, h) = p.size();
+                segal_cpui::paint_theme_preview(p, cpui::Rect::new(0., 0., w, h), spec.palette, spec.selected, theme.palette);
+            });
+            let mut selected = spec.selected;
+            let button = ui.toggle(&mut selected, spec.name).small().disabled(spec.disabled).aria_label(spec.name);
+            let button = if spec.selected { button.icon(cpui::IconName::Check) } else { button };
+            let button = if let Some(hint) = spec.description { button.aria_description(hint) } else { button };
+            let button = button.response();
+            segal_cpui::ThemeCardResponse { activated: !spec.disabled && (sample.clicked() || button.changed()), button }
+        })
 }
 
 impl AppearancePage {
@@ -269,6 +286,10 @@ impl AppearancePage {
                 let colors_pending = self.writes.is_pending(rows::THEME_BASE) || self.writes.is_pending(rows::THEME_ACCENT);
                 let theme_disabled = !ready || self.writes.is_pending(rows::THEME) || colors_pending;
                 let refusal = self.writes.refusal(rows::THEME).map(str::to_owned);
+                let gap = theme.spacing.small;
+                let room = (page.width() - 2. * theme.spacing.medium).max(1.);
+                let columns = ((room + gap) / (148. * theme.ui_scaling_percent as f32 / 100. + gap)).floor().clamp(1., 4.);
+                let card_width = ((room + gap) / columns - gap).floor().min(210.);
                 let theme_label = text::theme::LABEL.to_string();
                 let theme_desc = text::theme::DESC.to_string();
 
@@ -280,8 +301,10 @@ impl AppearancePage {
 
                 segal_cpui::view!(ui, theme, {
                     <col class="w-full gap-sm">
-                        <heading class="w-full text-body font-semibold">{theme_label}</heading>
-                        <text class="w-full text-description text-secondary">{theme_desc.clone()}</text>
+                        <row class="w-full items-center gap-sm">
+                            <heading class="text-body font-semibold">{theme_label.clone()}</heading>
+                            { crate::resources_page::info(ui, theme, &theme_label, &theme_desc); }
+                        </row>
                         {
                             for (light, heading) in [
                                 (Some(false), text::theme::DARK),
@@ -294,8 +317,8 @@ impl AppearancePage {
                                         {
                                             let mut show_card = |id: &str, name: &str, colors| {
                                                 let selected = active_preset == id;
-                                                let card = theme_preview_card(
-                                                    ui,
+                                                let card = preview_card(
+                                                    ui, card_width,
                                                     theme,
                                                     ThemePreviewCard {
                                                         name,
@@ -400,25 +423,39 @@ impl AppearancePage {
         let locked = disabled || dialogs.is_pending(&picker);
         page.row(ui, "appearance.background", 0., |ui, _| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(labels::BACKGROUND.to_string());
-                ui.text(labels::BACKGROUND_DESC.to_string()).text_color(theme.palette.secondary_text);
-                ui.row().w_fill().flex_wrap().items_center().gap(theme.spacing.small).children(|ui| {
-                    if let Some(bitmap) = controls.preview {
-                        let (w, h) = bitmap.size();
-                        let scale = (84. / w as f32).min(48. / h as f32);
-                        ui.image(bitmap).size(w as f32 * scale, h as f32 * scale);
-                    }
-                    let choose = labels::CHOOSE_IMAGE.to_string();
-                    if ui.button(&choose).disabled(locked || !dialogs.is_available()).clicked() {
-                        let request = PickRequest::new(PickKind::File).title(choose)
-                            .filter(FileFilter::new("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"]));
-                        self.picker_failed = dialogs.request(picker, request).is_err();
-                    }
-                    if saved.custom.background.is_some() && ui.button(labels::REMOVE_IMAGE.to_string()).disabled(locked).clicked() {
-                        next.custom.background = None;
-                        self.picker_failed = false;
-                    }
-                });
+                let choose = labels::CHOOSE_IMAGE.to_string();
+                let available = dialogs.is_available();
+                segal_cpui::setting_row_trailing(ui, theme, &labels::BACKGROUND.to_string(), Some(&labels::BACKGROUND_DESC.to_string()),
+                    segal_cpui::TrailingControl::Button, |ui| {
+                        let button = ui.button(&choose).disabled(locked || !available).response();
+                        if button.clicked() {
+                            let request = PickRequest::new(PickKind::File).title(choose.clone())
+                                .filter(FileFilter::new("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"]));
+                            self.picker_failed = dialogs.request(picker.clone(), request).is_err();
+                        }
+                        button.focused()
+                    }, |_| {});
+                if !available {
+                    ui.text(labels::PICKER_UNAVAILABLE.to_string()).text_color(theme.palette.secondary_text);
+                }
+                if let Some(image) = &saved.custom.background {
+                    ui.row().w_fill().items_center().gap(theme.spacing.small).children(|ui| {
+                        if let Some(bitmap) = controls.preview {
+                            let (w, h) = bitmap.size();
+                            let scale = (84. / w as f32).min(48. / h as f32);
+                            ui.image(bitmap).size(w as f32 * scale, h as f32 * scale);
+                        }
+                        let name = std::path::Path::new(&image.path).file_name().and_then(|n| n.to_str()).unwrap_or(&image.path);
+                        let file = ui.text(name).w_fill().truncate().response();
+                        ui.tooltip(&file, &image.path);
+                        let danger = segal_cpui::danger_theme(&ui.theme(), theme);
+                        let remove = ui.with_theme(danger, |ui| ui.button(labels::REMOVE_IMAGE.to_string()).small().ghost().disabled(locked).clicked());
+                        if remove {
+                            next.custom.background = None;
+                            self.picker_failed = false;
+                        }
+                    });
+                }
                 if controls.failed || self.picker_failed {
                     ui.text(labels::IMAGE_ERROR.to_string()).text_color(theme.palette.state_warning);
                 }

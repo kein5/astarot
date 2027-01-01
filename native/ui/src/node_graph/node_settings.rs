@@ -36,7 +36,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, text_lin
 use serde_json::Value;
 
 use super::edit_session::UNSAVED_ID;
-use super::card_frame::{CardField, CardSettingsLayout, card_setting_row, card_settings_foot, card_stepper, card_value_row};
+use super::card_frame::{CardField, CardSettingsLayout, card_setting_row, card_settings_foot, card_value_row};
 use super::inspector::{InspectorAction, InspectorRowLayout};
 use super::search::NodeMeta;
 use crate::core_link::{CoreLink, RequestSlot};
@@ -1205,7 +1205,7 @@ impl NodeSettings {
                     // Once a device is chosen, none is no choice: "Use common settings" takes it back.
                     options.remove(0);
                     if let Some(option) = options.last_mut().filter(|(id, _)| !name.is_empty() && id == device && !listed.into_iter().flatten().any(|(id, _)| id == device)) {
-                        option.1 = if listed.is_some() { [voice_text::DISCONNECTED.to_string(), name.to_owned()].join(": ") } else { name.to_owned() };
+                        option.1 = if listed.is_some() { format!("{name} · {}", voice_text::DISCONNECTED) } else { name.to_owned() };
                     }
                 }
                 NodeSetting {
@@ -1737,6 +1737,7 @@ impl NodeSettings {
         let mut actions = Vec::new();
         let mut open = None;
         let translation = meta.kind == "core.translate";
+        let shared_source = !translation && rows.iter().all(|row| self.whose(row) == self.whose(&rows[0]));
         layout.section(ui, &ng::settings::SECTION.to_string(), |ui| {
             if meta.replaced_by.is_some() {
                 segal_cpui::view!(ui, theme, {
@@ -1764,6 +1765,8 @@ impl NodeSettings {
                     } else {
                         None
                     }
+                } else if shared_source {
+                    below
                 } else {
                     self.with_source(row, below)
                 };
@@ -1873,7 +1876,7 @@ impl NodeSettings {
                     self.edits.push(NodeEdit { plan: self.plan, node: meta.id.clone(), value: None });
                     ui.request_repaint();
                 }
-            } else if !translation && rows.iter().all(|row| self.whose(row) == self.whose(&rows[0])) {
+            } else if shared_source {
                 layout.divider(ui);
                 segal_cpui::view!(ui, theme, {
                     <row class="w-full py-xs">
@@ -2007,12 +2010,15 @@ impl NodeSettings {
                     let mut show = |ui: &mut Ui<'_>| {
                         let mut input = ui.number_input(&mut number, *min..=*max).step(*step).decimals(*decimals).steppers_around()
                             .small().w_fill().disabled(row.disabled).tab_stop(keyboard).aria_label(name);
+                        if row.id == SettingId::RvcPitch {
+                            input = input.suffix(ng::settings::SEMITONES.to_string());
+                        }
                         if let Some(told) = &told {
                             input = input.aria_description(told);
                         }
                         input.response()
                     };
-                    let input = if panel { show(ui) } else { card_stepper(ui, show) };
+                    let input = show(ui);
                     if input.changed() {
                         self.draft = Some(Draft { place: place.clone(), value: SettingValue::Number(number), at: ui.elapsed(), problem: None });
                     }
@@ -2545,7 +2551,7 @@ mod tests {
         // A device that is gone keeps the name it had.
         shown.own("out.audio", NodeValue::Output { id: "c".into(), name: "Desk".into() });
         let SettingInput::Choice { value, options } = shown.row("core.output", SettingId::OutputDevice, true, true).input else { panic!("a choice") };
-        assert_eq!((value.as_str(), options.last().unwrap().1.as_str()), ("c", format!("{}: Desk", voice_text::DISCONNECTED).as_str()));
+        assert_eq!((value.as_str(), options.last().unwrap().1.as_str()), ("c", format!("Desk · {}", voice_text::DISCONNECTED).as_str()));
         // With none chosen the field asks for one.
         shown.own("out.audio", NodeValue::Output { id: String::new(), name: String::new() });
         let SettingInput::Choice { options, .. } = shown.row("core.output", SettingId::OutputDevice, true, true).input else { panic!("a choice") };

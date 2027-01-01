@@ -1227,7 +1227,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
             segal_cpui::view!(ui, theme, {
                 <col class="w-full gap-xs">
                     {
-                        let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: Some(row.width), disabled: row.disabled, pending: row.pending };
+                        let spec = TextSpec { blocked: row.blocked, range: row.range, id: row.id, name: &label, description: description.as_deref(), saved: row.saved, placeholder: row.placeholder.as_deref(), width: (row.width > 0.).then_some(row.width), disabled: row.disabled, pending: row.pending };
                         (focused, submitted) = text_field(ui, page, texts, spec);
                         said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
                     }

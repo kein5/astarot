@@ -50,6 +50,10 @@ pub(crate) struct Background {
 }
 
 impl Background {
+    pub(crate) fn visible(&self) -> bool {
+        self.bitmap.is_some() && self.opacity > 0
+    }
+
     pub(crate) fn failed(&self) -> bool {
         !self.path.is_empty() && self.loading.is_none() && self.bitmap.is_none()
     }

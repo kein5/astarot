@@ -113,6 +113,8 @@ impl Columns {
         let small = Font::ui(theme.typography.description).tabular_nums();
         // Every result has the same room, so that none moves the text when it comes.
         let widest = [
+            words::mark::WARNING,
+            words::mark::ERROR,
             words::mark::SENT_AND_SPOKEN,
             words::mark::SPEECH_FAILED,
             words::mark::SPEECH_STOPPED,
@@ -199,9 +201,9 @@ impl LogPage {
                 let shown: Vec<usize> =
                     self.log.entries().iter().enumerate().filter(|(_, entry)| self.lists(entry)).map(|(i, _)| i).collect();
                 if shown.is_empty() {
-                    self.empty(ui, theme);
+                    self.empty(ui, theme, blocked);
                 } else {
-                    self.list(ui, theme, &shown, now, blocked);
+                    ui.stack().fill().children(|ui| self.list(ui, theme, &shown, now, blocked));
                 }
             });
         });
@@ -300,7 +302,7 @@ impl LogPage {
         }
     }
 
-    fn empty(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+    fn empty(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, blocked: bool) {
         self.at_end = true;
         self.to_end = false;
         self.seen = self.log.entries().back().map_or(0, |entry| entry.id);
@@ -317,6 +319,11 @@ impl LogPage {
                         });
                     } else {
                         ui.text(tr!(words::EMPTY_KINDS, kinds = kinds.join(&separator)).to_string()).text_size(theme.typography.body);
+                        if ui.button(words::CLEAR_FILTER.to_string()).outline().disabled(blocked).clicked() {
+                            self.kinds.clear();
+                            self.to_end = true;
+                            ui.request_repaint();
+                        }
                     }
                 }
             </scroll>
@@ -402,6 +409,21 @@ impl LogPage {
         }
         self.held = held;
         self.at_end = ui.is_scrolled_to_end(&list);
+        // A virtual list has no single content rectangle. Use its scroll state at both ends.
+        let above = ui.scroll_offset(&list) > 0.5;
+        let below = !self.at_end;
+        if above || below {
+            let background = theme.palette.canvas;
+            ui.canvas(cpui::Sizing::FILL, cpui::Sizing::FILL).pointer_events_none().paint(move |p| {
+                let (w, h) = p.size();
+                for y in 0..16 {
+                    let y = y as f32;
+                    let tint = background.alpha(0.85 * (1. - y / 16.));
+                    if above { p.rect(cpui::Rect::new(0., y, w, 1.), tint); }
+                    if below { p.rect(cpui::Rect::new(0., h - y - 1., w, 1.), tint); }
+                }
+            });
+        }
         // Whether the end is in view is known of the last frame's rows.
         let newest = std::mem::replace(&mut self.newest, id(last));
         if self.at_end {
@@ -457,7 +479,14 @@ fn show_row(
     names: &crate::conversation::Names,
 ) -> Response {
     let time = local_time::log_time(&entry.at, today);
-    let mark = entry.mark(now);
+    let mark = entry.mark(now).or_else(|| {
+        let label = match (entry.kind, entry.tone) {
+            (Kind::Notice, Tone::Warning) => words::mark::WARNING,
+            (Kind::Notice, Tone::Failed) => words::mark::ERROR,
+            _ => return None,
+        };
+        Some(crate::io_log::Mark { text: label.to_string(), tone: entry.tone, out: false })
+    });
     let translation = entry.translations.join(" / ");
     let original = names.prefix(&entry.namespace, &entry.speakers, &entry.text);
     let mut name = [time.as_str(), &entry.kind.name().to_string(), &original, &translation].join("  ");

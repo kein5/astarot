@@ -1690,6 +1690,9 @@ impl NodeGraphViewState {
                     let add = ui.row().disabled(blocked).children(|ui| {
                         island_command(ui, theme, IconName::Plus, &ng::stage2::ADD_NODE.to_string(), labelled, (!blocked && !can_add).then_some(locked.as_str()))
                     });
+                    if project.id == 0 && can_add && !blocked {
+                        ui.tooltip_with(&add, ng::workflow_preset::MAKES_COPY.to_string()).side(Side::Bottom);
+                    }
                     if add.clicked() && can_add && !blocked {
                         self.add_dialog.open(AddDialogMode::Palette);
                     }
@@ -3063,15 +3066,23 @@ impl NodeGraphViewState {
             let (mut wheel, mut flow) = (false, false);
             let shown = ui.with_theme(theme.to_cpui_theme(), |ui| {
                 ui.dropdown_menu(&options).side(Side::Right).align(Align::End).children(|ui| {
-                    if ui.menu_item(ng::view::ARRANGE.to_string()).disabled(!can_edit_graph).clicked() {
+                    let arrange = ui.menu_item(ng::view::ARRANGE.to_string());
+                    let arrange = if !can_edit_graph {
+                        arrange.description(ng::EDIT_LOCKED).disabled(true)
+                    } else if project.id == 0 {
+                        arrange.description(ng::workflow_preset::MAKES_COPY)
+                    } else {
+                        arrange
+                    };
+                    if arrange.clicked() {
                         command = Some(CanvasEvent::Arrange);
                     }
                     wheel = ui.menu_item(ng::view::WHEEL_ZOOMS.to_string()).checked(self.view_state.wheel_zoom).clicked();
                     // Reduced motion leaves nothing to switch: the item says why.
                     let reduced = theme.motion.reduced;
                     let label = if reduced { ng::view::FLOW_STILL } else { ng::view::FLOW };
-                    flow = ui.menu_item(label.to_string()).checked(self.view_state.animate_edges && !reduced)
-                        .disabled(reduced).clicked();
+                    let item = ui.menu_item(label.to_string()).checked(self.view_state.animate_edges && !reduced);
+                    flow = if reduced { item.description(ng::sidebar::MOTION_OFF).disabled(true) } else { item }.clicked();
                 })
             });
             self.canvas.menu_open |= shown.is_some();

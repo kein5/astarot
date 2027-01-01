@@ -359,7 +359,7 @@ fn breakdown(ui: &mut Ui<'_>, theme: &SegalTheme, uses: &[Use], ruler: Option<&R
                                 let shown = ui.text(&title).w_fill().text_size(theme.typography.body).truncate().response();
                                 ui.tooltip(&shown, shared_note.as_ref().map_or_else(|| title.clone(), |note| format!("{title}\n{note}")));
                                 if let Some(note) = &shared_note {
-                                    ui.row().bg(p.surface_elevated).rounded_full().px(theme.spacing.xsmall).children(|ui| {
+                                    ui.row().bg(p.surface_elevated).rounded(4.).px(theme.spacing.xsmall).children(|ui| {
                                         ui.text(words::SHARED.to_string()).aria_label(note).text_size(small).text_color(p.secondary_text);
                                     });
                                 }

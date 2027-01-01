@@ -224,6 +224,9 @@ fn what_went_in_and_out_is_logged_before_the_page_is_opened_and_can_be_narrowed_
     open(&mut stage);
     assert!(stage.says(&words::EMPTY.to_string()));
     shot(&stage, "log-empty.png");
+    press(&mut stage, &io_flow::FILE_MIC.to_string());
+    press(&mut stage, &words::CLEAR_FILTER.to_string());
+    assert!(stage.says(&words::EMPTY.to_string()));
     stage.key(Key::Escape);
 
     // The page is closed while these come.
