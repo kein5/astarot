@@ -254,8 +254,17 @@ impl Desk {
 
     /// The step up of a number field on a card.
     fn step_up(&mut self, field: &str) {
-        let node = self.get(Role::SpinButton, field);
-        self.click((node.bounds().unwrap().x1 as f32 + 18.0 * self.camera().zoom, Self::center(&node).1));
+        // The unit and the spacing around the field vary with the font and zoom.
+        // Press the actual increase button on this row, as the user does.
+        let input = self.get(Role::SpinButton, field).bounds().unwrap();
+        let y = (input.y0 + input.y1) * 0.5;
+        let tree = self.ctx.accessibility();
+        let button = tree.nodes.iter().map(|(_, node)| node)
+            .filter(|node| node.role() == Role::Button && node.label() == Some("増やす"))
+            .filter(|node| node.bounds().is_some_and(|b| b.x0 >= input.x1 && b.y0 <= y && y < b.y1))
+            .min_by(|a, b| a.bounds().unwrap().x0.total_cmp(&b.bounds().unwrap().x0))
+            .expect("increase button beside the field");
+        self.click(Self::center(button));
     }
 
     /// Selects all in the field with the keyboard, for the next text to replace it.
