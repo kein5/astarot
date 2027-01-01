@@ -75,6 +75,69 @@ pub fn served_actions(config: &Config) -> Vec<&'static str> {
     served
 }
 
+/// Reuse the editor's categories. Registration order gives precedence to shortcuts
+/// in conflict and need not be the order in which people look for them.
+fn list_groups() -> [(astarot_i18n::Key, &'static [&'static str]); 5] {
+    use astarot_i18n::keys::config_page::side_menu_labels;
+    [
+        (text::SECTION_LABEL_STOP, &STOP),
+        (text::SECTION_LABEL_QUICK_CHAT, &[QUICK_CHAT]),
+        (side_menu_labels::TALK_AI, &TALK_AI_HOTKEYS),
+        (text::SECTION_LABEL_TOGGLES, &TOGGLES),
+        (crate::settings_frame::PageId::SavedPhrases.label(), &crate::saved_phrases_page::SLOTS),
+    ]
+}
+
+/// A portal can assign a different chord, or leave a requested shortcut unassigned.
+/// Keep the desktop's localized description intact.
+fn displayed_keys<'a>(status: &'a ShortcutStatus, action: &str, requested: Vec<&'a str>) -> Vec<&'a str> {
+    match status {
+        ShortcutStatus::Active { assigned, .. } => assigned.get(action).map(String::as_str).into_iter().collect(),
+        _ => requested,
+    }
+}
+
+fn shortcut_row(ui: &mut Ui<'_>, theme: &SegalTheme, action: &str, keys: &[&str]) {
+    ui.row().w_fill().items_center().gap(theme.spacing.medium).children(|ui| {
+        ui.text(action_label(action)).w_fill();
+        if keys.is_empty() {
+            ui.text(text::UNASSIGNED_PLACEHOLDER.to_string()).text_color(theme.palette.secondary_text);
+        } else {
+            segal_cpui::kbd(ui, theme, keys);
+        }
+    });
+}
+
+impl HotkeysPage {
+    /// Reading the list neither enters recording mode nor pauses global shortcuts.
+    pub(crate) fn show_list(&self, ui: &mut Ui<'_>, theme: &SegalTheme, config: &Config, hotkeys: &dyn HotkeyService) {
+        let status = hotkeys.desktop().map(|desktop| desktop.status()).unwrap_or_default();
+        let bindings = config.hotkey_bindings();
+        let served = served_actions(config);
+        for (title, actions) in list_groups() {
+            let mut visible = actions.iter().filter(|action| served.contains(action)).peekable();
+            if visible.peek().is_none() {
+                continue;
+            }
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.heading(title.to_string());
+                for action in visible {
+                    let keys = saved_keys(&bindings, action).unwrap_or_default();
+                    shortcut_row(ui, theme, action, &displayed_keys(&status, action, keys.iter().map(String::as_str).collect()));
+                }
+            });
+        }
+        if !self.workflow.is_empty() {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.heading(astarot_i18n::keys::node_graph::sidebar::WORKFLOWS.to_string());
+                for binding in &self.workflow {
+                    shortcut_row(ui, theme, &binding.id.0, &displayed_keys(&status, &binding.id.0, binding.accelerator.split('+').collect()));
+                }
+            });
+        }
+    }
+}
+
 /// The actions of the "Stop and mute" part, first on the page.
 const STOP: [&str; 4] = ["stop_voice", "stop_recognition_translation_tts", "toggle_voice_mute", "stop_all"];
 /// The action of the "Quick Chat" part, shown on the Hotkeys page alongside "Stop and mute"
@@ -1165,6 +1228,17 @@ mod tests {
     }
 
     #[test]
+    fn the_list_uses_the_desktop_assignment_even_when_the_request_was_different() {
+        let status = ShortcutStatus::Active {
+            configurable: true,
+            assigned: std::sync::Arc::new([("toggle_translation".into(), "Ctrl+Y".into())].into()),
+        };
+        assert_eq!(displayed_keys(&status, "toggle_translation", vec!["Ctrl", "T"]), ["Ctrl+Y"]);
+        assert!(displayed_keys(&status, "stop_all", vec!["Ctrl", "S"]).is_empty());
+        assert_eq!(displayed_keys(&ShortcutStatus::Empty, "toggle_translation", vec!["Ctrl", "T"]), ["Ctrl", "T"]);
+    }
+
+    #[test]
     fn every_served_action_has_a_row_and_a_name() {
         let _language = astarot_i18n::testing::use_language("en");
         let mut ids: Vec<&str> = SERVED.iter().map(|action| row_id(action)).collect();
@@ -1174,6 +1248,9 @@ mod tests {
         assert!(!ids.contains(&"hotkeys.other"));
         assert_eq!(STOP.len() + 1 + TOGGLES.len() + TALK_AI_HOTKEYS.len(), SERVED.len() + 1);
         assert!(!SERVED.contains(&"hold_mic_input"));
+        for action in SERVED.into_iter().chain(crate::saved_phrases_page::SLOTS) {
+            assert_eq!(list_groups().iter().filter(|(_, group)| group.contains(&action)).count(), 1, "{action}");
+        }
         assert!(STOP.contains(&"stop_all"));
         assert_eq!(action_label("stop_all"), "Stop all");
         assert!(SERVED.contains(&QUICK_CHAT));

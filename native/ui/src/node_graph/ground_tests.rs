@@ -82,7 +82,12 @@ fn the_other_screens_keep_their_ground_and_have_no_line() {
     let canvas = shown.0.theme.palette.canvas;
     let left = shown.0.view.canvas.viewport.x.round();
     for page in [words::LOG, words::RESOURCES] {
-        shown.click(page);
+        if page == words::RESOURCES {
+            shown.0.view.sidebar.show_resources();
+            shown.frames(3);
+        } else {
+            shown.click(page);
+        }
         for x in [left - 1., left, left + 3.] {
             assert!(near(shown.pixel(x, 300.), canvas), "{page}: {:x?} at {x}", shown.pixel(x, 300.));
         }

@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn the_list_folds_under_its_heading_and_opens_for_a_search_and_for_a_new_workflow() {
         let _language = astarot_i18n::testing::use_language("ja");
-        for size in [(1280., 720.), (1280., 440.)] {
+        for size in [(1280., 720.), (1280., 492.)] {
             let mut shown = open_sidebar(size, 100);
             let keys = [words::FIND, ng::stage2::NEW_WORKFLOW, words::SETTINGS];
             let before = keys.map(|key| shown.place(key));
@@ -375,8 +375,8 @@ mod tests {
         let mut shown = open_sidebar((1280., 720.), 100);
         shown.click(words::FIND);
         write(&mut shown, "plan");
-        // From the search button on, Tab leads over the two buttons of the heading to the rows.
-        for _ in 0..4 {
+        // The graph and log precede the list heading in the tab order.
+        for _ in 0..6 {
             press(&mut shown, Key::Tab);
         }
         assert!(focused(&shown).is_some_and(|name| name.contains("Plan A")), "{:?}", focused(&shown));

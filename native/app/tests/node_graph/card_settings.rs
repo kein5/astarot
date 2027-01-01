@@ -753,7 +753,8 @@ fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so
     let name = core.active_project().unwrap().name;
     let notice = |items: &str| astarot_i18n::tr!(ng::settings::PAGE_NOTICE, name = name.as_str(), items = items).to_string();
     let microphone = notice(&device_text::SECTION_LABEL_MIC.to_string());
-    desk.app.open_common_settings();
+    desk.click_on(Role::Button, &ng::sidebar::SETTINGS.to_string());
+    desk.until("the settings dialog opens", |desk| sidebar_dialog_open(&desk.ctx, ng::sidebar::SETTINGS));
     let mut page = |page, told: &str| {
         desk.app.settings_frame_mut().open_page(page);
         desk.frames(3);
@@ -782,6 +783,7 @@ fn an_applied_workflow_runs_with_its_nodes_values_and_the_common_settings_say_so
     desk.click_on(Role::Button, &open);
     desk.frames(20);
     assert!(desk.app.is_graph_workspace());
+    assert!(!sidebar_dialog_open(&desk.ctx, ng::sidebar::SETTINGS));
     assert_eq!(desk.app.node_graph().drawer, DetailDrawer::Node("in.mic".into()));
     let device = desk.get(Role::ComboBox, &device_text::LABEL_DEVICE.to_string());
     assert!(device.description().unwrap_or_default().starts_with(&ng::settings::SOURCE_NODE.to_string()));

@@ -228,8 +228,12 @@ pub enum NodeGraphAction {
     UndoDelete,
     StartWorkflow(u64, Box<Project>, Option<(Box<StartPrompt>, StartChoice)>),
     OpenCommonSettings(Option<PageId>),
-    /// The settings on their first page, from the sidebar's button, which stays beside them.
+    /// The three dialogs opened by the sidebar.
     OpenSettings,
+    OpenResourceDialog,
+    OpenHotkeyList,
+    /// The leave guard allowed the navigation and its target was found.
+    NodeOpened,
     SaveProject { draft_id: u64, project: Box<Project> },
     /// Brings a workflow in from a file, or writes one to a file.
     Files(FileAction),
@@ -965,7 +969,7 @@ impl NodeGraphViewState {
 
         // Escape priority order (Dialog -> Placement/InlineRename/KeyboardWire -> Panel/Selection)
         // plus Ctrl+Z / Ctrl+Shift+Z Undo/Redo when not editing text.
-        let discard_open = ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open() || self.leaving.is_some()
+        let discard_open = ui.is_dialog_open(crate::settings::SIDEBAR_DIALOG) || ui.is_dialog_open(DISCARD_DIALOG) || self.workflow_dialog_open() || self.leaving.is_some()
             || self.models.dialog_open;
         let modal_open = self.own_dialog_open();
         self.canvas.input_blocked = modal_open || discard_open;
@@ -1512,7 +1516,13 @@ impl NodeGraphViewState {
                     }
                 });
 
-                let stop = self.status_bar(ui, full, true, modal_open || discard_open, &mut actions);
+                // Keep the canvas still while the dialog owns the only live Stop and Mute controls.
+                let stop = if ui.is_dialog_open(crate::settings::SIDEBAR_DIALOG) {
+                    ui.row().w_fill().h(sidebar::bar_height(theme)).children(|_| {});
+                    None
+                } else {
+                    self.status_bar(ui, full, true, modal_open || discard_open, &mut actions)
+                };
                 // A dialog of the graph keeps Tab among its own controls and Stop, which works over it.
                 if modal_open && !discard_open {
                     if let Some(stop) = &stop {
@@ -2720,10 +2730,13 @@ impl NodeGraphViewState {
 
     /// Shows the node in the open workflow. What runs can be older than the workflow, where the
     /// node may be gone.
-    fn show_node(&mut self, node: String, cx: &NodeGraphContext<'_>) {
+    fn show_node(&mut self, node: String, cx: &NodeGraphContext<'_>) -> bool {
         let project = self.current_project(cx.projects);
         if project.graph.nodes.iter().any(|each| each.id == node) {
             self.apply_search_action(SearchAction::JumpToNode(node), &project, cx.width >= RIGHT_DRAWER_BREAKPOINT);
+            true
+        } else {
+            false
         }
     }
 

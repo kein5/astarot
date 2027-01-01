@@ -1,0 +1,59 @@
+//! The sidebar opens one panel over the current workspace. CPUI owns focus, the
+//! backdrop, dismissal with Escape and restoration of the previous focus.
+use astarot_i18n::keys::node_graph::sidebar;
+use cpui::{IconName, Ui};
+use segal_cpui::{SegalTheme, focus_when_shown};
+
+use super::{PageId, TITLE_BAR_CLOSE};
+
+pub(crate) const SIDEBAR_DIALOG: &str = "sidebar-panel";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SidebarDialog {
+    Settings,
+    Resources,
+    Hotkeys,
+}
+
+impl SidebarDialog {
+    pub(super) fn size(self, width: f32, height: f32, scale: f32) -> (f32, f32) {
+        let (max_width, max_height) = match self {
+            Self::Settings => (1000., 800.),
+            Self::Resources => (760., 640.),
+            Self::Hotkeys => (640., 680.),
+        };
+        let margin = if width < 900. { 16. } else { 48. };
+        ((width - 2. * margin).clamp(1., max_width * scale), (height - 2. * margin).clamp(1., max_height * scale))
+    }
+}
+
+pub(super) fn show_sidebar_dialog(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    dialog: SidebarDialog,
+    (width, height): (f32, f32),
+    body: impl FnOnce(&mut Ui<'_>),
+) {
+    let title = match dialog {
+        SidebarDialog::Settings => sidebar::SETTINGS,
+        SidebarDialog::Resources => sidebar::RESOURCES,
+        SidebarDialog::Hotkeys => PageId::Hotkeys.label(),
+    };
+    let pad = theme.spacing.medium;
+    ui.dialog(SIDEBAR_DIALOG).title(title.to_string())
+        .panel(|style| theme.panel_background(style).w(width).h(height).p(pad)
+            .gap(theme.spacing.medium).bg(theme.palette.canvas)
+            .rounded(theme.radii.group).border(1., theme.palette.border))
+        .children(|ui| {
+            ui.column().absolute().top(pad * 0.5).right(pad).children(|ui| {
+                let close = TITLE_BAR_CLOSE.to_string();
+                let button = ui.button("").icon(IconName::Close).icon_only().ghost().small()
+                    .aria_label(&close).tooltip(&close).response();
+                focus_when_shown(ui, &button);
+                if button.clicked() {
+                    ui.close_dialog(SIDEBAR_DIALOG);
+                }
+            });
+            body(ui);
+        });
+}

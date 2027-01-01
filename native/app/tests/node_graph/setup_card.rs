@@ -110,7 +110,7 @@ fn the_card_starts_as_an_icon_a_bar_a_count_and_an_arrow_and_unfolds_what_to_do_
         let word = ng::SETUP_SHORT.to_string();
         assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(&word) || n.label() == Some(&word)), "{at}");
         let bar = meter(&ctx);
-        let (list, log) = (button(&ctx, ng::sidebar::FOLD_LIST).unwrap(), button(&ctx, ng::sidebar::LOG).unwrap());
+        let (list, log) = (button(&ctx, ng::sidebar::FOLD_LIST).unwrap(), button(&ctx, astarot_ui::settings_frame::PageId::Hotkeys.label()).unwrap());
         assert!((folded.x0 - list.x0).abs() < 1. && bar.x1 <= folded.x0 && folded.y1 <= log.y0, "{at}: {bar:?} {folded:?} {list:?}");
 
         // The icon stands over those of the screens, which are as far from their names.
@@ -126,7 +126,7 @@ fn the_card_starts_as_an_icon_a_bar_a_count_and_an_arrow_and_unfolds_what_to_do_
         assert!(close.x1 <= head.x0 && (close.y0 - head.y0).abs() < 1. && meter(&ctx).x1 <= close.x0, "{at}: {close:?} {head:?}");
         assert!(head.y1 <= next.y0 && next.y1 <= checklist.y0 && checklist.y1 <= log.y0, "{at}: {head:?} {next:?} {checklist:?} {log:?}");
         // The screens' buttons keep their places.
-        assert_eq!(button(&ctx, ng::sidebar::LOG), Some(log), "{at}");
+        assert_eq!(button(&ctx, astarot_ui::settings_frame::PageId::Hotkeys.label()), Some(log), "{at}");
 
         // The arrow keeps the keyboard and folds the card again.
         assert_eq!(focused_label(&ctx), name(&ctx), "{at}");
@@ -163,9 +163,9 @@ fn two_presses_at_one_place_never_put_the_card_away() {
 #[test]
 fn whole_rows_stay_above_the_card_at_double_scale() {
     let _lang = astarot_i18n::testing::use_language("ja");
-    // At 200% the Hotkeys button and gap take 44 px. With that much extra
-    // height the original four and three complete rows must still fit.
-    for (height, folded, expanded) in [(720., 3, 2), (764., 4, 3)] {
+    // At 200% the graph button, separator and gaps take about another 52 px.
+    // Keep the original 720 px case and check the next complete row as well.
+    for (height, folded, expanded) in [(720., 3, 2), (764., 3, 2), (816., 4, 3)] {
         let run = TestRealtime::isolated(false, |_| {});
         let (mut app, mut ctx, mut target) = stage(&run, 6, 200, height);
         for (open, expected) in [(false, folded), (true, expanded)] {

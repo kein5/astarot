@@ -217,6 +217,7 @@ fn another_workflow_opens_once_the_edits_are_saved_or_discarded() {
     desk.press(&ng::leave::save::SWITCH.to_string());
     assert_eq!(desk.open(), stream.id);
     assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
+    desk.stage.key(Key::Escape);
     desk.press("Talk");
     assert_eq!(desk.open(), talk.id, "nothing is unsaved, so nothing is asked");
     assert!(!desk.shows_changer() && !desk.can_undo());
@@ -300,6 +301,7 @@ fn the_settings_open_once_the_edits_are_saved_or_discarded() {
     desk.press(&ng::leave::save::PAGE.to_string());
     assert!(!desk.stage.app.is_graph_workspace());
     assert_eq!(desk.saved("Talk").revision, talk.revision + 1);
+    desk.stage.key(Key::Escape);
     desk.press("Talk");
     assert!(!desk.shows_changer() && !desk.can_undo());
     desk.end();
@@ -331,9 +333,9 @@ fn the_settings_of_speech_recognition_open_once_the_edits_are_decided_about() {
     desk.end();
 }
 
-/// Nothing unsaved is behind the settings, so what their sidebar opens is there at once.
+/// The sidebar resumes after dismissal without another question.
 #[test]
-fn the_sidebar_beside_the_settings_opens_a_workflow_on_the_graph_without_a_question() {
+fn the_sidebar_opens_workflows_after_the_settings_close() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut desk = Desk::with_saved(&["Talk", "Stream"]);
     let (talk, stream) = (desk.saved("Talk"), desk.saved("Stream"));
@@ -343,10 +345,12 @@ fn the_sidebar_beside_the_settings_opens_a_workflow_on_the_graph_without_a_quest
     };
     desk.press("Talk");
     desk.open_settings();
+    desk.stage.key(Key::Escape);
     desk.press("Stream");
     assert_eq!(arrives(&desk), stream.id);
 
     desk.open_settings();
+    desk.stage.key(Key::Escape);
     desk.row_command("Talk", ng::DUPLICATE_PLAN);
     assert_eq!(arrives(&desk), u64::MAX);
     assert!(desk.stage.says("Copy of Talk"));
@@ -356,6 +360,7 @@ fn the_sidebar_beside_the_settings_opens_a_workflow_on_the_graph_without_a_quest
     desk.press(&ng::leave::discard::PAGE.to_string());
     assert!(!desk.stage.app.is_graph_workspace() && !desk.stage.says("Copy of Talk"));
 
+    desk.stage.key(Key::Escape);
     // A new name is an edit of that workflow, to save or discard on the graph.
     desk.row_command("Stream", ng::sidebar::RENAME);
     desk.stage.click(Role::TextInput, &ng::sidebar::RENAME.to_string());

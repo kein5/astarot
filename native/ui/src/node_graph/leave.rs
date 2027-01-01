@@ -296,7 +296,9 @@ impl NodeGraphViewState {
             Leaving::Open(id) => self.open_plan(id, projects),
             Leaving::OpenNode { id, node } => {
                 self.open_plan(id, projects);
-                self.show_node(node, cx);
+                if self.current_plan_id() == id && self.show_node(node, cx) {
+                    actions.push(NodeGraphAction::NodeOpened);
+                }
             }
             Leaving::Create { name, template } => self.create_workflow_from_template(name, template, projects),
             Leaving::Duplicate(None) => {
@@ -604,6 +606,7 @@ mod tests {
         let shown = desk.host.view.selected_node_id().filter(|_| desk.host.view.drawer != DetailDrawer::Closed);
         if let Leaving::OpenNode { node, .. } = leaving {
             assert_eq!(shown, Some(node.as_str()));
+            assert!(desk.host.asked.contains(&NodeGraphAction::NodeOpened));
         }
         // The app is over after the other two.
         if !matches!(leaving, Leaving::Host(step) if !leaves_page(step)) {

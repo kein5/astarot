@@ -197,7 +197,7 @@ Separate the sidebar and graph with space over a darker background. Reserve outl
 
 ### Sidebar
 
-Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Keep the page buttons together at the bottom left.
+Keep the sidebar toggle at the top left, above the workflow heading. Use the same sidebar icon and hit area when expanded and collapsed. Put Node graph and Log at the top. These two buttons switch the full screen. Group Hotkeys, Resources and Settings below one Segal separator at the bottom. Each opens a dialog over the current screen. Hotkeys lists the bindings. Edit them on the Hotkeys page in Settings.
 
 A workflow has a row of one line, 52px tall at 100%. It shows a mark for the state, the name and the switch. The row, the mark and the switch keep their size and place in every state. Show the grip and position only during a move.
 
@@ -676,7 +676,7 @@ UIの大きさに合わせて40%から200%まで変わります。あいだの�
 
 ### サイドバー
 
-サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。ページ切り替えは左下に並べます。
+サイドバーの開閉ボタンは見出しの上の左端に置きます。開いても畳んでも同じアイコンを使い、押せる範囲を動かしません。上部の「ノードグラフ」と「ログ」で画面全体を切り替えます。下部にはSegalの区切り線を1本引き、その下に「ホットキー」「リソース」「設定」を並べます。いずれも現在の画面の上にダイアログを開きます。「ホットキー」では割り当てを確認できます。変更は「設定」の「ホットキー」で行います。
 
 ワークフローの行は1段で、高さは100%で52pxです。状態の印と名前とスイッチを並べます。
 

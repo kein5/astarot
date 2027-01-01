@@ -315,11 +315,6 @@ fn open_workflow_row(ctx: &Context) -> String {
     row.expect("the open workflow's row").to_owned()
 }
 
-fn click_open_workflow(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
-    let row = open_workflow_row(ctx);
-    click_access_node(ctx, target, app, &row);
-}
-
 fn port_screen_pos(app: &SettingsApp, project: &Project, node_id: &str, dir: PortDirection, port_id: &str) -> (f32, f32) {
     let node = project
         .graph
@@ -1489,13 +1484,13 @@ fn preset_only_user_can_use_common_settings_and_emergency_stop_stays_visible() {
     let resources = ctx.accessibility();
     assert!(resources.nodes.iter().any(|(_, n)| n.label() == Some(&voice_ui::MUTE_ROW.to_string())));
     assert!(!resources.nodes.iter().any(|(_, n)| n.label() == Some(&VoiceState::default().stop_name())));
-    click_open_workflow(&mut ctx, &mut target, &mut app);
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SETTINGS.to_string());
     assert!(!app.is_graph_workspace(), "Common settings button switches away from graph");
     assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&flow_text::STOP_ALL.to_string())));
     save_offscreen_png(&target, "settings.png");
 
-    click_open_workflow(&mut ctx, &mut target, &mut app);
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     assert!(app.is_graph_workspace(), "the open workflow's row leads back to the graph");
     assert_eq!(app.node_graph().current_plan_id(), 0);
 
@@ -2341,13 +2336,14 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
         // One above the other in one column, with the list open as in the rail, and above the
         // bottom bar.
         let pages = [ng::sidebar::LOG, PageId::Hotkeys.label(), ng::sidebar::RESOURCES, ng::sidebar::SETTINGS].map(|key| button(&key.to_string()));
-        for pair in pages.windows(2) {
+        assert!(pages[0].y1 < pages[1].y0);
+        for pair in pages[1..].windows(2) {
             assert_eq!((pair[0].x0, pair[0].x1), (pair[1].x0, pair[1].x1), "{shot}");
             assert_eq!(pair[1].y0 - pair[0].y1, 4., "{shot}");
         }
         assert!(pages.iter().all(|page| page.width() >= 32. && page.height() >= 32.), "{shot}: {pages:?}");
         assert!(pages[3].y1 <= f64::from(h) - 40., "{shot} {pages:?}");
-        let pages_top = pages[0].y0;
+        let pages_top = pages[1].y0;
         if matches!(shot, "sidebar-scale200" | "four-scale200") {
             assert_eq!(host.view.current_plan_id(), 0);
             let visible = tree
@@ -2361,7 +2357,7 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
                 })
                 .count();
             // The default workflow matches this filter too.
-            assert_eq!(visible, 4, "{shot}");
+            assert_eq!(visible, 3, "{shot}");
             let first = button("1 / 101  ");
             let second = button("2 / 101  ");
             assert_eq!(second.y0 - first.y0, 88.);
@@ -2453,7 +2449,8 @@ fn sidebar_keeps_live_status_and_stop_outside_a_hundred_workflows() {
             }));
         }
         if shot == "sidebar-live" {
-            for _ in 0..6 {
+            // Tab past the two full-screen buttons above the workflows.
+            for _ in 0..8 {
                 ctx.input.push_key(Key::Tab);
                 let _ = ctx.frame(&mut target, &mut host);
                 if focused_label(&ctx).contains(&ng::sidebar::DEFAULT_NAME.to_string()) {
@@ -2776,20 +2773,10 @@ fn rail_icons_have_names_and_return_focus_after_navigation() {
         );
         ctx.input.push_key(Key::Enter);
         step_frames(&mut ctx, &mut target, &mut app, 4);
-        // Neither screen has a button back to the graph: the rail's list leads there from both,
-        // and Escape from the resources.
-        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string())));
-        if key == ng::sidebar::SETTINGS {
-            assert_eq!(focused_label(&ctx), label);
-            click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::WORKFLOWS.to_string());
-            click_open_workflow(&mut ctx, &mut target, &mut app);
-            assert!(app.is_graph_workspace());
-            assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::SEARCH_LIST.to_string())));
-        } else {
-            ctx.input.push_key(Key::Escape);
-            step_frames(&mut ctx, &mut target, &mut app, 4);
-            assert_eq!(focused_label(&ctx), label);
-        }
+        assert!(sidebar_dialog_open(&ctx, key));
+        dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+        assert_eq!(focused_label(&ctx), label);
+        assert!(app.is_graph_workspace());
     }
     // Save belongs to a draft, so check its label and target there.
     click_access_node(&mut ctx, &mut target, &mut app, &ng::DUPLICATE_PLAN.to_string());
@@ -3808,7 +3795,8 @@ fn running_workflow_row_asks_and_then_stops_delivery_in_the_same_frame() {
         step_frames(&mut ctx, &mut target, &mut app, 3);
         if let Some(screen) = screen {
             click_access_node(&mut ctx, &mut target, &mut app, &screen.to_string());
-            assert!(described_as_open(&ctx, screen));
+            assert!(sidebar_dialog_open(&ctx, screen));
+            dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
         }
         for _ in 0..70 {
             ctx.input.push_key(Key::Tab);
@@ -3916,6 +3904,7 @@ fn new_install_reaches_the_caption_template_and_can_dismiss_and_reopen_setup() {
     save_offscreen_png(&target,"resource-links.png");
     let restore = ng::sidebar::SHOW_SETUP.to_string();
     assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&restore)));
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::SETTINGS.to_string());
     let field = ctx.accessibility().nodes.iter().find_map(|(_, n)| {
         (n.role() == Role::TextInput && n.label()?.contains("設定を検索")).then(|| n.bounds()).flatten()
@@ -4023,8 +4012,13 @@ fn sidebar_shortcut_opens_hotkeys_above_resources() {
         let x = shortcut.x0 + 2. + (shortcut.width() - 4.) * fx;
         let y = shortcut.y0 + 2. + (shortcut.height() - 4.) * fy;
         click_at(&mut ctx, &mut target, &mut app, x as f32, y as f32);
-        assert!(!app.is_graph_workspace(), "click at ({x}, {y}) in {shortcut:?}");
-        assert_eq!(app.settings_frame().page(), PageId::Hotkeys);
+        assert!(sidebar_dialog_open(&ctx, PageId::Hotkeys.label()), "click at ({x}, {y}) in {shortcut:?}");
+        assert!(app.is_graph_workspace());
+        assert_ne!(app.settings_frame().page(), PageId::Hotkeys);
+        if fx == 0.5 && fy == 0.5 {
+            save_offscreen_png(&target, &format!("hotkeys-list-{width}.png"));
+        }
+        dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     }
     run.shutdown();
 }
@@ -4103,6 +4097,17 @@ fn sidebar_parts(ctx: &Context, right: f64) -> Vec<(Role, String, [i64; 4])> {
         .collect()
 }
 
+fn sidebar_dialog_open(ctx: &Context, key: astarot_i18n::Key) -> bool {
+    let title = key.to_string();
+    ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(&title))
+}
+
+fn dismiss_sidebar_dialog(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp) {
+    ctx.input.push_key(Key::Escape);
+    step_frames(ctx, target, app, 6);
+    assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog));
+}
+
 fn described_as_open(ctx: &Context, key: astarot_i18n::Key) -> bool {
     let (name, open) = (key.to_string(), ng::sidebar::SELECTED.to_string());
     let tree = ctx.accessibility();
@@ -4114,12 +4119,13 @@ fn described_as_open(ctx: &Context, key: astarot_i18n::Key) -> bool {
 fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
+    run.realtime.config().write(astarot_core::config::keys::UI_LANGUAGE, "ja".to_owned()).unwrap();
     let core = run.realtime.backend().core();
     for name in ["字幕A", "字幕B"] {
         core.save_project(core.default_project().duplicate(name.into())).unwrap();
     }
     let (resources, settings) = (ng::sidebar::RESOURCES, ng::sidebar::SETTINGS);
-    for (width, height, sidebar_width) in [(1280., 720., 262.), (870., 654., 234.), (640., 480., RAIL_WIDTH)] {
+    for (width, height, sidebar_width) in [(1600., 900., 262.), (1280., 720., 262.), (870., 654., 234.), (640., 480., RAIL_WIDTH)] {
         let right = WINDOW_MARGIN + sidebar_width;
         let mut app = run.build_app();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
@@ -4134,22 +4140,30 @@ fn the_graph_the_resources_and_the_settings_share_one_sidebar() {
         }
         assert!(!described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
 
-        click_access_node(&mut ctx, &mut target, &mut app, &resources.to_string());
-        assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: the resources");
-        assert!(described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
-
-        // Straight from the resources to the settings, and a second press stays there.
-        for _ in 0..2 {
-            click_access_node(&mut ctx, &mut target, &mut app, &settings.to_string());
-            assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: the settings");
-            assert!(described_as_open(&ctx, settings) && !described_as_open(&ctx, resources));
-            assert!(app.settings_frame().layout().page.x as f64 >= right - 1., "{width}: {:?}", app.settings_frame().layout());
+        let viewport = app.node_graph().canvas.viewport;
+        save_offscreen_png(&target, &format!("sidebar-{width}.png"));
+        for (key, shot) in [(resources, "resources"), (settings, "settings"), (PageId::Hotkeys.label(), "hotkeys")] {
+            if key == resources {
+                open_resources(&mut ctx, &mut target, &mut app);
+            } else {
+                click_access_node(&mut ctx, &mut target, &mut app, &key.to_string());
+            }
+            step_frames(&mut ctx, &mut target, &mut app, 6);
+            assert!(sidebar_dialog_open(&ctx, key), "{width}: {shot}");
+            if key == PageId::Hotkeys.label() {
+                use astarot_i18n::keys::config_page::hotkeys as labels;
+                let tree = ctx.accessibility();
+                for heading in [labels::SECTION_LABEL_STOP, labels::SECTION_LABEL_QUICK_CHAT, labels::SECTION_LABEL_TOGGLES] {
+                    let title = heading.to_string();
+                    assert!(tree.nodes.iter().any(|(_, n)| n.role() == Role::Heading && n.label() == Some(&title)), "{title}");
+                }
+                assert!(app.is_graph_workspace());
+            }
+            assert_eq!(app.node_graph().canvas.viewport, viewport);
+            save_offscreen_png(&target, &format!("modal-{shot}-{width}.png"));
+            dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+            assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: after {shot}");
         }
-
-        // And straight back to the resources.
-        click_access_node(&mut ctx, &mut target, &mut app, &resources.to_string());
-        assert_eq!(sidebar_parts(&ctx, right), beside_graph, "{width}: the resources again");
-        assert!(described_as_open(&ctx, resources) && !described_as_open(&ctx, settings));
     }
     run.shutdown();
 }
@@ -4300,6 +4314,8 @@ fn the_page_buttons_stand_one_above_the_other_open_and_folded() {
             step_frames(&mut ctx, &mut target, &mut app, 4);
             if let Some(screen) = screen {
                 click_access_node(&mut ctx, &mut target, &mut app, &screen.to_string());
+                assert!(sidebar_dialog_open(&ctx, screen));
+                dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
             }
             let mut places = Vec::new();
             for fold in [ng::sidebar::COLLAPSE, ng::sidebar::EXPAND] {
@@ -4397,7 +4413,8 @@ fn the_sidebar_keeps_its_scroll_and_the_keyboard_from_screen_to_screen() {
         let place = row(&ctx, "字幕05");
         ctx.input.push_key(cpui::Key::Enter);
         step_frames(&mut ctx, &mut target, &mut app, 4);
-        assert!(described_as_open(&ctx, key), "{name}");
+        assert!(sidebar_dialog_open(&ctx, key), "{name}");
+        dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
         assert_eq!(focused(&ctx), Some(name.clone()), "the keyboard stays where it was");
         assert_eq!(row(&ctx, "字幕05"), place, "{name}: the list stays where it was");
     }
@@ -4405,7 +4422,7 @@ fn the_sidebar_keeps_its_scroll_and_the_keyboard_from_screen_to_screen() {
 }
 
 #[test]
-fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
+fn workflows_are_available_again_after_closing_sidebar_dialogs() {
     let _lang = astarot_i18n::testing::use_language("ja");
     let run = TestRealtime::start();
     let core = run.realtime.backend().core();
@@ -4423,16 +4440,18 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     assert!(shows_graph(&ctx));
 
     click_access_node(&mut ctx, &mut target, &mut app, &settings);
-    assert!(!shows_graph(&ctx), "the settings are open");
+    assert!(sidebar_dialog_open(&ctx, ng::sidebar::SETTINGS));
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     click_access_node(&mut ctx, &mut target, &mut app, "字幕A");
     assert!(shows_graph(&ctx), "a row opens the graph of its workflow");
     assert_eq!(app.node_graph().current_plan_id(), saved.id);
     assert!(core.running_workflow().is_none(), "opening a workflow starts nothing");
 
-    // Its switch asks before it stops another workflow, and the settings stay behind the question.
+    // Closing the settings leaves the active workflow untouched.
     let other = core.save_project(core.default_project().duplicate("字幕B".into())).unwrap();
     assert!(core.activate_workflow(other.clone(), core.revoke_delivery()));
     click_access_node(&mut ctx, &mut target, &mut app, &settings);
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
     let switch = ctx
         .accessibility()
         .nodes
@@ -4447,13 +4466,14 @@ fn the_sidebar_beside_the_settings_opens_workflows_and_new_ones() {
     assert!(asks(&ctx), "the question names both workflows");
     ctx.input.push_key(cpui::Key::Escape);
     step_frames(&mut ctx, &mut target, &mut app, 4);
-    assert!(!asks(&ctx) && described_as_open(&ctx, ng::sidebar::SETTINGS));
+    assert!(!asks(&ctx) && shows_graph(&ctx));
     assert_eq!(core.running_workflow().map(|p| p.id), Some(other.id));
 
     // A new workflow starts from the settings as it does from the resources: on the graph.
     for page in [&settings, &ng::sidebar::RESOURCES.to_string()] {
         click_access_node(&mut ctx, &mut target, &mut app, page);
-        assert!(!shows_graph(&ctx), "{page}");
+        assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == Role::Dialog && n.label() == Some(page)), "{page}");
+        dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
         click_access_node(&mut ctx, &mut target, &mut app, &ng::stage2::NEW_WORKFLOW.to_string());
         assert!(app.node_graph().template_dialog.open, "{page}");
         ctx.input.push_key(cpui::Key::Escape);
@@ -5492,7 +5512,7 @@ fn whole_workflow_rows(rows: &[cpui::accesskit::Rect], bottom: f64) -> usize {
 fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
     let _lang = astarot_i18n::testing::use_language("ja");
     // Count whole rows, including the default. The 320 px window uses the automatic rail.
-    for (height, scale, expected) in [(720., 100, 7), (720., 200, 4), (480., 100, 3), (320., 100, 0)] {
+    for (height, scale, expected) in [(720., 100, 6), (720., 200, 3), (480., 100, 2), (320., 100, 0)] {
         let run = TestRealtime::start();
         let core = run.realtime.backend().core();
         core.config().set("UI_SCALING", json!(scale)).unwrap();
@@ -5531,7 +5551,7 @@ fn workflow_fold_stays_under_the_pointer_with_and_without_a_drawer() {
                 n.label()?.contains(" / 17  ").then(|| n.bounds()).flatten()
             }).collect::<Vec<_>>();
             eprintln!("pages {height} {scale} {state} {pages:?} rows {rows:?}");
-            let visible = whole_workflow_rows(&rows, pages[0].y0 - 4.);
+            let visible = whole_workflow_rows(&rows, button(PageId::Hotkeys.label()).y0 - 4.);
             assert_eq!(visible, if state.ends_with("rail") { 0 } else { expected });
             assert_eq!(pages[2].x1, 1268.);
             if height == 320. { break; }
@@ -5593,13 +5613,37 @@ fn workflow_resources_link_matches_the_page_catalog_and_returns_to_graph() {
             assert_eq!(app.settings_frame().page().id(), "resources");
             save_offscreen_png(&target, "resources-settings.png");
         }
-        assert!(!ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::BACK_TO_GRAPH.to_string())));
+        dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
         let row = open_workflow_row(&ctx);
         activate(&mut ctx, &mut target, &mut app, &row);
         assert!(app.is_graph_workspace());
         assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.label() == Some(&ng::SEARCH_LIST.to_string())));
         save_offscreen_png(&target, "resources-return.png");
     }
+    run.shutdown();
+}
+
+#[test]
+fn the_resources_dialog_keeps_measuring_over_common_settings() {
+    let _lang = astarot_i18n::testing::use_language("en");
+    let run = TestRealtime::start();
+    let mut app = run.build_app();
+    app.open_common_settings();
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = offscreen_with_jp_fonts(1280., 720., 1.);
+    step_frames(&mut ctx, &mut target, &mut app, 5);
+    open_resources(&mut ctx, &mut target, &mut app);
+    let measuring = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
+    let end = Instant::now() + TIMEOUT;
+    while ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(measuring.as_str()))) {
+        assert!(Instant::now() < end, "the settings page cancelled the measurement");
+        step_frames(&mut ctx, &mut target, &mut app, 1);
+    }
+    dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+    assert!(!app.is_graph_workspace());
+    assert_eq!(app.settings_frame().page(), PageId::Appearance);
     run.shutdown();
 }
 
@@ -5615,14 +5659,22 @@ fn the_resources_are_measured_beside_another_window_that_has_the_keyboard() {
     let measuring = astarot_i18n::keys::resource_usage::state::MEASURING.to_string();
     let waits = |ctx: &Context| ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].contains(&Some(measuring.as_str())));
     click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
-    for settings in [false, true] {
-        if settings {
+    for view in ["graph dialog", "resources settings", "dialog over common settings"] {
+        if view == "resources settings" {
             click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCE_SETTINGS.to_string());
             assert_eq!(app.settings_frame().page().id(), "resources");
+        } else if view == "dialog over common settings" {
+            dismiss_sidebar_dialog(&mut ctx, &mut target, &mut app);
+            app.open_common_settings();
+            app.settings_frame_mut().open_page(PageId::Appearance);
+            step_frames(&mut ctx, &mut target, &mut app, 4);
+            assert!(!app.is_graph_workspace());
+            click_access_node(&mut ctx, &mut target, &mut app, &ng::sidebar::RESOURCES.to_string());
+            assert!(sidebar_dialog_open(&ctx, ng::sidebar::RESOURCES));
         }
         let deadline = Instant::now() + TIMEOUT;
         while waits(&ctx) {
-            assert!(Instant::now() < deadline, "nothing was measured (the settings' page: {settings})");
+            assert!(Instant::now() < deadline, "nothing was measured in {view}");
             std::thread::sleep(std::time::Duration::from_millis(20));
             step_frames(&mut ctx, &mut target, &mut app, 1);
         }
