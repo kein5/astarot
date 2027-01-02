@@ -259,7 +259,10 @@ fn agree_to_the_download(stage: &mut Stage<SettingsApp>) {
     stage.app.settings_frame_mut().open_setting("transcription.downloads");
     let review = tr!(model_catalog::REVIEW_NAMED, name = "Test ASR").to_string();
     stage.frames_until("the page lists the model", |stage| stage.find(Role::Button, &review).is_some_and(|n| !n.is_disabled()));
-    stage.click(Role::Button, &review);
+    // With an external server the bundled catalog opens inside a fold. Reach the
+    // review by keyboard so the page scrolls to the button before activation.
+    stage.tab_to(Role::Button, &review);
+    stage.key(cpui::Key::Enter);
     stage.click(Role::CheckBox, &model_downloads::CONSENT.to_string());
     stage.click(Role::Button, &model_downloads::START.to_string());
 }

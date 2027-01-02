@@ -12,7 +12,7 @@
 //! - A model of speech.cpp is downloaded only from its review, after the consent
 //!   ([`ModelDownloads`]).
 //! - An API key is typed into a field that hides it. The saved key is never shown, nor read by
-//!   this page ([`key_row`]). A model of the service is chosen once a key is saved.
+//!   this page ([`KeyRow`]). A model of the service is chosen once a key is saved.
 //! - The filter of Whisper's results is shown while a Whisper engine is chosen. A slider is
 //!   saved when it is let go.
 //! - The word filter: Enter or "Add" adds the words typed, split at commas; typing alone saves
