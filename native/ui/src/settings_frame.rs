@@ -283,6 +283,9 @@ pub struct SettingsFrame {
     record_drawn: bool,
     drawn_sections: HashSet<(PageId, &'static str)>,
     drawn_rows: HashSet<(PageId, String)>,
+    /// True when hosted inside the padded Settings modal dialog so the rail balances its left
+    /// outer padding against the right margin before the vertical divider.
+    in_dialog: bool,
 }
 
 impl SettingsFrame {
@@ -322,6 +325,19 @@ impl SettingsFrame {
     /// Tells the menu what the settings do not say of the pages.
     pub fn set_news(&mut self, news: MenuNews) {
         self.news = news;
+    }
+
+    /// Tells the frame whether it is hosted inside a padded modal dialog.
+    pub fn set_in_dialog(&mut self, in_dialog: bool) {
+        self.in_dialog = in_dialog;
+    }
+
+    fn menu_insets(&self, theme: &SegalTheme) -> (f32, f32) {
+        if self.in_dialog {
+            (0.0, theme.spacing.medium)
+        } else {
+            (MENU_SIDE, MENU_SIDE)
+        }
     }
 
     /// Records which sections of [`sections`] the host does not draw now, so
@@ -528,10 +544,11 @@ impl SettingsFrame {
                         self.page_field(ui, cx, field_width);
                     }
                     ui.key("settings-search", |ui| {
+                        let (menu_left, menu_right) = self.menu_insets(theme);
                         let column = if narrow {
                             ui.column().w(field_width)
                         } else {
-                            ui.column().w_fill().px(MENU_SIDE + ROW_PADDING).gap(theme.spacing.medium)
+                            ui.column().w_fill().pl(menu_left).pr(menu_right).gap(theme.spacing.medium)
                         };
                         column.children(|ui| {
                             if !narrow {
@@ -861,11 +878,12 @@ impl SettingsFrame {
                     <separator />
                 });
             }
+            let (menu_left, menu_right) = self.menu_insets(theme);
             let focused = if cx.in_scroll {
-                ui.column().w_fill().px(MENU_SIDE).children(|ui| self.menu_items(ui, cx, usage, false))
+                ui.column().w_fill().pl(menu_left).pr(menu_right).children(|ui| self.menu_items(ui, cx, usage, false))
             } else {
                 ui.stack().fill().children(|ui| {
-                    let ((focus, rows), area) = ui.scroll().fill().pt(gap).pb(gap).px(MENU_SIDE).children_with_response(|ui| {
+                    let ((focus, rows), area) = ui.scroll().fill().pt(gap).pb(gap).pl(menu_left).pr(menu_right).children_with_response(|ui| {
                         ui.column().w_fill().children_with_response(|ui| self.menu_items(ui, cx, usage, false))
                     });
                     segal_cpui::setting_surface::scroll_edges(ui, theme.palette.rail, &area, &rows);
@@ -876,7 +894,7 @@ impl SettingsFrame {
             segal_cpui::view!(ui, theme, {
                 <separator />
             });
-            focused | ui.column().w_fill().px(MENU_SIDE).py(gap).children(|ui| self.setup_entry(ui, theme))
+            focused | ui.column().w_fill().pl(menu_left).pr(menu_right).py(gap).children(|ui| self.setup_entry(ui, theme))
         });
         self.menu_area.keys |= focused;
         response.rect()

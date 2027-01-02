@@ -2243,6 +2243,7 @@ impl App for SettingsApp {
                             segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                         }
 
+                        frame.set_in_dialog(settings_dialog);
                         let parts = FrameParts { lead: &mut lead, actions: &mut |_| {}, notices: &mut notices };
                         frame.show_with(ui, &frame_cx, parts, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                         self.render_settings_body(
@@ -2299,6 +2300,7 @@ impl App for SettingsApp {
                                 segal_cpui::identifier_label(ui, "settings-path", &settings_file, cpui::Font::mono(theme.typography.description), theme.palette.secondary_text);
                             }
 
+                            frame.set_in_dialog(settings_dialog);
                             let parts = FrameParts { lead: &mut lead, actions: &mut actions, notices: &mut notices };
                             frame.show_with(ui, &frame_cx, parts, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                             self.render_settings_body(
@@ -6394,5 +6396,31 @@ mod tests {
         assert!(harness.notice_open, "deferred telemetry notice should open after guide closes");
 
         let _ = link.shutdown(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn sidebar_dialogs_share_settings_dimensions_and_balanced_sidebar_padding() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let settings_sz = SidebarDialog::Settings.size(1440., 960., 1.0);
+        assert_eq!(SidebarDialog::Models.size(1440., 960., 1.0), settings_sz);
+        assert_eq!(SidebarDialog::Resources.size(1440., 960., 1.0), settings_sz);
+        assert_eq!(SidebarDialog::Hotkeys.size(1440., 960., 1.0), settings_sz);
+        assert_eq!(settings_sz, (1000., 800.));
+
+        let (_dir, mut app) = settings_for_test();
+        let font_set = segal_cpui::FontConfig::default().to_cpui_font_set();
+        let mut target = cpui::Offscreen::with_fonts(1280.0, 900.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = cpui::Context::new(app.theme.to_cpui_theme());
+
+        // Render Settings modal and verify left/right balance of the inner sidebar.
+        app.graph_workspace = false;
+        app.sidebar_dialog = Some(SidebarDialog::Settings);
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+        let layout = app.frame.layout();
+        let left_margin = layout.search.x - layout.pane.x;
+        let right_margin = (layout.menu.x + layout.menu.w) - (layout.search.x + layout.search.w);
+        assert!(left_margin.abs() <= 1.0, "dialog provides outer left padding; search starts flush with pane left ({left_margin})");
+        assert!((right_margin - app.theme.spacing.medium).abs() <= 1.0, "right margin matches dialog outer pad ({right_margin})");
     }
 }

@@ -18,11 +18,10 @@ pub(super) enum SidebarDialog {
 
 impl SidebarDialog {
     pub(super) fn size(self, width: f32, height: f32, scale: f32) -> (f32, f32) {
-        let (max_width, max_height) = match self {
-            Self::Settings => (1000., 800.),
-            Self::Models | Self::Resources => (820., 760.),
-            Self::Hotkeys => (640., 680.),
-        };
+        // Every sidebar modal matches the Settings modal dimensions so switching between
+        // Settings, Models, Resources, and Hotkeys keeps one consistent frame.
+        let _ = self;
+        let (max_width, max_height) = (1000., 800.);
         let margin = if width < 900. || height < 700. { 16. } else { 48. };
         ((width - 2. * margin).clamp(1., max_width * scale), (height - 2. * margin).clamp(1., max_height * scale))
     }
